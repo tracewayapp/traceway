@@ -1,0 +1,225 @@
+import { Callout } from "nextra/components";
+
+# SDK Performance
+
+This page explains what the Traceway browser, Android, iOS and Flutter SDKs do while your app runs, how session replay is captured, where the CPU, memory and upload bytes go, and which settings change that cost. It is written for deciding whether to ship the SDK and how to configure it.
+
+<Callout type="info">
+This is the first version of this page. The measurements in [Measured cost](#measured-cost) were taken with the 2.1.0 SDKs, before the [capture rules](#the-capture-rules) described below. An update of this page will add measurements of the new capture.
+</Callout>
+
+## Summary
+
+- **Without replay, the SDK does little work.** Measurements are added up on the device, and logs, requests and taps are appended to a ring buffer. On Android and on Flutter desktop, the field test measured no CPU difference between an app with the SDK and replay off and the same app without the SDK. iOS is the exception, see [Measured cost](#measured-cost).
+- **Replay is most of the cost**, and in an app most of replay is reading the view tree at each capture.
+- **Capture follows change.** A screen at rest needs no captures. Scrolling and content that redraws all the time, such as a live chart, drive the capture rate.
+- **Apps capture at most 5 times a second**, with one short read on the main thread per capture, all other work on a capture thread, and at most 100 ms of main-thread time per second.
+- **Buffer mode saves bytes, not CPU.** The replay is recorded either way; buffer mode only waits for an error before it uploads.
+- **Pictures cost bytes and memory.** Leave them off where you do not need them.
+
+## What the SDKs do at runtime
+
+Every SDK produces OpenTelemetry records: logs, spans and metrics, sent over OTLP/HTTP. Replay goes to Traceway's recordings endpoint. Each kind of data is collected differently, and that decides what it costs:
+
+| Data | What the SDK does while the app runs | When it is uploaded |
+|---|---|---|
+| **Exceptions** | Catches the error and takes its stack | Right away |
+| **Logs and breadcrumbs** | Console and log lines, clicks or taps, screen changes and your own events become log records in a ring buffer that keeps the last 10 minutes or 2 MiB | With an error, a recording trigger or a capture; all the time with `recordAllSessions` |
+| **Spans** | One client span per HTTP request, with the `traceparent` header that joins it to its backend trace | Kept in the ring buffer like breadcrumbs |
+| **Metrics** | Each measurement (a start time, a frame, a request, a Web Vital) adds to a histogram on the device. Nothing is sent per measurement | One small payload every five minutes, and when the page is hidden or the app goes to the background |
+| **Sessions** | A few small records: `session.start`, `session.end` and session updates | Always, unless `sessions: false` |
+| **Replay** | Records the screen into memory while replay is allowed | An error clip of up to 30 seconds, or consecutive segments while replay streams |
+
+What differs between the platforms:
+
+- **Browser** (`@tracewayapp/frontend` 2.x, and the React, Vue, Svelte and jQuery packages). Built on the OpenTelemetry browser instrumentations. Replay is on by default and kept in memory. The recorder, rrweb, is loaded only when replay is allowed: with `sessionRecording: false` it is never downloaded. The SDK runs in the page's JavaScript, on its main thread.
+- **Android** (2.x). Built on the OpenTelemetry Java SDK. Replay is off until you set `screenCapture = true`. With the Gradle plugin, `android.util.Log` calls also become log lines.
+- **iOS** (2.x). Replay is off until you set `screenCapture: true`. On iOS 15 and later the SDK also reads the app's own lines from the unified log every 10 seconds (`captureLogs`).
+- **Flutter** (2.x). Built on the OpenTelemetry SDK for Dart. Replay is off until you set `screenCapture: true`. It records a wireframe on every platform, or video with the separate `traceway_video` add-on.
+
+## How replay capture works
+
+### In the browser: recording the DOM
+
+rrweb watches the page with the browser's mutation observer and records each change to the DOM as it happens: a node added or removed, an attribute or a text changed, an input, a scroll. There is no capture loop and no frame is ever taken, so the cost follows how much the page changes, not how long it stays open. rrweb's defaults apply: a scroll position is recorded at most every 100 ms, and pointer moves are sampled and sent in batches.
+
+The recording is cut into segments of 30 seconds (`sessionRecordingSegmentDuration`). Each segment starts with a **full snapshot**, a copy of the whole DOM, so every segment plays on its own. A page with a very large DOM pays for that snapshot once per segment.
+
+- **Masks apply on the way in.** Each recorded change is checked against `traceway-mask` and `traceway-blank` before it is stored. Nothing inside `traceway-blank` is recorded at all, its changes included.
+- **Picture copies go into full snapshots only.** With `replay.images: "always"`, the SDK adds a small copy of each picture it may read to the snapshot that starts a segment, and spends at most 16 ms on them per snapshot. A picture that appears later keeps its URL until the next snapshot. The changes between snapshots never carry copies.
+- **Compression happens at upload.** A segment is compressed with gzip when it is sent.
+- **Memory is bounded.** The replay buffer holds at most 8 MiB and 10 minutes, and starts empty on every full page load.
+
+### In apps: the wireframe
+
+An app has no DOM. The Android, iOS and Flutter SDKs read the app's view tree instead (Android views and Jetpack Compose, UIKit views and SwiftUI layers, Flutter's widget tree) and send what it shows as rrweb events: positioned boxes, text, and small pictures of the images on screen. The dashboard replays it with the same player as a browser session. It is not a screenshot and not a video.
+
+Why a view tree and not screenshots:
+
+- **Size.** A capture is a set of changes to boxes and text, not an image. An unchanged screen adds nothing, and a moving one adds the boxes that moved. A clip is tens of kilobytes, and a streamed segment often a few.
+- **Privacy by construction.** Masking happens on the device while the tree is read. The text of a masked view is replaced before it is recorded, an image under a mask is never read or encoded, a blank mask is a single box, typed text is masked by default and the keyboard's keys are never recorded. A screenshot has to find each private region in its pixels and paint over it, and a region it misses is in the picture.
+- **The CPU trade-off.** The view tree can only be read on the app's main (UI) thread, and the read takes time for every view on screen. Its cost per capture grows with the size of the screen's tree, and the number of captures with how much the screen changes. Screenshot-based replay usually captures about once a second and costs more bandwidth per capture. View-tree replay can capture more often, but it stays cheap only with change detection, a main-thread time budget and backing off during motion. The capture rules below do those three things.
+
+A wireframe is not pixel-exact: text is drawn in the browser's font, views that draw themselves are outlines, and web views, maps and video are labelled placeholders. What each platform records is on its Configure Session Capture page: [Android](/client/android/session-capture), [iOS](/client/ios/session-capture) and [Flutter](/client/flutter/session-capture).
+
+Flutter's video mode (the `traceway_video` add-on) is a different kind of capture: it records the app's pixels at a fixed rate with the device's hardware encoder. The rules below are for the wireframe, and the measurements on this page do not cover video.
+
+### The capture rules
+
+Android, iOS and Flutter capture the wireframe by the same rules:
+
+```mermaid
+flowchart TD
+  change["A frame is drawn, a touch, a navigation"] --> dirty["Mark the screen dirty"]
+  tick["The capture thread wakes, at most every 200 ms"] --> check{"Screen dirty, main-thread budget left, previous capture done?"}
+  dirty -.-> check
+  check -- "no" --> skip["Skip this tick"]
+  check -- "yes" --> read["Main thread: read the view tree into a snapshot"]
+  read --> work["Capture thread: diff, rrweb events, pictures, compression, segments"]
+  work --> ring["Ring of maxBufferFrames frames, in memory"]
+  work --> measure["Measure the capture and adjust the interval"]
+```
+
+1. **At most 5 captures a second.** Captures start at least 200 ms apart. The `fps` option takes 1 to 5 and defaults to 5. A higher value is lowered to 5, and the SDK's debug log says so once.
+2. **Drawing only marks the screen dirty.** A draw or frame callback, a touch and a navigation set a flag and do nothing else. The capture thread wakes at most every 200 ms and captures only when the flag is set, so a screen at rest costs no captures.
+3. **One short read on the main thread.** UIKit, Android views and Compose, and Flutter's UI isolate allow their tree to be read only on the main thread. Each capture makes one hop there, after the frame and never inside a draw callback, and copies the tree into a snapshot that no longer changes. Everything after that runs on a separate capture thread: comparing with the previous capture, turning the changes into rrweb events, finding, scaling and encoding pictures, compression, and putting segments together.
+4. **A main-thread budget.** The reads may use at most 100 ms in any rolling second, a tenth of the main thread. When that is spent, ticks are skipped until the budget refills. This bounds the cost on a slow device whatever the capture rate.
+5. **Every capture is measured:** the time since the previous capture started, the time of the main-thread read, and the total time of the capture.
+6. **Stay current instead of catching up.** Captures are never queued: a tick that comes while the previous capture is still being processed is dropped. When captures fall behind, which means the total time is longer than the interval or the read takes more than 8 ms (half a frame at 60 Hz), the interval gets longer, down to one capture a second. It returns step by step toward 5 a second when captures are fast again. A capture always reads the screen as it is at that moment, so the replay shows the latest state, never a backlog.
+7. **One capture when a scroll settles.** While a list moves, the screen is dirty on every frame and captures run at the paced rate. When it comes to rest, one more capture records where it stopped, so the replay ends on the right position.
+8. **Reported on the session.** The effective capture rate and the number of dropped captures are part of the session's health attributes, next to its replay budget counters.
+
+### Segments, the buffer and the budgets
+
+| | Browser | Android, iOS and Flutter |
+|---|---|---|
+| **Held on the device** | In memory, at most 8 MiB and 10 minutes | A ring of `maxBufferFrames` frames in memory, 150 by default |
+| **Error clip** | The last 30 seconds | Up to the last 30 seconds, cut to the frames the ring holds |
+| **Clip ration** | One per 5 seconds, 20 per session | One per 5 seconds, 20 per session |
+| **Streamed segment** | 30 seconds, starting with a full snapshot | Up to 10 seconds, each starting with a full snapshot. A segment always leaves before the ring wraps |
+| **Session budget** | 50 MiB and 10,000 events of diagnostics, replay included (`collectionLimits`, which can only be lowered) | 50 MiB and 10,000 events of replay |
+| **Pictures per segment or clip** | 128 KiB of copies; past that, the segment keeps the pictures' URLs | 128 KiB; past that, the segment shows placeholders for its pictures |
+| **Pictures per session** | 4 MiB | 4 MiB |
+| **One picture** | JPEG at quality 0.45, at most 384 px on its longest side; PNG at most 192 px when it has transparency; over 48 KiB it is tried once at half the size, then left out | The same |
+
+When a session reaches its budget, the SDK stops uploading replay for it and reports that in a `traceway.collection.health` record. In the field test's five-minute shopping journey, a streamed browser session recorded about 490 replay events a minute, so the 10,000-event budget would last about 20 minutes of streaming. On app screens full of pictures, such as a product grid while it scrolls, many segments went over the 128 KiB picture allowance and replayed with placeholders.
+
+## Where the cost goes
+
+### What the field test found
+
+These findings come from the [field test](#how-we-measure) of the 2.1.0 SDKs, before the capture rules above.
+
+- **Reading the view tree is most of replay's CPU.** On Android and iOS, the read at each capture was 54 to 78 % of the CPU that replay added, and on Flutter desktop nearly all of it. The read visited every view on screen at every capture, changed or not, on the main thread. That is why the capture rules keep only the read on the main thread and cap its time.
+- **Scrolling and redrawing content drive the capture rate.** On Android, a fling caused about 8 captures in the second the list moved, then none. A chart that redraws all the time kept Android close to its rate limit (10 a second in 2.1.0) for as long as it was on screen: 776 captures in 90 seconds against 233 in 75 seconds of scrolling, at about four times the main-thread cost.
+- **A screen at rest cost nothing on Android and Flutter.** Once the list settled, Android and Flutter on the Linux desktop took no captures; Flutter on the Android emulator took about one a second. The iOS SDK 2.1.0 captured on a fixed timer, 4 times a second, whether the screen changed or not. Under the capture rules it captures only when the screen is dirty.
+- **The time of one capture,** as the SDKs reported it on these machines: about 3.2 to 3.5 ms on the Android emulator, 6.3 to 7.9 ms on the iOS Simulator, 2.2 ms for Flutter on the Linux desktop and 9.9 ms for Flutter on the Android emulator.
+
+### Measured cost
+
+The numbers below were measured on Android emulators and an iOS Simulator in CI, and on a Linux desktop, comparing settings on the same machine. **They are not phone numbers.** The emulators and the desktop draw in software (on the Android emulator, the render thread is about 88 % of the app's CPU while scrolling), and the Simulator shares a virtual Mac with other processes. Read them as differences between settings. All of them were measured with the 2.1.0 SDKs, before the capture rules described above.
+
+Each value is the median difference against the same app built without the SDK, over 2 to 5 paired runs. "No change" means the difference could not be told apart from the noise floor. The settings:
+
+- **No replay**: the SDK with its defaults on Android, iOS and Flutter, where replay is off.
+- **Buffer**: replay on, kept on the device, pictures allowed.
+- **Stream**: everything streamed with `recordAllSessions`, breadcrumbs included, replay with pictures. The heaviest setting.
+- **Stream, no pictures**: the same with `replay.images: "off"`.
+
+| Platform and machine | Journey | Setting | CPU | Main or UI thread | Memory | Frame time p95 | Upload |
+|---|---|---|---|---|---|---|---|
+| Browser: headless Chromium, 390 × 844 viewport, no CPU throttle, Linux desktop | Scrolling (75 s) | Stream¹ | +0.49 s (+8 %) | +0.33 s (+10 %) | +12.6 MB | no change | 118 KB/min |
+| | Shopper's session (5 min) | Stream¹ | +2.4 s (+11 %) | +1.8 s (+15 %) | +32 MB | no change | 120 KB/min |
+| Android: emulator, API 34 | Scrolling (75 s) | No replay | no change | no change | +2.5 MB | no change | 1.5 KB/min |
+| | Scrolling | Stream, no pictures | no change | +0.33 s (+33 %) | +4.7 MB | no change | 90 KB/min |
+| | Scrolling | Stream | +0.72 s (+5 %) | +0.39 s (+39 %) | +7.5 MB | +8 ms (+10 %) | 123 KB/min |
+| | Live chart (90 s) | Stream | +2.0 s (+6 %) | +1.5 s (+50 %) | no change | no change | 180 KB/min |
+| | Long feed (60 s) | Stream | +1.2 s (+8 %) | +0.38 s (+22 %) | +2.4 MB | no change | 252 KB/min |
+| iOS: Simulator, iOS 26 | Scrolling (75 s) | No replay² | +3.8 s (+18 %) | +1.0 s (+6 %) | +24.8 MB | no change | 5.4 KB/min |
+| | Scrolling | Buffer | +5.9 s (+28 %) | +2.2 s (+14 %) | +29.5 MB | no change | 10.6 KB/min |
+| | Scrolling | Stream | +4.7 s (+23 %) | +1.1 s (+7 %) | +33.7 MB | no change | 177 KB/min |
+| | Live chart (90 s) | Buffer | +6.9 s (+38 %) | +4.0 s (+28 %) | +28.2 MB | no change | 8.7 KB/min |
+| Flutter: Linux desktop, two cores | Scrolling (75 s) | No replay | no change | no change | no change | no change | 1.2 KB/min |
+| | Scrolling | Buffer | no change³ | +1.7 s (+16 %) | +9.8 MB | +4.4 ms (+7 %) | 1.3 KB/min |
+| | Scrolling | Stream, no pictures | no change³ | +1.5 s (+14 %) | +3.2 MB | no change | 115 KB/min |
+| | Scrolling | Stream | no change³ | +1.7 s (+16 %) | +9.4 MB | +6.6 ms (+10 %) | 150 KB/min |
+| | Shopper's session (5 min) | Stream | no change³ | +5.2 s (+16 %) | +9.8 MB⁴ | no change | 215 KB/min |
+| Flutter: Android emulator, API 34 | Scrolling (75 s) | Stream | +3.5 s (+9 %) | +1.9 s (+95 %) | +12.8 MB | no change | 211 KB/min |
+
+1. The browser runs made no picture copies: the test app's pictures came from another origin, which the 2.1.0 browser SDK could not copy. The browser numbers include no picture work.
+2. On the iOS Simulator, the SDK with replay off already added CPU and about 25 MB of memory. The cause is not attributed yet.
+3. The app already used both of its cores, so total CPU could not grow; the cost shows on the UI thread and in frame times instead.
+4. The same size as this journey's noise floor, so it cannot be separated from it there. The scrolling journey shows the memory difference clearly.
+
+**Start time.** On the Android emulator, start time showed no measurable change from a cleared state; with the app's state kept, streaming added 98.5 ms, with an interval from −33 to +150 ms. On the iOS Simulator, the SDK without replay showed no measurable change; with replay, buffer added 122 ms and streaming 308 ms, and `Traceway.initialize` held the main thread for 290 to 374 ms. Start time was not judged for Flutter or the browser.
+
+### The trade-offs
+
+#### Capture rate against a smooth replay
+
+At up to 5 captures a second, motion in an app replays in steps of at least 200 ms: a fling shows a few positions and then where the list stopped, and an animation shows a few of its frames. Replay is for seeing what the user saw and did, not for judging an animation. A higher rate costs main-thread time on every capture while the screen moves, which is when the app needs its main thread most. The browser records every DOM change, so its replay is as smooth as the page's own changes, with scroll positions at most every 100 ms.
+
+#### Main-thread read against background processing
+
+Only the read has to happen on the main thread, and it is the part the user can feel as a late frame. Moving the comparison, the rrweb events, the picture work and the compression to a capture thread shortens the main-thread part. It does not remove the work: on a phone with few free cores, the capture thread still competes with the app, which is why the rate drops when a capture takes longer than its interval. The read itself still grows with the number of views on screen, and the 8 ms threshold and the 100 ms per second budget bound it.
+
+#### Pictures against bytes and CPU
+
+Pictures make the replay of a storefront or a feed recognizable, and they are the largest part of a segment. In the field test, streaming with pictures uploaded about a third more than without them (Android 123 against 90 KB/min, iOS 177 against 136, Flutter desktop 150 against 115) and used more memory (+7.5 against +4.7 MB on Android, +9.4 against +3.2 MB on Flutter desktop). The CPU difference between the two could not be separated from noise. The same image at the same size is encoded once, off the main thread, and reused. The 128 KiB allowance per segment caps the bytes, so on screens full of pictures a segment often replays with placeholders. The default, `wifi`, adds pictures only on an unmetered network on Android, iOS and Flutter, and only their URLs in the browser.
+
+#### Buffer mode against streaming
+
+In buffer mode, the default, the replay is recorded all the time and uploaded only with an error, a trigger or a capture. It saves bytes, not capture work. In the field test, buffer mode uploaded 1 to 11 KB a minute (no error happened in the journeys) against 90 to 250 KB a minute when everything streamed, but it cost as much UI-thread time as streaming on Flutter desktop (+16 % both), and on iOS the two could not be told apart. Buffer mode also holds the replay in memory: up to 8 MiB in the browser, `maxBufferFrames` frames in an app. To save CPU, turn replay off or lower `fps`; to save bytes, buffer.
+
+#### Masking
+
+In an app, masks are applied while the tree is read, so they cost nothing extra and can save work: an image under a mask is never read or encoded, and a blank mask is recorded as one box. In the browser, each recorded change is checked against the masks before it is stored, so a page that changes often pays a little on every change; nothing inside `traceway-blank` is recorded, its changes included. The cost of masking was not measured on its own.
+
+## How to tune
+
+The options that change the cost:
+
+| What | Browser | Android, iOS and Flutter |
+|---|---|---|
+| **Replay on or off** | `sessionRecording`, on by default. `false` never loads rrweb | `screenCapture`, off by default |
+| **Buffer or stream** | Buffer by default. `recordAllSessions: true` streams everything; a rule with `replay.mode: "stream"` and `replay.sessionSampleRate` streams the replay of a share of sessions | The same options |
+| **Pictures** | `replay.images` (`off`, `wifi` by default, `always`) in `collection` or a rule; the `replayImages` option caps it. Only `always` adds copies | `replay.images` in `collection` or a rule; `replayImages` caps it (`TracewayImagePolicy.OFF` on Android, `.off` on iOS, `TracewayImagePolicy.off` in Flutter) |
+| **Capture rate** | None: rrweb records changes as they happen | `fps`, 1 to 5, 5 by default |
+| **How much is held** | `collection.buffer.replayMaxBytes`, 8 MiB | `maxBufferFrames`, 150 frames |
+| **Masks** | The `traceway-mask` and `traceway-blank` classes | `view.tracewayMask` and `Modifier.tracewayMask()` on Android, `tracewayMask` on iOS, `TracewayMask` in Flutter |
+
+The options set in the app are ceilings. A [Data Collection rule](/learn/remote-config) can record less, switch pictures or replay off for a release or a share of traffic, or stream a sample, without shipping a build. It cannot raise `fps` or `maxBufferFrames`, and it cannot turn on what the app turned off.
+
+If your app has:
+
+- **No need for replay beyond errors:** keep the defaults. Replay stays in memory, an error uploads a 30-second clip, and a healthy session uploads almost nothing.
+- **A screen that redraws all the time** (a live chart, a ticker, a countdown, an animation that loops): in an app, set `fps` to 2 or 3; capture also slows down by itself when it falls behind. In the browser, put the element in `traceway-blank`, and its changes are not recorded.
+- **Long lists or grids full of pictures:** set `replay.images` to `off` if the pictures do not help you, or keep the `wifi` default. On such screens the 128 KiB allowance often replaces them with placeholders anyway.
+- **Users on mobile data:** keep `wifi`, and set `replayImages` to `wifi` in the app so that no rule can upload pictures on a metered network.
+- **Low-end devices or a busy main thread:** keep `fps` at 5 or lower; capture already backs off to as little as one a second. To remove replay's cost for a release or a share of traffic, switch replay off with a rule.
+- **A need to watch healthy sessions:** stream a sample with a rule (`replay.mode: "stream"`, `replay.sessionSampleRate: 0.1`) rather than `recordAllSessions`, which streams every breadcrumb and the replay of every session.
+- **A page with a very large DOM:** each 30-second segment starts with a full snapshot of it. Put large regions you never need to see in `traceway-blank`, which leaves them out of snapshots and changes.
+- **Screens with private data:** mask them. In an app a mask costs nothing extra, and a blank mask records less than a blur mask.
+- **No use for replay at all:** set `sessionRecording: false` in the browser (rrweb is then never downloaded), and leave `screenCapture` off in an app.
+
+The step-by-step setup is on each platform's Configure Session Capture page: [JavaScript](/client/js-sdk/session-capture), [Android](/client/android/session-capture), [iOS](/client/ios/session-capture) and [Flutter](/client/flutter/session-capture). Every replay setting is in the [settings reference](/learn/remote-config/reference#replay).
+
+## How we measure
+
+The numbers on this page come from a field test that runs the same app and the same journeys on every platform:
+
+- **One test app,** a small shop built for each platform with the same screens: a home grid of pictures, a product page, search, a markets screen with a live chart, a long feed and a checkout form.
+- **The same scripted journeys everywhere:** scrolling the home grid (75 s), watching and using the live chart (90 s), scrolling a long feed (60 s), and a five-minute shopper's session through every screen.
+- **The SDK against a build without it.** Each setting of the SDK is compared with a build of the same app that does not include the SDK, checked to contain none of its code.
+- **Paired runs.** A block runs every setting once, in a random order, so slow changes on the machine affect them alike. The first block is a warm-up and is thrown away. Each journey ran 3 to 5 blocks.
+- **A noise floor.** Each block also runs a second, identical build without the SDK. Its difference from the first is the smallest effect the setup can see.
+- **Statistics.** The result is the median of the paired differences, with a 95 % bootstrap interval. A difference counts only when its interval excludes zero and lies outside the noise floor's; otherwise it is "no change". Runs on a busy machine, or where the script fell behind the journey, are excluded and counted. Nothing else is removed.
+- **Measured from outside the app:** process and main-thread CPU time, memory, frame times, and the bytes uploaded, recorded by a proxy between the app and the server.
+- **Replay checked against the screen.** A screen recording of a run is compared with its replay at about 45 checkpoints, to check that the replay shows what was on screen.
+
+## Related pages
+
+- [Real User Monitoring](/learn/rum): what RUM is and how it works
+- [Sessions & Replay](/learn/sessions): the session page and replay in browsers and apps
+- [Remote SDK Config](/learn/remote-config): rules, triggers and captures
+- [Client Metrics](/learn/client-metrics): the metrics the SDKs aggregate on the device

@@ -2,7 +2,7 @@
 
 This page is the reference for replay in the browser SDK. To set it up step by step, follow [Configure Session Capture](/client/js-sdk/session-capture).
 
-The browser SDK records the page's DOM with rrweb. Replay is buffered on the device by default. Accepted errors upload up to 10 minutes of buffered breadcrumbs; the built-in exception trigger also requests a 30-second replay clip, with a 5-second cooldown and at most 20 clips per session. An error inside the cooldown or past the limit still uploads its breadcrumbs, without a clip. The session page can show the surrounding uploaded segments and breadcrumbs.
+The browser SDK records the page's DOM with rrweb. Replay is buffered on the device by default. Accepted errors upload up to 10 minutes of buffered breadcrumbs; the built-in exception trigger also requests a replay clip of the last 30 seconds, with a 5-second cooldown and at most 20 clips per session. A clip is made of whole segments, the ones that ended in the last 30 seconds and the one in progress, so it can reach back up to 60 seconds. An error inside the cooldown or past the limit still uploads its breadcrumbs, without a clip. The session page can show the surrounding uploaded segments and breadcrumbs.
 
 rrweb is loaded the first time replay starts, so with a bundler a page whose replay is off never downloads or runs it. A failure inside the recorder is contained: the page's own calls go on as they would without it.
 
@@ -11,7 +11,7 @@ rrweb is loaded the first time replay starts, so with a bundler a page whose rep
 | Option                            | Default | Meaning                                                                                               |
 | --------------------------------- | ------- | ----------------------------------------------------------------------------------------------------- |
 | `sessionRecording`                | `true`  | Allow replay at all; remote settings cannot override `false`                                          |
-| `sessionRecordingSegmentDuration` | `30000` | Segment duration in milliseconds. Every segment starts with a full snapshot, so it replays on its own |
+| `sessionRecordingSegmentDuration` | `30000` | Segment duration in milliseconds, held between 5000 and 300000. Every segment starts with a full snapshot, so it replays on its own |
 | `recordAllSessions`               | `false` | Stream completed replay segments and breadcrumbs by default                                           |
 | `sessions`                        | `true`  | Report session lifecycle events, independently of replay                                              |
 
@@ -93,7 +93,7 @@ The values of form inputs are masked by default (`replay.maskAllInputs: true`). 
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `"off"`            | Every `img`, `picture`, SVG `image` and `<input type="image">` as an empty box of its size, without its URL                                                                                        |
 | `"wifi"` (default) | The pictures, loaded from their URLs when the replay plays; no pixels are uploaded                                                                                                                 |
-| `"always"`         | The same, plus a small copy of each picture the page may read (its own origin, or another one that serves it with CORS) in the recording, so the replay shows it even when the URL no longer works |
+| `"always"`         | The same, plus a small copy of each picture the page may read (its own origin, or another one that serves it with CORS) in the recording, so the replay shows it even when the URL no longer works. A picture from another origin is requested a second time, with CORS, to be copied |
 
 The recorder removes the `data:` images a page supplies itself from source attributes, source sets and stylesheets under every policy: they are pixels no policy allowed. An `<img>` whose `data:` source was removed keeps its box size, so the layout does not shift. Small vector icons are the exception: a `data:image/svg+xml` value of at most 4,096 characters (a checkbox tick, a close button, a select arrow) is kept under every policy.
 

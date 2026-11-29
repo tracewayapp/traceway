@@ -1,9 +1,9 @@
 The Flutter, Android and iOS SDKs take a wireframe frame by the same rules:
 
 - **At most `fps` a second**, 5 by default and at most 5. A higher value is held to 5, and the debug log says so once.
-- **Only when the screen changed.** Drawing, a touch or a navigation only marks the screen as changed, and the next capture, at most 200 ms later, reads it. A screen at rest takes no frames.
+- **Only when the screen changed.** Drawing, a touch or a navigation only marks the screen as changed, and the next capture, at most 200 ms later, reads it. A screen at rest takes no frames, and while a session streams, a segment's time in which nothing was recorded uploads nothing: a still screen costs its first segment only.
 - **One short step on the main thread** (the UI isolate in Flutter). A capture reads the screen there into a copy. Comparing it with the last frame, building the rrweb events, encoding pictures, compressing and assembling segments run off that thread: on a thread of the SDK's own on Android and iOS, and on background isolates in Flutter.
-- **At most 100 ms of that thread in any second.** When that is spent, or a capture is still being processed when the next one is due, that capture is dropped and the interval doubles, down to one capture a second. It comes back step by step when captures keep up. A capture never waits in a queue, and it always reads the screen as it is at that moment.
+- **A tenth of that thread at most.** A read starts only while the reads of the last second took under 100 ms. A read is not cut short once it started; one that goes past the 100 ms is paid back before the next (a 300 ms read is followed by 3 seconds without one), and one read stops at 3,000 views or nodes, recording a larger screen cut off there. A capture that is skipped or falls behind doubles the interval, down to one capture a second, and it comes back step by step when captures keep up. A capture never waits in a queue, and it always reads the screen as it is at that moment.
 - **Reported on the session.** Session events carry `traceway.replay.capture_rate`, the median captures a second over the seconds the screen changed, and `traceway.replay.dropped_captures`.
 
 What each SDK costs with these rules is on [SDK Performance](/learn/rum-performance).

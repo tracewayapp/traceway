@@ -31,7 +31,7 @@ The browser talks to Traceway over three channels, all authenticated with the pr
 
 | Channel | Endpoint | Format | Carries |
 |---|---|---|---|
-| Telemetry | `POST /api/otel/v1/logs`, `POST /api/otel/v1/traces`, `POST /api/otel/v1/metrics` | OTLP/HTTP | Exceptions, messages, console lines, navigation, clicks, web vitals, timings, app events and session start/end as log records; `fetch` and XHR as CLIENT spans; the aggregated [client metrics](/learn/client-metrics) |
+| Telemetry | `POST /api/otel/v1/logs`, `POST /api/otel/v1/traces`, `POST /api/otel/v1/metrics` | OTLP/HTTP JSON, gzipped where the browser has `CompressionStream` | Exceptions, messages, console lines, navigation, clicks, web vitals, timings, app events and session start/end as log records; `fetch` and XHR as CLIENT spans; the aggregated [client metrics](/learn/client-metrics) |
 | Replay | `POST /api/recordings` | gzipped JSON | Replay segments (rrweb events, or MP4 clips of the Flutter SDK's video replay), nothing else |
 | Control | `POST /api/otel/v1/opamp` | OpAMP over plain HTTP | The client's attributes up, its settings document and poll interval down |
 

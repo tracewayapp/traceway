@@ -5,7 +5,7 @@
 - A clip or a streamed segment carries at most 128 KiB of pictures, counting every copy in its snapshot and its changes. The SDKs handle a segment that would carry more in different ways:
   - **iOS** ends the streamed segment at that frame and starts the next one there, with its own allowance, so the pictures keep showing while a grid of pictures scrolls. This sends more. A clip that still carries more, a single screen with more pictures than that, shows placeholders.
   - **Android and Flutter** keep the segment and show placeholders for all of its pictures, with its layout, text and taps intact. The next segment starts with a fresh allowance.
-- A session uploads at most 4 MiB of pictures, counted in its replay budget. Past that, new images are placeholders.
+- A session encodes at most 4 MiB of pictures; past that, new images are placeholders. A picture is counted once, when it is encoded. This is not a cap on the upload: every segment starts with the whole screen, so a picture is sent again with each clip or segment that shows it, within the 128 KiB a segment carries and the session's 50 MiB of replay.
 - Pictures are encoded off the main thread, so the first frame that shows an image has its placeholder and a later frame the picture.
 - An image inside a mask is never captured: nothing of it is read or encoded.
-- Each session reports the policy it started with (`traceway.replay.images`) and the picture bytes it uploaded (`traceway.replay.image_bytes`).
+- Each session reports the policy it started with (`traceway.replay.images`) and the picture bytes it encoded (`traceway.replay.image_bytes`).

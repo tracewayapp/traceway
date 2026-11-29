@@ -7,7 +7,7 @@ Traceway's SDKs are built to stay out of your app's way. This page says what the
 ## The short version
 
 - **Replay works off your main thread.** On Android, iOS and Flutter the SDK reads the screen once per capture on the main (UI) thread, a read of about 1–2 ms on Android, 2–4 ms in Flutter and 8 ms on iOS on our test machines, and builds, compresses and uploads the frame on a thread of its own. In the browser, rrweb records page changes as they happen, and picture copies and compression run in a Web Worker.
-- **Hard limits.** At most 5 captures a second, only when something on screen changed, and at most 100 ms of main-thread time in any second. When your app is busy, the SDK skips captures and slows down instead of queueing work behind your code.
+- **Hard limits.** At most 5 captures a second, only when something on screen changed, and a tenth of the main thread at most: a read starts only while the last second's reads took under 100 ms, and a slower one is paid back before the next. When your app is busy, the SDK skips captures and slows down instead of queueing work behind your code.
 - **It never takes your app down.** Every SDK call, hook and timer contains its own failures. Your app's own errors and crashes still reach your handlers, unchanged.
 - **Without replay, close to nothing.** Errors, logs, traces and metrics added no main-thread time we could measure on any platform, and no CPU in the browser, on Android or in Flutter. On iOS the SDK holds about 25 MB of memory and added about 2 s of CPU over a 75-second scroll.
 

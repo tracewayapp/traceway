@@ -28,7 +28,7 @@ Session replay shows what the user saw before an error, or along a journey you c
 
 ## Step 1: Turn on replay and set the limits in the app
 
-A Flutter app records a **wireframe** by default: after a frame that changed something, at most 5 times a second, the SDK walks the widget tree and records what it paints as HTML, which the dashboard replays with the same rrweb player as a browser session. It works on every platform the SDK supports, needs no native code, and a segment is a few kilobytes.
+A Flutter app records a **wireframe** by default: after a frame that changed something, at most 5 times a second, the SDK walks the widget tree and records what it paints as HTML, which the dashboard replays with the same rrweb player as a browser session. It works on every platform the SDK supports, needs no native code, and a segment without pictures is a few kilobytes as uploaded.
 
 Replay is off until you turn it on with `screenCapture`:
 
@@ -153,7 +153,7 @@ What a Flutter wireframe shows of an image (`Image`, `RawImage`, `FadeInImage`, 
 | `wifi`           | unmetered (Wi‑Fi, Ethernet) | a small picture of its pixels, for network, asset, memory and file images alike                                                                                                                 |
 | `always`         | any                         | the same small picture                                                                                                                                                                          |
 
-**What Wi‑Fi only means in Flutter.** Flutter has no API for the network type, so the SDK guesses from the network interfaces that are up (`wlan*` and `eth*` on Android, `en0` on iOS, Wi‑Fi and Ethernet on desktop), and treats the network as metered until it knows. The guess takes a phone's shared hotspot for Wi‑Fi. When the app knows better, it answers itself with `isUnmeteredNetwork`, for example from `connectivity_plus`:
+**What Wi‑Fi only means in Flutter.** Flutter has no API for the network type, so the SDK guesses from the network interfaces that are up (`wlan*` and `eth*` on Android, `en0` on iOS, Wi‑Fi and Ethernet on desktop), and treats the network as metered until it knows. The guess reads the interfaces' names only: it takes a phone's shared hotspot for Wi‑Fi, and any `wlan*` interface with an address. The policy covers pictures only. When the app knows better, it answers itself with `isUnmeteredNetwork`, for example from `connectivity_plus`:
 
 ```dart
 TracewayOptions(

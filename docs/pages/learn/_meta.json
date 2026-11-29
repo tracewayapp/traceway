@@ -11,6 +11,7 @@
   "collector-symbolicator": { "display": "hidden" },
   "rum": "Real User Monitoring",
   "rum-best-practices": "RUM Best Practices",
+  "rum-performance": "SDK Performance",
   "sessions": "Sessions & Replay",
   "remote-config": "Remote SDK Config",
   "attributes": "Attributes",

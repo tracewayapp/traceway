@@ -45,20 +45,39 @@ Traceway is an **OpenTelemetry-native** observability platform. It combines **lo
 
 ## What's in the box
 
-- **Logs**: Structured, trace-linked, sub-second search. Native OTLP/HTTP ingest from any OTel SDK.
-- **Traces**: End-to-end span waterfalls across every service. Click a log, jump to its span.
-- **Endpoints**: Per-route latency percentiles (P50/P95/P99), throughput, and error rate, ranked by Apdex and a 5-factor impact score.
-- **Metrics**: Host, runtime, and custom metrics. Any dimension, any chart, with custom widget groups.
-- **Exceptions**: Stack traces are normalized, given a SHA-256 fingerprint, and grouped into ranked issues. Source-mapped (webpack, esbuild, Vite).
-- **Profiling** _(experimental)_: Flame graphs for CPU, heap, and goroutines with version-to-version diffing and a top-functions table. Ingests native Go pprof and OTLP profiles.
-- **Real User Monitoring**: How fast your site is for real visitors, which release made it slower, and who was affected. Core Web Vitals from every visit, release regression alerts and frontend SLOs. [More below](#real-user-monitoring).
-- **Session Replay**: Watch what the user did right before the error. Available for web (any JS framework) and Flutter.
-- **AI Observability**: LLM cost, tokens, latency, and full conversations across providers (OpenRouter and any OTel-compatible AI gateway). Calls group into conversations via `gen_ai.conversation.id`, tool calls are parsed from completions and rendered in the chat view, and multi-language content flagging catches conversations containing terms you care about. Per-customer analytics (conversation length, cost per conversation) key on `user.id`: set it to a stable customer identifier such as your account or tenant id, the same value across all of that user's conversations, never a session id.
-- **On-Call & Paging**: Rotation schedules with layers and overrides, escalation policies, and pages that escalate until someone acknowledges. Delivered via email, Slack, Pushover, Telegram, or SMS, with one-click acknowledge links that need no login.
-- **SLOs**: Service level objectives over any indicator Traceway already stores: endpoint availability or latency, any span filter (a queue consumer, an outbound call), task success, monitor uptime, a metric held under a limit per time slice, or crash-free sessions for browser and mobile projects. Rolling 7, 30 or 90 day windows, an error budget, burn rates, and multi-window burn-rate alerts with recovery notices, all computed from precomputed buckets rather than raw scans.
-- **Fleet Overview**: One organization-wide page above every project: each reporting instance with live CPU, memory, disk and network, plus issues, monitors and open pages across all projects. Kubernetes nodes group by cluster, and a single `kubectl apply` instruments a whole cluster.
+All of it. One MIT repo, no paid tier holding the good parts back.
 
-Plus: background-task (job) monitoring, configurable alerts (Slack / GitHub / email / webhook / Pushover / Telegram), multi-tenant orgs with role-based access, and a per-endpoint slow-threshold override.
+- **Logs**: trace-linked, sub-second search
+- **Traces**: one waterfall across every service
+- **Span explorer**: filter every span by any attribute
+- **Endpoints**: P50/P95/P99, Apdex, impact score
+- **Metrics**: host, runtime, custom
+- **Dashboards**: templates, Grafana import, embeddable
+- **Exceptions**: grouped into ranked issues
+- **Symbolication**: source maps, dSYM, R8, Dart
+- **Mobile crashes**: native crashes, ANRs, app hangs
+- **Profiling** _(experimental)_: flame graphs, version diffs
+- **RUM**: Core Web Vitals from every visit
+- **Release regressions**: one alert when a release gets slower
+- **Session replay**: web, Flutter, iOS, Android
+- **Remote SDK config**: change what clients collect, no new build
+- **AI observability**: cost, tokens, conversations, tool calls
+- **Background jobs**: every run, traced
+- **Uptime monitors**: HTTP, TCP, browser checks
+- **Status pages**: public, branded, on your domain
+- **Incidents & post-mortems**: public updates, internal write-ups
+- **Alerts**: Slack, email, webhook, GitHub, Telegram, Pushover
+- **On-call**: schedules, overrides, escalations, SMS
+- **SLOs**: error budgets, burn-rate alerts
+- **Fleet overview**: every server, every project, one page
+- **Kubernetes**: one `kubectl apply` per cluster
+- **Agent skills, CLI, MCP**: your agent debugs production
+- **Auto-fix**: error in, pull request out
+- **[AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent)**: answers pages with tested pull requests
+- **SSO**: Google, GitHub, any OIDC provider
+- **Self-hosting**: one container, or ClickHouse at scale
+
+29 products. You were about to buy most of them separately. [See what you stop paying for](#what-you-stop-paying-for).
 
 ## AI-First
 
@@ -206,7 +225,7 @@ Go applications use OpenTelemetry too. Point [opentelemetry-go](https://github.c
 
 ### Frontend
 
-> Session Replay is included with every frontend integration, and with Flutter too.
+> Session Replay is included with every frontend integration, and with Flutter, iOS and Android too.
 
 A full-stack framework has two halves and two Traceway projects. Next.js and Remix use the React integration below for the browser, SvelteKit uses Svelte, and Nuxt uses Vue. Their server half is a separate OpenTelemetry project from the table above. See [Project Structure](https://docs.tracewayapp.com/learn/projects).
 
@@ -261,6 +280,26 @@ A full-stack framework has two halves and two Traceway projects. Next.js and Rem
 <td width="50%" valign="top"><b>Exceptions: fingerprinted & ranked</b><br><img src="./.github/screenshots/issues.png" alt="Exceptions" /></td>
 </tr>
 </table>
+
+## What you stop paying for
+
+Some of these send an invoice. The rest cost you weekends. One MIT repo replaces all of them: self-host it for $0, or pay one bill on [Traceway Cloud](https://cloud.tracewayapp.com).
+
+| You replace | Because the box has |
+| --- | --- |
+| Sentry | Exceptions, symbolication, mobile crashes |
+| Datadog, New Relic, Dash0 | Logs, traces, metrics, endpoints, automatic error detection (endpoints ranked by impact) |
+| ELK Stack, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
+| Grafana Cloud | Dashboards |
+| SpeedCurve | RUM, release regressions |
+| LogRocket | Session replay |
+| Langfuse | AI observability |
+| Pingdom, Uptime Kuma | Uptime monitors |
+| Statuspage | Status pages |
+| PagerDuty | On-call |
+| incident.io | Incidents & post-mortems |
+| Nobl9 | SLOs |
+| Resolve AI, Traversal, Cleric, Datadog Bits AI SRE | [AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent), agent skills, CLI, MCP |
 
 ## Tech Stack
 

@@ -267,8 +267,8 @@ func (c *dashboardTemplateController) Install(ctx *gin.Context) {
 
 // mobileFrameworks get the Mobile Performance template. Flutter has its own template: its
 // SDK measures no ANRs or out-of-memory kills, and an unhandled Dart error is not a crash.
-// React Native has none: its SDK reports sessions and requests, but no app start, screen
-// display, frame, hang or crash metrics, which is what most of the template charts.
+// React Native has its own too: its SDK reports sessions, users, crashes and requests, and
+// none of the start, screen, frame, hang and memory metrics the native SDKs measure.
 var mobileFrameworks = map[string]bool{"ios": true, "android": true}
 
 func defaultTemplateKeysForFramework(framework string) []string {
@@ -285,6 +285,8 @@ func defaultTemplateKeysForFramework(framework string) []string {
 		return []string{"browser-performance"}
 	case framework == "flutter":
 		return []string{"flutter-performance"}
+	case framework == "react-native":
+		return []string{"react-native-performance"}
 	case mobileFrameworks[framework]:
 		return []string{"mobile-performance"}
 	default:

@@ -12,11 +12,13 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/sdkconfig"
 )
 
-// EnsureClientDefault also covers the Flutter, Android and iOS projects seeded by embedded servers.
+// EnsureClientDefault also covers the Flutter, React Native, Android and iOS projects seeded by embedded servers.
 func EnsureClientDefault(tx *sql.Tx, project *models.Project) error {
 	switch project.Framework {
 	case "flutter":
 		return ensurePerformanceDashboard(tx, project, "flutter-performance")
+	case "react-native":
+		return ensurePerformanceDashboard(tx, project, "react-native-performance")
 	case "android", "ios":
 		return ensurePerformanceDashboard(tx, project, "mobile-performance")
 	}

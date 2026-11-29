@@ -30,6 +30,27 @@ func TestSeedFlutterProjectInstallsPerformanceDashboard(t *testing.T) {
 	}
 }
 
+func TestSeedReactNativeProjectInstallsItsPerformanceDashboard(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	opts := &options{}
+	WithDefaultUser("owner@example.test", "test-password")(opts)
+	WithDefaultProject("Shop App", "react-native", "shop-token")(opts)
+	if err := seed(opts); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	err := db.DB.QueryRow(`SELECT COUNT(*) FROM projects p
+		JOIN project_dashboards pd ON pd.project_id = p.id
+		JOIN dashboards d ON d.id = pd.dashboard_id
+		WHERE p.name = 'Shop App' AND d.template_key = 'react-native-performance'`).Scan(&count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("seed installed %d React Native Performance dashboards, want 1", count)
+	}
+}
+
 func TestSeedAndroidAndIOSProjectsInstallTheMobilePerformanceDashboard(t *testing.T) {
 	for _, framework := range []string{"android", "ios"} {
 		t.Run(framework, func(t *testing.T) {

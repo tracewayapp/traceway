@@ -15,7 +15,7 @@ These pages describe version 2.1.0, which is a new SDK: 1.x and 2.0 posted repor
 - Taps that name the view: every tap is recorded with the selector, `testID`, text and label of the view that was touched
 - Sessions, with the attributes the app sets, and the screens the app reports with `recordNavigation`
 - Network requests as client spans, with W3C `traceparent` propagation to your backend
-- Metrics aggregated on the device: sessions, request durations, failures and sizes by host, and your own `metric()` and `count()`
+- Metrics aggregated on the device: sessions, users, crashes, request durations, failures and sizes by host, and your own `metric()` and `count()`; they fill the project's **React Native Performance** dashboard
 - Source maps for release builds, resolved on the server
 
 ## Requirements
@@ -377,13 +377,18 @@ A string names the URLs that start with it, a `RegExp` those it matches. No URL 
 
 The SDK aggregates these metrics on the device and uploads them every 5 minutes and when the app goes to the background:
 
-| Metric                                  | What it measures                                |
-| --------------------------------------- | ----------------------------------------------- |
-| `app.session`                           | sessions                                        |
-| `app.request.duration`                  | request durations, by host                      |
-| `app.request.failed`                    | failed requests, by host                        |
-| `app.request.bytes`                     | request sizes, by host                          |
-| your own, with `metric()` and `count()` | a distribution or a count under a name of yours |
+| Metric                                  | What it measures                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------ |
+| `app.session`                           | sessions                                                                 |
+| `app.user`                              | users: each installation is counted once per UTC day                     |
+| `app.user.affected` (`issue`)           | users who had a `crash` or a `failed_request` that day                   |
+| `app.crash`                             | crashes: a fatal JavaScript error, which ends the app in a release build |
+| `app.request.duration` (`host`)         | request durations                                                        |
+| `app.request.failed` (`host`)           | failed requests, as a ratio of all requests (`app.request.failed.total`) |
+| `app.request.bytes` (`host`)            | request sizes                                                            |
+| your own, with `metric()` and `count()` | a distribution or a count under a name of yours                          |
+
+Every metric carries the release (`service.version`), the environment, the operating system (`os.name`, `android` or `ios`, and `os.major`), and the device's form factor and class, so a dashboard can filter and group by them.
 
 ```ts
 import { metric, count, setMetricDimension } from "@tracewayapp/react-native";
@@ -395,7 +400,9 @@ setMetricDimension("plan", "pro");
 
 Names are lowercase and dotted and cannot start with `app.`, `browser.`, `traceway.` or `custom.`; a metric takes two dimensions at most. Aggregates are uploaded whatever the mode of the events they were measured from, and carry no session, user or instance ID.
 
-The SDK does not measure app start, screen display times, frames, hangs or crashes, which the native [Android](/client/android#app-performance-metrics) and [iOS](/client/ios#app-performance-metrics) SDKs report. A React Native project therefore gets no default dashboard: chart its metrics on a dashboard of your own under **Dashboards**. See [Client Metrics](/learn/client-metrics).
+They fill the project's **React Native Performance** dashboard, which a React Native project is created with: sessions (also by OS), users, users affected, crashes (also by release), request duration (also by release, OS, host and country) and failed requests. See [Dashboards](/learn/dashboards#built-in-templates) and [Client Metrics](/learn/client-metrics).
+
+The SDK does not measure app start, screen display times, slow and frozen frames, hangs, ANRs, out-of-memory kills or memory. Those are measured by the clients of the native [Android](/client/android#app-performance-metrics) and [iOS](/client/ios#app-performance-metrics) SDKs, which the React Native SDK does not start: it embeds their wireframe recorders only.
 
 ## Options
 
@@ -492,7 +499,7 @@ After `TracewayProvider` mounts or `init()` runs, with no further code:
 - **Logs**: `console.debug`, `console.log`, `console.info`, `console.warn` and `console.error` calls.
 - **Taps**: every tap the native touch tracker sees, with the selector, class, `testID`, shown text and label of the view (`browser.user_action.click`, with `app.widget.*` and `app.screen.coordinate.*` attributes).
 - **Network**: every `XMLHttpRequest`, and so every `fetch` and axios request.
-- **Metrics**: `app.session`, `app.request.duration`, `app.request.failed` and `app.request.bytes`.
+- **Metrics**: `app.session`, `app.user`, `app.user.affected`, `app.crash`, `app.request.duration`, `app.request.failed` and `app.request.bytes`.
 - **Replay**, in a build that contains the native module.
 
 Screens are not captured automatically: call `recordNavigation` (see [Naming screens](#naming-screens)). Breadcrumbs (logs, screens, taps, requests, actions) wait in the buffer and show on the session timeline next to the exception that flushed them.
@@ -536,7 +543,7 @@ The API has the names of the [browser](/client/js-sdk), [Android](/client/androi
 - **Screens** are reported by the app with `recordNavigation`. The native SDKs record activities, fragments and view controllers without code.
 - **Selectors** of click steps are compared with the selector recorded for the tap, not evaluated against the view tree (see [Naming views](#naming-views)).
 - **Masks** are a component, `TracewayMask`, or a `testID` (`traceway-mask`, `traceway-blank`).
-- **Metrics**: sessions, requests and your own. App start, screen display times, frames, hangs, crashes, ANRs and memory are measured only by the native SDKs.
+- **Metrics**: sessions, users, crashes (fatal JavaScript errors), requests and your own, on the **React Native Performance** dashboard. App start, screen display times, frames, hangs, ANRs, out-of-memory kills and memory are measured only by the native SDKs.
 - **Crashes**: fatal JavaScript errors only. Native crashes, ANRs and app hangs are not reported.
 - **Unsent telemetry** is kept in memory, not on disk, so what is queued when the app is killed is lost. The Android recorder still stores the clip of a fatal error on disk.
 - **Other OpenTelemetry providers**: the SDK sends to a Traceway server only.

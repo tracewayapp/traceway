@@ -26,7 +26,8 @@
 	import { api } from '$lib/api';
 	import {
 		projectsState,
-		isBrowserFramework,
+		clientScopeMetrics,
+		defaultClientDashboard,
 		isFrontendFramework
 	} from '$lib/state/projects.svelte';
 	import { getTimezone } from '$lib/state/timezone.svelte';
@@ -205,14 +206,7 @@
 	const isClientProject = $derived(
 		!!projectsState.currentProject && isFrontendFramework(projectsState.currentProject.framework)
 	);
-	const isBrowserProject = $derived(
-		!!projectsState.currentProject && isBrowserFramework(projectsState.currentProject.framework)
-	);
-	const scopeMetrics = $derived(
-		isBrowserProject
-			? ['browser.page_view', 'browser.web_vital.lcp']
-			: ['app.session', 'app.start.duration']
-	);
+	const scopeMetrics = $derived(clientScopeMetrics(projectsState.currentProject?.framework));
 	const scopeTagFilters = $derived.by((): Record<string, string> => {
 		const filters: Record<string, string> = {};
 		if (serverScope) filters.server_name = serverScope;
@@ -464,20 +458,12 @@
 		tabDropIndex = null;
 	}
 
-	// A client project created before its default dashboard existed (or by a seed) has none assigned. React Native
-	// has no default: its SDK reports too few of the app.* metrics the Mobile Performance dashboard charts.
+	// A client project created before its default dashboard existed (or by a seed) has none assigned.
 	const canInstallDefaultDashboard = $derived(
-		isClientProject &&
-			projectsState.currentProject?.framework !== 'react-native' &&
-			projectsState.canWriteCurrentProject
+		isClientProject && projectsState.canWriteCurrentProject
 	);
-	const isFlutterProject = $derived(projectsState.currentProject?.framework === 'flutter');
-	const defaultDashboardName = $derived(
-		isBrowserProject
-			? 'Web Performance'
-			: isFlutterProject
-				? 'Flutter Performance'
-				: 'Mobile Performance'
+	const defaultDashboard = $derived(
+		defaultClientDashboard(projectsState.currentProject?.framework)
 	);
 	let installingDefaults = $state(false);
 
@@ -1209,12 +1195,8 @@
 		/>
 	{:else if dashboards.length === 0 && canInstallDefaultDashboard}
 		<EmptyState
-			message={isBrowserProject
-				? "No dashboards yet. Web Performance charts the web vitals, route changes and main-thread blocking this project's SDK reports, as percentiles over every page view."
-				: isFlutterProject
-					? 'No dashboards yet. Flutter Performance charts the app start, screen display times, frames, hangs, unhandled errors, memory and requests the Flutter SDK measures, over every session.'
-					: 'No dashboards yet. Mobile Performance charts app start, screen display times, frames, hangs and crashes, as percentiles over every session.'}
-			actionLabel={installingDefaults ? 'Adding…' : `Add ${defaultDashboardName} Dashboard`}
+			message={`No dashboards yet. ${defaultDashboard.description}`}
+			actionLabel={installingDefaults ? 'Adding…' : `Add ${defaultDashboard.name} Dashboard`}
 			onAction={() => {
 				if (!installingDefaults) void installDefaultDashboards();
 			}}

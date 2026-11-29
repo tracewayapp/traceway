@@ -116,6 +116,49 @@ export function isProjectViewAvailable(fw: Framework, pathname: string): boolean
 	return true;
 }
 
+/**
+ * The dashboard a browser or mobile project starts with, as the Dashboards page offers it to a project that has
+ * none. The server installs it by the project's framework (`defaultTemplateKeysForFramework`).
+ */
+export function defaultClientDashboard(fw: Framework | undefined): {
+	name: string;
+	description: string;
+} {
+	if (fw && isBrowserFramework(fw))
+		return {
+			name: 'Web Performance',
+			description:
+				"Web Performance charts the web vitals, route changes and main-thread blocking this project's SDK reports, as percentiles over every page view."
+		};
+	if (fw === 'flutter')
+		return {
+			name: 'Flutter Performance',
+			description:
+				'Flutter Performance charts the app start, screen display times, frames, hangs, unhandled errors, memory and requests the Flutter SDK measures, over every session.'
+		};
+	if (fw === 'react-native')
+		return {
+			name: 'React Native Performance',
+			description:
+				'React Native Performance charts the sessions, users, crashes and requests the React Native SDK measures, by release, operating system, host and country.'
+		};
+	return {
+		name: 'Mobile Performance',
+		description:
+			'Mobile Performance charts app start, screen display times, frames, hangs and crashes, as percentiles over every session.'
+	};
+}
+
+/**
+ * The metrics whose dimension values fill a client project's release, OS and country filters: two its SDK sends.
+ * The React Native SDK measures no app start.
+ */
+export function clientScopeMetrics(fw: Framework | undefined): string[] {
+	if (fw && isBrowserFramework(fw)) return ['browser.page_view', 'browser.web_vital.lcp'];
+	if (fw === 'react-native') return ['app.session', 'app.request.duration'];
+	return ['app.session', 'app.start.duration'];
+}
+
 export function isBackendFramework(fw: Framework): boolean {
 	return !isFrontendFramework(fw);
 }

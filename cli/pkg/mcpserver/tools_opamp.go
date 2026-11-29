@@ -11,7 +11,7 @@ import (
 
 func (s *server) addOpampReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_sdk_config_rules", OutputSchema: passThroughSchema,
-		Description: "List ordered OpAMP SDK rules, including conditions, settings and updatedAt. Later matching rules win. Browser, Flutter, iOS and Android projects only (SDK 2.x); inspect before changing collection.", Annotations: readOnly()}, s.listSDKConfigRules)
+		Description: "List ordered OpAMP SDK rules, including conditions, settings and updatedAt. Later matching rules win. Browser, Flutter, iOS, Android and React Native projects only (SDK 2.x); inspect before changing collection.", Annotations: readOnly()}, s.listSDKConfigRules)
 	mcp.AddTool(srv, &mcp.Tool{Name: "preview_sdk_config", OutputSchema: passThroughSchema,
 		Description: "Evaluate saved OpAMP rules for client attributes and optional instance UID. Returns effective settings, matched rules, plan limits, config hash and heartbeat interval. Read-only; this does not prove a client has applied the config.", Annotations: readOnly()}, s.previewSDKConfig)
 }

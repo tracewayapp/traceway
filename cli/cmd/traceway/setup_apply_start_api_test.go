@@ -348,7 +348,8 @@ func TestCloudResetsWhitespaceSeparatedGradleURL(t *testing.T) {
 	}
 }
 
-func TestSetupApplyReactNativeGetsAConnectionString(t *testing.T) {
+// @tracewayapp/react-native 2.1 starts from the token (and baseUrl off Cloud), like the other SDKs.
+func TestSetupApplyReactNativeGetsTheTokenAndURL(t *testing.T) {
 	setupTestEnvIsolation(t)
 	selfHosted := "https://traceway.acme.test"
 	server := newSetupTestServerWith(t, 0, selfHosted, []map[string]any{
@@ -358,33 +359,35 @@ func TestSetupApplyReactNativeGetsAConnectionString(t *testing.T) {
 
 	dir := t.TempDir()
 	planPath := writePlan(t, dir, map[string]any{"url": server.URL, "projects": []map[string]any{
-		{"name": "App", "framework": "react-native", "envFile": ".env", "envVar": "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING",
-			"deployment": map[string]any{"platform": "EAS", "instructions": "eas env:create --name EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING --value <token>"}},
+		{"name": "App", "framework": "react-native", "envFile": ".env.local", "envVar": "EXPO_PUBLIC_TRACEWAY_TOKEN",
+			"deployment": map[string]any{"platform": "EAS", "instructions": "eas env:create --name EXPO_PUBLIC_TRACEWAY_TOKEN --value <token>"}},
 	}})
 	stdout, stderr, err := runCmd(t, testSetupToken+"\n", "setup", "apply", "--plan", planPath, "--token-stdin", "--output", "table")
 	if err != nil {
 		t.Fatalf("setup apply failed: %v\nstderr: %s", err, stderr.String())
 	}
-	want := "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING=tok_rn-secret@https://traceway.acme.test/api/report\n"
-	if got := readFile(t, filepath.Join(dir, ".env")); got != want {
-		t.Errorf("self-hosted env = %q, want %q: @tracewayapp/react-native starts only from a connection string", got, want)
+	want := "EXPO_PUBLIC_TRACEWAY_TOKEN=tok_rn-secret\nEXPO_PUBLIC_TRACEWAY_URL=https://traceway.acme.test\n"
+	if got := readFile(t, filepath.Join(dir, ".env.local")); got != want {
+		t.Errorf("self-hosted env = %q, want %q", got, want)
 	}
-	if strings.Contains(stdout.String(), "the server URL") {
-		t.Errorf("a connection string carries the server, so the deployment needs no URL variable: %s", stdout.String())
+	if !strings.Contains(stdout.String(), "add EXPO_PUBLIC_TRACEWAY_TOKEN and EXPO_PUBLIC_TRACEWAY_URL (the server URL) to EAS") {
+		t.Errorf("off Traceway Cloud the deployment needs the server URL next to the token: %s", stdout.String())
 	}
 
-	p := client.SetupPlanProject{Name: "App", Framework: "react-native", EnvFile: ".env", EnvVar: "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING"}
+	p := client.SetupPlanProject{Name: "App", Framework: "react-native", EnvFile: ".env.local", EnvVar: "EXPO_PUBLIC_TRACEWAY_TOKEN"}
 	cloudDir := t.TempDir()
 	if err := applyEnvWrites(cloudDir, setupEnvWrites(p, "tok", cloud)); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, filepath.Join(cloudDir, ".env")); got != "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING=tok@"+cloud+"/api/report\n" {
-		t.Errorf("cloud env = %q, want the connection string", got)
+	if got := readFile(t, filepath.Join(cloudDir, ".env.local")); got != "EXPO_PUBLIC_TRACEWAY_TOKEN=tok\n" {
+		t.Errorf("cloud env = %q, want the token alone", got)
 	}
 
-	p.EnvFormat = envFormatToken
-	if writes := setupEnvWrites(p, "tok", cloud); writes[0].value != "tok" {
-		t.Errorf("an explicit token format is kept: %+v", writes)
+	// An app that stays on the 1.x SDK asks for the connection string.
+	p.EnvVar, p.EnvFormat = "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING", envFormatConnectionString
+	writes := setupEnvWrites(p, "tok", cloud)
+	if len(writes) != 1 || writes[0].value != "tok@"+cloud+"/api/report" {
+		t.Errorf("an explicit connection string format is kept: %+v", writes)
 	}
 }
 
@@ -444,7 +447,7 @@ func TestSetupApplyHelpDescribesWhatIsWritten(t *testing.T) {
 	help := strings.Join(strings.Fields(newSetupApplyCmd().Long), " ")
 	for _, want := range []string{
 		"<token>@<server>/api/report",
-		"\"react-native\" project gets a connection string",
+		"envFormat \"connectionString\" (deprecated, from 1.x plans)",
 		"a URL variable already in the file is reset to https://cloud.tracewayapp.com",
 	} {
 		if !strings.Contains(help, want) {

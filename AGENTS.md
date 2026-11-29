@@ -493,7 +493,7 @@ const handleClick = createRowClickHandler('/issues/abc123', 'preset', 'from', 't
 /status/[slug]              Public status page (light standalone design, no auth, raw fetch, listed in isPublicPath)
 /embed/dashboard            Shared dashboard (`?dashboard=<uuid>#token=<jwt>`, optional `&theme=light|dark`): read-only, no auth, frameable, raw fetch with the token as bearer, in PUBLIC_PATHS. See "Shared dashboards" under Dashboards & Templates
 /connection                 SDK integration guide
-/data-collection            Remote SDK config: rules and captures for browser, Flutter, iOS and Android projects (`SDK_CONFIG_FRAMEWORKS`; other projects see an empty state)
+/data-collection            Remote SDK config: rules and captures for browser, Flutter, iOS, Android and React Native projects (`SDK_CONFIG_FRAMEWORKS`; other projects see an empty state)
 ```
 
 ### UI Components

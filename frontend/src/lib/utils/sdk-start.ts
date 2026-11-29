@@ -66,7 +66,12 @@ export function usesStartApi(framework: Framework): boolean {
 }
 
 function isMobileStartFramework(framework: Framework): boolean {
-	return framework === 'flutter' || framework === 'android' || framework === 'ios';
+	return (
+		framework === 'flutter' ||
+		framework === 'android' ||
+		framework === 'ios' ||
+		framework === 'react-native'
+	);
 }
 
 /** An .xcconfig file reads `//` as the start of a comment; `/$()/` expands to `//` in the build setting. */
@@ -172,6 +177,20 @@ export function getStartConfigFiles(
 					].join('\n'),
 					language: 'xml',
 					secret: false
+				}
+			];
+		case 'react-native':
+			return [
+				{
+					title: '.env.local',
+					description:
+						'Expo exposes EXPO_PUBLIC_ variables to the app. Without Expo, pass the same values from the configuration your app already has.',
+					code: envLines([
+						['EXPO_PUBLIC_TRACEWAY_TOKEN', value],
+						['EXPO_PUBLIC_TRACEWAY_URL', url]
+					]),
+					language: 'ini',
+					secret: true
 				}
 			];
 		default:
@@ -340,6 +359,17 @@ struct MyApp: App {
             ContentView()
         }
     }
+}`;
+
+		case 'react-native':
+			return `import { TracewayProvider } from "@tracewayapp/react-native";
+
+export default function App() {
+  return (
+${reactProvider('process.env.EXPO_PUBLIC_TRACEWAY_TOKEN', 'process.env.EXPO_PUBLIC_TRACEWAY_URL', selfHosted, '    ')}
+      <RootNavigator />
+    </TracewayProvider>
+  );
 }`;
 
 		default:

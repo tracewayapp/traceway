@@ -18,6 +18,8 @@
 		BROWSER_METRIC_NAMES,
 		MOBILE_METRIC_NAMES,
 		MOBILE_METRIC_PRESETS,
+		REACT_NATIVE_METRIC_NAMES,
+		REACT_NATIVE_METRIC_PRESETS,
 		BROWSER_METRIC_PRESETS,
 		type BrowserMetricPreset
 	} from './browser-metric-presets';
@@ -204,8 +206,21 @@
 			? ruleTypeOptions.filter((o) => frontendRuleTypes.has(o.value))
 			: ruleTypeOptions
 	);
-	const metricPresets = $derived(isBrowserProject ? BROWSER_METRIC_PRESETS : MOBILE_METRIC_PRESETS);
-	const metricNames = $derived(isBrowserProject ? BROWSER_METRIC_NAMES : MOBILE_METRIC_NAMES);
+	const isReactNativeProject = $derived(projectsState.currentProject?.framework === 'react-native');
+	const metricPresets = $derived(
+		isBrowserProject
+			? BROWSER_METRIC_PRESETS
+			: isReactNativeProject
+				? REACT_NATIVE_METRIC_PRESETS
+				: MOBILE_METRIC_PRESETS
+	);
+	const metricNames = $derived(
+		isBrowserProject
+			? BROWSER_METRIC_NAMES
+			: isReactNativeProject
+				? REACT_NATIVE_METRIC_NAMES
+				: MOBILE_METRIC_NAMES
+	);
 
 	function applyBrowserMetricPreset(preset: BrowserMetricPreset) {
 		metricName = preset.metricName;

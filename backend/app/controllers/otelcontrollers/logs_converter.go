@@ -224,10 +224,12 @@ func (l logIssue) row(projectId uuid.UUID, stackTrace, hash string, isMessage bo
 	}
 }
 
-// tracewaySDKScopes are the instrumentation scopes of Traceway's own SDKs: the browser, Flutter, iOS and Android
-// SDKs. The session page shows their version, which tells whether a client applies remote collection settings.
+// tracewaySDKScopes are the instrumentation scopes of Traceway's own SDKs: the browser, Flutter, iOS, Android and
+// React Native SDKs. The session page shows their version, which tells whether a client applies remote collection
+// settings.
 var tracewaySDKScopes = map[string]bool{
 	"@tracewayapp/frontend": true, "traceway-flutter": true, "traceway-ios": true, "traceway-android": true,
+	"@tracewayapp/react-native": true,
 }
 
 // sessionFromLog turns a lifecycle event into a session upsert. Every event must name the session's start: on

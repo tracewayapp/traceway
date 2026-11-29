@@ -6,7 +6,7 @@ function text(value: unknown): string {
 }
 
 /**
- * A tap from an app SDK (Flutter, iOS, Android) in one line: the recorded selector, what the control shows when
+ * A tap from an app SDK (Flutter, iOS, Android, React Native) in one line: the recorded selector, what the control shows when
  * the selector does not already say it, and the screen, e.g. `Tap MaterialButton#pay “Pay now” on /Checkout`.
  * The data is a click row of the session timeline: `selector`, `tag`, `id`, `text`, `label`, `screen`.
  */

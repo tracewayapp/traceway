@@ -27,7 +27,11 @@
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
 	import { ArrowRight, Radar } from '@lucide/svelte';
 	import SdkCaptureDialog from '$lib/components/sdk-config/sdk-capture-dialog.svelte';
-	import { sdkPlatform, SDK_PLATFORM_NAMES } from '$lib/components/sdk-config/sdk-config';
+	import {
+		sdkGenerations,
+		sdkPlatform,
+		SDK_PLATFORM_NAMES
+	} from '$lib/components/sdk-config/sdk-config';
 	import { SDK_CONFIG_FRAMEWORKS } from '$lib/state/projects.svelte';
 	import type {
 		SessionActionEvent,
@@ -201,7 +205,7 @@
 		sdkVersion
 			? `${SDK_PLATFORM_NAMES[platform]} ${sdkVersion}`
 			: session?.attributes?.['traceway.sdk.generation'] === '1'
-				? `${SDK_PLATFORM_NAMES[platform]} v1 · legacy ingestion`
+				? `${SDK_PLATFORM_NAMES[platform]} ${sdkGenerations(platform).legacy} · legacy ingestion`
 				: 'Not reported'
 	);
 	// The replay-image policy the SDK applied and the image data it sent, shown only when the session reported them.

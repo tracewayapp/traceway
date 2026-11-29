@@ -143,8 +143,8 @@
 		replayRef?.seek(offsetMs);
 	}
 
-	// The OpenTelemetry SDKs (browser, Flutter, iOS, Android) report whole sessions, so an occurrence links to its session
-	// page.
+	// The OpenTelemetry SDKs (browser, Flutter, iOS, Android, React Native) report whole sessions, so an occurrence
+	// links to its session page.
 	const hasFullSessions = $derived(
 		!!projectsState.currentProject &&
 			(isBrowserFramework(projectsState.currentProject.framework) ||

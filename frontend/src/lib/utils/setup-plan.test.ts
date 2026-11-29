@@ -44,22 +44,22 @@ describe('credentialValue', () => {
 		);
 	});
 
-	it('is a connection string for React Native, whose SDK starts from nothing else', () => {
+	it('is the token for React Native, whose 2.1 SDK starts like the others', () => {
 		const reactNative: SetupPlanProject = {
 			name: 'App',
 			framework: 'react-native',
-			envVar: 'EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING'
+			envVar: 'EXPO_PUBLIC_TRACEWAY_TOKEN'
 		};
-		expect(credentialValue(reactNative, project('https://cloud.tracewayapp.com'))).toBe(
-			'tok@https://cloud.tracewayapp.com/api/report'
-		);
-		expect(credentialValue(reactNative, project('https://traceway.acme.test/'))).toBe(
+		expect(credentialValue(reactNative, project('https://cloud.tracewayapp.com'))).toBe('tok');
+		expect(credentialValue(reactNative, project('https://traceway.acme.test/'))).toBe('tok');
+		expect(urlEnvVar(reactNative, 'https://cloud.tracewayapp.com')).toBeNull();
+		expect(urlEnvVar(reactNative, 'https://traceway.acme.test')).toBe('EXPO_PUBLIC_TRACEWAY_URL');
+		// A plan for an app that stays on the 1.x SDK asks for the connection string.
+		const legacy: SetupPlanProject = { ...reactNative, envFormat: 'connectionString' };
+		expect(credentialValue(legacy, project('https://traceway.acme.test/'))).toBe(
 			'tok@https://traceway.acme.test/api/report'
 		);
-		expect(urlEnvVar(reactNative, 'https://traceway.acme.test')).toBeNull();
-		expect(
-			credentialValue({ ...reactNative, envFormat: 'token' }, project('https://traceway.acme.test'))
-		).toBe('tok');
+		expect(urlEnvVar(legacy, 'https://traceway.acme.test')).toBeNull();
 	});
 });
 

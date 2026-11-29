@@ -50,7 +50,7 @@ Differences from the CLI:
 - Login, logout, and profile management are CLI-only (`traceway login` in a terminal); the MCP server uses the credentials stored by the CLI.
 - Shell-piping recipes (`jq` filters) in the knowledge files describe CLI usage; with MCP tools, read the same fields from the structured tool result instead.
 
-OpAMP collection (browser, Flutter, iOS and Android projects): `opamp rules list` maps to `list_sdk_config_rules`; `opamp preview --file client.json` maps to `preview_sdk_config`. These read saved rules and effective settings. Rule mutations require the separate write CLI/server and its write skill.
+OpAMP collection (browser, Flutter, iOS, Android and React Native projects): `opamp rules list` maps to `list_sdk_config_rules`; `opamp preview --file client.json` maps to `preview_sdk_config`. These read saved rules and effective settings. Rule mutations require the separate write CLI/server and its write skill.
 
 ## Dashboard authoring
 

@@ -31,6 +31,7 @@
 		getFrameworkCode,
 		getInstallCommand,
 		getInstallLanguage,
+		getInstallNote,
 		getFrameworkLabel
 	} from '$lib/utils/framework-code';
 	import { getStartConfigFiles, getStartVariants, type StartVariant } from '$lib/utils/sdk-start';
@@ -154,9 +155,11 @@ service:
 		else if (fw === 'ios') suffix = ' using Swift Package Manager';
 		else if (fw === 'flutter') suffix = ' using pub';
 		else if (fw === 'android') suffix = ' using Gradle';
+		else if (fw === 'react-native') suffix = ' using npm, then the iOS pod';
 		else if (!isJs) suffix = ' using go get';
 		return `Install the required packages${suffix}.`;
 	});
+	const installNote = $derived(projectWithToken ? getInstallNote(projectWithToken.framework) : '');
 	const showSymbolUpload = $derived(
 		projectWithToken ? supportsSymbolUpload(projectWithToken.framework) : false
 	);
@@ -246,12 +249,6 @@ service:
 					<CardDescription>
 						Add Traceway to your application with just a few lines of code.
 					</CardDescription>
-					{#if projectWithToken.framework === 'react-native'}
-						<p class="text-sm text-muted-foreground">
-							The React Native SDK keeps its 1.x API in 2.x: it starts from a connection string, not
-							from a token and a URL.
-						</p>
-					{/if}
 				</CardHeader>
 				<CardContent>
 					<div class="space-y-4">
@@ -274,6 +271,9 @@ service:
 				</CardHeader>
 				<CardContent>
 					<CopyableCodeBlock code={installCommand} language={installLanguage} />
+					{#if installNote}
+						<p class="mt-2 text-sm text-muted-foreground">{installNote}</p>
+					{/if}
 				</CardContent>
 			</Card>
 			{#if showSymbolUpload}

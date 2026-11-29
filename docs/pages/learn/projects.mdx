@@ -91,7 +91,7 @@ Repeat until every deployed browser app and independently released mobile app ha
 |---|---|---|
 | Backend project token | Authenticates OTLP traces, metrics, and logs | Backend deployment secret |
 | Browser project token | Authenticates the browser SDK: `init({ token })` | Public build-time browser configuration; never reuse the backend token |
-| Mobile project token | Authenticates the Flutter, Android or iOS SDK (`token`); the React Native SDK takes it inside its connection string | Mobile build configuration; never reuse another project's token |
+| Mobile project token | Authenticates the Flutter, Android, iOS or React Native SDK (`token`) | Mobile build configuration; never reuse another project's token |
 | Upload token | Uploads source maps, Flutter symbols, iOS dSYMs, or Android R8 mappings | CI secret; never embed it in the application |
 
 Generate an upload token from the project's **Connection** page under **Source Maps** or **Symbol Upload**. Upload tokens are project-specific. Regenerating one invalidates the previous value, so update the corresponding CI secret immediately.

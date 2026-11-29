@@ -33,6 +33,7 @@
 		conditionText,
 		isNumericOp,
 		optionalNumber,
+		recordsNativeWireframe,
 		sdkPlatform,
 		signalsFor,
 		type CaptureMode,
@@ -54,7 +55,8 @@
 	let { open = $bindable(), rule, otherTriggerIds = [], onSaved }: Props = $props();
 	let platform = $derived(sdkPlatform(projectsState.currentProject?.framework));
 	let flutter = $derived(platform === 'flutter');
-	// An app SDK (Flutter, iOS, Android): taps, screens and app logs instead of clicks, pages and console calls.
+	// An app SDK (Flutter, iOS, Android, React Native): taps, screens and app logs instead of clicks, pages and
+	// console calls.
 	let app = $derived(platform !== 'browser');
 	// Recorded sequences match clicks, hovers and navigation, which the browser and app SDKs report.
 	let recordsSequences = $derived(
@@ -553,7 +555,7 @@
 									<div class="text-xs text-muted-foreground">
 										{flutter
 											? 'Screen recording or wireframe'
-											: platform === 'ios' || platform === 'android'
+											: recordsNativeWireframe(platform)
 												? 'Wireframe of the view hierarchy'
 												: 'rrweb recording'}
 									</div>

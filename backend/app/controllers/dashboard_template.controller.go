@@ -152,12 +152,8 @@ func installDashboardTemplate(ctx *gin.Context, tx *sql.Tx, template *models.Das
 }
 
 // PopulateDashboardsOnCreate installs a new project's default dashboards on the paths a person creates it from (the
-// project page, registration, OAuth signup, the bootstrap file). React Native projects have no Dashboards page and
-// their SDK sends no app.* metrics yet, so they get nothing there; the batch path keeps installing theirs.
+// project page, registration, OAuth signup, the bootstrap file).
 func PopulateDashboardsOnCreate(tx *sql.Tx, project *models.Project, createdBy *int) error {
-	if project.Framework == "react-native" {
-		return nil
-	}
 	return populateDefaultDashboards(tx, project, createdBy)
 }
 
@@ -269,10 +265,11 @@ func (c *dashboardTemplateController) Install(ctx *gin.Context) {
 	ctx.JSON(http.StatusCreated, dashboardListItem(dashboard))
 }
 
-// mobileFrameworks get the Mobile Performance template. React Native is a mobile app
-// although its SDK is JavaScript. Flutter has its own template: its SDK measures no
-// ANRs or out-of-memory kills, and an unhandled Dart error is not a crash.
-var mobileFrameworks = map[string]bool{"react-native": true, "ios": true, "android": true}
+// mobileFrameworks get the Mobile Performance template. Flutter has its own template: its
+// SDK measures no ANRs or out-of-memory kills, and an unhandled Dart error is not a crash.
+// React Native has its own too: its SDK reports sessions, users, crashes and requests, and
+// none of the start, screen, frame, hang and memory metrics the native SDKs measure.
+var mobileFrameworks = map[string]bool{"ios": true, "android": true}
 
 func defaultTemplateKeysForFramework(framework string) []string {
 	goFrameworks := map[string]bool{
@@ -288,6 +285,8 @@ func defaultTemplateKeysForFramework(framework string) []string {
 		return []string{"browser-performance"}
 	case framework == "flutter":
 		return []string{"flutter-performance"}
+	case framework == "react-native":
+		return []string{"react-native-performance"}
 	case mobileFrameworks[framework]:
 		return []string{"mobile-performance"}
 	default:

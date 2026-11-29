@@ -1,294 +1,451 @@
 # React Native Quick Start
 
-Integrate Traceway into your React Native or Expo application with the [`@tracewayapp/react-native`](https://www.npmjs.com/package/@tracewayapp/react-native) package. Plain JavaScript (no native modules, no `pod install`, no Gradle changes) that works in Expo Go, in bare React Native CLI projects, and in EAS builds.
+Integrate Traceway into your React Native or Expo application with the [`@tracewayapp/react-native`](https://www.npmjs.com/package/@tracewayapp/react-native) package. Its JavaScript runs the telemetry pipeline of the [browser SDK](/client/js-sdk): exceptions, logs, taps and sessions leave as OTLP/HTTP logs, requests as OTLP spans, aggregates as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings. Session replay is recorded by a native module, with the wireframe recorder of the [Android SDK](/client/android) and the [iOS SDK](/client/ios), and the dashboard plays it with its rrweb player.
 
-> **Version 2.1.0.** `@tracewayapp/react-native` is versioned together with the browser packages, but it is not the OpenTelemetry browser SDK: its API, options and transport are the same as in 1.x, so upgrading from 1.x needs no code changes. Remote collection settings, performance metrics, `track()` and session replay belong to the [browser SDK](/client/js-sdk) and are not part of this package.
+These pages describe version 2.1.0, which is a new SDK: 1.x and 2.0 posted reports to the legacy report endpoint and recorded no screen. The 1.x calls still work (see [Upgrading from 1.x](#upgrading-from-1x)). 2.1.0 needs a Traceway server that accepts React Native projects on its OTLP and OpAMP endpoints, as Traceway Cloud does; against an older self-hosted server it sends its telemetry and runs on its local collection settings.
+
+## Features
+
+- Uncaught JavaScript errors, unhandled promise rejections and render errors, with the breadcrumbs and the replay of the seconds before them
+- OpenTelemetry inside: every record is an OTLP log record, span or metric, with the names and attributes the Android and iOS SDKs use
+- A buffer on the device: console lines, requests, screens, taps and custom events are uploaded only when something goes wrong
+- Remote config over OpAMP: signal modes, sample rates, triggers and captures from the project's **Data Collection** page, or the same settings in the app with `collection`
+- Captures on demand, from the dashboard or from a recording trigger on the device
+- Wireframe session replay of the native views React Native renders to, with pictures of image views when the image policy allows them; never a screenshot
+- Taps that name the view: every tap is recorded with the selector, `testID`, text and label of the view that was touched
+- Sessions, with the attributes the app sets, and the screens the app reports with `recordNavigation`
+- Network requests as client spans, with W3C `traceparent` propagation to your backend
+- Metrics aggregated on the device: sessions, users, crashes, request durations, failures and sizes by host, and your own `metric()` and `count()`; they fill the project's **React Native Performance** dashboard
+- Source maps for release builds, resolved on the server
+
+## Requirements
+
+- React Native 0.76 or later, on the new architecture or the old one.
+- Android: `minSdk` 24, as React Native itself. The native module depends on `com.tracewayapp:traceway` 2.1.0 from Maven Central.
+- iOS 15.1 or later, as React Native itself. The module compiles the replay sources of the iOS SDK into its own pod, so there is no second dependency to resolve.
+- Expo: a [development build](https://docs.expo.dev/develop/development-builds/introduction/) (`npx expo run:android`, `npx expo run:ios` or EAS Build). Expo Go cannot load native modules: there the SDK sends its telemetry and records no screen.
+- Traceway Cloud, or a self-hosted Traceway server that accepts React Native projects on its OTLP and OpAMP endpoints.
 
 ## Installation
 
 ```bash
 npm install @tracewayapp/react-native
+cd ios && pod install
 ```
 
-## Setup
+The native module is found by autolinking: there is nothing to add to `MainApplication` or `AppDelegate`, and Expo needs no config plugin. The package has native code, so rebuild the app after installing it. A binary built before the package was installed has no recorder; it sends all of its telemetry and records no screen.
 
-Wrap your app in `TracewayProvider` from your entry component (typically `App.tsx`). Mounting the provider runs `init(...)` once, which installs RN's `ErrorUtils` global handler, the `fetch` / `XMLHttpRequest` wrappers, and the `console.*` mirror. The provider also catches render-time errors anywhere below it and reports them automatically, so no separate error boundary is needed. `init()` never throws: with a connection string it cannot use (a build without its environment variable, or a string that is not `token@url`) it logs one warning, the SDK stays off and the app renders as usual. A second `init()` does nothing:
+## Quick start
+
+Wrap your app in `TracewayProvider`, with your project's token from the project's **Connection** page. It starts the SDK before its children render and reports what they throw while rendering:
 
 ```tsx
 import { TracewayProvider } from "@tracewayapp/react-native";
 
 export default function App() {
   return (
-    <TracewayProvider connectionString="YOUR_TOKEN@https://cloud.tracewayapp.com/api/report">
+    <TracewayProvider token="YOUR_TOKEN">
       <RootNavigator />
     </TracewayProvider>
   );
 }
 ```
 
-Copy the connection string from your project's **Connection** page as it is, including the path after the host: this package sends its reports to that exact URL.
+Then tell the SDK which screen is shown, from whatever navigation library the app uses (see [Naming screens](#naming-screens)):
 
-That's it. Every uncaught throw, render-time exception, and `fetch` call is captured automatically. If you want to replace a crashed subtree with a custom fallback view, `TracewayErrorBoundary` is still exported in 2.1.0 for that purpose, but it has been deprecated since v1.1.0. Do not build new code around it.
+```ts
+import { recordNavigation } from "@tracewayapp/react-native";
 
-> **No screen recording.** Unlike the browser SDK ([`@tracewayapp/frontend`](/client/js-sdk)), this package does not record the screen. The `rrweb` recorder is intentionally absent: nothing in the bundle reaches into a DOM that doesn't exist.
+recordNavigation("/orders/42", "push", "/orders", "/orders/:id");
+```
 
-## Capture Errors Manually
+- The data goes to Traceway Cloud (`https://cloud.tracewayapp.com`). For a self-hosted server, pass its URL too: `baseUrl="https://traceway.mycompany.com"`.
+- Outside React, `init({ token: "YOUR_TOKEN" })` does the same, with `baseUrl` next to the token for a self-hosted server.
+- With Expo, the token can come from an `EXPO_PUBLIC_` variable in an untracked `.env.local` file: `token={process.env.EXPO_PUBLIC_TRACEWAY_TOKEN}`.
+- A start that cannot work (no token, a URL that is none) logs one warning and leaves the SDK off. It never throws.
+
+## Manual capture
+
+Every function below is exported by the package. Inside components, `useTraceway()` returns the same functions and throws outside a `TracewayProvider`. Before `init()` and after `shutdown()` every function does nothing.
+
+### Errors and messages
 
 ```tsx
-import { useTraceway } from "@tracewayapp/react-native";
 import { captureException, captureMessage, flush } from "@tracewayapp/react-native";
 
-// Inside a component below the provider, get scoped helpers from the hook
-// (outside the provider the hook throws):
-function CheckoutButton() {
-  const { captureException, recordAction } = useTraceway();
-  // ...
-}
-
-// Or import directly anywhere (after the provider has mounted):
 try {
-  riskyOperation();
-} catch (e) {
-  captureException(e as Error);
+  await submitOrder(order);
+} catch (error) {
+  captureException(error, { "order.id": order.id });
 }
 
-captureMessage("User completed checkout");
+captureMessage("Checkout abandoned", { step: "payment" });
 
-// Force send pending events (e.g. before app goes to background):
-await flush();
+await flush(5000); // sends what is queued; resolves after 5 s at the latest
 ```
 
-## With Options
-
-Field names mirror the Android and Flutter SDKs and the 1.x browser SDK, so existing config can be ported as-is. The 2.x browser SDK has a different set of options (see [Initialization](/client/js-sdk/initialization)); a config written for it does not carry over.
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `version` | `string` | `""` | App version string, attached to every report |
-| `debug` | `boolean` | `false` | Print debug info to the console |
-| `debounceMs` | `number` | `1500` | Milliseconds before flushing batched events |
-| `retryDelayMs` | `number` | `10000` | Wait before the first retry of a failed upload. It doubles with every failure in a row, up to 5 minutes. A 401, 403 or 404 stops uploads until the app restarts |
-| `ignoreErrors` | `Array<string \| RegExp>` | sensible defaults | Drop exceptions whose stack/message match any pattern |
-| `beforeCapture` | `(exception) => boolean` | none | Return `false` to suppress an exception |
-| `captureLogs` | `boolean` | `true` | Mirror `console.{debug,log,info,warn,error}` into the rolling log buffer |
-| `captureNetwork` | `boolean` | `true` | Record `fetch` / `XMLHttpRequest` calls as network actions |
-| `captureNavigation` | `boolean` | `true` | Record manual `recordNavigation()` calls into the action buffer |
-| `captureDeviceInfo` | `boolean` | `true` | Auto-collect `device.locale` and `runtime.engine` and attach them to every report (see [Attributes](#1-device-info-auto-collected)) |
-| `eventsWindowMs` | `number` | `10000` | Rolling window kept in the log/action buffers (ms) |
-| `eventsMaxCount` | `number` | `200` | Hard cap applied independently to logs and actions |
-| `distributedTraceHosts` | `Array<string \| RegExp>` | `[]` | Hosts that receive an outgoing `traceway-trace-id` header. Traceway no longer uses that id, so it links nothing; see [Distributed Tracing](#distributed-tracing). Each entry is an exact hostname or a `RegExp` tested against the URL host |
-| `captureHttpServerErrors` | `boolean` | `false` | Report `fetch` responses with `status >= 500` as issues (stored as messages). Direct XHR calls can contribute network breadcrumbs when network capture is enabled. |
-
-```tsx
-<TracewayProvider
-  connectionString="YOUR_TOKEN@https://cloud.tracewayapp.com/api/report"
-  options={{
-    debug: true,
-    version: "1.4.0",
-    debounceMs: 2000,
-    captureNavigation: true,
-  }}
->
-```
-
-The `DEFAULT_IGNORE_PATTERNS` export contains the built-in `ignoreErrors` list (`Network request failed`, `Failed to fetch`, generic 4xx, etc.), so you can extend it rather than replace it.
-
-## Distributed Tracing
-
-The SDK can add a `traceway-trace-id` header to the app's `fetch` calls to the hosts listed in `distributedTraceHosts` (off by default), and `getActiveDistributedTraceId()` returns the id of the instrumented `fetch` currently in flight. Traceway no longer uses that id: it is ignored on the exceptions the SDK reports, and the `traceway.distributed_trace_id` span attribute a backend could set from the header no longer joins traces (see [Upgrading to the V2 trace tables](/server/upgrade-v2-tables)). A mobile exception is therefore not linked to the backend request that failed. It still carries its attributes and the logs and actions recorded before it. Leave `distributedTraceHosts` empty, and remove backend code that only existed to read the header. The W3C `traceparent` propagation of the 2.x browser SDK is not part of this package.
-
-## Logs & Actions
-
-Every captured exception ships with the last ~10 seconds of session context, attached to a `sessionRecordings[]` entry on the wire, the same shape the Flutter and Android SDKs use. Two independent rolling buffers (**logs** and **actions**) are kept in memory, each capped at 200 entries by default.
+`TracewayProvider` reports render errors and throws them on, so an error boundary of your own still sees them. `TracewayErrorBoundary` shows a `fallback` in place of a part of the screen that threw, and reports the error.
 
 ### Logs
 
-Every `console.{debug, log, info, warn, error}` call is mirrored into the log buffer. The original `console` output is preserved; the SDK only piggybacks on the call.
+```ts
+import { log } from "@tracewayapp/react-native";
 
-Disable with `captureLogs: false`.
-
-### Actions
-
-Three kinds of actions are collected:
-
-- **Network**: every `fetch` and `XMLHttpRequest` call (method, URL, status, duration, byte counts) is recorded automatically. RN polyfills XHR (and `fetch` is implemented on top of it on some platforms), so both paths are covered. Calls to the Traceway endpoint itself are skipped to avoid recursion.
-
-- **Navigation**: RN has no `window.history` to auto-instrument. Wire `recordNavigation` into whatever navigation library you use:
-
-  ```tsx
-  import { useRef } from "react";
-  import { NavigationContainer, useNavigationContainerRef } from "@react-navigation/native";
-  import { recordNavigation } from "@tracewayapp/react-native";
-
-  const navigationRef = useNavigationContainerRef();
-  const prevRoute = useRef<string | null>(null);
-
-  return (
-    <NavigationContainer
-      ref={navigationRef}
-      onStateChange={() => {
-        const next = navigationRef.getCurrentRoute()?.name ?? "unknown";
-        recordNavigation(prevRoute.current ?? "(initial)", next);
-        prevRoute.current = next;
-      }}
-    >
-      {/* ... */}
-    </NavigationContainer>
-  );
-  ```
-
-  For [Expo Router](https://docs.expo.dev/router/) drop the same call into a `useEffect` keyed on `usePathname()`.
-
-- **Custom**: anything you record explicitly:
-
-  ```tsx
-  import { recordAction } from "@tracewayapp/react-native";
-
-  recordAction("cart", "add_item", { sku: "SKU-123", qty: 2 });
-  ```
-
-### Wire shape
-
-Logs and actions are kept in two separate rolling buffers, each capped at 200 entries / 10 seconds. They ship inside `sessionRecordings[].logs` and `sessionRecordings[].actions` on the wire, with `startedAt` / `endedAt` ISO 8601 timestamps spanning the captured window, the same shape the Flutter and Android SDKs use:
-
-```json
-{
-  "sessionRecordings": [
-    {
-      "exceptionId": "...",
-      "startedAt": "2026-04-28T14:30:53.011Z",
-      "endedAt":   "2026-04-28T14:31:02.314Z",
-      "logs": [
-        {"type": "log", "timestamp": "2026-04-28T14:30:54.508Z", "level": "info", "message": "user tapped pay"}
-      ],
-      "actions": [
-        {"type": "navigation", "action": "push", "from": "Home", "to": "Cart", "timestamp": "2026-04-28T14:30:53.011Z"},
-        {"type": "network", "method": "GET", "url": "...", "statusCode": 200, "durationMs": 86, "timestamp": "2026-04-28T14:30:54.422Z"},
-        {"type": "custom", "category": "cart", "name": "add_item", "data": {"sku": "SKU-1"}, "timestamp": "2026-04-28T14:30:54.605Z"}
-      ]
-    }
-  ]
-}
+log("cart restored", "info", { items: 3 });
 ```
 
-### Disabling channels
+`console.debug`, `console.log`, `console.info`, `console.warn` and `console.error` calls are recorded as log lines too. The app's own console output is unchanged.
 
-Each channel can be turned off individually via `TracewayProvider`'s `options`:
+### Actions and events
+
+```ts
+import { recordAction, track } from "@tracewayapp/react-native";
+
+recordAction("cart", "item_added", { sku: "SKU-123" });
+track("checkout_failed", { step: "payment" });
+```
+
+### Attributes and users
+
+```tsx
+import { setAttribute, setAttributes, removeAttribute, clearAttributes } from "@tracewayapp/react-native";
+
+setAttribute("user.id", "42");
+setAttributes({ tenant: "acme", plan: "pro" });
+clearAttributes(); // on logout
+```
+
+Attributes are on every session and issue from then on, an open session is updated at once, and **Data Collection** rules can target them. `<TracewayAttributes attributes={{ ... }} />` and `useTracewayAttributes({ ... })` bind a map to a component: its keys are set while the component is mounted and removed when it unmounts.
+
+The device and the app are described by the resource of every record, with the keys of the native SDKs: `os.name` (`android` or `ios`), `os.version`, `device.model.identifier`, `device.manufacturer`, `screen.resolution`, `screen.density`, `service.version` and more. Without the native module only what React Native itself knows is there: `os.name`, `os.version` and the screen.
+
+### Interactions
+
+```ts
+import { startInteraction } from "@tracewayapp/react-native";
+
+// One user action from start to end: requests started inside run() are its children.
+const checkout = startInteraction("checkout");
+await checkout.run(() => api.pay(order)).finally(() => checkout.end());
+```
+
+## How it works
+
+The SDK is two halves in one package. JavaScript collects and sends the telemetry, with the pipeline of the [browser SDK](/client/js-sdk). Native code records the screen, with the wireframe recorder of the [Android](/client/android) and [iOS](/client/ios) SDKs. A small native module connects them.
+
+Telemetry and replay leave the device on separate paths: OTLP from JavaScript, rrweb segments from native code to `/api/recordings`. JavaScript never sees the recording, and native code never sees a log line. The session id ties them together: JavaScript names the session, the recorder stamps every segment with it, and an exception's clip carries the exception's id.
+
+| Thing | Owner | Notes |
+|---|---|---|
+| Exceptions, messages, logs | JavaScript | `ErrorUtils`, Hermes's promise-rejection tracker, render errors under `TracewayProvider`, `console.*`, and the capture calls |
+| Requests | JavaScript | One wrapper on `XMLHttpRequest`, which `fetch`, axios and the others are built on, so each request is seen once |
+| Screens | JavaScript | The app reports them with `recordNavigation` |
+| Taps | Native | Seen by the native touch tracker, handed to JavaScript as an event and recorded there like any other breadcrumb |
+| Sessions | JavaScript | Start, end and timeout; stored through the native module, so a session survives a restart |
+| Rules, triggers, captures | JavaScript | Polled over OpAMP and applied by the same engine as in the browser |
+| Recording the screen | Native | The wireframe recorder, with a describer that tells it what React Native's own views show |
+| Replay upload and budgets | Native | Segments, pictures, the per-session budget and the upload |
+| When to upload replay | JavaScript | It tells the recorder the mode and asks for a clip when a trigger fires |
+
+At start, in this order:
+
+1. `TracewayProvider` (or `init`) starts the SDK before the app's components render. A start that cannot work logs one warning and leaves the SDK off; it never throws.
+2. It reads what earlier runs left through the native store: the installation's id, the last settings the server sent and the session. A session still inside its timeout goes on; one that ran out while the app was killed is ended first.
+3. It installs its hooks: the global error handler, the rejection tracker, the request and console wrappers. Each hands on to what was there before.
+4. It starts the native recorder, then tells it the session and the replay settings. Without the native module this step does nothing.
+5. It subscribes to taps and to the app going to the background, applies the cached settings and polls the server for current ones.
+
+When the app throws:
+
+1. The exception becomes an OTLP log record and is sent at once.
+2. The built-in trigger fires, and JavaScript uploads the breadcrumbs it kept (up to the last 10 minutes).
+3. JavaScript asks the recorder for the last 30 seconds, with the exception's id. The recorder assembles the clip from the frames it holds and uploads it; the issue page plays it next to the error.
+4. A fatal error keeps that order: the clip is requested, the exception is sent, and only then is the error handed to React Native, which ends the app (after two seconds, whatever was sent). On Android the clip is written to disk first and uploaded at the next start if the process died.
+
+Nothing crosses the bridge per frame: JavaScript sends a handful of control calls, and native sends taps.
+
+## How collection works
+
+Every record belongs to a _signal_. Each signal is in one of three modes: `stream` sends it as soon as it is produced, `buffer` keeps it on the device (the last 10 minutes, 2 MB at most) until a trigger or a capture uploads it, and `off` drops it.
+
+| Signal        | Source                                                                                                                             | Default |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `errors`      | the `ErrorUtils` global handler, unhandled promise rejections (Hermes), render errors under `TracewayProvider`, `captureException` | stream  |
+| `messages`    | `captureMessage`                                                                                                                   | stream  |
+| `console`     | `console.debug/log/info/warn/error`, `log()`                                                                                       | buffer  |
+| `network`     | every `XMLHttpRequest`, which `fetch`, axios and the other clients are built on in React Native, as client spans                   | buffer  |
+| `navigation`  | `recordNavigation`                                                                                                                 | buffer  |
+| `userActions` | taps from the native touch tracker (`browser.user_action.click`)                                                                   | buffer  |
+| `custom`      | `recordAction`, `track`                                                                                                            | buffer  |
+| replay        | the [wireframe session replay](#session-replay)                                                                                    | buffer  |
+
+The built-in trigger fires on every exception: it uploads the buffered breadcrumbs, and the last 30 seconds of the replay as the exception's clip. An app that never throws sends its session events (`session.start`, `session.end`, `traceway.session.update`) and its metrics; its breadcrumbs stay on the device.
+
+`recordAllSessions: true` streams the breadcrumbs and the replay of every session instead.
+
+Telemetry waiting to be sent is kept in memory. What is queued when the app is killed is lost; a failed upload is retried after 5, 30 and 120 seconds while the app runs.
+
+The signal names, modes, triggers and limits are the browser, Flutter, Android and iOS SDKs', so one rule can target all of them. See the [settings reference](/learn/remote-config/reference#the-settings-document).
+
+## Remote config
+
+The SDK polls the server over OpAMP (plain HTTP) and applies the collection settings you define under **Data Collection** in the project's sidebar: signal modes and sample rates, buffer sizes, replay settings (`replay.mode`, `replay.sessionSampleRate`, `replay.maskAllInputs`, `replay.images`), metrics settings, extra triggers and on-demand captures of one user or device. It uses the router, settings, trigger engine and OpAMP client of the browser SDK, so a rule, a trigger or a capture means the same on both. [Remote SDK Config](/learn/remote-config/setup) explains the whole feature.
+
+- `captureLogs`, `captureNetwork`, `captureNavigation`, `captureUserActions`, `captureMetrics`, `sessionRecording`, `replayImages` and `sessions` are **ceilings**. Remote settings can lower what is collected but never raise it: with `captureNetwork: false` no rule can turn network capture on, and with `sessionRecording: false` nothing is recorded.
+- A rule can target the device with `os.name` (`android` or `ios`), `os.version` and the `device.*` keys, and the app with `service.version` and the attributes it sets.
+- `remoteConfig: false` never polls.
+- A server that does not serve remote settings to React Native projects leaves the SDK on its local settings; with `debug` it logs one line saying so.
+
+### Local config
+
+`collection` takes the same settings document a rule holds and lays it over the built-in defaults, so an app can define its own policy and triggers without the server. With `remoteConfig: true` the server's rules apply on top of it; with `remoteConfig: false` it is the whole policy.
 
 ```tsx
 <TracewayProvider
-  connectionString={DSN}
+  token="YOUR_TOKEN"
   options={{
-    captureLogs: false,
-    captureNetwork: false,
-    captureNavigation: false,
+    remoteConfig: false,
+    collection: {
+      signals: { network: { mode: "stream" } },
+      buffer: { maxAgeSeconds: 300 },
+      replay: { images: "always" },
+      triggers: [
+        {
+          id: "checkout-failed-twice",
+          steps: [
+            {
+              match: { key: "event.name", op: "eq", value: "checkout_failed" },
+              count: 2,
+              periodSeconds: 60,
+            },
+          ],
+          actions: [{ type: "capture", durationSeconds: 300, lookbackSeconds: 120, replay: true }],
+        },
+      ],
+    },
   }}
 >
 ```
 
-## Attributes
+Triggers merge by `id`; see the [trigger reference](/learn/remote-config/reference#triggers).
 
-Every captured exception ships with an `attributes` map composed of three layers (per-call wins, then global scope, then device info).
+## Captures
 
-### 1. Device info (auto-collected)
+A capture uploads what the device holds from its lookback window and then streams the selected signals, and the replay when it asks for it, until it ends.
 
-`init()` stamps these two keys on every report. They need no native module and work in Expo Go:
+- **From the dashboard**: the Capture button on a session or an issue targets one installation (`service.instance.id`), user (`user.id`) or session. The device starts it at its next poll.
+- **From a trigger** (a `capture` action): started on the device the moment the trigger fires.
 
-| Key | Source |
-|---|---|
-| `device.locale` | `Intl.DateTimeFormat().resolvedOptions().locale` |
-| `runtime.engine` | `hermes` / `javascriptcore` |
+A capture that streams replay sends it as consecutive segments; see [Session replay](#session-replay).
 
-`collectSyncDeviceInfo()` also knows how to read `os.name`, `os.version`, `screen.resolution` and `screen.density` from `Platform`, `Dimensions` and `PixelRatio`, but it reaches `react-native` through a global `require`. Metro does not define one (it registers modules on `global.__r`), so in a real app those four keys come back empty. Pass them in yourself if you want them on the dashboard. The key names mirror what the Flutter and Android SDKs emit, so the dashboard renders them consistently across platforms:
+### Recording triggers
 
-```ts
-import { setDeviceAttributes, collectSyncDeviceInfo } from "@tracewayapp/react-native";
-import { Dimensions, PixelRatio, Platform } from "react-native";
+The dashboard's [recording trigger](/learn/remote-config/trigger-sequences) steps work in React Native. The builder labels them **Tap**, **Navigation** and **Log**:
 
-const screen = Dimensions.get("screen");
+| Step                                                                        | Matches                                                                   |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `{"event": {"type": "click", "value": "<selector>"}}`                       | a tap on the view the selector names                                      |
+| `{"event": {"type": "navigation", "value": "/orders/{id}"}}`                | arriving at a screen; `{id}` is one non-empty segment                     |
+| `{"event": {"type": "log", "value": "Profile loaded", "mode": "contains"}}` | a console line, a `log()` line or a `captureMessage` (`exact` by default) |
 
-setDeviceAttributes({
-  ...collectSyncDeviceInfo(),
-  "os.name": Platform.OS,
-  "os.version": String(Platform.Version),
-  "screen.resolution": `${Math.round(screen.width)}x${Math.round(screen.height)}`,
-  "screen.density": PixelRatio.get().toFixed(1),
-});
-```
+A `hover` step never matches: a touch screen has no hover. The step format is the browser SDK's, so the dashboard builds and validates both the same way. What a selector and a route pattern are compared with is different, because a React Native app has no DOM and no URL. The two sections below are the whole of that difference.
 
-Use the same call to add info from `expo-device` / `react-native-device-info` you've installed yourself:
+### Naming views
 
-```ts
-import { setDeviceAttributes, collectSyncDeviceInfo } from "@tracewayapp/react-native";
-import * as Device from "expo-device";
+The native touch tracker reports every tap with the selector of the view that was touched, as the Android and iOS SDKs build it: the tap is a `browser.user_action.click` record with `browser.css_selector`, `app.widget.name` (the view's class), `app.widget.id`, `app.widget.text`, `app.widget.label`, `app.screen.coordinate.x` and `app.screen.coordinate.y`, and the **Actions** list of a session shows it.
 
-setDeviceAttributes({
-  ...collectSyncDeviceInfo(),
-  "device.model": Device.modelName ?? "",
-  "device.manufacturer": Device.manufacturer ?? "",
-});
-```
+JavaScript has that selector, not the view tree. A click step therefore matches when its value is the recorded selector, the end of it, or one of its parts, for example `ReactViewGroup[key="buy"]` for a tap recorded as `ReactViewGroup > ReactViewGroup[key="buy"] > ReactTextView`. Other CSS syntax is not evaluated on the device. Copy the selector from a recorded tap instead of writing it by hand.
 
-To opt out of device info collection entirely, pass `captureDeviceInfo: false` in `options`.
+- Give the views a trigger should name a `testID`: the native recorders read it, and it does not change with the wording or the language of the app.
+- Android and iOS name the same view differently, because the native view classes differ. A trigger for both platforms needs one rule per platform, each with an `os.name` condition.
+- A tap inside a [privacy mask](#privacy-masks) is recorded without the view's text.
+- `captureUserActions: false` turns taps off, and click steps with them.
 
-### 2. Global scope (app-level identifiers)
+### Naming screens
 
-Use the global scope for things tied to the **user / tenant / app state**, not the device: user id, organization id, build channel, feature flags, A/B bucket. Two ways to set it.
+React Native has no address to follow, so the app reports its screens. `recordNavigation(path, action?, from?, route?)`: `path` is the screen shown, `action` how it got there (`push`, `replace`, `pop`, ...), `from` the screen left (by default the one reported before), and `route` the route template, which names the screen in the dashboard.
 
-**Declarative: `<TracewayAttributes>` or the `useTracewayAttributes` hook.** Pass a map; the SDK diffs against the previous map and pushes only the deltas. On unmount, every key the component owned is removed.
+With [React Navigation](https://reactnavigation.org):
 
 ```tsx
-import { TracewayAttributes, useTracewayAttributes } from "@tracewayapp/react-native";
+import { NavigationContainer, useNavigationContainerRef } from "@react-navigation/native";
+import { recordNavigation } from "@tracewayapp/react-native";
 
-// As a component:
-<TracewayAttributes attributes={user ? { userId: user.id, tenant: org.id } : null} />
+const navigationRef = useNavigationContainerRef();
 
-// Or as a hook:
-function App() {
-  useTracewayAttributes({ build_channel: "canary" });
-  return <RootNavigator />;
-}
+<NavigationContainer
+  ref={navigationRef}
+  onReady={() => recordNavigation(navigationRef.getCurrentRoute()?.name ?? "unknown")}
+  onStateChange={() => recordNavigation(navigationRef.getCurrentRoute()?.name ?? "unknown")}
+>
+  {/* ... */}
+</NavigationContainer>
 ```
 
-Both accept `null` / `undefined` as "empty map", which is useful while user data loads or after logout.
+With [Expo Router](https://docs.expo.dev/router/introduction/), in the root layout:
 
-**Imperative: `setAttribute` / `setAttributes` / `removeAttribute` / `clearAttributes`.** Use these outside React component trees (auth listeners, background tasks):
+```tsx
+import { usePathname, useSegments } from "expo-router";
+import { recordNavigation } from "@tracewayapp/react-native";
+
+const pathname = usePathname();
+const segments = useSegments();
+useEffect(() => {
+  recordNavigation(pathname, "push", undefined, "/" + segments.join("/"));
+}, [pathname]);
+```
+
+A navigation is a `browser.navigation` record. Issues, log lines and taps carry the screen (`app.screen.name`, `app.screen.route`, `app.screen.previous`, `app.screen.duration_ms`), and the replay shows it in place of an address.
+
+A navigation step is compared with the path given to `recordNavigation`. A pattern must have the same number of segments as the path, and `{name}` stands for exactly one non-empty segment: `/orders/{id}` matches `/orders/42` and not `/orders/42/items`. `captureNavigation: false` turns navigation off, and navigation steps with it.
+
+## Session replay
+
+Session replay in React Native is always a wireframe: the recorder of the Traceway Android and iOS SDKs reads the native view tree React Native renders to, turns it into rrweb events and uploads them itself. JavaScript only tells it the session, the settings and when an exception needs a clip. A screenshot of the screen is never taken. A rule's `replay.captureMode` is for the Flutter SDK and does not apply.
+
+The recorder is on by default (`sessionRecording`). It captures the screen at most 5 times a second (`fps`), and only when the screen changed.
+
+- **Error clip.** In buffer mode, the default, the recorder keeps the last frames in memory (`maxBufferFrames`, 150 by default: 30 seconds at 5 a second). An exception uploads the last 30 seconds as its clip.
+- **Streaming.** With `recordAllSessions`, a rule, a trigger or a capture from the dashboard, the session is uploaded as consecutive segments of about 10 seconds.
+- **Background.** When the app goes to the background a streaming session uploads what it has, and the replay shows "App in the background" until the app returns.
+- **A fatal JavaScript error.** The SDK asks for the clip, sends the exception and only then hands the error to React Native, which ends the app; after two seconds the error is handed on whatever was sent. On Android the clip is written to disk first and uploaded at the next start if the process died before it left.
+- **One recorder per process.** An app must not also start the native Traceway Android or iOS SDK with `screenCapture` on: the first recorder to start keeps the screen.
+
+### Wireframe
+
+The dashboard replays the recorded views as HTML: boxes with their colors, borders and radii, text as text, pictures as placeholders or small copies, scrolling as scrolling. Touches are shown as they happened.
+
+| View                                                                                    | Android                                                 | iOS                                                                                                                             |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `View`                                                                                  | box with background, border, radius, `overflow: hidden` | the same; dashed and dotted borders are drawn solid                                                                             |
+| `Text`                                                                                  | text with size, color, weight, style and alignment      | text with font, color, letter spacing, line height and alignment; padding inside a `Text` is not shown before React Native 0.87 |
+| `Image`                                                                                 | placeholder, or the picture when `replay.images` allows | the same; an animated image is one picture per frame within the limits                                                          |
+| `TextInput`                                                                             | field with masked text and its placeholder              | the same                                                                                                                        |
+| `ScrollView`, `FlatList`                                                                | scrolled content, clipped                               | the same                                                                                                                        |
+| `Switch`                                                                                | a switch in its state                                   | the same                                                                                                                        |
+| `Modal`                                                                                 | above the screen, with its dim                          | the same                                                                                                                        |
+| Views that draw themselves (`react-native-svg`, charts, maps, video, camera, web views) | a labelled placeholder or an outline                    | the same                                                                                                                        |
+
+The replay uses the dashboard's fonts, not the device's, so text can wrap differently. The keyboard is a neutral box.
+
+### Images
+
+The pictures image views show can be recorded into the wireframe instead of placeholders. The `replay.images` setting of the [collection settings](/learn/remote-config/reference#replay) chooses when, and the `replayImages` option caps it:
+
+| `replay.images`  | Pictures                                      |
+| ---------------- | --------------------------------------------- |
+| `off`            | never: placeholders                           |
+| `wifi` (default) | small copies, only on an unmetered connection |
+| `always`         | small copies, on any connection               |
+
+- `replayImages` (`"always"` by default) is the most `replay.images` may allow, so `replayImages: "off"` keeps every image a placeholder whatever a rule says.
+- Copies are downscaled JPEGs, at most 128 KiB per segment and 4 MiB per session. Past that, the segment is recorded with placeholders.
+
+### Privacy masks
+
+Masks change the replay only; the user sees no difference. Typed text is always masked (`replay.maskAllInputs`, on by default). To hide anything else, wrap it:
+
+```tsx
+import { TracewayMask } from "@tracewayapp/react-native";
+
+<TracewayMask>
+  <Text>{user.iban}</Text>         {/* text becomes *, pictures become placeholders; the layout stays */}
+</TracewayMask>
+
+<TracewayMask mode="blank">
+  <CardPreview card={card} />      {/* an empty box of the same size */}
+</TracewayMask>
+```
+
+`TracewayMask` is a `View` with the `testID` the native recorders look for, so `testID="traceway-mask"` or `testID="traceway-blank"` on a view of your own does the same. A tap inside a mask is recorded without the view's text.
+
+## Network requests
+
+Every `XMLHttpRequest` is recorded as a client span with `http.request.method`, `url.full`, `server.address`, `http.response.status_code` and its duration. In React Native `fetch`, axios and the other HTTP clients are built on `XMLHttpRequest`, so their requests are recorded with no further code. `captureHttpServerErrors: true` also reports every response with status 500 or more as a message issue.
+
+### Connect requests to backend traces
+
+To link a request to the spans of your backend, name the URLs that should receive the W3C `traceparent` header:
+
+```tsx
+<TracewayProvider token="YOUR_TOKEN" options={{ propagateTraceHeaderCorsUrls: ["https://api.example.com"] }}>
+```
+
+A string names the URLs that start with it, a `RegExp` those it matches. No URL gets the header unless it is named, because a React Native app has no origin of its own.
+
+## App performance metrics
+
+The SDK aggregates these metrics on the device and uploads them every 5 minutes and when the app goes to the background:
+
+| Metric                                  | What it measures                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------ |
+| `app.session`                           | sessions                                                                 |
+| `app.user`                              | users: each installation is counted once per UTC day                     |
+| `app.user.affected` (`issue`)           | users who had a `crash` or a `failed_request` that day                   |
+| `app.crash`                             | crashes: a fatal JavaScript error, which ends the app in a release build |
+| `app.request.duration` (`host`)         | request durations                                                        |
+| `app.request.failed` (`host`)           | failed requests, as a ratio of all requests (`app.request.failed.total`) |
+| `app.request.bytes` (`host`)            | request sizes                                                            |
+| your own, with `metric()` and `count()` | a distribution or a count under a name of yours                          |
+
+Every metric carries the release (`service.version`), the environment, the operating system (`os.name`, `android` or `ios`, and `os.major`), and the device's form factor and class, so a dashboard can filter and group by them.
 
 ```ts
-import { setAttribute, setAttributes, clearAttributes } from "@tracewayapp/react-native";
+import { metric, count, setMetricDimension } from "@tracewayapp/react-native";
 
-setAttribute("userId", "u_42");
-setAttributes({ tenant: "acme", plan: "pro" });
-// ...on logout:
-clearAttributes();
+metric("checkout.duration", 840, { plan: "pro" });
+count("cart.item_added");
+setMetricDimension("plan", "pro");
 ```
 
-### 3. Per-call attributes
+Names are lowercase and dotted and cannot start with `app.`, `browser.`, `traceway.` or `custom.`; a metric takes two dimensions at most. Aggregates are uploaded whatever the mode of the events they were measured from, and carry no session, user or instance ID.
 
-`captureExceptionWithAttributes(error, attrs)` wins on key collision over both layers above.
+They fill the project's **React Native Performance** dashboard, which a React Native project is created with: sessions (also by OS), users, users affected, crashes (also by release), request duration (also by release, OS, host and country) and failed requests. See [Dashboards](/learn/dashboards#built-in-templates) and [Client Metrics](/learn/client-metrics).
 
-### Layering
+The SDK does not measure app start, screen display times, slow and frozen frames, hangs, ANRs, out-of-memory kills or memory. Those are measured by the clients of the native [Android](/client/android#app-performance-metrics) and [iOS](/client/ios#app-performance-metrics) SDKs, which the React Native SDK does not start: it embeds their wireframe recorders only.
 
-For each captured exception: `device info < global scope < per-call`.
+## Options
 
-## What Gets Captured Automatically
+Pass them as the `options` prop of `TracewayProvider`, or in the object given to `init()`.
 
-- **Uncaught throws** on the JS thread via `ErrorUtils.setGlobalHandler`, RN's equivalent of `window.onerror`. The red-box dev overlay still appears; we forward to the previous handler.
-- **Unhandled promise rejections are not captured.** React Native hands them to its own `ExceptionsManager` (and only in dev builds), never through `ErrorUtils`, so the SDK never sees them. Catch them yourself and call `captureException`.
-- **Render errors**: `<TracewayProvider>` itself acts as an error boundary. Exceptions thrown during render or in lifecycle methods are captured and re-thrown so your app behaves exactly as without Traceway.
-- **`fetch` calls**: wrapped at `init()`, recorded with method, URL, status, duration, byte counts.
-- **`XMLHttpRequest` calls**: RN polyfills XHR (and `fetch` is implemented on top of it on some platforms); both paths are covered.
-- **Console output**: `console.{debug,log,info,warn,error}` is mirrored into the log buffer that rides along the next exception.
+| Option                                                                                       | Default                            | Description                                                                                                                           |
+| -------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `token`                                                                                      | none                               | The project token                                                                                                                     |
+| `baseUrl`                                                                                    | Traceway Cloud                     | The Traceway server                                                                                                                   |
+| `version`                                                                                    | the installed app's version        | `service.version` of every record                                                                                                     |
+| `environment`                                                                                | none                               | `deployment.environment.name`                                                                                                         |
+| `serviceName`                                                                                | the bundle or application ID       | `service.name`                                                                                                                        |
+| `attributes`                                                                                 | `{}`                               | Attributes of every session and issue from the start, e.g. `{ "user.id": "42" }`                                                      |
+| `debug`                                                                                      | `false`                            | Logs what the SDK starts with, drops and fails at, with the app's own `console.warn`                                                  |
+| `ignoreErrors`                                                                               | `DEFAULT_IGNORE_PATTERNS`          | `string \| RegExp` patterns; a report whose `Type: message` line matches one is dropped. A list replaces the defaults                 |
+| `beforeCapture`                                                                              | none                               | `(captured) => boolean`; `false` drops the exception or message                                                                       |
+| `sessionRecording`                                                                           | `true`                             | `false` never starts the recorder                                                                                                     |
+| `recordAllSessions`                                                                          | `false`                            | Stream every session's replay and breadcrumbs                                                                                         |
+| `replayImages`                                                                               | `"always"`                         | The most `replay.images` may allow: `"off"`, `"wifi"` or `"always"`                                                                   |
+| `fps`                                                                                        | `5`                                | Captures per second at most                                                                                                           |
+| `maxBufferFrames`                                                                            | `150`                              | Frames the recorder keeps for a clip: 30 seconds at 5 a second                                                                        |
+| `sessions`                                                                                   | `true`                             | `false` sends no session events                                                                                                       |
+| `sessionTimeoutMs`                                                                           | 15 minutes                         | A session ends after this long in the background; an hour at the longest                                                              |
+| `captureLogs`, `captureNetwork`, `captureNavigation`, `captureUserActions`, `captureMetrics` | `true`                             | `false` turns the signal off for good; no remote setting turns it back on                                                             |
+| `captureUnhandledRejections`                                                                 | `true`                             | Report promises rejected with nothing handling them                                                                                   |
+| `captureHttpServerErrors`                                                                    | `false`                            | Also report every response with status 500 or more as a message issue                                                                 |
+| `propagateTraceHeaderCorsUrls`                                                               | `[]`                               | URLs whose requests carry the W3C `traceparent` header; see [Connect requests to backend traces](#connect-requests-to-backend-traces) |
+| `collection`                                                                                 | `{}`                               | Collection settings of the app's own (signals, replay, buffer, triggers), laid over the defaults and under the server's rules         |
+| `remoteConfig`                                                                               | `true`                             | `false` never asks the server for collection settings                                                                                 |
+| `metricDimensions`                                                                           | `{}`                               | Up to two dimensions on every metric                                                                                                  |
+| `errorLimits`                                                                                | 60 a minute, duplicates within 1 s | Limits on identical and total errors                                                                                                  |
 
-## Release Symbolication (source map upload)
+A crash (a fatal JavaScript error) is reported whatever `ignoreErrors`, `beforeCapture` and `errorLimits` say.
 
-A debug build gives you readable stack traces for free. A release build does not: Metro minifies the JavaScript into one bundle, and Hermes compiles that bundle to bytecode. Every production frame lands on the Issues page as an offset into `index.android.bundle` or `main.jsbundle`, with no function names and no original file. Upload the build's source map and Traceway resolves those frames server-side.
+## Crashes and symbolication
 
-Do this on every release. A crash only resolves against the map for the exact build it came from.
+A fatal JavaScript error is reported before React Native ends the app, with its clip (see [Session replay](#session-replay)). Native crashes, a crash outside JavaScript, are not reported by this package, and neither are app hangs.
+
+A debug build gives readable stack traces as it is. A release build ships one minified bundle (`index.android.bundle`, `main.jsbundle`), so its stack frames point into that bundle instead of your source files. Traceway resolves a frame against an uploaded source map by the frame's file name: frames in `index.android.bundle` are looked up in an upload named `index.android.bundle.map`. Upload the map of every release build, keeping the file name the build produced.
 
 ### Get the upload token
 
-Symbol uploads use a dedicated **upload token**, not the project token in your connection string. Open the **Connection** page for your project, scroll to **Source Map Upload**, and click **Generate Upload Token**. Treat it like any other CI secret. Members with the `readonly` role cannot generate one.
+Uploads use a dedicated **upload token**, not the project token. Open the project's **Connection** page, find the **Source Map Upload** card and click **Generate Upload Token**. Treat it like any other CI secret. Members with the `readonly` role cannot generate one.
 
 ### Emit the source map
 
@@ -320,31 +477,102 @@ Both paths moved between React Native versions. If yours is not there, search th
 
 ### Upload it
 
-Traceway matches a map to a frame by filename: the frame says `index.android.bundle`, so the uploaded file must be named `index.android.bundle.map`. `curl -F` sends the basename of the local path, so keep the filename as the build produced it.
-
-```bash
-export TRACEWAY_URL="https://cloud.tracewayapp.com"
-export TRACEWAY_SOURCEMAP_TOKEN="your-upload-token"
-
-curl --fail -X POST "$TRACEWAY_URL/api/sourcemaps/upload" \
-  -H "Authorization: Bearer $TRACEWAY_SOURCEMAP_TOKEN" \
-  -F "files=@android/app/build/generated/sourcemaps/react/release/index.android.bundle.map"
-```
-
-A `200` with `{"uploaded":1}` means it landed. Uploads take effect immediately, so exceptions arriving right after a deploy resolve against the new map.
-
-The [`traceway-sourcemaps`](/client/js-sdk/sourcemap-upload) CLI does the same thing and reads the two variables above. Point it at the directory holding the map:
+The [`traceway-sourcemaps`](/client/js-sdk/sourcemap-upload) CLI uploads every map in a directory. It sends to Traceway Cloud; set `TRACEWAY_URL` only for a self-hosted server.
 
 ```bash
 npm install -D @tracewayapp/sourcemap-upload
+
+export TRACEWAY_SOURCEMAP_TOKEN="your-upload-token"
+
 npx traceway-sourcemaps --directory android/app/build/generated/sourcemaps/react/release
 ```
 
-See [JavaScript symbolication](/symbolicator/javascript) for how a frame is matched to its map.
+Uploads take effect immediately, so exceptions arriving right after a release resolve against the new map. See [JavaScript symbolication](/symbolicator/javascript) for how a frame is matched to its map.
 
-## Test Your Integration
+## What gets captured automatically
 
-Add a button that throws an exception to verify everything is wired up:
+After `TracewayProvider` mounts or `init()` runs, with no further code:
+
+- **Uncaught JavaScript errors**, through React Native's `ErrorUtils` global handler, and **unhandled promise rejections** on Hermes.
+- **Render errors** under `TracewayProvider`.
+- **Sessions**: `session.start`, `session.end` and `traceway.session.update`, with the app's attributes. A session ends after 15 minutes in the background.
+- **Logs**: `console.debug`, `console.log`, `console.info`, `console.warn` and `console.error` calls.
+- **Taps**: every tap the native touch tracker sees, with the selector, class, `testID`, shown text and label of the view (`browser.user_action.click`, with `app.widget.*` and `app.screen.coordinate.*` attributes).
+- **Network**: every `XMLHttpRequest`, and so every `fetch` and axios request.
+- **Metrics**: `app.session`, `app.user`, `app.user.affected`, `app.crash`, `app.request.duration`, `app.request.failed` and `app.request.bytes`.
+- **Replay**, in a build that contains the native module.
+
+Screens are not captured automatically: call `recordNavigation` (see [Naming screens](#naming-screens)). Breadcrumbs (logs, screens, taps, requests, actions) wait in the buffer and show on the session timeline next to the exception that flushed them.
+
+### Disabling channels
+
+Each channel can be turned off in the options. No remote setting can turn it back on:
+
+```tsx
+<TracewayProvider
+  token="YOUR_TOKEN"
+  options={{
+    captureLogs: false,        // console calls, log()
+    captureNetwork: false,     // XMLHttpRequest, fetch
+    captureNavigation: false,  // recordNavigation
+    captureUserActions: false, // taps
+    captureMetrics: false,     // metrics
+    sessionRecording: false,   // session replay
+  }}
+>
+```
+
+## Platform support
+
+| Platform                        | Telemetry                              | Session replay                            |
+| ------------------------------- | -------------------------------------- | ----------------------------------------- |
+| Android (React Native 0.76+)    | Yes                                    | Wireframe                                 |
+| iOS (React Native 0.76+)        | Yes                                    | Wireframe                                 |
+| Expo development and EAS builds | Yes                                    | Wireframe                                 |
+| Expo Go                         | Yes                                    | No: Expo Go cannot load the native module |
+| React Native Web                | No: use the [React SDK](/client/react) |                                           |
+
+An app built with React Native's legacy-module interop compiled out has no native module, and so no replay. For native Android apps without React Native, use the [Android SDK](/client/android); for native iOS apps, the [iOS SDK](/client/ios); for Flutter apps, the [Flutter SDK](/client/flutter).
+
+### Platform differences
+
+The API has the names of the [browser](/client/js-sdk), [Android](/client/android) and [iOS](/client/ios) SDKs. Where React Native differs from the native SDKs, it is for these reasons:
+
+- **Start**: `<TracewayProvider token="…">` or `init({ token })`, as in the [React SDK](/client/react).
+- **Replay switch**: `sessionRecording` is on by default, as in the browser SDK. The native SDKs' `screenCapture` is off by default.
+- **Screens** are reported by the app with `recordNavigation`. The native SDKs record activities, fragments and view controllers without code.
+- **Selectors** of click steps are compared with the selector recorded for the tap, not evaluated against the view tree (see [Naming views](#naming-views)).
+- **Masks** are a component, `TracewayMask`, or a `testID` (`traceway-mask`, `traceway-blank`).
+- **Metrics**: sessions, users, crashes (fatal JavaScript errors), requests and your own, on the **React Native Performance** dashboard. App start, screen display times, frames, hangs, ANRs, out-of-memory kills and memory are measured only by the native SDKs.
+- **Crashes**: fatal JavaScript errors only. Native crashes, ANRs and app hangs are not reported.
+- **Unsent telemetry** is kept in memory, not on disk, so what is queued when the app is killed is lost. The Android recorder still stores the clip of a fatal error on disk.
+- **Other OpenTelemetry providers**: the SDK sends to a Traceway server only.
+
+## Upgrading from 1.x
+
+Nothing has to change for an app to keep working: the 1.x calls are still there. 2.0 had the 1.x API, so the same applies to it.
+
+| 1.x                                                                                   | 2.1                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connectionString="token@https://host/api/report"`                                    | `token="token"`, and `baseUrl="https://host"` for a self-hosted server. The connection string still works, with one deprecation warning                                                         |
+| `captureExceptionWithAttributes(error, attrs)`                                        | `captureException(error, attrs)`; the old name is an alias                                                                                                                                      |
+| `recordNavigation(from, to)`                                                          | `recordNavigation(to, "push", from)`. A call with two arguments whose second is not a navigation action (`push`, `pop`, `replace`, ...) is still read the 1.x way, with one deprecation warning |
+| `setDeviceAttributes(map)`                                                            | `setAttributes(map)`; device attributes are part of the resource                                                                                                                                |
+| `distributedTraceHosts: ["api.example.com"]`                                          | `propagateTraceHeaderCorsUrls: ["https://api.example.com"]`. The old option still names hosts, which now get `traceparent`; the `traceway-trace-id` header is gone                              |
+| `debounceMs`, `retryDelayMs`, `eventsWindowMs`, `eventsMaxCount`, `captureDeviceInfo` | ignored, with one warning each                                                                                                                                                                  |
+| `collectSyncDeviceInfo`, `DISTRIBUTED_TRACE_HEADER`, `getActiveDistributedTraceId`    | removed                                                                                                                                                                                         |
+
+What changes without a code change:
+
+- **Transport**: reports go to the OTLP endpoints (`/api/otel/v1/logs`, `/api/otel/v1/traces`, `/api/otel/v1/metrics`), the SDK polls `/api/otel/v1/opamp`, and replays are uploaded to `/api/recordings`. Nothing is sent to the 1.x report endpoint.
+- **Breadcrumbs** are no longer copied into every report. They are stored once per session and shown on the session timeline.
+- **Unhandled promise rejections** are reported.
+- **The package has native code**, so the app has to be rebuilt: `pod install`, and a new development build for Expo.
+- **The project's dashboard** shows Sessions, Logs, Spans and Data Collection for the app, which an app on 1.x or 2.0 does not fill.
+
+## Testing
+
+Add a button that reports an error:
 
 ```tsx
 import { Button } from "react-native";
@@ -355,27 +583,19 @@ function TestButton() {
   return (
     <Button
       title="Send test error"
-      onPress={() => {
-        try {
-          throw new Error("Test error from Traceway");
-        } catch (e) {
-          captureException(e as Error);
-        }
-      }}
+      onPress={() => captureException(new Error("Test error from Traceway integration"))}
     />
   );
 }
 ```
 
-Tap the button and check your Traceway dashboard to verify the error appears with its full stack trace.
+Tap it and open **Issues**: the issue shows its stack trace, the breadcrumbs before it and, in a build with the native module, the replay of the last seconds. `debug: true` logs what the SDK starts with, drops and fails at.
 
-## Platform Support
+## Links
 
-| Platform | Error Tracking | Screen Recording |
-|----------|----------------|------------------|
-| iOS (RN ≥ 0.72) | Yes | No |
-| Android (RN ≥ 0.72) | Yes | No |
-| Expo (SDK 49+) | Yes (works in Expo Go) | No |
-| Web (via React Native Web) | Yes | No |
-
-For native Android-only apps without React Native, use the [Android SDK](/client/android). For Flutter apps, use the [Flutter SDK](/client/flutter). For browser apps, use the [React SDK](/client/react) or [generic JS SDK](/client/js-sdk).
+- [`@tracewayapp/react-native` on npm](https://www.npmjs.com/package/@tracewayapp/react-native)
+- [React Native SDK source](https://github.com/tracewayapp/js-client/tree/main/packages/react-native), with an Expo example app in `examples/expo-demo`
+- [Android SDK](/client/android) and [iOS SDK](/client/ios), whose wireframe recorders the package embeds
+- [Source map upload](/client/js-sdk/sourcemap-upload) and [JavaScript symbolication](/symbolicator/javascript)
+- [Remote SDK Config](/learn/remote-config) and the [settings reference](/learn/remote-config/reference)
+- [Sessions & Replay](/learn/sessions)

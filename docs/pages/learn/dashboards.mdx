@@ -10,10 +10,10 @@ Two steps get you a chart: [add a dashboard](#step-1-add-a-dashboard), then [add
 
 ## Step 1: Add a dashboard
 
-Each tab on the **Dashboards** page is one dashboard shown in the current project. A new project starts with the one that fits it: **OTelemetry Server Agent** for an OpenTelemetry backend, **Web Performance** for a React, Vue, Svelte or jQuery project, **Flutter Performance** for a Flutter app, and **Mobile Performance** for an Android or iOS app. React Native projects have no Dashboards page. To add another:
+Each tab on the **Dashboards** page is one dashboard shown in the current project. A new project starts with the one that fits it: **OTelemetry Server Agent** for an OpenTelemetry backend, **Web Performance** for a React, Vue, Svelte or jQuery project, **Flutter Performance** for a Flutter app, **React Native Performance** for a React Native app, and **Mobile Performance** for an Android or iOS app. To add another:
 
 1. Open **Dashboards** in the sidebar.
-2. Press <kbd>⌘K</kbd> (<kbd>Ctrl K</kbd> on Windows and Linux), or click **Add or find dashboards...** in the header. The **+** next to the tabs opens the same search. A project that has no dashboard yet shows a **Browse Dashboards & Templates** button instead, or in a browser or Flutter project a button that adds its default dashboard.
+2. Press <kbd>⌘K</kbd> (<kbd>Ctrl K</kbd> on Windows and Linux), or click **Add or find dashboards...** in the header. The **+** next to the tabs opens the same search. A project that has no dashboard yet shows a **Browse Dashboards & Templates** button instead, or in a browser or mobile project a button that adds its default dashboard.
 3. Pick what to add:
    - **New Dashboard** asks for a name and creates an empty dashboard. Names are unique within the organization and at most 100 characters long.
    - A **template** installs a ready-made dashboard as a new dashboard of your organization. The [built-in templates](#built-in-templates) are listed below.
@@ -388,10 +388,30 @@ Templates are ready-made dashboards that you install from the search box and the
 | Web Performance | browser | Browser SDK: web vitals, route timings, blocking, requests and user impact |
 | Flutter Performance | mobile | Flutter SDK: app start, screen display times, slow and frozen frames, janky screens, hangs, unhandled errors, sessions, users, memory and requests |
 | Mobile Performance | mobile | Android and iOS SDKs: app start, screen display times, frames, hangs and ANRs (`app.anr`), crashes and out-of-memory kills (`app.oom`), sessions, users, memory and requests |
+| React Native Performance | mobile | React Native SDK: sessions, users, users affected, crashes and requests |
 | OTelemetry Server Agent | server | [Traceway OTel Agent](/learn/otel-agent) host CPU, memory, disk and network metrics |
 | Go Application | go | Go runtime and process metrics (goroutines, heap, GC, CPU, memory) |
 | Traceway ClickHouse | traceway | A monitored Traceway instance's `traceway.ch.*` metrics |
 | Traceway DuckDB | traceway | A monitored Traceway instance's `traceway.duckdb.*` metrics |
+
+React Native Performance has these tiles:
+
+| Tile | Metric | Shown as |
+| --- | --- | --- |
+| Sessions | `app.session` | sum over time |
+| Sessions by OS | `app.session` | sum over time, one line per `os.name` (`android`, `ios`) |
+| Users | `app.user` | sum over time, each user counted once a day |
+| Users Affected | `app.user.affected` | users per `issue` (`crash`, `failed_request`) |
+| Crashes | `app.crash` | sum over time; a crash is a fatal JavaScript error |
+| Crashes by Release | `app.crash` | sum over time, one line per `service.version` |
+| Request Duration | `app.request.duration` | p75 and p95 over time |
+| Request Duration by Release | `app.request.duration` | p75 over time, one line per `service.version` |
+| Request Duration by OS | `app.request.duration` | p75 over time, one line per `os.name` |
+| Request Duration by Host | `app.request.duration` | p75 per `host` |
+| Request Duration by Country | `app.request.duration` | p75 per `country` |
+| Failed Requests | `app.request.failed`, `app.request.failed.total` | failed and all requests over time |
+
+It has no tiles for app start, time to initial and full display, slow and frozen frames, hangs, ANRs, out-of-memory kills or peak memory, which Mobile Performance charts. Those are measured by the clients of the native [Android](/client/android#app-performance-metrics) and [iOS](/client/ios#app-performance-metrics) SDKs, and the React Native SDK does not start them: it embeds their wireframe recorders only. A dashboard has no ratio widget, so the share of crash-free sessions is not a tile; a [session SLO](/learn/slos#sli-kinds) tracks it.
 
 **Web Performance** is what a browser project starts with. It includes LCP, INP and CLS, rating shares, page and release breakdowns, route timings, blocking time, request metrics and user-impact counts. Browser projects created before this default existed received it through a one-time migration, and their own dashboards were left intact. The [RUM walkthrough](/learn/rum) shows the workflow.
 

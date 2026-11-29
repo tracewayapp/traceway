@@ -12,13 +12,13 @@ You build the sequence in a form. There is no query language to learn.
 
 Then [check that it works](#check-that-it-works) and [find the sessions](#find-the-sessions-a-trigger-recorded) it recorded.
 
-**Before you start.** The app has to run the browser SDK 2.0 or later (`@tracewayapp/frontend`, or the React, Vue, Svelte or jQuery wrapper of the same version) or the Flutter, Android or iOS SDK 2.x. The 1.x SDKs never ask for rules, so [upgrade](/client/js-sdk/migration) first. Installing the SDK is covered in [Set up remote config](/learn/remote-config/setup). The form is shown for browser projects (React, Vue, Svelte, jQuery) and Flutter, Android and iOS projects. What differs in the apps is in [In a Flutter app](#in-a-flutter-app), [In an Android app](#in-an-android-app) and [In an iOS app](#in-an-ios-app).
+**Before you start.** The app has to run the browser SDK 2.0 or later (`@tracewayapp/frontend`, or the React, Vue, Svelte or jQuery wrapper of the same version) or the Flutter, Android or iOS SDK 2.x, or the React Native SDK 2.1 or later. The 1.x SDKs never ask for rules, so [upgrade](/client/js-sdk/migration) first. Installing the SDK is covered in [Set up remote config](/learn/remote-config/setup). The form is shown for browser projects (React, Vue, Svelte, jQuery) and Flutter, Android, iOS and React Native projects. What differs in the apps is in [In a Flutter app](#in-a-flutter-app), [In an Android app](#in-an-android-app) and [In an iOS app](#in-an-ios-app).
 
 ## Step 1: Create a rule
 
 A trigger lives inside a Data Collection rule. The rule decides which clients receive it.
 
-1. Select the browser, Flutter, iOS or Android project and open **Data Collection** in its sidebar.
+1. Select the browser, Flutter, iOS, Android or React Native project and open **Data Collection** in its sidebar.
 2. Click **New Rule** and type a **Name**, such as `Record the open-user journey`.
 3. On the **Applies to** tab, add conditions if only one release, environment or group of users should get the trigger. Without a condition the rule applies to every client. The conditions and the rollout percentage are described in [Create a rule](/learn/remote-config/setup#create-a-rule).
 4. Open the **Triggers** tab.

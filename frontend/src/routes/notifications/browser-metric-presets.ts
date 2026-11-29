@@ -129,6 +129,23 @@ export const MOBILE_METRIC_NAMES = [
 	'app.request.duration'
 ];
 
+/** The React Native SDK reports requests, not app start, screen display or hang metrics. */
+export const REACT_NATIVE_METRIC_PRESETS: BrowserMetricPreset[] = [
+	{
+		id: 'slow-requests',
+		label: 'Slow requests',
+		ruleName: 'Slow requests',
+		metricName: 'app.request.duration',
+		aggregation: 'p75',
+		operator: 'gt',
+		thresholdValue: 3000,
+		lookbackMinutes: 60,
+		groupBy: ''
+	}
+];
+
+export const REACT_NATIVE_METRIC_NAMES = ['app.request.duration', 'app.request.bytes'];
+
 export const BROWSER_METRIC_NAMES = [
 	'browser.web_vital.lcp',
 	'browser.web_vital.inp',

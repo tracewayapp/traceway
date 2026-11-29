@@ -464,9 +464,12 @@
 		tabDropIndex = null;
 	}
 
-	// A client project created before its default dashboard existed (or by a seed) has none assigned.
+	// A client project created before its default dashboard existed (or by a seed) has none assigned. React Native
+	// has no default: its SDK reports too few of the app.* metrics the Mobile Performance dashboard charts.
 	const canInstallDefaultDashboard = $derived(
-		isClientProject && projectsState.canWriteCurrentProject
+		isClientProject &&
+			projectsState.currentProject?.framework !== 'react-native' &&
+			projectsState.canWriteCurrentProject
 	);
 	const isFlutterProject = $derived(projectsState.currentProject?.framework === 'flutter');
 	const defaultDashboardName = $derived(

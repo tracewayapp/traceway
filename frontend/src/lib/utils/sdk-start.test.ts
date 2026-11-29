@@ -5,6 +5,7 @@ import {
 	getFrameworkCode,
 	getInstallCommand,
 	getInstallLanguage,
+	getInstallNote,
 	getTestingRouteCode2
 } from './framework-code';
 import { getOtelSteps, OTEL_TARGETS } from './otel-setup';
@@ -27,7 +28,8 @@ const START_FRAMEWORKS: Framework[] = [
 	'jquery',
 	'flutter',
 	'android',
-	'ios'
+	'ios',
+	'react-native'
 ];
 
 function everything(framework: Framework, backendUrl: string): string {
@@ -102,6 +104,23 @@ describe('start snippets', () => {
 		);
 		expect(getStartCode('ios', SELF_HOSTED)).toContain(
 			'baseUrl: info?["TracewayURL"] as? String ?? "",'
+		);
+	});
+
+	it('starts React Native from the token, with the server only off Traceway Cloud', () => {
+		expect(getFrameworkCode('react-native', TOKEN, CLOUD)).toContain(
+			'    <TracewayProvider token={process.env.EXPO_PUBLIC_TRACEWAY_TOKEN}>\n      <RootNavigator />'
+		);
+		expect(getFrameworkCode('react-native', TOKEN, `${SELF_HOSTED}/`)).toContain(
+			'      token={process.env.EXPO_PUBLIC_TRACEWAY_TOKEN}\n      baseUrl={process.env.EXPO_PUBLIC_TRACEWAY_URL}'
+		);
+		const files = getStartConfigFiles('react-native', TOKEN, SELF_HOSTED);
+		expect(files.map((f) => f.title)).toEqual(['.env.local']);
+		expect(files[0].code).toBe(
+			'EXPO_PUBLIC_TRACEWAY_TOKEN=abc123token\nEXPO_PUBLIC_TRACEWAY_URL=https://traceway.acme.test'
+		);
+		expect(getStartConfigFiles('react-native', TOKEN, CLOUD)[0].code).toBe(
+			'EXPO_PUBLIC_TRACEWAY_TOKEN=abc123token'
 		);
 	});
 
@@ -243,6 +262,19 @@ describe('install lines', () => {
 		expect(getInstallCommand('ios')).toBe(
 			'.package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "2.1.0")'
 		);
+		expect(getInstallCommand('react-native')).toBe(
+			'npm install @tracewayapp/react-native@2.1.0\ncd ios && pod install'
+		);
+	});
+
+	it('say what the React Native install needs beyond the command', () => {
+		const note = getInstallNote('react-native');
+		expect(note).toContain('rebuild the app');
+		expect(note).toContain('development build');
+		expect(note).toContain('Expo Go');
+		for (const framework of ['react', 'flutter', 'android', 'ios', 'opentelemetry'] as const) {
+			expect(getInstallNote(framework)).toBe('');
+		}
 	});
 });
 
@@ -264,13 +296,6 @@ describe('frameworks outside the start API', () => {
 				}
 			}
 		}
-	});
-
-	it('keep the 1.x connection string only for React Native, whose SDK still posts to it', () => {
-		expect(usesStartApi('react-native')).toBe(false);
-		expect(getFrameworkCode('react-native', TOKEN, `${SELF_HOSTED}/`)).toContain(
-			`${TOKEN}@${SELF_HOSTED}/api/report`
-		);
 	});
 
 	it('have no Node.js snippet: those projects get the OpenTelemetry guide', () => {

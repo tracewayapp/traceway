@@ -147,6 +147,20 @@ describe('session replay with malformed recordings (TW-2)', () => {
 	});
 });
 
+describe('session replay of an app recording', () => {
+	it.each(['android', 'ios', 'react-native'])(
+		'shows a %s recording as a wireframe, not a page with an address',
+		async (framework) => {
+			state.framework = framework;
+			const screenMeta = { ...meta(1000), data: { href: '/orders/42', width: 390, height: 844 } };
+			render(SessionReplay, { props: { events: [screenMeta, full(1000)] as never } });
+			await waitFor(() => expect(state.players).toHaveLength(1));
+			expect(screen.getByText('Wireframe replay')).toBeTruthy();
+			expect(screen.queryByText('/orders/42')).toBeNull();
+		}
+	);
+});
+
 describe('session replay time origin (TW-4)', () => {
 	it('counts from the earliest event when segments arrive out of time order', async () => {
 		vi.useFakeTimers({ toFake: ['setTimeout'] });

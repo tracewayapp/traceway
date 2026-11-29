@@ -56,7 +56,7 @@ A rule stores a **partial** document: only what it changes. The server merges th
 | `mode` | `off`, `buffer`, `stream` | Buffered segments upload with a trigger's flush or a capture; streamed ones as they complete |
 | `sessionSampleRate` | 0 to 1 | Share of sessions that may stream replay, decided per session id, so a session is all or nothing |
 | `maskAllInputs` | boolean | Mask every input field in the recording (default `true`) |
-| `captureMode` | `video`, `wireframe` | Flutter SDK only, see below; browser SDKs ignore it, and the iOS and Android SDKs always record a wireframe |
+| `captureMode` | `video`, `wireframe` | Flutter SDK only, see below; browser SDKs ignore it, and the iOS, Android and React Native SDKs always record a wireframe |
 | `images` | `off`, `wifi`, `always` | What a replay shows of pictures (default `wifi`); every SDK, see below |
 
 `captureMode` picks how a Flutter app records replay, overriding its `TracewayOptions.screenCaptureMode` (default `wireframe`): `wireframe` is the widget tree recorded as rrweb HTML and mutations, `video` MP4 clips from the device's hardware encoder. Leaving it unset keeps the app's choice. Video needs the `traceway_video` add-on package and a hardware encoder (Android, iOS, macOS); without them the SDK records a wireframe whatever the setting says. A change applies at once unless the current session already uploaded replay in the other mode; then it applies from the next session, so one session's replay is all video or all wireframe. On an app's first launch the session starts in the app's mode, because the rule only arrives with the first poll; see [Wireframe](/client/flutter#wireframe).

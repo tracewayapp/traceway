@@ -2,25 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { isProjectViewAvailable, SDK_CONFIG_FRAMEWORKS } from './projects.svelte';
 
 describe('project view availability', () => {
-	it.each(['react-native'] as const)(
-		'keeps browser collection and full session views off %s',
-		(framework) => {
-			expect(SDK_CONFIG_FRAMEWORKS).not.toContain(framework);
-			for (const path of [
-				'/sessions',
-				'/sessions/session-id',
-				'/data-collection',
-				'/slos',
-				'/slos/slo-id',
-				'/dashboards'
-			]) {
-				expect(isProjectViewAvailable(framework, path), path).toBe(false);
-			}
-			for (const path of ['/issues', '/issues/hash/event', '/connection', '/notifications']) {
-				expect(isProjectViewAvailable(framework, path), path).toBe(true);
-			}
+	it('enables the session, collection, dashboard, SLO, log and span views for react-native', () => {
+		expect(SDK_CONFIG_FRAMEWORKS).toContain('react-native');
+		for (const path of [
+			'/sessions',
+			'/sessions/session-id',
+			'/data-collection',
+			'/slos',
+			'/slos/slo-id',
+			'/dashboards',
+			'/logs',
+			'/spans',
+			'/issues',
+			'/issues/hash/event',
+			'/connection',
+			'/notifications'
+		]) {
+			expect(isProjectViewAvailable('react-native', path), path).toBe(true);
 		}
-	);
+	});
 	it.each(['react', 'vuejs', 'svelte', 'jquery'] as const)(
 		'enables browser views for %s',
 		(framework) => {

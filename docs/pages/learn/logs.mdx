@@ -175,7 +175,7 @@ Logs are stored in ClickHouse with daily partitioning and a 90-day TTL on the ti
 
 ## Logs from Browsers and Apps
 
-The browser, Flutter, Android and iOS SDKs send log lines as OpenTelemetry log records of the `console` signal, with the session's `session.id`. By default a line stays on the device and is uploaded with an error, a trigger or a capture; a [Data Collection](/learn/remote-config) rule can stream it or switch it off, and sets the minimum severity (`info` by default) and a sample rate. `captureLogs: false` in the app turns all of them off.
+The browser, Flutter, Android, iOS and React Native SDKs send log lines as OpenTelemetry log records of the `console` signal, with the session's `session.id`. By default a line stays on the device and is uploaded with an error, a trigger or a capture; a [Data Collection](/learn/remote-config) rule can stream it or switch it off, and sets the minimum severity (`info` by default) and a sample rate. `captureLogs: false` in the app turns all of them off.
 
 The `log.source` attribute says where a line came from:
 

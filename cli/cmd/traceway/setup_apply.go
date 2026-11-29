@@ -191,15 +191,6 @@ func setupInstanceURL(serverURL, cliURL string) string {
 	return server
 }
 
-// setupEnvFormat is the form the token variable takes. @tracewayapp/react-native starts only from a connection
-// string, so a React Native entry gets one without asking.
-func setupEnvFormat(p client.SetupPlanProject) string {
-	if p.EnvFormat == "" && p.Framework == "react-native" {
-		return envFormatConnectionString
-	}
-	return p.EnvFormat
-}
-
 // urlEnvVarFor names the server URL variable after the token one: VITE_TRACEWAY_TOKEN → VITE_TRACEWAY_URL,
 // traceway.token → traceway.url.
 func urlEnvVarFor(p client.SetupPlanProject) string {
@@ -259,7 +250,7 @@ func setupEnvWrites(p client.SetupPlanProject, token, instance string) []setupEn
 	if p.EnvFile == "" {
 		return nil
 	}
-	if setupEnvFormat(p) == envFormatConnectionString {
+	if p.EnvFormat == envFormatConnectionString {
 		value := token + "@" + instance + "/api/report"
 		return []setupEnvWrite{{file: p.EnvFile, key: p.EnvVar, value: value, equivalent: func(existing string) bool { return existing == value }}}
 	}
@@ -447,7 +438,7 @@ func runSetupApply(cmd *cobra.Command, _ []string) error {
 		instance := setupInstanceURL(cmp.Or(project.BackendURL, session.BackendURL), url)
 		if planned.Deployment != nil {
 			summary.DeploymentPlatform = planned.Deployment.Platform
-			if planned.EnvVar != "" && setupEnvFormat(planned) != envFormatConnectionString && !connstr.IsCloud(instance) {
+			if planned.EnvVar != "" && planned.EnvFormat != envFormatConnectionString && !connstr.IsCloud(instance) {
 				deploymentURLVars[planned.Name] = urlEnvVarFor(planned)
 			}
 		}

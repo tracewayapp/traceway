@@ -16,7 +16,7 @@ export function getInstallCommand(framework: Framework): string {
 		case 'jquery':
 			return `npm install @tracewayapp/jquery@${SDK_VERSION}`;
 		case 'react-native':
-			return 'npm install @tracewayapp/react-native';
+			return `npm install @tracewayapp/react-native@${SDK_VERSION}\ncd ios && pod install`;
 		case 'hono':
 			return '';
 		case 'symfony':
@@ -40,9 +40,7 @@ export function getInstallCommand(framework: Framework): string {
 	}
 }
 
-// Browser and mobile projects get the start API of the 2.1 SDKs (token + baseUrl, see sdk-start.ts). The React
-// Native SDK keeps its 1.x API in 2.x and posts to the /api/report endpoint itself, so its snippet alone keeps a
-// connection string.
+// Browser and mobile projects get the start API of the 2.1 SDKs (token + baseUrl, see sdk-start.ts).
 export function getFrameworkCode(
 	framework: Framework,
 	token: string,
@@ -52,20 +50,8 @@ export function getFrameworkCode(
 	if (usesStartApi(framework)) return getStartCode(framework, backendUrl, variant);
 
 	const base = normalizeBaseUrl(backendUrl) ?? backendUrl;
-	const connectionString = `${token || 'YOUR_TOKEN'}@${base}/api/report`;
 
 	switch (framework) {
-		case 'react-native':
-			return `import { TracewayProvider } from "@tracewayapp/react-native";
-
-export default function App() {
-  return (
-    <TracewayProvider connectionString="${connectionString}">
-      <RootNavigator />
-    </TracewayProvider>
-  );
-}`;
-
 		case 'symfony':
 			return `<?php
 // public/index.php
@@ -395,6 +381,17 @@ export function getCodeLanguage(framework: Framework): CodeLanguage {
 	if (framework === 'android') return 'kotlin';
 	if (framework === 'ios') return 'swift';
 	return isJsFramework(framework) ? 'javascript' : 'go';
+}
+
+/**
+ * What the install step needs to say beyond its command. The React Native package has native code, so the app is
+ * rebuilt, and Expo Go cannot load the module that records the screen.
+ */
+export function getInstallNote(framework: Framework): string {
+	if (framework === 'react-native') {
+		return 'The package has a native module for session replay, so rebuild the app after installing it. With Expo, use a development build (npx expo run:android, npx expo run:ios or EAS Build): Expo Go cannot load the module, and there the app sends its telemetry without a replay.';
+	}
+	return '';
 }
 
 /** The install line is Gradle Kotlin on Android and a Package.swift entry on iOS; a shell command elsewhere. */

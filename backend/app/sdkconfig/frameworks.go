@@ -11,9 +11,14 @@ func IsBrowserFramework(framework string) bool {
 	}
 }
 
-// SupportsFramework names the projects whose SDK takes remote collection settings over OpAMP: the browser SDKs, the
-// Flutter SDK, the iOS SDK and the Android SDK, all built on OpenTelemetry. It matches the dashboard's Data
+// SupportsFramework names the projects whose SDK takes remote collection settings over OpAMP: the browser SDKs and
+// the Flutter, iOS, Android and React Native SDKs, all built on OpenTelemetry. It matches the dashboard's Data
 // Collection controls.
 func SupportsFramework(framework string) bool {
-	return IsBrowserFramework(framework) || framework == "flutter" || framework == "ios" || framework == "android"
+	switch framework {
+	case "flutter", "ios", "android", "react-native":
+		return true
+	default:
+		return IsBrowserFramework(framework)
+	}
 }

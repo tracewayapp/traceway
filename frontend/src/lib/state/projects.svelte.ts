@@ -41,13 +41,14 @@ export const FRONTEND_FRAMEWORKS: Framework[] = [
 // Browser frameworks, instrumented by the OpenTelemetry SDK (@tracewayapp/frontend 2.x): it sends logs and
 // spans, and the backend turns its page performance events (web vitals, long tasks, route timing) into metrics.
 export const BROWSER_FRAMEWORKS: Framework[] = ['react', 'svelte', 'vuejs', 'jquery'];
-// The OpenTelemetry SDKs take remote collection settings over OpAMP: the browser 2.x SDK, the Flutter 2.x SDK, the
-// iOS 2.x SDK and the Android 2.x SDK.
+// The OpenTelemetry SDKs take remote collection settings over OpAMP: the browser 2.x SDK, the Flutter, iOS and
+// Android 2.x SDKs and the React Native SDK from 2.1.
 export const SDK_CONFIG_FRAMEWORKS: Framework[] = [
 	...BROWSER_FRAMEWORKS,
 	'flutter',
 	'ios',
-	'android'
+	'android',
+	'react-native'
 ];
 
 export const JS_FRAMEWORKS: Framework[] = [
@@ -107,13 +108,11 @@ export function isBrowserFramework(fw: Framework): boolean {
 	return BROWSER_FRAMEWORKS.includes(fw);
 }
 
-// The Flutter, iOS and Android 2.x SDKs report like the browser SDK: sessions, replay, logs and spans, and the
-// app.* client metrics too. React Native does not send these yet.
+// The mobile SDKs report like the browser SDK: sessions, replay, logs and spans, and app.* client metrics, so
+// their projects have every view a browser project has. Sessions and Data Collection need such an SDK.
 export function isProjectViewAvailable(fw: Framework, pathname: string): boolean {
 	const view = pathname.split('/')[1];
 	if (view === 'data-collection' || view === 'sessions') return SDK_CONFIG_FRAMEWORKS.includes(fw);
-	if (view === 'slos' || view === 'dashboards')
-		return !isMobileFramework(fw) || fw === 'flutter' || fw === 'android' || fw === 'ios';
 	return true;
 }
 

@@ -92,10 +92,14 @@ func TestSeededDashboardTemplatesAreValid(t *testing.T) {
 	if keys := defaultTemplateKeysForFramework("react"); len(keys) != 1 || keys[0] != "browser-performance" {
 		t.Errorf("a browser project starts with the Web Performance dashboard, got %v", keys)
 	}
-	for _, framework := range []string{"ios", "android", "react-native"} {
+	for _, framework := range []string{"ios", "android"} {
 		if keys := defaultTemplateKeysForFramework(framework); len(keys) != 1 || keys[0] != "mobile-performance" {
 			t.Errorf("a %s project starts with the Mobile Performance dashboard, got %v", framework, keys)
 		}
+	}
+	// The React Native SDK reports sessions and requests only, which fill 4 of the template's 19 tiles.
+	if keys := defaultTemplateKeysForFramework("react-native"); len(keys) != 0 {
+		t.Errorf("a react-native project has no default dashboard, got %v", keys)
 	}
 	if keys := defaultTemplateKeysForFramework("flutter"); len(keys) != 1 || keys[0] != "flutter-performance" {
 		t.Errorf("a flutter project starts with the Flutter Performance dashboard, got %v", keys)
@@ -288,7 +292,7 @@ func TestNewFlutterProjectStartsWithFlutterPerformanceDashboard(t *testing.T) {
 	})
 
 	t.Run("react-native from the project page", func(t *testing.T) {
-		// React Native has no Dashboards page: nothing is installed for it.
+		// React Native has no default dashboard: its SDK sends too few of the app.* metrics.
 		setupSetupControllerDB(t)
 		tx, err := db.DB.Begin()
 		if err != nil {

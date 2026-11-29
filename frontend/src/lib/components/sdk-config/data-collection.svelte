@@ -16,6 +16,7 @@
 	import SdkConfigPreviewDialog from './sdk-config-preview-dialog.svelte';
 	import SdkCaptureDialog from './sdk-capture-dialog.svelte';
 	import {
+		recordsNativeWireframe,
 		sdkPlatform,
 		SDK_PLATFORM_NAMES,
 		summarizeConditions,
@@ -39,7 +40,7 @@
 
 	const canWrite = $derived(projectsState.canWriteCurrentProject);
 	const platform = $derived(sdkPlatform(projectsState.currentProject?.framework));
-	// An app SDK (Flutter, iOS, Android) polls when the app comes back to the foreground.
+	// An app SDK (Flutter, iOS, Android, React Native) polls when the app comes back to the foreground.
 	const app = $derived(platform !== 'browser');
 
 	async function load() {
@@ -185,7 +186,7 @@
 						breadcrumbs, and the last seconds of the replay (screen recording or wireframe) when
 						screen capture is on, are uploaded on an error. Sessions and performance metrics stay
 						on; healthy-session sampling is off. Explicit SDK options can override these defaults.
-					{:else if platform === 'ios' || platform === 'android'}
+					{:else if recordsNativeWireframe(platform)}
 						No rules: errors are sent with duplicate and burst protection. Up to 10 minutes of
 						breadcrumbs, and a 30-second wireframe replay clip when screen capture is on, are
 						uploaded on an error. Sessions and performance metrics stay on; healthy-session sampling

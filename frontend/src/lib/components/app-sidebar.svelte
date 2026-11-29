@@ -31,10 +31,8 @@
 	import {
 		projectsState,
 		isFrontendFramework,
-		isBrowserFramework,
 		isCloudflareFramework,
-		isProjectViewAvailable,
-		SDK_CONFIG_FRAMEWORKS
+		isProjectViewAvailable
 	} from '$lib/state/projects.svelte';
 	import { LayoutDashboard } from '@lucide/svelte';
 	import { page } from '$app/state';
@@ -61,9 +59,6 @@
 		'AI Traces',
 		'Monitors'
 	]);
-	// The native SDKs do not populate the log and span views; the Flutter SDK sends OTLP logs and spans
-	// like the browser SDK.
-	const hiddenForMobile = new Set([...hiddenForBrowser, 'Logs', 'Spans']);
 	const hiddenForCloudflare = new Set(['Dashboards']);
 	// Items that only make sense for frontend (browser) projects - dropped from
 	// the sidebar for any other framework, so a Go backend project doesn't
@@ -110,11 +105,7 @@
 			framework ? isProjectViewAvailable(framework, item.href) : item.href !== '/data-collection'
 		);
 		if (framework && isFrontendFramework(framework)) {
-			const hidden =
-				isBrowserFramework(framework) || SDK_CONFIG_FRAMEWORKS.includes(framework)
-					? hiddenForBrowser
-					: hiddenForMobile;
-			return items.filter((item) => !hidden.has(item.title));
+			return items.filter((item) => !hiddenForBrowser.has(item.title));
 		}
 		if (framework && isCloudflareFramework(framework)) {
 			return items.filter(

@@ -25,8 +25,8 @@
 
 	let { open = $bindable(), kind = 'instance', value = '', onCreated }: Props = $props();
 	const platform = $derived(sdkPlatform(projectsState.currentProject?.framework));
-	// An app SDK (Flutter, iOS, Android): apps poll when they come back to the foreground. iOS and Android replay is
-	// always a wireframe; Flutter records the screen as video or a wireframe.
+	// An app SDK (Flutter, iOS, Android, React Native): apps poll when they come back to the foreground. Flutter
+	// records the screen as video or a wireframe; the others always record a wireframe.
 	const app = $derived(platform !== 'browser');
 	const replayWords = $derived(
 		platform === 'flutter' ? 'replay (screen recording or wireframe)' : 'wireframe replay'

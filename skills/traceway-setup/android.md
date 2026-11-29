@@ -134,7 +134,7 @@ and `android:networkSecurityConfig="@xml/network_security_config"` on the `<appl
 ### Upgrading from 2.0
 
 - The 2.0 start `Traceway.init(application, connectionString, options)` still works. It is deprecated and logs one warning that names the new form: the token goes into `TracewayOptions(token = …)` and a self-hosted server into `baseUrl`. Every older spelling of the string keeps working.
-- `TracewayOptions` now starts with `token` and `baseUrl`, so pass its parameters by name (Java callers use the builder). `legacyConnectionString` is gone; reports a 1.x build left on the device are sent once at the first start.
+- `TracewayOptions` now starts with `token` and `baseUrl`, so pass its parameters by name (Java callers use the builder). `legacyConnectionString` is gone. Unsent reports a 1.x build left on the device are not delivered: the first 2.1 start deletes them. Only reports a 2.0 beta filed under the same server and token are sent.
 - `recordLog` is deprecated in favour of `Traceway.log`. Network errors (`UnknownHostException`, timeouts, 4xx) are no longer reported by default (`ignoreErrors`).
 - Apply the Gradle plugin at `version "2.1.0"` (it was `1.0.1`); `proguardUuid = BuildConfig.TRACEWAY_PROGUARD_UUID` is no longer needed.
 - From 1.x: enable desugaring below `minSdk` 26, and expect issues to regroup once, because stack traces now arrive as OpenTelemetry `exception.*` attributes.
@@ -239,7 +239,7 @@ Exceptions, messages and logs carry the screen: `app.screen.name`, `app.screen.r
 | `attributes` | `{}` | Attributes on every record; rules can target them |
 | `screenCapture` | `false` | Record a wireframe replay. A ceiling |
 | `replayImages` | `ALWAYS` | The most `replay.images` may allow: `TracewayImagePolicy.OFF`, `WIFI` or `ALWAYS` |
-| `fps` | `10` | Most wireframe frames per second (1 to 30) |
+| `fps` | `5` | Most wireframe captures per second (1 to 5; more is taken as 5), and only when the screen changed |
 | `maxBufferFrames` | `150` | Wireframe frames held on the device; the upper bound of a clip |
 | `persistToDisk` | `true` | Keep state and unsent telemetry on disk across restarts (exit reasons need it) |
 | `captureLogs` | `true` | `System.out`/`err`, `Traceway.log` and logcat lines. A ceiling for `console` |

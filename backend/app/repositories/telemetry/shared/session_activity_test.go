@@ -1,9 +1,11 @@
 package shared
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 )
 
@@ -105,5 +107,71 @@ func TestResolveSessionEndCutoff(t *testing.T) {
 				t.Fatalf("CutoffAt = %v, want %v", s.CutoffAt, tc.want)
 			}
 		})
+	}
+}
+
+func TestExceptionRecordingSegments(t *testing.T) {
+	at := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	session, other := uuid.New(), uuid.New()
+	row := func(sessionId *uuid.UUID, index int32, file string, recordedAt time.Time) models.SessionRecording {
+		return models.SessionRecording{SessionId: sessionId, SegmentIndex: index, FilePath: file, RecordedAt: recordedAt}
+	}
+	files := func(rows []models.SessionRecording) []string {
+		out := []string{}
+		for _, r := range rows {
+			out = append(out, r.FilePath)
+		}
+		return out
+	}
+
+	cases := []struct {
+		name        string
+		newestFirst []models.SessionRecording
+		want        []string
+	}{
+		{name: "no rows", want: []string{}},
+		{
+			name:        "clips stored on their own: the newest",
+			newestFirst: []models.SessionRecording{row(nil, 0, "new.json", at), row(nil, 0, "old.json", at.Add(-time.Hour))},
+			want:        []string{"new.json"},
+		},
+		{
+			name:        "segments of the session in index order, whatever order the rows come in",
+			newestFirst: []models.SessionRecording{row(&session, 5, "s/5.json", at), row(&session, 4, "s/4.json", at), row(&session, 10, "s/10.json", at)},
+			want:        []string{"s/4.json", "s/5.json", "s/10.json"},
+		},
+		{
+			name: "a segment uploaded again is one file, its newest row",
+			newestFirst: []models.SessionRecording{
+				row(&session, 5, "s/5.json", at), row(&session, 4, "s/4.json", at),
+				row(&session, 4, "s/4.json", at.Add(-time.Minute)), row(&session, 5, "s/5.json", at.Add(-time.Minute)),
+			},
+			want: []string{"s/4.json", "s/5.json"},
+		},
+		{
+			name:        "the same index in two sessions is two files, in a fixed order",
+			newestFirst: []models.SessionRecording{row(&other, 4, "b/4.json", at), row(&session, 4, "a/4.json", at)},
+			want:        []string{"a/4.json", "b/4.json"},
+		},
+		{
+			name: "a clip stored on its own follows the session's segments",
+			newestFirst: []models.SessionRecording{
+				row(nil, 0, "clip.json", at), row(&session, 5, "s/5.json", at), row(nil, 0, "older-clip.json", at.Add(-time.Second)), row(&session, 4, "s/4.json", at.Add(-time.Second)),
+			},
+			want: []string{"s/4.json", "s/5.json", "clip.json"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ExceptionRecordingSegments(c.newestFirst)
+			if !reflect.DeepEqual(files(got), c.want) {
+				t.Errorf("files = %v, want %v", files(got), c.want)
+			}
+		})
+	}
+
+	rows := []models.SessionRecording{row(&session, 4, "s/4.json", at), row(&session, 4, "s/4.json", at.Add(-time.Minute))}
+	if got := ExceptionRecordingSegments(rows); len(got) != 1 || !got[0].RecordedAt.Equal(at) {
+		t.Errorf("a file uploaded twice keeps its newest row, got %+v", got)
 	}
 }

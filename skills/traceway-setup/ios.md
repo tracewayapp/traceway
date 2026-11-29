@@ -11,7 +11,7 @@ A new integration installs **2.1.0**. It needs Xcode 26.4 or later (Swift 6.3), 
 Read the resolved version in `Package.resolved` (pin `traceway-ios`) before changing anything:
 
 - **2.x** (`2.0.0-beta.N` or 2.1.x): move it to `from: "2.1.0"`. The 2.0 start call still works (see "Upgrading from 2.0").
-- **0.1.x** (older projects): errors and crashes only, started with `Traceway.start`. Keep it unless the user asks to upgrade or asks for something only 2.x has (breadcrumbs, sessions, replay, Data Collection rules, captures, request spans, app hangs, log capture, performance metrics, another OpenTelemetry destination). Upgrading removes the options `debounceMs`, `retryDelayMs`, `maxPendingExceptions`, `maxLocalFiles` and `localFileMaxAgeHours`; delete them from the call. Unsent 0.1.x reports younger than 12 hours and recorded crashes are sent once on the first 2.x start.
+- **0.1.x** (older projects): errors and crashes only, started with `Traceway.start`. Keep it unless the user asks to upgrade or asks for something only 2.x has (breadcrumbs, sessions, replay, Data Collection rules, captures, request spans, app hangs, log capture, performance metrics, another OpenTelemetry destination). Upgrading removes the options `debounceMs`, `retryDelayMs`, `maxPendingExceptions`, `maxLocalFiles` and `localFileMaxAgeHours`; delete them from the call. Unsent 0.1.x report and crash files are not delivered: the first 2.x start deletes them.
 
 ## Install
 
@@ -192,7 +192,7 @@ After `initialize`:
   - a watchdog termination (`0x8badf00d`) becomes an issue of type `WatchdogTermination` and counts `app.anr`;
   - a run that most likely ran out of memory in the foreground counts one `app.oom` at the next start. It is a heuristic: a count, never an issue.
 - **App hangs** (`captureAppHangs`, on by default): a main thread blocked for `appHangThresholdMs` (2 s) in the foreground becomes one `AppHang` issue, `Main thread blocked for 3.2 s`, with the main thread's stack and the screen. A hang that ends the app is reported at the next start with `app.hang.fatal: true`. Hangs in the background or while a debugger is attached are not reported unless `reportHangsInDebug: true`.
-- **Log lines** (signal `console`): `NSLog`, `os_log` and `Logger` through the unified log on iOS 15 and later (`log.source: oslog`, read every 10 s and right before an exception), and `Traceway.log` (`log.source: api`). `print` is captured only with `captureStdout: true` (`log.source: stdout`, and `stderr` for standard error); it is off by default because it redirects file descriptors 1 and 2. System frameworks' lines and the SDK's own are left out.
+- **Log lines** (signal `console`): `NSLog`, `os_log` and `Logger` through the unified log on iOS 15 and later (`log.source: oslog`, read every minute, when the app goes to the background and right before an exception), and `Traceway.log` (`log.source: api`). `print` is captured only with `captureStdout: true` (`log.source: stdout`, and `stderr` for standard error); it is off by default because it redirects file descriptors 1 and 2. System frameworks' lines and the SDK's own are left out.
 - **Breadcrumbs**, kept on the device (2 MiB, 10 minutes) and uploaded with an exception: URLSession requests as client spans, screens (view controllers that appear, `.tracewayScreen("/path")` on SwiftUI views, `recordNavigation`), taps with a CSS-like selector of the view (`UIButton#pay`), custom events, log lines.
 - **Sessions** (`session.start`, `session.end`), and with `screenCapture: true` a **wireframe replay**: an exception uploads the last 30 seconds.
 - **App performance metrics** (`captureMetrics`, on by default), uploaded every five minutes and when the app goes to the background: `app.start.duration`, `app.screen.ttid`, `app.screen.ttfd`, `app.frames.slow` and `app.frames.frozen`, `app.hang` and `app.hang.duration`, `app.crash`, `app.anr`, `app.oom`, `app.session`, `app.user`, `app.user.affected`, `app.memory.peak` and `app.request.*`. The iOS project's **Mobile Performance** dashboard charts them.
@@ -277,7 +277,7 @@ Spans from `Traceway.tracer` carry the session id and nest under a running inter
 | `attributes` | `[:]` | Attributes on every record |
 | `screenCapture` | `false` | Record a wireframe replay |
 | `replayImages` | `.always` | Most the replay may do with pictures: `.off`, `.wifi`, `.always` |
-| `fps` | `4` | Most wireframe frames per second (1 to 15) |
+| `fps` | `5` | Most wireframe captures per second (1 to 5; more is taken as 5), and only when the screen changed |
 | `maxBufferFrames` | `150` | Frames in the replay ring; the upper bound of every clip |
 | `persistToDisk` | `true` | Keep state and undelivered telemetry on disk; needed for hard-crash capture |
 | `captureLogs` | `true` | `Traceway.log` and the unified log (`NSLog`, `os_log`, `Logger`) |

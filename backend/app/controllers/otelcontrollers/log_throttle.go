@@ -27,17 +27,14 @@ func throttleLogs(project *models.Project, projectID uuid.UUID, ip string, req *
 		return 0, nil
 	}
 	limiter := clientlogs.Default()
-	accepted, flag, saturated := limiter.Allow(projectID, ip, count, time.Now())
-	dropped := count - accepted
+	acceptedOrdinary, acceptedPriority, flag, saturated := limiter.Admit(projectID, ip, priorityCounts[2], priorityCounts[0]+priorityCounts[1], time.Now())
+	dropped := count - acceptedOrdinary - acceptedPriority
 	monitoring.RecordLogsDropped(dropped, saturated)
 	if dropped == 0 {
 		return 0, nil
 	}
-	var budgets [3]int
-	for i, count := range priorityCounts {
-		budgets[i] = min(accepted, count)
-		accepted -= budgets[i]
-	}
+	lifecycle := min(acceptedPriority, priorityCounts[0])
+	budgets := [3]int{lifecycle, acceptedPriority - lifecycle, acceptedOrdinary}
 	var review *models.ExceptionStackTrace
 	for _, resource := range req.ResourceLogs {
 		for _, scope := range resource.ScopeLogs {
@@ -69,7 +66,8 @@ func throttleLogs(project *models.Project, projectID uuid.UUID, ip string, req *
 	return dropped, review
 }
 
-// Lifecycle and exception events share OTLP's log transport. Preserve them before ordinary logs when a batch exceeds its budget.
+// Lifecycle and exception events share OTLP's log transport. They are admitted from an allowance of their own, so
+// ordinary logs cannot use their room up, and lifecycle events come before exceptions when a batch exceeds it.
 func logPriority(record *logspb.LogRecord) int {
 	name := record.GetEventName()
 	if name == "" {

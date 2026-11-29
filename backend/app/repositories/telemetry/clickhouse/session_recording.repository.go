@@ -5,12 +5,12 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"github.com/tracewayapp/traceway/backend/v2/app/chdb"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 )
 
@@ -32,18 +32,23 @@ func (r *sessionRecordingRepository) InsertAsync(ctx context.Context, recordings
 	return batch.Send()
 }
 
-func (r *sessionRecordingRepository) FindByExceptionId(ctx context.Context, projectId uuid.UUID, exceptionId uuid.UUID) (string, error) {
-	var filePath string
-	err := chdb.Conn.QueryRow(ctx,
-		"SELECT file_path FROM session_recordings WHERE project_id = ? AND exception_id = ? ORDER BY recorded_at DESC LIMIT 1",
-		projectId, exceptionId).Scan(&filePath)
+// FindByExceptionId returns the files of an exception's recording in the order they play (see
+// shared.ExceptionRecordingSegments), or sql.ErrNoRows when it has none.
+func (r *sessionRecordingRepository) FindByExceptionId(ctx context.Context, projectId uuid.UUID, exceptionId uuid.UUID) ([]models.SessionRecording, error) {
+	rows, err := chdb.Conn.Query(ctx,
+		"SELECT id, project_id, exception_id, session_id, segment_index, file_path, recorded_at, ended_at FROM session_recordings WHERE project_id = ? AND exception_id = ? ORDER BY recorded_at DESC LIMIT ?",
+		projectId, exceptionId, shared.ExceptionRecordingRowLimit)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", sql.ErrNoRows
-		}
-		return "", err
+		return nil, err
 	}
-	return filePath, nil
+	recordings, err := scanSessionRecordings(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(recordings) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return shared.ExceptionRecordingSegments(recordings), nil
 }
 
 // FindBySessionId returns all recording segments for a session ordered by segment_index.
@@ -61,6 +66,10 @@ func (r *sessionRecordingRepository) FindBySessionId(ctx context.Context, projec
 	if err != nil {
 		return nil, err
 	}
+	return scanSessionRecordings(rows)
+}
+
+func scanSessionRecordings(rows driver.Rows) ([]models.SessionRecording, error) {
 	defer rows.Close()
 
 	var recordings []models.SessionRecording

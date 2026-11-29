@@ -16,7 +16,7 @@ export function getInstallCommand(framework: Framework): string {
 		case 'jquery':
 			return `npm install @tracewayapp/jquery@${SDK_VERSION}`;
 		case 'react-native':
-			return `npm install @tracewayapp/react-native@${SDK_VERSION}\ncd ios && pod install`;
+			return `npm install @tracewayapp/react-native@${SDK_VERSION}\ncd ios && USE_FRAMEWORKS=dynamic pod install`;
 		case 'hono':
 			return '';
 		case 'symfony':

@@ -1,6 +1,6 @@
 {
   "name": "tw-write",
-  "description": "Traceway write skill: /tw-write:traceway-write lets an agent archive issues, acknowledge pages, snooze alerts, run monitors and write post-mortems through the traceway-write CLI. Installed separately from the read-only tw plugin.",
+  "description": "Traceway write skill: /tw-write:traceway-write lets an agent configure alerting, SLOs, on-call routing, dashboards and browser and mobile SDK collection, and archive issues, acknowledge pages, snooze alerts, run monitors and write post-mortems through the traceway-write CLI. Installed separately from the read-only tw plugin.",
   "version": "1.0.0",
   "author": {
     "name": "Traceway"

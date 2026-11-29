@@ -22,7 +22,7 @@ These pages describe version 2.1.0, which is a new SDK: 1.x and 2.0 posted repor
 
 - React Native 0.76 or later, on the new architecture or the old one.
 - Android: `minSdk` 24, as React Native itself. The native module depends on `com.tracewayapp:traceway` 2.1.0 from Maven Central.
-- iOS 15.1 or later, as React Native itself. The module compiles the replay sources of the iOS SDK into its own pod, so there is no second dependency to resolve.
+- iOS 15.1 or later, as React Native itself, built with Xcode 26.4 or later. The module's pod depends on the [Traceway iOS SDK](/client/ios) 2.1.0, a Swift package that `pod install` adds to the Pods project.
 - Expo: a [development build](https://docs.expo.dev/develop/development-builds/introduction/) (`npx expo run:android`, `npx expo run:ios` or EAS Build). Expo Go cannot load native modules: there the SDK sends its telemetry and records no screen.
 - Traceway Cloud, or a self-hosted Traceway server that accepts React Native projects on its OTLP and OpAMP endpoints.
 
@@ -30,10 +30,23 @@ These pages describe version 2.1.0, which is a new SDK: 1.x and 2.0 posted repor
 
 ```bash
 npm install @tracewayapp/react-native
-cd ios && pod install
+cd ios && USE_FRAMEWORKS=dynamic pod install
 ```
 
-The native module is found by autolinking: there is nothing to add to `MainApplication` or `AppDelegate`, and Expo needs no config plugin. The package has native code, so rebuild the app after installing it. A binary built before the package was installed has no recorder; it sends all of its telemetry and records no screen.
+The native module is found by autolinking: there is nothing to add to `MainApplication` or `AppDelegate`. It needs two build settings:
+
+- **iOS**: pods built as dynamic frameworks, which is what `USE_FRAMEWORKS=dynamic` does. React Native links a Swift package, as the Traceway iOS SDK is, only then.
+- **Android**: one duplicate metadata file left out of the app, in `android/app/build.gradle`:
+
+  ```groovy
+  android {
+      packaging { resources { excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" } }
+  }
+  ```
+
+- **Expo**: add the package's config plugin, `"plugins": ["@tracewayapp/react-native"]` in `app.json`, which applies both settings.
+
+The package has native code, so rebuild the app after installing it. A binary built before the package was installed has no recorder; it sends all of its telemetry and records no screen.
 
 ## Quick start
 
@@ -567,7 +580,7 @@ What changes without a code change:
 - **Transport**: reports go to the OTLP endpoints (`/api/otel/v1/logs`, `/api/otel/v1/traces`, `/api/otel/v1/metrics`), the SDK polls `/api/otel/v1/opamp`, and replays are uploaded to `/api/recordings`. Nothing is sent to the 1.x report endpoint.
 - **Breadcrumbs** are no longer copied into every report. They are stored once per session and shown on the session timeline.
 - **Unhandled promise rejections** are reported.
-- **The package has native code**, so the app has to be rebuilt: `pod install`, and a new development build for Expo.
+- **The package has native code**, so the app has to be rebuilt: `USE_FRAMEWORKS=dynamic pod install`, and a new development build for Expo.
 - **The project's dashboard** shows Sessions, Logs, Spans and Data Collection for the app, which an app on 1.x or 2.0 does not fill.
 
 ## Testing

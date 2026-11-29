@@ -197,7 +197,7 @@ Traceway.removeAttribute("tenant")
 Traceway.clearAttributes()
 ```
 
-There is no `setUser`: `user.id` is an attribute like any other. Attributes go on every later record (at most 64 keys), and the server matches rules and captures against them; a change is sent with a config poll about 2 seconds later, so a rule that targets it applies soon. `Traceway.currentSessionId` is the session's ID and `Traceway.instanceId` the installation's (`service.instance.id`), the one the dashboard's Capture button targets.
+There is no `setUser`: `user.id` is an attribute like any other. Attributes go on every later record (at most 64 keys), and the server matches rules and captures against them; a change is sent with a config poll about 2 seconds later (at most twice a minute), so a rule that targets it applies soon. `Traceway.currentSessionId` is the session's ID and `Traceway.instanceId` the installation's (`service.instance.id`), the one the dashboard's Capture button targets.
 
 ### Interactions
 

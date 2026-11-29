@@ -319,9 +319,37 @@ func TestSdkConfigServesAndroidProjects(t *testing.T) {
 	}
 }
 
+func TestSdkConfigServesReactNativeProjects(t *testing.T) {
+	f := newSdkConfigFixture(t)
+	if _, err := db.DB.Exec("UPDATE projects SET framework = ? WHERE id = ?", "react-native", f.projectId); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/sdk-config/rules", "/api/sdk-config/captures"} {
+		if code, body := f.do("GET", path, ""); code != http.StatusOK {
+			t.Fatalf("%s: %d %v", path, code, body)
+		}
+	}
+	// A click step takes the selector the native touch tracker reports for a tap; the replay settings are the
+	// wireframe recorder's.
+	rule := `{"name":"Buy tapped","settings":{"replay":{"mode":"stream","images":"wifi"},"triggers":[{"id":"buy","steps":[{"match":{"event":{"type":"navigation","value":"/orders/{id}"}}},{"match":{"event":{"type":"click","value":"#buy-now"}}}],"actions":[{"type":"flush","lookbackSeconds":60}]}]}}`
+	if code, out := f.do("POST", "/api/sdk-config/rules", rule); code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, out)
+	}
+	code, preview := f.do("POST", "/api/sdk-config/preview", `{"attributes":{"os.name":"android"}}`)
+	if code != http.StatusOK {
+		t.Fatalf("preview = %d %v", code, preview)
+	}
+	if replay := preview["settings"].(map[string]any)["replay"].(map[string]any); replay["mode"] != "stream" || replay["images"] != "wifi" {
+		t.Fatalf("the rule must reach the evaluated document, got %v", replay)
+	}
+	if code, out := f.do("POST", "/api/sdk-config/captures", `{"target":{"kind":"instance","value":"0195f2a0-0000-7000-8000-000000000003"},"durationMinutes":5,"replay":true}`); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("capture = %d %v", code, out)
+	}
+}
+
 func TestSdkConfigRejectsUnsupportedProjects(t *testing.T) {
 	f := newSdkConfigFixture(t)
-	for _, framework := range []string{"go", "nestjs", "nextjs", "react-native"} {
+	for _, framework := range []string{"go", "nestjs", "nextjs", "opentelemetry"} {
 		t.Run(framework, func(t *testing.T) {
 			if _, err := db.DB.Exec("UPDATE projects SET framework = ? WHERE id = ?", framework, f.projectId); err != nil {
 				t.Fatal(err)

@@ -111,14 +111,29 @@ export const BROWSER_ONLY_SIGNALS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The SDK that takes a project's settings: the browser SDK, or one of the app SDKs (Flutter, iOS, Android), which
- * share the settings document but report taps, screens and app logs instead of clicks, pages and console calls.
+ * The SDK that takes a project's settings: the browser SDK, or one of the app SDKs (Flutter, iOS, Android, React
+ * Native), which share the settings document but report taps, screens and app logs instead of clicks, pages and
+ * console calls. A React Native app runs on Android or iOS, so its project names neither.
  */
-export type SdkPlatform = 'browser' | 'flutter' | 'ios' | 'android';
+export type SdkPlatform = 'browser' | 'flutter' | 'ios' | 'android' | 'react-native';
 
 export function sdkPlatform(framework: string | undefined | null): SdkPlatform {
-	if (framework === 'flutter' || framework === 'ios' || framework === 'android') return framework;
+	if (
+		framework === 'flutter' ||
+		framework === 'ios' ||
+		framework === 'android' ||
+		framework === 'react-native'
+	)
+		return framework;
 	return 'browser';
+}
+
+/**
+ * Whether replay comes from the wireframe recorder of the native Android and iOS SDKs, which the React Native SDK
+ * embeds: always a wireframe of the view hierarchy, never the video the Flutter SDK can record.
+ */
+export function recordsNativeWireframe(platform: SdkPlatform): boolean {
+	return platform === 'ios' || platform === 'android' || platform === 'react-native';
 }
 
 /** The SDK's name as the dashboard writes it: "the Flutter SDK", "the iOS SDK v2 required". */
@@ -126,8 +141,19 @@ export const SDK_PLATFORM_NAMES: Record<SdkPlatform, string> = {
 	browser: 'JavaScript',
 	flutter: 'Flutter',
 	ios: 'iOS',
-	android: 'Android'
+	android: 'Android',
+	'react-native': 'React Native'
 };
+
+/**
+ * The SDK version that applies remote settings and the one before it, as the dashboard writes them. The React
+ * Native package shares the browser SDK's version numbers, and its 2.0 still posted to the legacy endpoint.
+ */
+export function sdkGenerations(platform: SdkPlatform): { current: string; legacy: string } {
+	return platform === 'react-native'
+		? { current: '2.1', legacy: '2.0 or older' }
+		: { current: 'v2', legacy: 'v1' };
+}
 
 const APP_SIGNAL_HINTS: Record<Exclude<SdkPlatform, 'browser'>, Record<string, string>> = {
 	flutter: {
@@ -146,6 +172,12 @@ const APP_SIGNAL_HINTS: Record<Exclude<SdkPlatform, 'browser'>, Record<string, s
 		// The record's log.source: `logcat` (Gradle plugin), `stdout`/`stderr` and `api`.
 		console: 'Logcat lines with the Gradle plugin, System.out/err and Traceway.log',
 		userActions: 'Taps'
+	},
+	'react-native': {
+		network: 'XMLHttpRequest spans, which fetch and axios are built on',
+		console: 'console.* calls and log()',
+		navigation: 'recordNavigation calls',
+		userActions: 'Taps'
 	}
 };
 
@@ -157,7 +189,8 @@ export const REPLAY_IMAGES_HINTS: Record<SdkPlatform, string> = {
 	browser: 'Off hides pictures; Always adds small copies',
 	flutter: 'Small pictures of images, never a screenshot',
 	ios: 'Pictures of image views, never a screenshot',
-	android: 'Pictures of image views, never a screenshot'
+	android: 'Pictures of image views, never a screenshot',
+	'react-native': 'Pictures of image views, never a screenshot'
 };
 
 /** The signals a project's SDK reports, described in its terms. */

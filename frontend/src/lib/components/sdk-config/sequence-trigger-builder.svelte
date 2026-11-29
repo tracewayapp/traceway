@@ -3,7 +3,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Plus, Trash2, ArrowUp, ArrowDown } from '@lucide/svelte';
-	import { newTriggerId, type SdkPlatform } from './sdk-config';
+	import { newTriggerId, recordsNativeWireframe, type SdkPlatform } from './sdk-config';
 	type Step = {
 		match: {
 			event: {
@@ -40,11 +40,12 @@
 		disabled?: boolean;
 		/**
 		 * The project's SDK. An app SDK's steps name widgets or views and screens instead of elements and URL
-		 * paths; on iOS a hover never happens.
+		 * paths; on iOS and React Native a hover never happens.
 		 */
 		platform?: SdkPlatform;
 	} = $props();
 	let app = $derived(platform !== 'browser');
+	let reportsHover = $derived(platform !== 'ios' && platform !== 'react-native');
 	function sequence(value: unknown): value is Sequence {
 		const t = value as Sequence;
 		return (
@@ -152,8 +153,8 @@
 									bind:value={step.match.event.type}
 									{disabled}
 									><option value="click">{app ? 'Tap' : 'Click'}</option
-									>{#if platform !== 'ios' || step.match.event.type === 'hover'}<option
-											value="hover">Hover</option
+									>{#if reportsHover || step.match.event.type === 'hover'}<option value="hover"
+											>Hover</option
 										>{/if}<option value="navigation">Navigation</option><option value="log"
 										>Log</option
 									></select
@@ -167,7 +168,7 @@
 											? 'Log message'
 											: platform === 'flutter'
 												? 'Widget selector'
-												: platform === 'ios' || platform === 'android'
+												: recordsNativeWireframe(platform)
 													? 'View selector'
 													: 'CSS selector'}</Label
 								><Input
@@ -183,7 +184,9 @@
 													? '#pay or UIButton[text="Pay now"]'
 													: platform === 'android'
 														? '#pay or MaterialButton[text="Pay now"]'
-														: '#someId .some-class'}
+														: platform === 'react-native'
+															? 'ReactViewGroup[key="pay"]'
+															: '#someId .some-class'}
 									{disabled}
 								/>
 							</div>
@@ -307,6 +310,17 @@
 			<code>/CartFragment</code>, or a path the app reports with
 			<code>Traceway.recordNavigation</code>, like <code>/users/&lbrace;id&rbrace;</code>; a
 			parameter matches one path segment. Replay needs the SDK's <code>screenCapture</code> option.
+		</p>
+	{:else if platform === 'react-native'}
+		<p class="text-xs text-muted-foreground">
+			A tap step is compared with the selector the SDK recorded for the tapped view, which a
+			session's actions show. It matches when it is that selector, its end, or one of its parts, so
+			copy it from a recorded tap, such as <code>ReactViewGroup[key="pay"]</code>; other CSS syntax
+			is not evaluated. Android and iOS name the same view differently, so give each platform its
+			own rule with an <code>os.name</code> condition. React Native has no hover. Route patterns
+			match the path the app reports with <code>recordNavigation</code>, like
+			<code>/orders/&lbrace;id&rbrace;</code>; a parameter matches one path segment. Replay needs
+			the SDK's native module, which Expo Go cannot load.
 		</p>
 	{:else if platform === 'flutter'}
 		<p class="text-xs text-muted-foreground">

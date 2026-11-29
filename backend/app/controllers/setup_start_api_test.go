@@ -279,21 +279,24 @@ func TestSetupPlanRejectsInferredFileKeyCollisions(t *testing.T) {
 	}
 }
 
-func TestSetupPlanReactNativeDefaultsToAConnectionString(t *testing.T) {
-	reactNative := models.SetupPlanProject{Name: "App", Framework: "react-native", EnvFile: ".env", EnvVar: "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING"}
-	if keys := setupFileKeys(&reactNative); len(keys) != 1 || keys[0].key != reactNative.EnvVar || keys[0].serverURL {
-		t.Errorf("keys = %+v, want the connection string alone: the apply step writes no URL variable for React Native", keys)
+// @tracewayapp/react-native 2.1 starts from the token like the other SDKs, so its plan entry has a URL variable.
+func TestSetupPlanReactNativeDefaultsToTheToken(t *testing.T) {
+	reactNative := models.SetupPlanProject{Name: "App", Framework: "react-native", EnvFile: ".env", EnvVar: "EXPO_PUBLIC_TRACEWAY_TOKEN"}
+	keys := setupFileKeys(&reactNative)
+	if len(keys) != 2 || keys[0].key != "EXPO_PUBLIC_TRACEWAY_TOKEN" || keys[0].serverURL || keys[1].key != "EXPO_PUBLIC_TRACEWAY_URL" || !keys[1].serverURL {
+		t.Errorf("keys = %+v, want the token and its URL variable", keys)
 	}
-	// The name another project's default URL variable would take stays free.
-	other := models.SetupPlanProject{Name: "Api", Framework: "opentelemetry", EnvFile: ".env", EnvVar: "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING_URL"}
-	if msg := validateSetupPlanPayload(&models.SetupPlanPayload{Projects: []models.SetupPlanProject{reactNative, other}}); msg != "" {
-		t.Errorf("plan rejected: %s", msg)
+	other := models.SetupPlanProject{Name: "Api", Framework: "opentelemetry", EnvFile: ".env", EnvVar: "EXPO_PUBLIC_TRACEWAY_URL"}
+	if msg := validateSetupPlanPayload(&models.SetupPlanPayload{Projects: []models.SetupPlanProject{reactNative, other}}); msg == "" {
+		t.Error("a plan whose second project takes the React Native URL variable must be rejected")
 	}
 
-	token := reactNative
-	token.EnvFormat = setupEnvFormatToken
-	if keys := setupFileKeys(&token); len(keys) != 2 {
-		t.Errorf("an explicit token format keeps the URL variable: %+v", keys)
+	// A plan for an app that stays on the 1.x SDK names the connection string itself.
+	legacy := reactNative
+	legacy.EnvVar = "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING"
+	legacy.EnvFormat = setupEnvFormatConnectionString
+	if keys := setupFileKeys(&legacy); len(keys) != 1 || keys[0].key != legacy.EnvVar || keys[0].serverURL {
+		t.Errorf("keys = %+v, want the connection string alone", keys)
 	}
 }
 

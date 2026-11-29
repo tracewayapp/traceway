@@ -11,7 +11,11 @@
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import KeyValueRows from '$lib/components/synthetics/key-value-rows.svelte';
 	import TagFilter from '$lib/components/dashboard/tag-filter.svelte';
-	import { projectsState, isFrontendFramework } from '$lib/state/projects.svelte';
+	import {
+		projectsState,
+		isFrontendFramework,
+		isMobileFramework
+	} from '$lib/state/projects.svelte';
 	import {
 		BACKEND_SLI_KINDS,
 		FRONTEND_SLI_KINDS,
@@ -100,10 +104,12 @@
 	const isFrontendProject = $derived(
 		!!projectsState.currentProject && isFrontendFramework(projectsState.currentProject.framework)
 	);
-	// Flutter, Android and iOS projects chart app.* metrics, not web vitals.
+	// Mobile projects chart app.* metrics, not web vitals. React Native reports requests and sessions, but no app
+	// start or screen display times.
 	const isAppProject = $derived(
-		['flutter', 'android', 'ios'].includes(projectsState.currentProject?.framework ?? '')
+		!!projectsState.currentProject && isMobileFramework(projectsState.currentProject.framework)
 	);
+	const isReactNativeProject = $derived(projectsState.currentProject?.framework === 'react-native');
 	const defaultKind = $derived<SliKind>(isFrontendProject ? 'session' : 'endpoint');
 	const kindOptions = $derived.by(() => {
 		const kinds = isFrontendProject ? FRONTEND_SLI_KINDS : BACKEND_SLI_KINDS;
@@ -769,9 +775,11 @@
 							bind:value={metricName}
 							placeholder={!isFrontendProject
 								? 'system.cpu.utilization'
-								: isAppProject
-									? 'app.start.duration'
-									: 'browser.web_vital.lcp'}
+								: isReactNativeProject
+									? 'app.request.duration'
+									: isAppProject
+										? 'app.start.duration'
+										: 'browser.web_vital.lcp'}
 							disabled={loading}
 						/>
 						<datalist id="slo-metric-options">
@@ -870,7 +878,10 @@
 						</div>
 						{#if metricAggregation === 'distribution'}
 							<p class="pt-7 text-xs text-muted-foreground">
-								{#if isAppProject}
+								{#if isReactNativeProject}
+									Each observation is an event: "95% of requests take at most 1000 ms"
+									(app.request.duration). Needs a distribution metric.
+								{:else if isAppProject}
 									Each observation is an event: "75% of app starts take at most 2000 ms"
 									(app.start.duration) or "95% of screens display within 1000 ms" (app.screen.ttid).
 									Needs a distribution metric.

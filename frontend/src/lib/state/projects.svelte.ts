@@ -41,13 +41,14 @@ export const FRONTEND_FRAMEWORKS: Framework[] = [
 // Browser frameworks, instrumented by the OpenTelemetry SDK (@tracewayapp/frontend 2.x): it sends logs and
 // spans, and the backend turns its page performance events (web vitals, long tasks, route timing) into metrics.
 export const BROWSER_FRAMEWORKS: Framework[] = ['react', 'svelte', 'vuejs', 'jquery'];
-// The OpenTelemetry SDKs take remote collection settings over OpAMP: the browser 2.x SDK, the Flutter 2.x SDK, the
-// iOS 2.x SDK and the Android 2.x SDK.
+// The OpenTelemetry SDKs take remote collection settings over OpAMP: the browser 2.x SDK, the Flutter, iOS and
+// Android 2.x SDKs and the React Native SDK from 2.1.
 export const SDK_CONFIG_FRAMEWORKS: Framework[] = [
 	...BROWSER_FRAMEWORKS,
 	'flutter',
 	'ios',
-	'android'
+	'android',
+	'react-native'
 ];
 
 export const JS_FRAMEWORKS: Framework[] = [
@@ -107,14 +108,55 @@ export function isBrowserFramework(fw: Framework): boolean {
 	return BROWSER_FRAMEWORKS.includes(fw);
 }
 
-// The Flutter, iOS and Android 2.x SDKs report like the browser SDK: sessions, replay, logs and spans, and the
-// app.* client metrics too. React Native does not send these yet.
+// The mobile SDKs report like the browser SDK: sessions, replay, logs and spans, and app.* client metrics, so
+// their projects have every view a browser project has. Sessions and Data Collection need such an SDK.
 export function isProjectViewAvailable(fw: Framework, pathname: string): boolean {
 	const view = pathname.split('/')[1];
 	if (view === 'data-collection' || view === 'sessions') return SDK_CONFIG_FRAMEWORKS.includes(fw);
-	if (view === 'slos' || view === 'dashboards')
-		return !isMobileFramework(fw) || fw === 'flutter' || fw === 'android' || fw === 'ios';
 	return true;
+}
+
+/**
+ * The dashboard a browser or mobile project starts with, as the Dashboards page offers it to a project that has
+ * none. The server installs it by the project's framework (`defaultTemplateKeysForFramework`).
+ */
+export function defaultClientDashboard(fw: Framework | undefined): {
+	name: string;
+	description: string;
+} {
+	if (fw && isBrowserFramework(fw))
+		return {
+			name: 'Web Performance',
+			description:
+				"Web Performance charts the web vitals, route changes and main-thread blocking this project's SDK reports, as percentiles over every page view."
+		};
+	if (fw === 'flutter')
+		return {
+			name: 'Flutter Performance',
+			description:
+				'Flutter Performance charts the app start, screen display times, frames, hangs, unhandled errors, memory and requests the Flutter SDK measures, over every session.'
+		};
+	if (fw === 'react-native')
+		return {
+			name: 'React Native Performance',
+			description:
+				'React Native Performance charts the sessions, users, crashes and requests the React Native SDK measures, by release, operating system, host and country.'
+		};
+	return {
+		name: 'Mobile Performance',
+		description:
+			'Mobile Performance charts app start, screen display times, frames, hangs and crashes, as percentiles over every session.'
+	};
+}
+
+/**
+ * The metrics whose dimension values fill a client project's release, OS and country filters: two its SDK sends.
+ * The React Native SDK measures no app start.
+ */
+export function clientScopeMetrics(fw: Framework | undefined): string[] {
+	if (fw && isBrowserFramework(fw)) return ['browser.page_view', 'browser.web_vital.lcp'];
+	if (fw === 'react-native') return ['app.session', 'app.request.duration'];
+	return ['app.session', 'app.start.duration'];
 }
 
 export function isBackendFramework(fw: Framework): boolean {

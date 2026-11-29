@@ -58,7 +58,7 @@ const FRAMEWORKS = [
   {
     value: "react-native",
     label: "React Native",
-    description: "React Native and Expo apps with automatic exception, fetch / XHR, and console capture. Works in Expo Go.",
+    description: "React Native and Expo apps with automatic exception, request, tap and console capture, and wireframe session replay.",
     icon: "/react.png",
     href: "/client/react-native",
   },

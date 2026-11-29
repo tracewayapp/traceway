@@ -64,12 +64,12 @@ func newSetupApplyCmd() *cobra.Command {
 			"prefix such as VITE_ is refused), together with TRACEWAY_URL off Cloud (on\n" +
 			"Cloud a TRACEWAY_URL already in that file is reset to Cloud); otherwise it\n" +
 			"stays on the project's Connection page.\n\n" +
-			"A \"react-native\" project gets a connection string instead of the token:\n" +
-			"envVar is set to <token>@<server>/api/report, the only form\n" +
-			"@tracewayapp/react-native starts from, on Cloud too, and no URL variable is\n" +
-			"written. envFormat \"connectionString\" asks for the same in any other project\n" +
-			"(deprecated, from 1.x plans), and envFormat \"token\" turns it off for React\n" +
-			"Native. An existing value is left alone only when it is exactly that string.\n\n" +
+			"envFormat \"connectionString\" (deprecated, from 1.x plans) writes a connection\n" +
+			"string instead of the token: envVar is set to <token>@<server>/api/report, on\n" +
+			"Cloud too, and no URL variable is written. An app that stays on\n" +
+			"@tracewayapp/react-native 1.x or 2.0 needs it; 2.1.0 starts from the token like\n" +
+			"every other SDK. An existing value is left alone only when it is exactly that\n" +
+			"string.\n\n" +
 			"Relative paths resolve against the plan file's directory. A deployment block\n" +
 			"marks a credential that must live in the hosting platform instead; its exact\n" +
 			"command (with the secret value) is shown on the dashboard's /setup?mode=add\n" +

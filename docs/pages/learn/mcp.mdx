@@ -142,7 +142,7 @@ If the agent says it has no Traceway tools or gets an error, see [When it fails]
 | **On-call** | Pages and who was notified, who is on call now, teams, schedules, escalation policies, and your own contact methods and notification chains |
 | **Monitors and SLOs** | Monitors and their incidents, SLO status, error budget and history, and a dry run of an SLO definition |
 | **Post-mortems** | The post-mortem documents of a project |
-| **Remote SDK config** | The [remote SDK config](/learn/remote-config) rules of a browser, Flutter, iOS or Android project, and the settings a given client would get |
+| **Remote SDK config** | The [remote SDK config](/learn/remote-config) rules of a browser, Flutter, iOS, Android or React Native project, and the settings a given client would get |
 
 The agent can also explain Traceway itself. The server carries a [product guide](#the-product-guide), so "how does paging escalate?" gets an answer from the guide and not a guess.
 
@@ -261,7 +261,7 @@ Every tool wraps one API call and is annotated read-only. Each declares an outpu
 | `list_checks`, `get_check` | Monitors and their incidents |
 | `list_slos`, `get_slo`, `get_slo_series`, `preview_slo` | [SLOs](/learn/slos#manage-slos-with-the-cli-or-mcp): status and error budget, history, and a dry run of a definition |
 | `list_post_mortems`, `get_post_mortem` | Post-mortem documents |
-| `list_sdk_config_rules` | A browser, Flutter, iOS or Android project's [remote SDK config](/learn/remote-config) rules, in order, with `updatedAt` |
+| `list_sdk_config_rules` | A browser, Flutter, iOS, Android or React Native project's [remote SDK config](/learn/remote-config) rules, in order, with `updatedAt` |
 | `preview_sdk_config` | The settings document that the saved rules give a client with the attributes you pass (`attributes`, optional `instance_uid`): matched rules and captures, plan limits applied, config hash. It does not show what a live client applied |
 
 Three things hold for all of them:
@@ -291,7 +291,7 @@ These are the same documents the [Traceway skills](https://github.com/tracewayap
 | `learn/monitors` | Monitors, incidents, status pages, post-mortems |
 | `learn/alerts` | Every alert rule type, channels, cooldowns, snoozing |
 | `learn/on-call` | Teams, schedules, overrides, escalation policies, pages, contact methods |
-| `learn/data-collection` | Remote SDK config for browser, Flutter, iOS and Android projects: signal modes, rules, triggers, recording trigger steps (CSS selectors in a browser, widget or view selectors and route names in the apps), captures, preview |
+| `learn/data-collection` | Remote SDK config for browser, Flutter, iOS, Android and React Native projects: signal modes, rules, triggers, recording trigger steps (CSS selectors in a browser, widget or view selectors and route names in the apps), captures, preview |
 | `learn/organization` | Projects, roles, organization views, settings, agent access |
 
 The same guide ships as the `traceway-learn` skill, installed with the other skills (`npx skills add tracewayapp/skills --all`, or the `tw` Claude Code plugin).

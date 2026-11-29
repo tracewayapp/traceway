@@ -78,15 +78,19 @@ func TestSetupSkillWritesRuntimeAndUploaderDestinations(t *testing.T) {
 	}
 }
 
-func TestSetupSkillWritesAReactNativeConnectionString(t *testing.T) {
+// @tracewayapp/react-native 2.1 starts from the token like the other SDKs: no connection string unless the plan asks.
+func TestSetupSkillWritesAReactNativeToken(t *testing.T) {
 	cloud := "https://cloud.tracewayapp.com"
 	for _, base := range []string{cloud, "https://traceway.acme.test"} {
 		dir := setupSkillWorkspace(t,
 			`{"status":"approved","projects":[{"name":"app","status":"created","token":"runtime-fixture","backendUrl":"`+base+`"}]}`,
-			`{"projects":[{"name":"app","framework":"react-native","envFile":".env","envVar":"EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING"}]}`)
+			`{"projects":[{"name":"app","framework":"react-native","envFile":".env.local","envVar":"EXPO_PUBLIC_TRACEWAY_TOKEN"}]}`)
 		applySetupSkill(t, dir, base)
-		want := "EXPO_PUBLIC_TRACEWAY_CONNECTION_STRING=runtime-fixture@" + base + "/api/report\n"
-		if got, err := os.ReadFile(filepath.Join(dir, ".env")); err != nil || string(got) != want {
+		want := "EXPO_PUBLIC_TRACEWAY_TOKEN=runtime-fixture\n"
+		if base != cloud {
+			want += "EXPO_PUBLIC_TRACEWAY_URL=" + base + "\n"
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, ".env.local")); err != nil || string(got) != want {
 			t.Errorf("%s: got %q, want %q, err %v", base, got, want, err)
 		}
 	}

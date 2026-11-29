@@ -275,8 +275,8 @@
 	});
 
 	const platform = $derived(sdkPlatform(projectsState.currentProject?.framework));
-	// The app SDKs (Flutter, iOS, Android) record rrweb as a wireframe of the screen, not a page: its Meta href is a
-	// screen path, so the header names the platform instead of showing an address bar.
+	// The app SDKs (Flutter, iOS, Android, React Native) record rrweb as a wireframe of the screen, not a page: its
+	// Meta href is a screen path, so the header names the platform instead of showing an address bar.
 	const wireframe = $derived(!isFlutterVideo && platform !== 'browser');
 
 	// An app replay starts with no pointer: rrweb parks its desktop cursor in the top-left corner until the first

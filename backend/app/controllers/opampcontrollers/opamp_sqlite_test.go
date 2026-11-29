@@ -454,9 +454,45 @@ func TestOpampServesAndroidProjects(t *testing.T) {
 	}
 }
 
+// The React Native SDK polls with the browser SDK's OpAMP client and declares its custom capabilities; the device
+// it runs on is Android or iOS, which a rule can target.
+func TestOpampServesReactNativeProjects(t *testing.T) {
+	f := newOpampFixture(t)
+	f.project.Framework = "react-native"
+	f.rule("stream taps on iOS", `{"all":[{"key":"os.name","op":"eq","value":"ios"}]}`, `{"signals":{"userActions":{"mode":"stream"}},"replay":{"mode":"stream","images":"off"}}`)
+	poll := func(osName string) map[string]any {
+		uid := uuid.Must(uuid.NewV7())
+		return remoteDocument(t, f.poll(&protobufs.AgentToServer{
+			InstanceUid:  uid[:],
+			Capabilities: sdkCapabilities,
+			AgentDescription: &protobufs.AgentDescription{
+				IdentifyingAttributes: []*protobufs.KeyValue{stringKV("service.name", "com.example.shop")},
+				NonIdentifyingAttributes: []*protobufs.KeyValue{
+					stringKV("service.version", "1.4.0"), stringKV("os.name", osName),
+					stringKV("traceway.sdk.name", "@tracewayapp/react-native"),
+				},
+			},
+			CustomCapabilities: &protobufs.CustomCapabilities{Capabilities: []string{
+				"io.traceway.sdk.buffer/v1", "io.traceway.sdk.capture/v1", "io.traceway.sdk.sequence-triggers/v1",
+			}},
+		}))
+	}
+
+	doc := poll("ios")
+	signals, _ := doc["signals"].(map[string]any)
+	userActions, _ := signals["userActions"].(map[string]any)
+	replay, _ := doc["replay"].(map[string]any)
+	if userActions["mode"] != "stream" || replay["mode"] != "stream" || replay["images"] != "off" {
+		t.Fatalf("a React Native project must receive its remote settings, got %v", doc)
+	}
+	if doc := poll("android"); len(doc) != 1 || doc["schemaVersion"].(float64) != 1 {
+		t.Fatalf("a device the rule does not match gets the empty overlay, got %v", doc)
+	}
+}
+
 func TestOpampRejectsUnsupportedProjects(t *testing.T) {
 	f := newOpampFixture(t)
-	for _, framework := range []string{"go", "nestjs", "nextjs", "react-native", ""} {
+	for _, framework := range []string{"go", "nestjs", "nextjs", "opentelemetry", ""} {
 		t.Run(framework, func(t *testing.T) {
 			f.project.Framework = framework
 			response := f.post(nil, nil)

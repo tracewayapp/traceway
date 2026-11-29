@@ -14,6 +14,8 @@ import {
 	type SdkConfigRule,
 	optionalNumber,
 	REPLAY_IMAGES_HINTS,
+	recordsNativeWireframe,
+	sdkGenerations,
 	REPLAY_IMAGES_LABELS,
 	sdkPlatform,
 	SDK_PLATFORM_NAMES,
@@ -245,7 +247,7 @@ describe('log-line triggers', () => {
 
 	it('suggests the attributes the project’s SDK reports', () => {
 		expect(suggestedKeysFor('browser')).toContain('browser.name');
-		for (const platform of ['flutter', 'ios', 'android'] as const) {
+		for (const platform of ['flutter', 'ios', 'android', 'react-native'] as const) {
 			const keys = suggestedKeysFor(platform);
 			expect(keys.some((key) => key.startsWith('browser.'))).toBe(false);
 			expect(keys).toEqual(expect.arrayContaining(['os.name', 'device.form_factor', 'user.id']));
@@ -297,6 +299,44 @@ describe('log-line triggers', () => {
 		);
 		expect(sdkPlatform('android')).toBe('android');
 		expect(SDK_PLATFORM_NAMES[sdkPlatform('android')]).toBe('Android');
+	});
+
+	it('treats a React Native project as an app whose replay is the native wireframe', () => {
+		expect(sdkPlatform('react-native')).toBe('react-native');
+		expect(SDK_PLATFORM_NAMES[sdkPlatform('react-native')]).toBe('React Native');
+		expect(recordsNativeWireframe('react-native')).toBe(true);
+		expect(recordsNativeWireframe('android')).toBe(true);
+		expect(recordsNativeWireframe('ios')).toBe(true);
+		expect(recordsNativeWireframe('flutter')).toBe(false);
+		expect(recordsNativeWireframe('browser')).toBe(false);
+
+		const reactNative = signalsFor('react-native');
+		expect(reactNative.map((signal) => signal.key)).toEqual(
+			signalsFor('android').map((signal) => signal.key)
+		);
+		expect(reactNative.find((signal) => signal.key === 'userActions')?.hint).toBe('Taps');
+		expect(reactNative.find((signal) => signal.key === 'console')?.hint).toBe(
+			'console.* calls and log()'
+		);
+		expect(reactNative.find((signal) => signal.key === 'navigation')?.hint).toBe(
+			'recordNavigation calls'
+		);
+		// The device is Android or iOS, so no text names one of them.
+		for (const text of [
+			SDK_PLATFORM_NAMES['react-native'],
+			REPLAY_IMAGES_HINTS['react-native'],
+			...reactNative.map((signal) => signal.hint)
+		]) {
+			expect(text).not.toMatch(/Android|iOS|Logcat|OkHttp|URLSession/);
+		}
+		expect(REPLAY_IMAGES_HINTS['react-native']).toBe(REPLAY_IMAGES_HINTS.android);
+	});
+
+	it('names the SDK versions that apply remote settings', () => {
+		expect(sdkGenerations('android')).toEqual({ current: 'v2', legacy: 'v1' });
+		expect(sdkGenerations('browser')).toEqual({ current: 'v2', legacy: 'v1' });
+		// @tracewayapp/react-native 2.0 still posted to the legacy endpoint.
+		expect(sdkGenerations('react-native')).toEqual({ current: '2.1', legacy: '2.0 or older' });
 	});
 
 	it('gives a template an id no other rule of the project uses', () => {

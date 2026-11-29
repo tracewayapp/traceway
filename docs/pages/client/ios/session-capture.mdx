@@ -11,6 +11,7 @@ import DashboardCapture from "../../../components/mobile-docs/dashboard-capture.
 import DataCollectionRules from "../../../components/mobile-docs/data-collection-rules.mdx";
 import CheckItWorks from "../../../components/mobile-docs/check-it-works.mdx";
 import ReplayBudget from "../../../components/mobile-docs/replay-budget.mdx";
+import CapturePacing from "../../../components/mobile-docs/capture-pacing.mdx";
 
 # Configure Session Capture
 
@@ -27,7 +28,7 @@ Session replay shows what the user saw before an error, or along a journey you c
 
 ## Step 1: Turn on replay and set the limits in the app
 
-An iOS app records a **wireframe**: up to `fps` times a second, the SDK walks the app's windows and records what the UIKit views and SwiftUI layers show as HTML, which the dashboard replays with the same rrweb player as a browser session. No screen pixels are read and no video is encoded: a segment is a few kilobytes.
+An iOS app records a **wireframe**: when something on screen may have changed, at most 5 times a second, the SDK walks the app's windows and records what the UIKit views and SwiftUI layers show as HTML, which the dashboard replays with the same rrweb player as a browser session. No screen pixels are read and no video is encoded: a segment is a few kilobytes.
 
 Replay is off until you turn it on with `screenCapture`:
 
@@ -37,7 +38,7 @@ Traceway.initialize(
     token: info?["TracewayToken"] as? String ?? "",
     options: TracewayOptions(
         screenCapture: true,
-        fps: 4,              // the default; at most 15
+        fps: 5,              // the default and the most
         maxBufferFrames: 150 // the default; the longest clip
     )
 )
@@ -47,7 +48,13 @@ Traceway.initialize(
 
 <ReplayBuffer />
 
-A frame is kept only when the screen changed, so 150 frames at 4 fps cover at least 37 seconds: an error clip holds the whole 30 seconds. Streamed segments last up to 10 seconds. While the app is in the background, the replay shows a blank "App in the background" screen.
+A frame is kept only when the screen changed, so 150 frames at 5 a second cover at least 30 seconds: an error clip holds the whole 30 seconds. Streamed segments last up to 10 seconds.
+
+**How often a frame is taken.**
+
+<CapturePacing />
+
+On iOS, a screen appearing, a pause in typing (300 ms) and a scroll coming to rest get a capture at once, whatever the pace, so the replay shows the new screen, the typed text and where the scroll stopped. While the app is in the background, the replay shows a blank "App in the background" screen.
 
 ## Step 2: Hide private content
 

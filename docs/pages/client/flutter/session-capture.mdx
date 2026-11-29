@@ -11,6 +11,7 @@ import DashboardCapture from "../../../components/mobile-docs/dashboard-capture.
 import DataCollectionRules from "../../../components/mobile-docs/data-collection-rules.mdx";
 import CheckItWorks from "../../../components/mobile-docs/check-it-works.mdx";
 import ReplayBudget from "../../../components/mobile-docs/replay-budget.mdx";
+import CapturePacing from "../../../components/mobile-docs/capture-pacing.mdx";
 
 # Configure Session Capture
 
@@ -27,7 +28,7 @@ Session replay shows what the user saw before an error, or along a journey you c
 
 ## Step 1: Turn on replay and set the limits in the app
 
-A Flutter app records a **wireframe** by default: after each frame that changed something, the SDK walks the widget tree and records what it paints as HTML, which the dashboard replays with the same rrweb player as a browser session. It works on every platform the SDK supports, needs no native code, and a segment is a few kilobytes.
+A Flutter app records a **wireframe** by default: after a frame that changed something, at most 5 times a second, the SDK walks the widget tree and records what it paints as HTML, which the dashboard replays with the same rrweb player as a browser session. It works on every platform the SDK supports, needs no native code, and a segment is a few kilobytes.
 
 Replay is off until you turn it on with `screenCapture`:
 
@@ -36,7 +37,7 @@ Traceway.run(
   token: const String.fromEnvironment('TRACEWAY_TOKEN'),
   options: const TracewayOptions(
     screenCapture: true,
-    fps: 15,              // the default; at most 59
+    fps: 5,               // the default and the most
     maxBufferFrames: 150, // the default; the longest clip
   ),
   child: const MyApp(),
@@ -74,7 +75,13 @@ Video mode without `TracewayVideo.register()`, or on Linux and Windows, which ha
 
 <ReplayBuffer />
 
-A wireframe frame is taken only when the screen changed, so 150 frames cover at least 10 seconds at 15 fps, and usually more. Video takes a frame every `1/fps` seconds whatever happens, so the default 150 frames at 15 fps are exactly the last 10 seconds. Streamed segments last 80% of the ring: 8 seconds with the defaults.
+A wireframe frame is taken only when the screen changed, so 150 frames at 5 a second cover at least 30 seconds: an error clip holds the whole 30 seconds. Video takes a frame every `1/fps` seconds whatever happens, so the default 150 frames at 5 a second are exactly the last 30 seconds. Streamed segments last 80% of the ring, at most 10 seconds: 10 seconds with the defaults.
+
+**How often a wireframe frame is taken.**
+
+<CapturePacing />
+
+In Flutter, a scroll coming to rest, a route change and a pause in typing (300 ms) get a capture as soon as the time on the UI isolate allows, whatever the backoff, so the replay shows where the scroll stopped, the new route and the typed text. Video mode does not follow these rules: it takes a frame every `1/fps` seconds.
 
 ## Step 2: Hide private content
 

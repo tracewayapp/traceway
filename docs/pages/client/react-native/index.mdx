@@ -129,6 +129,41 @@ const checkout = startInteraction("checkout");
 await checkout.run(() => api.pay(order)).finally(() => checkout.end());
 ```
 
+## How it works
+
+The SDK is two halves in one package. JavaScript collects and sends the telemetry, with the pipeline of the [browser SDK](/client/js-sdk). Native code records the screen, with the wireframe recorder of the [Android](/client/android) and [iOS](/client/ios) SDKs. A small native module connects them.
+
+Telemetry and replay leave the device on separate paths: OTLP from JavaScript, rrweb segments from native code to `/api/recordings`. JavaScript never sees the recording, and native code never sees a log line. The session id ties them together: JavaScript names the session, the recorder stamps every segment with it, and an exception's clip carries the exception's id.
+
+| Thing | Owner | Notes |
+|---|---|---|
+| Exceptions, messages, logs | JavaScript | `ErrorUtils`, Hermes's promise-rejection tracker, render errors under `TracewayProvider`, `console.*`, and the capture calls |
+| Requests | JavaScript | One wrapper on `XMLHttpRequest`, which `fetch`, axios and the others are built on, so each request is seen once |
+| Screens | JavaScript | The app reports them with `recordNavigation` |
+| Taps | Native | Seen by the native touch tracker, handed to JavaScript as an event and recorded there like any other breadcrumb |
+| Sessions | JavaScript | Start, end and timeout; stored through the native module, so a session survives a restart |
+| Rules, triggers, captures | JavaScript | Polled over OpAMP and applied by the same engine as in the browser |
+| Recording the screen | Native | The wireframe recorder, with a describer that tells it what React Native's own views show |
+| Replay upload and budgets | Native | Segments, pictures, the per-session budget and the upload |
+| When to upload replay | JavaScript | It tells the recorder the mode and asks for a clip when a trigger fires |
+
+At start, in this order:
+
+1. `TracewayProvider` (or `init`) starts the SDK before the app's components render. A start that cannot work logs one warning and leaves the SDK off; it never throws.
+2. It reads what earlier runs left through the native store: the installation's id, the last settings the server sent and the session. A session still inside its timeout goes on; one that ran out while the app was killed is ended first.
+3. It installs its hooks: the global error handler, the rejection tracker, the request and console wrappers. Each hands on to what was there before.
+4. It starts the native recorder, then tells it the session and the replay settings. Without the native module this step does nothing.
+5. It subscribes to taps and to the app going to the background, applies the cached settings and polls the server for current ones.
+
+When the app throws:
+
+1. The exception becomes an OTLP log record and is sent at once.
+2. The built-in trigger fires, and JavaScript uploads the breadcrumbs it kept (up to the last 10 minutes).
+3. JavaScript asks the recorder for the last 30 seconds, with the exception's id. The recorder assembles the clip from the frames it holds and uploads it; the issue page plays it next to the error.
+4. A fatal error keeps that order: the clip is requested, the exception is sent, and only then is the error handed to React Native, which ends the app (after two seconds, whatever was sent). On Android the clip is written to disk first and uploaded at the next start if the process died.
+
+Nothing crosses the bridge per frame: JavaScript sends a handful of control calls, and native sends taps.
+
 ## How collection works
 
 Every record belongs to a _signal_. Each signal is in one of three modes: `stream` sends it as soon as it is produced, `buffer` keeps it on the device (the last 10 minutes, 2 MB at most) until a trigger or a capture uploads it, and `off` drops it.

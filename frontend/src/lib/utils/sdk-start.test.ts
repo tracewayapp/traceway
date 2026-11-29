@@ -263,7 +263,7 @@ describe('install lines', () => {
 			'.package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "2.1.0")'
 		);
 		expect(getInstallCommand('react-native')).toBe(
-			'npm install @tracewayapp/react-native@2.1.0\ncd ios && pod install'
+			'npm install @tracewayapp/react-native@2.1.0\ncd ios && USE_FRAMEWORKS=dynamic pod install'
 		);
 	});
 

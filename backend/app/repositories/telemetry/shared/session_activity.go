@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"sort"
 	"time"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -86,4 +87,41 @@ func SegmentsWithinSession(segments []models.SessionRecording, cutoff time.Time)
 		}
 	}
 	return kept
+}
+
+// ExceptionRecordingRowLimit bounds the rows read for one exception's recording.
+const ExceptionRecordingRowLimit = 2000
+
+// ExceptionRecordingSegments picks the files of an exception's recording from its rows, given newest first, in the
+// order they play. The browser SDK uploads a clip as the segments of the session that fall in its lookback window,
+// each tagged with the exception: those are every stored file among the rows in segment order, a segment uploaded
+// again counting once. A clip stored on its own (no session) is one file per exception, the newest row's; it is
+// what was recorded last, so it follows the session's segments when an exception has both.
+func ExceptionRecordingSegments(newestFirst []models.SessionRecording) []models.SessionRecording {
+	var segments []models.SessionRecording
+	var clip *models.SessionRecording
+	seen := make(map[string]bool, len(newestFirst))
+	for i, row := range newestFirst {
+		if row.SessionId == nil {
+			if clip == nil {
+				clip = &newestFirst[i]
+			}
+			continue
+		}
+		if seen[row.FilePath] {
+			continue
+		}
+		seen[row.FilePath] = true
+		segments = append(segments, row)
+	}
+	sort.SliceStable(segments, func(i, j int) bool {
+		if segments[i].SegmentIndex != segments[j].SegmentIndex {
+			return segments[i].SegmentIndex < segments[j].SegmentIndex
+		}
+		return segments[i].FilePath < segments[j].FilePath
+	})
+	if clip != nil {
+		segments = append(segments, *clip)
+	}
+	return segments
 }

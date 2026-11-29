@@ -63,6 +63,7 @@ The project token is on the project's **Connection** page. The dashboard and `tr
 
 ```ini
 TRACEWAY_TOKEN=YOUR_TOKEN
+# Only for a self-hosted server:
 TRACEWAY_URL=https://traceway.mycompany.com
 ```
 
@@ -91,7 +92,7 @@ The `traceway setup` plan entry for a Flutter app:
 
 - A 2.0 app passes `connectionString:` to `Traceway.run`. It still works on 2.1.0: the SDK reads the token and the server out of it, in any older spelling, and prints one deprecation warning. Replace it with `token:` (and `baseUrl:` off Cloud), and move the value into the `.env` file above.
 - `TracewayClient.initialize` now takes named parameters, `initialize(token:, baseUrl:, options:)`.
-- `TracewayOptions.legacyConnectionString` is removed: delete it. Reports a 1.x build left on the device are sent once through the normal 2.x path.
+- `TracewayOptions.legacyConnectionString` is removed: delete it. Unsent reports a 1.x build left on the device are not delivered: they stay on the device and are deleted once they are 12 hours old. Only reports a 2.0 beta filed under the same server and token are sent.
 - Video replay moved to the `traceway_video` add-on and the default `screenCaptureMode` is now `wireframe`. An app that used video adds the add-on (see "Session replay"). An app that does not use video removes the `flutter_quick_video_encoder` block from `android/build.gradle.kts`, or Gradle fails on a project that no longer exists.
 
 ## What is captured automatically
@@ -200,7 +201,7 @@ await Traceway.refreshConfig(); // ask for remote settings now, e.g. after sign-
 | `attributes` | `{}` | On every record; also used for rule targeting |
 | `screenCapture` | `false` | Record session replay (see "Session replay") |
 | `replayImages` | `TracewayImagePolicy.always` | The most a wireframe may show of images; ceiling of the remote `replay.images` |
-| `fps` | `15` | Replay frames per second (1 to 59) |
+| `fps` | `5` | Most wireframe captures per second (1 to 5; more is taken as 5), and only when the screen changed |
 | `maxBufferFrames` | `150` | Frames kept on the device; the upper bound of every clip |
 | `persistToDisk` | `true` | Keep SDK state and undelivered telemetry on disk across restarts |
 | `captureLogs` | `true` | `package:logging`, `Traceway.log`, `print` / `debugPrint` |
@@ -231,7 +232,7 @@ To link app requests to backend traces, set `propagateTraceHeaderUrls` to the ap
 
 ## Session replay
 
-`screenCapture: true` turns replay on. Nothing is uploaded until an exception is captured (it gets a clip of up to the last 30 seconds, cut to the frames held) or a capture or rule streams replay (consecutive segments of about 8 seconds). Replay uploads count against a per-session budget of 50 MiB and 10,000 events.
+`screenCapture: true` turns replay on. Nothing is uploaded until an exception is captured (it gets a clip of up to the last 30 seconds, cut to the frames held) or a capture or rule streams replay (consecutive segments of 10 seconds). Replay uploads count against a per-session budget of 50 MiB and 10,000 events.
 
 - **Wireframe** (default, every platform including Linux and Windows): the widget tree recorded as HTML and rrweb mutations, a few kilobytes per segment, with no screenshots and no native code. It is not pixel-exact: custom painting is a dashed outline, platform views (web views, maps) and video textures are labeled placeholders. While the soft keyboard is up, a neutral "Keyboard" box is drawn at the bottom, as on Android and iOS.
 - **Video** (Android, iOS, macOS): the app's pixels as MP4, from the separate add-on. Add it only when the user asks for video:

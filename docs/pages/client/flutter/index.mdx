@@ -580,7 +580,7 @@ ListTile(key: const ValueKey('traceway-blank'), title: Text(account.iban))
 
 The marker takes the place of the widget's own key and is never reported as its ID. Flutter requires the keys of the children of one `Row`, `Column`, `Stack` or other multi-child widget to differ, so mark one of them this way and wrap the others in `TracewayMask`.
 
-A mask covers the widget where it is in each recorded frame: its place is read from the render tree when the frame is captured, so it stays on the widget while that scrolls in a list, animates or is transformed.
+A mask covers the widget where it is in each recorded frame: its place is read from the render tree when the frame is captured, so it stays on the widget while that scrolls in a list, animates or is transformed. It covers the widget's subtree, not what the widget shows elsewhere: the menu of a masked `DropdownButton` or `PopupMenuButton` is a route of its own and is recorded unmasked, so mask its items; and a mask around a `Hero` does not follow the hero's flight, so put the mask inside it (`Hero(child: TracewayMask(child: …))`).
 
 Text typed into fields is masked as well: in a wireframe it is replaced with `*`; in a video the text area of every field the user types into is pixelated, like a blur mask. A rule's `replay.maskAllInputs: false` turns this off, except for password fields (`obscureText: true`): in a wireframe their text is always replaced with `*`, and in a video they are always covered by an opaque box, which also hides the last character the field shows while the user types. Turning `maskAllInputs` back on drops the frames recorded without it and the clips made from them that are not uploaded yet.
 

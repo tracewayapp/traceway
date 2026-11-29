@@ -22,9 +22,11 @@ type key struct {
 	ip      string
 }
 type bucket struct {
-	start   time.Time
-	used    int
-	flagged bool
+	start time.Time
+	used  int
+	// priorityUsed counts lifecycle and exception records, which have an allowance of their own.
+	priorityUsed int
+	flagged      bool
 }
 type Limiter struct {
 	mu      sync.Mutex
@@ -54,10 +56,22 @@ func IsClient(project *models.Project) bool {
 	return false
 }
 
-// Allow uses server receipt time and a bounded map. Active keys are never evicted to make room for a new IP.
+// Allow admits ordinary records. It uses server receipt time and a bounded map. Active keys are never evicted to
+// make room for a new IP.
 func (l *Limiter) Allow(project uuid.UUID, ip string, count int, now time.Time) (accepted int, flag bool, saturated bool) {
-	if count <= 0 {
-		return 0, false, false
+	accepted, _, flag, saturated = l.Admit(project, ip, count, 0, now)
+	return accepted, flag, saturated
+}
+
+// Admit admits one request's ordinary records and its priority records (session lifecycle and exception events),
+// each from an allowance of the limit's size per window. They are counted apart because an SDK sends an exception
+// and then the breadcrumbs before it on the same transport: ordinary records that fill their window must not take
+// the room of the next exception or session end. flag is set once per window, by the first request that loses a
+// record of either kind.
+func (l *Limiter) Admit(project uuid.UUID, ip string, ordinary, priority int, now time.Time) (acceptedOrdinary, acceptedPriority int, flag bool, saturated bool) {
+	ordinary, priority = max(0, ordinary), max(0, priority)
+	if ordinary+priority == 0 {
+		return 0, 0, false, false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -72,17 +86,19 @@ func (l *Limiter) Allow(project uuid.UUID, ip string, count int, now time.Time) 
 	k := key{project, canonicalIP(ip)}
 	b, exists := l.entries[k]
 	if !exists && len(l.entries) >= maxKeys {
-		return 0, false, true
+		return 0, 0, false, true
 	}
 	if !exists || now.Sub(b.start) >= Window {
 		b = bucket{start: now}
 	}
-	accepted = min(count, l.limit-b.used)
-	b.used += accepted
-	flag = accepted < count && !b.flagged
+	acceptedOrdinary = min(ordinary, l.limit-b.used)
+	acceptedPriority = min(priority, l.limit-b.priorityUsed)
+	b.used += acceptedOrdinary
+	b.priorityUsed += acceptedPriority
+	flag = acceptedOrdinary+acceptedPriority < ordinary+priority && !b.flagged
 	b.flagged = b.flagged || flag
 	l.entries[k] = b
-	return accepted, flag, false
+	return acceptedOrdinary, acceptedPriority, flag, false
 }
 
 func (l *Limiter) Review(project uuid.UUID, ip string, dropped int, session *uuid.UUID, attributes map[string]string) models.ExceptionStackTrace {

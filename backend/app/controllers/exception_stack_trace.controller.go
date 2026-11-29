@@ -100,6 +100,41 @@ func loadSessionRecording(ctx context.Context, filePath string) (json.RawMessage
 	})
 }
 
+// loadExceptionRecording reads the recording of an exception, or nil when it has none that can be read. A clip
+// stored as one file is that file. The browser SDK uploads a clip as several segments of the session; those are
+// read into one recording the way the session's are.
+func loadExceptionRecording(ctx context.Context, projectId, exceptionId uuid.UUID) json.RawMessage {
+	segments, err := telemetry.SessionRecordingRepository.FindByExceptionId(ctx, projectId, exceptionId)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			traceway.CaptureException(fmt.Errorf("failed to load session recording ref for exception %s: %w", exceptionId, err))
+		}
+		return nil
+	}
+	if len(segments) == 1 {
+		filePath := segments[0].FilePath
+		if filePath == "" {
+			return nil
+		}
+		recording, err := loadSessionRecording(ctx, filePath)
+		if err != nil {
+			traceway.CaptureException(fmt.Errorf("failed to read session recording (key=%s): %w", filePath, err))
+			return nil
+		}
+		return recording
+	}
+	payload := buildSessionRecording(ctx, segments)
+	if len(payload.Events) == 0 && len(payload.Logs) == 0 && len(payload.Actions) == 0 {
+		return nil
+	}
+	recording, err := json.Marshal(payload)
+	if err != nil {
+		traceway.CaptureException(fmt.Errorf("failed to encode the session recording of exception %s: %w", exceptionId, err))
+		return nil
+	}
+	return recording
+}
+
 func (e exceptionStackTraceController) FindGrouppedExceptionStackTraces(c *gin.Context) {
 	projectId, err := middleware.GetProjectId(c)
 	if err != nil {
@@ -209,17 +244,7 @@ func (e exceptionStackTraceController) FindByHash(c *gin.Context) {
 		// The per-exception 10 s clip and the parent session are independent
 		// attachments — surface both whenever they exist. The dashboard plays
 		// the clip inline and renders a link to the full session.
-		filePath, err := telemetry.SessionRecordingRepository.FindByExceptionId(c, projectId, occurrences[0].Id)
-		if err == nil && filePath != "" {
-			recording, err := loadSessionRecording(c, filePath)
-			if err == nil {
-				response.SessionRecording = recording
-			} else {
-				traceway.CaptureException(fmt.Errorf("failed to read session recording (key=%s): %w", filePath, err))
-			}
-		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			traceway.CaptureException(fmt.Errorf("failed to load session recording ref for exception %s: %w", occurrences[0].Id, err))
-		}
+		response.SessionRecording = loadExceptionRecording(c, projectId, occurrences[0].Id)
 
 		sessionId, err := telemetry.ExceptionStackTraceRepository.GetSessionIdForException(c, projectId, occurrences[0].Id)
 		if err == nil && sessionId != nil {
@@ -376,16 +401,8 @@ func (e exceptionStackTraceController) FindById(c *gin.Context) {
 		response["relatedEntity"] = related
 	}
 
-	filePath, err := telemetry.SessionRecordingRepository.FindByExceptionId(c, projectId, exceptionId)
-	if err == nil && filePath != "" {
-		recording, err := loadSessionRecording(c, filePath)
-		if err == nil {
-			response["sessionRecording"] = recording
-		} else {
-			traceway.CaptureException(fmt.Errorf("failed to read session recording (key=%s): %w", filePath, err))
-		}
-	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		traceway.CaptureException(fmt.Errorf("failed to load session recording ref for exception %s: %w", exceptionId, err))
+	if recording := loadExceptionRecording(c, projectId, exceptionId); recording != nil {
+		response["sessionRecording"] = recording
 	}
 
 	sessionId, err := telemetry.ExceptionStackTraceRepository.GetSessionIdForException(c, projectId, exceptionId)

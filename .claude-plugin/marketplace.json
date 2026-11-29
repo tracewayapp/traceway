@@ -13,7 +13,7 @@
     {
       "name": "tw-write",
       "source": "./plugins/tw-write",
-      "description": "Traceway write skill: lets an agent make routine on-call changes through the traceway-write CLI. Opt-in, separate from the read-only tw plugin."
+      "description": "Traceway write skill: lets an agent configure alerting, SLOs, on-call routing, dashboards and SDK collection, and make routine on-call changes through the traceway-write CLI. Opt-in, separate from the read-only tw plugin."
     }
   ]
 }

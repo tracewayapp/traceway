@@ -77,3 +77,51 @@ func TestEquivalentIPAddressesShareBudget(t *testing.T) {
 		t.Fatal("expanded IPv6 bypassed the budget")
 	}
 }
+
+// admit is one request of ordinary and priority (lifecycle and exception) records.
+func admit(l *Limiter, p uuid.UUID, ip string, ordinary, priority int, now time.Time) (int, int, bool, bool) {
+	return l.Admit(p, ip, ordinary, priority, now)
+}
+
+func checkAdmit(t *testing.T, l *Limiter, p uuid.UUID, ordinary, priority int, at time.Time, wantOrdinary, wantPriority int, wantFlag bool) {
+	t.Helper()
+	gotOrdinary, gotPriority, flag, full := admit(l, p, "192.0.2.1", ordinary, priority, at)
+	if gotOrdinary != wantOrdinary || gotPriority != wantPriority || flag != wantFlag || full {
+		t.Fatalf("admit(ordinary=%d, priority=%d) = ordinary %d, priority %d, flag %v, saturated %v; want ordinary %d, priority %d, flag %v",
+			ordinary, priority, gotOrdinary, gotPriority, flag, full, wantOrdinary, wantPriority, wantFlag)
+	}
+}
+
+// An exception follows the breadcrumbs of the one before it on the same transport: ordinary records that used
+// their window up must not take the room of the lifecycle and exception records behind them.
+func TestOrdinaryRecordsDoNotUseUpThePriorityAllowance(t *testing.T) {
+	l := New(10)
+	p := uuid.New()
+	now := time.Now()
+	checkAdmit(t, l, p, 12, 0, now, 10, 0, true)
+	checkAdmit(t, l, p, 0, 1, now, 0, 1, false)
+	checkAdmit(t, l, p, 3, 2, now, 0, 2, false)
+}
+
+// Priority records are capped too, at the same size, and they leave the ordinary allowance alone.
+func TestPriorityRecordsHaveALimitOfTheirOwn(t *testing.T) {
+	l := New(10)
+	p := uuid.New()
+	now := time.Now()
+	checkAdmit(t, l, p, 4, 13, now, 4, 10, true)
+	checkAdmit(t, l, p, 0, 1, now, 0, 0, false)
+	checkAdmit(t, l, p, 6, 0, now, 6, 0, false)
+	checkAdmit(t, l, p, 1, 1, now, 0, 0, false)
+	checkAdmit(t, l, p, 11, 11, now.Add(Window), 10, 10, true)
+}
+
+func TestSaturationRefusesBothKindsOfRecord(t *testing.T) {
+	l := New(1)
+	now := time.Now()
+	for range maxKeys {
+		l.Allow(uuid.New(), "192.0.2.1", 1, now)
+	}
+	if ordinary, priority, flag, full := admit(l, uuid.New(), "192.0.2.1", 1, 1, now); ordinary != 0 || priority != 0 || flag || !full {
+		t.Fatalf("%d %d %v %v", ordinary, priority, flag, full)
+	}
+}

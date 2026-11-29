@@ -32,14 +32,19 @@ Any language with an OTel SDK can export to Traceway. Here are the most common o
 
 | Language | OTel SDK | Install |
 |----------|----------|---------|
-| Java | [opentelemetry-java](https://github.com/open-telemetry/opentelemetry-java) | [Agent JAR](https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar), 2.x (see the Spring Boot quick start below) |
+| Java | [opentelemetry-java](https://github.com/open-telemetry/opentelemetry-java) | [Agent JAR](https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar), 2.x (see the Spring Boot quick start below). See [Java guide](/client/otel/java) |
 | Python | [opentelemetry-python](https://github.com/open-telemetry/opentelemetry-python) | `pip install opentelemetry-distro opentelemetry-exporter-otlp`, then `opentelemetry-bootstrap -a install`, then run under `opentelemetry-instrument`. See [Python guide](/client/otel/python) for FastAPI, Flask, and any WSGI/ASGI app |
 | Python / Django | [opentelemetry-python-contrib](https://github.com/open-telemetry/opentelemetry-python-contrib) | `pip install opentelemetry-distro opentelemetry-exporter-otlp opentelemetry-instrumentation-django`. See [Django guide](/client/otel/django) |
-| C# / .NET | [opentelemetry-dotnet](https://github.com/open-telemetry/opentelemetry-dotnet) | `dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol` (pulls in `OpenTelemetry`) |
-| Go | [opentelemetry-go](https://github.com/open-telemetry/opentelemetry-go) | `go get go.opentelemetry.io/otel/sdk go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp` |
+| C# / .NET | [opentelemetry-dotnet](https://github.com/open-telemetry/opentelemetry-dotnet) | `dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol` (pulls in `OpenTelemetry`). See [.NET guide](/client/otel/dotnet) |
+| Go | [opentelemetry-go](https://github.com/open-telemetry/opentelemetry-go) | `go get go.opentelemetry.io/otel/sdk go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp`. See [Go guide](/client/otel/go) |
 | Node.js | [opentelemetry-js](https://github.com/open-telemetry/opentelemetry-js) | `npm install @opentelemetry/sdk-node`. See [Node.js guide](/client/otel/nodejs), [NestJS guide](/client/otel/nestjs), [Hono guide](/client/otel/hono), [Next.js guide](/client/otel/nextjs) |
 | PHP / Symfony | [opentelemetry-php](https://github.com/open-telemetry/opentelemetry-php) | `composer require open-telemetry/sdk`. See [Symfony guide](/client/otel/symfony) |
 | PHP / Laravel | [opentelemetry-php](https://github.com/open-telemetry/opentelemetry-php) | `composer require keepsuit/laravel-opentelemetry`. See [Laravel guide](/client/otel/laravel) |
+| Rust | [opentelemetry-rust](https://github.com/open-telemetry/opentelemetry-rust) | `opentelemetry`, `opentelemetry_sdk` and `opentelemetry-otlp` with the `http-proto` feature. See [Rust guide](/client/otel/rust) |
+| Ruby | [opentelemetry-ruby](https://github.com/open-telemetry/opentelemetry-ruby) | `opentelemetry-sdk`, `opentelemetry-exporter-otlp` and `opentelemetry-instrumentation-all` in the Gemfile. See [Ruby guide](/client/otel/ruby) |
+| Elixir / Erlang | [opentelemetry-erlang](https://github.com/open-telemetry/opentelemetry-erlang) | `opentelemetry`, `opentelemetry_api` and `opentelemetry_exporter` in `mix.exs`. See [Elixir guide](/client/otel/elixir) |
+| PHP | [opentelemetry-php](https://github.com/open-telemetry/opentelemetry-php) | `composer require open-telemetry/sdk open-telemetry/exporter-otlp`. See [PHP guide](/client/otel/php) for plain PHP and other frameworks |
+| C++ | [opentelemetry-cpp](https://github.com/open-telemetry/opentelemetry-cpp) | Build the SDK with `-DWITH_OTLP_HTTP=ON`. See [C++ guide](/client/otel/cpp) |
 | Cloudflare Workers | [Workers OTel export](https://developers.cloudflare.com/workers/observability/exporting-opentelemetry-data/) | Built-in Workers traces and logs. See [Cloudflare guide](/client/otel/cloudflare) |
 
 Every OTel ecosystem ships the API, the SDK and the OTLP exporter as separate packages. If you install only the SDK, you get an app that records spans and throws them away. The install commands above cover the exporter too.
@@ -356,4 +361,6 @@ Framework guides, all on this same OTLP path:
 
 - [Node.js](/client/otel/nodejs) · [NestJS](/client/otel/nestjs) · [Next.js](/client/otel/nextjs) · [Hono](/client/otel/hono) · [Cloudflare Workers](/client/otel/cloudflare)
 - [Python](/client/otel/python) · [Django](/client/otel/django)
-- [Symfony](/client/otel/symfony) · [Laravel](/client/otel/laravel)
+- [PHP](/client/otel/php) · [Symfony](/client/otel/symfony) · [Laravel](/client/otel/laravel)
+- [Go](/client/otel/go) · [Java](/client/otel/java) · [C# / .NET](/client/otel/dotnet) · [Rust](/client/otel/rust)
+- [Ruby](/client/otel/ruby) · [Elixir / Erlang](/client/otel/elixir) · [C++](/client/otel/cpp)

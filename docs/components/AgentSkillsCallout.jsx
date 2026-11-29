@@ -2,7 +2,7 @@ import { useState } from "react";
 
 const COMMAND = "npx skills add tracewayapp/skills --all";
 
-export default function AgentSkillsCallout() {
+export default function AgentSkillsCallout({ children }) {
   const [copied, setCopied] = useState(false);
 
   async function copyCommand() {
@@ -18,15 +18,19 @@ export default function AgentSkillsCallout() {
   return (
     <div className="agent-skills">
       <p className="agent-skills-text">
-        Using a coding agent?{" "}
-        <a
-          href="https://tracewayapp.com/product/agent-skills"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Install the Traceway skills
-        </a>{" "}
-        and run <code>/traceway-setup</code> to have it wire this up for you.
+        {children ?? (
+          <>
+            Using a coding agent?{" "}
+            <a
+              href="https://tracewayapp.com/product/agent-skills"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Install the Traceway skills
+            </a>{" "}
+            and run <code>/traceway-setup</code> to have it wire this up for you.
+          </>
+        )}
       </p>
       <button
         type="button"

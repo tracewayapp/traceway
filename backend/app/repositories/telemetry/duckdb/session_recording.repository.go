@@ -82,17 +82,19 @@ func (r *sessionRecordingRepository) InsertAsync(ctx context.Context, recordings
 	return nil
 }
 
-func (r *sessionRecordingRepository) FindByExceptionId(ctx context.Context, projectId uuid.UUID, exceptionId uuid.UUID) (string, error) {
-	result, err := lit.SelectSingleNamed[sqlitetypes.FilePathResult](shared.Traced(ctx, db.TelemetryDB),
-		"SELECT file_path FROM session_recordings WHERE project_id = :project_id AND exception_id = :exception_id ORDER BY recorded_at DESC LIMIT 1",
-		lit.P{"project_id": projectId, "exception_id": exceptionId})
+// FindByExceptionId returns the files of an exception's recording in the order they play (see
+// shared.ExceptionRecordingSegments), or sql.ErrNoRows when it has none.
+func (r *sessionRecordingRepository) FindByExceptionId(ctx context.Context, projectId uuid.UUID, exceptionId uuid.UUID) ([]models.SessionRecording, error) {
+	rows, err := lit.SelectNamed[sessionRecording](shared.Traced(ctx, db.TelemetryDB),
+		"SELECT id, project_id, exception_id, session_id, segment_index, file_path, recorded_at, ended_at FROM session_recordings WHERE project_id = :project_id AND exception_id = :exception_id ORDER BY recorded_at DESC LIMIT :limit",
+		lit.P{"project_id": projectId, "exception_id": exceptionId, "limit": shared.ExceptionRecordingRowLimit})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if result == nil {
-		return "", sql.ErrNoRows
+	if len(rows) == 0 {
+		return nil, sql.ErrNoRows
 	}
-	return result.FilePath, nil
+	return shared.ExceptionRecordingSegments(sessionRecordingModels(rows)), nil
 }
 
 // FindBySessionId returns all recording segments for a session ordered by segment_index.
@@ -112,6 +114,10 @@ func (r *sessionRecordingRepository) FindBySessionId(ctx context.Context, projec
 		return nil, err
 	}
 
+	return sessionRecordingModels(rows), nil
+}
+
+func sessionRecordingModels(rows []*sessionRecording) []models.SessionRecording {
 	out := make([]models.SessionRecording, 0, len(rows))
 	for _, row := range rows {
 		rec := models.SessionRecording{
@@ -129,7 +135,7 @@ func (r *sessionRecordingRepository) FindBySessionId(ctx context.Context, projec
 		}
 		out = append(out, rec)
 	}
-	return out, nil
+	return out
 }
 
 var SessionRecordingRepository = &sessionRecordingRepository{}

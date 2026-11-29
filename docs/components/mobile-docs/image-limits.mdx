@@ -2,6 +2,9 @@
 - A picture with see-through pixels is never a JPEG, which would replay it as a black or white box. It is a PNG, at most 192 pixels on its longest side.
 - A picture larger than 48 KiB is tried once more at half the size, then left out.
 - The same image at the same size is one picture, however many places show it. A recorder keeps at most 128 pictures; past that, the one shown longest ago makes room, and it is recorded again when it comes back.
+- A clip or a streamed segment carries at most 128 KiB of pictures, counting every copy in its snapshot and its changes. The SDKs handle a segment that would carry more in different ways:
+  - **iOS** ends the streamed segment at that frame and starts the next one there, with its own allowance, so the pictures keep showing while a grid of pictures scrolls. This sends more. A clip that still carries more, a single screen with more pictures than that, shows placeholders.
+  - **Android and Flutter** keep the segment and show placeholders for all of its pictures, with its layout, text and taps intact. The next segment starts with a fresh allowance.
 - A session uploads at most 4 MiB of pictures, counted in its replay budget. Past that, new images are placeholders.
 - Pictures are encoded off the main thread, so the first frame that shows an image has its placeholder and a later frame the picture.
 - An image inside a mask is never captured: nothing of it is read or encoded.

@@ -11,6 +11,7 @@ import DashboardCapture from "../../../components/mobile-docs/dashboard-capture.
 import DataCollectionRules from "../../../components/mobile-docs/data-collection-rules.mdx";
 import CheckItWorks from "../../../components/mobile-docs/check-it-works.mdx";
 import ReplayBudget from "../../../components/mobile-docs/replay-budget.mdx";
+import CapturePacing from "../../../components/mobile-docs/capture-pacing.mdx";
 
 # Configure Session Capture
 
@@ -27,7 +28,7 @@ Session replay shows what the user saw before an error, or along a journey you c
 
 ## Step 1: Turn on replay and set the limits in the app
 
-An Android app records a **wireframe**: after each frame that changed something, the SDK walks the app's windows (activities, dialogs, popups) and records what the views and Jetpack Compose screens show as HTML, which the dashboard replays with the same rrweb player as a browser session. No screenshot is taken and no video is encoded: a clip is tens of kilobytes.
+An Android app records a **wireframe**: when something on screen changed, at most 5 times a second, the SDK reads the app's windows (activities, dialogs, popups) and records what the views and Jetpack Compose screens show as HTML, which the dashboard replays with the same rrweb player as a browser session. No screenshot is taken and no video is encoded: a clip is tens of kilobytes.
 
 Replay is off until you turn it on with `screenCapture`:
 
@@ -37,7 +38,7 @@ Traceway.init(
     TracewayOptions(
         token = BuildConfig.TRACEWAY_TOKEN,
         screenCapture = true,
-        fps = 10,              // the default; at most 30
+        fps = 5,               // the default and the most
         maxBufferFrames = 150, // the default; the longest clip
     ),
 )
@@ -47,7 +48,13 @@ Traceway.init(
 
 <ReplayBuffer />
 
-A frame is taken only when the screen changed, so 150 frames at 10 fps cover at least 15 seconds, and the whole 30 seconds unless the screen changes all the time. Streamed segments last up to 10 seconds. While the app is in the background, the replay shows a blank "App in the background" screen.
+A frame is taken only when the screen changed, so 150 frames at 5 a second cover at least 30 seconds: an error clip holds the whole 30 seconds. Streamed segments last up to 10 seconds.
+
+**How often a frame is taken.**
+
+<CapturePacing />
+
+On Android, a screen that a touch moved and that comes to rest (a fling that stopped) is captured at once, even while the rate is lowered, so the replay shows where the scroll settled. A screen that redraws on its own, such as a ticking chart, keeps the lowered rate. While the app is in the background, the replay shows a blank "App in the background" screen.
 
 ## Step 2: Hide private content
 

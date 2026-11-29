@@ -1,4 +1,5 @@
 import { getFrameworkLabel, type Framework } from '$lib/state/projects.svelte';
+import { DEFAULT_SKILL_AGENT, type SkillAgent } from './skill-agents';
 
 export const SKILL_INSTALL_COMMAND = 'npx skills add tracewayapp/skills --all';
 
@@ -21,9 +22,10 @@ export function getSetupPromptParts(
 	backendUrl: string,
 	token: string,
 	sourceMapToken: string | null = null,
-	framework: Framework | null = null
+	framework: Framework | null = null,
+	agent: SkillAgent = DEFAULT_SKILL_AGENT
 ): PromptPart[] {
-	const parts: PromptPart[] = [{ text: '/traceway-setup ', bold: false }];
+	const parts: PromptPart[] = [{ text: `${agent.prefix}traceway-setup `, bold: false }];
 	if (framework) {
 		const label = getFrameworkLabel(framework);
 		parts.push(
@@ -51,9 +53,10 @@ export function getSetupPrompt(
 	backendUrl: string,
 	token: string,
 	sourceMapToken: string | null = null,
-	framework: Framework | null = null
+	framework: Framework | null = null,
+	agent: SkillAgent = DEFAULT_SKILL_AGENT
 ): string {
-	return getSetupPromptParts(backendUrl, token, sourceMapToken, framework)
+	return getSetupPromptParts(backendUrl, token, sourceMapToken, framework, agent)
 		.map((p) => p.text)
 		.join('');
 }

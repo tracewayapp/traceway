@@ -1,15 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
+import { AgentSelect, skillPrompt, useSkillAgent } from "./SkillAgent";
 
 const INSTALL_COMMAND = "npx skills add tracewayapp/skills --all";
-
-const AGENTS = [
-  { id: "claude", name: "Claude Code", command: "/traceway-setup" },
-  { id: "codex", name: "Codex", command: "$traceway-setup" },
-  { id: "cursor", name: "Cursor", command: "/traceway-setup" },
-];
-
-const STORAGE_KEY = "traceway-docs-agent";
 
 function Icon({ children, size = 16, className }) {
   return (
@@ -69,24 +62,7 @@ function CopyCommand({ prompt, command, title }) {
 }
 
 export default function SetupSkillBanner({ stack }) {
-  const [agentId, setAgentId] = useState(AGENTS[0].id);
-
-  // Read after mount so the server-rendered markup and the first client render agree.
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (AGENTS.some((a) => a.id === saved)) setAgentId(saved);
-    } catch {}
-  }, []);
-
-  function chooseAgent(id) {
-    setAgentId(id);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, id);
-    } catch {}
-  }
-
-  const agent = AGENTS.find((a) => a.id === agentId) ?? AGENTS[0];
+  const agent = useSkillAgent();
 
   return (
     <div className="setup-skill" role="note">
@@ -100,22 +76,7 @@ export default function SetupSkillBanner({ stack }) {
           <path d="M9 13v2" />
         </Icon>
         <span className="setup-skill-title">Let a coding agent do this setup</span>
-        <span className="setup-skill-agent">
-          <select
-            aria-label="Coding agent"
-            value={agent.id}
-            onChange={(e) => chooseAgent(e.target.value)}
-          >
-            {AGENTS.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-          <Icon size={14}>
-            <path d="m6 9 6 6 6-6" />
-          </Icon>
-        </span>
+        <AgentSelect />
       </div>
       <div className="setup-skill-body">
         <div className="setup-skill-steps">
@@ -131,7 +92,7 @@ export default function SetupSkillBanner({ stack }) {
               <span className="setup-skill-n">2</span>
               <span>Run it in {agent.name}</span>
             </span>
-            <CopyCommand prompt=">" command={agent.command} title="Copy the prompt" />
+            <CopyCommand prompt=">" command={skillPrompt(agent)} title="Copy the prompt" />
           </div>
         </div>
         <p className="setup-skill-note">

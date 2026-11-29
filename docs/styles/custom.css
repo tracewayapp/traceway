@@ -818,6 +818,66 @@ li:has(> .sdk-selector) > span:first-child {
 }
 
 /* =========================================================================
+   Agent select (which coding agent the skill prompts are written for)
+   ========================================================================= */
+
+.skill-agent {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  vertical-align: middle;
+  color: var(--fg-0);
+}
+
+.skill-agent select {
+  appearance: none;
+  -webkit-appearance: none;
+  max-width: 100%;
+  padding: 4px 28px 4px 30px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: inherit;
+  background: var(--ink-0);
+  border: 1px solid var(--hair-2);
+  border-radius: 7px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.skill-agent select:hover {
+  border-color: color-mix(in oklab, var(--a2) 45%, var(--hair-2));
+}
+
+.skill-agent select:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--a2) 60%, transparent);
+  outline-offset: 2px;
+}
+
+.skill-agent option {
+  color: var(--fg-0);
+  background: var(--ink-1);
+}
+
+.skill-agent svg {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.skill-agent-icon {
+  left: 10px;
+}
+
+.skill-agent-chevron {
+  right: 8px;
+  color: var(--fg-2);
+}
+
+/* =========================================================================
    Setup skill banner (top of the per-language OpenTelemetry guides)
    ========================================================================= */
 
@@ -854,50 +914,26 @@ li:has(> .sdk-selector) > span:first-child {
   letter-spacing: -0.01em;
 }
 
-.setup-skill-agent {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-}
-
-.setup-skill-agent select {
-  appearance: none;
-  -webkit-appearance: none;
-  max-width: 100%;
-  padding: 6px 30px 6px 10px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.3;
+.setup-skill-bar .skill-agent {
   color: #fff;
-  background: rgb(255 255 255 / 0.16);
-  border: 1px solid rgb(255 255 255 / 0.45);
-  border-radius: 7px;
-  cursor: pointer;
-  transition: border-color 0.15s;
 }
 
-.setup-skill-agent select:hover {
+.setup-skill-bar .skill-agent select {
+  padding-block: 6px;
+  background: rgb(255 255 255 / 0.16);
+  border-color: rgb(255 255 255 / 0.45);
+}
+
+.setup-skill-bar .skill-agent select:hover {
   border-color: #fff;
 }
 
-.setup-skill-agent select:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 2px;
+.setup-skill-bar .skill-agent select:focus-visible {
+  outline-color: #fff;
 }
 
-.setup-skill-agent option {
-  color: var(--fg-0);
-  background: var(--ink-1);
-}
-
-.setup-skill-agent svg {
-  position: absolute;
-  right: 9px;
-  top: 50%;
-  translate: 0 -50%;
-  pointer-events: none;
+.setup-skill-bar .skill-agent-chevron {
+  color: #fff;
 }
 
 .setup-skill-body {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getSetupPrompt, getSetupPromptParts, uploadTokenLabel } from './ai-setup';
+import { skillAgentById } from './skill-agents';
 
 const BACKEND = 'https://cloud.tracewayapp.com';
 
@@ -27,6 +28,16 @@ describe('the AI setup prompt', () => {
 		);
 		expect(uploadTokenLabel('android')).toBe('symbol upload token');
 		expect(uploadTokenLabel('jquery')).toBe('source map upload token');
+	});
+
+	it('invokes the skill the way the chosen agent does', () => {
+		const prompt = (agent: string) =>
+			getSetupPrompt(BACKEND, 'tok', null, null, skillAgentById(agent));
+		expect(prompt('claude')).toMatch(/^\/traceway-setup with token tok /);
+		expect(prompt('codex')).toMatch(/^\$traceway-setup with token tok /);
+		expect(prompt('cursor')).toMatch(/^\/traceway-setup with token tok /);
+		expect(prompt('opencode')).toMatch(/^@traceway-setup with token tok /);
+		expect(skillAgentById('unknown').id).toBe('claude');
 	});
 
 	it('still works without a framework', () => {

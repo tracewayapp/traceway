@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { AgentSelect, SkillCommand } from "./SkillAgent";
 
 const COMMAND = "npx skills add tracewayapp/skills --all";
 
-export default function AgentSkillsCallout({ children }) {
+export default function AgentSkillsCallout() {
   const [copied, setCopied] = useState(false);
 
   async function copyCommand() {
@@ -18,19 +19,15 @@ export default function AgentSkillsCallout({ children }) {
   return (
     <div className="agent-skills">
       <p className="agent-skills-text">
-        {children ?? (
-          <>
-            Using a coding agent?{" "}
-            <a
-              href="https://tracewayapp.com/product/agent-skills"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Install the Traceway skills
-            </a>{" "}
-            and run <code>/traceway-setup</code> to have it wire this up for you.
-          </>
-        )}
+        Using a coding agent?{" "}
+        <a
+          href="https://tracewayapp.com/product/agent-skills"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Install the Traceway skills
+        </a>{" "}
+        and run <SkillCommand /> in <AgentSelect /> to have it wire this up for you.
       </p>
       <button
         type="button"

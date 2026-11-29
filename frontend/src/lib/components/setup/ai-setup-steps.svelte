@@ -6,14 +6,18 @@
 		uploadTokenLabel
 	} from '$lib/utils/ai-setup';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import { skillAgentState } from '$lib/state/skill-agent.svelte';
 	import CopyableCodeBlock from './copyable-code-block.svelte';
 	import CopyablePrompt from './copyable-prompt.svelte';
+	import SkillAgentSelect from './skill-agent-select.svelte';
 
 	let { backendUrl, token }: { backendUrl: string; token: string } = $props();
 
 	const sourceMapToken = $derived(projectsState.currentProject?.sourceMapToken ?? null);
 	const framework = $derived(projectsState.currentProject?.framework ?? null);
-	const promptParts = $derived(getSetupPromptParts(backendUrl, token, sourceMapToken, framework));
+	const promptParts = $derived(
+		getSetupPromptParts(backendUrl, token, sourceMapToken, framework, skillAgentState.agent)
+	);
 </script>
 
 <div class="rounded-md border bg-card">
@@ -45,6 +49,7 @@
 				2
 			</div>
 			<h3 class="font-semibold">Run the Setup Prompt</h3>
+			<SkillAgentSelect class="ml-auto" />
 		</div>
 		<p class="mt-1 ml-9 text-sm text-muted-foreground">
 			Paste this prompt into your agent. Your instance URL and project token are already filled in{sourceMapToken

@@ -1,6 +1,7 @@
 # Set Up Traceway with a Coding Agent
 
 import { Tabs } from "nextra/components";
+import { AgentSelect, SkillCommand, SkillPrompt } from "../../components/SkillAgent";
 
 The `traceway-setup` skill lets your coding agent do the integration work. It reads your repository, proposes which Traceway projects you need, adds OpenTelemetry to your backend and the Traceway SDK to your browser or mobile app, and then checks that data arrives. You approve the plan before anything is created, and you review the code changes like any other diff.
 
@@ -26,7 +27,7 @@ npx skills add tracewayapp/skills --skill traceway-setup
 
 `--all` in place of `--skill traceway-setup` installs all four Traceway skills, including [`traceway`](/learn/cli#use-it-from-an-ai-agent) for querying production data afterwards.
 
-You invoke it as `/traceway-setup`.
+You invoke it as <SkillCommand /> in <AgentSelect />. Agents name a skill differently, and the prompts on this page follow the one you pick.
 
 </Tabs.Tab>
 <Tabs.Tab>
@@ -45,9 +46,7 @@ You invoke it as `/tw:traceway-setup`.
 
 Open your agent in the repository you want to monitor and type:
 
-```
-/traceway-setup
-```
+<SkillPrompt />
 
 The agent starts by reading, not by changing. It looks at your languages and frameworks, what is deployed, which jobs run in the background, where model calls are made, and which observability tools are already there. Then it shows you a table like this and waits:
 
@@ -78,9 +77,7 @@ A setup token expires after 6 hours, and **Generate New Token** replaces it. It 
 
 If the project exists, skip the plan. Open the project's **Connection** page in Traceway. Its **AI** tab shows two steps, **Install the Traceway Skill** and **Run the Setup Prompt**, and the prompt already carries the project's token and your server's address:
 
-```
-/traceway-setup with token <project token> and url https://cloud.tracewayapp.com
-```
+<SkillPrompt args="with token <project token> and url https://cloud.tracewayapp.com" />
 
 <img src="/setup-skill/connection-ai.png" alt="The AI tab of a project's Connection page, with the skill install command and the setup prompt" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
@@ -119,27 +116,19 @@ What it does not do:
 
 The words after the skill name limit what it works on. A run like this adds to the setup you have and leaves the rest of the code alone.
 
-```
-/traceway-setup track ai use
-```
+<SkillPrompt args="track ai use" />
 
 Finds the model calls in your backend, shows you the list, and instruments them. **AI Traces** then shows tokens, cost and conversations.
 
-```
-/traceway-setup instrument the background jobs
-```
+<SkillPrompt args="instrument the background jobs" />
 
 Gives each cron job, queue consumer and worker a task span with a stable name.
 
-```
-/traceway-setup only apps/worker
-```
+<SkillPrompt args="only apps/worker" />
 
 Runs the whole setup for one directory or component.
 
-```
-/traceway-setup check that the setup works
-```
+<SkillPrompt args="check that the setup works" />
 
 Changes nothing. It runs the checks for what is already set up and reports what fails and why.
 

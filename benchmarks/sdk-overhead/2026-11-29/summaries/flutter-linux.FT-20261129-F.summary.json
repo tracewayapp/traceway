@@ -1,0 +1,1607 @@
+{
+ "platform": "flutter-linux",
+ "target": "linux-xvfb-ci release build, 412x892 @1x, software rendering (Mesa llvmpipe)",
+ "tier": "standard",
+ "runs": {
+  "planned": 20,
+  "valid": 20,
+  "excluded": {}
+ },
+ "lateIncluded": false,
+ "cells": [
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-1",
+   "unit": "CPU-seconds",
+   "off": {
+    "median": 281.89,
+    "iqr": [
+     280.76,
+     286.51
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 1.2,
+    "ci95": [
+     -0.74,
+     4.35
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 288.14,
+     "diff": 1.59,
+     "ci95": [
+      -0.07,
+      6.25
+     ],
+     "rel": 0.0056,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 285.96,
+     "diff": 3.72,
+     "ci95": [
+      1.12,
+      5.2
+     ],
+     "rel": 0.0132,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-1-sys",
+   "unit": "",
+   "off": {
+    "median": 8.68,
+    "iqr": [
+     7.21,
+     11.52
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -0.12,
+    "ci95": [
+     -0.2,
+     0.32
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 9.09,
+     "diff": 0.18,
+     "ci95": [
+      -0.23,
+      0.41
+     ],
+     "rel": 0.0207,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 9.48,
+     "diff": 0.57,
+     "ci95": [
+      0.05,
+      1.07
+     ],
+     "rel": 0.0657,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-1-user",
+   "unit": "",
+   "off": {
+    "median": 270.08,
+    "iqr": [
+     269.24,
+     277.83
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 1.4,
+    "ci95": [
+     -1.06,
+     4.38
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 276.56,
+     "diff": 1.41,
+     "ci95": [
+      0.12,
+      6.48
+     ],
+     "rel": 0.0052,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 273.87,
+     "diff": 2.67,
+     "ci95": [
+      0.74,
+      4.63
+     ],
+     "rel": 0.0099,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-2",
+   "unit": "% of one core",
+   "off": {
+    "median": 93.93,
+    "iqr": [
+     93.55,
+     95.49
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.39,
+    "ci95": [
+     -0.25,
+     1.46
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 96.01,
+     "diff": 0.54,
+     "ci95": [
+      -0.02,
+      2.08
+     ],
+     "rel": 0.0057,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": 2,
+     "budgetKind": "diff",
+     "overBudget": false
+    },
+    "stream-img": {
+     "median": 95.29,
+     "diff": 1.21,
+     "ci95": [
+      0.39,
+      1.74
+     ],
+     "rel": 0.0129,
+     "n": 5,
+     "verdict": "higher",
+     "budget": 8,
+     "budgetKind": "diff",
+     "overBudget": false
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-3",
+   "unit": "CPU-seconds",
+   "off": {
+    "median": 25.59,
+    "iqr": [
+     25.14,
+     28.73
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.03,
+    "ci95": [
+     -0.21,
+     0.78
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 28.39,
+     "diff": 1.16,
+     "ci95": [
+      -0.52,
+      2.8
+     ],
+     "rel": 0.0453,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 29.34,
+     "diff": 2.91,
+     "ci95": [
+      1.24,
+      3.75
+     ],
+     "rel": 0.1137,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-4",
+   "unit": "CPU-seconds",
+   "off": {
+    "median": 0.05,
+    "iqr": [
+     0.03,
+     0.09
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.04,
+    "ci95": [
+     -0.06,
+     0.11
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 0.12,
+     "diff": 0.09,
+     "ci95": [
+      -0.08,
+      0.14
+     ],
+     "rel": 1.8,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 0.11,
+     "diff": 0.04,
+     "ci95": [
+      -0.04,
+      0.16
+     ],
+     "rel": 0.8,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-threads.dartWorker",
+   "unit": "",
+   "off": {
+    "median": 0.05,
+    "iqr": [
+     0.03,
+     0.09
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.04,
+    "ci95": [
+     -0.06,
+     0.11
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 0.12,
+     "diff": 0.09,
+     "ci95": [
+      -0.08,
+      0.14
+     ],
+     "rel": 1.8,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 0.11,
+     "diff": 0.04,
+     "ci95": [
+      -0.04,
+      0.16
+     ],
+     "rel": 0.8,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-threads.io",
+   "unit": "",
+   "off": {
+    "median": 0.28,
+    "iqr": [
+     0.25,
+     0.29
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -0.01,
+    "ci95": [
+     -0.06,
+     0.08
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 0.24,
+     "diff": 0,
+     "ci95": [
+      -0.06,
+      0.1
+     ],
+     "rel": 0,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 0.3,
+     "diff": 0.04,
+     "ci95": [
+      -0.03,
+      0.09
+     ],
+     "rel": 0.1429,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-threads.other",
+   "unit": "",
+   "off": {
+    "median": 0.19,
+    "iqr": [
+     0.19,
+     0.19
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0,
+    "ci95": [
+     -0.01,
+     0.02
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 0.23,
+     "diff": 0.04,
+     "ci95": [
+      0.01,
+      0.1
+     ],
+     "rel": 0.2105,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 0.29,
+     "diff": 0.09,
+     "ci95": [
+      0.08,
+      0.11
+     ],
+     "rel": 0.4737,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-threads.raster",
+   "unit": "",
+   "off": {
+    "median": 250.24,
+    "iqr": [
+     248.51,
+     257.72
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.57,
+    "ci95": [
+     -1.1,
+     4.34
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 254.02,
+     "diff": 0.01,
+     "ci95": [
+      -0.58,
+      3.78
+     ],
+     "rel": 0,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 249.44,
+     "diff": -0.53,
+     "ci95": [
+      -2.75,
+      0.93
+     ],
+     "rel": -0.0021,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-CPU-threads.ui",
+   "unit": "",
+   "off": {
+    "median": 25.59,
+    "iqr": [
+     25.14,
+     28.73
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.03,
+    "ci95": [
+     -0.21,
+     0.78
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 28.39,
+     "diff": 1.16,
+     "ci95": [
+      -0.52,
+      2.8
+     ],
+     "rel": 0.0453,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 29.34,
+     "diff": 2.91,
+     "ci95": [
+      1.24,
+      3.75
+     ],
+     "rel": 0.1137,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1-build.p50",
+   "unit": "",
+   "off": {
+    "median": 0.26,
+    "iqr": [
+     0.25,
+     0.28
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.01,
+    "ci95": [
+     -0.02,
+     0.03
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 0.28,
+     "diff": 0.02,
+     "ci95": [
+      -0.02,
+      0.13
+     ],
+     "rel": 0.0769,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 0.28,
+     "diff": 0.01,
+     "ci95": [
+      0,
+      0.08
+     ],
+     "rel": 0.0385,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1-build.p90",
+   "unit": "",
+   "off": {
+    "median": 1.73,
+    "iqr": [
+     1.7,
+     1.74
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -0.03,
+    "ci95": [
+     -0.05,
+     -0.03
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 1.75,
+     "diff": 0,
+     "ci95": [
+      -0.13,
+      0.14
+     ],
+     "rel": 0,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 1.75,
+     "diff": 0.02,
+     "ci95": [
+      -0.09,
+      0.13
+     ],
+     "rel": 0.0116,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1-build.p99",
+   "unit": "",
+   "off": {
+    "median": 5.75,
+    "iqr": [
+     5.59,
+     5.82
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.06,
+    "ci95": [
+     -0.29,
+     0.17
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 5.78,
+     "diff": -0.04,
+     "ci95": [
+      -0.27,
+      0.79
+     ],
+     "rel": -0.007,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 6,
+     "diff": 0.22,
+     "ci95": [
+      -0.31,
+      0.49
+     ],
+     "rel": 0.0383,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1-raster.p50",
+   "unit": "",
+   "off": {
+    "median": 22.06,
+    "iqr": [
+     21.65,
+     22.24
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.68,
+    "ci95": [
+     -0.22,
+     2.24
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 22.13,
+     "diff": 0.48,
+     "ci95": [
+      -1.03,
+      2.14
+     ],
+     "rel": 0.0218,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 22.52,
+     "diff": 0.28,
+     "ci95": [
+      -0.05,
+      1.34
+     ],
+     "rel": 0.0127,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1-raster.p90",
+   "unit": "",
+   "off": {
+    "median": 29.71,
+    "iqr": [
+     29.12,
+     31.3
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.07,
+    "ci95": [
+     -0.31,
+     0.25
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 30,
+     "diff": 0.22,
+     "ci95": [
+      -0.31,
+      1.05
+     ],
+     "rel": 0.0074,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 30.1,
+     "diff": 0.41,
+     "ci95": [
+      0.3,
+      0.84
+     ],
+     "rel": 0.0138,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1-raster.p99",
+   "unit": "",
+   "off": {
+    "median": 33.41,
+    "iqr": [
+     33.03,
+     34.28
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -0.09,
+    "ci95": [
+     -0.96,
+     1.13
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 33.43,
+     "diff": 0.31,
+     "ci95": [
+      -0.64,
+      1.53
+     ],
+     "rel": 0.0093,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 33.88,
+     "diff": 0.91,
+     "ci95": [
+      0.19,
+      1.4
+     ],
+     "rel": 0.0272,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1.p50",
+   "unit": "ms",
+   "off": {
+    "median": 36.68,
+    "iqr": [
+     35.62,
+     36.87
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.67,
+    "ci95": [
+     0.02,
+     4.42
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 40.03,
+     "diff": 1.79,
+     "ci95": [
+      -0.14,
+      4.41
+     ],
+     "rel": 0.0488,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 37.58,
+     "diff": 1.06,
+     "ci95": [
+      0.22,
+      1.96
+     ],
+     "rel": 0.0289,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1.p90",
+   "unit": "ms",
+   "off": {
+    "median": 55.6,
+    "iqr": [
+     54.15,
+     59.11
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -0.09,
+    "ci95": [
+     -0.22,
+     1.57
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 58.02,
+     "diff": 0.53,
+     "ci95": [
+      -0.27,
+      3.87
+     ],
+     "rel": 0.0095,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 57.37,
+     "diff": 1.83,
+     "ci95": [
+      1.52,
+      2.87
+     ],
+     "rel": 0.0329,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1.p95",
+   "unit": "ms",
+   "off": {
+    "median": 58.23,
+    "iqr": [
+     56.85,
+     62.05
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0.24,
+    "ci95": [
+     -0.53,
+     1.57
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 63.95,
+     "diff": 0.17,
+     "ci95": [
+      -0.49,
+      7.43
+     ],
+     "rel": 0.0029,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": 0.05,
+     "budgetKind": "relative",
+     "overBudget": false
+    },
+    "stream-img": {
+     "median": 62.04,
+     "diff": 3.81,
+     "ci95": [
+      1.01,
+      3.92
+     ],
+     "rel": 0.0654,
+     "n": 5,
+     "verdict": "higher",
+     "budget": 0.15,
+     "budgetKind": "relative",
+     "overBudget": false
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-1.p99",
+   "unit": "ms",
+   "off": {
+    "median": 65,
+    "iqr": [
+     63.52,
+     73.47
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -0.73,
+    "ci95": [
+     -8.11,
+     3.01
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 79.88,
+     "diff": 1.23,
+     "ci95": [
+      -0.14,
+      14.94
+     ],
+     "rel": 0.0189,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 76.27,
+     "diff": 5.96,
+     "ci95": [
+      -4.17,
+      13.58
+     ],
+     "rel": 0.0917,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-2",
+   "unit": "% of frames",
+   "off": {
+    "median": 70.78,
+    "iqr": [
+     69.85,
+     72.51
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 3.36,
+    "ci95": [
+     -0.15,
+     4.18
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 73.86,
+     "diff": 3.08,
+     "ci95": [
+      -3.17,
+      9.61
+     ],
+     "rel": 0.0435,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": 0.5,
+     "budgetKind": "diff",
+     "overBudget": false
+    },
+    "stream-img": {
+     "median": 74.32,
+     "diff": 3.49,
+     "ci95": [
+      2.99,
+      7.41
+     ],
+     "rel": 0.0493,
+     "n": 5,
+     "verdict": "higher",
+     "budget": 2,
+     "budgetKind": "diff",
+     "overBudget": true
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-3",
+   "unit": "count",
+   "off": {
+    "median": 0,
+    "iqr": [
+     0,
+     1
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0,
+    "ci95": [
+     -2,
+     2
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 0,
+     "diff": 0,
+     "ci95": [
+      -2,
+      2
+     ],
+     "rel": null,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 0,
+     "diff": 0,
+     "ci95": [
+      -1,
+      0
+     ],
+     "rel": null,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-FR-4",
+   "unit": "ms",
+   "off": {
+    "median": 672.52,
+    "iqr": [
+     201.54,
+     874.3
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -565.99,
+    "ci95": [
+     -732.06,
+     911.02
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 174.76,
+     "diff": -562.33,
+     "ci95": [
+      -707.08,
+      861.68
+     ],
+     "rel": -0.8362,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 171.04,
+     "diff": -15.93,
+     "ci95": [
+      -703.26,
+      9.23
+     ],
+     "rel": -0.0237,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-MEM-1",
+   "unit": "MB",
+   "off": {
+    "median": 371.5,
+    "iqr": [
+     347.1,
+     409.9
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -26,
+    "ci95": [
+     -70.4,
+     67.6
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 350.9,
+     "diff": -22.8,
+     "ci95": [
+      -65,
+      74.8
+     ],
+     "rel": -0.0614,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": 10,
+     "budgetKind": "diff",
+     "overBudget": false
+    },
+    "stream-img": {
+     "median": 387.2,
+     "diff": 7.9,
+     "ci95": [
+      -52.4,
+      43.8
+     ],
+     "rel": 0.0213,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": 30,
+     "budgetKind": "diff",
+     "overBudget": false
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-MEM-2",
+   "unit": "MB",
+   "off": {
+    "median": 390.8,
+    "iqr": [
+     359.4,
+     428.1
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -37.6,
+    "ci95": [
+     -71.6,
+     73.4
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 366.5,
+     "diff": -24.3,
+     "ci95": [
+      -69.3,
+      71.2
+     ],
+     "rel": -0.0622,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 404.3,
+     "diff": 6.9,
+     "ci95": [
+      -61.9,
+      55
+     ],
+     "rel": 0.0177,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-MEM-2-VmHWM",
+   "unit": "",
+   "off": {
+    "median": 422.9,
+    "iqr": [
+     394.5,
+     462
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -34.1,
+    "ci95": [
+     -71.9,
+     76.8
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 395.9,
+     "diff": -27,
+     "ci95": [
+      -77.1,
+      68.2
+     ],
+     "rel": -0.0638,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 438.5,
+     "diff": 6.3,
+     "ci95": [
+      -66.7,
+      55.1
+     ],
+     "rel": 0.0149,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-NET-1.perMinKb",
+   "unit": "KB or KB/min",
+   "off": {
+    "median": 0,
+    "iqr": [
+     0,
+     0
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0,
+    "ci95": [
+     0,
+     0
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 5.9,
+     "diff": 5.9,
+     "ci95": [
+      5.9,
+      5.9
+     ],
+     "rel": null,
+     "n": 5,
+     "verdict": "higher",
+     "budget": 50,
+     "budgetKind": "absolute",
+     "overBudget": false
+    },
+    "stream-img": {
+     "median": 208.8,
+     "diff": 208.8,
+     "ci95": [
+      204.4,
+      209.7
+     ],
+     "rel": null,
+     "n": 5,
+     "verdict": "higher",
+     "budget": 1024,
+     "budgetKind": "absolute",
+     "overBudget": false
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-NET-1.totalKb",
+   "unit": "KB or KB/min",
+   "off": {
+    "median": 0,
+    "iqr": [
+     0,
+     0
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 0,
+    "ci95": [
+     0,
+     0
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 29.5,
+     "diff": 29.5,
+     "ci95": [
+      29.3,
+      29.6
+     ],
+     "rel": null,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 1044.2,
+     "diff": 1044.2,
+     "ci95": [
+      1022.2,
+      1049
+     ],
+     "rel": null,
+     "n": 5,
+     "verdict": "higher",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-ST-1",
+   "unit": "ms",
+   "off": {
+    "median": 275,
+    "iqr": [
+     240,
+     1914
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 3,
+    "ci95": [
+     -2077,
+     2454
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 232,
+     "diff": -21,
+     "ci95": [
+      -2080,
+      2773
+     ],
+     "rel": -0.0764,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 271,
+     "diff": -4,
+     "ci95": [
+      -2072,
+      2012
+     ],
+     "rel": -0.0145,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "M-ST-2",
+   "unit": "ms",
+   "off": {
+    "median": 885,
+    "iqr": [
+     572,
+     2832
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": -403,
+    "ci95": [
+     -2635,
+     3291
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 567,
+     "diff": -402,
+     "ci95": [
+      -2653,
+      3462
+     ],
+     "rel": -0.4542,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 1118,
+     "diff": 8,
+     "ci95": [
+      -2280,
+      1998
+     ],
+     "rel": 0.009,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  },
+  {
+   "scenario": "S6",
+   "metric": "frames",
+   "unit": "",
+   "off": {
+    "median": 6680,
+    "iqr": [
+     6671,
+     6784
+    ],
+    "n": 5
+   },
+   "noiseFloor": {
+    "median": 15,
+    "ci95": [
+     -99,
+     125
+    ],
+    "n": 5
+   },
+   "variants": {
+    "core": {
+     "median": 6801,
+     "diff": 17,
+     "ci95": [
+      -367,
+      188
+     ],
+     "rel": 0.0025,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    },
+    "stream-img": {
+     "median": 6632,
+     "diff": -48,
+     "ci95": [
+      -208,
+      6
+     ],
+     "rel": -0.0072,
+     "n": 5,
+     "verdict": "no measurable change",
+     "budget": null,
+     "overBudget": null
+    }
+   }
+  }
+ ],
+ "startup": [],
+ "size": {},
+ "replayRates": [],
+ "confidence": "",
+ "statistics": {
+  "pairing": "by block against off",
+  "interval": "bootstrap over blocks, 10000 resamples, seed 20261128",
+  "noiseFloor": "off2 − off",
+  "excludedFlags": [
+   "late",
+   "noisy",
+   "crashed",
+   "invalid",
+   "warmup"
+  ]
+ }
+}

@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://opentelemetry.io"><img alt="OTel-First" src="https://img.shields.io/badge/OTel--First-Native%20OTLP%2FHTTP-425CC7?logo=opentelemetry&logoColor=white" /></a>
   <a href="https://github.com/tracewayapp/traceway/blob/main/LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/100%25%20Open%20Source-MIT-22c55e" /></a>
-  <a href="https://docs.tracewayapp.com/server/docker-compose"><img alt="Self-Host" src="https://img.shields.io/badge/Self--Host-docker%20compose%20up-2496ed?logo=docker&logoColor=white" /></a>
+  <a href="https://docs.tracewayapp.com/server"><img alt="Self-Host" src="https://img.shields.io/badge/Self--Host-one%20docker%20run-2496ed?logo=docker&logoColor=white" /></a>
   <a href="https://discord.gg/RZq9NT62nc"><img alt="Join us on Discord" src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white" /></a>
 </p>
 
@@ -61,7 +61,10 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Release regressions**: one alert when a release gets slower
 - **Session replay**: web, Flutter, iOS, Android
 - **Remote SDK config**: change what clients collect, no new build
-- **AI observability**: cost, tokens, conversations, tool calls
+- **AI tracing**: GenAI OpenTelemetry support, cost, tokens, latency per model
+- **AI conversations**: chat replay with tool calls, per-user analytics
+- **AI outlier finder**: conversations above P95 cost or length
+- **AI anomaly alerts**: runaway cost per call or conversation, flagged content
 - **Background jobs**: every run, traced
 - **Uptime monitors**: HTTP, TCP, browser checks
 - **Status pages**: public, branded, on your domain
@@ -77,99 +80,55 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **SSO**: Google, GitHub, any OIDC provider
 - **Self-hosting**: one container, or ClickHouse at scale
 
-29 products. You were about to buy most of them separately. [See what you stop paying for](#what-you-stop-paying-for).
-
-## AI-First
-
-Your agent sets up Traceway, queries production telemetry, and finds the root cause:
-
-```bash
-npx skills add tracewayapp/skills --all
-```
-
-One command installs all four skills into Claude Code, Cursor, Codex, or any agent that reads `SKILL.md`:
-
-- **`/traceway-setup`** reads your repo and wires it up: OTel for backends, Traceway SDKs for web and mobile. Then it verifies data actually arrives. It also runs on one part of a codebase: `/traceway-setup track ai use` finds backend LLM calls and instruments them as OpenTelemetry GenAI spans. AI Traces shows token usage, estimated cost and, when enabled, conversation content.
-- **`/traceway`** installs the `traceway` CLI and uses it to query exceptions, logs, endpoints, and metrics, from bug report to root cause.
-- **`/traceway-learn`** is the full guide to the product: issues, endpoints, traces, logs, metrics, monitors, status pages, alerts, on-call schedules and paging, and settings. Ask it how anything in Traceway works.
-- **`/traceway-write`** teaches an agent to make routine on-call changes safely. It does nothing until you opt in to agent write access (below).
-
-The [CLI](./cli) is designed for agents first: JSON when piped, tables on a TTY, stable error identifiers and exit codes, `--fields` to trim responses. It's read only. Nothing hangs, nothing gets damaged.
-
-Want the agent to act too? Agent write access is opt-in at three levels: a write credential (the separate `traceway-write` CLI, a `tww_` token, or the `/mcp/write` server), an organization admin switch, and the creator's own role. Then an agent can archive issues, acknowledge pages, snooze alerts, run monitors and write post-mortems, and every write lands in an audit log. In Claude Code the `traceway-write` skill is its own plugin (`plugins/tw-write`). [Learn more →](https://docs.tracewayapp.com/learn/agent-write-access)
-
-The skills are plain Markdown in [`skills/`](./skills), MIT-licensed like the rest of Traceway, and every release publishes them to [tracewayapp/skills](https://github.com/tracewayapp/skills), the small repo you install from. No lock-in. [Learn more →](https://tracewayapp.com/product/agent-skills)
-
-<p align="center">
-  <img alt="Claude Code fixing a production issue from a Traceway error, end to end" src="./traceway-ai-demo.gif" width="900" />
-</p>
-
-## Symbolication
-
-`app.min.js:1:63` tells you nothing. Traceway resolves minified production errors back to the original file, line, and function the moment they arrive. The same engine handles stripped and obfuscated mobile crashes: iOS and Swift against the build's dSYM, Android against its R8 `mapping.txt`, Dart and Flutter against their obfuscation map.
-
-The symbolicator is pure Go and built to keep up with ingest. Every debug artifact (a source map, a dSYM, an R8 mapping) compiles once into a binary `.tw` file and is memory-mapped from disk. Opening a compiled map takes under a microsecond, p99 lookup stays under a millisecond on a cold cache, and no map is re-parsed after a restart. The corpus is a disk budget, not a RAM budget.
-
-The same engine ships as a standalone [OpenTelemetry Collector processor](./backend/app/symbolicator/otelprocessor), drop-in compatible with Honeycomb's `source_map_symbolicator`: same component type, same attribute contract, same config keys. Use it in your own pipeline, with or without Traceway behind it.
-
-Upload source maps from CI with `npx traceway-sourcemaps --directory ./dist`; dSYMs and R8 mappings post to the same endpoint. Benchmarks live in [`benchmarks/`](./benchmarks); run them on your fork. [Learn more →](https://tracewayapp.com/product/symbolication)
-
-## Real User Monitoring
-
-Real User Monitoring (RUM) shows how your site works for the people using it: how fast pages load and react, which errors happen, and what a user did right before something broke. Add the browser SDK to a React, Vue, Svelte, jQuery or plain JavaScript app and you get:
-
-- **A Web Performance dashboard**, set up when you create the project. It shows the Core Web Vitals (how long the main content takes to appear, how fast the page reacts to a click, how much the layout jumps around), split by page, release, browser, device and country.
-- **Release regression alerts and frontend SLOs.** Get told once when a new release is slower than the one before it, and set a target such as "95% of clicks respond within 200 ms".
-- **Errors with their history.** Every error arrives with up to 10 minutes of the clicks, requests and console output before it, and a 30 second replay of what the user saw.
-- **Captures and recording triggers.** When one customer reports a problem, ask their browser for its recent history. Or describe a situation, such as three failed requests within a minute, and have it recorded when it happens.
-- **Remote settings.** Change what browsers collect from the dashboard, for everyone or for one release, without shipping a build.
-
-<p align="center">
-  <img alt="Web Performance dashboard with Core Web Vitals from real browser visits" src="./website/public/images/rum-dashboard.png" width="900" />
-</p>
-
-Two things make it different from RUM tools that upload everything and then sample to keep the bill down:
-
-1. **Every visit is measured.** Each browser adds up its own page timings and sends one small summary, so nobody is left out of the numbers. What is stored grows with your pages and releases, not with your visitors.
-2. **Details stay in the browser until they are needed.** The last 10 minutes of activity and the page recording are kept in a ring buffer on the device. They are uploaded when an error happens, when a trigger matches, or when you start a capture. A visit with no problems never uploads them.
-
-The browser SDK is OpenTelemetry: it sends standard OTLP logs, traces and metrics and gets its settings over OpAMP, so a click in the browser and the backend work behind it show up as one trace. RUM needs the 2.x browser SDK: `npm install @tracewayapp/frontend`, then start it with the project token (this start call is 2.1.0 and later):
-
-```ts
-import { init } from "@tracewayapp/frontend";
-
-init({ token: "YOUR_TOKEN" }); // Traceway Cloud; add baseUrl: "https://traceway.mycompany.com" for a self-hosted server
-```
-
-[RUM guide](https://docs.tracewayapp.com/learn/rum) · [Best practices](https://docs.tracewayapp.com/learn/rum-best-practices) · [Product page](https://tracewayapp.com/product/rum)
+32 products. You were about to buy most of them separately. [See what you stop paying for](#why-traceway).
 
 ## Why Traceway
 
-|                          | Enterprise (Datadog / New Relic) | DIY OSS stack (Prometheus + Loki + Tempo + ...) | **Traceway**                      |
-| ------------------------ | -------------------------------- | ----------------------------------------------- | --------------------------------- |
-| **Pricing**              | Per-event, per-host, per-seat    | Free + ops time                                 | Self-host free, fixed cloud tiers |
-| **Setup**                | Vendor SDK per language          | Glue 6 tools together                           | `docker compose up -d`            |
-| **License**              | Proprietary                      | Mixed (some BSL / open-core)                    | **MIT, no asterisks**             |
-| **OTel**                 | Wrapped in vendor SDK            | OTel Collector required                         | **Native OTLP/HTTP ingest**       |
-| **Replay + traces + AI** | 3 separate products              | Wire it yourself                                | One system, one trace ID          |
+- **One system, not a stack to assemble.** A trace links to its logs, an error to its session replay, an alert to the issue behind it. One data model, one login, one bill or none.
+- **OpenTelemetry end to end.** Backends export OTLP/HTTP straight to Traceway from any OTel SDK, with no Collector in between. Browser and mobile apps are OpenTelemetry too.
+- **MIT, all of it.** No enterprise edition, and no feature held back for a paid plan.
+- **Starts as one container.** Run a single image on a small server and move to ClickHouse and PostgreSQL when the volume asks for it.
 
-## Quick Start
+Some of these send an invoice. The rest cost you weekends. One MIT repo replaces all of them: self-host it for $0, or pay one bill on [Traceway Cloud](https://cloud.tracewayapp.com).
 
-### Self-host with Docker (recommended)
+| You replace | Because the box has |
+| --- | --- |
+| Sentry | Exceptions, symbolication, mobile crashes |
+| Datadog, New Relic, Dash0 | Logs, traces, metrics, endpoints, automatic error detection (endpoints ranked by impact) |
+| ELK Stack, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
+| Grafana Cloud | Dashboards |
+| SpeedCurve | RUM, release regressions |
+| LogRocket | Session replay |
+| Langfuse | AI tracing |
+| Pingdom, Uptime Kuma | Uptime monitors |
+| Statuspage | Status pages |
+| PagerDuty | On-call |
+| incident.io | Incidents & post-mortems |
+| Nobl9 | SLOs |
+| Resolve AI, Traversal, Cleric, Datadog Bits AI SRE | [AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent), agent skills, CLI, MCP |
+
+## Self Hosted Quick Start
 
 ```bash
-git clone https://github.com/tracewayapp/traceway
-cd traceway && docker compose up -d
-# ✓ dashboard at http://localhost
+docker run -d --name traceway \
+  -p 80:80 \
+  -v traceway-data:/data \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
+  -e DUCKDB_MEMORY_LIMIT="2GB" \
+  ghcr.io/tracewayapp/traceway:duckdb
 ```
 
-Point any OTel SDK at `http://localhost/api/otel/v1/traces` (or `/metrics`, `/logs`) and traces start flowing. See the [self-hosting docs](https://docs.tracewayapp.com/server/docker-compose) for production deployment, TLS, and storage configuration.
+Open `http://localhost/register`, create your account and a project, then point any OpenTelemetry SDK at it with the project token:
 
-Prefer a single container with no external databases? The [SQLite image](https://docs.tracewayapp.com/server/sqlite) is the smallest deployment. The [DuckDB image](https://docs.tracewayapp.com/server/duckdb) keeps the same zero-dependency setup but adds a columnar telemetry store for far more dashboard headroom. Run either with `docker compose -f docker-compose.sqlite.yml up -d` or `-f docker-compose.duckdb.yml`.
+```bash
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost/api/otel
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <project_token>"
+```
 
-**Docker images are cryptographically signed with Cosign.**
+That is the whole install: one prebuilt container with SQLite for accounts and settings and DuckDB for telemetry, no external databases. The images with ClickHouse and PostgreSQL, Docker Compose and production settings are in the [self-hosting docs](https://docs.tracewayapp.com/server). Every image is signed with Cosign.
 
-### Embedded mode (inside your Go app)
+## Embedded mode (inside your Go app)
 
 Run Traceway inside your Go process. No Docker, no external databases, SQLite under the hood:
 
@@ -195,7 +154,7 @@ Open `http://localhost:8082`, log in, and hit your app to see traces appear. Ful
 
 ## Supported Integrations
 
-Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps use the Traceway SDKs.
+Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps are OpenTelemetry too, through a custom Traceway SDK that adds remote capture balancing: what each client collects is tuned from the dashboard, without a new build.
 
 > View the full list in the [documentation](https://docs.tracewayapp.com/client). Missing a framework? [Open an issue](https://github.com/tracewayapp/traceway/issues) to request it.
 
@@ -217,6 +176,19 @@ OpenTelemetry is the integration path for every backend language. Point your OTL
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/symfony"><img src="./docs/public/symfony.png" height="28" alt="Symfony" /><br/><b>Symfony</b></a></td>
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/laravel"><img src="./docs/public/laravel.png" height="28" alt="Laravel" /><br/><b>Laravel</b></a></td>
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/django"><img src="./docs/public/django.png" height="28" alt="Django" /><br/><b>Django</b></a></td>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/python"><img src="./docs/public/python.png" height="28" alt="Python" /><br/><b>Python</b></a></td>
+</tr>
+<tr>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/go"><img src="./docs/public/go.png" height="28" alt="Go" /><br/><b>Go</b></a></td>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/java"><img src="./docs/public/java.png" height="28" alt="Java" /><br/><b>Java</b></a></td>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/dotnet"><img src="./docs/public/csharp.png" height="28" alt="C# / .NET" /><br/><b>C# / .NET</b></a></td>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/rust"><img src="./docs/public/rust.png" height="28" alt="Rust" /><br/><b>Rust</b></a></td>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/ruby"><img src="./docs/public/ruby.png" height="28" alt="Ruby" /><br/><b>Ruby</b></a></td>
+</tr>
+<tr>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/php"><img src="./docs/public/php.png" height="28" alt="PHP" /><br/><b>PHP</b></a></td>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/elixir"><img src="./docs/public/elixir.png" height="28" alt="Elixir / Erlang" /><br/><b>Elixir / Erlang</b></a></td>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/client/otel/cpp"><img src="./docs/public/cpp.png" height="28" alt="C++" /><br/><b>C++</b></a></td>
 </tr>
 </tbody>
 </table>
@@ -256,9 +228,12 @@ A full-stack framework has two halves and two Traceway projects. Next.js and Rem
 
 ### AI
 
+Traceway supports the OpenTelemetry GenAI semantic conventions. Any span with `gen_ai.*` attributes becomes an AI trace, from any SDK or framework that emits them.
+
 <table>
 <tbody>
 <tr>
+<td align="center" width="150"><a href="https://docs.tracewayapp.com/learn/ai-tracing"><img src="./docs/public/otel.png" height="28" alt="OpenTelemetry GenAI" /><br/><b>OTel GenAI</b></a></td>
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/client/openrouter"><img src="./docs/public/openrouter.png" height="28" alt="OpenRouter" style="filter: contrast(0.5);" /><br/><b>OpenRouter</b></a></td>
 </tr>
 </tbody>
@@ -281,88 +256,30 @@ A full-stack framework has two halves and two Traceway projects. Next.js and Rem
 </tr>
 </table>
 
-## What you stop paying for
+## Development
 
-Some of these send an invoice. The rest cost you weekends. One MIT repo replaces all of them: self-host it for $0, or pay one bill on [Traceway Cloud](https://cloud.tracewayapp.com).
+| Directory   | What it is                                                                                      |
+| ----------- | ----------------------------------------------------------------------------------------------- |
+| `backend/`  | Go 1.26 and Gin: OTLP ingest, REST API, notifications, migrations                               |
+| `frontend/` | SvelteKit 2 and Svelte 5 dashboard                                                              |
+| `cli/`      | The `traceway` command line, built for agents                                                   |
+| `skills/`   | Agent skills for Claude Code, Cursor, Codex and any `SKILL.md`-compatible agent                 |
+| `examples/` | [Embedded mode](./examples/embedded-backend-otel), OTel-instrumented apps, Kubernetes manifests |
+| `docs/`     | Documentation site                                                                              |
+| `website/`  | Landing page                                                                                    |
 
-| You replace | Because the box has |
-| --- | --- |
-| Sentry | Exceptions, symbolication, mobile crashes |
-| Datadog, New Relic, Dash0 | Logs, traces, metrics, endpoints, automatic error detection (endpoints ranked by impact) |
-| ELK Stack, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
-| Grafana Cloud | Dashboards |
-| SpeedCurve | RUM, release regressions |
-| LogRocket | Session replay |
-| Langfuse | AI observability |
-| Pingdom, Uptime Kuma | Uptime monitors |
-| Statuspage | Status pages |
-| PagerDuty | On-call |
-| incident.io | Incidents & post-mortems |
-| Nobl9 | SLOs |
-| Resolve AI, Traversal, Cleric, Datadog Bits AI SRE | [AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent), agent skills, CLI, MCP |
-
-## Tech Stack
-
-| Component     | Technology                                            |
-| ------------- | ----------------------------------------------------- |
-| Backend       | Go 1.26, Gin                                          |
-| Frontend      | SvelteKit 2, Svelte 5, Tailwind CSS v4                |
-| Telemetry DB  | ClickHouse (standalone), SQLite or DuckDB (embedded)  |
-| Relational DB | PostgreSQL (standalone) or SQLite (embedded)          |
-| Ingest        | OTLP/HTTP (Protobuf + JSON) for traces, metrics, logs |
-
-## Project Structure
-
-| Directory   | Description                                                                                                                                                                                                                             |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `backend/`  | Go/Gin API server: OTLP ingest, REST API, notifications, migrations                                                                                                                                                                    |
-| `frontend/` | SvelteKit 2 dashboard SPA                                                                                                                                                                                                               |
-| `cli/`      | Agent-first `traceway` command line for querying exceptions, logs, endpoints, and metrics                                                                                                                                              |
-| `skills/`   | Agent skills (`/traceway-setup`, `/traceway`, `/traceway-learn`) for Claude Code, Cursor, Codex, and any SKILL.md-compatible agent                                                                                                                         |
-| `docs/`     | Documentation site (Nextra)                                                                                                                                                                                                             |
-| `examples/` | Working examples: [embedded mode](./examples/embedded-backend-otel) and OTel-instrumented apps ([Express](./examples/express-otel), [NestJS](./examples/nestjs-otel), [Next.js](./examples/nextjs-otel), [Hono](./examples/hono-otel)) |
-| `website/`  | Landing page                                                                                                                                                                                                                            |
-
-## Build Tags
-
-Storage is selected on two axes: the telemetry store and the transactional (relational) store.
-
-| Tag                | Purpose                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| _(none)_           | SQLite storage on both axes: embedded mode, zero dependencies. This is the default.                             |
-| `telemetry_duckdb` | DuckDB telemetry store: embedded mode with a columnar engine. Requires `CGO_ENABLED=1`.                         |
-| `transactional_pg telemetry_ch` | ClickHouse (telemetry) + PostgreSQL (config) for standalone server mode.                                    |
-| `localdist`        | Embeds frontend from `static/dist/` instead of `static/frontend/`. Used by traceway-cloud to inject billing UI. |
+Storage is chosen at build time: SQLite by default, DuckDB for a columnar telemetry store in the same single binary, or ClickHouse and PostgreSQL for the standalone server.
 
 ```bash
-# Embedded mode (SQLite, default)
-cd backend && go build ./cmd/traceway
+cd backend && go build ./cmd/traceway                                        # SQLite, no dependencies
+cd backend && CGO_ENABLED=1 go build -tags telemetry_duckdb ./cmd/traceway   # DuckDB telemetry
+cd backend && go build -tags "transactional_pg telemetry_ch" ./cmd/traceway  # ClickHouse + PostgreSQL
 
-# Embedded mode with DuckDB telemetry
-cd backend && CGO_ENABLED=1 go build -tags telemetry_duckdb ./cmd/traceway
-
-# Standalone server (ClickHouse + PostgreSQL)
-cd backend && go build -tags "transactional_pg telemetry_ch" ./cmd/traceway
+cd backend && go test ./...                                                  # SQLite tests
+./scripts/test-backend-pgch.sh                                               # ClickHouse + PostgreSQL tests, needs Docker
 ```
 
-## Running Tests
-
-```bash
-# SQLite tests (default, no tags needed)
-cd backend && go test -v -count=1 ./app/repositories/...
-
-# ClickHouse + PostgreSQL tests (requires Docker)
-./scripts/test-backend-pgch.sh
-
-# DuckDB telemetry tests
-cd backend && CGO_ENABLED=1 go test -tags telemetry_duckdb -v -count=1 ./app/repositories/...
-
-# OTEL trace converter tests (no DB required)
-cd backend && go test -v -count=1 ./app/controllers/otelcontrollers/
-
-# Update OTEL golden files after intentional converter changes
-cd backend && go test -v -count=1 ./app/controllers/otelcontrollers/ -args -update
-```
+The `docker-compose*.yml` files in this repo build the images from source, for working on Traceway itself. [Build tags](https://docs.tracewayapp.com/learn/build-tags) · [Contributing guide](https://docs.tracewayapp.com/learn/contributing) · [Local setup](https://docs.tracewayapp.com/server/local-setup)
 
 ## Documentation
 

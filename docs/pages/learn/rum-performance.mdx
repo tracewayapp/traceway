@@ -17,16 +17,16 @@ A summary per platform. "SDK alone" is the SDK with its defaults and replay off;
   - Replay: main-thread time +16 to +18 % and CPU +12 to +14 % where separable, memory +16 to +36 MB, and 130 to 255 KB a minute of upload. Frame times did not change, and there were no long tasks. Over the whole app: CPU +15 %, main thread +19 %, memory +33 MB.
 - **Android** (Android 14 emulator on a GitHub runner)
   - SDK alone: nothing separable from noise in CPU, main-thread time, memory, frames or start time. Upload 1 to 2 KB a minute.
-  - Replay: main-thread time +16 to +23 % (+0.29 to +0.61 s per scenario) where separable, total CPU +5 % on the redrawing chart, memory +6 to +8 MB where separable, and 120 to 280 KB a minute. No frame-time change could be separated. Over the whole app: main thread +18 %.
+  - Replay: main-thread time +16 to +23 % (+0.29 to +0.61 s per scenario) where separable, total CPU +5 % on the redrawing chart, memory +6 to +8 MB where separable, and 120 to 280 KB a minute. No frame-time change could be separated. Over the whole app, in five repeats: main thread +1.12 s (+16 %), CPU +3.35 s (+7 %).
 - **iOS** (iPhone 17 Pro Max Simulator)
   - SDK alone: +28 MB of memory in five repeats of a cold start (about +20 MB in single runs of browsing and the chart), and +240 ms to start from a restored state.
   - Replay: CPU +35 to +58 % and main-thread time +40 to +65 % where it moved, memory +29 to +32 MB, +555 ms to a cold start, 155 KB a minute on the chart and about 1.6 MB a minute while scrolling a grid of pictures.
 - **Flutter on the Linux desktop** (Xvfb, software rendering)
-  - SDK alone: nothing separable from noise, and no start-time cost.
-  - Replay: UI-thread time +7 to +10 % where separable, memory +10 MB while scrolling, no frame-time change separable in five repeats, and 127 to 381 KB a minute.
+  - SDK alone: nothing separable from noise in five repeats, and no start-time cost. Over the whole app, nothing measurable on the UI thread and about +8 MB of memory.
+  - Replay: UI-thread time +7 to +10 % where separable, memory +10 MB while scrolling, no frame-time change separable in five repeats, and 127 to 381 KB a minute. Over the whole app: UI thread +1.6 s, memory +13 MB, 197 KB a minute, at 5 captures a second with none dropped.
 - **Flutter on the Android emulator**
-  - SDK alone: nothing separable from noise.
-  - Replay: UI-thread time +0.55 to +0.92 s per scenario (+19 to +51 %), total CPU +5 to +8 % in two scenarios, memory +8 to +14 MB, no frame-time change, and 82 to 475 KB a minute.
+  - SDK alone: nothing separable from noise in five repeats. Over the whole five-minute journey: about 0 s of total CPU and +0.3 s on the UI thread.
+  - Replay: UI-thread time +0.55 to +0.92 s per scenario (+19 to +51 %), total CPU +5 to +8 % in two scenarios, memory +8 to +14 MB, no frame-time change, and 82 to 475 KB a minute. Over the whole journey: about +6 s of total CPU, +2.4 s on the UI thread and 210 KB a minute, at 4.9 captures a second, with no clear change in memory.
 
 A percentage of main-thread time depends on how much the app itself does there. On the Android emulator, +0.61 s over a 90-second scenario is about 7 ms of every second.
 
@@ -42,7 +42,7 @@ A percentage of main-thread time depends on how much the app itself does there. 
 **Two benchmarks:**
 
 - **Five repeats per scenario,** the main numbers. Each scenario ran in five blocks, with every setting once per block, in a random order. The cell gives the median of the five paired differences and its 95 % interval. **Within the noise floor** means that two builds without the SDK differed by more than this, so the benchmark cannot tell.
-- **The whole app, one run each.** A five-minute shopper's session through every screen: the home grid, a product page, search, a live chart, a long feed and the checkout. One run gives no interval. A difference is **beyond single-run noise** when it is larger than 90 % of the differences seen between single runs of the same app on the same kind of runner; otherwise it is **within single-run noise**: one run cannot tell. The build without the SDK always ran first, and that order can weigh more than a small difference: on one target it made the SDK alone look far more expensive than the five repeats show. So the SDK alone is shown from the five repeats only, and a whole-app result for replay is shown where it agrees with them. On iOS the test driver cannot play the whole journey, so it ran the browsing and the chart scenarios instead, with no noise bound.
+- **The whole app, one run each.** A five-minute shopper's session through every screen: the home grid, a product page, search, a live chart, a long feed and the checkout. One run gives no interval. A difference is **beyond single-run noise** when it is larger than 90 % of the differences seen between single runs of the same app on the same kind of runner; otherwise it is **within single-run noise**: one run cannot tell. The build without the SDK ran first, and that order can weigh more than a small difference: on the Flutter Android emulator, the first run on a fresh emulator used less CPU. The Flutter targets therefore also ran the reversed order. Their cells give the mean of both orders, or, where the first run on a fresh machine was off, only the runs that did not go first. Android also has five repeats of the whole journey. For the SDK alone, the five repeats per scenario remain the main numbers. On iOS the test driver cannot play the whole journey, so it ran the browsing and the chart scenarios instead, with no noise bound.
 
 The scenarios: browsing the storefront (75 s), a product page (60 s), the Markets chart redrawn 10 times a second (90 s), a feed of 10,000 rows (60 s), the checkout form (90 s), and a cold start followed by 60 s idle (70 s, iOS only).
 
@@ -113,7 +113,17 @@ Total CPU leans up by 3 to 4 %, but two builds without the SDK differed by more 
 
 No frame-time difference could be separated. The feed has one valid pair, because the test driver stalled in most of those runs. While the screen changed, replay captured 2 to 5 times a second.
 
-**Replay with pictures, the whole app in one run** (the shopper's session): main thread +0.89 s (+18 %), beyond single-run noise and in line with the five repeats. CPU +1.97 s (+4.6 %) and memory +3.9 MB were within single-run noise, frame times did not change, and the upload was 162 KB a minute.
+**The whole app, five repeats** (the shopper's session, about 5 minutes; median, 95 % interval):
+
+| Measure | SDK alone | Replay with pictures |
+|---|---|---|
+| CPU | +0.44 s (+0.9 %) [−0.60, 1.88], within the noise floor | +3.35 s (+7.1 %) [1.52, 3.62] |
+| Main thread | +0.15 s (+2.1 %) [−0.22, 0.29], within the noise floor | +1.12 s (+16 %) [1.01, 1.37] |
+| Memory | +10.0 MB [−3.7, 20.2], within the noise floor | +12.6 MB [4.3, 16.2], within the noise floor |
+| Frame time p95 | 0 ms [0, 4], within the noise floor | +4 ms [0, 8], no change |
+| Upload | 4.2 KB/min | 151 KB/min |
+
+The single whole-app run agrees: replay added 0.89 s (+18 %) of main-thread time, beyond single-run noise.
 
 **Start time** (10 launches per setting): to the first frame, +12.5 ms [−93.5, 107.5] with the SDK alone and +21.5 ms [−49.5, 80] with replay; with the app's state kept, +4.5 ms and +46 ms [−43.5, 136]. All of them are within the noise floor, whose interval is 130 to 250 ms wide on this emulator.
 
@@ -183,7 +193,18 @@ Frame times were within the noise floor in every scenario.
 
 Total CPU was within the noise floor in every scenario. Replay captured 4.8 to 5 times a second while the screen changed, dropped no captures, and each capture's read took 1.2 to 2.1 ms of the UI thread.
 
-**Replay with pictures, the whole app in one run** (the shopper's session): UI thread +1.29 s (+4.7 %) and CPU −0.12 s, within single-run noise; the upload was 190 KB a minute. Memory and frame times from that run are not used: the build without the SDK ran first on a fresh runner, its start took 3 s instead of 0.3 s and its memory was higher than in the runs after it, and its frame time p95 (+11 % with replay) is not seen in the five repeats.
+**The whole app, one run each in both orders** (the shopper's session; mean of the two orders):
+
+| Measure | SDK alone | Replay with pictures |
+|---|---|---|
+| CPU | −1.5 s (−0.5 %), within single-run noise | −1.4 s (−0.5 %), within single-run noise |
+| UI thread | −0.71 s (−2.6 %), within single-run noise | +1.57 s (+5.7 %), within single-run noise |
+| Memory | +8.3 MB (+2.9 %), beyond single-run noise¹ | +13.1 MB (+5.0 %), beyond single-run noise¹ |
+| Upload | 5.9 KB/min | 197 KB/min |
+
+1. The two orders disagree: memory was lower with the SDK when the build without it ran first on a fresh runner, and higher when it ran last. For the SDK alone, the five repeats show +0.3 to +2.1 MB, within the noise floor.
+
+Replay's UI-thread cost over the whole app, +1.6 s, is in line with the five repeats. It captured 5 times a second and dropped none. The frame time p95 of these runs (+5.7 % with replay) is not seen in the five repeats, and is not used.
 
 **Start time** (10 launches per setting): to the first frame, −5.5 ms [−11, 1] with the SDK alone and +4.5 ms [−7, 11] with replay, both within the noise floor. Flutter on Linux has no start-time cost the benchmark could see.
 
@@ -213,7 +234,19 @@ Target: Android 14 emulator (API 34, x86_64, software rendering), on a GitHub Ac
 
 Replay captured about 4.8 to 5 times a second while the screen changed, and each capture's read took 2.3 to 5 ms of the UI thread.
 
-**The whole app in one run:** pending.
+**The whole app, one run each in both orders** (the shopper's session):
+
+| Measure | SDK alone | Replay with pictures |
+|---|---|---|
+| CPU | about 0 s¹ | about +6 s¹ |
+| UI thread | +0.28 s (+3.4 %), within single-run noise | +2.41 s (+30 %), beyond single-run noise |
+| Memory | −5.3 MB, within single-run noise | −1.8 MB, within single-run noise |
+| Frame time p95 | −14 ms, within single-run noise | +4.1 ms, within single-run noise |
+| Upload | 5.8 KB/min | 210 KB/min |
+
+1. The first run on a fresh emulator used 21 to 26 s less CPU in its first minute, so total CPU is taken only from the runs that did not go first: the SDK alone −1.0 s against the build without it, and replay +5.8 s against the SDK alone. The five repeats per scenario above are the better guide.
+
+Memory showed no clear change. Replay captured 4.9 times a second over the whole journey.
 
 **Start time** could not be judged here: the emulator's launch time varied by more than half a second between runs without the SDK.
 
@@ -288,7 +321,7 @@ flowchart TD
 3. **One short read on the main thread.** UIKit, Android views and Compose, and Flutter's UI isolate allow their tree to be read only on the main thread. Each capture makes one hop there, after the frame and never inside a draw callback, and copies the tree into a snapshot. Everything after that runs on a capture thread: comparing with the previous capture, turning the changes into rrweb events, finding, scaling and encoding pictures, compression, and putting segments together.
 4. **A main-thread time bank.** The reads may use at most 100 ms in any rolling second, a tenth of the main thread. When that is spent, ticks are skipped until it refills. This bounds the cost on a slow device whatever the rate.
 5. **The backoff follows the SDK's own work.** Captures are never queued: a tick that comes while the previous capture is still being processed is dropped. A dropped tick, a spent bank or a capture slower than its interval doubles the interval, down to one capture a second. A single slow read (over 8 ms) is one step down only. When captures keep up again, the rate returns step by step toward 5 a second. A capture always reads the screen as it is at that moment, so the replay shows the latest state, never a backlog.
-6. **Captures where it matters.** When a scroll or a fling comes to rest after a touch, one more capture records where it stopped. On iOS and Flutter, a new screen is captured as soon as it appears, and a capture follows when typing pauses (about 300 ms after the last keystroke). The replay then shows the final scroll position, the new screen and the typed text even at a low rate.
+6. **Captures where it matters.** When a scroll or a fling comes to rest after a touch, one more capture records where it stopped. On iOS and Flutter, a new screen is captured as soon as it appears, and a capture follows when typing pauses (about 300 ms after the last keystroke). The replay then shows the final scroll position, the new screen and the typed text even at a low rate. In the benchmark, the iOS replay showed a new screen within 0.44 s of it appearing, and on the Flutter Android emulator the median was 182 ms, down from 394 ms before the screen-change capture.
 7. **Reported on the session.** Each session carries its effective capture rate (`traceway.replay.capture_rate`, the median over the seconds the screen changed) and its dropped captures (`traceway.replay.dropped_captures`), next to its replay budget counters.
 
 ### Segments, the buffer and the budgets
@@ -312,7 +345,7 @@ When a session reaches its budget, the SDK stops uploading replay for it (in the
 
 ### Where the cost goes
 
-- **The SDK alone is cheap by construction.** Metrics are counters and histograms on the device, and breadcrumbs wait in a ring buffer. On Android and Flutter it was within the noise floor on every measure. On iOS it added about 28 MB of memory, and its CPU was within the noise floor. In the browser, memory rose 7 to 12 MB.
+- **The SDK alone is cheap by construction.** Metrics are counters and histograms on the device, and breadcrumbs wait in a ring buffer. On Android and Flutter it was within the noise floor on every measure in the five repeats. On iOS it added about 28 MB of memory, and its CPU was within the noise floor. In the browser, memory rose 7 to 12 MB.
 - **In apps, replay's cost is the read of the view tree on the main thread at each capture,** plus the processing on the capture thread. In the 2.1.0 SDKs, that read visited every view at every capture and was most of replay's CPU; that is why the capture rules keep only the read on the main thread, cap it at 100 ms a second, and capture only a changed screen. On the Flutter targets, the SDK's own report puts one read at 1.2 to 5 ms, so 5 captures a second use 6 to 25 ms of every second.
 - **Scrolling and redrawing drive the rate.** A list that moves or a chart that redraws keeps the screen dirty, and capture runs up to its rate of 5 a second. A screen at rest needs none.
 - **Pictures drive the bytes.** Upload with replay streaming ranged from about 80 KB a minute (a form) to 475 KB a minute (a product page with a picture gallery) on Android and Flutter, and up to 1.6 MB a minute on iOS (see [Pictures on iOS](#ios)).
@@ -332,7 +365,7 @@ Pictures make the replay of a storefront or a feed recognizable, and they are th
 
 ### Buffer mode against streaming
 
-In buffer mode, the default, the replay is recorded all the time and uploaded only with an error, a trigger or a capture. It saves bytes, not capture work. In the five repeats, buffer mode cost about as much main-thread time as streaming: on the Android emulator +0.31 s against +0.29 s on the product page, on Flutter on Linux +0.76 s against +0.89 s while browsing, and in the browser +0.39 s against +0.37 s on the feed. It uploaded 2 to 3 KB a minute in the apps (no error happened in these scenarios) against 82 to 475 KB a minute when everything streamed. Buffer mode also holds the replay in memory: up to 8 MiB in the browser, `maxBufferFrames` frames in an app. To save CPU, turn replay off or lower `fps`; to save bytes, keep the buffer.
+In buffer mode, the default, the replay is recorded all the time and uploaded only with an error, a trigger or a capture. It saves bytes, not capture work. In the five repeats, buffer mode cost about as much main-thread time as streaming: on the Android emulator +1.41 s against +1.12 s over the whole app and +0.31 s against +0.29 s on the product page, on Flutter on Linux +0.76 s against +0.89 s while browsing, and in the browser +0.39 s against +0.37 s on the feed. It uploaded 2 to 3 KB a minute in the apps (no error happened in these scenarios) against 82 to 475 KB a minute when everything streamed. Buffer mode also holds the replay in memory: up to 8 MiB in the browser, `maxBufferFrames` frames in an app. To save CPU, turn replay off or lower `fps`; to save bytes, keep the buffer.
 
 ### Masking
 
@@ -375,7 +408,7 @@ The step-by-step setup is on each platform's Configure Session Capture page: [Ja
 - **Everything runs in GitHub Actions,** one job per scenario and platform, so all settings of a scenario share a machine. Runners of the same kind differed by up to 50 %, so the tables compare settings within a job, never across jobs.
 - **Five repeats.** A block runs every setting once, in a random order, so slow changes on the machine affect them alike. A warm-up block runs first and is thrown away.
 - **A noise floor.** Each block also runs a second, identical build without the SDK. Its difference from the first is the smallest effect the setup can see. A difference counts only when its 95 % bootstrap interval excludes zero and the noise floor is narrower than it.
-- **The whole app in one run.** The build without the SDK, the SDK alone and replay played the whole journey once each, in that order, on one runner. Its differences are judged against how much single runs varied in the five repeats on the same target. Because the order never changed, the SDK alone is quoted from the five repeats, and a whole-app result only where it agrees with them.
+- **The whole app in one run.** The build without the SDK, the SDK alone and replay played the whole journey once each on one runner, and on the Flutter targets a second time in the reversed order. Its differences are judged against how much single runs varied in the five repeats on the same target. For the SDK alone, the five repeats per scenario are quoted first, and a whole-app result where it agrees with them or where both orders were run.
 - **Measured from outside the app:** process and main-thread CPU time, memory, frame times, start times, and the bytes uploaded, recorded by a proxy between the app and the server. The capture rate and dropped captures are the SDK's own session attributes.
 - **Excluded runs are counted, not hidden.** Runs where the driver fell behind the journey or the machine was busy are left out of the five repeats and counted. On iOS, the single runs include the late ones, marked as such.
 - **Replay checked against the screen.** A screen recording of a run is compared with its replay at about 45 checkpoints, to check that the replay still shows what was on screen.

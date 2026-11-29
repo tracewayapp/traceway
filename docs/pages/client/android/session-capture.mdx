@@ -268,7 +268,7 @@ thread { Traceway.flush() } // flush blocks; on the main thread it waits 2 s at 
 
 - **Compose images and colors.** Compose screens are recorded from their semantics, which hold no pixels: images are placeholders, and since Compose does not expose its surface colors, a filled button takes the theme's primary color and other buttons and fields a neutral look.
 - **Native and custom views.** `WebView`, `SurfaceView`, `TextureView`, video and maps are labelled placeholders, and views that draw themselves (charts, a custom `onDraw`) are dashed outlines.
-- **Taps in dialogs, bottom sheets and menus.** The replay shows those windows, but their taps are not recorded yet, so tap steps cannot match inside them.
+- **Taps in popups (menus, dropdowns) on Android 9 and later.** The replay shows those windows, but Android no longer lets the SDK reach them, so tap steps cannot match inside them. Taps in dialogs and bottom sheets are recorded.
 - **Class names in minified builds.** R8 renames classes; a renamed class is named by its nearest superclass that kept its name. Ids, test tags and text are not renamed.
 
 <ReplayBudget />
@@ -281,6 +281,6 @@ thread { Traceway.flush() } // flush blocks; on the main thread it waits 2 s at 
 | An issue has no replay          | `screenCapture` is off, the clip ration (one per 5 seconds, 20 per session) was used up, or the session's replay budget is spent                | Turn `screenCapture` on; check **Failed replay uploads** on the session's **Overview**                      |
 | Images are grey boxes           | The effective policy is `off`, or `wifi` on a metered network, the image is masked, or it is a Compose image                                    | Check **Replay images** in your rules and `replayImages`                                                    |
 | A Compose element is not masked | `android:tag` belongs to views                                                                                                                  | Use `Modifier.tracewayMask()` or `Modifier.testTag("traceway-mask")`                                        |
-| A trigger never fires           | The selector names a class R8 renamed, the tap was in a dialog, or the Compose screens are not tracked                                          | Copy the selector from the session's **Actions**; prefer ids and test tags; call `Traceway.trackNavigation` |
+| A trigger never fires           | The selector names a class R8 renamed, the tap was in a popup menu, or the Compose screens are not tracked                                          | Copy the selector from the session's **Actions**; prefer ids and test tags; call `Traceway.trackNavigation` |
 | A capture never starts          | The device has not polled since, or the target value is wrong                                                                                   | Bring the app back to the foreground, or call `refreshConfig()`; check `getInstanceId()`                    |
 | The poll is answered 403        | The token belongs to a backend or React Native project                                                                                          | Use the token of the project you created for this app                                                       |

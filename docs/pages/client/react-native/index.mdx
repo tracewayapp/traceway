@@ -12,7 +12,7 @@ npm install @tracewayapp/react-native
 
 ## Setup
 
-Wrap your app in `TracewayProvider` from your entry component (typically `App.tsx`). Mounting the provider runs `init(...)` once, which installs RN's `ErrorUtils` global handler, the `fetch` / `XMLHttpRequest` wrappers, and the `console.*` mirror. The provider also catches render-time errors anywhere below it and reports them automatically, so no separate error boundary is needed:
+Wrap your app in `TracewayProvider` from your entry component (typically `App.tsx`). Mounting the provider runs `init(...)` once, which installs RN's `ErrorUtils` global handler, the `fetch` / `XMLHttpRequest` wrappers, and the `console.*` mirror. The provider also catches render-time errors anywhere below it and reports them automatically, so no separate error boundary is needed. `init()` never throws: with a connection string it cannot use (a build without its environment variable, or a string that is not `token@url`) it logs one warning, the SDK stays off and the app renders as usual. A second `init()` does nothing:
 
 ```tsx
 import { TracewayProvider } from "@tracewayapp/react-native";
@@ -38,7 +38,8 @@ That's it. Every uncaught throw, render-time exception, and `fetch` call is capt
 import { useTraceway } from "@tracewayapp/react-native";
 import { captureException, captureMessage, flush } from "@tracewayapp/react-native";
 
-// Inside a component, get scoped helpers from the hook:
+// Inside a component below the provider, get scoped helpers from the hook
+// (outside the provider the hook throws):
 function CheckoutButton() {
   const { captureException, recordAction } = useTraceway();
   // ...
@@ -66,7 +67,7 @@ Field names mirror the Android and Flutter SDKs and the 1.x browser SDK, so exis
 | `version` | `string` | `""` | App version string, attached to every report |
 | `debug` | `boolean` | `false` | Print debug info to the console |
 | `debounceMs` | `number` | `1500` | Milliseconds before flushing batched events |
-| `retryDelayMs` | `number` | `10000` | Retry delay on failed uploads |
+| `retryDelayMs` | `number` | `10000` | Wait before the first retry of a failed upload. It doubles with every failure in a row, up to 5 minutes. A 401, 403 or 404 stops uploads until the app restarts |
 | `ignoreErrors` | `Array<string \| RegExp>` | sensible defaults | Drop exceptions whose stack/message match any pattern |
 | `beforeCapture` | `(exception) => boolean` | none | Return `false` to suppress an exception |
 | `captureLogs` | `boolean` | `true` | Mirror `console.{debug,log,info,warn,error}` into the rolling log buffer |

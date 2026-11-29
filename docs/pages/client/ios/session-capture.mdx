@@ -28,7 +28,7 @@ Session replay shows what the user saw before an error, or along a journey you c
 
 ## Step 1: Turn on replay and set the limits in the app
 
-An iOS app records a **wireframe**: when something on screen may have changed, at most 5 times a second, the SDK walks the app's windows and records what the UIKit views and SwiftUI layers show as HTML, which the dashboard replays with the same rrweb player as a browser session. No screen pixels are read and no video is encoded: a segment is a few kilobytes.
+An iOS app records a **wireframe**: when something on screen may have changed, at most 5 times a second, the SDK walks the app's windows and records what the UIKit views and SwiftUI layers show as HTML, which the dashboard replays with the same rrweb player as a browser session. No screen pixels are read and no video is encoded: a segment is a few kilobytes for a simple screen and tens of kilobytes for a busy one, before its pictures.
 
 Replay is off until you turn it on with `screenCapture`:
 

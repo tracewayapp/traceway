@@ -1,0 +1,136 @@
+<!doctype html>
+<!--
+  Source of public/og.png, the default link preview image (lib/share.ts).
+  Render from website/ after `npm install`:
+
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless \
+    --screenshot=public/og.png --window-size=1200,630 --hide-scrollbars \
+    --force-device-scale-factor=1 --virtual-time-budget=5000 \
+    "file://$PWD/scripts/share-image.html"
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: "Inter";
+        src: url("../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+          format("woff2");
+        font-weight: 100 900;
+      }
+      @font-face {
+        font-family: "IBM Plex Mono";
+        src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2")
+          format("woff2");
+        font-weight: 500;
+      }
+      html,
+      body {
+        margin: 0;
+      }
+      body {
+        position: relative;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        background: #05070c;
+        color: #f4f6fb;
+        font-family: "Inter", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .glow {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(
+          58% 62% at 50% 100%,
+          rgba(57, 135, 229, 0.34),
+          rgba(124, 92, 255, 0.1) 55%,
+          transparent 78%
+        );
+      }
+      header {
+        position: absolute;
+        top: 44px;
+        left: 72px;
+        right: 72px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      header img {
+        height: 36px;
+      }
+      header span {
+        font-family: "IBM Plex Mono", monospace;
+        font-weight: 500;
+        font-size: 17px;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: #8a93a6;
+      }
+      .copy {
+        position: absolute;
+        top: 112px;
+        left: 0;
+        right: 0;
+        text-align: center;
+      }
+      h1 {
+        margin: 0;
+        font-size: 84px;
+        font-weight: 600;
+        line-height: 1.02;
+        letter-spacing: -0.035em;
+        color: #8a93a6;
+      }
+      h1 em {
+        font-style: normal;
+        color: #f4f6fb;
+      }
+      p {
+        margin: 18px 0 0;
+        font-size: 31px;
+        letter-spacing: -0.01em;
+        color: #c9d0dd;
+      }
+      .shot {
+        position: absolute;
+        top: 288px;
+        left: 170px;
+        width: 860px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-bottom: 0;
+        border-radius: 14px 14px 0 0;
+        overflow: hidden;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      }
+      .shot img {
+        display: block;
+        width: 100%;
+      }
+      .fade {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 44px;
+        background: linear-gradient(to bottom, rgba(5, 7, 12, 0), rgba(5, 7, 12, 0.85));
+      }
+    </style>
+  </head>
+  <body>
+    <div class="glow"></div>
+    <header>
+      <img src="../../frontend/static/traceway-logo-white.svg" alt="Traceway" />
+      <span>Open source · Self-host or cloud</span>
+    </header>
+    <div class="copy">
+      <h1>Your <em>OpenTelemetry home.</em></h1>
+      <p>Bring your data. Get the whole picture.</p>
+    </div>
+    <div class="shot">
+      <img src="../public/images/home-hero-overview.png" alt="" />
+    </div>
+    <div class="fade"></div>
+  </body>
+</html>

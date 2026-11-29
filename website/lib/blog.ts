@@ -3,6 +3,8 @@ import path from "node:path";
 import matter from "gray-matter";
 import type { Metadata } from "next";
 
+import { SITE_OPEN_GRAPH } from "@/lib/share";
+
 const BLOG_DIR = path.join(process.cwd(), "content", "blog");
 
 export type BlogCategory = "release" | "engineering";
@@ -112,6 +114,7 @@ export function postMetadata(post: BlogPost): Metadata {
     title,
     description,
     openGraph: {
+      ...SITE_OPEN_GRAPH,
       title,
       description,
       type: "article",

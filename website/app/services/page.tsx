@@ -7,6 +7,7 @@ import { FeatureRow } from "@/components/feature-row";
 import { FinalCTA } from "@/components/final-cta";
 import { SectionHead } from "@/components/section-head";
 import { money, servicesPricing as pricing } from "@/lib/services-pricing";
+import { SITE_OPEN_GRAPH } from "@/lib/share";
 import { cn } from "@/lib/utils";
 
 const title = "Services · Traceway";
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
   title,
   description,
   alternates: { canonical: "/services" },
-  openGraph: { title, description, url: "/services" },
+  openGraph: { ...SITE_OPEN_GRAPH, title, description, url: "/services" },
 };
 
 const REGISTER_URL = "https://cloud.tracewayapp.com/register";

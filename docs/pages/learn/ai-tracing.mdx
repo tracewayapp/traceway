@@ -159,6 +159,14 @@ export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://cloud.tracewayapp.com/api/otel
 export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer%20${TRACEWAY_PROJECT_TOKEN}"
 ```
 
+For example, in a Python service that already configures an OTLP/HTTP `TracerProvider`, install `openinference-instrumentation-openai` and register it once during startup, before the first OpenAI client call:
+
+```python
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+OpenAIInstrumentor().instrument(tracer_provider=provider)
+```
+
 Make one model call, open **AI Traces**, and select the call to inspect its usage. Open the same trace in **Spans** to see the surrounding steps. Set OpenInference's `session.id` across turns to group them in **Conversations** and `user.id` to group them in **Users**.
 
 ## Getting Started

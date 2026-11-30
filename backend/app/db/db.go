@@ -138,31 +138,3 @@ func ExecuteTransactionContext[T any](ctx context.Context, f func(tx *sql.Tx) (T
 
 	return result, nil
 }
-
-// SavepointRetry runs fn in a savepoint of tx, up to attempts times, and
-// rolls the savepoint back after each failure. That undoes fn's writes and, on
-// PostgreSQL, clears the aborted state a failed statement leaves, so the
-// caller can carry on and commit what it did outside fn. failed is fn's last
-// error once every attempt failed. err reports a failure of the savepoint
-// statements themselves, after which tx can only be rolled back. name must be
-// a constant SQL identifier.
-func SavepointRetry(tx *sql.Tx, name string, attempts int, fn func() error) (failed error, err error) {
-	for range max(attempts, 1) {
-		if _, err := tx.Exec("SAVEPOINT " + name); err != nil {
-			return nil, err
-		}
-		failed = fn()
-		if failed != nil {
-			if _, err := tx.Exec("ROLLBACK TO SAVEPOINT " + name); err != nil {
-				return failed, err
-			}
-		}
-		if _, err := tx.Exec("RELEASE SAVEPOINT " + name); err != nil {
-			return failed, err
-		}
-		if failed == nil {
-			return nil, nil
-		}
-	}
-	return failed, nil
-}

@@ -161,8 +161,8 @@ func TestSnoozedRecoveryDoesNotHoldBackTheNextOutage(t *testing.T) {
 	}
 }
 
-// A rule whose alert cannot be scheduled is tried twice, rolled back, recorded
-// as failed and skipped. The other rules of the monitor still alert.
+// A rule whose alert cannot be scheduled is skipped and recorded as failed.
+// The other rules of the monitor still alert.
 func TestFailingCheckRuleDoesNotSilenceOthers(t *testing.T) {
 	fixture := setupDispatchDB(t)
 	seedCheckDownRule(t, fixture, nil)
@@ -174,14 +174,8 @@ func TestFailingCheckRuleDoesNotSilenceOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	brokenRule := seedCheckDownRuleOn(t, brokenChannel, nil)
-	calls := 0
 	previous := rulePager
-	rulePager = func(tx *sql.Tx, _ json.RawMessage, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
-		calls++
-		// A write before the failure must be rolled back with it.
-		if _, err := enqueueRuleMessage(tx, rule, fixture.Channel, msg); err != nil {
-			return false, err
-		}
+	rulePager = func(*sql.Tx, json.RawMessage, *models.NotificationRuleWithChannel, Message) (bool, error) {
 		return false, errors.New("escalation policy 1 not found")
 	}
 	t.Cleanup(func() { rulePager = previous })
@@ -189,9 +183,6 @@ func TestFailingCheckRuleDoesNotSilenceOthers(t *testing.T) {
 	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health", ConsecutiveFailures: 1}
 	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
 
-	if calls != checkRuleAttempts {
-		t.Errorf("broken rule tried %d times, want %d", calls, checkRuleAttempts)
-	}
 	if got, want := queuedSubjects(t), []string{`[api] Check "api health" is down`}; !slices.Equal(got, want) {
 		t.Errorf("queued notifications: got %q, want %q", got, want)
 	}
@@ -201,5 +192,23 @@ func TestFailingCheckRuleDoesNotSilenceOthers(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].RuleId != brokenRule || rows[0].Status != "failed" || rows[0].ErrorMessage != "escalation policy 1 not found" {
 		t.Fatalf("history = %+v, want one failed row for rule %d", rows, brokenRule)
+	}
+}
+
+// A probe can outlast a snooze. Whether the rule is muted is decided when the
+// alert is scheduled, not when the probe ran, or the outage would go unsent:
+// the next failed probe is no transition.
+func TestSnoozeIsReadWhenTheAlertIsScheduled(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	snoozedUntil := time.Now().UTC().Add(-time.Second)
+	seedCheckDownRule(t, fixture, &snoozedUntil)
+	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health", ConsecutiveFailures: 1}
+	transition := checkWent(check, models.CheckStatusUp, models.CheckStatusDown)
+	transition.At = snoozedUntil.Add(-10 * time.Second)
+
+	persistTransition(t, transition)
+
+	if got, want := queuedSubjects(t), []string{`[api] Check "api health" is down`}; !slices.Equal(got, want) {
+		t.Errorf("queued notifications: got %q, want %q", got, want)
 	}
 }

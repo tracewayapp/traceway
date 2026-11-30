@@ -30,22 +30,16 @@ type Outcome struct {
 	ExecutedAt       time.Time
 }
 
-// transitionWriterAttempts bounds how often a transition's alerts are tried
-// before the transition commits without them.
-const transitionWriterAttempts = 2
-
 // ProcessOutcome commits the monitor, incident, alert scheduling and claim
 // deletion together, and reports whether this call finalized the run. Probe
-// history is written to the telemetry store after that commit. The monitor
-// never waits on its alerts: if they cannot be scheduled, they are rolled
-// back to a savepoint and reported, and the transition commits without them.
-// An error therefore means the state itself could not be stored, and the run
+// history is written to the telemetry store after that commit. The writer
+// skips and records any rule it cannot schedule, so an error here means the
+// main DB could not store the run: the transaction rolls back and the run
 // stays claimed for a retry.
 func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string, outcome Outcome) (bool, error) {
 	type finalization struct {
 		finalized   bool
 		afterCommit func()
-		alertErr    error
 	}
 	result, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (finalization, error) {
 		var res finalization
@@ -145,19 +139,11 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 		}
 
 		res.finalized = true
-		writer := transitionWriter
-		if writer != nil && fromStatus != toStatus && (toStatus == models.CheckStatusDown || fromStatus == models.CheckStatusDown) {
+		if transitionWriter != nil && fromStatus != toStatus && (toStatus == models.CheckStatusDown || fromStatus == models.CheckStatusDown) {
 			tr := StateTransition{Check: *check, From: fromStatus, To: toStatus, ErrorMsg: outcome.ErrorMsg, At: outcome.ExecutedAt}
-			res.alertErr, err = db.SavepointRetry(tx, "monitor_alerts", transitionWriterAttempts, func() error {
-				afterCommit, err := writer(tx, tr)
-				res.afterCommit = afterCommit
-				return err
-			})
+			res.afterCommit, err = transitionWriter(tx, tr)
 			if err != nil {
-				return res, err
-			}
-			if res.alertErr != nil {
-				res.afterCommit = nil
+				return res, fmt.Errorf("schedule monitor alerts: %w", err)
 			}
 		}
 		return res, nil
@@ -169,9 +155,6 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 		return false, nil
 	}
 
-	if result.alertErr != nil {
-		traceway.CaptureExceptionContext(ctx, fmt.Errorf("monitor %d changed state without its alerts (run=%d): %w", run.CheckId, run.Id, result.alertErr))
-	}
 	if result.afterCommit != nil {
 		result.afterCommit()
 	}

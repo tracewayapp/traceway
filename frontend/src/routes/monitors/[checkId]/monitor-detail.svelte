@@ -378,8 +378,12 @@
 				headers: { Authorization: `Bearer ${authState.token}` }
 			});
 			if (!response.ok) throw new Error('Screenshot not found');
-			screenshotUrl = URL.createObjectURL(await response.blob());
+			const blob = await response.blob();
+			if (!mounted) return;
+			if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
+			screenshotUrl = URL.createObjectURL(blob);
 		} catch {
+			if (!mounted) return;
 			screenshotOpen = false;
 			toast.error('Failed to load the screenshot');
 		} finally {
@@ -442,6 +446,7 @@
 		return () => {
 			mounted = false;
 			clearTimeout(refreshTimer);
+			if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
 		};
 	});
 </script>

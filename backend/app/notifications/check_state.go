@@ -3,17 +3,13 @@ package notifications
 import (
 	"database/sql"
 	"fmt"
+	"time"
 
-	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/synthetics"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
-
-// checkRuleAttempts bounds how often one rule's alert is tried before it is
-// recorded as failed and skipped.
-const checkRuleAttempts = 2
 
 type failedRuleDelivery struct {
 	rule *models.NotificationRuleWithChannel
@@ -29,10 +25,13 @@ type failedRuleDelivery struct {
 // outbox drain, so an unreachable channel or a revoked token never reaches
 // this transaction.
 //
-// Each rule is scheduled in its own savepoint and tried twice. A rule that
-// still fails is rolled back, recorded as a failed notification after commit
-// and skipped, so one broken rule neither holds back the monitor nor silences
-// the other rules.
+// A rule that cannot be scheduled is skipped and recorded as a failed
+// notification after commit, so one broken rule neither holds back the
+// monitor nor silences the other rules. That needs no savepoint: a rule fails
+// on its own (no policy, a policy of another organization) before it writes
+// anything, and a Go error leaves the transaction usable. A failed statement
+// means the main DB is failing; on PostgreSQL it aborts the transaction, the
+// commit fails and the whole run is retried.
 //
 // There is no cooldown: transitions are already one per outage edge, and an
 // in-memory cooldown would hold back a new outage whose recovery another
@@ -44,6 +43,7 @@ func PersistCheckStateChange(tx *sql.Tx, transition synthetics.StateTransition) 
 		return nil, err
 	}
 	recovered := transition.To == models.CheckStatusUp
+	now := time.Now()
 	var project *models.Project
 	var deliveries []transactionalRuleDelivery
 	var failures []failedRuleDelivery
@@ -51,7 +51,8 @@ func PersistCheckStateChange(tx *sql.Tx, transition synthetics.StateTransition) 
 		if rule.RuleType != "check_down" {
 			continue
 		}
-		if rule.SnoozedUntil != nil && rule.SnoozedUntil.After(transition.At) && !(recovered && rule.ChannelType == "escalation") {
+		resolvesPage := recovered && rule.ChannelType == "escalation"
+		if rule.SnoozedUntil != nil && rule.SnoozedUntil.After(now) && !resolvesPage {
 			continue
 		}
 		if project == nil {
@@ -71,26 +72,21 @@ func PersistCheckStateChange(tx *sql.Tx, transition synthetics.StateTransition) 
 		}
 		msg = prepareRuleMessage(rule, msg)
 
-		var d transactionalRuleDelivery
-		failed, err := db.SavepointRetry(tx, "check_rule_alert", checkRuleAttempts, func() error {
-			d = transactionalRuleDelivery{}
-			channel, err := transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
-			if err != nil || channel == nil || !channel.Enabled {
-				return err
-			}
-			d.rule = rule
-			return d.persist(tx, channel, msg)
-		})
+		channel, err := transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
 		if err != nil {
 			return nil, err
 		}
-		if failed != nil {
-			failures = append(failures, failedRuleDelivery{rule: rule, msg: msg, err: failed})
+		// A channel disabled since the rules were read stops new notices, but
+		// the page an outage opened must still close.
+		if channel == nil || (!channel.Enabled && !resolvesPage) {
 			continue
 		}
-		if d.rule != nil {
-			deliveries = append(deliveries, d)
+		d := transactionalRuleDelivery{rule: rule}
+		if err := d.persist(tx, channel, msg); err != nil {
+			failures = append(failures, failedRuleDelivery{rule: rule, msg: msg, err: err})
+			continue
 		}
+		deliveries = append(deliveries, d)
 	}
 	return func() {
 		for _, d := range deliveries {

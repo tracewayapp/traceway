@@ -79,6 +79,8 @@ Charts before the `.traceway-db` mounts kept both databases inside the container
 
 To start with empty databases instead, skip steps 2 and 3 and upgrade with the same flag.
 
+Do not roll back to an older chart afterwards. It starts both databases empty again, and whatever is written in the meantime is lost. The migrated data stays in `.traceway-db/` on the claim, and upgrading again with `persistence.fullDatabasesMigrated=true` brings it back.
+
 ## Build from Source
 
 Only needed if you want to run a custom or modified build. Create `traceway.env` as shown above first:

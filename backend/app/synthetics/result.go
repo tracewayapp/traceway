@@ -30,19 +30,16 @@ type Outcome struct {
 	ExecutedAt       time.Time
 }
 
-// ProcessOutcome finalizes one executed run. Order matters: the main-DB
-// transaction (state transition + incident + run-row delete) commits FIRST,
-// then the telemetry insert, then the notify hook. A crash between the two
-// DB writes loses one result row (an uptime gap), which is benign; the
-// reverse order would re-execute after reclaim and double-apply the state
-// transition. The notify hook runs with no transaction held: it opens its
-// own, and the SQLite main DB has a single connection.
-func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string, outcome Outcome) {
+// ProcessOutcome commits the monitor, incident, alert scheduling and claim
+// deletion together, and reports whether this call finalized the run. Probe
+// history is written to the telemetry store after that commit. The writer
+// skips and records any rule it cannot schedule, so an error here means the
+// main DB could not store the run: the transaction rolls back and the run
+// stays claimed for a retry.
+func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string, outcome Outcome) (bool, error) {
 	type finalization struct {
-		finalized  bool
-		check      *models.SyntheticCheck
-		fromStatus string
-		toStatus   string
+		finalized   bool
+		afterCommit func()
 	}
 	result, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (finalization, error) {
 		var res finalization
@@ -55,7 +52,7 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 			// check (and its runs, via cascade) was deleted mid-flight.
 			return res, nil
 		}
-		check, err := transactional.SyntheticCheckRepository.FindById(tx, run.CheckId)
+		check, err := transactional.SyntheticCheckRepository.FindByIdForUpdate(tx, run.CheckId)
 		if err != nil {
 			return res, err
 		}
@@ -86,8 +83,8 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 		if err := transactional.SyntheticCheckRepository.ApplyRunState(tx, check.Id, toStatus, consecutiveFailures, outcome.ExecutedAt, stateChangedAt); err != nil {
 			return res, err
 		}
-		// Mirror the persisted state onto the struct handed to the notifier;
-		// the "N consecutive failures" in the alert must be the post-run count.
+		// Mirror the persisted state onto the struct handed to the transition
+		// writer; the "N consecutive failures" in the alert must be the post-run count.
 		check.CurrentStatus = toStatus
 		check.ConsecutiveFailures = consecutiveFailures
 		check.LastRunAt = &outcome.ExecutedAt
@@ -142,19 +139,25 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 		}
 
 		res.finalized = true
-		res.check = check
-		res.fromStatus = fromStatus
-		res.toStatus = toStatus
+		if transitionWriter != nil && fromStatus != toStatus && (toStatus == models.CheckStatusDown || fromStatus == models.CheckStatusDown) {
+			tr := StateTransition{Check: *check, From: fromStatus, To: toStatus, ErrorMsg: outcome.ErrorMsg, At: outcome.ExecutedAt}
+			res.afterCommit, err = transitionWriter(tx, tr)
+			if err != nil {
+				return res, fmt.Errorf("schedule monitor alerts: %w", err)
+			}
+		}
 		return res, nil
 	})
 	if err != nil {
-		traceway.CaptureException(fmt.Errorf("failed to finalize check run %d: %w", run.Id, err))
-		return
+		return false, fmt.Errorf("failed to finalize check run %d: %w", run.Id, err)
 	}
 	if !result.finalized {
-		return
+		return false, nil
 	}
 
+	if result.afterCommit != nil {
+		result.afterCommit()
+	}
 	atomic.AddUint64(&executedTotal, 1)
 
 	insertErr := telemetry.CheckResultRepository.Insert(ctx, telemetry.CheckResult{
@@ -176,24 +179,5 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 	if insertErr != nil {
 		traceway.CaptureException(fmt.Errorf("failed to record check result (check=%d run=%d): %w", run.CheckId, run.Id, insertErr))
 	}
-
-	if result.fromStatus == result.toStatus || notifier == nil {
-		return
-	}
-	wentDown := result.toStatus == models.CheckStatusDown
-	recovered := result.fromStatus == models.CheckStatusDown && result.toStatus == models.CheckStatusUp
-	if !wentDown && !recovered {
-		return
-	}
-	transition := StateTransition{
-		Check:    *result.check,
-		From:     result.fromStatus,
-		To:       result.toStatus,
-		ErrorMsg: outcome.ErrorMsg,
-		At:       outcome.ExecutedAt,
-	}
-	go func() {
-		defer traceway.Recover()
-		notifier(transition)
-	}()
+	return true, nil
 }

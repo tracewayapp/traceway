@@ -231,8 +231,12 @@ func (ctrl *syntheticRunnerController) Result(ctx *gin.Context) {
 		}
 	}
 
-	synthetics.ProcessOutcome(ctx, run, claimedBy, outcome)
-	ctx.JSON(http.StatusOK, gin.H{"accepted": true})
+	accepted, err := synthetics.ProcessOutcome(ctx, run, claimedBy, outcome)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to persist runner result: %w", err))
+		return
+	}
+	ctx.JSON(http.StatusOK, gin.H{"accepted": accepted})
 }
 
 var errMissingRunner = &missingRunnerError{}

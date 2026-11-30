@@ -9,6 +9,7 @@
 package synthetics
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"strconv"
@@ -143,10 +144,8 @@ func BrowserWakeChannel() <-chan struct{} {
 	return browserWakeCh
 }
 
-// StateTransition describes a check crossing up<->down, delivered to the
-// notify hook AFTER the state transaction commits (the hook opens its own
-// transactions; calling it with one held would deadlock the single-connection
-// SQLite main DB).
+// StateTransition describes a check going down, or recovering from down. It
+// is handed to the transition writer inside the transaction that records it.
 type StateTransition struct {
 	Check    models.SyntheticCheck
 	From     string
@@ -155,14 +154,17 @@ type StateTransition struct {
 	At       time.Time
 }
 
-// NotifierFunc is implemented by the notifications package and registered in
-// cmd/run.go; the indirection avoids an import cycle.
-type NotifierFunc func(transition StateTransition)
+// TransitionWriter schedules a transition's alerts in the transaction that
+// records it, and returns what to run once that transaction commits (waking
+// workers, history rows). It is implemented by the notifications package and
+// registered in cmd/run.go; the indirection avoids an import cycle. It must
+// not open a transaction of its own: the SQLite main DB has one connection.
+type TransitionWriter func(*sql.Tx, StateTransition) (afterCommit func(), err error)
 
-var notifier NotifierFunc
+var transitionWriter TransitionWriter
 
-func RegisterNotifier(fn NotifierFunc) {
-	notifier = fn
+func RegisterTransitionWriter(writer TransitionWriter) {
+	transitionWriter = writer
 }
 
 // RunExpiry computes when a queued run stops being worth executing.

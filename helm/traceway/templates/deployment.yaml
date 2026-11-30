@@ -1,3 +1,8 @@
+{{- $podDatabases := ne .Values.variant "minimal" -}}
+{{- $fullPersistence := and (eq .Values.variant "full") .Values.persistence.enabled -}}
+{{- if and $podDatabases (or .Values.autoscaling.enabled (ne (int .Values.replicaCount) 1)) -}}
+{{- fail (printf "variant=%s keeps its databases inside the pod, so it needs replicaCount=1 and autoscaling.enabled=false; use variant=minimal with shared databases for more replicas" .Values.variant) -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -5,6 +10,10 @@ metadata:
   labels:
     {{- include "traceway.labels" . | nindent 4 }}
 spec:
+  {{- if and $podDatabases .Values.persistence.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
@@ -36,6 +45,24 @@ spec:
       {{- with .Values.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $fullPersistence }}
+      initContainers:
+        - name: prepare-database-directories
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          image: "{{ .Values.image.repository }}:{{ include "traceway.imageTag" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              install -d -m 0700 -o postgres -g postgres /claim/.traceway-db/postgres
+              install -d -m 0750 -o clickhouse -g clickhouse /claim/.traceway-db/clickhouse
+          volumeMounts:
+            - name: data
+              mountPath: /claim
       {{- end }}
       containers:
         - name: {{ .Chart.Name }}
@@ -82,6 +109,14 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if $fullPersistence }}
+            - name: data
+              mountPath: /var/lib/postgresql/data
+              subPath: .traceway-db/postgres
+            - name: data
+              mountPath: /var/lib/clickhouse
+              subPath: .traceway-db/clickhouse
+            {{- end }}
           {{- end }}
       {{- if or .Values.persistence.enabled (include "traceway.embeddedDB" .) }}
       volumes:

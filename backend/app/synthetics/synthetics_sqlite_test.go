@@ -26,7 +26,7 @@ import (
 func setupSyntheticsDB(t *testing.T) uuid.UUID {
 	t.Helper()
 	dbtest.SetupSQLite(t)
-	t.Cleanup(func() { notifier = nil })
+	t.Cleanup(func() { transitionWriter = nil })
 
 	project, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.Project, error) {
 		return transactional.ProjectRepository.Create(tx, "synthetics-test", "gin")
@@ -263,7 +263,10 @@ func TestFailureThresholdIncidentAndRecovery(t *testing.T) {
 	defer server.Close()
 
 	transitions := make(chan StateTransition, 4)
-	RegisterNotifier(func(transition StateTransition) { transitions <- transition })
+	RegisterTransitionWriter(func(_ *sql.Tx, transition StateTransition) (func(), error) {
+		transitions <- transition
+		return nil, nil
+	})
 
 	now := time.Now().UTC()
 	check := createTestCheck(t, projectId, models.CheckTypeHttp, httpConfig(server.URL, ""), 60, 2, now.Add(-time.Minute))
@@ -484,6 +487,55 @@ func TestProcessOutcomeDiscardsLostClaim(t *testing.T) {
 	}
 	if runs := allRuns(t); len(runs) != 1 {
 		t.Fatalf("run row must survive a lost finalize, got %d", len(runs))
+	}
+}
+
+// The writer fails only when the main DB cannot store the run. Nothing of the
+// run may commit then, and the claim must stay so the retry decides again.
+func TestProcessOutcomeKeepsTheClaimWhenAlertsCannotBeStored(t *testing.T) {
+	projectId := setupSyntheticsDB(t)
+	now := time.Now().UTC()
+	check := createTestCheck(t, projectId, models.CheckTypeHttp, httpConfig("http://example.invalid", ""), 60, 1, now.Add(time.Hour))
+	run := &models.CheckRun{CheckId: check.Id, ProjectId: projectId, CheckType: check.CheckType, Status: models.CheckRunQueued, ScheduledFor: now, ExpiresAt: now.Add(time.Minute), CreatedAt: now}
+	if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
+		id, err := transactional.CheckRunRepository.Enqueue(tx, run)
+		run.Id = id
+		if err != nil {
+			return 0, err
+		}
+		_, err = transactional.CheckRunRepository.Claim(tx, id, "owner", now)
+		return id, err
+	}); err != nil {
+		t.Fatalf("enqueue+claim: %v", err)
+	}
+	storeFails := true
+	RegisterTransitionWriter(func(*sql.Tx, StateTransition) (func(), error) {
+		if storeFails {
+			return nil, fmt.Errorf("main DB unavailable")
+		}
+		return nil, nil
+	})
+	outcome := Outcome{Status: models.CheckResultDown, ErrorMsg: "boom", ExecutedAt: now, ExecutedBy: "owner", TlsDaysRemaining: -1}
+
+	if ok, err := ProcessOutcome(context.Background(), run, "owner", outcome); err == nil || ok {
+		t.Fatalf("ProcessOutcome = %v, %v; want an error", ok, err)
+	}
+	if reloaded := reloadCheck(t, check.Id); reloaded.CurrentStatus != models.CheckStatusUnknown {
+		t.Fatalf("status = %s, want the transition rolled back", reloaded.CurrentStatus)
+	}
+	if runs := allRuns(t); len(runs) != 1 {
+		t.Fatalf("claim must survive for the retry, %d runs left", len(runs))
+	}
+	if results := checkResults(t, projectId, check.Id); len(results) != 0 {
+		t.Fatalf("probe history rows = %d, want none before the run is stored", len(results))
+	}
+
+	storeFails = false
+	if ok, err := ProcessOutcome(context.Background(), run, "owner", outcome); err != nil || !ok {
+		t.Fatalf("retry = %v, %v", ok, err)
+	}
+	if reloaded := reloadCheck(t, check.Id); reloaded.CurrentStatus != models.CheckStatusDown {
+		t.Fatalf("status after retry = %s, want down", reloaded.CurrentStatus)
 	}
 }
 

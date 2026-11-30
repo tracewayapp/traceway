@@ -181,7 +181,7 @@ func metricThresholdResult(ctx context.Context, rule *models.NotificationRule, c
 	})
 	// An edit, a failed enqueue, or a restart must never separate a page or
 	// outbox delivery from the state that will eventually close it.
-	var delivery metricSeriesDelivery
+	var delivery transactionalRuleDelivery
 	var due []metricSeries
 	result, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*EvalResult, error) {
 		current, err := transactional.NotificationRuleRepository.FindByIdForUpdate(tx, rule.Id)
@@ -247,37 +247,37 @@ func metricThresholdResult(ctx context.Context, rule *models.NotificationRule, c
 	return result, nil
 }
 
-type metricSeriesDelivery struct {
+type transactionalRuleDelivery struct {
 	rule   *models.NotificationRuleWithChannel
-	pages  []metricPageOutcome
+	pages  []pageOutcome
 	failed *Message
 }
 
-type metricPageOutcome struct {
+type pageOutcome struct {
 	message Message
 	status  string
 }
 
-func (d *metricSeriesDelivery) persist(tx *sql.Tx, channel *models.NotificationChannel, msg Message) error {
+func (d *transactionalRuleDelivery) persist(tx *sql.Tx, channel *models.NotificationChannel, msg Message) error {
 	if channel.ChannelType != "escalation" {
 		_, err := enqueueRuleMessage(tx, d.rule, channel, msg)
 		return err
 	}
-	if metricSeriesPager == nil {
+	if rulePager == nil {
 		return fmt.Errorf("escalation pager not initialized for rule %d", d.rule.Id)
 	}
-	opened, err := metricSeriesPager(tx, channel.Config, d.rule, msg)
+	opened, err := rulePager(tx, channel.Config, d.rule, msg)
 	if err == nil && !msg.Recovered {
 		status := "deduped"
 		if opened {
 			status = "sent"
 		}
-		d.pages = append(d.pages, metricPageOutcome{msg, status})
+		d.pages = append(d.pages, pageOutcome{msg, status})
 	}
 	return err
 }
 
-func (d *metricSeriesDelivery) afterCommit() {
+func (d *transactionalRuleDelivery) afterCommit() {
 	if d.rule == nil {
 		return
 	}
@@ -285,8 +285,8 @@ func (d *metricSeriesDelivery) afterCommit() {
 		outbox.Wake()
 		return
 	}
-	if wakeMetricPager != nil {
-		wakeMetricPager()
+	if wakeRulePager != nil {
+		wakeRulePager()
 	}
 	for _, page := range d.pages {
 		writeFiredNotification(d.rule, page.message, page.status, "")

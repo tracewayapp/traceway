@@ -35,6 +35,37 @@ After starting, open `http://localhost/register` to create your first account. T
 
 The `traceway-storage` volume holds [blob storage](/server/storage): uploaded source maps, session recordings, and AI traces. Without it those files are lost when the container is recreated. To use S3 instead of a volume, see [Blob Storage](/server/storage).
 
+## Helm persistence and upgrades
+
+For the Helm chart, set `variant: full` and `persistence.enabled: true`. The claim keeps blob storage at `/data`, and PostgreSQL and ClickHouse in `.traceway-db/postgres` and `.traceway-db/clickhouse` on the same claim. Size it for all three. Because both databases live in the pod, the chart runs one replica and refuses `replicaCount` above 1 or autoscaling. An upgrade stops the old pod before it starts the new one, so expect a short downtime.
+
+### Upgrade an older full installation
+
+Charts before the `.traceway-db` mounts kept both databases inside the container, even with persistence enabled, so the pod the upgrade replaces takes them with it. Back them up before upgrading and restore them afterwards. Changes made between the backup and the restore are lost, so pick a quiet moment.
+
+1. Back up both databases to files outside the pod. Set `NS` and `DEPLOY` to the release's namespace and Deployment (`kubectl get deploy -n <namespace>`):
+
+   ```bash
+   NS=traceway DEPLOY=deploy/traceway
+   kubectl -n "$NS" exec "$DEPLOY" -- runuser -u postgres -- pg_dump -Fc traceway > traceway-postgres.dump
+   kubectl -n "$NS" exec "$DEPLOY" -- clickhouse-client --query "BACKUP DATABASE traceway TO File('helm-migration')"
+   kubectl -n "$NS" exec "$DEPLOY" -- tar -C /var/lib/clickhouse/backups -cf - helm-migration > traceway-clickhouse.tar
+   ```
+
+2. Upgrade the release with your usual values, including `app.jwtSecret`.
+
+3. Once the new pod is ready, restore both backups into it:
+
+   ```bash
+   kubectl -n "$NS" exec -i "$DEPLOY" -- runuser -u postgres -- pg_restore --clean --if-exists -d traceway < traceway-postgres.dump
+   kubectl -n "$NS" exec -i "$DEPLOY" -- sh -c 'mkdir -p /var/lib/clickhouse/backups && tar -C /var/lib/clickhouse/backups -xf -' < traceway-clickhouse.tar
+   kubectl -n "$NS" exec "$DEPLOY" -- clickhouse-client --query "RESTORE DATABASE traceway FROM File('helm-migration') SETTINGS allow_non_empty_tables = true"
+   ```
+
+4. Sign in and open an existing project. Its issues, logs and metrics from before the upgrade should be there.
+
+Rolling back to an older chart afterwards starts both databases empty again, since it does not mount `.traceway-db`.
+
 ## Build from Source
 
 Only needed if you want to run a custom or modified build. Create `traceway.env` as shown above first:

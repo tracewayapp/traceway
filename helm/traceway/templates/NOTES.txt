@@ -25,13 +25,17 @@ Get the application URL:
 Check pod status:
   kubectl get pods --namespace {{ .Release.Namespace }} -l "{{ include "traceway.selectorLabels" . }}"
 
-{{- if include "traceway.embeddedDB" . }}
+{{- if ne .Values.variant "minimal" }}
 
-NOTE: {{ if eq .Values.variant "duckdb" }}DuckDB{{ else }}SQLite{{ end }} variant — set replicaCount: 1 (its databases are local files).
+NOTE: {{ if eq .Values.variant "duckdb" }}DuckDB{{ else if eq .Values.variant "sqlite" }}SQLite{{ else }}All-in-One{{ end }} variant — one replica, because its databases live inside the pod.
+{{- if .Values.persistence.enabled }}
+      They are kept on the claim{{ if eq .Values.variant "full" }} under .traceway-db/{{ end }}, and an upgrade stops the old pod before starting the new one.
+{{- else }}
       Enable persistence to retain data across pod restarts:
         persistence:
           enabled: true
           size: 10Gi
+{{- end }}
 {{- end }}
 
 {{- if .Values.existingSecret }}

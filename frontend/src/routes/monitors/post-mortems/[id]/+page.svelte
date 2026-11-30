@@ -42,6 +42,7 @@
 	let deleting = $state(false);
 	let activityOpen = $state(false);
 
+	let updatedAt = $state('');
 	let title = $state('');
 	let tags = $state<string[]>([]);
 	let contentMd = $state('');
@@ -61,6 +62,7 @@
 	async function loadAll() {
 		if (projectId === null || organizationId === null) return;
 		const seq = ++loadSeq;
+		saving = false;
 		loading = true;
 		notFound = false;
 		error = '';
@@ -71,6 +73,7 @@
 				api.get(`/organizations/${organizationId}/incidents`, { skipProjectId: true })
 			])) as [PostMortem, { incidents?: OrgIncident[] }];
 			if (seq !== loadSeq) return;
+			updatedAt = postMortem.updatedAt;
 			title = postMortem.title;
 			tags = postMortem.tags || [];
 			contentMd = postMortem.contentMd;
@@ -163,6 +166,7 @@
 
 	async function save() {
 		if (projectId === null) return;
+		const seq = loadSeq;
 		markdownEditor?.flushPendingChanges();
 		saving = true;
 		formError = '';
@@ -170,6 +174,7 @@
 			const updated = (await api.put(
 				`/post-mortems/${postMortemId}`,
 				{
+					expectedUpdatedAt: updatedAt,
 					title,
 					contentMd,
 					tags,
@@ -177,15 +182,21 @@
 				},
 				{ projectId: projectId ?? undefined }
 			)) as PostMortem;
+			if (seq !== loadSeq) return;
+			updatedAt = updated.updatedAt;
 			title = updated.title;
 			tags = updated.tags || [];
 			toast.success('Successfully updated the Post-Mortem', { position: 'top-center' });
 		} catch (e) {
-			if (getErrorStatus(e) !== 403) {
+			if (seq !== loadSeq) return;
+			if (getErrorStatus(e) === 409) {
+				formError =
+					'Someone else updated this post-mortem. Your draft is still here. Copy your changes, then reload the latest version and reapply them.';
+			} else if (getErrorStatus(e) !== 403) {
 				formError = e instanceof Error ? getErrorMessage(e) : 'Failed to save the post-mortem';
 			}
 		} finally {
-			saving = false;
+			if (seq === loadSeq) saving = false;
 		}
 	}
 

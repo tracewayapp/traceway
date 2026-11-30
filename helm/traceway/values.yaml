@@ -1,4 +1,4 @@
-# More than one replica needs variant=minimal with shared databases; the sqlite and duckdb variants keep their databases as local files.
+# More than one replica needs variant=minimal with shared databases. The sqlite, duckdb and full variants keep their databases inside the pod, and the chart refuses any other count for them.
 replicaCount: 1
 
 image:
@@ -194,8 +194,10 @@ oidc:
 # Set to "true" to disable username/password login (use with OIDC/OAuth only)
 disablePasswordLogin: "false"
 
-# Persistent volume for local session recordings and/or SQLite data.
-# Strongly recommended when variant=sqlite, variant=duckdb or storage.type=local.
+# Retains local blob storage and the databases of sqlite, duckdb and full installations.
+# With those variants, an upgrade stops the old pod before it starts the new one.
+# The full variant keeps PostgreSQL and ClickHouse in .traceway-db/ on the claim.
+# Upgrading a full installation from an older chart: see the All-in-One page of the docs first.
 persistence:
   enabled: false
   storageClass: ""

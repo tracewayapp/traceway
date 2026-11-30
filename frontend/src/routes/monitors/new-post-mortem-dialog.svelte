@@ -8,6 +8,7 @@
 	import { Plus } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { projectsState } from '$lib/state/projects.svelte';
@@ -25,6 +26,14 @@
 	let title = $state('');
 	let saving = $state(false);
 	let dialogError = $state('');
+	let mounted = false;
+
+	onMount(() => {
+		mounted = true;
+		return () => {
+			mounted = false;
+		};
+	});
 
 	$effect(() => {
 		if (open) {
@@ -44,6 +53,8 @@
 				{ projectId: projectId ?? undefined }
 			);
 			toast.success('Successfully created the Post-Mortem', { position: 'top-center' });
+			// Navigate only while the page that opened the dialog is still shown.
+			if (!mounted) return;
 			open = false;
 			goto(resolve(`/monitors/post-mortems/${created.id}`));
 		} catch (e) {

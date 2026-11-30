@@ -3,25 +3,6 @@
 {{- if and $podDatabases (or .Values.autoscaling.enabled (ne (int .Values.replicaCount) 1)) -}}
 {{- fail (printf "variant=%s keeps its databases inside the pod, so it needs replicaCount=1 and autoscaling.enabled=false; use variant=minimal with shared databases for more replicas" .Values.variant) -}}
 {{- end -}}
-{{- if and $fullPersistence .Release.IsUpgrade (not .Values.persistence.fullDatabasesMigrated) -}}
-{{- /* lookup returns nothing when Helm cannot read the cluster (helm template,
-client-side dry runs), so only a running pod that already mounts the claim's
-database directories passes without the flag. */ -}}
-{{- $live := lookup "apps/v1" "Deployment" .Release.Namespace (include "traceway.fullname" .) -}}
-{{- $onClaim := false -}}
-{{- if $live -}}
-{{- range $live.spec.template.spec.containers -}}
-{{- range (.volumeMounts | default list) -}}
-{{- if eq (.subPath | default "") ".traceway-db/postgres" -}}
-{{- $onClaim = true -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- if not $onClaim -}}
-{{- fail "This chart keeps PostgreSQL and ClickHouse on the persistent volume claim. The running pod either keeps them inside its container, where replacing it starts them empty, or could not be read (helm template and client-side dry runs cannot). Copy both databases into the claim first (https://docs.tracewayapp.com/server/all-in-one#upgrade-an-older-full-installation), then upgrade with --set persistence.fullDatabasesMigrated=true, and keep that value set. Set it as well to start with empty databases." -}}
-{{- end -}}
-{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -75,21 +56,10 @@ spec:
           image: "{{ .Values.image.repository }}:{{ include "traceway.imageTag" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/bin/sh", "-ec"]
-          {{- /* Data keeps the uid of the image that wrote it. If a later image
-          gives postgres or clickhouse another uid, hand the directory to it:
-          the contents first and the directory itself last, through install, so
-          a pass that was interrupted still shows the old owner and runs again. */}}
           args:
             - |
-              prepare() {
-                dir=/claim/.traceway-db/$1
-                if [ -d "$dir" ] && [ "$(stat -c %u "$dir")" != "$(id -u "$2")" ]; then
-                  find "$dir" -mindepth 1 -exec chown -h "$2:$2" {} +
-                fi
-                install -d -m "$3" -o "$2" -g "$2" "$dir"
-              }
-              prepare postgres postgres 0700
-              prepare clickhouse clickhouse 0750
+              install -d -m 0700 -o postgres -g postgres /claim/.traceway-db/postgres
+              install -d -m 0750 -o clickhouse -g clickhouse /claim/.traceway-db/clickhouse
           volumeMounts:
             - name: data
               mountPath: /claim

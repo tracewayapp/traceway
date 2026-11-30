@@ -197,19 +197,13 @@ disablePasswordLogin: "false"
 # Retains local blob storage and the databases of sqlite, duckdb and full installations.
 # With those variants, an upgrade stops the old pod before it starts the new one.
 # The full variant keeps PostgreSQL and ClickHouse in .traceway-db/ on the claim.
+# Upgrading a full installation from an older chart: see the All-in-One page of the docs first.
 persistence:
   enabled: false
   storageClass: ""
   accessMode: ReadWriteOnce
   size: 10Gi
   existingClaim: ""
-  # Charts before the .traceway-db/ mounts kept the full variant's databases
-  # outside the claim. Upgrading such an installation stops with an error until
-  # this is true: copy the databases into the claim first, as the All-in-One
-  # Container page of the docs describes, or set it to start them empty. Keep it
-  # true afterwards: an upgrade rendered without access to the cluster cannot
-  # see that the running pod already uses the claim, and stops without it.
-  fullDatabasesMigrated: false
 
 # Name of an existing Kubernetes Secret containing sensitive credentials.
 # When set, the chart will NOT create its own Secret and will reference this one instead.

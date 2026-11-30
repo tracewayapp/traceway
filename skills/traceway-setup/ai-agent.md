@@ -80,11 +80,11 @@ Use the id your app already has for the chat session: the chat/thread id from yo
 
 ## Tool calls
 
-Traceway parses tool calls out of the resolved completion payload: `gen_ai.completion`, else `trace.output`, else `span.output`. The exact nesting is what gets matched, and a near miss silently yields zero tool calls. Exactly these three shapes work:
+Traceway parses tool calls from the captured output in either convention (see precondition 2). It recognizes these three message shapes:
 
 - **OpenAI chat completions**: `{"choices":[{"message":{"tool_calls":[{"function":{"name":"get_weather","arguments":"{...}"}}]}}]}`. The `choices[].message` wrapper is required. A bare `{"tool_calls":[...]}` parses to zero.
 - **Anthropic messages**: `{"content":[{"type":"tool_use","name":"get_weather","input":{...}}]}`. The `content` object wrapper is required. A top-level `[{"type":"tool_use",...}]` array parses to zero.
-- **OTel GenAI output messages**: `[{"role":"assistant","parts":[{"type":"tool_call","name":"get_weather"}]}]`. The `name` must sit on the part itself; nesting it under a `tool_call` object gives you a count with no name. This shape feeds tool counts and filters, but the chat timeline cannot render it, so prefer one of the two provider shapes if you want the conversation view.
+- **OTel GenAI output messages**: `[{"role":"assistant","parts":[{"type":"tool_call","name":"get_weather"}]}]`. The `name` must sit on the part itself; nesting it under a `tool_call` object gives you a count with no name. Traceway counts the call, makes it filterable by name, and shows it in the chat timeline.
 
 The simplest correct choice is to serialize the provider's raw response: `JSON.stringify(response)` for Anthropic, `JSON.stringify({ choices: response.choices })` for OpenAI. Then tool names and counts appear on the conversation rows, become filterable, and render in the chat view with arguments and results.
 

@@ -341,11 +341,26 @@ export function getMessageText(content: string | ContentPart[]): string {
 	return '';
 }
 
-export function getMessageImages(content: string | ContentPart[]): string[] {
+type MessageImage = { src: string } | { href: string; host: string };
+
+export function getMessageImages(content: string | ContentPart[]): MessageImage[] {
 	if (!Array.isArray(content)) return [];
-	return content
-		.filter((p) => p.type === 'image_url' && p.image_url?.url)
-		.map((p) => p.image_url!.url);
+	const images: MessageImage[] = [];
+	for (const part of content) {
+		const url = part.image_url?.url;
+		if (part.type !== 'image_url' || !url || url.includes('REDACTED')) continue;
+		if (/^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,/i.test(url)) {
+			images.push({ src: url });
+		} else if (/^https?:\/\//i.test(url)) {
+			try {
+				const { href, host } = new URL(url);
+				images.push({ href, host });
+			} catch {
+				// A partial URL can survive truncation during telemetry export.
+			}
+		}
+	}
+	return images;
 }
 
 export function getRoleLabel(role: string): string {

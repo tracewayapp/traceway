@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,7 +91,6 @@ func convertTraces(ctx context.Context, existingProject *models.Project, project
 			metadata *tracepb.ResourceSpans
 		}
 		var allSpans []spanEntry
-		spanByKey := map[string]*tracepb.Span{}
 		for _, ss := range rs.ScopeSpans {
 			metadata := &tracepb.ResourceSpans{Resource: rs.Resource, SchemaUrl: rs.SchemaUrl,
 				ScopeSpans: []*tracepb.ScopeSpans{{Scope: ss.Scope, SchemaUrl: ss.SchemaUrl}}}
@@ -102,16 +102,22 @@ func convertTraces(ctx context.Context, existingProject *models.Project, project
 					continue
 				}
 				allSpans = append(allSpans, spanEntry{span: span, metadata: metadata})
-				spanByKey[otelSpanKey(span)] = span
 			}
 		}
+		// Only nested HTTP server spans need the ancestry index. A parent may
+		// arrive later in this resource, so build it from every valid entry.
+		var spanByKey map[string]*tracepb.Span
 		parentInBatch := func(span *tracepb.Span) *tracepb.Span {
-			if len(span.ParentSpanId) == 0 {
-				return nil
+			if spanByKey == nil {
+				spanByKey = make(map[string]*tracepb.Span, len(allSpans))
+				for _, entry := range allSpans {
+					spanByKey[otelSpanKey(entry.span)] = entry.span
+				}
 			}
 			return spanByKey[string(span.TraceId)+string(span.ParentSpanId)]
 		}
 
+		result.Spans = slices.Grow(result.Spans, len(allSpans))
 		for _, entry := range allSpans {
 			span := entry.span
 			scopeName := entry.metadata.ScopeSpans[0].GetScope().GetName()

@@ -31,14 +31,19 @@ func insertRows[T any](ctx context.Context, rows []T, table, columns string, app
 	statement := func(n int) string {
 		return "INSERT INTO " + table + " (" + columns + ") VALUES " + strings.TrimSuffix(strings.Repeat(placeholders+",", n), ",")
 	}
-	query := statement(batchSize)
+	fullQuery := statement(batchSize)
 	for batch := range slices.Chunk(rows, batchSize) {
 		args = args[:0]
 		for i := range batch {
 			args = appendArgs(args, &batch[i])
 		}
-		if len(batch) < batchSize {
-			query = statement(len(batch))
+		// A span that cannot be encoded contributes no arguments.
+		if len(args) == 0 {
+			continue
+		}
+		query := fullQuery
+		if n := len(args) / width; n < batchSize {
+			query = statement(n)
 		}
 		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 			return err

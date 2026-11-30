@@ -36,3 +36,31 @@ func TestSQLiteLogBatchRollsBackEarlierStatements(t *testing.T) {
 		t.Fatalf("retry stored %d rows, want %d", n, len(records))
 	}
 }
+
+func TestSQLiteSpanBatchCanSkipAnEntireStatement(t *testing.T) {
+	setupTestDB(t)
+	project, trace := uuid.New(), uuid.New()
+	var spans []models.OtelSpan
+	var valid int
+	for i := range 50 {
+		span := canonicalSpan(project, trace, uuid.New(), nil)
+		if i < 20 || i == 23 || i == 49 {
+			span.SpanId = "invalid"
+		} else {
+			valid++
+		}
+		spans = append(spans, span)
+	}
+	rejected, err := OtelSpanRepository.InsertWithRejections(t.Context(), spans)
+	if err != nil || len(rejected) != len(spans)-valid {
+		t.Fatalf("got %d rejections and error %v, want %d rejections", len(rejected), err, len(spans)-valid)
+	}
+	for _, owner := range rejected {
+		if owner.ProjectId != project || owner.TraceId != spans[0].TraceId || owner.SpanId != "invalid" {
+			t.Fatalf("wrong rejected owner: %+v", owner)
+		}
+	}
+	if n := moveOverRowCount(t, "spans_v2"); n != int64(valid) {
+		t.Fatalf("stored %d spans, want %d", n, valid)
+	}
+}

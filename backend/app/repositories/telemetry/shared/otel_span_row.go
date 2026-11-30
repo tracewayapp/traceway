@@ -90,14 +90,14 @@ func (groups OtelSpanGroups) group(context *tracepb.ResourceSpans) (*OtelSpanGro
 
 // Valid because protobuf accepts a message's fields in any order: each envelope only lacks its one nested field.
 func AssembleOtelPayload(resourcePB, scopePB, spanPB []byte) []byte {
-	scopeSpans := make([]byte, 0, len(scopePB)+len(spanPB)+8)
-	scopeSpans = append(scopeSpans, scopePB...)
-	scopeSpans = protowire.AppendTag(scopeSpans, scopeSpansSpanTag, protowire.BytesType)
-	scopeSpans = protowire.AppendBytes(scopeSpans, spanPB)
-	payload := make([]byte, 0, len(resourcePB)+len(scopeSpans)+8)
+	scopeSize := len(scopePB) + protowire.SizeTag(scopeSpansSpanTag) + protowire.SizeBytes(len(spanPB))
+	payload := make([]byte, 0, len(resourcePB)+protowire.SizeTag(resourceSpansScopeTag)+protowire.SizeBytes(scopeSize))
 	payload = append(payload, resourcePB...)
 	payload = protowire.AppendTag(payload, resourceSpansScopeTag, protowire.BytesType)
-	return protowire.AppendBytes(payload, scopeSpans)
+	payload = protowire.AppendVarint(payload, uint64(scopeSize))
+	payload = append(payload, scopePB...)
+	payload = protowire.AppendTag(payload, scopeSpansSpanTag, protowire.BytesType)
+	return protowire.AppendBytes(payload, spanPB)
 }
 
 const rejectedSpanReportInterval = time.Minute
@@ -232,14 +232,18 @@ type OtelValueCodec struct {
 
 // Order must match OtelScalarColumns.
 func (row *OtelSpanRow) ScalarValues(codec OtelValueCodec) []any {
+	return row.AppendScalarValues(nil, codec)
+}
+
+func (row *OtelSpanRow) AppendScalarValues(dst []any, codec OtelValueCodec) []any {
 	span, source, group := row.Span, row.Source, row.Group
-	return []any{
+	return append(dst,
 		codec.UUID(span.ProjectId), span.TraceId, span.SpanId, span.ParentSpanId, span.Name, span.SpanKind, span.StatusCode, source.GetStatus().GetMessage(),
 		span.ServiceName, span.ScopeName, group.Scope.GetVersion(), codec.Nanos(source.StartTimeUnixNano), codec.Nanos(source.EndTimeUnixNano),
 		int64(span.Duration), codec.Time(row.PartitionTime), source.TraceState, codec.Uint32(source.Flags),
 		codec.Uint32(source.DroppedAttributesCount), codec.Uint32(source.DroppedEventsCount), codec.Uint32(source.DroppedLinksCount),
 		group.ResourceSchemaUrl, group.ScopeSchemaUrl,
-	}
+	)
 }
 
 // NestedValues holds the variable-size parts of a span the way every backend stores them: the attributes as a string

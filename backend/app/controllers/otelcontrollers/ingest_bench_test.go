@@ -5,6 +5,7 @@ package otelcontrollers
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,8 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -35,6 +38,56 @@ func BenchmarkOTLPLogIngest(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	benchmarkOTLPIngest(b, "/api/otel/v1/logs", raw, batchSize, "records/s", func(c *gin.Context) (int, int, error) {
+		req, n, err := decodeLogsRequest(c)
+		if err != nil {
+			return 0, n, err
+		}
+		return len(req.ResourceLogs[0].ScopeLogs[0].LogRecords), n, nil
+	}, OtelController.ExportLogs, map[string]int{"log_records": batchSize})
+}
+
+func BenchmarkOTLPTraceIngest(b *testing.B) {
+	gin.SetMode(gin.TestMode)
+	const traces, spansPerTrace = 16, 16
+	var spans []*tracepb.Span
+	for i := range traces {
+		traceID := make([]byte, 16)
+		binary.BigEndian.PutUint64(traceID[8:], uint64(i+1))
+		rootID := binary.BigEndian.AppendUint64(nil, 1)
+		for j := range spansPerTrace {
+			start := uint64(1700000000000000000 + i*100000000 + j*1000000)
+			span := &tracepb.Span{
+				TraceId: traceID, SpanId: binary.BigEndian.AppendUint64(nil, uint64(j+1)), ParentSpanId: rootID,
+				Kind: tracepb.Span_SPAN_KIND_CLIENT, Name: "SELECT orders",
+				StartTimeUnixNano: start, EndTimeUnixNano: start + 500000,
+				Attributes: []*commonpb.KeyValue{strKV("db.system.name", "postgresql"), strKV("db.operation.name", "SELECT")},
+			}
+			if j == 0 {
+				span.ParentSpanId, span.Kind, span.Name = nil, tracepb.Span_SPAN_KIND_SERVER, "GET /orders"
+				span.EndTimeUnixNano = start + 16000000
+				span.Attributes = []*commonpb.KeyValue{strKV("http.request.method", "GET"), strKV("http.route", "/orders")}
+			}
+			spans = append(spans, span)
+		}
+	}
+	req := spanRequest(spans...)
+	req.ResourceSpans[0].Resource = &resourcepb.Resource{Attributes: []*commonpb.KeyValue{strKV("service.name", "shop")}}
+	req.ResourceSpans[0].ScopeSpans[0].Scope = &commonpb.InstrumentationScope{Name: "shop/tracing"}
+	raw, err := proto.Marshal(req)
+	if err != nil {
+		b.Fatal(err)
+	}
+	benchmarkOTLPIngest(b, "/api/otel/v1/traces", raw, len(spans), "spans/s", func(c *gin.Context) (int, int, error) {
+		req, n, err := decodeTraceRequest(c)
+		if err != nil {
+			return 0, n, err
+		}
+		return len(req.ResourceSpans[0].ScopeSpans[0].Spans), n, nil
+	}, OtelController.ExportTraces, map[string]int{"spans_v2": len(spans), "endpoints_v2": traces})
+}
+
+func benchmarkOTLPIngest(b *testing.B, path string, raw []byte, batchSize int, unit string, decode func(*gin.Context) (int, int, error), export gin.HandlerFunc, rowsPerBatch map[string]int) {
 	var compressed bytes.Buffer
 	w := gzip.NewWriter(&compressed)
 	if _, err := w.Write(raw); err != nil {
@@ -49,20 +102,20 @@ func BenchmarkOTLPLogIngest(b *testing.B) {
 			b.Run(stage+"/"+encoding, func(b *testing.B) {
 				r := gin.New()
 				handler := func(c *gin.Context) {
-					req, n, err := decodeLogsRequest(c)
+					got, n, err := decode(c)
 					if err != nil || n != len(raw) {
 						b.Errorf("decode returned %d bytes, err=%v", n, err)
 						return
 					}
-					if got := len(req.ResourceLogs[0].ScopeLogs[0].LogRecords); got != batchSize {
+					if got != batchSize {
 						b.Errorf("decoded %d records, want %d", got, batchSize)
 					}
 				}
 				if stage == "sqlite" {
 					dbtest.SetupSQLite(b)
-					handler = OtelController.ExportLogs
+					handler = export
 				}
-				r.POST("/api/otel/v1/logs", func(c *gin.Context) {
+				r.POST(path, func(c *gin.Context) {
 					c.Set(middleware.ProjectIdContextKey, testProjectId)
 				}, PrefetchBody, middleware.IngestAdmission, handler)
 				body := raw
@@ -73,7 +126,7 @@ func BenchmarkOTLPLogIngest(b *testing.B) {
 				b.ResetTimer()
 				b.RunParallel(func(pb *testing.PB) {
 					for pb.Next() {
-						req := httptest.NewRequest(http.MethodPost, "/api/otel/v1/logs", bytes.NewReader(body))
+						req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 						req.Header.Set("Content-Type", "application/x-protobuf")
 						if encoding == "gzip" {
 							req.Header.Set("Content-Encoding", "gzip")
@@ -87,11 +140,13 @@ func BenchmarkOTLPLogIngest(b *testing.B) {
 					}
 				})
 				b.StopTimer()
-				b.ReportMetric(float64(batchSize*b.N)/b.Elapsed().Seconds(), "records/s")
+				b.ReportMetric(float64(batchSize*b.N)/b.Elapsed().Seconds(), unit)
 				if stage == "sqlite" {
-					var stored int
-					if err := db.TelemetryDB.QueryRow("SELECT COUNT(*) FROM log_records").Scan(&stored); err != nil || stored != b.N*batchSize {
-						b.Fatalf("stored %d records, want %d, err=%v", stored, b.N*batchSize, err)
+					for table, count := range rowsPerBatch {
+						var stored int
+						if err := db.TelemetryDB.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&stored); err != nil || stored != b.N*count {
+							b.Fatalf("%s stored %d, want %d, err=%v", table, stored, b.N*count, err)
+						}
 					}
 				}
 			})

@@ -30,13 +30,22 @@ type Outcome struct {
 	ExecutedAt       time.Time
 }
 
-// ProcessOutcome commits the monitor, incident, alert scheduling and claim deletion
-// together. Probe history is written to the telemetry store after that commit.
+// transitionWriterAttempts bounds how often a transition's alerts are tried
+// before the transition commits without them.
+const transitionWriterAttempts = 2
+
+// ProcessOutcome commits the monitor, incident, alert scheduling and claim
+// deletion together, and reports whether this call finalized the run. Probe
+// history is written to the telemetry store after that commit. The monitor
+// never waits on its alerts: if they cannot be scheduled, they are rolled
+// back to a savepoint and reported, and the transition commits without them.
+// An error therefore means the state itself could not be stored, and the run
+// stays claimed for a retry.
 func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string, outcome Outcome) (bool, error) {
 	type finalization struct {
 		finalized   bool
 		afterCommit func()
-		transition  *StateTransition
+		alertErr    error
 	}
 	result, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (finalization, error) {
 		var res finalization
@@ -80,8 +89,8 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 		if err := transactional.SyntheticCheckRepository.ApplyRunState(tx, check.Id, toStatus, consecutiveFailures, outcome.ExecutedAt, stateChangedAt); err != nil {
 			return res, err
 		}
-		// Mirror the persisted state onto the struct handed to the notifier;
-		// the "N consecutive failures" in the alert must be the post-run count.
+		// Mirror the persisted state onto the struct handed to the transition
+		// writer; the "N consecutive failures" in the alert must be the post-run count.
 		check.CurrentStatus = toStatus
 		check.ConsecutiveFailures = consecutiveFailures
 		check.LastRunAt = &outcome.ExecutedAt
@@ -136,14 +145,19 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 		}
 
 		res.finalized = true
-		if fromStatus != toStatus && (toStatus == models.CheckStatusDown || fromStatus == models.CheckStatusDown) {
+		writer := transitionWriter
+		if writer != nil && fromStatus != toStatus && (toStatus == models.CheckStatusDown || fromStatus == models.CheckStatusDown) {
 			tr := StateTransition{Check: *check, From: fromStatus, To: toStatus, ErrorMsg: outcome.ErrorMsg, At: outcome.ExecutedAt}
-			res.transition = &tr
-			if transitionWriter != nil {
-				res.afterCommit, err = transitionWriter(tx, tr)
-				if err != nil {
-					return res, fmt.Errorf("schedule monitor transition notifications: %w", err)
-				}
+			res.alertErr, err = db.SavepointRetry(tx, "monitor_alerts", transitionWriterAttempts, func() error {
+				afterCommit, err := writer(tx, tr)
+				res.afterCommit = afterCommit
+				return err
+			})
+			if err != nil {
+				return res, err
+			}
+			if res.alertErr != nil {
+				res.afterCommit = nil
 			}
 		}
 		return res, nil
@@ -155,6 +169,9 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 		return false, nil
 	}
 
+	if result.alertErr != nil {
+		traceway.CaptureExceptionContext(ctx, fmt.Errorf("monitor %d changed state without its alerts (run=%d): %w", run.CheckId, run.Id, result.alertErr))
+	}
 	if result.afterCommit != nil {
 		result.afterCommit()
 	}
@@ -178,13 +195,6 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 	})
 	if insertErr != nil {
 		traceway.CaptureException(fmt.Errorf("failed to record check result (check=%d run=%d): %w", run.CheckId, run.Id, insertErr))
-	}
-
-	if notify := notifier; result.transition != nil && notify != nil {
-		go func() {
-			defer traceway.Recover()
-			notify(*result.transition)
-		}()
 	}
 	return true, nil
 }

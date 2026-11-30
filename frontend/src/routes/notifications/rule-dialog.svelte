@@ -1195,10 +1195,12 @@
 				{/if}
 			</div>
 
-			<div class="space-y-2">
-				<Label for="rule-cooldown">Cooldown (minutes)</Label>
-				<Input id="rule-cooldown" type="number" bind:value={cooldownMinutes} min="1" />
-			</div>
+			{#if ruleType !== 'check_down'}
+				<div class="space-y-2">
+					<Label for="rule-cooldown">Cooldown (minutes)</Label>
+					<Input id="rule-cooldown" type="number" bind:value={cooldownMinutes} min="1" />
+				</div>
+			{/if}
 
 			<div class="space-y-2">
 				<Label for="rule-severity">Severity</Label>

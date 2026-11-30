@@ -81,8 +81,8 @@ Apdex uses fixed bands: satisfied up to 750 ms, tolerating up to 1500 ms, anythi
 Cooldowns differ by kind:
 
 - **Polled rules** have one cooldown per rule. After it fires, it is not evaluated again until the cooldown ends. This cooldown survives restarts.
-- **Ingest and monitor rules** cool down per item: per exception hash, trace name, conversation or monitor. Two different new errors a minute apart both alert. The same error does not alert again within its cooldown. This memory is in process only, so a restart can let the same item alert once more.
-- **Monitor Down** clears the affected monitor's cooldown when it recovers, including during snooze. Each new outage can alert immediately; use the monitor's consecutive-failure threshold to reduce flapping alerts.
+- **Ingest rules** cool down per item: per exception hash, trace name or conversation. Two different new errors a minute apart both alert. The same error does not alert again within its cooldown. This memory is in process only, so a restart can let the same item alert once more.
+- **Monitor Down** has no cooldown: it alerts once when a monitor goes down and once when it recovers. Each new outage alerts immediately; use the monitor's consecutive-failure threshold to reduce flapping alerts. If one rule's alert cannot be queued, the monitor still changes state and the other rules still alert; that rule's history shows the notification as failed with the reason.
 - The cooldown cannot be 0. Empty or 0 becomes 15 minutes.
 - **Changing** a rule's type, channel or condition resets its cooldown and its per-item memory, so the new settings apply at once. Renaming it, changing its cooldown or severity, or toggling it does not.
 

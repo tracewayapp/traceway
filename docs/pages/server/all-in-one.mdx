@@ -37,9 +37,47 @@ The `traceway-storage` volume holds [blob storage](/server/storage): uploaded so
 
 ## Helm persistence and upgrades
 
-For the Helm chart, set `variant: full` and `persistence.enabled: true`. The claim holds local blob storage at its existing paths and the databases in separate directories, `.traceway-db/postgres` and `.traceway-db/clickhouse`. Size the claim for all three. The Deployment uses one replica and stops the old pod before starting its replacement. Allow for downtime during an upgrade.
+For the Helm chart, set `variant: full` and `persistence.enabled: true`. The claim keeps blob storage at `/data`, and PostgreSQL and ClickHouse in `.traceway-db/postgres` and `.traceway-db/clickhouse` on the same claim. Size it for all three. Because both databases live in the pod, the chart runs one replica and refuses `replicaCount` above 1 or autoscaling. An upgrade stops the old pod before it starts the new one, so expect a short downtime.
 
-**Before upgrading a full installation from a chart that mounted its claim only at `/data`**, keep the old pod running until you have backed up PostgreSQL and ClickHouse to storage outside the pod and verified that both backups can be restored. Quiesce application writes for the final backup. Those older charts kept the databases outside the claim even when persistence was enabled. Restore both databases into the persistent installation before reopening it to traffic. Verify an existing project and its telemetry after a pod replacement. Keep the existing signing secret and any local blob storage.
+### Upgrade an older full installation
+
+Charts before the `.traceway-db` mounts kept both databases inside the container, even with persistence enabled. Only blob storage was on the claim, so the databases are lost whenever the container is replaced, and the upgrade replaces it. Copy them into the claim first. Until you set `persistence.fullDatabasesMigrated=true`, the chart refuses to upgrade a release whose running pod lacks those mounts.
+
+1. Find the release's Deployment (`kubectl get deploy -n <namespace>`) and keep both names at hand:
+
+   ```bash
+   NS=traceway DEPLOY=deploy/traceway
+   ```
+
+2. Stop both databases. The backend keeps running, so the pod stays healthy, but requests fail until the upgrade finishes. Do steps 2 and 3 without pausing: if the container restarts before the copy completes, the databases are gone.
+
+   ```bash
+   kubectl -n "$NS" exec "$DEPLOY" -- runuser -u postgres -- psql -c CHECKPOINT
+   kubectl -n "$NS" exec "$DEPLOY" -- supervisorctl stop postgresql clickhouse
+   ```
+
+3. Copy both into the claim. The command waits for the last PostgreSQL process to exit, and stops if `/data/.traceway-db` already exists:
+
+   ```bash
+   kubectl -n "$NS" exec "$DEPLOY" -- sh -ec '
+     while grep -qsx postgres /proc/[0-9]*/comm; do sleep 1; done
+     test ! -e /data/.traceway-db
+     mkdir /data/.traceway-db
+     cp -a /var/lib/postgresql/data /data/.traceway-db/postgres
+     cp -a /var/lib/clickhouse /data/.traceway-db/clickhouse
+     rm -f /data/.traceway-db/postgres/postmaster.pid
+     du -sh /data/.traceway-db/*'
+   ```
+
+4. Upgrade with your usual values, including `app.jwtSecret`, plus the flag:
+
+   ```bash
+   helm upgrade <release> <chart> -n "$NS" -f values.yaml --set persistence.fullDatabasesMigrated=true
+   ```
+
+5. Sign in and open an existing project. Its issues, logs and metrics from before the upgrade should still be there.
+
+To start with empty databases instead, skip steps 2 and 3 and upgrade with the same flag.
 
 ## Build from Source
 

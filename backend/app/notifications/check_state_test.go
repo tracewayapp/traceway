@@ -3,25 +3,32 @@
 package notifications
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/synthetics"
 )
 
 func seedCheckDownRule(t *testing.T, fixture *dispatchFixture, snoozedUntil *time.Time) int {
 	t.Helper()
+	return seedCheckDownRuleOn(t, fixture.Channel.Id, snoozedUntil)
+}
+
+func seedCheckDownRuleOn(t *testing.T, channelId int, snoozedUntil *time.Time) int {
+	t.Helper()
 	ruleId, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
 		now := time.Now().UTC()
-		return transactional.NotificationRuleRepository.Create(tx, &models.NotificationRule{
-			ProjectId:       fixture.Channel.ProjectId,
-			ChannelId:       fixture.Channel.Id,
+		rule := &models.NotificationRule{
+			ChannelId:       channelId,
 			Name:            "Monitors",
 			RuleType:        "check_down",
 			Config:          []byte(`{}`),
@@ -30,7 +37,13 @@ func seedCheckDownRule(t *testing.T, fixture *dispatchFixture, snoozedUntil *tim
 			SnoozedUntil:    snoozedUntil,
 			CreatedAt:       now,
 			UpdatedAt:       now,
-		})
+		}
+		channel, err := transactional.NotificationChannelRepository.FindById(tx, channelId)
+		if err != nil {
+			return 0, err
+		}
+		rule.ProjectId = channel.ProjectId
+		return transactional.NotificationRuleRepository.Create(tx, rule)
 	})
 	if err != nil {
 		t.Fatalf("seed rule: %v", err)
@@ -58,6 +71,19 @@ func checkWent(check models.SyntheticCheck, from, to string) synthetics.StateTra
 	return synthetics.StateTransition{Check: check, From: from, To: to, ErrorMsg: "connection refused", At: time.Now().UTC()}
 }
 
+// persistTransition does what synthetics.ProcessOutcome does with the writer:
+// schedule inside a transaction, then run the post-commit work.
+func persistTransition(t *testing.T, transition synthetics.StateTransition) {
+	t.Helper()
+	afterCommit, err := db.ExecuteTransaction(func(tx *sql.Tx) (func(), error) {
+		return PersistCheckStateChange(tx, transition)
+	})
+	if err != nil {
+		t.Fatalf("persist transition: %v", err)
+	}
+	afterCommit()
+}
+
 // Issue #387: the cooldown swallowed the alert for an outage that began inside
 // it, and nothing fired again for as long as that outage lasted.
 func TestCheckDownAlertsForEveryOutage(t *testing.T) {
@@ -65,10 +91,10 @@ func TestCheckDownAlertsForEveryOutage(t *testing.T) {
 	seedCheckDownRule(t, fixture, nil)
 	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health", ConsecutiveFailures: 1}
 
-	OnCheckStateChange(checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
-	OnCheckStateChange(checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
-	OnCheckStateChange(checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
-	OnCheckStateChange(checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
+	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
+	persistTransition(t, checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
+	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
+	persistTransition(t, checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
 
 	want := []string{
 		`[api] Check "api health" is down`,
@@ -81,17 +107,18 @@ func TestCheckDownAlertsForEveryOutage(t *testing.T) {
 	}
 }
 
-func TestCheckDownCooldownHoldsWithinOneOutage(t *testing.T) {
+func TestMonitorsAlertIndependently(t *testing.T) {
 	fixture := setupDispatchDB(t)
 	seedCheckDownRule(t, fixture, nil)
-	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health", ConsecutiveFailures: 1}
-
-	OnCheckStateChange(checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
-	OnCheckStateChange(checkWent(check, models.CheckStatusUnknown, models.CheckStatusDown))
-
-	want := []string{`[api] Check "api health" is down`}
+	first := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "first"}
+	second := models.SyntheticCheck{Id: 8, ProjectId: fixture.Channel.ProjectId, Name: "second"}
+	persistTransition(t, checkWent(first, models.CheckStatusUp, models.CheckStatusDown))
+	persistTransition(t, checkWent(second, models.CheckStatusUp, models.CheckStatusDown))
+	persistTransition(t, checkWent(first, models.CheckStatusDown, models.CheckStatusUp))
+	persistTransition(t, checkWent(first, models.CheckStatusUp, models.CheckStatusDown))
+	want := []string{`[api] Check "first" is down`, `[api] Check "second" is down`, `[api] Check "first" recovered`, `[api] Check "first" is down`}
 	if got := queuedSubjects(t); !slices.Equal(got, want) {
-		t.Errorf("queued notifications:\n got %q\nwant %q", got, want)
+		t.Errorf("queued notifications: got %q, want %q", got, want)
 	}
 }
 
@@ -101,35 +128,19 @@ func TestSnoozedCheckDownRuleSendsNothing(t *testing.T) {
 	seedCheckDownRule(t, fixture, &snoozedUntil)
 	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health", ConsecutiveFailures: 1}
 
-	OnCheckStateChange(checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
-	OnCheckStateChange(checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
+	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
+	persistTransition(t, checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
 
 	if got := queuedSubjects(t); len(got) != 0 {
 		t.Errorf("a snoozed rule must stay silent, queued %q", got)
 	}
 }
 
-func TestRecoveryOnlyResetsRecoveredMonitorCooldown(t *testing.T) {
-	fixture := setupDispatchDB(t)
-	seedCheckDownRule(t, fixture, nil)
-	first := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "first"}
-	second := models.SyntheticCheck{Id: 8, ProjectId: fixture.Channel.ProjectId, Name: "second"}
-	OnCheckStateChange(checkWent(first, models.CheckStatusUp, models.CheckStatusDown))
-	OnCheckStateChange(checkWent(second, models.CheckStatusUp, models.CheckStatusDown))
-	OnCheckStateChange(checkWent(first, models.CheckStatusDown, models.CheckStatusUp))
-	OnCheckStateChange(checkWent(second, models.CheckStatusUnknown, models.CheckStatusDown))
-	OnCheckStateChange(checkWent(first, models.CheckStatusUp, models.CheckStatusDown))
-	want := []string{`[api] Check "first" is down`, `[api] Check "second" is down`, `[api] Check "first" recovered`, `[api] Check "first" is down`}
-	if got := queuedSubjects(t); !slices.Equal(got, want) {
-		t.Errorf("queued notifications: got %q, want %q", got, want)
-	}
-}
-
-func TestSnoozedRecoveryResetsCooldownWithoutNotification(t *testing.T) {
+func TestSnoozedRecoveryDoesNotHoldBackTheNextOutage(t *testing.T) {
 	fixture := setupDispatchDB(t)
 	ruleId := seedCheckDownRule(t, fixture, nil)
 	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health"}
-	OnCheckStateChange(checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
+	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
 	setSnooze := func(until *time.Time) {
 		t.Helper()
 		_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
@@ -141,11 +152,54 @@ func TestSnoozedRecoveryResetsCooldownWithoutNotification(t *testing.T) {
 	}
 	until := time.Now().UTC().Add(time.Hour)
 	setSnooze(&until)
-	OnCheckStateChange(checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
+	persistTransition(t, checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
 	setSnooze(nil)
-	OnCheckStateChange(checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
+	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
 	want := []string{`[api] Check "api health" is down`, `[api] Check "api health" is down`}
 	if got := queuedSubjects(t); !slices.Equal(got, want) {
 		t.Errorf("queued notifications: got %q, want %q", got, want)
+	}
+}
+
+// A rule whose alert cannot be scheduled is tried twice, rolled back, recorded
+// as failed and skipped. The other rules of the monitor still alert.
+func TestFailingCheckRuleDoesNotSilenceOthers(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	seedCheckDownRule(t, fixture, nil)
+	brokenChannel, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
+		now := time.Now().UTC()
+		return transactional.NotificationChannelRepository.Create(tx, &models.NotificationChannel{ProjectId: fixture.Channel.ProjectId, Name: "On-call", ChannelType: "escalation", Config: []byte(`{"policyId":1}`), Enabled: true, CreatedAt: now, UpdatedAt: now})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokenRule := seedCheckDownRuleOn(t, brokenChannel, nil)
+	calls := 0
+	previous := rulePager
+	rulePager = func(tx *sql.Tx, _ json.RawMessage, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+		calls++
+		// A write before the failure must be rolled back with it.
+		if _, err := enqueueRuleMessage(tx, rule, fixture.Channel, msg); err != nil {
+			return false, err
+		}
+		return false, errors.New("escalation policy 1 not found")
+	}
+	t.Cleanup(func() { rulePager = previous })
+
+	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health", ConsecutiveFailures: 1}
+	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
+
+	if calls != checkRuleAttempts {
+		t.Errorf("broken rule tried %d times, want %d", calls, checkRuleAttempts)
+	}
+	if got, want := queuedSubjects(t), []string{`[api] Check "api health" is down`}; !slices.Equal(got, want) {
+		t.Errorf("queued notifications: got %q, want %q", got, want)
+	}
+	rows, _, err := telemetry.FiredNotificationRepository.FindByProject(context.Background(), fixture.Channel.ProjectId, 1, 10, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].RuleId != brokenRule || rows[0].Status != "failed" || rows[0].ErrorMessage != "escalation policy 1 not found" {
+		t.Fatalf("history = %+v, want one failed row for rule %d", rows, brokenRule)
 	}
 }

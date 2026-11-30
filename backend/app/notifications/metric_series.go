@@ -263,10 +263,10 @@ func (d *transactionalRuleDelivery) persist(tx *sql.Tx, channel *models.Notifica
 		_, err := enqueueRuleMessage(tx, d.rule, channel, msg)
 		return err
 	}
-	if metricSeriesPager == nil {
+	if rulePager == nil {
 		return fmt.Errorf("escalation pager not initialized for rule %d", d.rule.Id)
 	}
-	opened, err := metricSeriesPager(tx, channel.Config, d.rule, msg)
+	opened, err := rulePager(tx, channel.Config, d.rule, msg)
 	if err == nil && !msg.Recovered {
 		status := "deduped"
 		if opened {
@@ -285,8 +285,8 @@ func (d *transactionalRuleDelivery) afterCommit() {
 		outbox.Wake()
 		return
 	}
-	if wakeMetricPager != nil {
-		wakeMetricPager()
+	if wakeRulePager != nil {
+		wakeRulePager()
 	}
 	for _, page := range d.pages {
 		writeFiredNotification(d.rule, page.message, page.status, "")

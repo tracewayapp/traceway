@@ -415,8 +415,8 @@ func TestMetricSeriesRecoveriesAreCappedAndTheOverflowClearsLast(t *testing.T) {
 func TestMetricSeriesRecoveryResolvesTheSeriesPage(t *testing.T) {
 	f := setupMetricSeriesChannel(t, "escalation", `{"policyId":1}`)
 	var opened, resolved []string
-	previous := metricSeriesPager
-	metricSeriesPager = func(_ *sql.Tx, _ json.RawMessage, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+	previous := rulePager
+	rulePager = func(_ *sql.Tx, _ json.RawMessage, rule *models.NotificationRuleWithChannel, msg Message) (bool, error) {
 		if rule.Id != f.Rule.Id {
 			t.Errorf("page rule = %d, want %d", rule.Id, f.Rule.Id)
 		}
@@ -427,7 +427,7 @@ func TestMetricSeriesRecoveryResolvesTheSeriesPage(t *testing.T) {
 		}
 		return true, nil
 	}
-	t.Cleanup(func() { metricSeriesPager = previous })
+	t.Cleanup(func() { rulePager = previous })
 
 	f.report(t, "RUINS", 22166, 2*time.Minute)
 	evaluatePolledRules(context.Background())
@@ -607,8 +607,8 @@ func TestMetricSeriesFailedRecoveryIsRetried(t *testing.T) {
 	f := setupMetricSeriesChannel(t, "escalation", `{"policyId":1}`)
 	resolveErr := fmt.Errorf("database is locked")
 	var resolved []string
-	previous := metricSeriesPager
-	metricSeriesPager = func(_ *sql.Tx, _ json.RawMessage, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+	previous := rulePager
+	rulePager = func(_ *sql.Tx, _ json.RawMessage, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
 		if !msg.Recovered {
 			return true, nil
 		}
@@ -617,7 +617,7 @@ func TestMetricSeriesFailedRecoveryIsRetried(t *testing.T) {
 		resolveErr = nil
 		return false, err
 	}
-	t.Cleanup(func() { metricSeriesPager = previous })
+	t.Cleanup(func() { rulePager = previous })
 
 	f.report(t, "RUINS", 22166, 2*time.Minute)
 	evaluatePolledRules(context.Background())

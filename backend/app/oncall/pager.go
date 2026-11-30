@@ -46,8 +46,9 @@ func OpenPageFromDispatch(ctx context.Context, configJSON json.RawMessage, rule 
 	return opened, nil
 }
 
-// ApplyMetricSeriesPage opens or resolves a series page in the firing-state transaction.
-func ApplyMetricSeriesPage(tx *sql.Tx, configJSON json.RawMessage, rule *models.NotificationRuleWithChannel, msg notifications.Message) (bool, error) {
+// ApplyRulePage is the notifications.RulePager: it opens a rule's page, or
+// resolves it for a recovery message, in the caller's transaction.
+func ApplyRulePage(tx *sql.Tx, configJSON json.RawMessage, rule *models.NotificationRuleWithChannel, msg notifications.Message) (bool, error) {
 	if msg.Recovered {
 		return AutoResolveByDedupKeyTx(tx, rule.Id, msg.DedupToken, time.Now().UTC())
 	}

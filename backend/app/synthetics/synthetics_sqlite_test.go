@@ -26,7 +26,7 @@ import (
 func setupSyntheticsDB(t *testing.T) uuid.UUID {
 	t.Helper()
 	dbtest.SetupSQLite(t)
-	t.Cleanup(func() { notifier = nil })
+	t.Cleanup(func() { transitionWriter = nil })
 
 	project, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.Project, error) {
 		return transactional.ProjectRepository.Create(tx, "synthetics-test", "gin")
@@ -263,7 +263,10 @@ func TestFailureThresholdIncidentAndRecovery(t *testing.T) {
 	defer server.Close()
 
 	transitions := make(chan StateTransition, 4)
-	RegisterNotifier(func(transition StateTransition) { transitions <- transition })
+	RegisterTransitionWriter(func(_ *sql.Tx, transition StateTransition) (func(), error) {
+		transitions <- transition
+		return nil, nil
+	})
 
 	now := time.Now().UTC()
 	check := createTestCheck(t, projectId, models.CheckTypeHttp, httpConfig(server.URL, ""), 60, 2, now.Add(-time.Minute))
@@ -484,6 +487,60 @@ func TestProcessOutcomeDiscardsLostClaim(t *testing.T) {
 	}
 	if runs := allRuns(t); len(runs) != 1 {
 		t.Fatalf("run row must survive a lost finalize, got %d", len(runs))
+	}
+}
+
+// Alerts that cannot be scheduled are tried twice, rolled back with
+// everything they wrote, and the transition commits without them.
+func TestProcessOutcomeCommitsTransitionWhenAlertsFail(t *testing.T) {
+	projectId := setupSyntheticsDB(t)
+	now := time.Now().UTC()
+	check := createTestCheck(t, projectId, models.CheckTypeHttp, httpConfig("http://example.invalid", ""), 60, 1, now.Add(time.Hour))
+	run := &models.CheckRun{CheckId: check.Id, ProjectId: projectId, CheckType: check.CheckType, Status: models.CheckRunQueued, ScheduledFor: now, ExpiresAt: now.Add(time.Minute), CreatedAt: now}
+	if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
+		id, err := transactional.CheckRunRepository.Enqueue(tx, run)
+		run.Id = id
+		if err != nil {
+			return 0, err
+		}
+		_, err = transactional.CheckRunRepository.Claim(tx, id, "owner", now)
+		return id, err
+	}); err != nil {
+		t.Fatalf("enqueue+claim: %v", err)
+	}
+	calls := 0
+	RegisterTransitionWriter(func(tx *sql.Tx, _ StateTransition) (func(), error) {
+		calls++
+		if _, err := tx.Exec("UPDATE synthetic_checks SET name = 'written by a failed attempt' WHERE id = ?", check.Id); err != nil {
+			return nil, err
+		}
+		return func() { t.Error("post-commit work of a failed attempt ran") }, fmt.Errorf("notification rules unreadable")
+	})
+
+	ok, err := ProcessOutcome(context.Background(), run, "owner", Outcome{
+		Status: models.CheckResultDown, ErrorMsg: "boom", ExecutedAt: now, ExecutedBy: "owner", TlsDaysRemaining: -1,
+	})
+	if err != nil || !ok {
+		t.Fatalf("ProcessOutcome = %v, %v; want the transition committed", ok, err)
+	}
+	if calls != transitionWriterAttempts {
+		t.Errorf("writer called %d times, want %d", calls, transitionWriterAttempts)
+	}
+	reloaded := reloadCheck(t, check.Id)
+	if reloaded.CurrentStatus != models.CheckStatusDown || reloaded.Name != "test check" {
+		t.Fatalf("check = %s %q, want down with its writes rolled back", reloaded.CurrentStatus, reloaded.Name)
+	}
+	open, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.CheckIncident, error) {
+		return transactional.CheckIncidentRepository.FindOpenByCheck(tx, check.Id)
+	})
+	if err != nil || open == nil {
+		t.Fatalf("expected an open incident, err=%v", err)
+	}
+	if runs := allRuns(t); len(runs) != 0 {
+		t.Fatalf("claim must be finalized, %d runs left", len(runs))
+	}
+	if results := checkResults(t, projectId, check.Id); len(results) != 1 {
+		t.Fatalf("probe history rows = %d, want 1", len(results))
 	}
 }
 

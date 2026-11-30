@@ -1,6 +1,23 @@
+{{- $podDatabases := ne .Values.variant "minimal" -}}
 {{- $fullPersistence := and (eq .Values.variant "full") .Values.persistence.enabled -}}
-{{- if and $fullPersistence (or .Values.autoscaling.enabled (ne (int .Values.replicaCount) 1)) -}}
-{{- fail "the persistent full variant requires replicaCount=1 and autoscaling.enabled=false because it owns both database directories" -}}
+{{- if and $podDatabases (or .Values.autoscaling.enabled (ne (int .Values.replicaCount) 1)) -}}
+{{- fail (printf "variant=%s keeps its databases inside the pod, so it needs replicaCount=1 and autoscaling.enabled=false; use variant=minimal with shared databases for more replicas" .Values.variant) -}}
+{{- end -}}
+{{- if and $fullPersistence .Release.IsUpgrade (not .Values.persistence.fullDatabasesMigrated) -}}
+{{- $live := lookup "apps/v1" "Deployment" .Release.Namespace (include "traceway.fullname" .) -}}
+{{- if $live -}}
+{{- $onClaim := false -}}
+{{- range $live.spec.template.spec.containers -}}
+{{- range (.volumeMounts | default list) -}}
+{{- if eq (.subPath | default "") ".traceway-db/postgres" -}}
+{{- $onClaim = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $onClaim -}}
+{{- fail "The running pod keeps PostgreSQL and ClickHouse outside the persistent volume claim, and this upgrade replaces it with one that keeps them on the claim, so they would start empty. Copy both databases into the claim first (https://docs.tracewayapp.com/server/all-in-one#upgrade-an-older-full-installation), then upgrade with --set persistence.fullDatabasesMigrated=true. Set the same value to start with empty databases." -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -9,7 +26,7 @@ metadata:
   labels:
     {{- include "traceway.labels" . | nindent 4 }}
 spec:
-  {{- if $fullPersistence }}
+  {{- if and $podDatabases .Values.persistence.enabled }}
   strategy:
     type: Recreate
   {{- end }}
@@ -55,10 +72,19 @@ spec:
           image: "{{ .Values.image.repository }}:{{ include "traceway.imageTag" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/bin/sh", "-ec"]
+          {{- /* Data keeps the uid of the image that wrote it. If a later image
+          gives postgres or clickhouse another uid, hand the directory to it. */}}
           args:
             - |
-              install -d -m 0700 -o postgres -g postgres /claim/.traceway-db/postgres
-              install -d -m 0750 -o clickhouse -g clickhouse /claim/.traceway-db/clickhouse
+              prepare() {
+                dir=/claim/.traceway-db/$1
+                if [ -d "$dir" ] && [ "$(stat -c %u "$dir")" != "$(id -u "$2")" ]; then
+                  chown -R "$2:$2" "$dir"
+                fi
+                install -d -m "$3" -o "$2" -g "$2" "$dir"
+              }
+              prepare postgres postgres 0700
+              prepare clickhouse clickhouse 0750
           volumeMounts:
             - name: data
               mountPath: /claim

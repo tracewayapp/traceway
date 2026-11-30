@@ -299,7 +299,9 @@ jobs:
       # for the same reason: migrate_logger_test.go is tagged
       # `transactional_pg || telemetry_ch` and needs no database either.
       # app/notifications includes the ClickHouse-only task failure identity
-      # regression, which neither the SQLite nor DuckDB job can run.
+      # regression, which neither the SQLite nor DuckDB job can run. app/db
+      # holds the PostgreSQL savepoint test: a failed statement aborts a
+      # PostgreSQL transaction, which SQLite never does.
       #
       # -json is written to a file for the tally below and replayed through jq
       # so the log still reads like ordinary `go test` output. pipefail is set
@@ -319,7 +321,7 @@ jobs:
         run: |
           set -o pipefail
           go test -json -tags "transactional_pg telemetry_ch" -count=1 \
-            ./app/repositories/... ./app/chdb/... ./app/migrations/... ./app/notifications/... \
+            ./app/repositories/... ./app/chdb/... ./app/migrations/... ./app/notifications/... ./app/db/... \
             | tee "$RUNNER_TEMP/pgch-tests.jsonl" \
             | jq -j 'select(.Action == "output") | .Output'
 

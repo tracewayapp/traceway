@@ -412,6 +412,8 @@ Fires when a [monitor](/learn/monitors) transitions to down, which happens only 
 
 There are no rule-specific options. Pointing the rule at an escalation channel opens an [on-call page](/learn/on-call) instead of sending a message: the page deduplicates per monitor, re-fires never restart its escalation clock, and recovery resolves it automatically.
 
+An alert never holds the monitor back. If a rule's alert cannot be queued, the monitor still goes down, opens its incident and alerts through the project's other rules, and that rule's [history](#history) shows the notification as **Failed** with the reason.
+
 ### SLO Burn Rate
 
 Fires when an [SLO](/learn/slos) spends its error budget faster than the threshold over both the long and the short window, and sends a recovery notice once either window drops below it. Both windows must burn: the short one keeps a burn that already ended from paging, the long one keeps a one-minute blip from paging. The short window also ends the alert soon after the burn stops, so the Long preset does not stay firing for days. The rule fires once when the condition starts and again only after it cleared, so it never re-pages every poll. The recovery notice is always Info.
@@ -440,7 +442,7 @@ Fires when an [SLO](/learn/slos) has consumed at least the configured share of i
 
 - For polled rules the cooldown is rule-wide: after a notification is delivered, the rule is not evaluated again until the cooldown expires. SLO rules keep being evaluated, so their recovery notice is sent at once; the cooldown only holds back a new fire, and a recovery notice does not restart it. Metric Threshold rules with Group By Tags keep their cooldown per series instead, so they are also evaluated on every poll.
 - For on-ingest rules the cooldown is per condition: per error hash for New Issue and Error Regression, per trace name for AI Trace Cost. Different errors can alert back-to-back; the same error cannot.
-- For Monitor Down the cooldown is per monitor and ends when the monitor recovers. Every new outage alerts, however soon it follows the last one; the failure threshold on the monitor is what damps a flapping check.
+- Monitor Down has no cooldown. It alerts once when a monitor goes down and once when it recovers, so every new outage alerts, however soon it follows the last one; the failure threshold on the monitor is what damps a flapping check.
 
 Rule-level cooldowns are persisted with the notification history, so a server restart does not cause every rule to re-fire. Per-error cooldown state is held in memory and resets on restart, meaning an already-alerted error can alert once more after a restart. Changing a rule's type, channel or condition resets its cooldown and per-error state so the new configuration takes effect immediately. Renaming it or changing its cooldown or severity keeps them.
 
@@ -619,5 +621,5 @@ The write skill's **alert-configuration.md**, also served as `traceway://knowled
 | On a self-hosted instance the email test succeeds, or the History tab shows **Sent**, but no email arrives | The server has no SMTP configured and wrote the email to its log | Configure SMTP on the server, see [Setting up email](#setting-up-email) |
 | The Test dialog shows `A test page for this channel is still open. Resolve it before testing again.` | An earlier test of this escalation channel is still paging | Resolve that page on the On-Call page |
 | The condition is met, but the History tab has no entry | The rule is **Snoozed** or **Off**, it is still in its cooldown, or its window had fewer requests than **Min Requests** | Check the Status column on the **Rules** tab and the rule's settings |
-| The History tab shows **Failed** | Every delivery attempt was refused | Test the channel to see the reason |
+| The History tab shows **Failed** | Every delivery attempt was refused, or a Monitor Down alert could not be queued. The entry carries the reason | Test the channel to see the reason |
 | The History tab shows **Deduped** | The rule sends to an escalation channel and its page was already open | Nothing. The open page already covers it |

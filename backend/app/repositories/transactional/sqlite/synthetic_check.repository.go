@@ -55,10 +55,14 @@ func (r *syntheticCheckRepository) FindById(tx *sql.Tx, id int) (*models.Synthet
 	return r.findById(tx, id, "")
 }
 
+// FindByIdForUpdate locks the check row on PostgreSQL until tx ends, so two
+// results of one check cannot both decide a transition from the same state.
+// NO KEY lets runs and incidents that reference the check be inserted
+// meanwhile. SQLite needs no lock: its main DB has one connection.
 func (r *syntheticCheckRepository) FindByIdForUpdate(tx *sql.Tx, id int) (*models.SyntheticCheck, error) {
 	lock := ""
 	if db.Driver == lit.PostgreSQL {
-		lock = " FOR UPDATE"
+		lock = " FOR NO KEY UPDATE"
 	}
 	return r.findById(tx, id, lock)
 }

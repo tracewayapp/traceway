@@ -21,12 +21,25 @@ func RegisterPageOpener(opener PageOpener) {
 	pageOpener = opener
 }
 
-// Grouped metrics change their firing state and escalation page in one transaction.
-type MetricSeriesPager func(*sql.Tx, json.RawMessage, *models.NotificationRuleWithChannel, Message) (bool, error)
+// RulePager opens a rule's escalation page, or resolves it for a recovery
+// message, inside the caller's transaction, so the page commits with the state
+// that will later close it: a grouped metric rule's firing rows, or a
+// monitor's transition. wake starts the escalator after that commit.
+type RulePager func(*sql.Tx, json.RawMessage, *models.NotificationRuleWithChannel, Message) (bool, error)
 
-var metricSeriesPager MetricSeriesPager
-var wakeMetricPager func()
+var rulePager RulePager
+var wakeRulePager func()
 
-func RegisterMetricSeriesPager(pager MetricSeriesPager, wake func()) {
-	metricSeriesPager, wakeMetricPager = pager, wake
+func RegisterRulePager(pager RulePager, wake func()) {
+	rulePager, wakeRulePager = pager, wake
+}
+
+// PageResolver auto-resolves the unresolved page a rule opened, identified by
+// its rule-scoped dedup token, in a transaction of its own. SLO rules use it.
+type PageResolver func(ctx context.Context, ruleId int, dedupToken string) error
+
+var pageResolver PageResolver
+
+func RegisterPageResolver(resolver PageResolver) {
+	pageResolver = resolver
 }

@@ -93,7 +93,13 @@ it('keeps the draft on conflict and sends the revision from the last successful 
 it('releases the screenshot when the monitor page goes away', async () => {
 	const createObjectURL = vi.fn(() => 'blob:screenshot');
 	const revokeObjectURL = vi.fn();
-	vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+	vi.stubGlobal(
+		'URL',
+		class extends URL {
+			static createObjectURL = createObjectURL;
+			static revokeObjectURL = revokeObjectURL;
+		}
+	);
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async () => new Response(new Blob(['png']), { status: 200 }))

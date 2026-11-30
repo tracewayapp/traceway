@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -232,11 +233,26 @@ func (ctrl *syntheticRunnerController) Result(ctx *gin.Context) {
 	}
 
 	accepted, err := synthetics.ProcessOutcome(ctx, run, claimedBy, outcome)
+	if err != nil || !accepted {
+		// No stored result references these files, and a retry writes its own.
+		deleteRunnerAttachments(ctx, runId, outcome.ScreenshotKey, outcome.OutputKey)
+	}
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to persist runner result: %w", err))
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"accepted": accepted})
+}
+
+func deleteRunnerAttachments(ctx context.Context, runId int, keys ...string) {
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if err := storage.Store.Delete(ctx, key); err != nil {
+			traceway.CaptureException(fmt.Errorf("failed to delete an attachment of unstored run %d (key=%s): %w", runId, key, err))
+		}
+	}
 }
 
 var errMissingRunner = &missingRunnerError{}

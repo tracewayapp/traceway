@@ -43,6 +43,9 @@ fi
 
 if [ ! -e "$SETUP_DONE" ]; then
     runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PG_DATA" -w start
+    # A failed setup must not leave this server holding the data directory,
+    # or every retry fails to start it again.
+    trap 'runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PG_DATA" -m fast -w stop' EXIT
 
     runuser -u postgres -- psql -v ON_ERROR_STOP=1 << 'EOF'
 DO $$
@@ -57,6 +60,7 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'traceway') \gexec
 EOF
 
     runuser -u postgres -- "$PG_BIN/pg_ctl" -D "$PG_DATA" -w stop
+    trap - EXIT
     runuser -u postgres -- touch "$SETUP_DONE"
 
     echo "PostgreSQL initialized successfully."

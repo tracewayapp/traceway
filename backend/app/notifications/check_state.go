@@ -31,7 +31,9 @@ type failedRuleDelivery struct {
 // on its own (no policy, a policy of another organization) before it writes
 // anything, and a Go error leaves the transaction usable. A failed statement
 // means the main DB is failing; on PostgreSQL it aborts the transaction, the
-// commit fails and the whole run is retried.
+// commit fails and the whole run is retried. Resolving a page can only fail
+// that way, so a recovery whose page cannot be resolved fails the run too,
+// on SQLite as well.
 //
 // There is no cooldown: transitions are already one per outage edge, and an
 // in-memory cooldown would hold back a new outage whose recovery another
@@ -83,6 +85,11 @@ func PersistCheckStateChange(tx *sql.Tx, transition synthetics.StateTransition) 
 		}
 		d := transactionalRuleDelivery{rule: rule}
 		if err := d.persist(tx, channel, msg); err != nil {
+			// Committing Up while the outage's page stays open would keep
+			// paging on-call for a monitor that recovered.
+			if resolvesPage {
+				return nil, fmt.Errorf("resolve the page of rule %d: %w", rule.Id, err)
+			}
 			failures = append(failures, failedRuleDelivery{rule: rule, msg: msg, err: err})
 			continue
 		}

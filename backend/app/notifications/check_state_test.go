@@ -212,3 +212,34 @@ func TestSnoozeIsReadWhenTheAlertIsScheduled(t *testing.T) {
 		t.Errorf("queued notifications: got %q, want %q", got, want)
 	}
 }
+
+// Committing a recovery without resolving the outage's page would keep paging
+// on-call, so that failure rolls the run back for a retry instead.
+func TestRecoveryThatCannotResolveItsPageFailsTheRun(t *testing.T) {
+	fixture := setupDispatchDB(t)
+	pageChannel, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
+		now := time.Now().UTC()
+		return transactional.NotificationChannelRepository.Create(tx, &models.NotificationChannel{ProjectId: fixture.Channel.ProjectId, Name: "On-call", ChannelType: "escalation", Config: []byte(`{"policyId":1}`), Enabled: true, CreatedAt: now, UpdatedAt: now})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedCheckDownRuleOn(t, pageChannel, nil)
+	previous := rulePager
+	rulePager = func(_ *sql.Tx, _ json.RawMessage, _ *models.NotificationRuleWithChannel, msg Message) (bool, error) {
+		if msg.Recovered {
+			return false, errors.New("database is locked")
+		}
+		return true, nil
+	}
+	t.Cleanup(func() { rulePager = previous })
+	check := models.SyntheticCheck{Id: 7, ProjectId: fixture.Channel.ProjectId, Name: "api health"}
+
+	persistTransition(t, checkWent(check, models.CheckStatusUp, models.CheckStatusDown))
+	_, err = db.ExecuteTransaction(func(tx *sql.Tx) (func(), error) {
+		return PersistCheckStateChange(tx, checkWent(check, models.CheckStatusDown, models.CheckStatusUp))
+	})
+	if err == nil {
+		t.Fatal("a recovery that cannot resolve its page must fail the run")
+	}
+}

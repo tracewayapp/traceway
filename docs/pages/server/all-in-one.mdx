@@ -41,7 +41,7 @@ For the Helm chart, set `variant: full` and `persistence.enabled: true`. The cla
 
 ### Upgrade an older full installation
 
-Charts before the `.traceway-db` mounts kept both databases inside the container, even with persistence enabled. Only blob storage was on the claim, so the databases are lost whenever the container is replaced, and the upgrade replaces it. Copy them into the claim first. Until you set `persistence.fullDatabasesMigrated=true`, the chart refuses to upgrade a release whose running pod lacks those mounts.
+Charts before the `.traceway-db` mounts kept both databases inside the container, even with persistence enabled. Only blob storage was on the claim, so the databases are lost whenever the container is replaced, and the upgrade replaces it. Copy them into the claim first. Until you set `persistence.fullDatabasesMigrated=true`, the chart refuses an upgrade unless it can see that the running pod already mounts `.traceway-db`. Argo CD, Flux and other tools that render the chart offline never run that check, so follow these steps before you sync.
 
 1. Find the release's Deployment (`kubectl get deploy -n <namespace>`) and keep both names at hand:
 
@@ -49,37 +49,59 @@ Charts before the `.traceway-db` mounts kept both databases inside the container
    NS=traceway DEPLOY=deploy/traceway
    ```
 
-2. Stop both databases. The backend keeps running, so the pod stays healthy, but requests fail until the upgrade finishes. Do steps 2 and 3 without pausing: if the container restarts before the copy completes, the databases are gone.
+2. Back up both databases to files outside the pod while they run, and check that both read back. These backups are only for the case where step 4 fails; data that arrives after this step is in the copy, not in them.
+
+   ```bash
+   kubectl -n "$NS" exec "$DEPLOY" -- runuser -u postgres -- pg_dump -Fc traceway > traceway-postgres.dump
+   kubectl -n "$NS" exec "$DEPLOY" -- clickhouse-client --query "BACKUP DATABASE default TO File('helm-migration')"
+   kubectl -n "$NS" exec "$DEPLOY" -- tar -C /var/lib/clickhouse/backups -cf - helm-migration > traceway-clickhouse.tar
+   kubectl -n "$NS" exec "$DEPLOY" -- rm -r /var/lib/clickhouse/backups/helm-migration
+   kubectl -n "$NS" exec -i "$DEPLOY" -- runuser -u postgres -- pg_restore --list < traceway-postgres.dump > /dev/null
+   tar -tf traceway-clickhouse.tar > /dev/null && echo "both backups read back"
+   ```
+
+3. Stop both databases. The backend keeps running, so the pod stays healthy, but requests fail until the upgrade finishes.
 
    ```bash
    kubectl -n "$NS" exec "$DEPLOY" -- runuser -u postgres -- psql -c CHECKPOINT
    kubectl -n "$NS" exec "$DEPLOY" -- supervisorctl stop postgresql clickhouse
    ```
 
-3. Copy both into the claim. The command waits for the last PostgreSQL process to exit, and stops if `/data/.traceway-db` already exists:
+4. Copy both into the claim. The copy goes to `.traceway-db.partial` and is renamed to `.traceway-db` only once both databases are in it, so if the command stops partway, run it again and it starts over. It refuses to run if `.traceway-db` already exists.
 
    ```bash
    kubectl -n "$NS" exec "$DEPLOY" -- sh -ec '
      while grep -qsx postgres /proc/[0-9]*/comm; do sleep 1; done
      test ! -e /data/.traceway-db
-     mkdir /data/.traceway-db
-     cp -a /var/lib/postgresql/data /data/.traceway-db/postgres
-     cp -a /var/lib/clickhouse /data/.traceway-db/clickhouse
-     rm -f /data/.traceway-db/postgres/postmaster.pid
+     rm -rf /data/.traceway-db.partial
+     mkdir /data/.traceway-db.partial
+     cp -a /var/lib/postgresql/data /data/.traceway-db.partial/postgres
+     cp -a /var/lib/clickhouse /data/.traceway-db.partial/clickhouse
+     rm -f /data/.traceway-db.partial/postgres/postmaster.pid
+     mv /data/.traceway-db.partial /data/.traceway-db
      du -sh /data/.traceway-db/*'
    ```
 
-4. Upgrade with your usual values, including `app.jwtSecret`, plus the flag:
+5. Upgrade with your usual values, including `app.jwtSecret`, plus the flag. Keep the flag in your values from now on:
 
    ```bash
    helm upgrade <release> <chart> -n "$NS" -f values.yaml --set persistence.fullDatabasesMigrated=true
    ```
 
-5. Sign in and open an existing project. Its issues, logs and metrics from before the upgrade should still be there.
+6. Sign in and open an existing project. Its issues, logs and metrics from before the upgrade should still be there. Then you can delete the two backup files.
 
-To start with empty databases instead, skip steps 2 and 3 and upgrade with the same flag.
+If the container restarts before step 4 finishes, the databases inside it are gone and start empty, and the backend recreates its tables. Restore the backups into it, then continue with step 3:
 
-Do not roll back to an older chart afterwards. It starts both databases empty again, and whatever is written in the meantime is lost. The migrated data stays in `.traceway-db/` on the claim, and upgrading again with `persistence.fullDatabasesMigrated=true` brings it back.
+```bash
+kubectl -n "$NS" exec -i "$DEPLOY" -- runuser -u postgres -- pg_restore --clean --if-exists -d traceway < traceway-postgres.dump
+kubectl -n "$NS" exec -i "$DEPLOY" -- sh -c 'mkdir -p /var/lib/clickhouse/backups && tar -C /var/lib/clickhouse/backups -xf -' < traceway-clickhouse.tar
+kubectl -n "$NS" exec "$DEPLOY" -- clickhouse-client --query "RESTORE DATABASE default FROM File('helm-migration') SETTINGS allow_non_empty_tables = true"
+kubectl -n "$NS" exec "$DEPLOY" -- rm -r /var/lib/clickhouse/backups/helm-migration
+```
+
+To start with empty databases instead, skip steps 2 to 4 and upgrade with the same flag.
+
+Do not roll back to an older chart afterwards. It does not mount `.traceway-db/`, so both databases start empty, and whatever is written in the meantime is lost. The migrated data stays on the claim, and upgrading again with `persistence.fullDatabasesMigrated=true` brings it back. To run the older chart on your data anyway, restore the backups from step 2 into it as above.
 
 ## Build from Source
 

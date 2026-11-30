@@ -206,7 +206,9 @@ persistence:
   # Charts before the .traceway-db/ mounts kept the full variant's databases
   # outside the claim. Upgrading such an installation stops with an error until
   # this is true: copy the databases into the claim first, as the All-in-One
-  # Container page of the docs describes, or set it to start them empty.
+  # Container page of the docs describes, or set it to start them empty. Keep it
+  # true afterwards: an upgrade rendered without access to the cluster cannot
+  # see that the running pod already uses the claim, and stops without it.
   fullDatabasesMigrated: false
 
 # Name of an existing Kubernetes Secret containing sensitive credentials.

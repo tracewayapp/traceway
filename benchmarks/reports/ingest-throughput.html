@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where ingestion got faster · Traceway</title>
+<meta name="description" content="A measured comparison of Traceway's OTLP decoder and SQLite writers for traces, logs and metric points.">
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme:light; --paper:#f8faf6; --white:#fff; --ink:#182c25; --mute:#4c6358; --line:#d2ded4; --forest:#153c33; --green:#075b46; --mint:#b9f3c8; --mono:'IBM Plex Mono',ui-monospace,monospace; --sans:Inter,system-ui,sans-serif }
+* { box-sizing:border-box }
+html { scroll-behavior:smooth; scroll-padding-top:24px }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.57 var(--sans); -webkit-font-smoothing:antialiased }
+main, .top, footer { width:min(1160px, calc(100% - 80px)); margin-inline:auto }
+header { background:var(--white); border-bottom:1px solid var(--line) }
+.top, nav, .brand, .actions { display:flex; align-items:center }
+.top { justify-content:space-between; min-height:73px; gap:16px }
+.brand { gap:10px; color:var(--ink); text-decoration:none; font-weight:730; font-size:22px; letter-spacing:-1.1px }
+.brand svg { width:38px; height:38px }
+nav { gap:28px; font-size:14px; font-weight:600 }
+a { color:var(--green); text-underline-offset:.2em }
+nav a { color:var(--mute); text-decoration:none }
+nav a:hover, .jump:hover { text-decoration:underline }
+a:focus-visible, select:focus-visible { outline:3px solid #248a70; outline-offset:4px }
+.hero { display:grid; grid-template-columns:1.05fr 1fr; align-items:center; gap:clamp(28px,5vw,76px); margin-block:64px 55px }
+h1,h2,h3,p,figure { margin:0 }
+h1,h2,h3 { text-wrap:balance; line-height:1.12 }
+h1 { font-size:clamp(52px,6.1vw,86px); letter-spacing:-.069em; font-weight:670; max-width:9.6em }
+h2 { font-size:clamp(31px,3.45vw,48px); font-weight:650; letter-spacing:-.052em }
+h3 { font-weight:650; font-size:22px; letter-spacing:-.034em }
+.kicker, .small-label { font:600 11px/1.45 var(--mono); text-transform:uppercase; letter-spacing:.11em; color:var(--green) }
+.kicker { margin-bottom:20px }
+.hero .intro { font-size:clamp(17px,1.6vw,21px); line-height:1.55; color:var(--mute); max-width:37em; margin-top:22px }
+.jump { display:inline-flex; gap:10px; align-items:center; color:var(--green); text-decoration:none; font-size:14px; font-weight:660; margin-top:22px }
+.panel { color:white; background:var(--forest); border:1px solid #204c41; border-radius:14px; padding:26px 30px 23px; min-width:0 }
+.panel h2 { font-size:26px; letter-spacing:-.045em }
+.controls { display:flex; gap:14px; flex-wrap:wrap; margin-top:20px }
+.controls label { display:grid; gap:4px; font:500 11px/1.5 var(--mono); color:#c4d9ce }
+select { cursor:pointer; max-width:100%; font:550 13px/1.5 var(--sans); color:white; padding:6px 5px; border:1px solid #6c8f7f; border-radius:4px; background:#21493d }
+.plot { margin-top:19px }
+.bar-row + .bar-row { margin-top:12px }
+.bar-label { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:5px; font-size:13px; font-weight:550; margin-bottom:4px }
+.bar-label output { color:white; font:500 13px/1.5 var(--mono) }
+.track { background:#33574b; border-radius:2px; height:9px; overflow:hidden }
+.fill { height:100%; background:#a2b5a8 }
+.bar-row:nth-child(2) .fill { background:#86c5a1 }
+.bar-row:nth-child(3) .fill { background:#b7f6ba }
+.panel figcaption { min-height:3em; font-size:12px; line-height:1.48; color:#def0e2; padding-top:16px }
+.outcomes { margin:0; border-block:1px solid var(--line); display:grid; grid-template-columns:repeat(3,1fr); padding-block:24px }
+.outcomes div { padding-inline:28px; border-left:1px solid var(--line); display:flex; flex-direction:column-reverse; align-items:flex-start; justify-content:flex-end }
+.outcomes div:first-child { border:0; padding-left:0 }
+.outcomes dt { color:var(--mute); font-size:14px; line-height:1.35 }
+.outcomes dd { margin:0 0 4px; font-weight:580; font-size:clamp(28px,3vw,42px); letter-spacing:-.055em; color:var(--green); line-height:1.15 }
+.section { padding-block:53px; border-bottom:1px solid var(--line) }
+.section-intro { max-width:800px; margin:12px 0 24px; color:var(--mute) }
+.control-test { display:grid; grid-template-columns:.94fr 1.06fr; gap:clamp(26px,5vw,70px); align-items:start }
+.text p { margin-top:14px; color:var(--mute) }
+.card { background:var(--white); border:1px solid var(--line); border-radius:12px; padding:24px }
+.card h3 { font-size:20px }
+tr { font-variant-numeric:tabular-nums }
+table { border-collapse:collapse; text-align:left; width:100% }
+th,td { padding:11px 10px; border-bottom:1px solid var(--line); vertical-align:baseline }
+th { font-size:13px; font-weight:620 }
+thead { color:var(--mute) }
+td.num, th.num { text-align:right }
+td.num { white-space:nowrap; font:500 13px/1.5 var(--mono); color:var(--ink) }
+td:first-child, th:first-child { padding-left:0 }
+td:last-child, th:last-child { padding-right:0 }
+tbody tr:last-child td { border:0 }
+.card table { margin-top:9px; font-size:14px }
+.card tbody tr:last-child { color:var(--green); font-weight:650 }
+.note { margin-top:10px; color:var(--mute); font-size:13px; line-height:1.5 }
+.diff-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:20px; margin-top:24px }
+.diff-grid article { padding:20px; border:1px solid var(--line); border-radius:9px; background:var(--white) }
+.diff-grid p { margin-top:10px; color:var(--mute); font-size:15px }
+.diff-grid code, .file { font:500 12px/1.55 var(--mono); color:var(--green); overflow-wrap:anywhere }
+.diff-grid .file { margin-top:18px }
+.trace-note { display:grid; grid-template-columns:1fr 2fr; gap:32px; margin-top:20px; padding:25px; background:#eaf2ea; border-radius:9px }
+.trace-note h3 { line-height:1.25 }
+.trace-note p { font-size:15px }
+.table-scroll { overflow-x:auto; border-top:1px solid var(--line) }
+.matrix { min-width:690px; font-size:14px }
+.matrix td { padding-block:9px }
+.matrix tbody tr.group td { border-top:2px solid var(--line) }
+.matrix tbody tr:last-child td { border-bottom:1px solid var(--line) }
+.emphasis { color:var(--green); font-weight:650 }
+.actions { justify-content:space-between; gap:16px; flex-wrap:wrap; align-items:baseline; margin-bottom:10px }
+.download { font-size:14px; font-weight:620 }
+.method { display:grid; grid-template-columns:1.05fr 1fr; gap:36px; align-items:start; margin-top:20px }
+.method > * { min-width:0 }
+.method code { overflow-wrap:anywhere }
+.method li { padding:0 0 9px 3px }
+ul { padding-left:20px; margin:0 }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; tab-size:2; background:#172f28; padding:17px; border-radius:6px; margin:10px 0 15px; color:#f4fff5; font:13px/1.55 var(--mono) }
+code { font-family:var(--mono); font-size:.9em }
+footer { color:var(--mute); padding-block:24px 38px; display:flex; justify-content:space-between; gap:12px; font-size:13px }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0 }
+@media (max-width:900px) {
+ main, .top, footer { width:calc(100% - 48px) }
+ .hero { gap:25px }
+ .panel { padding:22px }
+ .diff-grid { gap:10px }
+}
+@media (max-width:720px) {
+ .top { min-height:60px }
+ main, .top, footer { width:calc(100% - 36px) }
+ nav { gap:13px; font-size:12px }
+ .brand { gap:5px; font-size:19px }
+ .brand svg { width:30px; height:30px }
+ .hero, .control-test, .method, .trace-note { grid-template-columns:1fr }
+ .hero { margin-block:34px 25px; gap:25px }
+ h1 { font-size:clamp(48px,11vw,70px) }
+ .hero .intro { margin-top:14px }
+ .kicker { margin-bottom:12px }
+ .outcomes { gap:8px; padding-block:17px }
+ .outcomes div { padding-inline:9px 0 }
+ .outcomes dt { font-size:12px }
+ .diff-grid { grid-template-columns:1fr }
+ .trace-note { gap:10px }
+ .section { padding-block:34px }
+ .method { gap:16px }
+}
+@media(max-width:390px) { nav { gap:7px;font-size:11px } .brand { font-size:17px } .panel { padding:18px } }
+@media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto } }
+@media print {
+ :root { --paper:white }
+ header nav, .jump, select, .download, footer a { display:none }
+ main,.top,footer { width:100% }
+ .hero,.section { margin-block:15px; padding-block:10px }
+ .panel,pre,.trace-note { print-color-adjust:exact }
+ .panel,.card,.diff-grid article, tr { break-inside:avoid }
+ .controls { display:none }
+ .matrix { min-width:0 }
+}
+</style>
+</head>
+<body id="top">
+<header><div class="top">
+<a class="brand" href="#top" aria-label="Traceway, report start"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 62 62" fill="none" aria-hidden="true">
+<path d="M31.0001 5.16663C45.2678 5.16663 56.8334 16.7322 56.8334 31C56.8334 35.7042 55.5754 40.1191 53.3769 43.9166M12.9168 12.5524C10.4596 14.9548 8.50808 17.8246 7.17709 20.9928C5.8461 24.161 5.16257 27.5635 5.16677 31C5.16677 45.2677 16.7324 56.8333 31.0001 56.8333C35.7044 56.8333 40.1193 55.5752 43.9168 53.3768" stroke="currentColor" stroke-width="3.875" stroke-linecap="round"/>
+<path d="M12.9167 31C12.9167 34.8414 14.1154 38.4038 16.1588 41.3333M31.0001 12.9166C33.7116 12.9178 36.3881 13.5287 38.8315 14.7042C41.2749 15.8796 43.4228 17.5895 45.116 19.7073C46.8093 21.8251 48.0046 24.2965 48.6136 26.9387C49.2225 29.5809 49.2295 32.3263 48.634 34.9715C48.0385 37.6168 46.8557 40.0943 45.1733 42.2207C43.4908 44.347 41.3517 46.0678 38.9142 47.2557C36.4768 48.4435 33.8034 49.0681 31.092 49.083C28.3806 49.098 25.7005 48.503 23.2501 47.3421" stroke="currentColor" stroke-width="3.875" stroke-linecap="round"/>
+<path d="M31 41.3333C33.7406 41.3333 36.3689 40.2446 38.3068 38.3067C40.2446 36.3689 41.3333 33.7405 41.3333 31C41.3333 28.2594 40.2446 25.6311 38.3068 23.6932C36.3689 21.7553 33.7406 20.6666 31 20.6666" stroke="currentColor" stroke-width="3.875" stroke-linecap="round"/>
+</svg> Traceway</a>
+<nav aria-label="Report sections"><a href="#stores">Stores</a><a href="#changes">Changes</a><a href="#results">Results</a><a href="#method">Method</a></nav>
+</div></header>
+<main>
+<section class="hero" aria-labelledby="title">
+  <div>
+    <p class="kicker">Backend engineering / Performance report</p>
+    <h1 id="title">Where ingestion got faster</h1>
+    <p class="intro">Writing 256 metric points went from 5.45 to 3.32 ms on SQLite. Traces saw a different gain. A gzipped batch allocated 32% fewer bytes, while stored span throughput stayed close to baseline.</p>
+    <a class="jump" href="#why">Why the metric writer gained 64% <span aria-hidden="true">↓</span></a>
+  </div>
+  <figure class="panel" aria-labelledby="chart-title">
+    <h2 id="chart-title">Trace benchmark</h2>
+    <div class="controls">
+      <label for="stage">Request path<select id="stage"><option value="sqlite/gzip">SQLite write · gzip</option><option value="sqlite/plain">SQLite write · plain</option><option value="decode/gzip">Decode only · gzip</option><option value="decode/plain">Decode only · plain</option></select></label>
+      <label for="measure">Measure<select id="measure"><option value="heap">Allocated bytes</option><option value="rate">Spans per second</option></select></label>
+    </div>
+    <div class="plot">
+      <div class="bar-row"><div class="bar-label">Baseline <output>1,859,338 B</output></div><div class="track"><div class="fill" style="width:100%"></div></div></div>
+      <div class="bar-row"><div class="bar-label">Shared decoder changes <output>1,729,567 B</output></div><div class="track"><div class="fill" style="width:93.02%"></div></div></div>
+      <div class="bar-row"><div class="bar-label">With trace changes <output>1,271,973 B</output></div><div class="track"><div class="fill" style="width:68.41%"></div></div></div>
+    </div>
+    <figcaption id="caption" aria-live="polite">Allocated bytes per 256-span request, median of five runs. The final version allocated 31.6% fewer bytes than baseline.</figcaption>
+    <noscript><p>The results table includes every request path.</p></noscript>
+  </figure>
+</section>
+<dl class="outcomes" aria-label="Median results versus baseline">
+  <div><dt>SQLite metric points per second</dt><dd>+64%</dd></div>
+  <div><dt>Gzipped log records stored per second</dt><dd>+18%</dd></div>
+  <div><dt>Bytes allocated per stored gzip trace batch</dt><dd>−32%</dd></div>
+</dl>
+<section class="section control-test" id="why" aria-labelledby="why-title">
+  <div class="text"><h2 id="why-title">Why points got the biggest lift</h2>
+    <p>The old writer built a map of named arguments, translated the SQL and called the driver once for every five-column point. The new writer binds values by position into one reusable argument slice. It fits 51 points per statement, so a 256-point batch takes six statements. Both paths commit once.</p>
+    <p>The original benchmark went from <strong>46,976 to 77,154 points/s</strong>. Its timer starts at the repository call, after any request decoding. Gzip pooling therefore accounts for none of this gain.</p>
+  </div>
+  <div class="card">
+    <h3>One row at a time, then 51</h3>
+    <table><caption class="sr-only">Controlled SQLite metric writer comparison</caption><thead><tr><th scope="col">Writer variant</th><th class="num" scope="col">Points/s</th><th class="num" scope="col">B/batch</th></tr></thead>
+    <tbody><tr><td>Original writer</td><td class="num">50,043</td><td class="num">506,725</td></tr>
+<tr><td>Direct binding, 1 row</td><td class="num">58,097</td><td class="num">248,963</td></tr>
+<tr><td>Direct binding, up to 51 rows</td><td class="num">69,237</td><td class="num">190,093</td></tr></tbody></table>
+    <p class="note">A separate run alternated the three builds. The middle build uses the new writer with its chunk size forced to one. Direct binding helped on its own, and grouping the rows helped again. The combined gain in this run was 38%.</p>
+  </div>
+</section>
+<section class="section" id="stores" aria-labelledby="stores-title">
+  <h2 id="stores-title">What carries over to DuckDB and ClickHouse?</h2>
+  <p class="section-intro">All three use the same OTLP decoder, log conversion and trace classification. After that the write paths diverge. The 64% metric result came entirely from work inside the SQLite writer.</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Cross-store benchmarks, scroll horizontally on small screens">
+    <table class="matrix"><caption class="sr-only">Gzipped OTLP requests through storage, medians of five runs within each backend</caption>
+    <thead><tr><th scope="col">Store / gzip workload</th><th class="num" scope="col">Baseline/s</th><th class="num" scope="col">After/s</th><th class="num" scope="col">Rate change</th><th class="num" scope="col">Δ Go bytes/batch</th></tr></thead>
+    <tbody><tr class="group"><td>DuckDB · traces</td><td class="num">56,600</td><td class="num">54,713</td><td class="num">−3.3%</td><td class="num">−17.0%</td></tr>
+<tr><td>DuckDB · logs</td><td class="num">132,401</td><td class="num">138,327</td><td class="num">+4.5%</td><td class="num">−23.1%</td></tr>
+<tr class="group"><td>ClickHouse · traces</td><td class="num">32,528</td><td class="num">31,013</td><td class="num">−4.7%</td><td class="num">−12.6%</td></tr>
+<tr><td>ClickHouse · logs</td><td class="num">57,084</td><td class="num">52,377</td><td class="num">−8.2%</td><td class="num">−18.9%</td></tr>
+<tr class="group"><td>SQLite · traces</td><td class="num">15,326</td><td class="num">15,797</td><td class="num">+3.1%</td><td class="num">−31.6%</td></tr>
+<tr><td>SQLite · logs</td><td class="num">12,319</td><td class="num">14,533</td><td class="num">+18.0%</td><td class="num">−41.1%</td></tr></tbody></table>
+  </div>
+  <p class="note">Each percentage compares the same engine with itself. The last column measures Go allocation in the backend process. DuckDB engine allocations and ClickHouse server memory are outside that measurement. Across five runs, each DuckDB and ClickHouse workload had overlapping before-and-after throughput ranges.</p>
+  <div class="diff-grid">
+    <article><h3>SQLite</h3><p>Direct parameter binding and multi-row SQL speed up point and log inserts. Spans use that writer too and assemble their stored OTLP payload in one buffer.</p></article>
+    <article><h3>DuckDB</h3><p>Its Appender already accepts batches. DuckDB also stores one OTLP blob per span, so the single-buffer payload assembly saves a copy on its write path.</p></article>
+    <article><h3>ClickHouse</h3><p>Its native driver already sends blocks. The writer stores resource, scope and span protobuf bytes in separate columns. It uses the single-buffer assembly when reading a complete payload back. The ingestion changes here occur before the driver.</p></article>
+  </div>
+</section>
+<section class="section" id="changes" aria-labelledby="diff-title">
+  <h2 id="diff-title">What changed in the code</h2>
+  <div class="diff-grid">
+    <article><h3>Reuse the decoder</h3><p>Plain OTLP now consumes the body already buffered before admission. Gzip requests reset a pooled reader and reuse decode buffers up to 256 KiB. Large buffers are released, and decoded messages own their data so later requests can safely reuse the scratch space.</p><div class="file">codec.go · ingest_prefetch.go</div></article>
+    <article><h3>Skip unused work</h3><p>Backend logs skip the browser priority scan. Debug IDs are looked up when a log needs stack symbolication. Trace conversion reserves space for valid spans and builds its parent index only when it must classify a nested HTTP server span.</p><div class="file">log_throttle.go · logs_converter.go · trace_converter.go</div></article>
+    <article><h3>Batch the writes</h3><p>The SQLite writer reuses its argument slice across statements. A budget of 256 parameters keeps binding costs bounded. A full valid batch takes six statements for points, 18 for logs or 29 for spans. Previously each took 256.</p><div class="file">batch_insert.go · SQLite telemetry repositories</div></article>
+  </div>
+  <div class="trace-note"><h3>Why traces still cost more</h3><div>
+    <p>A SQLite span fills 28 columns, including searchable attributes and a lossless protobuf payload. We now assemble that payload in one sized buffer. SQLite still writes each row and updates its indexes, and HTTP roots also produce endpoint rows. The handler stores spans before their projections. Malformed spans still produce per-span rejections, and a storage error rolls back the SQLite span transaction so the exporter can retry.</p>
+    <p style="margin-top:9px">In a CPU profile of 100 gzipped requests before the trace-specific changes, 77% of sampled CPU time was under the SQLite span writer. In the final tests, gzip write throughput rose 3.1% and plain fell 2.4%. The gzip ranges were 14,235–16,341 spans/s at baseline and 15,393–16,834 after the changes. The plain ranges overlap too. The repeatable gain was less allocation per stored batch.</p>
+  </div></div>
+</section>
+<section class="section" id="results" aria-labelledby="results-title">
+  <div class="actions"><h2 id="results-title">Benchmark results</h2><a class="download" id="download" hidden download="traceway-ingest-samples.csv">Download raw samples ↓</a></div>
+  <p class="section-intro">Medians of five runs. Rate counts spans, log records or metric points per second. Allocated bytes count Go heap allocation over a 256-item batch. Peak memory and time spent in garbage collection require separate measurements.</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Benchmark results, scroll horizontally on small screens">
+  <table class="matrix"><thead><tr><th scope="col">Workload</th><th class="num" scope="col">Baseline/s</th><th class="num" scope="col">After/s</th><th class="num" scope="col">Rate change</th><th class="num" scope="col">Baseline B/batch</th><th class="num" scope="col">After B/batch</th></tr></thead><tbody><tr class="group"><td>Traces · store · gzip</td><td class="num">15,326</td><td class="num">15,797</td><td class="num">+3.1%</td><td class="num">1,859,338</td><td class="num">1,271,973</td></tr>
+<tr><td>Traces · store · plain</td><td class="num">15,615</td><td class="num">15,236</td><td class="num">−2.4%</td><td class="num">1,849,231</td><td class="num">1,301,185</td></tr>
+<tr><td>Traces · decode · gzip</td><td class="num">761,853</td><td class="num">985,163</td><td class="num">+29.3%</td><td class="num">340,450</td><td class="num">206,467</td></tr>
+<tr><td>Traces · decode · plain</td><td class="num">833,008</td><td class="num">1,034,998</td><td class="num">+24.2%</td><td class="num">330,302</td><td class="num">241,228</td></tr>
+<tr class="group"><td>Logs · store · gzip</td><td class="num">12,319</td><td class="num">14,533</td><td class="num">+18.0%</td><td class="num">1,207,592</td><td class="num">710,897</td></tr>
+<tr><td>Logs · store · plain</td><td class="num">12,886</td><td class="num">14,508</td><td class="num">+12.6%</td><td class="num">1,178,103</td><td class="num">724,947</td></tr>
+<tr><td>Logs · decode · gzip</td><td class="num">1,161,164</td><td class="num">1,459,758</td><td class="num">+25.7%</td><td class="num">232,806</td><td class="num">145,716</td></tr>
+<tr><td>Logs · decode · plain</td><td class="num">1,354,690</td><td class="num">1,554,997</td><td class="num">+14.8%</td><td class="num">203,282</td><td class="num">161,331</td></tr>
+<tr class="group"><td>Metric points · repository</td><td class="num">46,976</td><td class="num">77,154</td><td class="num">+64.2%</td><td class="num">506,896</td><td class="num">190,065</td></tr></tbody></table></div>
+  <p class="note">Logs and points compare baseline with the first change. Traces compare baseline with both changes applied. The chart above also shows the intermediate revision. The decode-only code is identical in both optimized revisions, so differences between their decode timings show run-to-run variability.</p>
+</section>
+<section class="section" id="method" aria-labelledby="method-title">
+  <h2 id="method-title">How we measured</h2>
+  <div class="method">
+    <ul>
+      <li><strong>Request path.</strong> Two workers sent protobuf through an in-process Gin router with the project ID resolved, body prefetch and admission enabled. The decode test stopped at unmarshal. The SQLite test ran the export handler through commit and checked row counts.</li>
+      <li><strong>Trace shape.</strong> Each request contained 16 traces, each with one HTTP server root and 15 SQL client spans. Every write sample verified 256 spans and 16 endpoint rows per request. IDs and timestamps repeat across batches.</li>
+      <li><strong>Sample sizes.</strong> Linux amd64, Go 1.26.11, two pinned CPUs, GOMAXPROCS=2. Each trace sample ran 1,200 decode or 80 write requests. Logs used 2,400 or 100. The metric repository benchmark used one worker and 100 batches per sample, or 140 for the three-variant comparison.</li>
+      <li><strong>Other stores.</strong> Five alternating baseline/optimized samples of 320 gzip requests per workload. The CSV also includes the initial 80-request samples. DuckDB used two engine threads. Each ClickHouse sample cloned the migrated tables into its own database. Each run checked persisted row counts. Compare revisions within a store, since storage media and CPU allocation differ.</li>
+      <li><strong>Scope.</strong> SQLite and DuckDB used fresh, migrated in-memory stores. The ClickHouse 24.8.14.39 server ran on the same host, on two separate CPUs, with on-disk MergeTree tables. Two exporter workers exercised the app. Client HTTP network transit and production traffic mixes are outside these measurements.</li>
+    </ul>
+    <div>
+      <h3>Run the workloads</h3>
+      <pre><code>cd backend
+GOMAXPROCS=2 go test ./app/controllers/otelcontrollers \
+  -run '^$' -benchmem -count=5 \
+  -bench 'Benchmark(OTLPTraceIngest|OTLPLogIngest|SQLiteMetricPointInsert)'</code></pre>
+      <p class="note">For the DuckDB or ClickHouse gzip write tests, add <code>-tags telemetry_duckdb</code> or <code>-tags 'transactional_pg telemetry_ch'</code> and use <code>-bench '^BenchmarkOTLP(Trace|Log)Ingest$/(duckdb|clickhouse)/gzip$' -benchtime=320x</code>. DuckDB accepts <code>DUCKDB_THREADS=2</code>. ClickHouse uses <code>TEST_CLICKHOUSE_SERVER</code> and <code>TEST_CLICKHOUSE_DATABASE</code>, a migrated test schema whose user can create and drop a scratch database.</p>
+      <h3 style="margin-top:20px">Inspect the two changes</h3>
+      <pre><code># Shared OTLP decoder, SQLite logs and points
+git diff 08ac364e4..293fcd59b
+# Trace conversion, payloads and SQLite spans
+git diff 293fcd59b..431f4c642</code></pre>
+    </div>
+  </div>
+</section>
+</main>
+<footer><span>Traceway · Backend engineering</span><a href="#top">Back to top ↑</a></footer>
+<script id="samples" type="text/csv">experiment,revision,workload,sample,batches,ns_per_batch,items_per_second,bytes_per_batch,allocations_per_batch
+metric control,08ac364e4,metrics/insert/points,1,140,5115639,50043,506787,10503
+metric control,08ac364e4,metrics/insert/points,2,140,5230510,48944,506651,10503
+metric control,08ac364e4,metrics/insert/points,3,140,4846924,52817,506657,10503
+metric control,08ac364e4,metrics/insert/points,4,140,5059186,50601,506725,10503
+metric control,08ac364e4,metrics/insert/points,5,140,5681479,45059,506966,10504
+metric control,293fcd59b with batchSize=1,metrics/insert/points,1,140,4406429,58097,248963,7178
+metric control,293fcd59b with batchSize=1,metrics/insert/points,2,140,4161900,61510,248632,7177
+metric control,293fcd59b with batchSize=1,metrics/insert/points,3,140,4036180,63426,249060,7178
+metric control,293fcd59b with batchSize=1,metrics/insert/points,4,140,4693446,54544,248618,7177
+metric control,293fcd59b with batchSize=1,metrics/insert/points,5,140,4566514,56060,249922,7180
+metric control,293fcd59b,metrics/insert/points,1,140,3353104,76347,190099,4209
+metric control,293fcd59b,metrics/insert/points,2,140,3632074,70483,190096,4209
+metric control,293fcd59b,metrics/insert/points,3,140,3999149,64014,190090,4209
+metric control,293fcd59b,metrics/insert/points,4,140,3697462,69237,190093,4209
+metric control,293fcd59b,metrics/insert/points,5,140,3903747,65578,190092,4209
+benchmarks,08ac364e4,logs/decode/plain,1,2400,188973,1354690,203282,2887
+benchmarks,08ac364e4,logs/decode/plain,2,2400,229102,1117406,203282,2887
+benchmarks,08ac364e4,logs/decode/plain,3,2400,186133,1375361,203281,2887
+benchmarks,08ac364e4,logs/decode/plain,4,2400,209762,1220433,203283,2887
+benchmarks,08ac364e4,logs/decode/plain,5,2400,171908,1489171,203280,2887
+benchmarks,08ac364e4,logs/decode/gzip,1,2400,243012,1053447,232806,2991
+benchmarks,08ac364e4,logs/decode/gzip,2,2400,210400,1216729,232807,2991
+benchmarks,08ac364e4,logs/decode/gzip,3,2400,230326,1111470,232806,2991
+benchmarks,08ac364e4,logs/decode/gzip,4,2400,213847,1197119,232805,2991
+benchmarks,08ac364e4,logs/decode/gzip,5,2400,220469,1161164,232806,2991
+benchmarks,08ac364e4,logs/sqlite/plain,1,100,20349408,12580,1178090,15983
+benchmarks,08ac364e4,logs/sqlite/plain,2,100,19865983,12886,1178085,15983
+benchmarks,08ac364e4,logs/sqlite/plain,3,100,20931481,12230,1178119,15983
+benchmarks,08ac364e4,logs/sqlite/plain,4,100,18185967,14077,1178148,15983
+benchmarks,08ac364e4,logs/sqlite/plain,5,100,15790687,16212,1178103,15983
+benchmarks,08ac364e4,logs/sqlite/gzip,1,100,20781350,12319,1207590,16087
+benchmarks,08ac364e4,logs/sqlite/gzip,2,100,21050618,12161,1207592,16087
+benchmarks,08ac364e4,logs/sqlite/gzip,3,100,20637075,12405,1207560,16087
+benchmarks,08ac364e4,logs/sqlite/gzip,4,100,21687050,11804,1207616,16087
+benchmarks,08ac364e4,logs/sqlite/gzip,5,100,20621887,12414,1207592,16087
+benchmarks,08ac364e4,metrics/insert/points,1,100,5449568,46976,506686,10503
+benchmarks,08ac364e4,metrics/insert/points,2,100,5054835,50645,506896,10503
+benchmarks,08ac364e4,metrics/insert/points,3,100,5470717,46795,506791,10503
+benchmarks,08ac364e4,metrics/insert/points,4,100,5396610,47437,507043,10504
+benchmarks,08ac364e4,metrics/insert/points,5,100,5608962,45641,507472,10504
+benchmarks,08ac364e4,traces/decode/plain,1,1200,280374,913065,330302,4409
+benchmarks,08ac364e4,traces/decode/plain,2,1200,316583,808636,330301,4409
+benchmarks,08ac364e4,traces/decode/plain,3,1200,307427,832718,330303,4409
+benchmarks,08ac364e4,traces/decode/plain,4,1200,307320,833008,330301,4409
+benchmarks,08ac364e4,traces/decode/plain,5,1200,246641,1037947,330302,4409
+benchmarks,08ac364e4,traces/decode/gzip,1,1200,336023,761853,340450,4461
+benchmarks,08ac364e4,traces/decode/gzip,2,1200,324769,788253,340450,4461
+benchmarks,08ac364e4,traces/decode/gzip,3,1200,328080,780299,340449,4461
+benchmarks,08ac364e4,traces/decode/gzip,4,1200,391692,653574,340450,4461
+benchmarks,08ac364e4,traces/decode/gzip,5,1200,369062,693650,340451,4461
+benchmarks,08ac364e4,traces/sqlite/plain,1,80,15812194,16190,1849223,20212
+benchmarks,08ac364e4,traces/sqlite/plain,2,80,16394370,15615,1849228,20212
+benchmarks,08ac364e4,traces/sqlite/plain,3,80,16946710,15106,1849255,20213
+benchmarks,08ac364e4,traces/sqlite/plain,4,80,16552516,15466,1849231,20213
+benchmarks,08ac364e4,traces/sqlite/plain,5,80,15786501,16216,1849235,20212
+benchmarks,08ac364e4,traces/sqlite/gzip,1,80,15892537,16108,1859307,20264
+benchmarks,08ac364e4,traces/sqlite/gzip,2,80,16703835,15326,1859332,20264
+benchmarks,08ac364e4,traces/sqlite/gzip,3,80,15666519,16341,1859338,20264
+benchmarks,08ac364e4,traces/sqlite/gzip,4,80,17984143,14235,1859352,20264
+benchmarks,08ac364e4,traces/sqlite/gzip,5,80,17057264,15008,1859397,20265
+benchmarks,293fcd59b,logs/decode/plain,1,2400,164782,1553563,161331,2872
+benchmarks,293fcd59b,logs/decode/plain,2,2400,164631,1554997,161331,2872
+benchmarks,293fcd59b,logs/decode/plain,3,2400,157429,1626126,161331,2872
+benchmarks,293fcd59b,logs/decode/plain,4,2400,159413,1605888,161331,2872
+benchmarks,293fcd59b,logs/decode/plain,5,2400,186761,1370735,161331,2872
+benchmarks,293fcd59b,logs/decode/gzip,1,2400,162343,1576909,145755,2970
+benchmarks,293fcd59b,logs/decode/gzip,2,2400,163363,1567058,145726,2970
+benchmarks,293fcd59b,logs/decode/gzip,3,2400,175372,1459758,145716,2970
+benchmarks,293fcd59b,logs/decode/gzip,4,2400,179772,1424027,145689,2971
+benchmarks,293fcd59b,logs/decode/gzip,5,2400,175557,1458219,145716,2970
+benchmarks,293fcd59b,logs/sqlite/plain,1,100,17467856,14655,724957,10345
+benchmarks,293fcd59b,logs/sqlite/plain,2,100,16181438,15821,724911,10345
+benchmarks,293fcd59b,logs/sqlite/plain,3,100,17645937,14508,724947,10345
+benchmarks,293fcd59b,logs/sqlite/plain,4,100,19256311,13294,724932,10345
+benchmarks,293fcd59b,logs/sqlite/plain,5,100,17935382,14273,724953,10345
+benchmarks,293fcd59b,logs/sqlite/gzip,1,100,16069130,15931,710248,10444
+benchmarks,293fcd59b,logs/sqlite/gzip,2,100,15748421,16256,711357,10444
+benchmarks,293fcd59b,logs/sqlite/gzip,3,100,18969495,13495,711853,10444
+benchmarks,293fcd59b,logs/sqlite/gzip,4,100,19804482,12926,710897,10444
+benchmarks,293fcd59b,logs/sqlite/gzip,5,100,17615519,14533,710271,10444
+benchmarks,293fcd59b,metrics/insert/points,1,100,3081880,83066,190065,4209
+benchmarks,293fcd59b,metrics/insert/points,2,100,3318025,77154,190072,4209
+benchmarks,293fcd59b,metrics/insert/points,3,100,3127943,81843,190062,4209
+benchmarks,293fcd59b,metrics/insert/points,4,100,3885926,65879,190066,4209
+benchmarks,293fcd59b,metrics/insert/points,5,100,3531991,72480,190064,4209
+benchmarks,293fcd59b,traces/decode/plain,1,1200,198926,1286913,241227,4392
+benchmarks,293fcd59b,traces/decode/plain,2,1200,232164,1102668,241231,4392
+benchmarks,293fcd59b,traces/decode/plain,3,1200,250025,1023896,241226,4392
+benchmarks,293fcd59b,traces/decode/plain,4,1200,207752,1232238,241228,4392
+benchmarks,293fcd59b,traces/decode/plain,5,1200,219629,1165602,241228,4392
+benchmarks,293fcd59b,traces/decode/gzip,1,1200,251872,1016389,206981,4439
+benchmarks,293fcd59b,traces/decode/gzip,2,1200,238642,1072739,206286,4439
+benchmarks,293fcd59b,traces/decode/gzip,3,1200,232661,1100316,206433,4439
+benchmarks,293fcd59b,traces/decode/gzip,4,1200,274937,931124,206506,4439
+benchmarks,293fcd59b,traces/decode/gzip,5,1200,228501,1120343,206690,4439
+benchmarks,293fcd59b,traces/sqlite/plain,1,80,18041655,14189,1760293,20196
+benchmarks,293fcd59b,traces/sqlite/plain,2,80,16892426,15155,1760299,20196
+benchmarks,293fcd59b,traces/sqlite/plain,3,80,16613143,15409,1760280,20196
+benchmarks,293fcd59b,traces/sqlite/plain,4,80,17169128,14910,1760300,20196
+benchmarks,293fcd59b,traces/sqlite/plain,5,80,15992421,16008,1760287,20196
+benchmarks,293fcd59b,traces/sqlite/gzip,1,80,19049593,13439,1737840,20244
+benchmarks,293fcd59b,traces/sqlite/gzip,2,80,17215406,14870,1729567,20243
+benchmarks,293fcd59b,traces/sqlite/gzip,3,80,16758562,15276,1731799,20244
+benchmarks,293fcd59b,traces/sqlite/gzip,4,80,15294674,16738,1728992,20243
+benchmarks,293fcd59b,traces/sqlite/gzip,5,80,17187593,14894,1729555,20243
+benchmarks,431f4c642,traces/decode/plain,1,1200,248311,1030966,241228,4392
+benchmarks,431f4c642,traces/decode/plain,2,1200,284587,899549,241228,4392
+benchmarks,431f4c642,traces/decode/plain,3,1200,247344,1034998,241227,4392
+benchmarks,431f4c642,traces/decode/plain,4,1200,219224,1167753,241227,4392
+benchmarks,431f4c642,traces/decode/plain,5,1200,244591,1046646,241228,4392
+benchmarks,431f4c642,traces/decode/gzip,1,1200,257264,995088,206471,4439
+benchmarks,431f4c642,traces/decode/gzip,2,1200,259856,985163,206249,4439
+benchmarks,431f4c642,traces/decode/gzip,3,1200,271529,942810,206249,4439
+benchmarks,431f4c642,traces/decode/gzip,4,1200,288225,888196,206762,4439
+benchmarks,431f4c642,traces/decode/gzip,5,1200,240856,1062875,206467,4439
+benchmarks,431f4c642,traces/sqlite/plain,1,80,14555918,17587,1301224,16771
+benchmarks,431f4c642,traces/sqlite/plain,2,80,14991222,17077,1301229,16771
+benchmarks,431f4c642,traces/sqlite/plain,3,80,17785529,14394,1301172,16771
+benchmarks,431f4c642,traces/sqlite/plain,4,80,17835299,14354,1301158,16771
+benchmarks,431f4c642,traces/sqlite/plain,5,80,16801789,15236,1301185,16771
+benchmarks,431f4c642,traces/sqlite/gzip,1,80,15207318,16834,1268121,16818
+benchmarks,431f4c642,traces/sqlite/gzip,2,80,16205221,15797,1271973,16818
+benchmarks,431f4c642,traces/sqlite/gzip,3,80,16344898,15662,1272001,16818
+benchmarks,431f4c642,traces/sqlite/gzip,4,80,16033266,15967,1268141,16818
+benchmarks,431f4c642,traces/sqlite/gzip,5,80,16630831,15393,1274800,16819
+cross-store 80 requests,08ac364e4,traces/duckdb/gzip,1,80,4745978,53940,1639970,20608
+cross-store 80 requests,08ac364e4,traces/duckdb/gzip,2,80,6319289,40511,1640033,20609
+cross-store 80 requests,08ac364e4,traces/duckdb/gzip,3,80,6827455,37496,1640026,20609
+cross-store 80 requests,08ac364e4,traces/duckdb/gzip,4,80,6379592,40128,1639985,20608
+cross-store 80 requests,08ac364e4,traces/duckdb/gzip,5,80,4424903,57854,1639962,20608
+cross-store 80 requests,431f4c642,traces/duckdb/gzip,1,80,4854989,52729,1365143,20053
+cross-store 80 requests,431f4c642,traces/duckdb/gzip,2,80,6726343,38059,1364598,20053
+cross-store 80 requests,431f4c642,traces/duckdb/gzip,3,80,6083696,42080,1366812,20054
+cross-store 80 requests,431f4c642,traces/duckdb/gzip,4,80,5492236,46611,1363546,20053
+cross-store 80 requests,431f4c642,traces/duckdb/gzip,5,80,4543945,56339,1362945,20053
+cross-store 320 requests,08ac364e4,traces/duckdb/gzip,1,320,4263971,60038,1640029,20609
+cross-store 320 requests,08ac364e4,traces/duckdb/gzip,2,320,5468521,46813,1640000,20609
+cross-store 320 requests,08ac364e4,traces/duckdb/gzip,3,320,4550572,56257,1640013,20610
+cross-store 320 requests,08ac364e4,traces/duckdb/gzip,4,320,4522980,56600,1640029,20610
+cross-store 320 requests,08ac364e4,traces/duckdb/gzip,5,320,4454969,57464,1639998,20609
+cross-store 320 requests,431f4c642,traces/duckdb/gzip,1,320,5414670,47279,1363868,20054
+cross-store 320 requests,431f4c642,traces/duckdb/gzip,2,320,5016588,51031,1363337,20054
+cross-store 320 requests,431f4c642,traces/duckdb/gzip,3,320,4209441,60816,1361390,20054
+cross-store 320 requests,431f4c642,traces/duckdb/gzip,4,320,4678921,54713,1361660,20054
+cross-store 320 requests,431f4c642,traces/duckdb/gzip,5,320,4237046,60419,1361826,20054
+cross-store 80 requests,08ac364e4,logs/duckdb/gzip,1,80,2911364,87931,656402,11787
+cross-store 80 requests,08ac364e4,logs/duckdb/gzip,2,80,2998271,85383,656425,11787
+cross-store 80 requests,08ac364e4,logs/duckdb/gzip,3,80,3150159,81266,656417,11787
+cross-store 80 requests,08ac364e4,logs/duckdb/gzip,4,80,2556535,100136,656409,11787
+cross-store 80 requests,08ac364e4,logs/duckdb/gzip,5,80,2457388,104176,656422,11787
+cross-store 80 requests,431f4c642,logs/duckdb/gzip,1,80,2918240,87724,505336,11759
+cross-store 80 requests,431f4c642,logs/duckdb/gzip,2,80,2594725,98662,507558,11760
+cross-store 80 requests,431f4c642,logs/duckdb/gzip,3,80,3254674,78656,507547,11760
+cross-store 80 requests,431f4c642,logs/duckdb/gzip,4,80,2559762,100009,507554,11760
+cross-store 80 requests,431f4c642,logs/duckdb/gzip,5,80,2493570,102664,507538,11760
+cross-store 320 requests,08ac364e4,logs/duckdb/gzip,1,320,1827521,140080,656346,11787
+cross-store 320 requests,08ac364e4,logs/duckdb/gzip,2,320,2356369,108642,656358,11787
+cross-store 320 requests,08ac364e4,logs/duckdb/gzip,3,320,1933519,132401,656324,11787
+cross-store 320 requests,08ac364e4,logs/duckdb/gzip,4,320,2302378,111189,656331,11787
+cross-store 320 requests,08ac364e4,logs/duckdb/gzip,5,320,1919588,133362,656341,11787
+cross-store 320 requests,431f4c642,logs/duckdb/gzip,1,320,1929863,132652,504231,11759
+cross-store 320 requests,431f4c642,logs/duckdb/gzip,2,320,1936453,132200,505791,11759
+cross-store 320 requests,431f4c642,logs/duckdb/gzip,3,320,1708852,149808,504989,11759
+cross-store 320 requests,431f4c642,logs/duckdb/gzip,4,320,1850693,138327,505329,11759
+cross-store 320 requests,431f4c642,logs/duckdb/gzip,5,320,1572562,162792,504848,11759
+cross-store 80 requests,08ac364e4,traces/clickhouse/gzip,1,80,7976026,32096,1778302,16570
+cross-store 80 requests,08ac364e4,traces/clickhouse/gzip,2,80,8335004,30714,1778415,16570
+cross-store 80 requests,08ac364e4,traces/clickhouse/gzip,3,80,11543523,22177,1778071,16570
+cross-store 80 requests,08ac364e4,traces/clickhouse/gzip,4,80,10246723,24984,1781523,16571
+cross-store 80 requests,08ac364e4,traces/clickhouse/gzip,5,80,7308648,35027,1777671,16570
+cross-store 80 requests,431f4c642,traces/clickhouse/gzip,1,80,8497170,30128,1562576,16273
+cross-store 80 requests,431f4c642,traces/clickhouse/gzip,2,80,9938846,25758,1553368,16272
+cross-store 80 requests,431f4c642,traces/clickhouse/gzip,3,80,13720384,18658,1570301,16274
+cross-store 80 requests,431f4c642,traces/clickhouse/gzip,4,80,6675969,38346,1558809,16273
+cross-store 80 requests,431f4c642,traces/clickhouse/gzip,5,80,7048616,36319,1569445,16274
+cross-store 320 requests,08ac364e4,traces/clickhouse/gzip,1,320,7971241,32115,1763641,16568
+cross-store 320 requests,08ac364e4,traces/clickhouse/gzip,2,320,8327171,30743,1764758,16569
+cross-store 320 requests,08ac364e4,traces/clickhouse/gzip,3,320,7586855,33743,1764170,16568
+cross-store 320 requests,08ac364e4,traces/clickhouse/gzip,4,320,7723506,33146,1763665,16569
+cross-store 320 requests,08ac364e4,traces/clickhouse/gzip,5,320,7870203,32528,1764071,16569
+cross-store 320 requests,431f4c642,traces/clickhouse/gzip,1,320,8254497,31013,1535703,16270
+cross-store 320 requests,431f4c642,traces/clickhouse/gzip,2,320,8930403,28666,1543428,16271
+cross-store 320 requests,431f4c642,traces/clickhouse/gzip,3,320,9489090,26978,1542267,16271
+cross-store 320 requests,431f4c642,traces/clickhouse/gzip,4,320,7656531,33436,1543517,16271
+cross-store 320 requests,431f4c642,traces/clickhouse/gzip,5,320,8198772,31224,1535992,16270
+cross-store 80 requests,08ac364e4,logs/clickhouse/gzip,1,80,5182964,49393,804347,7667
+cross-store 80 requests,08ac364e4,logs/clickhouse/gzip,2,80,5603247,45688,804896,7667
+cross-store 80 requests,08ac364e4,logs/clickhouse/gzip,3,80,4695899,54516,806056,7667
+cross-store 80 requests,08ac364e4,logs/clickhouse/gzip,4,80,4404537,58122,804683,7667
+cross-store 80 requests,08ac364e4,logs/clickhouse/gzip,5,80,4278049,59840,803370,7667
+cross-store 80 requests,431f4c642,logs/clickhouse/gzip,1,80,4673816,54773,659045,7640
+cross-store 80 requests,431f4c642,logs/clickhouse/gzip,2,80,5222089,49023,653370,7639
+cross-store 80 requests,431f4c642,logs/clickhouse/gzip,3,80,8866753,28872,656284,7640
+cross-store 80 requests,431f4c642,logs/clickhouse/gzip,4,80,3704156,69112,658249,7640
+cross-store 80 requests,431f4c642,logs/clickhouse/gzip,5,80,3920297,65301,656187,7639
+cross-store 320 requests,08ac364e4,logs/clickhouse/gzip,1,320,4871463,52551,795114,7665
+cross-store 320 requests,08ac364e4,logs/clickhouse/gzip,2,320,4445083,57592,795315,7665
+cross-store 320 requests,08ac364e4,logs/clickhouse/gzip,3,320,4484593,57084,794457,7665
+cross-store 320 requests,08ac364e4,logs/clickhouse/gzip,4,320,4380404,58442,794736,7665
+cross-store 320 requests,08ac364e4,logs/clickhouse/gzip,5,320,4589626,55778,796410,7666
+cross-store 320 requests,431f4c642,logs/clickhouse/gzip,1,320,4349923,58852,643333,7637
+cross-store 320 requests,431f4c642,logs/clickhouse/gzip,2,320,5458015,46903,645175,7638
+cross-store 320 requests,431f4c642,logs/clickhouse/gzip,3,320,4887615,52377,647111,7638
+cross-store 320 requests,431f4c642,logs/clickhouse/gzip,4,320,4231691,60496,644531,7637
+cross-store 320 requests,431f4c642,logs/clickhouse/gzip,5,320,4959888,51614,645713,7638
+</script>
+<script>
+const download = document.getElementById('download');
+download.href = URL.createObjectURL(new Blob([document.getElementById('samples').textContent], { type: 'text/csv' }));
+download.hidden = false;
+const traces = {
+  "sqlite/gzip": {
+    "heap": [
+      1859338,
+      1729567,
+      1271973
+    ],
+    "rate": [
+      15326,
+      14894,
+      15797
+    ]
+  },
+  "sqlite/plain": {
+    "heap": [
+      1849231,
+      1760293,
+      1301185
+    ],
+    "rate": [
+      15615,
+      15155,
+      15236
+    ]
+  },
+  "decode/gzip": {
+    "heap": [
+      340450,
+      206506,
+      206467
+    ],
+    "rate": [
+      761853,
+      1072739,
+      985163
+    ]
+  },
+  "decode/plain": {
+    "heap": [
+      330302,
+      241228,
+      241228
+    ],
+    "rate": [
+      833008,
+      1165602,
+      1034998
+    ]
+  }
+};
+const pathSelect = document.getElementById('stage');
+const measureSelect = document.getElementById('measure');
+const rows = document.querySelectorAll('.bar-row');
+const format = new Intl.NumberFormat('en-US');
+function updateChart() {
+  const metric = measureSelect.value;
+  const values = traces[pathSelect.value][metric];
+  const base = values[0];
+  const max = Math.max(...values);
+  rows.forEach((row, index) => {
+    row.querySelector('output').textContent = format.format(values[index]) + (metric === 'heap' ? ' B' : ' /s');
+    row.querySelector('.fill').style.width = (100 * values[index] / max) + '%';
+  });
+  const change = (values[2] / base - 1) * 100;
+  const caption = metric === 'heap'
+    ? 'Allocated bytes per 256-span request, median of five runs. The final version allocated ' + Math.abs(change).toFixed(1) + '% fewer bytes than baseline.'
+    : 'Spans per second, median of five runs. The final median was ' + Math.abs(change).toFixed(1) + '% ' + (change >= 0 ? 'higher' : 'lower') + ' than baseline.';
+  document.getElementById('caption').textContent = caption;
+}
+pathSelect.addEventListener('change', updateChart);
+measureSelect.addEventListener('change', updateChart);
+updateChart();
+</script>
+</body>
+</html>

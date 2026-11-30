@@ -1,5 +1,3 @@
-//go:build !telemetry_ch && !telemetry_duckdb && !transactional_pg
-
 package otelcontrollers
 
 import (
@@ -13,11 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tracewayapp/traceway/backend/v2/app/db"
-	"github.com/tracewayapp/traceway/backend/v2/app/dbtest"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
-	"github.com/tracewayapp/traceway/backend/v2/app/models"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -28,9 +22,10 @@ import (
 func BenchmarkOTLPLogIngest(b *testing.B) {
 	gin.SetMode(gin.TestMode)
 	const batchSize = 256
+	batchTime := time.Now().Truncate(time.Hour)
 	records := make([]*logspb.LogRecord, batchSize)
 	for i := range records {
-		records[i] = eventRecord("", time.Unix(1700000000, int64(i)), strKV("http.route", "/checkout"))
+		records[i] = eventRecord("", batchTime.Add(time.Duration(i)), strKV("http.route", "/checkout"))
 		records[i].Body = strKV("body", fmt.Sprintf("Finished processing order %d", i)).Value
 		records[i].SeverityText = "INFO"
 	}
@@ -97,7 +92,7 @@ func benchmarkOTLPIngest(b *testing.B, path string, raw []byte, batchSize int, u
 		b.Fatal(err)
 	}
 
-	for _, stage := range []string{"decode", "sqlite"} {
+	for _, stage := range []string{"decode", benchmarkStoreName} {
 		for _, encoding := range []string{"plain", "gzip"} {
 			b.Run(stage+"/"+encoding, func(b *testing.B) {
 				r := gin.New()
@@ -111,8 +106,9 @@ func benchmarkOTLPIngest(b *testing.B, path string, raw []byte, batchSize int, u
 						b.Errorf("decoded %d records, want %d", got, batchSize)
 					}
 				}
-				if stage == "sqlite" {
-					dbtest.SetupSQLite(b)
+				var countRows func(string) (int, error)
+				if stage == benchmarkStoreName {
+					countRows = setupBenchmarkStore(b, rowsPerBatch)
 					handler = export
 				}
 				r.POST(path, func(c *gin.Context) {
@@ -141,37 +137,15 @@ func benchmarkOTLPIngest(b *testing.B, path string, raw []byte, batchSize int, u
 				})
 				b.StopTimer()
 				b.ReportMetric(float64(batchSize*b.N)/b.Elapsed().Seconds(), unit)
-				if stage == "sqlite" {
+				if stage == benchmarkStoreName {
 					for table, count := range rowsPerBatch {
-						var stored int
-						if err := db.TelemetryDB.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&stored); err != nil || stored != b.N*count {
+						stored, err := countRows(table)
+						if err != nil || stored != b.N*count {
 							b.Fatalf("%s stored %d, want %d, err=%v", table, stored, b.N*count, err)
 						}
 					}
 				}
 			})
 		}
-	}
-}
-
-func BenchmarkSQLiteMetricPointInsert(b *testing.B) {
-	dbtest.SetupSQLite(b)
-	points := make([]models.MetricPoint, 256)
-	for i := range points {
-		points[i] = models.MetricPoint{
-			ProjectId: testProjectId, Name: "system.cpu.utilization", Value: float64(i) / 256,
-			RecordedAt: time.Unix(1700000000, int64(i)), Tags: map[string]string{"server_name": "host", "state": "idle"},
-		}
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if err := telemetry.MetricPointRepository.InsertAsync(b.Context(), points); err != nil {
-			b.Fatal(err)
-		}
-	}
-	b.ReportMetric(float64(len(points)*b.N)/b.Elapsed().Seconds(), "points/s")
-	var stored int
-	if err := db.TelemetryDB.QueryRow("SELECT COUNT(*) FROM metric_points").Scan(&stored); err != nil || stored != b.N*len(points) {
-		b.Fatalf("stored %d points, want %d, err=%v", stored, b.N*len(points), err)
 	}
 }

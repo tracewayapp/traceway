@@ -19,7 +19,7 @@ Replay itself is dashboard only. Read: `traceway sessions list` (MCP `list_sessi
 
 ## AI traces (`/ai-traces`)
 
-Hidden for browser and mobile projects. One record per LLM call, from any OpenTelemetry span with `gen_ai.*` attributes, whether it is a root span or a child of a request or job (a span that is already an endpoint or task stays one, so model calls belong on their own child spans).
+Hidden for browser and mobile projects. One record per LLM call, from an OpenInference span of kind `LLM` or an OpenTelemetry span with `gen_ai.*` attributes and no OpenInference kind, whether it is a root span or a child of a request or job (a span that is already an endpoint or task stays one, so model calls belong on their own child spans).
 
 Each call records: model, provider, duration, input, output, cached, reasoning and total tokens, input, output and total cost, finish reason, operation, user id, tool calls, server, version, attributes, its spans and the full conversation (prompt and completion, rendered as a chat).
 

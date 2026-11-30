@@ -6,27 +6,25 @@ Read this file when the analysis detected a conversational AI product: a chatbot
 
 Get these wrong and the export still returns 200 while the dashboard stays empty. Check all three first.
 
-### 1. Your instrumentation must emit `gen_ai.*`
+### 1. Identify model calls with GenAI or OpenInference
 
-Traceway promotes a span to an AI Trace only when it carries an attribute literally prefixed `gen_ai.`. Agent-framework auto-instrumentation is split on this:
+Traceway recognizes OpenInference model spans by `openinference.span.kind=LLM`. For spans without an OpenInference kind it recognizes the `gen_ai.` attribute prefix.
 
 | Instrumentation | Emits | Promoted to an AI Trace? |
 |---|---|---|
 | OpenLLMetry / Traceloop (`traceloop-sdk`, `@traceloop/node-server-sdk`) | `gen_ai.*` including `gen_ai.prompt` / `gen_ai.completion` | Yes |
 | OpenLIT (`openlit`) | `gen_ai.*` | Yes |
 | Vercel AI SDK `experimental_telemetry` | `gen_ai.*` for model and tokens, `ai.*` for content | Partly, see precondition 2 |
-| OpenInference / Arize (`openinference-instrumentation-langchain`, `-llama-index`, `-crewai`, `-openai`) | `openinference.span.kind`, `llm.model_name`, `llm.token_count.*`, `input.value`, `output.value`, and **no `gen_ai.*`** | **No** |
+| OpenInference / Arize (`openinference-instrumentation-langchain`, `-llama-index`, `-crewai`, `-openai`) | `openinference.span.kind`, `llm.model_name`, `llm.token_count.*`, `input.value`, `output.value` | **Yes, for LLM spans** |
 | Langfuse / LangSmith OTel exporters | vendor-prefixed attributes | **No** |
 
-An OpenInference-style span is not merely missing tokens. It matches no promotion rule, so it is stored as a plain span and nothing else: no AI Trace, no tokens, no conversation, while every OTLP export answers 200. If the project uses one of the "No" rows, pick one of these: switch to OpenLLMetry or OpenLIT, add a span processor that copies the vendor attributes onto their `gen_ai.*` equivalents, or instrument the model calls by hand with the skeleton below.
+Keep existing OpenInference instrumentation. Its agent, chain, retrieval and tool spans stay in the waterfall, including when it also emits GenAI attributes. For a vendor-only exporter, map the model-call attributes or instrument the model calls directly.
 
 "Yes" only means the span is promoted. Content, cost, the conversation id and the user id still have to be on the attributes Traceway reads, so check one exported span against "Self-check a span" in `ai-usage.md` whichever library produced it.
 
 ### 2. Content must land on the attribute names Traceway reads
 
-Traceway reads the prompt from `gen_ai.prompt`, falling back to `trace.input`, then `span.input`. It reads the completion from `gen_ai.completion`, falling back to `trace.output`, then `span.output`. It does **not** read the newer OTel semconv names `gen_ai.input.messages` / `gen_ai.output.messages`, nor the Vercel AI SDK's `ai.prompt.messages` / `ai.response.text`.
-
-With content capture enabled, format the captured messages in a library hook or a Traceway-specific export transformation. A direct copy of the conventions’ `parts` arrays leaves the chat view without renderable messages. Map text parts to `content`, tool requests to assistant `tool_calls`, and tool responses to `role: "tool"` messages with the matching `tool_call_id`. Wrap output in one of the provider shapes under “Tool calls” below. With capture off, omit prompts, completions, tool arguments and results from the Traceway export, including vendor-specific keys and events.
+Traceway reads GenAI message arrays (`gen_ai.input.messages`, `gen_ai.output.messages`) and provider payloads (`gen_ai.prompt`, `gen_ai.completion`, or the older `trace.input/output` and `span.input/output` aliases). For OpenInference it reads indexed `llm.input_messages.*` and `llm.output_messages.*`, or falls back to `input.value` and `output.value`. Both formats support chat text, tool requests and paired results. With capture off, omit prompts, completions, tool arguments and results from the Traceway export, including vendor-specific keys and events.
 
 ### 3. `gen_ai.*` belongs on the model-call span and nowhere else
 
@@ -44,7 +42,7 @@ The AI Traces section of the dashboard has three tabs. Per-call spans alone only
 
 | Tab | Needs | Shows |
 |---|---|---|
-| **Traces** | any `gen_ai.*` span | per-agent call counts, latency, tokens, cost |
+| **Traces** | GenAI model call or OpenInference `LLM` span | per-agent call counts, latency, tokens, cost |
 | **Conversations** | `gen_ai.conversation.id` for real grouping | turns, cost, tokens, tool calls per conversation; flagged-content badges; P95 outlier highlighting; tool/model/user filters |
 | **Users** | `user.id` | per-customer analytics: conversation count, median/avg/min conversation length, cost per conversation, flagged conversations |
 
@@ -104,7 +102,7 @@ Two rules for the tool executions themselves:
 
    A span started while the model-call span is still active becomes its child instead. It is then shown on that AI Trace's own Spans card as well, which is the right place for the provider HTTP request and wrong for a tool that ran afterwards. Each AI Trace also links back to its Endpoint through the shared trace id.
 
-2. **Do NOT put `gen_ai.*` attributes on tool-execution spans.** Any `gen_ai.*` attribute, including `gen_ai.operation.name = "execute_tool"`, promotes the span to its own AI Trace row. If it also carries the conversation id it becomes an extra *turn*, and if the model span already reported that tool in its completion payload the tool is counted twice: one model call plus one `execute_tool` span in the same conversation reports `turns: 2, toolCallCount: 2`. Use `execute_tool` plus `gen_ai.tool.name` only when you have no completion payload at all and accept one AI-trace row per tool invocation. Otherwise keep tool spans free of `gen_ai.*` and let the completion payload carry the names.
+2. **Do NOT put `gen_ai.*` attributes on tool-execution spans.** Without an OpenInference kind, any `gen_ai.*` attribute, including `gen_ai.operation.name = "execute_tool"`, promotes the span to its own AI Trace row. If it also carries the conversation id it becomes an extra *turn*, and if the model span already reported that tool in its completion payload the tool is counted twice: one model call plus one `execute_tool` span in the same conversation reports `turns: 2, toolCallCount: 2`. Use `execute_tool` plus `gen_ai.tool.name` only when you have no completion payload at all and accept one AI-trace row per tool invocation. Otherwise keep tool spans free of `gen_ai.*` and let the completion payload carry the names.
 
 ## Side calls
 
@@ -161,11 +159,11 @@ async function answer(conversationId: string, userId: string, history: Message[]
 
 Each iteration of the tool-call loop is its own span and call. That is what "turns" counts. Resending the full message history in `gen_ai.prompt` each turn is expected, the conversation view deduplicates matching messages at the start of the history. Include the assistant tool-call message and the `role: "tool"` result message in the resent history, because that is where the chat view gets tool results from.
 
-**Cost is yours to compute.** Traceway stores whatever you send and has no model price list. Without `gen_ai.usage.input_cost` / `.output_cost` (or `.total_cost` directly) every cost figure stays at 0.00: the Conversations cost column, the Users cost-per-conversation and total cost, the P95 outlier highlighting, and the `ai_trace_cost` / `ai_conversation_cost` notification rules. Keep a small per-model price map in the app and multiply by the token counts. Send them as numeric OTLP attributes, integers for tokens and doubles for costs. A number sent as a JSON string is silently dropped and stored as 0, with no error on the export.
+**Cost is yours to compute.** Traceway stores whatever you send and has no model price list. Without reported cost (GenAI `gen_ai.usage.*_cost` or OpenInference `llm.cost.prompt`, `llm.cost.completion`, `llm.cost.total`) every cost figure stays at 0.00: the Conversations cost column, the Users cost-per-conversation and total cost, the P95 outlier highlighting, and the `ai_trace_cost` / `ai_conversation_cost` notification rules. Keep a small per-model price map in the app and multiply by the token counts. Send them as numeric OTLP attributes, integers for tokens and doubles for costs. A number sent as a JSON string is silently dropped and stored as 0, with no error on the export.
 
 ## What lights up what
 
-When a dashboard column is blank, work backwards from here.
+The table lists the GenAI fields. On OpenInference LLM spans, Traceway also reads the corresponding `llm.*` model, provider, usage, cost, and finish reason fields.
 
 | Dashboard column | Attribute that fills it | Blank means |
 |---|---|---|
@@ -178,8 +176,8 @@ When a dashboard column is blank, work backwards from here.
 | Finish reason | `gen_ai.response.finish_reasons` (array, joined with commas); a scalar `gen_ai.response.finish_reason` wins when both are set | unset |
 | Conversation id | `gen_ai.conversation.id`, then `session.id` (span), then `session.id` (resource), then the trace id as a UUID | never blank |
 | User | `user.id` | unset, and the Users tab stays empty |
-| Tool count / names | tool calls parsed from `gen_ai.completion`, then `trace.output`, then `span.output`; else `gen_ai.operation.name=execute_tool` plus `gen_ai.tool.name` | payload not in one of the three shapes above |
-| Chat timeline | `gen_ai.prompt`, then `trace.input`, then `span.input`, plus the completion chain above. The prompt must parse to `{"messages":[...]}` or to a bare array of messages | content on attribute names Traceway does not read, or a prompt in some other JSON shape |
+| Tool count / names | tool calls parsed from the captured output in either convention (see precondition 2); else `gen_ai.operation.name=execute_tool` plus `gen_ai.tool.name` | payload not in one of the three shapes above |
+| Chat timeline | captured input and output messages in either convention (see precondition 2) | content on attribute names Traceway does not read, or a prompt in some other JSON shape |
 | Flagged badge | matched at ingest against the project's packs and custom terms, over that same resolved input/output | no content stored, or no term matched |
 | Everything else you set | kept in the trace's attribute bag, minus the standard keys above | n/a |
 
@@ -229,5 +227,5 @@ Use the test environment agreed in Step E of `ai-usage.md` for a multi-turn chat
 1. **AI Traces, Traces tab**: your `trace.name` appears with the right call count. Nothing here at all means no span carries a `gen_ai.*` attribute. Re-check precondition 1, and check you did not hang the attributes on the HTTP route span.
 2. **AI Traces, Conversations tab**: exactly ONE row for the chat, turn count matching the number of model calls, expected cost, and tool names when completions were captured. A list of UUID-named one-turn rows means `gen_ai.conversation.id` is missing and Traceway fell back to the trace id. For a billable test call, check the numeric cost attributes if the cost is unexpectedly zero. Blank tool columns mean the completion payload is not in one of the three exact shapes above.
 3. **AI Traces, Users tab**: the test user appears with 1 conversation. Empty means `user.id` is unset.
-4. Open the conversation: the chat timeline renders with tool calls inline, and each turn links to its call. Turns present but the chat body blank means the content landed on attribute names Traceway does not read (`gen_ai.input.messages`, `ai.prompt.messages`, and so on). Confirm with the Raw JSON toggle on that page.
+4. Open the conversation: the chat timeline renders with tool calls inline, and each turn links to its call. Turns present but the chat body blank means the content landed on attribute names Traceway does not read (for example, Vercel’s `ai.prompt.messages` alone). Confirm with the Raw JSON toggle on that page.
 5. Open the Endpoint that wrapped the chat request: the model calls and the tool-execution spans appear in its waterfall in the order they ran. A tool span nested under a model call was started before that model-call span ended. A tool listed as its own row on the Traces tab carries a `gen_ai.*` attribute.

@@ -126,3 +126,42 @@ it('merges Anthropic histories, where an assistant turn comes back as content bl
 	expect([...pairedMessages]).toEqual(messages.slice(2, 4));
 	expect(messages[4].content).toBe('Summarize both results.');
 });
+
+it('merges GenAI turns, keeping tool arguments and pairing each result by id', () => {
+	const question = { role: 'user', parts: [{ type: 'text', content: 'When do you open?' }] };
+	const answer = {
+		role: 'assistant',
+		parts: [
+			{ type: 'text', content: 'Checking.' },
+			{ type: 'tool_call', id: 'm', name: 'hours', arguments: { day: 'Monday' } },
+			{ type: 'tool_call', id: 't', name: 'hours', arguments: '{"day":"Tuesday"}' }
+		]
+	};
+	const results = {
+		role: 'tool',
+		parts: [
+			{ type: 'tool_call_response', id: 't', response: '10:00' },
+			{ type: 'tool_call_response', id: 'm', response: '09:00' }
+		]
+	};
+	const entries = buildConversationTimeline([
+		turn([question], [answer]),
+		turn(
+			[question, answer, results],
+			[{ role: 'assistant', parts: [{ type: 'text', content: 'Monday at nine.' }] }]
+		)
+	]);
+	const messages = (entries ?? []).flatMap((e) => (e.kind === 'message' ? [e.message] : []));
+	expect(messages.map((m) => m.content)).toEqual([
+		'When do you open?',
+		'Checking.',
+		'10:00',
+		'09:00',
+		'Monday at nine.'
+	]);
+	const calls = messages[1].toolCalls!;
+	expect(calls.map((call) => call.arguments)).toEqual(['{"day":"Monday"}', '{"day":"Tuesday"}']);
+	const { byCall } = pairToolResults(messages);
+	expect(byCall.get(calls[0])?.content).toBe('09:00');
+	expect(byCall.get(calls[1])?.content).toBe('10:00');
+});

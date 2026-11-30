@@ -107,10 +107,10 @@ Show the inventory, proposed changes and destination. Wait for confirmation befo
 
 **Instrumentation libraries are a starting point, never the whole job.** Judge one by the spans it emits, not by its name:
 
-- No attribute starting with `gen_ai.` (OpenInference, Langfuse and LangSmith exporters use `llm.*`, `input.value` or vendor prefixes): Traceway stores a plain span and no AI Trace. Replace the library, or map its attributes in a span processor.
-- Content on the spec's `gen_ai.input.messages` / `gen_ai.output.messages`, on indexed keys such as `gen_ai.prompt.0.content`, or on `ai.prompt.messages`: tokens look right, the chat view is empty and tool calls count 0.
+- Model spans with neither `gen_ai.*` attributes nor `openinference.span.kind=LLM`: Traceway stores a plain span and no AI Trace. Replace the library, or map its attributes in a span processor.
+- Content only on indexed keys such as `gen_ai.prompt.0.content`, or on `ai.prompt.messages`: tokens look right, the chat view is empty and tool calls count 0.
 - Check which cost and identity attributes the library supplies. Add any missing prices, conversation id, user id and feature name at the call site or through its instrumentation hooks.
-- Many emit `gen_ai.*` on tool and agent spans, which Traceway counts as extra model calls.
+- OpenInference identifies tool and agent steps by kind. Without an OpenInference kind, `gen_ai.*` on wrapper spans counts them as additional calls.
 
 Use a library hook or exporter-side transformation for missing attributes. If another backend uses the original attributes, apply Traceway-specific mappings only on its export branch. A manual span is an option when the application owns the call site.
 
@@ -120,14 +120,14 @@ Follow the spec for everything not listed here.
 
 | Topic | The spec says | Send to Traceway | If you only follow the spec |
 |---|---|---|---|
-| Content | `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions` | `gen_ai.prompt` and `gen_ai.completion`, as JSON strings in the provider's own shape (below). Do not also send the spec attributes. | No chat view, 0 tool calls, no content flagging. Sending the content under both sets of keys duplicates it on the exported span. |
+| Content | `gen_ai.input.messages`, `gen_ai.output.messages` | Send the captured message arrays directly, or use the legacy provider JSON shapes below. OpenInference supplies indexed messages or `input.value` / `output.value`. | Chat text, tool calls and content flagging work with either convention. |
 | Cost | Nothing | `gen_ai.usage.input_cost`, `gen_ai.usage.output_cost` (USD, doubles). `gen_ai.usage.total_cost` is their sum unless you set it. | Every cost figure is 0.00. Traceway has no price list. |
 | Grouping | Span name `{operation} {model}` | Keep that span name, and add `trace.name` with the feature or agent name | `/ai-traces` groups by span name, so every feature using one model collapses into a row called `chat gpt-4o` |
 | End user | Nothing in the GenAI spec (`user.id` is a general attribute) | `user.id` on every model-call span | The Users tab is empty |
 | Tool execution | An `execute_tool {tool}` span with `gen_ai.operation.name` and `gen_ai.tool.*` | The same span name and kind (`INTERNAL`), with no attribute starting with `gen_ai.`. Use `tool.name`, `tool.call.id`. | Each tool run becomes its own AI Trace row with 0 tokens, an extra turn in its conversation, and a tool call counted a second time |
 | Agent and workflow | `invoke_agent {agent}` / `create_agent` / `invoke_workflow` spans with `gen_ai.*` | The same span name, with no attribute starting with `gen_ai.`. Use `agent.name`. The agent's name goes on its model calls as `trace.name`. | Each agent invocation is a 0-token AI Trace row and an extra turn |
 
-The rule behind the last two rows: **on a backend project, a span with a `gen_ai.` attribute becomes an AI Trace after the endpoint, task and exception classification rules below have been applied.** Only spans that are one provider request may carry one.
+The rule behind the last two rows: **on a backend project, a span without an OpenInference kind and with a `gen_ai.` attribute becomes an AI Trace after the endpoint, task and exception classification rules below have been applied.** Only spans that are one provider request may carry one.
 
 Two more things that fail without an error:
 
@@ -429,13 +429,15 @@ with message_span(feature, conversation_id, user_id, params) as span:
 
 Run a synthetic response through each instrumented helper using a test tracer provider and an in-memory exporter. Include a streaming response and a simulated provider failure. Use the installed SDK's span processor API. A local fixture verifies the span contract. When verifying live delivery, use the application's configured test environment and synthetic data. Production calls, billable provider requests and deliberate issues require a destination and test activity agreed with the user.
 
+For native OpenInference, verify one `LLM` span per call, its `llm.*` model, usage and reported cost fields, and indexed messages when content capture is enabled. For the manual GenAI examples below, verify:
+
 1. **Exactly one span with `gen_ai.*` attributes per provider request.** Two means an SDK or instrumentation library traces the call as well (Step D, baseline).
 2. Kind is `CLIENT`, name is `<operation> <model>`.
 3. `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` and `trace.name` are set.
 4. `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` are integer attributes matching the provider’s usage. (Embeddings: input tokens only.)
 5. `gen_ai.usage.input_cost` and `gen_ai.usage.output_cost` are numeric USD amounts matching the applicable rates and usage. Free calls and zero-token categories can legitimately cost zero. For embeddings check input cost only.
 6. With content capture on: `gen_ai.prompt` parses as JSON with a `messages` array, and `gen_ai.completion` parses as JSON with `choices` (OpenAI-style) or `content` (Anthropic).
-7. No `gen_ai.input.messages` / `gen_ai.output.messages`, and no `gen_ai.*` key on any span that is not a model call (tools, agent wrappers, the request span).
+7. Use one message format per call. Check for no `gen_ai.*` key on any span that is not a model call (tools, agent wrappers, the request span).
 8. For a completed stream, check its full duration and reported usage. For an early exit, check that the span ends when the consumer stops and that the wrapper does not read additional events.
 9. For the simulated failure, confirm the span has status `ERROR`, `error.type`, an `exception` event, and still its `trace.name`, conversation and user.
 
@@ -458,7 +460,7 @@ Set the time picker to the last 15 minutes. The lists are dashboard pages; with 
 |---|---|---|
 | `/ai-traces`, Traces tab | One row per feature name, with call counts matching the model spans exported | Nothing at all: no span carries a `gen_ai.*` attribute, the attributes sit on the route or job span, or the token belongs to a browser project. Rows named `chat <model>`: `trace.name` is missing. Rows named `execute_tool ...` or `invoke_agent ...`: those spans carry `gen_ai.*`. |
 | Open a feature, then one call | Model, provider, token counts, cost, finish reason | Tokens 0: sent as strings, or a stream ended before usage arrived. Cost 0.00: no cost attributes or a model missing from the price map. Cached or reasoning tokens 0: only the spec names were sent. |
-| The call's Conversation card | A chat view with the messages and any tool calls | No card: content capture is off, or the content is on the spec attribute names. Raw JSON instead of a chat: the prompt is not `{"messages":[...]}` or the completion is not the provider's response shape. |
+| The call's Conversation card | A chat view with the messages and any tool calls | No card: content capture is off, or the instrumentation omitted the message attributes. Raw JSON instead of a chat: the prompt is not `{"messages":[...]}` or the completion is not the provider's response shape. |
 | The call's Spans card, and the Endpoint or Task that made the call | The provider HTTP request under the call, when HTTP client instrumentation is on and the request ran with the model span active; the call and its tool spans in the parent's waterfall | Call missing from the parent's waterfall: the span was started outside the request's context. No Endpoint or Task at all: nothing traces the request, which a scoped AI run does not add. |
 | `/issues` if the test failure was exported | One issue, and the failed call listed as an error row on `/ai-traces` | Issue but no AI Trace: the span kind is `INTERNAL`. |
 | Conversational products | The checks in "Verify" of [ai-agent.md](ai-agent.md) | |

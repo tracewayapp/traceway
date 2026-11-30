@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AgentSelect, SkillCommand } from "./SkillAgent";
 
 const COMMAND = "npx skills add tracewayapp/skills --all";
 
@@ -26,7 +27,7 @@ export default function AgentSkillsCallout() {
         >
           Install the Traceway skills
         </a>{" "}
-        and run <code>/traceway-setup</code> to have it wire this up for you.
+        and run <SkillCommand /> in <AgentSelect /> to have it wire this up for you.
       </p>
       <button
         type="button"

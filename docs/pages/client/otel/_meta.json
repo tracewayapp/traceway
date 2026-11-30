@@ -11,5 +11,13 @@
   "symfony": "Symfony",
   "laravel": "Laravel",
   "python": "Python",
-  "django": "Django"
+  "django": "Django",
+  "go": "Go",
+  "java": "Java",
+  "dotnet": "C# / .NET",
+  "rust": "Rust",
+  "ruby": "Ruby",
+  "php": "PHP",
+  "elixir": "Elixir / Erlang",
+  "cpp": "C++"
 }

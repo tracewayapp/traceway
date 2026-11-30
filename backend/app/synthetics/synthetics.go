@@ -9,6 +9,7 @@
 package synthetics
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"strconv"
@@ -158,6 +159,16 @@ type StateTransition struct {
 // NotifierFunc is implemented by the notifications package and registered in
 // cmd/run.go; the indirection avoids an import cycle.
 type NotifierFunc func(transition StateTransition)
+
+// A transition writer schedules durable work in the transaction that changes the
+// monitor. Its optional callback may wake workers once that transaction commits.
+type TransitionWriter func(*sql.Tx, StateTransition) (afterCommit func(), err error)
+
+var transitionWriter TransitionWriter
+
+func RegisterTransitionWriter(writer TransitionWriter) {
+	transitionWriter = writer
+}
 
 var notifier NotifierFunc
 

@@ -103,7 +103,9 @@ func executeBatch(ctx context.Context, now time.Time, types [3]string, concurren
 			defer wg.Done()
 			defer func() { <-sem }()
 			outcome := executeProbe(ctx, item.check)
-			ProcessOutcome(ctx, item.run, instanceName, outcome)
+			if _, err := ProcessOutcome(ctx, item.run, instanceName, outcome); err != nil {
+				traceway.CaptureExceptionContext(ctx, err)
+			}
 		}(item)
 	}
 	wg.Wait()

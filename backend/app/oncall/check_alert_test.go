@@ -155,3 +155,81 @@ func TestRecoveryResolvesPageWhileRuleSnoozed(t *testing.T) {
 		t.Fatalf("page status = %s, want resolved", status)
 	}
 }
+
+// Losing the process after commit also loses every wakeup. The page and the
+// ordinary channel delivery must already exist, and a replay must be a no-op.
+func TestMonitorAlertCommitSurvivesLostWakeup(t *testing.T) {
+	fixture := setupEscalatorDB(t)
+	ruleID := seedCheckDownEscalationRule(t, fixture)
+	notifications.RegisterMetricSeriesPager(ApplyMetricSeriesPage, Wake)
+	now := time.Now().UTC()
+	check := &models.SyntheticCheck{ProjectId: fixture.ProjectId, Name: "probe", CheckType: models.CheckTypeHttp, Enabled: true, Config: []byte("{}"), FailureThreshold: 1, CurrentStatus: models.CheckStatusUp, CreatedAt: now, UpdatedAt: now, NextRunAt: now}
+	run := &models.CheckRun{ProjectId: fixture.ProjectId, CheckType: check.CheckType, Status: models.CheckRunClaimed, ClaimedBy: "runner", ClaimedAt: &now, ScheduledFor: now, CreatedAt: now, ExpiresAt: now.Add(time.Minute)}
+	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
+		id, err := transactional.SyntheticCheckRepository.Create(tx, check)
+		if err != nil {
+			return 0, err
+		}
+		check.Id = id
+		run.CheckId = id
+		run.Id, err = transactional.CheckRunRepository.Enqueue(tx, run)
+		if err != nil {
+			return 0, err
+		}
+		channelID, err := transactional.NotificationChannelRepository.Create(tx, &models.NotificationChannel{ProjectId: fixture.ProjectId, Name: "Email", ChannelType: "email", Config: []byte("{}"), Enabled: true, CreatedAt: now, UpdatedAt: now})
+		if err != nil {
+			return 0, err
+		}
+		return transactional.NotificationRuleRepository.Create(tx, &models.NotificationRule{ProjectId: fixture.ProjectId, ChannelId: channelID, Name: "Monitor email", RuleType: "check_down", Config: []byte("{}"), Enabled: true, CreatedAt: now, UpdatedAt: now})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := true
+	synthetics.RegisterTransitionWriter(func(tx *sql.Tx, tr synthetics.StateTransition) (func(), error) {
+		_, err := notifications.PersistCheckStateChange(tx, tr)
+		if err == nil && fail {
+			return nil, fmt.Errorf("injected failure before commit")
+		}
+		return nil, err
+	})
+	t.Cleanup(func() { synthetics.RegisterTransitionWriter(nil) })
+	outcome := synthetics.Outcome{Status: models.CheckResultDown, ExecutedAt: now, ExecutedBy: "runner"}
+	checkState := func(status string, pages, deliveries, claims int) {
+		t.Helper()
+		var gotStatus string
+		var gotPages, gotDeliveries, gotClaims int
+		if err := db.DB.QueryRow("SELECT current_status, (SELECT COUNT(*) FROM pages WHERE rule_id = ?), (SELECT COUNT(*) FROM notification_outbox WHERE kind = 'rule'), (SELECT COUNT(*) FROM check_runs WHERE id = ?) FROM synthetic_checks WHERE id = ?", ruleID, run.Id, check.Id).Scan(&gotStatus, &gotPages, &gotDeliveries, &gotClaims); err != nil {
+			t.Fatal(err)
+		}
+		if gotStatus != status || gotPages != pages || gotDeliveries != deliveries || gotClaims != claims {
+			t.Fatalf("state=%s pages=%d deliveries=%d claims=%d", gotStatus, gotPages, gotDeliveries, gotClaims)
+		}
+	}
+	if ok, err := synthetics.ProcessOutcome(t.Context(), run, "runner", outcome); err == nil || ok {
+		t.Fatalf("expected rollback, got %v, %v", ok, err)
+	}
+	checkState(models.CheckStatusUp, 0, 0, 1)
+	fail = false
+	if ok, err := synthetics.ProcessOutcome(t.Context(), run, "runner", outcome); err != nil || !ok {
+		t.Fatalf("retry: %v, %v", ok, err)
+	}
+	checkState(models.CheckStatusDown, 1, 1, 0)
+	if ok, err := synthetics.ProcessOutcome(t.Context(), run, "runner", outcome); err != nil || ok {
+		t.Fatalf("duplicate: %v, %v", ok, err)
+	}
+	checkState(models.CheckStatusDown, 1, 1, 0)
+	run.Id = 0
+	run.Id, err = db.ExecuteTransaction(func(tx *sql.Tx) (int, error) { return transactional.CheckRunRepository.Enqueue(tx, run) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome.Status = models.CheckResultUp
+	if ok, err := synthetics.ProcessOutcome(t.Context(), run, "runner", outcome); err != nil || !ok {
+		t.Fatalf("recovery: %v, %v", ok, err)
+	}
+	checkState(models.CheckStatusUp, 1, 2, 0)
+	if page := findPageByDedupKey(t, fmt.Sprintf("%d|check:%d", ruleID, check.Id)); page != nil {
+		t.Fatal("recovery left an open page")
+	}
+}

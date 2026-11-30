@@ -191,7 +191,7 @@ func run(standalone bool, opts ...Option) {
 	notifications.RegisterPageOpener(oncall.OpenPageFromDispatch)
 	notifications.RegisterMetricSeriesPager(oncall.ApplyMetricSeriesPage, oncall.Wake)
 	notifications.RegisterPageResolver(oncall.AutoResolveByDedupKey)
-	synthetics.RegisterNotifier(notifications.OnCheckStateChange)
+	synthetics.RegisterTransitionWriter(notifications.PersistCheckStateChange)
 	outbox.StartDrain(ctx)
 	oncall.StartEscalator(ctx)
 	notifications.StartEvaluator(ctx)

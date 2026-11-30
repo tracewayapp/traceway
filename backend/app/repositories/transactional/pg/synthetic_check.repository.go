@@ -52,9 +52,21 @@ func (r *syntheticCheckRepository) Delete(tx *sql.Tx, id int, projectId uuid.UUI
 }
 
 func (r *syntheticCheckRepository) FindById(tx *sql.Tx, id int) (*models.SyntheticCheck, error) {
+	return r.findById(tx, id, "")
+}
+
+func (r *syntheticCheckRepository) FindByIdForUpdate(tx *sql.Tx, id int) (*models.SyntheticCheck, error) {
+	lock := ""
+	if db.Driver == lit.PostgreSQL {
+		lock = " FOR UPDATE"
+	}
+	return r.findById(tx, id, lock)
+}
+
+func (r *syntheticCheckRepository) findById(tx *sql.Tx, id int, lock string) (*models.SyntheticCheck, error) {
 	return lit.SelectSingleNamed[models.SyntheticCheck](
 		tx,
-		"SELECT "+syntheticCheckColumns+" FROM synthetic_checks WHERE id = :id",
+		"SELECT "+syntheticCheckColumns+" FROM synthetic_checks WHERE id = :id"+lock,
 		lit.P{"id": id},
 	)
 }

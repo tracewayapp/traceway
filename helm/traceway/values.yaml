@@ -194,8 +194,8 @@ oidc:
 # Set to "true" to disable username/password login (use with OIDC/OAuth only)
 disablePasswordLogin: "false"
 
-# Persistent volume for local session recordings and/or SQLite data.
-# Strongly recommended when variant=sqlite, variant=duckdb or storage.type=local.
+# Retains local blob storage and the databases of sqlite, duckdb and full installations.
+# See the All-in-One upgrade guide before replacing an existing full pod.
 persistence:
   enabled: false
   storageClass: ""

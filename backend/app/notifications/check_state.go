@@ -24,10 +24,8 @@ func RegisterPageResolver(resolver PageResolver) {
 	pageResolver = resolver
 }
 
-// OnCheckStateChange is the synthetics notifier (synthetics.RegisterNotifier
-// in cmd/run.go). It runs AFTER the state transaction committed and holds no
-// transaction: dispatch opens its own, and the SQLite main DB has a single
-// connection, so an ambient transaction here would deadlock.
+// OnCheckStateChange handles standalone transition notifications. The monitor
+// executor uses PersistCheckStateChange while it still owns the state transaction.
 func OnCheckStateChange(transition synthetics.StateTransition) {
 	ctx := context.Background()
 	defer traceway.Recover()
@@ -95,4 +93,60 @@ func OnCheckStateChange(transition synthetics.StateTransition) {
 // so recovery can find the page the down transition opened.
 func checkPageDedupToken(checkId int) string {
 	return fmt.Sprintf("check:%d", checkId)
+}
+
+// PersistCheckStateChange is called once per actual transition, under the run
+// claim. A process-local cooldown here would suppress a new outage if another
+// replica handled the intervening recovery.
+func PersistCheckStateChange(tx *sql.Tx, transition synthetics.StateTransition) (func(), error) {
+	rules, err := transactional.NotificationRuleRepository.FindEnabledEventRules(tx, transition.Check.ProjectId)
+	if err != nil {
+		return nil, err
+	}
+	var project *models.Project
+	var deliveries []transactionalRuleDelivery
+	recovered := transition.To == models.CheckStatusUp
+	for _, rule := range rules {
+		if rule.RuleType != "check_down" {
+			continue
+		}
+		if rule.SnoozedUntil != nil && rule.SnoozedUntil.After(transition.At) && !(recovered && rule.ChannelType == "escalation") {
+			continue
+		}
+		if project == nil {
+			project, err = transactional.ProjectRepository.FindById(tx, transition.Check.ProjectId)
+			if err != nil {
+				return nil, err
+			}
+			if project == nil {
+				return nil, fmt.Errorf("missing monitor project %s", transition.Check.ProjectId)
+			}
+		}
+		channel, err := transactional.NotificationChannelRepository.FindById(tx, rule.ChannelId)
+		if err != nil {
+			return nil, err
+		}
+		if channel == nil || !channel.Enabled {
+			continue
+		}
+		var msg Message
+		if recovered {
+			msg = buildCheckRecoveredMessage(&transition.Check, project.Name)
+		} else {
+			msg = buildCheckDownMessage(&transition.Check, transition.ErrorMsg, project.Name)
+		}
+		d := transactionalRuleDelivery{rule: rule}
+		if err := d.persist(tx, channel, prepareRuleMessage(rule, msg)); err != nil {
+			return nil, fmt.Errorf("persist check notification for rule %d: %w", rule.Id, err)
+		}
+		deliveries = append(deliveries, d)
+	}
+	return func() {
+		for _, d := range deliveries {
+			if !recovered {
+				cooldowns.recordFire(d.rule.Id)
+			}
+			d.afterCommit()
+		}
+	}, nil
 }

@@ -35,6 +35,12 @@ After starting, open `http://localhost/register` to create your first account. T
 
 The `traceway-storage` volume holds [blob storage](/server/storage): uploaded source maps, session recordings, and AI traces. Without it those files are lost when the container is recreated. To use S3 instead of a volume, see [Blob Storage](/server/storage).
 
+## Helm persistence and upgrades
+
+For the Helm chart, set `variant: full` and `persistence.enabled: true`. The claim holds local blob storage at its existing paths and the databases in separate directories, `.traceway-db/postgres` and `.traceway-db/clickhouse`. Size the claim for all three. The Deployment uses one replica and stops the old pod before starting its replacement. Allow for downtime during an upgrade.
+
+**Before upgrading a full installation from a chart that mounted its claim only at `/data`**, keep the old pod running until you have backed up PostgreSQL and ClickHouse to storage outside the pod and verified that both backups can be restored. Quiesce application writes for the final backup. Those older charts kept the databases outside the claim even when persistence was enabled. Restore both databases into the persistent installation before reopening it to traffic. Verify an existing project and its telemetry after a pod replacement. Keep the existing signing secret and any local blob storage.
+
 ## Build from Source
 
 Only needed if you want to run a custom or modified build. Create `traceway.env` as shown above first:

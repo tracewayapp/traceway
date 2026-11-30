@@ -196,7 +196,7 @@ The built-in trigger fires on every exception: it uploads the buffered breadcrum
 
 `recordAllSessions: true` streams the breadcrumbs and the replay of every session instead.
 
-Telemetry waiting to be sent is kept in memory. What is queued when the app is killed is lost; a failed upload is retried after 5, 30 and 120 seconds while the app runs.
+Telemetry waiting to be sent is kept in memory. What is queued when the app is killed is lost; while the app runs, an upload that got no answer (no connection) is tried again after 5 seconds, doubling to every 5 minutes, until the server answers, and one the server answered with a 429 or 5xx is retried after 5, 30 and 120 seconds. After a 401, 403 or 404 (a wrong token or address) uploads of that signal pause for a minute, doubling to 30 minutes while the server keeps refusing.
 
 The signal names, modes, triggers and limits are the browser, Flutter, Android and iOS SDKs', so one rule can target all of them. See the [settings reference](/learn/remote-config/reference#the-settings-document).
 
@@ -378,7 +378,7 @@ Every `XMLHttpRequest` is recorded as a client span with `http.request.method`, 
 
 ### Connect requests to backend traces
 
-To link a request to the spans of your backend, name the URLs that should receive the W3C `traceparent` header:
+To link a request to the spans of your backend, name the URLs that should receive the W3C `traceparent` header. A string names the URLs that start with it, and one that names a host names that host only:
 
 ```tsx
 <TracewayProvider token="YOUR_TOKEN" options={{ propagateTraceHeaderCorsUrls: ["https://api.example.com"] }}>

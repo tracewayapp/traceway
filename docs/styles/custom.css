@@ -261,6 +261,57 @@ html[class~="dark"] .nextra-nav-container-blur.nextra-nav-container-blur {
   background: transparent !important;
 }
 
+/* Learn's section headings and page rows share Nextra's flat menu list. */
+.nextra-sidebar-container ul:has(> li > .learn-section-toggle) {
+  gap: 0;
+}
+
+.nextra-sidebar-container li:has(> .learn-section-toggle) {
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.nextra-sidebar-container li:first-child:has(> .learn-section-toggle) {
+  margin-top: 0;
+}
+
+.nextra-sidebar-container .learn-section-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  color: var(--fg-1) !important;
+  font: 600 14px/20px var(--f-body);
+  text-align: start;
+}
+
+.learn-section-toggle svg {
+  width: 14px;
+  flex: none;
+  color: var(--fg-2);
+}
+
+.learn-section-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.nextra-sidebar-container ul:has(> li > .learn-section-toggle) > li:not(:has(> .learn-section-toggle)) {
+  margin-inline-start: 14px;
+}
+
+.nextra-sidebar-container :is(a, button):has(> .learn-page-title) {
+  padding-block: 3px;
+}
+
+@media (scripting: enabled) {
+  .nextra-sidebar-container li:has(> :is(a, button) > .learn-page-title[data-collapsed]) {
+    display: none;
+  }
+}
+
 /* Right TOC */
 nav.nextra-toc a {
   color: var(--fg-3) !important;
@@ -1267,10 +1318,12 @@ body[data-page^="protocol"] .nx-mx-auto.nx-flex > div.nx-w-64.nx-shrink-0 {
    and the wheel scrolls the page instead. `1 0 auto` still fills the container
    when the list is short, but lets the wrapper grow past it when the list is
    long, and `overflow: visible` hands the overflow to the scroll container. */
-.nextra-sidebar-container > :nth-child(2) > :nth-child(1) {
-  flex: 1 0 auto;
-  min-height: 0;
-  overflow: visible;
+@media (min-width: 768px) {
+  .nextra-sidebar-container > :nth-child(2) > :nth-child(1) {
+    flex: 1 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
 }
 
 /* Nextra's sticky-bottom panels (Edit-on-GitHub at the bottom of the TOC,

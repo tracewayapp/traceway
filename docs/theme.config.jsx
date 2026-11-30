@@ -1,6 +1,7 @@
 import { useRouter } from "next/router";
 import SdkSelector from "./components/SdkSelector";
 import HiddenItem from "./components/HiddenItem";
+import { LearnSidebarTitle } from "./components/LearnSidebar";
 import { useSdk } from "./components/SdkContext";
 import Holiday from "./components/Holiday";
 
@@ -96,7 +97,7 @@ export default {
         return <SdkGuard requiredSdk={requiredSdk}>{title}</SdkGuard>;
       }
 
-      return <>{title}</>;
+      return <LearnSidebarTitle title={title} type={type} route={route} />;
     },
   },
   toc: {

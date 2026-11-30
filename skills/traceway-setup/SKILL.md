@@ -415,7 +415,7 @@ The rules are evaluated in this order and the first match wins.
 | 2 | Root span, or a span whose parent is not in the same export batch | `SpanKind = SERVER` or `INTERNAL` with HTTP attributes | **Endpoint** |
 | 3 | Any span | `SpanKind = CONSUMER` | **Task** |
 | 4 | Root span | `SpanKind = INTERNAL` with a `console.command` attribute | **Task** (CLI command) |
-| 5 | Any span | Has any `gen_ai.*` attribute | **AI Trace** |
+| 5 | Any span | OpenInference kind `LLM`, or any `gen_ai.*` attribute without an OpenInference kind | **AI Trace** |
 | 6 | Non-root span | Has a parent span id | **Span** (child) |
 | 7 | Root span | Nothing above matched | **Dropped** (exceptions recorded on it still become Issues, unlinked) |
 
@@ -782,7 +782,7 @@ If "Analyze the Architecture" found model calls, instrument the model calls by f
 What that file establishes, in short:
 
 - **One span per model call** (one provider API request = one AI Trace row), kind `CLIENT`, named `{operation} {model}` as the GenAI conventions say, and always a span of its own. A span becomes an **AI Trace** when it carries at least one `gen_ai.*` attribute *and* matched none of the earlier classification rules, so `gen_ai.*` on the HTTP route span is ignored (it is an Endpoint), on a `CONSUMER` span too (it is a Task), and an `INTERNAL` span that records `exception.*` attributes is never promoted. Since calls happen inside a request or task, the span stays linked to its Endpoint or Task by trace ID.
-- **Traceway reads most of the GenAI conventions as written and differs in a few places**: content goes on `gen_ai.prompt` / `gen_ai.completion` rather than `gen_ai.input.messages` / `gen_ai.output.messages`, cost is `gen_ai.usage.input_cost` / `.output_cost` and yours to compute, `trace.name` is the grouping name, `user.id` is the customer, and tool or agent wrapper spans must carry no `gen_ai.*` attribute or they count as model calls. The full table is "Where Traceway differs from the spec" in `ai-usage.md`.
+- **Traceway reads most of the GenAI conventions as written and differs in a few places**: content can use `gen_ai.input.messages` / `gen_ai.output.messages` or the legacy prompt/completion fields, cost is `gen_ai.usage.input_cost` / `.output_cost` and yours to compute, `trace.name` is the grouping name, `user.id` is the customer, and wrapper spans without an OpenInference kind must carry no `gen_ai.*` attribute or they count as model calls. The full table is "Where Traceway differs from the spec" in `ai-usage.md`.
 - **Token counts are integer attributes and costs are doubles.** A number sent as a string is silently stored as 0, with no error on the export.
 - **Streaming**: end the span when the stream finishes, not when the call returns.
 

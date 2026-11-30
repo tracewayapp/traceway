@@ -11,7 +11,7 @@ All accepted spans are stored. Traceway additionally classifies spans by kind, a
 | HTTP SERVER entry point or root HTTP INTERNAL span without exception attributes | **Endpoint** (e.g., `GET /api/users`) |
 | `SpanKind = CONSUMER`, root or child | **Task** |
 | Root INTERNAL span with a `console.command` attribute | **Task** |
-| Any span with `gen_ai.*` attributes | **AI Trace** |
+| Model span using OpenTelemetry GenAI or OpenInference (`openinference.span.kind=LLM`) | **AI Trace** |
 | Any other root or child span | **Span** |
 | Event named `"exception"` on any span | **Issue** |
 

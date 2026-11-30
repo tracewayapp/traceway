@@ -14,7 +14,7 @@ Spans are classified by **kind and attributes**, not by whether they're a root s
 | 2 | HTTP SERVER span at a service entry point, or a root HTTP INTERNAL span | **Endpoint** |
 | 3 | `SpanKind = CONSUMER` (queue / messenger workers) | **Task** |
 | 4 | Root `INTERNAL` span with a `console.command` attribute (artisan commands, console runners) | **Task** |
-| 5 | Any remaining span with `gen_ai.*` attributes | **AI Trace** |
+| 5 | OpenInference span of kind `LLM`, or a span with `gen_ai.*` attributes and no OpenInference kind | **AI Trace** |
 | 6 | Any remaining span, root or child | **Span** |
 | - | Event named `"exception"` on any span | **Issue** (attributed to the owning entity) |
 

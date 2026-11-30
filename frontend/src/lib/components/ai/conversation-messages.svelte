@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolveHref } from '$lib/utils/links';
 	import ToolCallBlock from './tool-call-block.svelte';
 	import {
 		getMessageText,
@@ -41,15 +42,22 @@
 				<p class="mb-1 text-xs font-medium text-muted-foreground">
 					{getRoleLabel(msg.role)}
 				</p>
-				{#each getMessageImages(msg.content) as imageUrl, __index (__index)}
-					{#if imageUrl && !imageUrl.includes('REDACTED')}
+				{#each getMessageImages(msg.content) as image, __index (__index)}
+					{#if 'src' in image}
 						<div class="mb-2 max-w-sm">
 							<img
-								src={imageUrl}
+								src={image.src}
 								alt="Message attachment"
 								class="max-h-64 rounded-md border object-contain"
 							/>
 						</div>
+					{:else}
+						<a
+							{...{ href: resolveHref(image.href) }}
+							target="_blank"
+							rel="external noreferrer noopener"
+							class="mb-2 block text-sm text-primary underline">Open image on {image.host}</a
+						>
 					{/if}
 				{/each}
 				{#if getMessageText(msg.content)}

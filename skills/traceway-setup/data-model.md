@@ -35,7 +35,7 @@ For every incoming span, Traceway applies these rules in order:
 1. **Endpoint**: `SERVER` with HTTP attributes and no observed local HTTP SERVER ancestor before a remote/CLIENT/PRODUCER boundary; alternatively a root `INTERNAL` span with HTTP attributes. A missing parent cannot establish an HTTP ancestor. HTTP attributes are `http.request.method`, `http.method`, `http.route`, or `url.path`. See the carve-out below.
 2. **Task**: `SpanKind` is `CONSUMER`. This applies to ANY consumer span, root or not.
 3. **Task**: a root `INTERNAL` span with a `console.command` attribute (CLI command instrumentation, e.g. Laravel/Symfony console).
-4. **AI Trace**: the span has any attribute starting with `gen_ai.`.
+4. **AI Trace**: the span has OpenInference kind `LLM`, or it has no OpenInference kind and an attribute starting with `gen_ai.`.
 5. **Span only**: anything else. The span is stored with the trace id, span id and parent span id it arrived with, and that is all. It shows in the waterfall of whichever Endpoint, Task or AI Trace sits above it in its trace, which Traceway works out when the page is opened, not at ingest. So the order spans arrive in does not matter.
 6. **No page of its own**: a root span that matches none of the rules above gets no Endpoint, Task or AI Trace row. The span itself is still stored, and you can find it in the span explorer. If it carries an exception signal (an `exception` event or `exception.*` attributes), the exception becomes an Issue that records the span's trace id and span id.
 

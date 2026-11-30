@@ -38,7 +38,7 @@ A span lands in a top-level table when its kind or attributes match a rule. The 
 | `SpanKind = SERVER` / `INTERNAL` + HTTP attributes, and the span is an inbound entry point (root, or parent lives in a different process) | **Endpoint** |
 | `SpanKind = CONSUMER` (queue / messenger workers, root or child) | **Task** |
 | Root `INTERNAL` span with a `console.command` attribute (artisan / artisan-style runners) | **Task** |
-| Any span carrying `gen_ai.*` attributes (root or child) | **AI Trace** |
+| Model span using OpenTelemetry GenAI or OpenInference (`openinference.span.kind=LLM`), root or child | **AI Trace** |
 | `"exception"` event on any span | **Issue** (attributed to the owning entity above) |
 | Any other accepted span, including a root | **Span** in the waterfall, with its original trace/span/parent IDs |
 

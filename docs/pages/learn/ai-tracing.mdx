@@ -1,6 +1,6 @@
 # AI Tracing
 
-**AI Tracing** lets you monitor LLM and AI model calls across your application. Every API call to an AI provider, whether it's OpenAI, Anthropic, Cohere, or any model routed through OpenRouter, is captured as an AI trace with full cost, token usage, and conversation data.
+**AI Tracing** shows model calls from OpenTelemetry GenAI and OpenInference instrumentation. Each call includes its duration and the model, token usage, cost, and conversation content the application reports.
 
 ## Why AI Observability Matters
 
@@ -38,17 +38,19 @@ Every AI trace records:
 
 ## How It Works
 
-AI traces are ingested via the [OpenTelemetry](/client/otel) OTLP/HTTP endpoint. Any span carrying `gen_ai.*` semantic convention attributes is promoted to an AI trace, **regardless of whether it's a root span or a child** of an HTTP request, queue job, or scheduled task. This matters in practice: most LLM calls happen inside a request handler, so the gen_ai span is a child of a SERVER span. Traceway captures both.
+Send spans to a backend project's [OpenTelemetry OTLP/HTTP endpoint](/client/otel). Traceway recognizes two conventions for model calls:
 
-One caveat: `gen_ai.*` is checked last. A span that already looks like an endpoint or a task wins first, so a SERVER span with HTTP attributes becomes an Endpoint and a `CONSUMER` span becomes a Task, even when both carry `gen_ai.*`. Neither reaches AI Traces. Put every model call on its own child span and the rule always matches. See [Traces](/client/otel/traces) for the full ordered list.
+| | OpenTelemetry GenAI | OpenInference |
+|---|---|---|
+| Identify the span | A span with `gen_ai.*` attributes | `openinference.span.kind=LLM` |
+| Model and provider | `gen_ai.request.model`, `gen_ai.provider.name` | `llm.model_name` or `llm.request.model_name`, `llm.provider` |
+| Usage | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `llm.token_count.prompt`, `llm.token_count.completion` |
+| Reported USD cost | `gen_ai.usage.input_cost`, `gen_ai.usage.output_cost`, `gen_ai.usage.total_cost` | `llm.cost.prompt`, `llm.cost.completion`, `llm.cost.total` |
+| Captured chat | `gen_ai.input.messages`, `gen_ai.output.messages`, or the older `gen_ai.prompt` and `gen_ai.completion` | Indexed `llm.input_messages.*` and `llm.output_messages.*`, with `input.value` and `output.value` as fallbacks |
 
-The data flow:
+Put the model call on its own span inside the request or job. The endpoint and task [classification rules](/client/otel/traces) run first. When a span carries an OpenInference kind, only `LLM` counts as a model call, even if the SDK also emits GenAI attributes. For example, an agent that retrieves a document, makes one model call, and executes a tool produces four linked spans and one AI turn. On a dual-format model span, GenAI fields take precedence and OpenInference fills missing fields.
 
-1. **OTLP span arrives.** From an AI provider broadcast (e.g. [OpenRouter](/client/openrouter)) or your own SDK instrumentation. The span contains `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.total_cost`, and other standardized attributes.
-2. **Traceway promotes the span by attributes, not by position.** If a span has `gen_ai.*` attributes, it lands in the AI Traces table. The row id is derived from the project, trace id and span id, so re-exporting a span produces the same id, and a request handler and the LLM call it made each get their own row without collision.
-3. **Conversation content stored separately.** The full prompt and completion are stored in object storage (S3 or local filesystem) to keep the database lean.
-4. **Linked across the trace.** An AI trace keeps the OTel trace id of its span, so a child AI trace and its parent endpoint show up together in the distributed-trace view with no extra configuration.
-5. **Dashboard shows aggregated view.** AI traces are grouped by trace name (your agent or workflow identifier), with drill-down to individual calls. Groups containing non-root calls are flagged with a **Non-root** chip.
+Traceway groups calls by trace name. The call detail links back to the trace and loads any captured prompt and completion from object storage. Leave content capture off in your instrumentation to report timing and usage alone.
 
 ## Three-Level Drill-Down
 
@@ -141,12 +143,31 @@ This means:
 
 ## Supported Providers
 
-Any AI provider or gateway that exports OTLP traces with `gen_ai.*` semantic convention attributes works with Traceway. Currently tested:
-
-| Provider | Integration |
-|----------|-------------|
+| Source | Integration |
+|--------|-------------|
 | [OpenRouter](/client/openrouter) | Native OTLP export via Observability settings |
-| Any OpenTelemetry-instrumented app | Via `gen_ai.*` semantic conventions |
+| OpenTelemetry GenAI | Export the model-call spans through your existing OTLP/HTTP exporter |
+| [OpenInference](https://github.com/Arize-ai/openinference) | Use your framework's OpenInference instrumentor and the same exporter. Traceway reads its native attributes directly. |
+
+### Connect an OpenInference application
+
+Configure the instrumented backend application's OTLP/HTTP trace exporter with your **OpenTelemetry** project's token. For a self-hosted instance, replace the host with your instance's URL.
+
+```bash
+export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://cloud.tracewayapp.com/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer%20${TRACEWAY_PROJECT_TOKEN}"
+```
+
+For example, in a Python service that already configures an OTLP/HTTP `TracerProvider`, install `openinference-instrumentation-openai` and register it once during startup, before the first OpenAI client call:
+
+```python
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+OpenAIInstrumentor().instrument(tracer_provider=provider)
+```
+
+Make one model call, open **AI Traces**, and select the call to inspect its usage. Open the same trace in **Spans** to see the surrounding steps. Set OpenInference's `session.id` across turns to group them in **Conversations** and `user.id` to group them in **Users**.
 
 ## Getting Started
 

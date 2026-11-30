@@ -174,15 +174,16 @@ func convertTraces(ctx context.Context, existingProject *models.Project, project
 				t.IsRoot = parentSpanId == ""
 				result.Tasks = append(result.Tasks, t)
 			case entityAiTrace:
+				aiAttrs := indexAIAttributes(spanAttrs)
 				aiTrace := buildAiTrace(
-					id, projectId, span, spanAttrs, allAttrs,
+					id, projectId, span, aiAttrs, allAttrs,
 					recordedStart, duration, serverName, appVersion,
 				)
 				aiTrace.TraceId, aiTrace.SpanId, aiTrace.ParentSpanId = traceId, spanId, parentSpanId
 				aiTrace.IsRoot = parentSpanId == ""
 				aiTrace.ConversationId = resolveConversationId(spanAttrs, resourceAttrs, traceId)
 				var convInput, convOutput string
-				if conv := extractConversation(spanAttrs, projectId, id); conv != nil {
+				if conv := extractConversation(aiAttrs, projectId, id); conv != nil {
 					convInput, convOutput = conv.Input, conv.Output
 					result.AiConversations = append(result.AiConversations, *conv)
 				}
@@ -283,7 +284,7 @@ func classifySpan(span *tracepb.Span, parentOf func(*tracepb.Span) *tracepb.Span
 	if span.Kind == tracepb.Span_SPAN_KIND_INTERNAL && len(span.ParentSpanId) == 0 && getStringAttribute(attrs, "console.command") != "" {
 		return entityTask
 	}
-	if hasGenAiAttributes(attrs) {
+	if isModelSpan(attrs) {
 		return entityAiTrace
 	}
 	return entityNone
@@ -622,65 +623,59 @@ func buildHoneycombStackTrace(excType, excMessage string, eventAttrs []*commonpb
 	return strings.TrimRight(b.String(), "\n"), true
 }
 
-func hasGenAiAttributes(attrs []*commonpb.KeyValue) bool {
+func isModelSpan(attrs []*commonpb.KeyValue) bool {
+	var genAI bool
 	for _, kv := range attrs {
-		if strings.HasPrefix(kv.Key, "gen_ai.") {
-			return true
+		if kv.Key == "openinference.span.kind" && kv.Value.GetStringValue() != "" {
+			// Dual emitters also put gen_ai.* on agent and tool spans.
+			return kv.Value.GetStringValue() == "LLM"
 		}
+		genAI = genAI || strings.HasPrefix(kv.Key, "gen_ai.")
 	}
-	return false
+	return genAI
 }
 
 func buildAiTrace(
 	id, projectId uuid.UUID,
 	span *tracepb.Span,
-	attrs []*commonpb.KeyValue,
+	attrs aiAttributes,
 	allAttrs map[string]string,
 	startTime time.Time,
 	duration time.Duration,
 	serverName, appVersion string,
 ) models.AiTrace {
-	model := getStringAttribute(attrs, "gen_ai.request.model")
-	responseModel := getStringAttribute(attrs, "gen_ai.response.model")
-	provider := getStringAttribute(attrs, "gen_ai.system")
-	if provider == "" {
-		provider = getStringAttribute(attrs, "gen_ai.provider.name")
-	}
-	operation := getStringAttribute(attrs, "gen_ai.operation.name")
+	model := attrs.text("gen_ai.request.model", "llm.request.model_name", "llm.model_name")
+	responseModel := attrs.text("gen_ai.response.model", "llm.response.model_name")
+	provider := attrs.text("gen_ai.system", "gen_ai.provider.name", "llm.provider", "llm.system")
+	operation := attrs.text("gen_ai.operation.name")
 
-	inputTokens, _ := getIntAttribute(attrs, "gen_ai.usage.input_tokens")
-	outputTokens, _ := getIntAttribute(attrs, "gen_ai.usage.output_tokens")
-	totalTokens, hasTotalTokens := getIntAttribute(attrs, "gen_ai.usage.total_tokens")
+	inputTokens, _ := attrs.integer("gen_ai.usage.input_tokens", "llm.token_count.prompt")
+	outputTokens, _ := attrs.integer("gen_ai.usage.output_tokens", "llm.token_count.completion")
+	totalTokens, hasTotalTokens := attrs.integer("gen_ai.usage.total_tokens", "llm.token_count.total")
 	if !hasTotalTokens {
 		totalTokens = inputTokens + outputTokens
 	}
-	cachedTokens, hasCachedTokens := getIntAttribute(attrs, "gen_ai.usage.cache_read.input_tokens")
-	if !hasCachedTokens {
-		cachedTokens, _ = getIntAttribute(attrs, "gen_ai.usage.input_tokens.cached")
-	}
-	reasoningTokens, hasReasoningTokens := getIntAttribute(attrs, "gen_ai.usage.reasoning.output_tokens")
-	if !hasReasoningTokens {
-		reasoningTokens, _ = getIntAttribute(attrs, "gen_ai.usage.output_tokens.reasoning")
-	}
+	cachedTokens, _ := attrs.integer("gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.input_tokens.cached", "llm.token_count.prompt_details.cache_read", "llm.token_count.prompt_details.cache_input")
+	reasoningTokens, _ := attrs.integer("gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.output_tokens.reasoning", "llm.token_count.completion_details.reasoning")
 
-	inputCost := getFloatAttribute(attrs, "gen_ai.usage.input_cost")
-	outputCost := getFloatAttribute(attrs, "gen_ai.usage.output_cost")
-	totalCost := getFloatAttribute(attrs, "gen_ai.usage.total_cost")
-	if totalCost == 0 {
+	inputCost, _ := attrs.cost("gen_ai.usage.input_cost", "llm.cost.prompt")
+	outputCost, _ := attrs.cost("gen_ai.usage.output_cost", "llm.cost.completion")
+	totalCost, hasTotalCost := attrs.cost("gen_ai.usage.total_cost", "llm.cost.total")
+	if !hasTotalCost {
 		totalCost = inputCost + outputCost
 	}
 
-	traceName := getStringAttribute(attrs, "trace.name")
+	traceName := attrs.text("trace.name")
 	if traceName == "" {
 		traceName = span.Name
 	}
-
-	userId := getStringAttribute(attrs, "user.id")
-	finishReason := getStringAttribute(attrs, "gen_ai.response.finish_reason")
+	userId := attrs.text("user.id")
+	finishReason := attrs.text("gen_ai.response.finish_reason")
 	if finishReason == "" {
-		// finish_reasons is an array attribute in the OTel gen_ai conventions;
-		// getStringValues handles both the scalar and array encodings.
-		finishReason = strings.Join(getStringValues(attrs, "gen_ai.response.finish_reasons"), ",")
+		finishReason = strings.Join(getStringValues(span.Attributes, "gen_ai.response.finish_reasons"), ",")
+	}
+	if finishReason == "" {
+		finishReason = attrs.text("llm.finish_reason")
 	}
 
 	statusCode := uint8(span.Status.GetCode())
@@ -725,6 +720,8 @@ var standardAiAttrPrefixes = []string{
 	"gen_ai.usage.",
 	"gen_ai.prompt",
 	"gen_ai.completion",
+	"gen_ai.input.messages",
+	"gen_ai.output.messages",
 	"gen_ai.response.finish_reason",
 	"gen_ai.response.finish_reasons",
 	"gen_ai.conversation.id",
@@ -742,7 +739,11 @@ func filterNonStandardAiAttrs(allAttrs map[string]string) map[string]string {
 		return nil
 	}
 	result := make(map[string]string)
+	openInference := allAttrs["openinference.span.kind"] == "LLM"
 	for k, v := range allAttrs {
+		if openInference && isOpenInferenceContent(k) {
+			continue
+		}
 		standard := false
 		for _, prefix := range standardAiAttrPrefixes {
 			if k == prefix || strings.HasPrefix(k, prefix) {
@@ -760,22 +761,9 @@ func filterNonStandardAiAttrs(allAttrs map[string]string) map[string]string {
 	return result
 }
 
-func extractConversation(attrs []*commonpb.KeyValue, projectId, traceId uuid.UUID) *aiTraceConversation {
-	input := getStringAttribute(attrs, "gen_ai.prompt")
-	if input == "" {
-		input = getStringAttribute(attrs, "trace.input")
-	}
-	if input == "" {
-		input = getStringAttribute(attrs, "span.input")
-	}
-
-	output := getStringAttribute(attrs, "gen_ai.completion")
-	if output == "" {
-		output = getStringAttribute(attrs, "trace.output")
-	}
-	if output == "" {
-		output = getStringAttribute(attrs, "span.output")
-	}
+func extractConversation(attrs aiAttributes, projectId, traceId uuid.UUID) *aiTraceConversation {
+	input := attrs.conversationSide("input", "gen_ai.prompt")
+	output := attrs.conversationSide("output", "gen_ai.completion")
 
 	if input == "" && output == "" {
 		return nil

@@ -117,8 +117,64 @@ function normalizeMessage(value: unknown): ChatMessage | null {
 	};
 }
 
-function extractOutputMessage(output: string): ChatMessage | null {
-	const outputParsed = tryParseJson(output);
+function genAiMessages(value: JsonRecord): ChatMessage[] {
+	const role = asString(value.role);
+	if (!role || !Array.isArray(value.parts)) return [];
+	const messages: ChatMessage[] = [];
+	let content: ContentPart[] = [];
+	let calls: ToolCall[] = [];
+	const flush = () => {
+		if (!content.length && !calls.length) return;
+		const message: ChatMessage = {
+			role,
+			content:
+				content.length === 1 && content[0].type === 'text' ? (content[0].text ?? '') : content
+		};
+		if (calls.length) message.toolCalls = calls;
+		messages.push(message);
+		content = [];
+		calls = [];
+	};
+	for (const part of value.parts) {
+		if (!isRecord(part)) continue;
+		switch (part.type) {
+			case 'tool_call':
+				calls.push(...(normalizeOpenAiToolCalls([part]) ?? []));
+				break;
+			case 'tool_call_response':
+				flush();
+				messages.push({
+					role: 'tool',
+					toolCallId: asString(part.id),
+					content: asString(part.response) ?? JSON.stringify(part.response ?? '')
+				});
+				break;
+			case 'text':
+				content.push({ type: 'text', text: asString(part.content) });
+				break;
+			default:
+				if (part.type === 'uri' && part.modality === 'image' && typeof part.uri === 'string') {
+					content.push({ type: 'image_url', image_url: { url: part.uri } });
+				} else {
+					content.push({ type: 'text', text: JSON.stringify(part) });
+				}
+		}
+	}
+	flush();
+	return messages;
+}
+
+function extractOutputMessages(output: string): ChatMessage[] {
+	const parsed = tryParseJson(output);
+	if (Array.isArray(parsed)) {
+		const messages = parsed.filter(isRecord).flatMap(genAiMessages);
+		if (messages.length) return messages;
+	}
+	const message = extractOutputMessage(output, parsed);
+	return message ? [message] : [];
+}
+
+function extractOutputMessage(output: string, outputParsed: unknown): ChatMessage | null {
 	if (!isRecord(outputParsed)) {
 		return output.trim()
 			? { role: 'assistant', content: typeof outputParsed === 'string' ? outputParsed : output }
@@ -169,6 +225,10 @@ export function parseInputMessages(input: string): ChatMessage[] | null {
 		if (message) messages.push(message);
 	};
 	for (const msg of inputMessages) {
+		if (isRecord(msg) && Array.isArray(msg.parts)) {
+			messages.push(...genAiMessages(msg));
+			continue;
+		}
 		if (!isRecord(msg) || msg.role !== 'user' || !Array.isArray(msg.content)) {
 			append(msg);
 			continue;
@@ -193,10 +253,10 @@ export function extractMessages(input: string, output: string): ChatMessage[] | 
 		parseInputMessages(input) ??
 		(input.trim() ? [{ role: 'user', content: formatConversationContent(input) }] : []);
 
-	const outputMessage =
-		extractOutputMessage(output) ??
-		(output.trim() ? { role: 'assistant', content: formatConversationContent(output) } : null);
-	if (outputMessage) messages.push(outputMessage);
+	const answers = extractOutputMessages(output);
+	if (answers.length) messages.push(...answers);
+	else if (output.trim())
+		messages.push({ role: 'assistant', content: formatConversationContent(output) });
 
 	return messages.length > 0 ? messages : null;
 }
@@ -251,7 +311,10 @@ export function buildConversationTimeline(turns: ConversationTurn[]): TimelineEn
 			entries.push({ kind: 'message', message });
 		}
 
-		const outputMessage = extractOutputMessage(turn.output);
+		const answers = extractOutputMessages(turn.output);
+		// Alternative model choices have separate histories. Show them in the per-turn view.
+		if (answers.length > 1) return null;
+		const outputMessage = answers[0];
 		if (turn.output.trim() && !outputMessage) return null;
 		if (outputMessage) {
 			entries.push({ kind: 'message', message: outputMessage });
@@ -278,11 +341,26 @@ export function getMessageText(content: string | ContentPart[]): string {
 	return '';
 }
 
-export function getMessageImages(content: string | ContentPart[]): string[] {
+type MessageImage = { src: string } | { href: string; host: string };
+
+export function getMessageImages(content: string | ContentPart[]): MessageImage[] {
 	if (!Array.isArray(content)) return [];
-	return content
-		.filter((p) => p.type === 'image_url' && p.image_url?.url)
-		.map((p) => p.image_url!.url);
+	const images: MessageImage[] = [];
+	for (const part of content) {
+		const url = part.image_url?.url;
+		if (part.type !== 'image_url' || !url || url.includes('REDACTED')) continue;
+		if (/^data:image\/(?:png|jpeg|gif|webp|avif|bmp);base64,/i.test(url)) {
+			images.push({ src: url });
+		} else if (/^https?:\/\//i.test(url)) {
+			try {
+				const { href, host } = new URL(url);
+				images.push({ href, host });
+			} catch {
+				// A partial URL can survive truncation during telemetry export.
+			}
+		}
+	}
+	return images;
 }
 
 export function getRoleLabel(role: string): string {

@@ -215,7 +215,7 @@ Each accepted span appears in **Spans**. Traceway also identifies endpoints, tas
 | Any CONSUMER-kind span (Celery `run/...`) | **Task**, named after the span |
 | Root INTERNAL span with a `console.command` attribute | **Task**, named after the span |
 | Any non-root span | A child in the trace waterfall |
-| Any span with `gen_ai.*` attributes | **AI trace** |
+| Model span using OpenTelemetry GenAI or OpenInference (`openinference.span.kind=LLM`) | **AI trace** |
 | Root INTERNAL span with none of the above | Root in the trace waterfall |
 
 For a script, cron entry or management command, pass `kind=SpanKind.CONSUMER` to list the run as a Task. See [Tasks](/client/otel/django/tasks#cron-jobs-scripts-and-management-commands).

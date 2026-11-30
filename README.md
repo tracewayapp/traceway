@@ -61,7 +61,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Release regressions**: one alert when a release gets slower
 - **Session replay**: web, Flutter, iOS, Android
 - **Remote SDK config**: change what clients collect, no new build
-- **AI tracing**: GenAI OpenTelemetry support, cost, tokens, latency per model
+- **AI tracing**: OpenTelemetry GenAI and OpenInference support, with cost, tokens, and latency per model
 - **AI conversations**: chat replay with tool calls, per-user analytics
 - **AI outlier finder**: conversations above P95 cost or length
 - **AI anomaly alerts**: runaway cost per call or conversation, flagged content
@@ -228,7 +228,7 @@ A full-stack framework has two halves and two Traceway projects. Next.js and Rem
 
 ### AI
 
-Traceway supports the OpenTelemetry GenAI semantic conventions. Any span with `gen_ai.*` attributes becomes an AI trace, from any SDK or framework that emits them.
+Traceway supports both OpenTelemetry GenAI and OpenInference over OTLP/HTTP. Model calls appear in **AI Traces** with the usage, cost, and conversation content your instrumentation supplies. OpenInference agent, retrieval, and tool steps appear alongside the model call in the span waterfall.
 
 <table>
 <tbody>

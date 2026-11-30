@@ -269,7 +269,7 @@ func TestHasHTTPAttributes(t *testing.T) {
 	}
 }
 
-func TestHasGenAiAttributes(t *testing.T) {
+func TestIsModelSpan(t *testing.T) {
 	tests := []struct {
 		name  string
 		attrs []*commonpb.KeyValue
@@ -277,13 +277,17 @@ func TestHasGenAiAttributes(t *testing.T) {
 	}{
 		{"with gen_ai.request.model", makeAttrs("gen_ai.request.model", "gpt-4"), true},
 		{"with gen_ai.usage.input_tokens", makeAttrs("gen_ai.usage.input_tokens", "50"), true},
+		{"OpenInference LLM", makeAttrs("openinference.span.kind", "LLM"), true},
+		{"OpenInference tool", makeAttrs("openinference.span.kind", "TOOL"), false},
+		{"dual-format agent", []*commonpb.KeyValue{strKV("gen_ai.operation.name", "invoke_agent"), strKV("openinference.span.kind", "AGENT")}, false},
+		{"dual-format retriever", []*commonpb.KeyValue{strKV("openinference.span.kind", "RETRIEVER"), strKV("gen_ai.conversation.id", "session")}, false},
 		{"without gen_ai", makeAttrs("http.route", "/api"), false},
 		{"empty", nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hasGenAiAttributes(tt.attrs); got != tt.want {
-				t.Errorf("hasGenAiAttributes() = %v, want %v", got, tt.want)
+			if got := isModelSpan(tt.attrs); got != tt.want {
+				t.Errorf("isModelSpan() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -404,7 +408,7 @@ func TestExtractConversation(t *testing.T) {
 			makeAttrs("gen_ai.prompt", `{"messages":[{"role":"user","content":"hello"}]}`),
 			makeAttrs("gen_ai.completion", `{"choices":[{"message":{"content":"hi"}}]}`)...,
 		)
-		conv := extractConversation(attrs, testProjectId, uuid.New())
+		conv := extractConversation(indexAIAttributes(attrs), testProjectId, uuid.New())
 		if conv == nil {
 			t.Fatal("expected conversation, got nil")
 		}
@@ -415,7 +419,7 @@ func TestExtractConversation(t *testing.T) {
 
 	t.Run("without prompt or completion", func(t *testing.T) {
 		attrs := makeAttrs("gen_ai.request.model", "gpt-4")
-		conv := extractConversation(attrs, testProjectId, uuid.New())
+		conv := extractConversation(indexAIAttributes(attrs), testProjectId, uuid.New())
 		if conv != nil {
 			t.Error("expected nil conversation")
 		}
@@ -866,7 +870,7 @@ func TestBuildAiTraceCachedAndReasoningTokens(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			trace := buildAiTrace(uuid.New(), testProjectId, &tracepb.Span{Name: "chat", Status: &tracepb.Status{}}, tc.attrs, nil, time.Now(), time.Second, "", "")
+			trace := buildAiTrace(uuid.New(), testProjectId, &tracepb.Span{Name: "chat", Status: &tracepb.Status{}}, indexAIAttributes(tc.attrs), nil, time.Now(), time.Second, "", "")
 			if trace.CachedTokens != 40 {
 				t.Errorf("CachedTokens = %d, want 40", trace.CachedTokens)
 			}

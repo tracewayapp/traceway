@@ -2,9 +2,9 @@
 
 import { Callout } from "nextra/components";
 
-The [Traceway AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent) answers production errors with pull requests. It runs on your own machine or a server you control, watches Traceway, and when a new error is reported it starts Claude Code or Codex in a fresh git worktree of your code. The coding tool finds the root cause with the [traceway CLI](/learn/cli), proves a fix with your tests, and the agent opens a draft pull request that explains what happened. When the cause is not in the code, such as infrastructure or a dependency, it opens a GitHub issue instead. If the error paged someone, the agent acknowledges the page once the pull request is open; when it cannot fix the error, the page keeps escalating to people.
+The [Traceway AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent) answers production errors with pull requests. It runs on your own machine or a server you control, watches Traceway, and when a new error is reported it starts Claude Code or Codex in a fresh git worktree of your code. The coding tool finds the root cause with the [traceway CLI](/learn/cli), proves a fix with your tests, and the agent opens a pull request that explains what happened. When the cause is not in the code, such as infrastructure or a dependency, it opens a GitHub issue instead. If the error paged someone, the agent acknowledges the page once the pull request is open; when it cannot fix the error, the page keeps escalating to people.
 
-The agent never merges anything. Pull requests open as drafts, so a person still decides what ships.
+The agent leaves merging to your team.
 
 | | AI SRE agent | [Auto-Fix](/learn/auto-fix) |
 |---|---|---|
@@ -102,14 +102,29 @@ traceway:
   profile: sre               # the profile you logged `traceway` in with
   write_profile: sre         # the profile you logged `traceway-write` in with
 
+forge:
+  draft_prs: false             # open PRs ready for review (default: true)
+
 projects:
   - traceway_project: My Backend          # project name or id in Traceway
     repos:
       - path: ~/code/my-backend           # local checkout of its code
         allowed_commands: ["go test ./..."]   # what the agent may run to prove a fix
+      - path: ~/code/my-frontend
+        allowed_commands: ["npm test"]
 ```
 
+The first entry in each project's `repos` list determines where the agent opens GitHub issues.
+The coding tool also starts in that repository's worktree. In this example, issues go to
+`my-backend`. A fix that changes only `my-frontend` opens a PR there. A fix that changes both
+repositories opens one PR in each.
+
+Pull requests are drafts by default. Set `forge.draft_prs` to `false`, as above, to open every
+new PR ready for review across all configured projects.
+
 `traceway-sre-agent config` shows which config file is in use and ends with `It loads without errors.` when it is valid.
+
+If the service is already running, let active jobs finish, then run `traceway-sre-agent service install` again to load the updated config.
 
 ### Check and start it
 
@@ -125,7 +140,7 @@ traceway-sre-agent service install    # run in the background, start at login
 The service log is `~/.local/state/traceway-sre-agent/logs/service.log`. Its first lines name the sources in use:
 
 ```
-INFO polling every 30s, https://cloud.tracewayapp.com: My Backend -> 1 repo(s) tool="Claude Code" model="opus" effort="high" sources=[Pages, AlertHistory]
+INFO polling every 30s, https://cloud.tracewayapp.com: My Backend -> 2 repo(s) tool="Claude Code" model="opus" effort="high" sources=[Pages, AlertHistory]
 ```
 
 To see what the agent would do with the notifications pending right now, without running the coding tool, pushing or opening anything:

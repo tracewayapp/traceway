@@ -183,6 +183,16 @@ func (e *endpointRepository) CountBetween(ctx context.Context, projectId uuid.UU
 	return int64(result.Count), nil
 }
 
+func (e *endpointRepository) ExistsBetween(ctx context.Context, projectId uuid.UUID, start, end time.Time) (bool, error) {
+	result, err := lit.SelectSingleNamed[models.CountResult](shared.Traced(ctx, db.TelemetryDB),
+		"SELECT COUNT(*) AS count FROM (SELECT 1 FROM endpoints_v2 WHERE project_id = :project_id AND recorded_at >= :from AND recorded_at <= :to LIMIT 1)",
+		lit.P{"project_id": projectId, "from": sqlitetypes.NewSQLiteTime(start), "to": sqlitetypes.NewSQLiteTime(end)})
+	if err != nil {
+		return false, err
+	}
+	return result != nil && result.Count > 0, nil
+}
+
 func (e *endpointRepository) FindAll(ctx context.Context, projectId uuid.UUID, fromDate, toDate time.Time, page, pageSize int, orderBy string) ([]models.Endpoint, int64, error) {
 	params := lit.P{"project_id": projectId, "from": sqlitetypes.NewSQLiteTime(fromDate), "to": sqlitetypes.NewSQLiteTime(toDate)}
 

@@ -74,18 +74,16 @@ func TestProjectDataQueryComparisonLive(t *testing.T) {
 		has   func(context.Context, uuid.UUID, time.Time) (bool, error)
 		count func(context.Context, uuid.UUID, time.Time, time.Time) (int64, error)
 	}
-	// This candidate stays in the experiment: the empty-project measurements
-	// do not establish a fix for the production timeout.
-	candidate := func(table string) func(context.Context, uuid.UUID, time.Time) (bool, error) {
+	// The heavy project is the production case: a count reads all of its rows,
+	// the existence check stops at the first one.
+	upTo := func(exists func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error)) func(context.Context, uuid.UUID, time.Time) (bool, error) {
 		return func(ctx context.Context, project uuid.UUID, cutoff time.Time) (bool, error) {
-			var exists uint8
-			err := conn.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE project_id = ? AND recorded_at <= ? LIMIT 1)", project, cutoff).Scan(&exists)
-			return exists != 0, err
+			return exists(ctx, project, time.Time{}, cutoff)
 		}
 	}
 	repos := []repository{
-		{"endpoints_v2", 5100000, candidate("endpoints_v2"), EndpointRepository.CountBetween},
-		{"exceptions_v2", 510000, candidate("exceptions_v2"), ExceptionStackTraceRepository.CountBetween},
+		{"endpoints_v2", 5100000, upTo(EndpointRepository.ExistsBetween), EndpointRepository.CountBetween},
+		{"exceptions_v2", 510000, upTo(ExceptionStackTraceRepository.ExistsBetween), ExceptionStackTraceRepository.CountBetween},
 	}
 	for _, repo := range repos {
 		t.Run(repo.table, func(t *testing.T) {

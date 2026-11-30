@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Where ingestion got faster · Traceway</title>
-<meta name="description" content="A measured comparison of Traceway's OTLP decoder and SQLite writers for traces, logs and metric points.">
+<title>Lower heap allocation during ingestion · Traceway</title>
+<meta name="description" content="Go heap bytes allocated per OTLP trace and log batch on DuckDB, ClickHouse and SQLite.">
 <link rel="icon" href="data:,">
 <style>
 :root { color-scheme:light; --paper:#f8faf6; --white:#fff; --ink:#182c25; --mute:#4c6358; --line:#d2ded4; --forest:#153c33; --green:#075b46; --mint:#b9f3c8; --mono:'IBM Plex Mono',ui-monospace,monospace; --sans:Inter,system-ui,sans-serif }
@@ -43,14 +43,8 @@ select { cursor:pointer; max-width:100%; font:550 13px/1.5 var(--sans); color:wh
 .bar-label output { color:white; font:500 13px/1.5 var(--mono) }
 .track { background:#33574b; border-radius:2px; height:9px; overflow:hidden }
 .fill { height:100%; background:#a2b5a8 }
-.bar-row:nth-child(2) .fill { background:#86c5a1 }
-.bar-row:nth-child(3) .fill { background:#b7f6ba }
+.bar-row:nth-child(2) .fill { background:#b7f6ba }
 .panel figcaption { min-height:3em; font-size:12px; line-height:1.48; color:#def0e2; padding-top:16px }
-.outcomes { margin:0; border-block:1px solid var(--line); display:grid; grid-template-columns:repeat(3,1fr); padding-block:24px }
-.outcomes div { padding-inline:28px; border-left:1px solid var(--line); display:flex; flex-direction:column-reverse; align-items:flex-start; justify-content:flex-end }
-.outcomes div:first-child { border:0; padding-left:0 }
-.outcomes dt { color:var(--mute); font-size:14px; line-height:1.35 }
-.outcomes dd { margin:0 0 4px; font-weight:580; font-size:clamp(28px,3vw,42px); letter-spacing:-.055em; color:var(--green); line-height:1.15 }
 .section { padding-block:53px; border-bottom:1px solid var(--line) }
 .section-intro { max-width:800px; margin:12px 0 24px; color:var(--mute) }
 .control-test { display:grid; grid-template-columns:.94fr 1.06fr; gap:clamp(26px,5vw,70px); align-items:start }
@@ -112,9 +106,6 @@ footer { color:var(--mute); padding-block:24px 38px; display:flex; justify-conte
  h1 { font-size:clamp(48px,11vw,70px) }
  .hero .intro { margin-top:14px }
  .kicker { margin-bottom:12px }
- .outcomes { gap:8px; padding-block:17px }
- .outcomes div { padding-inline:9px 0 }
- .outcomes dt { font-size:12px }
  .diff-grid { grid-template-columns:1fr }
  .trace-note { gap:10px }
  .section { padding-block:34px }
@@ -147,78 +138,56 @@ footer { color:var(--mute); padding-block:24px 38px; display:flex; justify-conte
 <section class="hero" aria-labelledby="title">
   <div>
     <p class="kicker">Backend engineering / Performance report</p>
-    <h1 id="title">Where ingestion got faster</h1>
-    <p class="intro">Writing 256 metric points went from 5.45 to 3.32 ms on SQLite. Traces saw a different gain. A gzipped batch allocated 32% fewer bytes, while stored span throughput stayed close to baseline.</p>
-    <a class="jump" href="#why">Why the metric writer gained 64% <span aria-hidden="true">↓</span></a>
+    <h1 id="title">Lower heap allocation during ingestion</h1>
+    <p class="intro">Sending 256 spans to DuckDB now allocates 17% fewer Go heap bytes in the backend. With ClickHouse the reduction is 13%. Log batches show larger savings on both stores.</p>
+    <a class="jump" href="#changes">Where the allocations went <span aria-hidden="true">↓</span></a>
   </div>
   <figure class="panel" aria-labelledby="chart-title">
-    <h2 id="chart-title">Trace benchmark</h2>
+    <h2 id="chart-title">Go heap bytes per batch</h2>
     <div class="controls">
-      <label for="stage">Request path<select id="stage"><option value="sqlite/gzip">SQLite write · gzip</option><option value="sqlite/plain">SQLite write · plain</option><option value="decode/gzip">Decode only · gzip</option><option value="decode/plain">Decode only · plain</option></select></label>
-      <label for="measure">Measure<select id="measure"><option value="heap">Allocated bytes</option><option value="rate">Spans per second</option></select></label>
+      <label for="store">Telemetry store<select id="store"><option>DuckDB</option><option>ClickHouse</option><option>SQLite</option></select></label>
+      <label for="signal">Signal<select id="signal"><option value="traces">Traces</option><option value="logs">Logs</option></select></label>
     </div>
     <div class="plot">
-      <div class="bar-row"><div class="bar-label">Baseline <output>1,859,338 B</output></div><div class="track"><div class="fill" style="width:100%"></div></div></div>
-      <div class="bar-row"><div class="bar-label">Shared decoder changes <output>1,729,567 B</output></div><div class="track"><div class="fill" style="width:93.02%"></div></div></div>
-      <div class="bar-row"><div class="bar-label">With trace changes <output>1,271,973 B</output></div><div class="track"><div class="fill" style="width:68.41%"></div></div></div>
+      <div class="bar-row"><div class="bar-label">Before <output>1,640,013 B</output></div><div class="track"><div class="fill" style="width:100%"></div></div></div>
+      <div class="bar-row"><div class="bar-label">After <output>1,361,826 B</output></div><div class="track"><div class="fill" style="width:83.0%"></div></div></div>
     </div>
-    <figcaption id="caption" aria-live="polite">Allocated bytes per 256-span request, median of five runs. The final version allocated 31.6% fewer bytes than baseline.</figcaption>
+    <figcaption id="caption" aria-live="polite">17.0% fewer Go heap bytes allocated per gzipped batch of 256 spans stored in DuckDB.</figcaption>
     <noscript><p>The results table includes every request path.</p></noscript>
   </figure>
 </section>
-<dl class="outcomes" aria-label="Median results versus baseline">
-  <div><dt>SQLite metric points per second</dt><dd>+64%</dd></div>
-  <div><dt>Gzipped log records stored per second</dt><dd>+18%</dd></div>
-  <div><dt>Bytes allocated per stored gzip trace batch</dt><dd>−32%</dd></div>
-</dl>
-<section class="section control-test" id="why" aria-labelledby="why-title">
-  <div class="text"><h2 id="why-title">Why points got the biggest lift</h2>
-    <p>The old writer built a map of named arguments, translated the SQL and called the driver once for every five-column point. The new writer binds values by position into one reusable argument slice. It fits 51 points per statement, so a 256-point batch takes six statements. Both paths commit once.</p>
-    <p>The original benchmark went from <strong>46,976 to 77,154 points/s</strong>. Its timer starts at the repository call, after any request decoding. Gzip pooling therefore accounts for none of this gain.</p>
-  </div>
-  <div class="card">
-    <h3>One row at a time, then 51</h3>
-    <table><caption class="sr-only">Controlled SQLite metric writer comparison</caption><thead><tr><th scope="col">Writer variant</th><th class="num" scope="col">Points/s</th><th class="num" scope="col">B/batch</th></tr></thead>
-    <tbody><tr><td>Original writer</td><td class="num">50,043</td><td class="num">506,725</td></tr>
-<tr><td>Direct binding, 1 row</td><td class="num">58,097</td><td class="num">248,963</td></tr>
-<tr><td>Direct binding, up to 51 rows</td><td class="num">69,237</td><td class="num">190,093</td></tr></tbody></table>
-    <p class="note">A separate run alternated the three builds. The middle build uses the new writer with its chunk size forced to one. Direct binding helped on its own, and grouping the rows helped again. The combined gain in this run was 38%.</p>
-  </div>
-</section>
 <section class="section" id="stores" aria-labelledby="stores-title">
-  <h2 id="stores-title">What carries over to DuckDB and ClickHouse?</h2>
-  <p class="section-intro">All three use the same OTLP decoder, log conversion and trace classification. After that the write paths diverge. The 64% metric result came entirely from work inside the SQLite writer.</p>
+  <h2 id="stores-title">Allocation by telemetry store</h2>
+  <p class="section-intro">Each result follows a gzipped request from the shared decoder through a successful storage write. The table shows median Go heap bytes allocated per 256-item batch across five runs on each revision.</p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="Cross-store benchmarks, scroll horizontally on small screens">
     <table class="matrix"><caption class="sr-only">Gzipped OTLP requests through storage, medians of five runs within each backend</caption>
-    <thead><tr><th scope="col">Store / gzip workload</th><th class="num" scope="col">Baseline/s</th><th class="num" scope="col">After/s</th><th class="num" scope="col">Rate change</th><th class="num" scope="col">Δ Go bytes/batch</th></tr></thead>
-    <tbody><tr class="group"><td>DuckDB · traces</td><td class="num">56,600</td><td class="num">54,713</td><td class="num">−3.3%</td><td class="num">−17.0%</td></tr>
-<tr><td>DuckDB · logs</td><td class="num">132,401</td><td class="num">138,327</td><td class="num">+4.5%</td><td class="num">−23.1%</td></tr>
-<tr class="group"><td>ClickHouse · traces</td><td class="num">32,528</td><td class="num">31,013</td><td class="num">−4.7%</td><td class="num">−12.6%</td></tr>
-<tr><td>ClickHouse · logs</td><td class="num">57,084</td><td class="num">52,377</td><td class="num">−8.2%</td><td class="num">−18.9%</td></tr>
-<tr class="group"><td>SQLite · traces</td><td class="num">15,326</td><td class="num">15,797</td><td class="num">+3.1%</td><td class="num">−31.6%</td></tr>
-<tr><td>SQLite · logs</td><td class="num">12,319</td><td class="num">14,533</td><td class="num">+18.0%</td><td class="num">−41.1%</td></tr></tbody></table>
+    <thead><tr><th scope="col">Store / gzip workload</th><th class="num" scope="col">Before B/batch</th><th class="num" scope="col">After B/batch</th><th class="num" scope="col">Allocation change</th><th class="num" scope="col">Throughput change</th></tr></thead>
+    <tbody>
+<tr id="DuckDB-traces" class="group"><td>DuckDB · traces</td><td class="num">1,640,013</td><td class="num">1,361,826</td><td class="num">−17.0%</td><td class="num">−3.3%</td></tr>
+<tr id="DuckDB-logs"><td>DuckDB · logs</td><td class="num">656,341</td><td class="num">504,989</td><td class="num">−23.1%</td><td class="num">+4.5%</td></tr>
+<tr id="ClickHouse-traces" class="group"><td>ClickHouse · traces</td><td class="num">1,764,071</td><td class="num">1,542,267</td><td class="num">−12.6%</td><td class="num">−4.7%</td></tr>
+<tr id="ClickHouse-logs"><td>ClickHouse · logs</td><td class="num">795,114</td><td class="num">645,175</td><td class="num">−18.9%</td><td class="num">−8.2%</td></tr>
+<tr id="SQLite-traces" class="group"><td>SQLite · traces</td><td class="num">1,859,338</td><td class="num">1,271,973</td><td class="num">−31.6%</td><td class="num">+3.1%</td></tr>
+<tr id="SQLite-logs"><td>SQLite · logs</td><td class="num">1,207,592</td><td class="num">710,897</td><td class="num">−41.1%</td><td class="num">+18.0%</td></tr>
+</tbody></table>
   </div>
-  <p class="note">Each percentage compares the same engine with itself. The last column measures Go allocation in the backend process. DuckDB engine allocations and ClickHouse server memory are outside that measurement. Across five runs, each DuckDB and ClickHouse workload had overlapping before-and-after throughput ranges.</p>
+  <p class="note">A byte counts each time Go allocates it while serving the request. Peak process memory (RSS), DuckDB native allocations, ClickHouse server memory and time spent in GC require separate measurements. Before-and-after throughput ranges overlapped for both DuckDB and ClickHouse workloads.</p>
   <div class="diff-grid">
-    <article><h3>SQLite</h3><p>Direct parameter binding and multi-row SQL speed up point and log inserts. Spans use that writer too and assemble their stored OTLP payload in one buffer.</p></article>
     <article><h3>DuckDB</h3><p>Its Appender already accepts batches. DuckDB also stores one OTLP blob per span, so the single-buffer payload assembly saves a copy on its write path.</p></article>
     <article><h3>ClickHouse</h3><p>Its native driver already sends blocks. The writer stores resource, scope and span protobuf bytes in separate columns. It uses the single-buffer assembly when reading a complete payload back. The ingestion changes here occur before the driver.</p></article>
+    <article><h3>SQLite</h3><p>Direct parameter binding and multi-row SQL speed up point and log inserts. Spans use that writer too and assemble their stored OTLP payload in one buffer.</p></article>
   </div>
 </section>
 <section class="section" id="changes" aria-labelledby="diff-title">
-  <h2 id="diff-title">What changed in the code</h2>
+  <h2 id="diff-title">Where the allocations went</h2>
   <div class="diff-grid">
     <article><h3>Reuse the decoder</h3><p>Plain OTLP now consumes the body already buffered before admission. Gzip requests reset a pooled reader and reuse decode buffers up to 256 KiB. Large buffers are released, and decoded messages own their data so later requests can safely reuse the scratch space.</p><div class="file">codec.go · ingest_prefetch.go</div></article>
     <article><h3>Skip unused work</h3><p>Backend logs skip the browser priority scan. Debug IDs are looked up when a log needs stack symbolication. Trace conversion reserves space for valid spans and builds its parent index only when it must classify a nested HTTP server span.</p><div class="file">log_throttle.go · logs_converter.go · trace_converter.go</div></article>
-    <article><h3>Batch the writes</h3><p>The SQLite writer reuses its argument slice across statements. A budget of 256 parameters keeps binding costs bounded. A full valid batch takes six statements for points, 18 for logs or 29 for spans. Previously each took 256.</p><div class="file">batch_insert.go · SQLite telemetry repositories</div></article>
+    <article><h3>Build one span payload</h3><p>When storage needs a complete OTLP blob, the encoder sizes it once and writes the resource, scope and span into the same buffer. This removes the intermediate copy on DuckDB and SQLite writes.</p><div class="file">otel_span_row.go</div></article>
   </div>
-  <div class="trace-note"><h3>Why traces still cost more</h3><div>
-    <p>A SQLite span fills 28 columns, including searchable attributes and a lossless protobuf payload. We now assemble that payload in one sized buffer. SQLite still writes each row and updates its indexes, and HTTP roots also produce endpoint rows. The handler stores spans before their projections. Malformed spans still produce per-span rejections, and a storage error rolls back the SQLite span transaction so the exporter can retry.</p>
-    <p style="margin-top:9px">In a CPU profile of 100 gzipped requests before the trace-specific changes, 77% of sampled CPU time was under the SQLite span writer. In the final tests, gzip write throughput rose 3.1% and plain fell 2.4%. The gzip ranges were 14,235–16,341 spans/s at baseline and 15,393–16,834 after the changes. The plain ranges overlap too. The repeatable gain was less allocation per stored batch.</p>
-  </div></div>
 </section>
 <section class="section" id="results" aria-labelledby="results-title">
-  <div class="actions"><h2 id="results-title">Benchmark results</h2><a class="download" id="download" hidden download="traceway-ingest-samples.csv">Download raw samples ↓</a></div>
+  <div class="actions"><h2 id="results-title">Decoder and SQLite measurements</h2><a class="download" id="download" hidden download="traceway-ingest-samples.csv">Download raw samples ↓</a></div>
   <p class="section-intro">Medians of five runs. Rate counts spans, log records or metric points per second. Allocated bytes count Go heap allocation over a 256-item batch. Peak memory and time spent in garbage collection require separate measurements.</p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="Benchmark results, scroll horizontally on small screens">
   <table class="matrix"><thead><tr><th scope="col">Workload</th><th class="num" scope="col">Baseline/s</th><th class="num" scope="col">After/s</th><th class="num" scope="col">Rate change</th><th class="num" scope="col">Baseline B/batch</th><th class="num" scope="col">After B/batch</th></tr></thead><tbody><tr class="group"><td>Traces · store · gzip</td><td class="num">15,326</td><td class="num">15,797</td><td class="num">+3.1%</td><td class="num">1,859,338</td><td class="num">1,271,973</td></tr>
@@ -230,16 +199,34 @@ footer { color:var(--mute); padding-block:24px 38px; display:flex; justify-conte
 <tr><td>Logs · decode · gzip</td><td class="num">1,161,164</td><td class="num">1,459,758</td><td class="num">+25.7%</td><td class="num">232,806</td><td class="num">145,716</td></tr>
 <tr><td>Logs · decode · plain</td><td class="num">1,354,690</td><td class="num">1,554,997</td><td class="num">+14.8%</td><td class="num">203,282</td><td class="num">161,331</td></tr>
 <tr class="group"><td>Metric points · repository</td><td class="num">46,976</td><td class="num">77,154</td><td class="num">+64.2%</td><td class="num">506,896</td><td class="num">190,065</td></tr></tbody></table></div>
-  <p class="note">Logs and points compare baseline with the first change. Traces compare baseline with both changes applied. The chart above also shows the intermediate revision. The decode-only code is identical in both optimized revisions, so differences between their decode timings show run-to-run variability.</p>
+  <p class="note">Logs and points compare baseline with the first change. Traces compare baseline with both changes applied. The raw samples also include the intermediate revision. The decode-only code is identical in both optimized revisions, so differences between their decode timings show run-to-run variability.</p>
 </section>
+<section class="section control-test" id="why" aria-labelledby="why-title">
+  <div class="text"><h2 id="why-title">SQLite metric writer</h2>
+    <p>The old writer built a map of named arguments, translated the SQL and called the driver once for every five-column point. The new writer binds values by position into one reusable argument slice. It fits 51 points per statement, so a 256-point batch takes six statements. Both paths commit once.</p>
+    <p>Allocation fell from <strong>506,896 to 190,065 B/batch</strong> and throughput rose from 46,976 to 77,154 points/s. This benchmark starts at the repository call, after request decoding.</p>
+  </div>
+  <div class="card">
+    <h3>One row at a time, then 51</h3>
+    <table><caption class="sr-only">Controlled SQLite metric writer comparison</caption><thead><tr><th scope="col">Writer variant</th><th class="num" scope="col">Points/s</th><th class="num" scope="col">B/batch</th></tr></thead>
+    <tbody><tr><td>Original writer</td><td class="num">50,043</td><td class="num">506,725</td></tr>
+<tr><td>Direct binding, 1 row</td><td class="num">58,097</td><td class="num">248,963</td></tr>
+<tr><td>Direct binding, up to 51 rows</td><td class="num">69,237</td><td class="num">190,093</td></tr></tbody></table>
+    <p class="note">A separate run alternated the three builds. The middle build uses the new writer with its chunk size forced to one. Direct binding helped on its own, and grouping the rows helped again. The combined gain in this run was 38%.</p>
+  </div>
+</section>
+  <div class="trace-note"><h3>SQLite span writer profile</h3><div>
+    <p>A SQLite span fills 28 columns, including searchable attributes and a lossless protobuf payload. We now assemble that payload in one sized buffer. SQLite still writes each row and updates its indexes, and HTTP roots also produce endpoint rows. The handler stores spans before their projections. Malformed spans still produce per-span rejections, and a storage error rolls back the SQLite span transaction so the exporter can retry.</p>
+    <p style="margin-top:9px">In a CPU profile of 100 gzipped requests before the trace-specific changes, 77% of sampled CPU time was under the SQLite span writer. In the final tests, gzip write throughput rose 3.1% and plain fell 2.4%. The gzip ranges were 14,235–16,341 spans/s at baseline and 15,393–16,834 after the changes. The plain ranges overlap too. The repeatable gain was less allocation per stored batch.</p>
+  </div></div>
 <section class="section" id="method" aria-labelledby="method-title">
   <h2 id="method-title">How we measured</h2>
   <div class="method">
     <ul>
       <li><strong>Request path.</strong> Two workers sent protobuf through an in-process Gin router with the project ID resolved, body prefetch and admission enabled. The decode test stopped at unmarshal. The SQLite test ran the export handler through commit and checked row counts.</li>
       <li><strong>Trace shape.</strong> Each request contained 16 traces, each with one HTTP server root and 15 SQL client spans. Every write sample verified 256 spans and 16 endpoint rows per request. IDs and timestamps repeat across batches.</li>
-      <li><strong>Sample sizes.</strong> Linux amd64, Go 1.26.11, two pinned CPUs, GOMAXPROCS=2. Each trace sample ran 1,200 decode or 80 write requests. Logs used 2,400 or 100. The metric repository benchmark used one worker and 100 batches per sample, or 140 for the three-variant comparison.</li>
-      <li><strong>Other stores.</strong> Five alternating baseline/optimized samples of 320 gzip requests per workload. The CSV also includes the initial 80-request samples. DuckDB used two engine threads. Each ClickHouse sample cloned the migrated tables into its own database. Each run checked persisted row counts. Compare revisions within a store, since storage media and CPU allocation differ.</li>
+      <li><strong>Sample sizes.</strong> Linux amd64, Go 1.26.11, two pinned CPUs, GOMAXPROCS=2. Shared decoder samples used 1,200 trace requests or 2,400 log requests. SQLite write samples used 80 or 100 respectively. The metric repository benchmark used one worker and 100 batches per sample, or 140 for the three-variant comparison.</li>
+      <li><strong>DuckDB and ClickHouse.</strong> Five alternating baseline/optimized samples of 320 gzip requests per workload. The CSV also includes the initial 80-request samples. DuckDB used two engine threads. Each ClickHouse sample cloned the migrated tables into its own database. Each run checked persisted row counts. Compare revisions within a store, since storage media and CPU allocation differ.</li>
       <li><strong>Scope.</strong> SQLite and DuckDB used fresh, migrated in-memory stores. The ClickHouse 24.8.14.39 server ran on the same host, on two separate CPUs, with on-disk MergeTree tables. Two exporter workers exercised the app. Client HTTP network transit and production traffic mixes are outside these measurements.</li>
     </ul>
     <div>
@@ -470,77 +457,24 @@ cross-store 320 requests,431f4c642,logs/clickhouse/gzip,5,320,4959888,51614,6457
 const download = document.getElementById('download');
 download.href = URL.createObjectURL(new Blob([document.getElementById('samples').textContent], { type: 'text/csv' }));
 download.hidden = false;
-const traces = {
-  "sqlite/gzip": {
-    "heap": [
-      1859338,
-      1729567,
-      1271973
-    ],
-    "rate": [
-      15326,
-      14894,
-      15797
-    ]
-  },
-  "sqlite/plain": {
-    "heap": [
-      1849231,
-      1760293,
-      1301185
-    ],
-    "rate": [
-      15615,
-      15155,
-      15236
-    ]
-  },
-  "decode/gzip": {
-    "heap": [
-      340450,
-      206506,
-      206467
-    ],
-    "rate": [
-      761853,
-      1072739,
-      985163
-    ]
-  },
-  "decode/plain": {
-    "heap": [
-      330302,
-      241228,
-      241228
-    ],
-    "rate": [
-      833008,
-      1165602,
-      1034998
-    ]
-  }
-};
-const pathSelect = document.getElementById('stage');
-const measureSelect = document.getElementById('measure');
-const rows = document.querySelectorAll('.bar-row');
-const format = new Intl.NumberFormat('en-US');
+const storeSelect = document.getElementById('store');
+const signalSelect = document.getElementById('signal');
+const bars = document.querySelectorAll('.bar-row');
 function updateChart() {
-  const metric = measureSelect.value;
-  const values = traces[pathSelect.value][metric];
-  const base = values[0];
-  const max = Math.max(...values);
-  rows.forEach((row, index) => {
-    row.querySelector('output').textContent = format.format(values[index]) + (metric === 'heap' ? ' B' : ' /s');
-    row.querySelector('.fill').style.width = (100 * values[index] / max) + '%';
-  });
-  const change = (values[2] / base - 1) * 100;
-  const caption = metric === 'heap'
-    ? 'Allocated bytes per 256-span request, median of five runs. The final version allocated ' + Math.abs(change).toFixed(1) + '% fewer bytes than baseline.'
-    : 'Spans per second, median of five runs. The final median was ' + Math.abs(change).toFixed(1) + '% ' + (change >= 0 ? 'higher' : 'lower') + ' than baseline.';
-  document.getElementById('caption').textContent = caption;
+  const store = storeSelect.value;
+  const signal = signalSelect.value;
+  const cells = document.getElementById(store + '-' + signal).cells;
+  const before = Number(cells[1].textContent.replaceAll(',', ''));
+  const after = Number(cells[2].textContent.replaceAll(',', ''));
+  bars[0].querySelector('output').textContent = cells[1].textContent + ' B';
+  bars[1].querySelector('output').textContent = cells[2].textContent + ' B';
+  bars[1].querySelector('.fill').style.width = (100 * after / before) + '%';
+  const saved = (100 * (1 - after / before)).toFixed(1);
+  const items = signal === 'traces' ? 'spans' : 'log records';
+  document.getElementById('caption').textContent = saved + '% fewer Go heap bytes allocated per gzipped batch of 256 ' + items + ' stored in ' + store + '.';
 }
-pathSelect.addEventListener('change', updateChart);
-measureSelect.addEventListener('change', updateChart);
+storeSelect.addEventListener('change', updateChart);
+signalSelect.addEventListener('change', updateChart);
 updateChart();
 </script>
 </body>

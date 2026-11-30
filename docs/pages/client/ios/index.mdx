@@ -1,3 +1,5 @@
+import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+
 # iOS Quick Start
 
 Integrate Traceway into your iOS app with the [`traceway-ios`](https://github.com/tracewayapp/traceway-ios) Swift package. The SDK is built on the official OpenTelemetry Swift SDK ([`opentelemetry-swift`](https://github.com/open-telemetry/opentelemetry-swift)): crashes, errors, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Flutter SDK](/client/flutter) and the [Android SDK](/client/android). Session replay records the view hierarchy as a wireframe that the dashboard plays with its rrweb player.
@@ -247,6 +249,8 @@ The built-in trigger fires on every exception: it uploads the buffered breadcrum
 `recordAllSessions: true` streams every breadcrumb signal and the replay instead. `baselineSampleRate` streams the breadcrumbs of a share of sessions, chosen by session ID.
 
 The ring buffer is saved to disk when the app goes to the background and at shutdown, and restored when the same session goes on after a restart, so a session that continues after the system killed the app still has its breadcrumbs. Exceptions are written to disk before they are sent, and telemetry that failed to send is kept on disk (up to 200 batches, for a day) and retried with a backoff: 10 seconds after a failure, doubling to 5 minutes, or as long as the server's `Retry-After` asks.
+
+<RefusedUploads />
 
 When the SDK drops data (the session's replay budget of 50 MiB and 10,000 events is used up, errors were suppressed, replay segments failed to upload) it sends a `traceway.collection.health` record with the counts, at most once a second at first and backing off to once every five minutes; the session's first one also updates the session.
 

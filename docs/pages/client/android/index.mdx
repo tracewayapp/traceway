@@ -1,3 +1,5 @@
+import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+
 # Android Quick Start
 
 Integrate Traceway into your native Android application with the [`com.tracewayapp:traceway`](https://central.sonatype.com/artifact/com.tracewayapp/traceway) library from Maven Central. The SDK is built on the official [OpenTelemetry Java SDK](https://github.com/open-telemetry/opentelemetry-java): exceptions, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Flutter SDK](/client/flutter) and the [iOS SDK](/client/ios). Session replay records the app's views and Jetpack Compose screens as a wireframe that the dashboard plays with its rrweb player.
@@ -337,6 +339,8 @@ The built-in trigger fires on every exception: it uploads the buffered breadcrum
 `recordAllSessions = true` streams every breadcrumb signal and the replay instead. `baselineSampleRate` streams the breadcrumbs of a share of sessions, chosen by session ID.
 
 The ring buffer is saved to disk when the app goes to the background, so a session that goes on after the system killed the app still has its breadcrumbs. Telemetry that failed to send is kept on disk and retried, within bounds: logs and spans up to 200 batches, 20 MiB and 24 hours, the oldest dropped first; a replay clip gets three more tries and at most 10 MiB of clips wait.
+
+<RefusedUploads />
 
 Replay uploads are bounded per session (50 MiB and 10,000 rrweb events). When data is dropped this way, or replay uploads are given up, or errors were collapsed, the SDK sends a `traceway.collection.health` record a second later (then after 2, 4, … up to 300 seconds) with the session's collection counters, `traceway.error.suppressed_total`, `traceway.context.evicted` and `traceway.replay.failed_segments`, and updates the session once.
 

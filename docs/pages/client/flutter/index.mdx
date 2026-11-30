@@ -1,3 +1,5 @@
+import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+
 # Flutter Quick Start
 
 Integrate Traceway into your Flutter application with the [`traceway`](https://pub.dev/packages/traceway) package. The SDK is built on the standard OpenTelemetry SDK for Dart ([`dartastic_opentelemetry`](https://pub.dev/packages/dartastic_opentelemetry)): exceptions, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Android SDK](/client/android) and the [iOS SDK](/client/ios). Session replay records the widget tree as a wireframe that the dashboard plays with its rrweb player, or, with the [`traceway_video`](#video-flutter-only) add-on, the screen as video.
@@ -245,6 +247,8 @@ The built-in trigger fires on every exception: it uploads the buffered breadcrum
 `recordAllSessions: true` streams every breadcrumb signal and the replay instead. `baselineSampleRate` streams the breadcrumbs of a share of sessions, chosen by session ID.
 
 The ring buffer is saved to disk when the app goes to the background, on `flush()` and at shutdown, and restored when the same session goes on after a restart, so a session that continues after the system killed the app still has its breadcrumbs (`buffer.persist: false` keeps it in memory only). Telemetry that failed to send is kept on disk and retried, within bounds: logs and spans up to 200 batches for 24 hours. A replay clip that failed waits in memory only (up to 10 MiB of them, four tries) and is lost with the process.
+
+<RefusedUploads />
 
 Replay uploads are bounded per session: 50 MiB and 10,000 events (a video clip is one event; a wireframe clip counts each of its rrweb events). When data is dropped (a clip over the budget, replay segments the server refused or that ran out of retries, errors the flood guard held back), the SDK sends a `traceway.collection.health` record with the session's collection counters, `traceway.error.suppressed_total`, `traceway.context.evicted` and `traceway.replay.failed_segments`, 1 second later and then at most once per doubling delay up to 5 minutes; the first one in a session also updates the session.
 

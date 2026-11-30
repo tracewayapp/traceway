@@ -1,3 +1,5 @@
+import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+
 # Flush & Lifecycle
 
 The browser SDK sends streamed telemetry through OpenTelemetry batch processors. `exportDelayMs` sets the usual delay, defaulting to 1000 ms. Performance metrics upload on their own interval, five minutes by default, and when the page is hidden. Buffered telemetry stays on the device until a trigger or capture asks for it.
@@ -24,6 +26,8 @@ try {
 The SDK handles `visibilitychange` and `pagehide`. It closes a streaming replay segment, uploads the pending performance metrics, sends what is queued while the page can still send it, and checkpoints telemetry for the next page of the same session. Browser termination, blocked storage, storage quotas, and the browser's keepalive body limit can still cause data loss.
 
 With `buffer.persist: true`, the default, failed OTLP batches wait in IndexedDB and retry with backoff while the page remains open, on connectivity recovery, and on later pages. Replay uploads have a separate retry queue in memory of at most 20 batches; the oldest are dropped and counted in `traceway.replay.failed_segments`. The navigation checkpoint goes to session storage, and a checkpoint larger than 512 KiB to IndexedDB only. See the [buffer reference](/learn/remote-config/reference#buffer) for retention limits.
+
+<RefusedUploads />
 
 For an application-controlled redirect, await `flush()` before changing location:
 

@@ -1305,3 +1305,95 @@ nav.nextra-toc .nx-sticky.nx-bottom-0,
     display: block;
   }
 }
+
+/* =========================================================================
+   OpenTelemetry language guides (client/otel overview)
+   ========================================================================= */
+
+.otel-langs {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin-top: 20px;
+}
+
+.otel-langs-title {
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+}
+
+.otel-langs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .otel-langs-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .otel-langs-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.otel-lang {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--ink-1);
+  text-decoration: none !important;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.otel-lang:hover {
+  border-color: color-mix(in oklab, var(--a2) 30%, transparent);
+  background: var(--ink-2);
+}
+
+.otel-lang:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--a2) 60%, transparent);
+  outline-offset: 2px;
+}
+
+.otel-lang-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.otel-lang-glyph {
+  color: var(--fg-1);
+}
+
+.otel-lang-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.otel-lang-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg-0);
+}
+
+.otel-lang-sub {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--fg-2);
+}

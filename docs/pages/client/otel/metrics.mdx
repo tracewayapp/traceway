@@ -51,7 +51,7 @@ The second is host and platform metadata, which is what the [organization overvi
 | `cloud.provider`, `cloud.region`, `cloud.availability_zone` | `resourcedetection` processor on cloud VMs |
 | `process.pid`, `process.executable.name`, `process.command_line`, `process.owner` | hostmetrics process scraper |
 | `container.name`, `container.image.name` | docker_stats receiver |
-| `k8s.cluster.name`, `k8s.pod.name`, `k8s.namespace.name`, `k8s.node.name`, `k8s.deployment.name`, `k8s.container.name` | kubeletstats and k8s receivers, see [Kubernetes](/learn/kubernetes) |
+| `k8s.cluster.name`, `k8s.pod.name`, `k8s.namespace.name`, `k8s.node.name`, `k8s.deployment.name`, `k8s.container.name` | kubeletstats and k8s receivers, see [Kubernetes](/client/otel/kubernetes) |
 | `postgresql.database.name` | postgresql receiver |
 
 This is a fixed allowlist, not a passthrough, because each distinct tag value multiplies the number of stored series. Anything outside it, `deployment.environment` for example, is dropped. If you need to slice by something not on the list, set it as a data-point attribute in your instrumentation, or add it with the Collector's `attributes` processor, rather than as a resource attribute.
@@ -90,7 +90,7 @@ const sdk = new NodeSDK({
 sdk.start();
 ```
 
-Use `metricReaders` (an array). The singular `metricReader` option still works but is deprecated. If you already have a `NodeSDK` for traces, add `metricReaders` to that instance instead of starting a second SDK. The [overview page](/client/otel#quick-start-direct-sdk-export) shows one SDK wiring all three signals.
+Use `metricReaders` (an array). The singular `metricReader` option still works but is deprecated. If you already have a `NodeSDK` for traces, add `metricReaders` to that instance instead of starting a second SDK. The [Node.js guide](/client/otel/nodejs#setup) shows one SDK wiring all three signals.
 
 Recording a custom metric then looks like this:
 

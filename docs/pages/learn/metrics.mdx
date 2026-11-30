@@ -15,7 +15,7 @@ Each metric point contains:
 
 ## Automatic vs Custom Metrics
 
-**Automatic metrics** are collected without any code changes. With OpenTelemetry the set depends on your SDK and instrumentation libraries: the Go OTel runtime instrumentation provides goroutine and memory metrics, the Node.js OTel runtime instrumentation provides event loop and heap metrics. For host-level CPU, memory, disk and network, run the [Traceway OTel Agent](/learn/otel-agent).
+**Automatic metrics** are collected without any code changes. With OpenTelemetry the set depends on your SDK and instrumentation libraries: the Go OTel runtime instrumentation provides goroutine and memory metrics, the Node.js OTel runtime instrumentation provides event loop and heap metrics. For host-level CPU, memory, disk and network, run the [Traceway OTel Agent](/client/otel/host-agent).
 
 **Custom metrics** are recorded in your application code with an OTel meter (`createCounter`, `createHistogram`, `createObservableGauge`). Use these for business metrics (orders per minute), resource metrics (queue depth), or performance metrics (external API latency).
 
@@ -70,4 +70,4 @@ See [Dashboards](/learn/dashboards) for applying dashboards across projects, edi
 
 ## Host-level metrics
 
-To collect **host-level** metrics (CPU, memory, disk, network, filesystem, processes) from a server and ship them to a Traceway project with a one-line install, see the [OTel Agent](/learn/otel-agent).
+To collect **host-level** metrics (CPU, memory, disk, network, filesystem, processes) from a server and ship them to a Traceway project with a one-line install, see the [OTel Agent](/client/otel/host-agent).

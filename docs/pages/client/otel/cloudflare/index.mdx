@@ -4,7 +4,7 @@ Cloudflare Workers has built-in observability that exports **traces and logs** o
 
 Create the Traceway project with framework **OpenTelemetry**, then copy its project token from the **Connection** page. You need that token twice below.
 
-**Metrics are not part of this path.** Cloudflare states that exporting Worker infrastructure metrics and custom metrics over OpenTelemetry is not available yet, and the destination form only offers Traces and Logs. Metric dashboards stay empty for a Workers-only project. To get metrics into the same project, run the [Traceway OTel Agent](/learn/otel-agent) on a host you control, or send them from a backend service you instrument yourself.
+**Metrics are not part of this path.** Cloudflare states that exporting Worker infrastructure metrics and custom metrics over OpenTelemetry is not available yet, and the destination form only offers Traces and Logs. Metric dashboards stay empty for a Workers-only project. To get metrics into the same project, run the [Traceway OTel Agent](/client/otel/host-agent) on a host you control, or send them from a backend service you instrument yourself.
 
 ## Traces
 

@@ -331,7 +331,7 @@ Two things to know while you are on it:
 - **Memory.** A file-backed SQLite telemetry database keeps a page cache inside your process, and its default can grow to several gigabytes. Set the `SQLITE_CACHE_SIZE_MB` environment variable, for example `16`, before your app starts. [Memory sizing](/server/sqlite#memory-sizing) explains the numbers. The in-memory default is not affected.
 - **Switching to DuckDB.** Add the tag and rebuild. Users, projects and tokens carry over, because the main database is the same file. Telemetry does not: the DuckDB build starts a fresh `traceway_telemetry.duckdb`, and the old `traceway_telemetry.db` files can be deleted.
 
-See [Build Tags](/learn/build-tags) for the full list of storage combinations.
+See [Build Tags](/server/build-tags) for the full list of storage combinations.
 
 ## Development-Only Guard
 

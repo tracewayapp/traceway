@@ -1,6 +1,9 @@
 import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 # React Native Quick Start
+
+<SetupSkillBanner note="It adds the Traceway React Native SDK and the symbol upload for release builds, and checks that data arrives." />
 
 Integrate Traceway into your React Native or Expo application with the [`@tracewayapp/react-native`](https://www.npmjs.com/package/@tracewayapp/react-native) package. Its JavaScript runs the telemetry pipeline of the [browser SDK](/client/js-sdk): exceptions, logs, taps and sessions leave as OTLP/HTTP logs, requests as OTLP spans, aggregates as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings. Session replay is recorded by a native module, with the wireframe recorder of the [Android SDK](/client/android) and the [iOS SDK](/client/ios), and the dashboard plays it with its rrweb player.
 

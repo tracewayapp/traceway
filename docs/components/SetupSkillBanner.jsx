@@ -61,7 +61,9 @@ function CopyCommand({ prompt, command, title }) {
   );
 }
 
-export default function SetupSkillBanner({ stack }) {
+// `note` replaces the default last line for pages that set up something other than a backend
+// service (a browser or mobile app, a collector); `args` scopes the run, as in `/traceway-setup track ai use`.
+export default function SetupSkillBanner({ stack, note, args }) {
   const agent = useSkillAgent();
 
   return (
@@ -92,11 +94,11 @@ export default function SetupSkillBanner({ stack }) {
               <span className="setup-skill-n">2</span>
               <span>Run it in {agent.name}</span>
             </span>
-            <CopyCommand prompt=">" command={skillPrompt(agent)} title="Copy the prompt" />
+            <CopyCommand prompt=">" command={skillPrompt(agent, args)} title="Copy the prompt" />
           </div>
         </div>
         <p className="setup-skill-note">
-          It adds OpenTelemetry to your {stack} service and checks that data arrives.{" "}
+          {note ?? `It adds OpenTelemetry to your ${stack} service and checks that data arrives.`}{" "}
           <Link href="/learn/setup-skill">How the setup skill works</Link>
         </p>
       </div>

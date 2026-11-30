@@ -28,7 +28,7 @@ The backend never traces a request that carries the monitoring project's token. 
 
 Each instance reports under its short hostname as the server name. Set `OTEL_SERVICE_NAME` to choose another name, and `OTEL_RESOURCE_ATTRIBUTES` to add resource attributes.
 
-Host metrics (CPU, memory, disk and network of the machine) are not reported by the backend. Install the [Traceway OTel Agent](/learn/otel-agent) on the host with the same project token. The backend does report its own process: `traceway.proc.cpu_pcnt` and `traceway.proc.rss_mb`. The latter is the OOM-relevant number (resident set size, Linux only). `go.memory.used` only counts memory the Go runtime holds.
+Host metrics (CPU, memory, disk and network of the machine) are not reported by the backend. Install the [Traceway OTel Agent](/client/otel/host-agent) on the host with the same project token. The backend does report its own process: `traceway.proc.cpu_pcnt` and `traceway.proc.rss_mb`. The latter is the OOM-relevant number (resident set size, Linux only). `go.memory.used` only counts memory the Go runtime holds.
 
 ### Upgrading from the Go SDK metrics
 
@@ -36,7 +36,7 @@ Older versions reported through the Traceway Go SDK, with different metric names
 
 | Old name | Replacement |
 |----------|-------------|
-| `cpu.used_pcnt` | `traceway.proc.cpu_pcnt` for the backend process. Host CPU comes from the [Traceway OTel Agent](/learn/otel-agent) |
+| `cpu.used_pcnt` | `traceway.proc.cpu_pcnt` for the backend process. Host CPU comes from the [Traceway OTel Agent](/client/otel/host-agent) |
 | `mem.used` | `go.memory.used`, in bytes rather than MB. For the OOM-relevant number use `traceway.proc.rss_mb` |
 | `mem.total` | None from the backend. Host memory comes from the OTel Agent |
 | `go.go_routines` | `go.goroutine.count` |

@@ -1,6 +1,9 @@
 import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 # Flutter Quick Start
+
+<SetupSkillBanner note="It adds the Traceway Flutter SDK and the symbol upload for release builds, and checks that data arrives." />
 
 Integrate Traceway into your Flutter application with the [`traceway`](https://pub.dev/packages/traceway) package. The SDK is built on the standard OpenTelemetry SDK for Dart ([`dartastic_opentelemetry`](https://pub.dev/packages/dartastic_opentelemetry)): exceptions, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Android SDK](/client/android) and the [iOS SDK](/client/ios). Session replay records the widget tree as a wireframe that the dashboard plays with its rrweb player, or, with the [`traceway_video`](#video-flutter-only) add-on, the screen as video.
 

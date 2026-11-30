@@ -40,7 +40,7 @@ The main backend project should receive all server-side signals:
 - AI and LLM spans
 - Exceptions and OTel logs
 - Application and runtime metrics
-- Host CPU, memory, disk, filesystem, network, and process metrics from the [Traceway OTel Agent](/learn/otel-agent), or from the [Kubernetes collectors](/learn/kubernetes) when the backend runs in a cluster
+- Host CPU, memory, disk, filesystem, network, and process metrics from the [Traceway OTel Agent](/client/otel/host-agent), or from the [Kubernetes collectors](/client/otel/kubernetes) when the backend runs in a cluster
 
 APIs, workers, schedulers, and the host agent use the same backend project token. Give each process or host a stable `service.name` so it remains filterable inside the project:
 
@@ -138,10 +138,10 @@ The API and worker use different `service.name` values but the same backend proj
 ## Next Steps
 
 - [Organization Overview](/learn/organization-overview)
-- [Kubernetes](/learn/kubernetes)
+- [Kubernetes](/client/otel/kubernetes)
 - [OpenTelemetry integration](/client/otel)
 - [OTel span mapping](/client/otel/traces)
-- [Traceway OTel Agent](/learn/otel-agent)
+- [Traceway OTel Agent](/client/otel/host-agent)
 - [JavaScript source maps](/client/js-sdk/sourcemap-upload)
 - [Flutter](/client/flutter)
 - [React Native](/client/react-native)

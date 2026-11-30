@@ -1,6 +1,9 @@
 import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 # Android Quick Start
+
+<SetupSkillBanner note="It adds the Traceway Android SDK and the symbol upload for release builds, and checks that data arrives." />
 
 Integrate Traceway into your native Android application with the [`com.tracewayapp:traceway`](https://central.sonatype.com/artifact/com.tracewayapp/traceway) library from Maven Central. The SDK is built on the official [OpenTelemetry Java SDK](https://github.com/open-telemetry/opentelemetry-java): exceptions, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Flutter SDK](/client/flutter) and the [iOS SDK](/client/ios). Session replay records the app's views and Jetpack Compose screens as a wireframe that the dashboard plays with its rrweb player.
 

@@ -1,16 +1,48 @@
-# OpenTelemetry Integration
+import SetupSkillBanner from "../../../components/SetupSkillBanner";
+import OtelLanguages from "../../../components/OtelLanguages";
 
-**OpenTelemetry is the integration path for every Traceway backend.** Go, Node.js, Python, PHP, Java, .NET, Ruby: whatever your server runs on, it exports traces, metrics, and logs over OTLP/HTTP to Traceway. There is no separate vendor SDK to learn per framework, and no separate Traceway project per backend service.
+# OpenTelemetry
 
-[OpenTelemetry](https://opentelemetry.io/) (OTel) is the industry-standard, vendor-neutral framework for collecting telemetry. If your app already uses OTel, you can point it at Traceway with a few lines of config. If you're starting fresh, any OTel SDK will work.
+<SetupSkillBanner note="It finds the backends in your repository, adds OpenTelemetry in the language each one uses, and checks that data arrives." />
 
-Create the Traceway project with framework **OpenTelemetry**, then send your API, background workers, scheduled jobs, AI calls, and host metrics to that one project. See [Project Structure](/learn/projects).
+[OpenTelemetry](https://opentelemetry.io/) (OTel) is the open standard for instrumenting software. You add it to your code once, it records what your services do in a vendor-neutral format, and any backend that speaks the protocol can receive the result. Traceway is one of them: every backend integration is OpenTelemetry, whatever language your server runs on, so there is no Traceway SDK to learn per framework. If your app already uses OpenTelemetry, pointing it at Traceway is a matter of configuration.
 
-## How It Works
+Create the Traceway project with framework **OpenTelemetry**, then send your API, background workers, scheduled jobs, AI calls, and host metrics to that one project. See [Project Structure](/learn/projects). Browser and mobile apps are OpenTelemetry too, through the Traceway SDK for each platform, which adds remote control over what each client collects: [pick your platform](/client).
 
-1. **Instrument your app** with an OpenTelemetry SDK (or auto-instrumentation).
-2. **Export via OTLP/HTTP**: configure the SDK (or an OTel Collector) to send data to your Traceway instance.
-3. **Traceway maps the data**: spans become endpoints and traces, metrics appear on your dashboards, and logs are indexed and linked to their originating traces.
+## What OpenTelemetry is made of
+
+| Part | What it does |
+|------|--------------|
+| **API** | What your code and libraries call to start a span, record a metric or write a log record. With no SDK installed every call does nothing, which is why libraries can depend on it |
+| **SDK** | The implementation for your language. It collects what the API records, batches it and hands it to an exporter |
+| **Instrumentation** | Ready-made hooks for frameworks and libraries: HTTP servers, database clients, queues, LLM clients. Auto-instrumentation (also called zero-code instrumentation) installs them for you, so most telemetry arrives without code changes |
+| **Exporter** | Sends what the SDK batched over OTLP, the OpenTelemetry Protocol. Traceway accepts OTLP over HTTP |
+| **Resource** | Attributes that describe the process sending the data. `service.name` becomes the **Server Name** in Traceway and `service.version` the **App Version** |
+| **Collector** | An optional standalone process that receives, processes and forwards telemetry. You do not need one to send to Traceway |
+
+Every OTel ecosystem ships the API, the SDK and the OTLP exporter as separate packages. If you install only the SDK, you get an app that records spans and throws them away. Every guide in [Set up your backend](#set-up-your-backend) installs the exporter too.
+
+## The three signals
+
+OpenTelemetry records three kinds of data, called signals. Each answers a different question, and Traceway shows each one in its own place.
+
+### Traces
+
+A **trace** follows one operation, such as a request or a queued job, through your system. It is a tree of **spans**: each span is one unit of work with a name, a start and end time, attributes and events. Its kind says what role the work played: `SERVER` for an incoming request, `CLIENT` for an outgoing call, `PRODUCER` and `CONSUMER` for sending and receiving a queued job, `INTERNAL` for work inside a process. When one service calls another, the trace context travels with the call in the `traceparent` header, so the spans of both services join one trace. An exception is recorded as an event on the span where it happened.
+
+Traceway stores every span and promotes the ones that matter to their own pages: the span where a request enters a service becomes an **Endpoint**, a `CONSUMER` span becomes a **Task**, a span with `gen_ai.*` attributes becomes an **AI Trace**, and an exception event becomes an **Issue**. See [Traces](/client/otel/traces) for the rules.
+
+### Metrics
+
+A **metric** is a number measured over time: requests served, memory in use, queue length, request duration. Counters only go up, up-down counters and gauges move both ways, and histograms record a distribution so you can read percentiles. The SDK aggregates measurements in memory and exports them on an interval, with attributes such as `http.route` as tags.
+
+Traceway shows metrics on **Dashboards**, where you chart them and alert on them. Histograms keep their buckets, so percentiles stay correct across time and instances. Summary points are not supported. See [Metrics](/client/otel/metrics).
+
+### Logs
+
+A **log record** is a timestamped message with a severity, a body and attributes. OpenTelemetry does not replace your logging library: a bridge (a handler or an appender) forwards the records you already write into the OTel logs API. A record written while a span is active carries that span's trace id.
+
+Traceway shows them on **Logs**, and because of that trace id, a request's log lines also appear next to its spans. See [Logs](/client/otel/logs).
 
 ### Three signals, three exporters
 
@@ -26,30 +58,17 @@ Logs need one extra step the other two do not. The OTel log exporter only ships 
 
 All three signals go to the same host and use the same project token. See [Logs](/client/otel/logs) for the per-language wiring.
 
-## Supported Languages
+## Set up your backend
 
-Any language with an OTel SDK can export to Traceway. Here are the most common ones:
+The quickest way is the setup skill in the box at the top of this page. Your coding agent reads the repository, proposes the Traceway projects for your approval, adds OpenTelemetry in the language each service uses, and checks that data arrives. See [Set Up Traceway with a Coding Agent](/learn/setup-skill).
 
-| Language | OTel SDK | Install |
-|----------|----------|---------|
-| Java | [opentelemetry-java](https://github.com/open-telemetry/opentelemetry-java) | [Agent JAR](https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar), 2.x (see the Spring Boot quick start below). See [Java guide](/client/otel/java) |
-| Python | [opentelemetry-python](https://github.com/open-telemetry/opentelemetry-python) | `pip install opentelemetry-distro opentelemetry-exporter-otlp`, then `opentelemetry-bootstrap -a install`, then run under `opentelemetry-instrument`. See [Python guide](/client/otel/python) for FastAPI, Flask, and any WSGI/ASGI app |
-| Python / Django | [opentelemetry-python-contrib](https://github.com/open-telemetry/opentelemetry-python-contrib) | `pip install opentelemetry-distro opentelemetry-exporter-otlp opentelemetry-instrumentation-django`. See [Django guide](/client/otel/django) |
-| C# / .NET | [opentelemetry-dotnet](https://github.com/open-telemetry/opentelemetry-dotnet) | `dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol` (pulls in `OpenTelemetry`). See [.NET guide](/client/otel/dotnet) |
-| Go | [opentelemetry-go](https://github.com/open-telemetry/opentelemetry-go) | `go get go.opentelemetry.io/otel/sdk go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp`. See [Go guide](/client/otel/go) |
-| Node.js | [opentelemetry-js](https://github.com/open-telemetry/opentelemetry-js) | `npm install @opentelemetry/sdk-node`. See [Node.js guide](/client/otel/nodejs), [NestJS guide](/client/otel/nestjs), [Hono guide](/client/otel/hono), [Next.js guide](/client/otel/nextjs) |
-| PHP / Symfony | [opentelemetry-php](https://github.com/open-telemetry/opentelemetry-php) | `composer require open-telemetry/sdk`. See [Symfony guide](/client/otel/symfony) |
-| PHP / Laravel | [opentelemetry-php](https://github.com/open-telemetry/opentelemetry-php) | `composer require keepsuit/laravel-opentelemetry`. See [Laravel guide](/client/otel/laravel) |
-| Rust | [opentelemetry-rust](https://github.com/open-telemetry/opentelemetry-rust) | `opentelemetry`, `opentelemetry_sdk` and `opentelemetry-otlp` with the `http-proto` feature. See [Rust guide](/client/otel/rust) |
-| Ruby | [opentelemetry-ruby](https://github.com/open-telemetry/opentelemetry-ruby) | `opentelemetry-sdk`, `opentelemetry-exporter-otlp` and `opentelemetry-instrumentation-all` in the Gemfile. See [Ruby guide](/client/otel/ruby) |
-| Elixir / Erlang | [opentelemetry-erlang](https://github.com/open-telemetry/opentelemetry-erlang) | `opentelemetry`, `opentelemetry_api` and `opentelemetry_exporter` in `mix.exs`. See [Elixir guide](/client/otel/elixir) |
-| PHP | [opentelemetry-php](https://github.com/open-telemetry/opentelemetry-php) | `composer require open-telemetry/sdk open-telemetry/exporter-otlp`. See [PHP guide](/client/otel/php) for plain PHP and other frameworks |
-| C++ | [opentelemetry-cpp](https://github.com/open-telemetry/opentelemetry-cpp) | Build the SDK with `-DWITH_OTLP_HTTP=ON`. See [C++ guide](/client/otel/cpp) |
-| Cloudflare Workers | [Workers OTel export](https://developers.cloudflare.com/workers/observability/exporting-opentelemetry-data/) | Built-in Workers traces and logs. See [Cloudflare guide](/client/otel/cloudflare) |
+To do it by hand, follow the guide for your language or framework:
 
-Every OTel ecosystem ships the API, the SDK and the OTLP exporter as separate packages. If you install only the SDK, you get an app that records spans and throws them away. The install commands above cover the exporter too.
+<OtelLanguages />
 
-## Configuration
+Any other language with an [OpenTelemetry SDK](https://opentelemetry.io/docs/languages/) works the same way: install its SDK and its OTLP/HTTP exporter, then use the settings below.
+
+## Connection settings
 
 | Setting | Value |
 |---------|-------|
@@ -64,201 +83,25 @@ Every OTel ecosystem ships the API, the SDK and the OTLP exporter as separate pa
 | **Max body size** | 10 MB, applied to the compressed body **and** to the decompressed output. Gzip does not raise it. A larger export is rejected with `413` |
 | **Auth failure** | `401` with an empty body. The header value must literally start with `Bearer ` |
 
-Traceway serves OTLP over HTTP only. There is no gRPC endpoint, so set your exporter's protocol to `http/protobuf` (or `http/json`) explicitly. Several SDKs default to gRPC when the variable is unset: with `OTEL_TRACES_EXPORTER=otlp` and no `OTEL_EXPORTER_OTLP_PROTOCOL`, the Python SDK resolves to gRPC. The failure is silent. The app runs, exits 0, prints no warning, and every export lands nowhere.
+Most SDKs read the standard environment variables, so in most languages this is all the exporter needs:
 
 ```bash
-OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-```
-
-Set that wherever you configure the exporter. The one exception is PHP, which needs `http/json` instead.
-
-An export larger than 10 MB after decompression is rejected outright with `413 Request Entity Too Large` and `{"error":"request body exceeds the size limit"}`. Nothing is truncated and nothing is partially ingested. OTLP exporters treat 4xx as permanent and drop the batch instead of retrying, so that data is lost. Keep batches comfortably under the limit by capping the exporter's batch size: `maxExportBatchSize` in the JS SDK, `max_export_batch_size` in Python, `send_batch_max_size` on the Collector's `batch` processor. The SDK default of 512 spans per export is far below the limit.
-
-If ingest is saturated, Traceway answers `503` with a `Retry-After` header instead. That one is retryable, and every OTLP exporter and the Collector will back off and resend.
-
-## Quick Start: Direct SDK Export
-
-The simplest setup: your app exports directly to Traceway, with no extra infrastructure.
-
-Here is a complete Node.js setup that wires all three signals. Install the packages first:
-
-```bash
-npm install @opentelemetry/sdk-node @opentelemetry/auto-instrumentations-node \
-  @opentelemetry/instrumentation @opentelemetry/api \
-  @opentelemetry/exporter-trace-otlp-http @opentelemetry/exporter-metrics-otlp-http \
-  @opentelemetry/exporter-logs-otlp-http @opentelemetry/sdk-metrics \
-  @opentelemetry/sdk-logs @opentelemetry/resources @opentelemetry/api-logs
-```
-
-`@opentelemetry/instrumentation` is listed because the loader hook below is loaded by path from it, and `@opentelemetry/api` because your own code imports it. Both also arrive as transitive dependencies of the packages above, so npm's flat `node_modules` resolves them even when they are not declared. Declare them anyway, since your code names them directly.
-
-Then create `telemetry.mjs`:
-
-```typescript
-// telemetry.mjs
-// Load it before your app: node --import ./telemetry.mjs server.js
-import { register } from "node:module";
-register("@opentelemetry/instrumentation/hook.mjs", import.meta.url);
-
-import { NodeSDK } from "@opentelemetry/sdk-node";
-import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
-import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
-import { PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
-import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
-import { resourceFromAttributes } from "@opentelemetry/resources";
-import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
-
-const BASE = "https://cloud.tracewayapp.com/api/otel";
-const headers = { Authorization: "Bearer your-project-token" };
-
-const sdk = new NodeSDK({
-  resource: resourceFromAttributes({
-    "service.name": "my-service",
-    "service.version": "1.0.0",
-  }),
-  traceExporter: new OTLPTraceExporter({ url: `${BASE}/v1/traces`, headers }),
-  metricReaders: [
-    new PeriodicExportingMetricReader({
-      exporter: new OTLPMetricExporter({ url: `${BASE}/v1/metrics`, headers }),
-      exportIntervalMillis: 30000,
-    }),
-  ],
-  logRecordProcessors: [
-    new BatchLogRecordProcessor({
-      exporter: new OTLPLogExporter({ url: `${BASE}/v1/logs`, headers }),
-    }),
-  ],
-  instrumentations: [getNodeAutoInstrumentations()],
-});
-
-sdk.start();
-```
-
-Start your app with `node --import ./telemetry.mjs server.js`. Loading the file first is what lets auto-instrumentation patch your HTTP server and database clients before they are imported.
-
-Four details that break this silently if you get them wrong:
-
-- The two `node:module` lines at the top are required for an **ESM** app (`.mjs`, or `"type": "module"`). Without the hook, no framework is patched, `http.route` is never set, and your endpoints are named after raw span names. A CommonJS app (`require`, `.cjs`) does not need them.
-- `resourceFromAttributes` replaced the old `new Resource(...)`, which was removed in `@opentelemetry/resources` 2.x. The old form throws at import time.
-- `BatchLogRecordProcessor` takes an **options object**, not a bare exporter. `new BatchLogRecordProcessor(exporter)` constructs fine and then exports nothing, with no error.
-- `metricReaders` is the current option. The singular `metricReader` still works but is deprecated.
-
-The same pattern applies to any language: set the OTLP/HTTP endpoint and the `Authorization` header in your exporter config, once per signal.
-
-## End to End: One Request, Its Spans, and Its Logs
-
-Traces and logs are separate signals with separate exporters, but they meet again in the dashboard. A log emitted inside an active span carries that span's `trace_id`, and the Endpoint detail page uses that id to show the request's log lines next to its waterfall.
-
-Here is the request side, using the `telemetry.mjs` above. Auto-instrumentation produces spans like these for you; they are written out by hand so the correlation is visible.
-
-```typescript
-import { trace, SpanKind } from "@opentelemetry/api";
-import { logs, SeverityNumber } from "@opentelemetry/api-logs";
-
-const tracer = trace.getTracer("shop");
-const logger = logs.getLogger("shop");
-
-await tracer.startActiveSpan(
-  "GET /orders/:id",
-  {
-    kind: SpanKind.SERVER,
-    attributes: { "http.request.method": "GET", "http.route": "/orders/:id" },
-  },
-  async (serverSpan) => {
-    logger.emit({
-      severityNumber: SeverityNumber.INFO,
-      severityText: "INFO",
-      body: "handling order lookup",
-      attributes: { "order.id": "ord_123" },
-    });
-
-    await tracer.startActiveSpan(
-      "SELECT orders",
-      {
-        kind: SpanKind.CLIENT,
-        attributes: {
-          "db.system": "postgresql",
-          "db.query.text": "SELECT * FROM orders WHERE id = $1",
-        },
-      },
-      async (dbSpan) => {
-        // ... run the query ...
-        dbSpan.end();
-      },
-    );
-
-    serverSpan.setAttribute("http.response.status_code", 200);
-    serverSpan.end();
-  },
-);
-```
-
-What lands in Traceway:
-
-| What you wrote | Where it shows up |
-|----------------|-------------------|
-| The root SERVER span with `http.route` | **Endpoints**, as `GET /orders/:id`, with its duration and status |
-| The child CLIENT span | The **Spans** waterfall on that endpoint's detail page, labelled with the SQL from `db.query.text` |
-| The `logger.emit` call | The **Logs** panel for the same trace |
-| Anything you `recordException` on either span | **Issues**, linked back to this endpoint |
-
-The glue is that the log record carries the root span's `trace_id`, and a root span's Endpoint row is keyed by that same trace id.
-
-The server span’s HTTP attributes make this request an Endpoint. See [Traces](/client/otel/traces) for the classification rules.
-
-## Quick Start: Spring Boot (Java Agent)
-
-The [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) instruments Spring Boot applications with zero code changes. Download [`opentelemetry-javaagent.jar`](https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar) from the latest release, use the **2.x** agent, and pass it to the JVM:
-
-```bash
-java \
-  -javaagent:opentelemetry-javaagent.jar \
-  -Dotel.service.name=my-spring-app \
-  -Dotel.exporter.otlp.protocol=http/protobuf \
-  -Dotel.exporter.otlp.endpoint=https://cloud.tracewayapp.com/api/otel \
-  -Dotel.exporter.otlp.headers="Authorization=Bearer <project_token>" \
-  -jar target/my-app.jar
-```
-
-`-Dotel.exporter.otlp.endpoint` takes the **base** URL. The agent appends `/v1/traces`, `/v1/metrics` and `/v1/logs` itself, which is exactly how Traceway's ingest paths are laid out. (The per-signal settings such as `otel.exporter.otlp.traces.endpoint` are used as-is, so those need the full path.) `-Dotel.service.name` becomes the **Server Name** on every endpoint, task and issue.
-
-Set `-Dotel.exporter.otlp.protocol=http/protobuf` explicitly even though it is the default on the 2.x agent. Traceway speaks OTLP/HTTP only. A 1.x agent JAR, or any environment that already exports `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`, will send telemetry to a port that does not exist, and nothing in the dashboard will tell you.
-
-**All three signals are exported by this command.** `otel.traces.exporter`, `otel.metrics.exporter` and `otel.logs.exporter` all default to `otlp`, so JVM and HTTP server metrics land on your dashboards and your Logback or Log4j output lands in **Logs**, with no extra flags and no appender to register. If you deliberately want traces only, add `-Dotel.metrics.exporter=none -Dotel.logs.exporter=none`.
-
-Traceway stores bucketed histograms under the instrument name for percentile queries. Explicit-bucket histograms also produce average and count series. See [OTel metrics](/client/otel/metrics#histogram-handling).
-
-In a container or a Kubernetes manifest, use the environment-variable form instead. Same settings, uppercased, with `.` and `-` replaced by `_`:
-
-```bash
-JAVA_TOOL_OPTIONS=-javaagent:/app/opentelemetry-javaagent.jar
-OTEL_SERVICE_NAME=my-spring-app
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 OTEL_EXPORTER_OTLP_ENDPOINT=https://cloud.tracewayapp.com/api/otel
-OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer <project_token>
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <project_token>"
 ```
 
-Do not quote the `OTEL_EXPORTER_OTLP_HEADERS` value in a Kubernetes manifest. The quotes become part of the header value and the request comes back `401`.
+The base endpoint is enough: exporters append `/v1/traces`, `/v1/metrics` and `/v1/logs` themselves. On a self-hosted instance, use your own address followed by `/api/otel`.
 
-What lands where, with the command above:
+Keep the protocol line even where it looks redundant. Traceway serves OTLP over HTTP only, and there is no gRPC endpoint. Several SDKs default to gRPC when the variable is unset: with `OTEL_TRACES_EXPORTER=otlp` and no `OTEL_EXPORTER_OTLP_PROTOCOL`, the Python SDK resolves to gRPC. The failure is silent. The app runs, exits 0, prints no warning, and every export lands nowhere. The one exception is PHP, which needs `http/json` instead of `http/protobuf`.
 
-| Spring Boot | Traceway |
-|-------------|----------|
-| Controller requests (`@GetMapping("/orders/{id}")`) | **Endpoints**, named `GET /orders/{id}`, because the Spring Web MVC instrumentation sets `http.route` |
-| Queue consumers instrumented with CONSUMER spans | **Tasks**. For scheduled work that emits a plain INTERNAL span, add explicit task instrumentation. |
-| JDBC, HTTP client and Redis calls inside a request | Child spans on the trace detail page |
-| Uncaught controller exceptions | **Issues**, with the full JVM stack trace |
-| Logback / Log4j output | **Logs**, correlated to the trace that produced it |
-| JVM and HTTP server metrics (`jvm.memory.used`, `http.server.request.duration`) | **Metrics** and dashboard widgets, including histogram percentiles |
+Your dashboard's **Connection** page shows these settings with your project token filled in.
 
-Exceptions that reach the servlet container are recorded as span events and show up in **Issues**. Traceway groups them by the exception class **plus the normalized frame list**. The message is stripped and Java, Kotlin and Scala line numbers are removed, so one failure keeps a single issue across redeploys and across differing error messages. A different call site, or a frame added or removed in the same path, is a different issue by design.
+![Connection page](/connection-otel.png)
 
-Two caveats worth knowing. The message is stripped only from the first line of the header, and only when the exception class name contains no `$`. Exceptions from nested classes, and exceptions whose message spans several lines, can therefore split into one issue per distinct message.
+## Sending through a Collector
 
-## Quick Start: OTel Collector
-
-If you already run an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) or want a central pipeline that fans out to multiple backends, you can route data through it. **This is optional.** The direct SDK export above works without a Collector.
+If you already run an [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) or want a central pipeline that fans out to multiple backends, you can route data through it. **This is optional.** Your services can export straight to Traceway without one.
 
 ```yaml
 receivers:
@@ -300,67 +143,6 @@ The `otlphttp` exporter appends `/v1/traces`, `/v1/metrics` and `/v1/logs` to th
 
 Your apps then send to the Collector on `localhost:4318` (OTLP/HTTP) or `localhost:4317` (OTLP/gRPC), and the Collector is the only thing that needs your Traceway token.
 
-## Nothing Is Showing Up
+## When nothing shows up
 
-Traceway accepts telemetry it cannot use rather than rejecting the whole batch, so a misconfiguration usually looks like silence rather than an error. Work down this list.
-
-**Check the wire first.** Post an empty span batch and watch the status code:
-
-```bash
-curl -i -X POST https://cloud.tracewayapp.com/api/otel/v1/traces \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer <project_token>' \
-  -d '{"resourceSpans":[]}'
-```
-
-- `200` with the body `{}` means the endpoint and token are good. The problem is in your SDK, or in how your spans are shaped.
-- `401` with an empty body means a bad token, or a header that does not start with `Bearer `.
-- `503` with `Retry-After` means ingest is saturated. Exporters retry this automatically.
-- `413` means the batch exceeded 10 MB after decompression. Nothing was ingested. Lower the exporter's batch size.
-- `404` means the path under `/api` is wrong, for example `/api/v1/traces` instead of `/api/otel/v1/traces`.
-- `200` with an HTML body means the `/api` prefix is missing. The dashboard is served from the same origin, so its single-page fallback answers `/otel/v1/traces` with the dashboard itself and it looks like a success. Check that the response `Content-Type` is `application/json`, not `text/html`. The base is `/api/otel`, not `/otel`.
-
-**Then check the shape.**
-
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| Background job or cron is visible in Spans but missing from Tasks | Its span uses the default INTERNAL kind | Set `kind: SpanKind.CONSUMER`, or add `console.command` to a root INTERNAL span |
-| Endpoint is named after the span, not the route | No `http.request.method` or `http.method` on the span. Without a method the route is ignored entirely | Set the method attribute alongside `http.route` |
-| One endpoint row per URL, thousands of them | Only `url.path` is set, so the concrete URL becomes the name | Set `http.route` to the low-cardinality template, `/users/:id` |
-| Requests appear as `UNMATCHED` | They are 404s with no matched route, collapsed on purpose | Expected. A matched route returning 404 keeps its name |
-| The same route is listed twice with a **Mixed** chip | A batch processor split the parent and child spans across two exports, so the child was promoted to its own endpoint | Raise `maxExportBatchSize` / `scheduledDelayMillis`, or stop emitting the redundant sub-handler span |
-| Nothing at all from an ESM Node app | The `@opentelemetry/instrumentation/hook.mjs` loader hook is missing, so nothing was patched | Add the two `node:module` lines shown above |
-| Logs page is empty | No log exporter is wired (a trace exporter does not send logs), or there is no bridge from your logging library into the OTel logs API | See [Logs](/client/otel/logs) |
-| Logs exist but the trace’s Logs panel is empty | The records may lack the active trace context | Compare the log’s trace ID with the request’s trace ID and check that logging runs inside the active span |
-| A Summary metric is missing | Traceway skips OTLP Summary points | Export a histogram |
-| Metrics arrive but every series looks identical | The distinguishing attribute is on the Resource and is not in the allowlist | Emit it as a data-point attribute instead. See [Metrics](/client/otel/metrics) |
-| Large exports vanish and the exporter logs a 413 | The batch exceeded 10 MB after decompression and was rejected outright | Lower the exporter's batch size |
-
-**Turn on the SDK's own diagnostics.** Most silent client-side failures, including a mis-constructed exporter or processor, only surface here:
-
-```typescript
-import { diag, DiagConsoleLogger, DiagLogLevel } from "@opentelemetry/api";
-diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.DEBUG);
-```
-
-The equivalents are `OTEL_LOG_LEVEL=debug` for Python and the Java agent, and `otel.SetErrorHandler` for Go.
-
-## Connection Page
-
-Your Traceway dashboard includes a **Connection** page with a ready-made config snippet and your project token. Go to **Connection** in the sidebar to grab it.
-
-![Connection page](/connection-otel.png)
-
-## Next Steps
-
-- [Traces](/client/otel/traces): how OTel spans map to Traceway concepts
-- [Metrics](/client/otel/metrics): supported metric types and histogram handling
-- [Logs](/client/otel/logs): export OTel logs and link them to your traces
-
-Framework guides, all on this same OTLP path:
-
-- [Node.js](/client/otel/nodejs) · [NestJS](/client/otel/nestjs) · [Next.js](/client/otel/nextjs) · [Hono](/client/otel/hono) · [Cloudflare Workers](/client/otel/cloudflare)
-- [Python](/client/otel/python) · [Django](/client/otel/django)
-- [PHP](/client/otel/php) · [Symfony](/client/otel/symfony) · [Laravel](/client/otel/laravel)
-- [Go](/client/otel/go) · [Java](/client/otel/java) · [C# / .NET](/client/otel/dotnet) · [Rust](/client/otel/rust)
-- [Ruby](/client/otel/ruby) · [Elixir / Erlang](/client/otel/elixir) · [C++](/client/otel/cpp)
+Traceway accepts telemetry it cannot use rather than rejecting the whole batch, so a misconfiguration usually looks like silence rather than an error. [Troubleshooting](/client/otel/troubleshooting) walks through the checks: the status code of a test request, the span shapes Traceway reads, and the SDK's own diagnostics.

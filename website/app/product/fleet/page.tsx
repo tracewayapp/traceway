@@ -225,7 +225,7 @@ export default function FleetPage() {
         description="Fleet health, cross-project triage, Kubernetes, and on-call in the same tool that already holds your traces, logs, and errors. Open source if you self-host."
         primary={{
           label: "Read the Kubernetes docs",
-          href: "https://docs.tracewayapp.com/learn/kubernetes",
+          href: "https://docs.tracewayapp.com/client/otel/kubernetes",
         }}
         secondary={{
           label: "Start Free",

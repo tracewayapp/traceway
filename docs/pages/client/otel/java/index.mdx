@@ -216,6 +216,10 @@ java -javaagent:./opentelemetry-javaagent.jar -jar target/app.jar
 | **Logs**, linked to the trace that produced them | SLF4J, Logback, Log4j and `java.util.logging` are bridged with no appender and no configuration |
 | Child **Spans** for database and outgoing HTTP calls | JDBC, Hibernate, HTTP client and Redis instrumentation |
 
+Exceptions that reach the servlet container are recorded as span events and show up in **Issues**. Traceway groups them by the exception class **plus the normalized frame list**. The message is stripped and Java, Kotlin and Scala line numbers are removed, so one failure keeps a single issue across redeploys and across differing error messages. A different call site, or a frame added or removed in the same path, is a different issue by design.
+
+Two caveats worth knowing. The message is stripped only from the first line of the header, and only when the exception class name contains no `$`. Exceptions from nested classes, and exceptions whose message spans several lines, can therefore split into one issue per distinct message.
+
 ## Logs
 
 There is nothing to set up. Every line your application and its libraries log is exported, with the trace id of the request it was written in.

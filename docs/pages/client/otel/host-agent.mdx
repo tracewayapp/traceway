@@ -1,6 +1,9 @@
+import { Callout, Steps } from "nextra/components";
+import SetupSkillBanner from "../../../components/SetupSkillBanner";
+
 # OTel Agent
 
-import { Callout, Steps } from "nextra/components";
+<SetupSkillBanner note="It adds the OTel Agent install to your provisioning scripts, or gives you the filled-in command for the host, and checks that host metrics arrive." />
 
 The **Traceway OTel Agent** is a tiny, pre-configured OpenTelemetry Collector that pulls host metrics (CPU, memory, disk, filesystem, network) from a server every 60 seconds and ships them to your Traceway project over OTLP/HTTP. Runs as a background service via `systemd`, `launchd`, or the Windows Service Manager. There is nothing to write, nothing to tune.
 
@@ -11,7 +14,7 @@ The **Traceway OTel Agent** is a tiny, pre-configured OpenTelemetry Collector th
 
 <Callout type="warning">
   The agent installs as a host service, so it is not the way to cover a
-  Kubernetes cluster. Use the DaemonSet in [Kubernetes](/learn/kubernetes)
+  Kubernetes cluster. Use the DaemonSet in [Kubernetes](/client/otel/kubernetes)
   instead; it reports the same hostmetrics per node, plus pod metrics, container
   logs, and cluster state.
 </Callout>

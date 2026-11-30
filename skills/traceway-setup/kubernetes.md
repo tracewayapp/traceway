@@ -4,7 +4,7 @@ How to report a whole Kubernetes cluster to Traceway. Read this when "Deployment
 
 The applications keep their normal OpenTelemetry instrumentation from "Backend OTel Setup". This adds the layer underneath them: node health, pod resource usage, container logs, cluster state and Kubernetes events.
 
-Public docs: https://docs.tracewayapp.com/learn/kubernetes
+Public docs: https://docs.tracewayapp.com/client/otel/kubernetes
 
 ## What to deploy
 

@@ -85,7 +85,7 @@ targets:
         from:
           env: JWT_SECRET
       # Optional: SSO providers. Omit a pair to disable that button.
-      # See /learn/sso for the full setup walkthrough.
+      # See /server/sso for the full setup walkthrough.
       - name: GOOGLE_CLIENT_ID
         from:
           env: GOOGLE_CLIENT_ID
@@ -132,7 +132,7 @@ Wait for the databases to be ready before proceeding.
 haloy deploy -t traceway
 ```
 
-After deploying, open `https://traceway.yourdomain.com/register` to create your first account. To have that account, the organization and the projects created from a file instead, see [Pre-configure an Instance](/learn/preconfigure).
+After deploying, open `https://traceway.yourdomain.com/register` to create your first account. To have that account, the organization and the projects created from a file instead, see [Pre-configure an Instance](/server/preconfigure).
 
 ## Connecting Your SDK
 
@@ -184,7 +184,7 @@ Point your SDK's connection string at your Traceway domain:
 | `POSTGRES_PASSWORD` | *(from env)* | PostgreSQL password |
 | `POSTGRES_SSLMODE` | `disable` | PostgreSQL SSL mode |
 | `JWT_SECRET` | *(from env)* | Signs all authentication tokens (dashboard sessions and CLI/MCP device logins). Use a strong, unique secret of at least 32 chars; keep it stable. See [CLI Authentication](/learn/cli-auth#set-a-strong-jwt_secret). |
-| `GOOGLE_CLIENT_ID` | *(unset)* | Optional. Google OAuth client ID. Setting both Google variables enables the **Continue with Google** button. See the [SSO guide](/learn/sso). |
+| `GOOGLE_CLIENT_ID` | *(unset)* | Optional. Google OAuth client ID. Setting both Google variables enables the **Continue with Google** button. See the [SSO guide](/server/sso). |
 | `GOOGLE_CLIENT_SECRET` | *(unset)* | Optional. Google OAuth client secret. |
 | `GITHUB_CLIENT_ID` | *(unset)* | Optional. GitHub OAuth App client ID. Setting both GitHub variables enables the **Continue with GitHub** button. |
 | `GITHUB_CLIENT_SECRET` | *(unset)* | Optional. GitHub OAuth App client secret. |

@@ -12,7 +12,7 @@ Schema creation is automatic when the new backend starts. **Copying historical t
 | SQLite | Old and V2 tables in the existing telemetry SQLite file | Main SQLite file, separate from telemetry | Configured oldest date and `SQLITE_RETENTION_DAYS` |
 | DuckDB | Old and V2 tables in the existing telemetry DuckDB file | Main SQLite file, not DuckDB | Configured oldest date and `DUCKDB_RETENTION_DAYS`, falling back to `SQLITE_RETENTION_DAYS` when unset |
 
-The backend selects the correct reader for its [storage build](/learn/build-tags). This is a schema migration within the same storage engine; it does not transfer data between SQLite, DuckDB and ClickHouse. Keep your existing database connections, database names and persistent volumes when upgrading.
+The backend selects the correct reader for its [storage build](/server/build-tags). This is a schema migration within the same storage engine; it does not transfer data between SQLite, DuckDB and ClickHouse. Keep your existing database connections, database names and persistent volumes when upgrading.
 
 The worker runs inside the backend and reuses its database connections. There is no separate migration binary. In particular, do not open the live DuckDB file from another process to run the backfill.
 

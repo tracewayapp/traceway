@@ -101,7 +101,7 @@ Two details that fail silently if you get them wrong:
 - `BatchLogRecordProcessor` takes an **options object**, `{ exporter }`. Passing the exporter positionally, `new BatchLogRecordProcessor(exporter)`, fails to compile in TypeScript with `error TS2741: Property 'exporter' is missing`. In plain JavaScript it constructs without complaint and then exports nothing, and you will not see an error unless you turn on OTel diag logging.
 - `resourceFromAttributes` replaced `new Resource(...)`, which was removed in `@opentelemetry/resources` 2.x. The old form throws at import time.
 
-**Do not create a second `NodeSDK`.** If you already have one for traces, add `logRecordProcessors` to that same instance rather than starting another. The [overview page](/client/otel#quick-start-direct-sdk-export) shows one SDK wiring all three signals.
+**Do not create a second `NodeSDK`.** If you already have one for traces, add `logRecordProcessors` to that same instance rather than starting another. The [Node.js guide](/client/otel/nodejs#setup) shows one SDK wiring all three signals.
 
 When called inside an OTel-instrumented HTTP handler (or any code that runs under an active span), the emitted log automatically carries the active `trace_id` and `span_id`.
 

@@ -6,41 +6,11 @@ import Holiday from "../../components/Holiday";
 
 Traceway's mental model is small. There's one underlying primitive, **spans**, and a handful of **materialized views** over those spans that make the dashboard fast.
 
-## The primitive: spans
-
-Every piece of trace data Traceway ingests is an OpenTelemetry span. Spans carry a name, a kind, a duration, attributes, events (exceptions live here), and parent/trace ids. The shape is OTel-native: Traceway speaks OTLP directly and doesn't impose its own trace model on top.
-
-[Learn more about spans →](/learn/spans)
-
-## The materialized views
-
-On ingestion, Traceway classifies each span and writes a row into a dedicated table when the kind or attributes match a rule. These tables are the top-level dashboard concepts:
-
-- **Endpoints**: inbound HTTP entry points (`GET /api/users/:id`).
-- **Tasks**: queue consumers, scheduled commands, anything that runs as a "thing that completes".
-- **AI Traces**: any span carrying `gen_ai.*` attributes, root or child.
-- **Issues**: exception events lifted off whichever entity owned the span.
-
-Each table is indexed and shaped for one job: answering "what's slow?", "what's expensive?", "what's failing?" without scanning the full span store. They're projections, not parallel universes: the underlying span data is the source of truth.
-
-[Trace classification rules and the views →](/learn/traces) · [Issues →](/learn/issues) · [AI Tracing →](/learn/ai-tracing)
-
-## Root and non-root entities
-
-Endpoints, Tasks, and AI Traces all carry an `is_root` flag. A row is **non-root** when the span that produced it was a child of another span: a queue worker started by an HTTP request, an LLM call made inside that same handler, a downstream service hop. Non-root rows link back to the originating trace via their `traceId`, so the distributed-trace view shows the full picture across all the entities that share one OTel trace id.
-
-[More on root vs non-root →](/learn/traces#root-and-non-root-entities)
-
-## Enrichments
-
-- **Attributes**: key-value metadata on spans and the entities derived from them. Flow from global → per-request scope. [Details →](/learn/attributes)
-- **Real User Monitoring (RUM)**: browser performance distributions, release comparisons, frontend SLOs, sessions and replay. Start with the population, then investigate an individual experience. [Details →](/learn/rum) · [Best practices →](/learn/rum-best-practices)
-- **Metrics**: time-series measurements, ingested via OTLP metrics. Independent of the trace pipeline. [Details →](/learn/metrics)
-- **Logs**: OTLP logs ingestion, joinable to traces by trace id. [Details →](/learn/logs)
+Every piece of trace data Traceway ingests is an OpenTelemetry span. On ingestion, the spans that are inbound requests, queue jobs, scheduled commands or LLM calls are also written to their own tables, **Endpoints**, **Tasks** and **AI Traces**, and the exceptions recorded on spans become **Issues**. Those tables answer "what's slow?", "what's expensive?" and "what's failing?" without scanning every span, while the spans stay the source of truth. [Traces](/learn/traces) has the promotion rules, root and non-root entities and distributed traces, and [Spans](/learn/spans) the span itself. Metrics and logs arrive over their own OTLP pipelines: metrics are independent of traces, and a log joins its trace through the trace id.
 
 <img src="/architecture.png" alt="Traceway Architecture" style={{ maxWidth: '100%', height: 'auto' }} />
 
-See [Data Flow](/learn/data-flow) for how these connect during request processing, task execution, and metrics collection, and [Project Structure](/learn/projects) for how to split an application across Traceway projects before you instrument it.
+See [Data Flow](/learn/data-flow) for how these connect during request processing, task execution, and metrics collection, and [Project Structure](/learn/projects) for how to split an application across Traceway projects before you instrument it. [What's in Learn](#whats-in-learn) at the end of this page lists every page of this section.
 
 ## Objectives
 
@@ -48,10 +18,62 @@ An [SLO](/learn/slos) holds any of the above to a target: the share of good requ
 
 ## Above a single project
 
-Everything above is scoped to one project. The [Organization Overview](/learn/organization-overview) sits above them all: every server reporting into the organization, every recently active issue, every monitor, and every open on-call page, each one a sidebar click apart. It is how a fleet of servers or a [Kubernetes cluster](/learn/kubernetes) is read at a glance before you drill into the project that owns the problem.
+Everything above is scoped to one project. The [Organization Overview](/learn/organization-overview) sits above them all: every server reporting into the organization, every recently active issue, every monitor, and every open on-call page, each one a sidebar click apart. It is how a fleet of servers or a [Kubernetes cluster](/client/otel/kubernetes) is read at a glance before you drill into the project that owns the problem.
 
 ## Authentication
 
 Every way in has its own credential: SDKs and OTel exporters use the project token, CI uses the source map token for symbol uploads, the dashboard uses a JWT or a personal access token, the [CLI](/learn/cli-auth) uses a device flow, and [MCP clients](/learn/mcp) use OAuth with PKCE. Role middleware scopes what an authenticated user can do.
 
 <img src="/auth-types.png" alt="Traceway authentication types" style={{ maxWidth: '100%', height: 'auto' }} />
+
+## What's in Learn
+
+The pages are grouped the same way as the sidebar, and within a group each page builds on the ones before it.
+
+**Concepts**: how Traceway models your data.
+
+- [Data Flow](/learn/data-flow): how requests, tasks and metrics travel from your services into Traceway.
+- [Project Structure](/learn/projects): how to split an application across projects before you instrument it.
+- [Traces](/learn/traces): which spans become endpoints, tasks, AI traces and issues, root and non-root entities, and distributed traces.
+- [Spans](/learn/spans): what a span captures, the span explorer, naming and nesting.
+- [Attributes](/learn/attributes): the key-value metadata on traces and issues, and its scopes.
+- [Healthchecks](/learn/healthchecks): why only the failing requests to a healthcheck endpoint are stored.
+
+**Investigate**: find out what is failing, slow or expensive.
+
+- [Issues](/learn/issues): exceptions, panics and messages, grouped by fingerprint.
+- [Logs](/learn/logs): search logs, chart their attribute values, and jump to the trace that wrote them.
+- [Metrics](/learn/metrics): time series from your runtime, your hosts and your own code.
+- [Dashboards](/learn/dashboards): charts of your metrics, shown in any project or shared with people who have no account.
+- [AI Tracing](/learn/ai-tracing): cost, tokens and conversations of your LLM calls.
+- [Organization Overview](/learn/organization-overview): servers, issues, monitors and pages across every project of the organization.
+
+**Frontend & Mobile**: how browsers and apps perform for the people using them.
+
+- [Real User Monitoring](/learn/rum): Web Vitals, release comparisons, frontend SLOs, errors and sessions in one workflow.
+- [Client Metrics](/learn/client-metrics): how browser and app performance numbers are stored, read and alerted on.
+- [Sessions & Replay](/learn/sessions): one visit to a browser app or one stretch of use of a mobile app, with its errors and its recording.
+- [Remote SDK Config](/learn/remote-config): change what browsers and apps collect without shipping a release.
+- [RUM Best Practices](/learn/rum-best-practices): which kind of data answers which question, and how to set up the app for it.
+- [SDK Performance](/learn/rum-performance): what the SDKs cost your app, measured.
+
+**Alerting & Response**: get told, page someone, keep score and write it up.
+
+- [Alerts](/learn/alerts): channels and rules for new errors, latency spikes, metric limits and services that stop reporting.
+- [On-Call](/learn/on-call): teams, schedules and escalation policies that page whoever is on call.
+- [SLOs](/learn/slos): objectives with an error budget and burn-rate alerts.
+- [Monitors](/learn/monitors): checks that probe your service from outside, and public status pages.
+- [Incidents & Post-Mortems](/learn/incidents): status updates while an outage lasts and the post-mortem after it.
+
+**AI Agents & CLI**: let a coding agent or a script work with Traceway.
+
+- [Setup Skill](/learn/setup-skill): have your coding agent instrument a repository.
+- [CLI](/learn/cli): read production data from a terminal or a script.
+- [CLI Authentication](/learn/cli-auth): every way to log in, and tokens for jobs without a browser.
+- [MCP Server](/learn/mcp): connect Claude Code, Cursor and other MCP clients.
+- [Agent Write Access](/learn/agent-write-access): let an agent acknowledge pages, archive issues and change configuration.
+- [Auto-Fix](/learn/auto-fix): turn a new error into a pull request from your repository's GitHub Actions.
+- [AI SRE Agent](/learn/ai-sre-agent): answer new errors with pull requests from a machine you control.
+- [AI SRE BENCH](/learn/agent-benchmarks): the open benchmark of how well models diagnose incidents, fix code and carry out operational tasks.
+
+Sending data is covered in the **Docs** tab: [OpenTelemetry](/client/otel) for backends, including the [OTel Agent](/client/otel/host-agent) for host metrics and the [Kubernetes](/client/otel/kubernetes) collectors, and the browser and mobile SDK guides. Running your own instance, with [SSO](/server/sso), [pre-configuration](/server/preconfigure), [embedded mode](/server/embedded-mode) and [hardware requirements](/server/hardware-requirements), is covered in [Self Host](/server).

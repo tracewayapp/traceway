@@ -137,7 +137,7 @@ The two `node:module` lines are required for an ESM app (`.mjs`, or `"type": "mo
 
 This automatically instruments HTTP servers, database clients, and other libraries. SERVER spans become Endpoints, CONSUMER spans become Tasks, a span whose only signal is `gen_ai.*` becomes an AI Trace, and exception events become Issues.
 
-This snippet exports traces only. Metrics and logs each need their own exporter. See the [full three-signal setup](/client/otel#quick-start-direct-sdk-export) on the overview page.
+This snippet exports traces only. Metrics and logs each need their own exporter. See the [full three-signal setup](/client/otel/nodejs#setup) in the Node.js guide.
 
 ## Example: Python (zero-code)
 

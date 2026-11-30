@@ -150,7 +150,7 @@ func main() {
 }
 ```
 
-Open `http://localhost:8082`, log in, and hit your app to see traces appear. Full walkthrough in the [embedded mode guide](https://docs.tracewayapp.com/learn/embedded-mode), or check the [working example](./examples/embedded-backend-otel).
+Open `http://localhost:8082`, log in, and hit your app to see traces appear. Full walkthrough in the [embedded mode guide](https://docs.tracewayapp.com/server/embedded-mode), or check the [working example](./examples/embedded-backend-otel).
 
 ## Supported Integrations
 
@@ -279,7 +279,7 @@ cd backend && go test ./...                                                  # S
 ./scripts/test-backend-pgch.sh                                               # ClickHouse + PostgreSQL tests, needs Docker
 ```
 
-The `docker-compose*.yml` files in this repo build the images from source, for working on Traceway itself. [Build tags](https://docs.tracewayapp.com/learn/build-tags) · [Contributing guide](https://docs.tracewayapp.com/learn/contributing) · [Local setup](https://docs.tracewayapp.com/server/local-setup)
+The `docker-compose*.yml` files in this repo build the images from source, for working on Traceway itself. [Build tags](https://docs.tracewayapp.com/server/build-tags) · [Contributing guide](https://docs.tracewayapp.com/server/contributing) · [Local setup](https://docs.tracewayapp.com/server/local-setup)
 
 ## Documentation
 
@@ -289,8 +289,8 @@ Full documentation at **[docs.tracewayapp.com](https://docs.tracewayapp.com)**:
 - [**Self-Hosting**](https://docs.tracewayapp.com/server): Docker Compose and production deployment
 - [**Concepts**](https://docs.tracewayapp.com/learn): How tracing, exception fingerprinting, metrics, and alerts work
 - [**Real User Monitoring**](https://docs.tracewayapp.com/learn/rum): Page speed, sessions, replay and errors from real visitors, plus [best practices](https://docs.tracewayapp.com/learn/rum-best-practices) for setting up a frontend app
-- [**Embedded Mode**](https://docs.tracewayapp.com/learn/embedded-mode): Run Traceway inside your Go app
-- [**Kubernetes**](https://docs.tracewayapp.com/learn/kubernetes): Instrument a whole cluster with the manifests in [`examples/kubernetes`](./examples/kubernetes)
+- [**Embedded Mode**](https://docs.tracewayapp.com/server/embedded-mode): Run Traceway inside your Go app
+- [**Kubernetes**](https://docs.tracewayapp.com/client/otel/kubernetes): Instrument a whole cluster with the manifests in [`examples/kubernetes`](./examples/kubernetes)
 - [**Organization Overview**](https://docs.tracewayapp.com/learn/organization-overview): Servers, issues, monitors, and on-call pages across every project, one sidebar click apart
 - [**SLOs**](https://docs.tracewayapp.com/learn/slos): Objectives, error budgets and burn-rate alerting over endpoints, spans, tasks, monitors, metrics and crash-free sessions
 

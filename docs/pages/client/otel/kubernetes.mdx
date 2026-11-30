@@ -1,6 +1,9 @@
+import { Callout, Steps, Tabs } from "nextra/components";
+import SetupSkillBanner from "../../../components/SetupSkillBanner";
+
 # Kubernetes
 
-import { Callout, Steps, Tabs } from "nextra/components";
+<SetupSkillBanner note="It adds the two collector workloads to your cluster manifests, or gives you the commands to apply, and checks that cluster data arrives." />
 
 Two OpenTelemetry Collector workloads cover an entire cluster: a DaemonSet on every node and one small Deployment for cluster-wide state. Together they give Traceway node health, pod resource usage, container logs, cluster state, and Kubernetes events, under one project token.
 

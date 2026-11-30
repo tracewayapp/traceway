@@ -28,6 +28,17 @@
 /client/django              /client/otel/django            301
 /client/django/*            /client/otel/django/:splat     301
 
+# Learn pages moved to the tab their readers use: self-hosting pages to Self
+# Host, the host and cluster collectors next to OpenTelemetry.
+/learn/sso                     /server/sso                    301
+/learn/preconfigure            /server/preconfigure           301
+/learn/embedded-mode           /server/embedded-mode          301
+/learn/build-tags              /server/build-tags             301
+/learn/hardware-requirements   /server/hardware-requirements  301
+/learn/contributing            /server/contributing           301
+/learn/otel-agent              /client/otel/host-agent        301
+/learn/kubernetes              /client/otel/kubernetes        301
+
 # The native Go SDK was retired. OpenTelemetry is the one Go integration path,
 # so every Go SDK page now lands on the OpenTelemetry overview.
 /client/sdk                    /client/otel  301

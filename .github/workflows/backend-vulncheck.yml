@@ -37,7 +37,7 @@ jobs:
   # compile in: `go list -deps ./cmd/traceway` returns 0 ClickHouse packages by
   # default and 11 under transactional_pg,telemetry_ch. Rows map to
   # Dockerfile.sqlite / Dockerfile.duckdb+.browser / Dockerfile+.minimal; see
-  # docs/pages/learn/build-tags.mdx.
+  # docs/pages/server/build-tags.mdx.
   #
   # Storage axis only. The orthogonal `oxc` symbolicator tag needs
   # scripts/build-oxc-shim.sh to compile, and only linux/amd64 is scanned

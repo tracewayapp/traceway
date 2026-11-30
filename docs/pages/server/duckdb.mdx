@@ -4,7 +4,7 @@ import { Callout } from "nextra/components";
 
 The same single-container shape as the [SQLite deployment](/server/sqlite), but with the telemetry store swapped for DuckDB's columnar engine. The main database (users, organizations, projects, notification rules) stays SQLite; endpoints, spans, exceptions, metrics, and logs go into a DuckDB file next to it. No external Postgres or ClickHouse required.
 
-This is the single-container deployment we recommend. On the same box, DuckDB keeps the dashboard responsive at 10 to 100 times more stored telemetry rows than the plain SQLite image, and columnar compression makes the telemetry file several times smaller for the same data. See [Hardware Requirements](/learn/hardware-requirements#duckdb-mode-the-small-one-that-reads-big) for sizing guidance and benchmark numbers.
+This is the single-container deployment we recommend. On the same box, DuckDB keeps the dashboard responsive at 10 to 100 times more stored telemetry rows than the plain SQLite image, and columnar compression makes the telemetry file several times smaller for the same data. See [Hardware Requirements](/server/hardware-requirements#duckdb-mode-the-small-one-that-reads-big) for sizing guidance and benchmark numbers.
 
 <Callout type="info">
   Like the SQLite image, this one runs as a single instance: both database files live under `/data`, and a second container cannot share them or learn about the first one's writes. Running more than one backend instance needs the PostgreSQL + ClickHouse build; see [Running more than one instance](/server/minimal#running-more-than-one-instance).
@@ -33,7 +33,7 @@ docker run -d --name traceway \
 
 Set `DUCKDB_MEMORY_LIMIT` to roughly half the memory you give the container. On an uncapped dedicated host you can omit it and let DuckDB tune itself.
 
-After starting, open `http://localhost/register` to create your first account. To have that account, the organization and the projects created from a file instead, see [Pre-configure an Instance](/learn/preconfigure).
+After starting, open `http://localhost/register` to create your first account. To have that account, the organization and the projects created from a file instead, see [Pre-configure an Instance](/server/preconfigure).
 
 ## Build from Source
 
@@ -43,7 +43,7 @@ Only needed if you want to run a custom or modified build:
 docker build -f Dockerfile.duckdb -t traceway:duckdb .
 ```
 
-Then use `traceway:duckdb` instead of `ghcr.io/tracewayapp/traceway:duckdb` in the commands above. The build needs CGO, so building outside Docker requires `CGO_ENABLED=1 go build -tags telemetry_duckdb ./cmd/traceway` on a glibc system; see [Build Tags](/learn/build-tags).
+Then use `traceway:duckdb` instead of `ghcr.io/tracewayapp/traceway:duckdb` in the commands above. The build needs CGO, so building outside Docker requires `CGO_ENABLED=1 go build -tags telemetry_duckdb ./cmd/traceway` on a glibc system; see [Build Tags](/server/build-tags).
 
 ## Blob storage
 

@@ -4,7 +4,7 @@ Ready-to-apply OpenTelemetry Collector manifests that report a whole cluster to 
 Traceway project: host metrics per node, pod resource usage, pod logs, cluster
 state, and Kubernetes events.
 
-Full walkthrough: [docs.tracewayapp.com/learn/kubernetes](https://docs.tracewayapp.com/learn/kubernetes)
+Full walkthrough: [docs.tracewayapp.com/client/otel/kubernetes](https://docs.tracewayapp.com/client/otel/kubernetes)
 
 ## Files
 

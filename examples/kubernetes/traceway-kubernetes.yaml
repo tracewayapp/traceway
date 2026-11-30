@@ -15,7 +15,7 @@
 #
 #   kubectl apply -f traceway-kubernetes.yaml
 #
-# Docs: https://docs.tracewayapp.com/learn/kubernetes
+# Docs: https://docs.tracewayapp.com/client/otel/kubernetes
 ---
 apiVersion: v1
 kind: Namespace

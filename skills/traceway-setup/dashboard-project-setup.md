@@ -113,7 +113,7 @@ Every backend guide lives under the OpenTelemetry section, so link the overview 
 | Symfony | https://docs.tracewayapp.com/client/otel/symfony |
 | Laravel | https://docs.tracewayapp.com/client/otel/laravel |
 | Django | https://docs.tracewayapp.com/client/otel/django |
-| Host metrics agent | https://docs.tracewayapp.com/learn/otel-agent |
+| Host metrics agent | https://docs.tracewayapp.com/client/otel/host-agent |
 | JavaScript source maps | https://docs.tracewayapp.com/client/js-sdk/sourcemap-upload |
 | Plain JS and other browser frameworks | https://docs.tracewayapp.com/client/js-sdk |
 | React | https://docs.tracewayapp.com/client/react |

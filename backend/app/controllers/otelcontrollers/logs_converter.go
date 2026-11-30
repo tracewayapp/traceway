@@ -5,12 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/tracewayapp/traceway/backend/v2/app/clientmetrics"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tracewayapp/traceway/backend/v2/app/clientmetrics"
 	"github.com/tracewayapp/traceway/backend/v2/app/controllers/clientcontrollers"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
@@ -72,6 +73,7 @@ func convertLogs(ctx context.Context, existingProject *models.Project, projectId
 			shared.NormalizeStoredAttributes(scopeAttrs)
 			scopeSchemaUrl := sl.GetSchemaUrl()
 
+			result.Records = slices.Grow(result.Records, len(sl.LogRecords))
 			for _, lr := range sl.LogRecords {
 				record := toLogRecord(projectId, lr, serviceName, resourceSchemaUrl, resAttrs, scopeSchemaUrl, scopeName, scopeVersion, scopeAttrs)
 				if record.LogAttributes == nil {
@@ -84,9 +86,9 @@ func convertLogs(ctx context.Context, existingProject *models.Project, projectId
 				} else if record.LogAttributes[attrEventName] == "" {
 					record.LogAttributes[attrEventName] = eventName
 				}
-				debugIds := debugIdsFrom(lr.Attributes, resource)
 				shared.NormalizeStoredAttributes(record.LogAttributes)
 				if stackTrace := record.LogAttributes["exception.stacktrace"]; stackTrace != "" {
+					debugIds := debugIdsFrom(lr.Attributes, resource)
 					stackTrace = otelSymbolicateJs(existingProject, projectId, ctx, stackTrace, language, scopeName, debugIds)
 					record.LogAttributes["exception.stacktrace"] = otelSymbolicateIos(existingProject, projectId, ctx, stackTrace, language)
 				}

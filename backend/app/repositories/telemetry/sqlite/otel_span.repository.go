@@ -25,17 +25,17 @@ var sqliteOtelCodec = shared.OtelValueCodec{
 	Uint32: func(n uint32) any { return int64(n) },
 }
 
-func sqliteOtelValues(span models.OtelSpan, groups shared.OtelSpanGroups) ([]any, error) {
+func appendSQLiteOtelValues(args []any, span models.OtelSpan, groups shared.OtelSpanGroups) ([]any, error) {
 	row, err := shared.NewOtelSpanRow(span, groups)
 	if err != nil {
 		return nil, err
 	}
-	values := row.ScalarValues(sqliteOtelCodec)
 	text, err := row.TextValues()
 	if err != nil {
 		return nil, err
 	}
-	return append(values, text...), nil
+	args = row.AppendScalarValues(args, sqliteOtelCodec)
+	return append(args, text...), nil
 }
 
 func (r *otelSpanRepository) InsertAsync(ctx context.Context, spans []models.OtelSpan) (int, error) {
@@ -44,33 +44,18 @@ func (r *otelSpanRepository) InsertAsync(ctx context.Context, spans []models.Ote
 }
 
 func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []models.OtelSpan) ([]shared.SpanOwner, error) {
-	if len(spans) == 0 {
-		return nil, nil
-	}
-	tx, err := db.TelemetryDB.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, shared.OtelTextInsertSQL)
-	if err != nil {
-		return nil, err
-	}
-	defer stmt.Close()
 	groups := shared.OtelSpanGroups{}
 	var rejected []shared.SpanOwner
-	for _, span := range spans {
-		values, err := sqliteOtelValues(span, groups)
+	err := insertRows(ctx, spans, shared.SpansTable, shared.OtelTextStorageColumns, func(args []any, span *models.OtelSpan) []any {
+		values, err := appendSQLiteOtelValues(args, *span, groups)
 		if err != nil {
 			shared.RecordRejectedOtelSpan(err)
 			rejected = append(rejected, shared.SpanOwner{ProjectId: span.ProjectId, TraceId: span.TraceId, SpanId: span.SpanId})
-			continue
+			return args
 		}
-		if _, err := stmt.ExecContext(ctx, values...); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
+		return values
+	})
+	if err != nil {
 		return nil, err
 	}
 	return rejected, nil

@@ -18,7 +18,7 @@ import (
 // SetupSQLite points db.DB and db.TelemetryDB at fresh in-memory SQLite
 // databases, initializes config and models, and runs the sqlite migrations.
 // Cleanup closes both databases.
-func SetupSQLite(t *testing.T) {
+func SetupSQLite(t testing.TB) {
 	t.Helper()
 
 	openMemory := func(name string) *sql.DB {

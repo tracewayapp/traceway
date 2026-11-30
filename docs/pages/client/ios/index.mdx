@@ -1,3 +1,5 @@
+import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+
 # iOS Quick Start
 
 Integrate Traceway into your iOS app with the [`traceway-ios`](https://github.com/tracewayapp/traceway-ios) Swift package. The SDK is built on the official OpenTelemetry Swift SDK ([`opentelemetry-swift`](https://github.com/open-telemetry/opentelemetry-swift)): crashes, errors, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Flutter SDK](/client/flutter) and the [Android SDK](/client/android). Session replay records the view hierarchy as a wireframe that the dashboard plays with its rrweb player.
@@ -248,6 +250,8 @@ The built-in trigger fires on every exception: it uploads the buffered breadcrum
 
 The ring buffer is saved to disk when the app goes to the background and at shutdown, and restored when the same session goes on after a restart, so a session that continues after the system killed the app still has its breadcrumbs. Exceptions are written to disk before they are sent, and telemetry that failed to send is kept on disk (up to 200 batches, for a day) and retried with a backoff: 10 seconds after a failure, doubling to 5 minutes, or as long as the server's `Retry-After` asks.
 
+<RefusedUploads />
+
 When the SDK drops data (the session's replay budget of 50 MiB and 10,000 events is used up, errors were suppressed, replay segments failed to upload) it sends a `traceway.collection.health` record with the counts, at most once a second at first and backing off to once every five minutes; the session's first one also updates the session.
 
 The signal names, modes, triggers and limits are the browser, Flutter and Android SDKs', so one rule can target all of them. See the [settings reference](/learn/remote-config/reference#the-settings-document).
@@ -441,7 +445,7 @@ The pictures `UIImageView`s show, and the image layers SwiftUI uses for photos, 
 - A change to a stricter value (`always` to `wifi` or `off`, `wifi` to `off`) drops the frames the device holds and the clips it has not uploaded yet, and captures the screen again, so no picture recorded under the old value goes up after the change. A looser value drops nothing.
 - What is recorded is the bitmap the view shows, never a screenshot of the window, never anything under a [mask](#privacy-masks). SF Symbols and template images keep their shape either way.
 - Each picture is downscaled to its displayed size (one pixel per point): an opaque picture as JPEG at quality 0.45, at most 384 pixels a side; one with see-through pixels always as PNG (a JPEG would replay it as a black or white box), at most 192 pixels a side. One over 48 KiB is tried once at half size, then dropped.
-- A picture seen for the first time is encoded off the main thread: the frame that first shows it has the placeholder, a later one the picture. The same picture in many cells is sent once. The recorder keeps up to 128 pictures; a new one past that replaces the one shown longest ago. A session encodes at most 4 MiB of pictures; past that, placeholders. A picture is sent again in every clip and segment that shows it, within the 128 KiB a clip allows and the 50 MiB a session uploads.
+- A picture seen for the first time is encoded off the main thread: the frame that first shows it has the placeholder, a later one the picture. The same picture in many cells is sent once. The recorder keeps up to 128 pictures; a new one past that replaces the one shown longest ago. A session uploads at most 4 MiB of pictures, each counted once when a clip or segment that carries it is first uploaded; past that, placeholders. A picture is sent again in every clip and segment that shows it, within the 128 KiB a clip allows and the 50 MiB a session uploads.
 
 Each clip or streamed segment allows up to 128 KiB of embedded raster image data, glyphs included, counting base64 URLs each time they appear in snapshots or updates. Where a streamed segment would pass the limit (a grid being scrolled), it ends at that frame, and the next segment, with its own allowance, starts there, so the pictures keep showing. A clip that still exceeds the limit (a single screen with more pictures than that) keeps the layout, text and taps, with placeholders for its pictures.
 
@@ -473,7 +477,7 @@ Every URLSession request is recorded as a client span (method, URL, status, dura
 
 ### Connect requests to backend traces
 
-`propagateTraceHeaderUrls` lists the URL prefixes whose requests carry a W3C `traceparent` header naming the request's client span, so the backend's spans join the app's trace in Traceway or any OpenTelemetry backend:
+`propagateTraceHeaderUrls` lists the URL prefixes whose requests carry a W3C `traceparent` header naming the request's client span, so the backend's spans join the app's trace in Traceway or any OpenTelemetry backend. An entry that names a host (`https://api.example.com`) matches that host only, on any port, not `https://api.example.com.other.net`.
 
 ```swift
 TracewayOptions(propagateTraceHeaderUrls: ["https://api.example.com/"])

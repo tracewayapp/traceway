@@ -1,3 +1,5 @@
+import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
+
 # Android Quick Start
 
 Integrate Traceway into your native Android application with the [`com.tracewayapp:traceway`](https://central.sonatype.com/artifact/com.tracewayapp/traceway) library from Maven Central. The SDK is built on the official [OpenTelemetry Java SDK](https://github.com/open-telemetry/opentelemetry-java): exceptions, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Flutter SDK](/client/flutter) and the [iOS SDK](/client/ios). Session replay records the app's views and Jetpack Compose screens as a wireframe that the dashboard plays with its rrweb player.
@@ -338,6 +340,8 @@ The built-in trigger fires on every exception: it uploads the buffered breadcrum
 
 The ring buffer is saved to disk when the app goes to the background, so a session that goes on after the system killed the app still has its breadcrumbs. Telemetry that failed to send is kept on disk and retried, within bounds: logs and spans up to 200 batches, 20 MiB and 24 hours, the oldest dropped first; a replay clip gets three more tries and at most 10 MiB of clips wait.
 
+<RefusedUploads />
+
 Replay uploads are bounded per session (50 MiB and 10,000 rrweb events). When data is dropped this way, or replay uploads are given up, or errors were collapsed, the SDK sends a `traceway.collection.health` record a second later (then after 2, 4, … up to 300 seconds) with the session's collection counters, `traceway.error.suppressed_total`, `traceway.context.evicted` and `traceway.replay.failed_segments`, and updates the session once.
 
 The SDK builds its own `SdkLoggerProvider` and `SdkTracerProvider` from the OpenTelemetry Java SDK; the app's own OpenTelemetry setup (`GlobalOpenTelemetry`, its exporters) is left untouched. Records are posted by the SDK's own HTTP sender, so no HTTP library (OkHttp) is pulled into the app.
@@ -538,7 +542,7 @@ The pictures image views show can be recorded into the wireframe instead of plac
 - A change to a stricter value (`always` to `wifi` or `off`, `wifi` to `off`) drops the frames the device holds and the clips it has not uploaded yet, and captures the screen again, so no picture recorded under the old value goes up after the change. A looser value drops nothing.
 - What is recorded: the bitmap of an `ImageView`'s `BitmapDrawable` (the top bitmap of a layer drawable, as a Glide crossfade shows it) and bitmap backgrounds. Never a screenshot of the window, never anything under a [mask](#privacy-masks). Vector drawables, shapes and animated images keep their usual look, and Jetpack Compose images stay placeholders: the semantics tree holds no pixels.
 - Each picture is copied at the size it shows (one pixel per dp, at most 384 pixels on its longest side) and encoded off the main thread as JPEG at quality 0.45. A picture with transparency is always PNG, at most 192 pixels on its longest side, so it never replays as a black box. One larger than 48 KiB at half that size is left out. The first frame shows the placeholder, a later one the picture.
-- The same bitmap at the same size is one picture however many views show it. At most 128 pictures are kept per recorder: past that, the one shown longest ago makes room (shown again, it is recorded again). A session encodes at most 4 MiB of pictures (each counted once, when it is encoded); past it, new pictures are placeholders. This is not a cap on uploaded bytes: a picture is sent again in every segment or clip that shows it. A picture's style stays in the recording 30 seconds after its view left the screen.
+- The same bitmap at the same size is one picture however many views show it. At most 128 pictures are kept per recorder: past that, the one shown longest ago makes room (shown again, it is recorded again). A session uploads at most 4 MiB of pictures (each counted once, when a segment that carries it is first uploaded); past it, new pictures are placeholders. This is not a cap on uploaded bytes: a picture is sent again in every segment or clip that shows it. A picture's style stays in the recording 30 seconds after its view left the screen.
 
 Each wireframe segment or clip allows up to 128 KiB of embedded raster image data, counting base64 URLs each time they appear in snapshots or updates. If the segment exceeds that total, the SDK sends it as a layout-only wireframe with placeholders for its pictures and the same events, text masks and image positions. The next segment has its own allowance.
 
@@ -603,7 +607,7 @@ Traceway.client?.endRequest(handle, statusCode = 200, requestBytes = null, respo
 
 ### Connect requests to backend traces
 
-`propagateTraceHeaderUrls` (prefixes) and `propagateTraceHeaderUrlPatterns` (regular expressions) list the URLs whose requests carry a W3C `traceparent` header naming the request's client span, so the backend's spans join the app's trace in Traceway or any OpenTelemetry backend:
+`propagateTraceHeaderUrls` (prefixes) and `propagateTraceHeaderUrlPatterns` (regular expressions) list the URLs whose requests carry a W3C `traceparent` header naming the request's client span, so the backend's spans join the app's trace in Traceway or any OpenTelemetry backend. An entry that names a host (`https://api.example.com`) matches that host only, on any port, not `https://api.example.com.other.net`.
 
 ```kotlin
 TracewayOptions(
@@ -820,7 +824,7 @@ After `Traceway.init`, with no further code:
 
 - **Uncaught exceptions** on every thread (see [Crashes and symbolication](#crashes-and-symbolication)).
 - **Native crashes, ANRs and low-memory kills** of earlier runs, Android 11+, and **app hangs** (see [Exit reasons and native crashes](#exit-reasons-and-native-crashes) and [App hangs](#app-hangs)).
-- **Sessions**: `session.start`, `session.end` and `traceway.session.update`, with the session's collection counters. A new one after 15 minutes without activity, and at the latest after an hour.
+- **Sessions**: `session.start`, `session.end` and `traceway.session.update`, with the session's collection counters. A new one after 15 minutes without activity, and at the latest after an hour. A process Android starts in the background (a push, a job, a broadcast) is not activity: it does not extend a session or start one.
 - **Logs**: every `System.out` / `System.err` line, and `android.util.Log` calls with the Gradle plugin.
 - **Screens**: activities and AndroidX fragments, as `browser.navigation`; Compose Navigation with `Traceway.trackNavigation`.
 - **Taps**: every tap in the app's activities, with the selector, class, ID, shown text and label of the view, and the screen (`browser.user_action.click`, with `app.widget.*` and `app.screen.*` attributes). Taps in dialogs and bottom sheets (Compose dialogs too) are recorded the same way. Taps in popups (menus, dropdowns) are recorded below Android 9 only; their screens are in the replay everywhere.

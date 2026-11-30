@@ -16,7 +16,7 @@ init({
 });
 ```
 
-Same-origin requests receive the header automatically, with no option. Cross-origin requests receive it only when their URL matches an entry of `propagateTraceHeaderCorsUrls`. A string is a URL prefix, as in the apps' `propagateTraceHeaderUrls`: `"https://api.example.com/"` matches every request to that host. A regular expression is tested against the request URL. The API's CORS policy must allow `traceparent` in request headers. Axios and jQuery AJAX are covered because they use `fetch` or XMLHttpRequest; they need no additional interceptor. With `captureNetwork: false` requests are not instrumented, so no span is recorded and no header is sent.
+Same-origin requests receive the header automatically, with no option. Cross-origin requests receive it only when their URL matches an entry of `propagateTraceHeaderCorsUrls`. A string is a URL prefix, as in the apps' `propagateTraceHeaderUrls`: `"https://api.example.com/"` matches every request to that host, and so does `"https://api.example.com"`: an entry that names a host matches that host only, on any port, not `https://api.example.com.other.net`. A regular expression is tested against the request URL. The API's CORS policy must allow `traceparent` in request headers. Axios and jQuery AJAX are covered because they use `fetch` or XMLHttpRequest; they need no additional interceptor. With `captureNetwork: false` requests are not instrumented, so no span is recorded and no header is sent.
 
 Configure your backend's OpenTelemetry instrumentation and exporter using the [OpenTelemetry guides](/client/otel). Standard trace-context extraction is all the backend needs; it replaces the custom header middleware once written for SDK 1.x.
 

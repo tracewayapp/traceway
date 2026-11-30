@@ -76,7 +76,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Kubernetes**: one `kubectl apply` per cluster
 - **Agent skills, CLI, MCP**: your agent debugs production
 - **Auto-fix**: error in, pull request out
-- **[AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent)**: answers pages with tested pull requests
+- **[AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent)**: answers error alerts and pages with tested pull requests
 - **SSO**: Google, GitHub, any OIDC provider
 - **Self-hosting**: one container, or ClickHouse at scale
 

@@ -23,6 +23,7 @@
   "logs": "Logs",
   "alerts": "Alerts",
   "auto-fix": "Auto-Fix",
+  "ai-sre-agent": "AI SRE Agent",
   "on-call": "On-Call",
   "monitors": "Monitors",
   "slos": "SLOs",

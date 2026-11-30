@@ -4,7 +4,7 @@ import { Callout } from "nextra/components";
 
 Auto-fix turns a new production error into a pull request. Traceway opens a GitHub issue for the error, a coding agent in your repository's own GitHub Actions investigates it with the [traceway CLI](/learn/cli), and you get either a pull request with the fix or a comment on the issue that explains the root cause.
 
-Traceway never runs a model itself. The agent, its vendor and its API key live in your CI, so a self-hosted instance needs no LLM configuration. The background is in [the auto-fix blog post](https://tracewayapp.com/blog/auto-fix-loop).
+Traceway never runs a model itself. The agent, its vendor and its API key live in your CI, so a self-hosted instance needs no LLM configuration. The background is in [the auto-fix blog post](https://tracewayapp.com/blog/auto-fix-loop). To run the coding agent on your own machine instead of in GitHub Actions, and to have it answer on-call pages too, use the [AI SRE agent](/learn/ai-sre-agent).
 
 Setting it up takes five steps. Two are in Traceway, three are in GitHub:
 

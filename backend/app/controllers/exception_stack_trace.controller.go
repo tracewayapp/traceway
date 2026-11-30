@@ -246,10 +246,9 @@ func (e exceptionStackTraceController) FindByHash(c *gin.Context) {
 		// the clip inline and renders a link to the full session.
 		response.SessionRecording = loadExceptionRecording(c, projectId, occurrences[0].Id)
 
-		sessionId, err := telemetry.ExceptionStackTraceRepository.GetSessionIdForException(c, projectId, occurrences[0].Id)
-		if err == nil && sessionId != nil {
-			response.SessionId = sessionId
-		}
+		// FindByHash already read session_id with the occurrence. A separate
+		// lookup by id has no recorded_at bound and opens every daily partition.
+		response.SessionId = occurrences[0].SessionId
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -405,9 +404,8 @@ func (e exceptionStackTraceController) FindById(c *gin.Context) {
 		response["sessionRecording"] = recording
 	}
 
-	sessionId, err := telemetry.ExceptionStackTraceRepository.GetSessionIdForException(c, projectId, exceptionId)
-	if err == nil && sessionId != nil {
-		response["sessionId"] = sessionId
+	if exception.SessionId != nil {
+		response["sessionId"] = exception.SessionId
 	}
 
 	c.JSON(http.StatusOK, response)

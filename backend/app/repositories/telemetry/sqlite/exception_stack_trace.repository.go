@@ -494,17 +494,4 @@ func (e *exceptionStackTraceRepository) FindAllBySessionId(ctx context.Context, 
 	return out, nil
 }
 
-// GetSessionIdForException returns the session_id for the given exception or nil when not linked.
-func (e *exceptionStackTraceRepository) GetSessionIdForException(ctx context.Context, projectId, exceptionId uuid.UUID) (*uuid.UUID, error) {
-	row, err := lit.SelectSingleNamed[exceptionRow](shared.Traced(ctx, db.TelemetryDB),
-		`SELECT id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at, attributes, app_version, server_name, is_message, session_id
-			FROM exceptions_v2
-			WHERE project_id = :project_id AND id = :id LIMIT 1`,
-		lit.P{"project_id": projectId, "id": exceptionId})
-	if err != nil || row == nil {
-		return nil, err
-	}
-	return row.SessionId, nil
-}
-
 var ExceptionStackTraceRepository = &exceptionStackTraceRepository{}

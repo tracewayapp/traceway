@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shouldMonitorUrl } from './self-monitoring';
+import { monitoringTarget, shouldMonitorUrl } from './self-monitoring';
 
 const at = (path: string) => new URL(path, 'https://traceway.example.com');
 
@@ -39,5 +39,35 @@ describe('shouldMonitorUrl', () => {
 
 	it('tolerates malformed escapes', () => {
 		expect(shouldMonitorUrl(at('/logs?search=100%25'), null)).toBe(true);
+	});
+});
+
+describe('monitoringTarget', () => {
+	const origin = 'https://traceway.example.com';
+
+	it('reads any spelling of a connection string', () => {
+		for (const connection of [
+			'tok@https://cloud.tracewayapp.com/api/report',
+			' tok@cloud.tracewayapp.com/ ',
+			'tok@https://cloud.tracewayapp.com'
+		])
+			expect(monitoringTarget(connection, origin), connection).toEqual({
+				token: 'tok',
+				baseUrl: 'https://cloud.tracewayapp.com'
+			});
+	});
+
+	it('resolves the same-origin form against the page', () => {
+		expect(monitoringTarget('tok@/api/report', origin)).toEqual({ token: 'tok', baseUrl: origin });
+		expect(monitoringTarget(' tok@/ ', origin)).toEqual({ token: 'tok', baseUrl: origin });
+		expect(monitoringTarget('tok@/traceway/api/report', origin)).toEqual({
+			token: 'tok',
+			baseUrl: `${origin}/traceway`
+		});
+	});
+
+	it('rejects what is not a connection string', () => {
+		for (const connection of ['tok', '@/api/report', 'tok@', 'tok@ftp://host', 'tok@//host'])
+			expect(monitoringTarget(connection, origin), connection).toBeNull();
 	});
 });

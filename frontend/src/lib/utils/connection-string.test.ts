@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	isCloudUrl,
 	normalizeBaseUrl,
-	normalizeConnectionString,
 	parseConnectionString,
 	selfHostedBaseUrl
 } from './connection-string';
@@ -30,14 +29,12 @@ const SPELLINGS: [string, string, string][] = [
 describe('parseConnectionString', () => {
 	it.each(SPELLINGS)('reads %j', (input, token, baseUrl) => {
 		expect(parseConnectionString(input)).toEqual({ token, baseUrl });
-		expect(normalizeConnectionString(input)).toBe(`${token}@${baseUrl}`);
 	});
 
 	it.each(['@https://cloud.tracewayapp.com', 'tok', 'tok@', 'tok@ftp://host', '', '   '])(
 		'rejects %j',
 		(input) => {
 			expect(parseConnectionString(input)).toBeNull();
-			expect(normalizeConnectionString(input)).toBeNull();
 		}
 	);
 

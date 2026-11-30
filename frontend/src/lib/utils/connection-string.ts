@@ -60,15 +60,6 @@ export function parseConnectionString(
 	return baseUrl ? { token, baseUrl } : null;
 }
 
-/**
- * Any spelling of a connection string as `<token>@<baseUrl>`, which every 2.x SDK reads the same way, or null when
- * it is not one.
- */
-export function normalizeConnectionString(raw: string | null | undefined): string | null {
-	const parsed = parseConnectionString(raw);
-	return parsed ? `${parsed.token}@${parsed.baseUrl}` : null;
-}
-
 /** Whether a server URL is Traceway Cloud, where the SDKs need no `baseUrl`. */
 export function isCloudUrl(raw: string | null | undefined): boolean {
 	const base = normalizeBaseUrl(raw);

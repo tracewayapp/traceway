@@ -1,3 +1,4 @@
+import { normalizeBaseUrl, parseConnectionString } from './connection-string';
 import { embedPage } from './dashboard-embed';
 
 /**
@@ -47,4 +48,19 @@ export function shouldMonitorUrl(url: URL, statusDomainSlug: string | null): boo
 	if (UNMONITORED_PATHS.has(path) || UNMONITORED_PREFIXES.some((prefix) => path.startsWith(prefix)))
 		return false;
 	return !carriesCredential(url);
+}
+
+/**
+ * The token and server the dashboard reports itself to, from the build's TRACEWAY_URL: any spelling of a connection
+ * string the SDKs accept, or the same-origin form `<token>@/api/report`, which names no host and is resolved against
+ * the page's origin because the SDK's `baseUrl` needs one. Null when it is neither.
+ */
+export function monitoringTarget(
+	connection: string,
+	origin: string
+): { token: string; baseUrl: string } | null {
+	const sameOrigin = /^([^@\s]+)@(\/(?!\/).*)$/.exec(connection.trim());
+	if (!sameOrigin) return parseConnectionString(connection);
+	const baseUrl = normalizeBaseUrl(origin + sameOrigin[2]);
+	return baseUrl ? { token: sameOrigin[1], baseUrl } : null;
 }

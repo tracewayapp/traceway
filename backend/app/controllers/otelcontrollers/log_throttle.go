@@ -12,18 +12,22 @@ import (
 )
 
 func throttleLogs(project *models.Project, projectID uuid.UUID, ip string, req *collogspb.ExportLogsServiceRequest) (int, *models.ExceptionStackTrace) {
+	client := clientlogs.IsClient(project)
 	count := 0
 	var priorityCounts [3]int
 	for _, resource := range req.ResourceLogs {
 		for _, scope := range resource.ScopeLogs {
 			count += len(scope.LogRecords)
+			if !client {
+				continue
+			}
 			for _, record := range scope.LogRecords {
 				priorityCounts[logPriority(record)]++
 			}
 		}
 	}
 	monitoring.RecordLogsReceived(count)
-	if !clientlogs.IsClient(project) {
+	if !client {
 		return 0, nil
 	}
 	limiter := clientlogs.Default()

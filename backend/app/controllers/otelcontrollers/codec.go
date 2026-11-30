@@ -1,12 +1,15 @@
 package otelcontrollers
 
 import (
+	"bufio"
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -45,21 +48,46 @@ func PrefetchMetricsBody(c *gin.Context) {
 	PrefetchBody(c)
 }
 
-func readBody(c *gin.Context) ([]byte, error) {
-	return readBodyUpTo(c, maxBodySize)
+// Keep the inflate window and input buffer across exports. Resetting input
+// detaches the request even when a header or a compressed member was invalid.
+type gzipDecoder struct {
+	input bufio.Reader
+	gzip.Reader
+}
+
+var gzipDecoders = sync.Pool{New: func() any {
+	return new(gzipDecoder)
+}}
+
+func (d *gzipDecoder) release() {
+	d.input.Reset(nil)
+	d.Header = gzip.Header{}
+	gzipDecoders.Put(d)
 }
 
 // readBodyUpTo bounds both the raw and the decompressed body, so gzip cannot raise the limit.
-func readBodyUpTo(c *gin.Context, maxBodySize int64) ([]byte, error) {
+func readBodyUpTo(c *gin.Context, maxBodySize int64, scratch *bytes.Buffer) ([]byte, error) {
 	middleware.GuardBodyRead(c, otlpBodyIdle, otlpBodyTotal)
 	defer middleware.MeterRawIngestBody(c)()
+
+	compressed := strings.EqualFold(c.GetHeader("Content-Encoding"), "gzip")
+	if !compressed {
+		if body, ok := middleware.TakePrefetchedIngestBody(c.Request.Body); ok {
+			if int64(len(body)) > maxBodySize {
+				return nil, errBodyTooLarge
+			}
+			return body, nil
+		}
+	}
 
 	raw := http.MaxBytesReader(c.Writer, c.Request.Body, maxBodySize)
 
 	var reader io.Reader = raw
-	if strings.EqualFold(c.GetHeader("Content-Encoding"), "gzip") {
-		gr, err := gzip.NewReader(raw)
-		if err != nil {
+	if compressed {
+		gr := gzipDecoders.Get().(*gzipDecoder)
+		defer gr.release()
+		gr.input.Reset(raw)
+		if err := gr.Reset(&gr.input); err != nil {
 			if isMaxBytes(err) {
 				return nil, errBodyTooLarge
 			}
@@ -68,17 +96,17 @@ func readBodyUpTo(c *gin.Context, maxBodySize int64) ([]byte, error) {
 		defer gr.Close()
 		reader = gr
 	}
-	body, err := io.ReadAll(io.LimitReader(reader, maxBodySize+1))
+	n, err := scratch.ReadFrom(io.LimitReader(reader, maxBodySize+1))
 	if err != nil {
 		if isMaxBytes(err) {
 			return nil, errBodyTooLarge
 		}
 		return nil, err
 	}
-	if int64(len(body)) > maxBodySize {
+	if n > maxBodySize {
 		return nil, errBodyTooLarge
 	}
-	return body, nil
+	return scratch.Bytes(), nil
 }
 
 func isMaxBytes(err error) bool {
@@ -99,44 +127,51 @@ func isProtobuf(c *gin.Context) bool {
 	return strings.Contains(ct, "application/x-protobuf") || strings.Contains(ct, "application/protobuf")
 }
 
-func decodeTraceRequest(c *gin.Context) (*coltracepb.ExportTraceServiceRequest, int, error) {
-	body, err := readBody(c)
+const maxRetainedDecodeBuffer = 256 << 10
+
+var decodeBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
+// Only the encoded input is scratch space. Decoded messages can outlive the
+// request through report hooks, so they must own their fields.
+func decodeRequest[T proto.Message](c *gin.Context, maxBytes int64, req T, hexIDs bool) (T, int, error) {
+	var zero T
+	buf := decodeBuffers.Get().(*bytes.Buffer)
+	defer func() {
+		if buf.Cap() <= maxRetainedDecodeBuffer {
+			buf.Reset()
+			decodeBuffers.Put(buf)
+		}
+	}()
+
+	body, err := readBodyUpTo(c, maxBytes, buf)
 	if err != nil {
-		return nil, 0, err
+		return zero, 0, err
 	}
-	req := &coltracepb.ExportTraceServiceRequest{}
+	n := len(body)
 	if isProtobuf(c) {
 		if err := proto.Unmarshal(body, req); err != nil {
-			return nil, 0, fmt.Errorf("failed to unmarshal protobuf: %w", err)
+			return zero, 0, fmt.Errorf("failed to unmarshal protobuf: %w", err)
 		}
 	} else {
-		normalized, err := normalizeOTLPJSON(body, req.ProtoReflect().Descriptor())
-		if err != nil {
-			return nil, 0, fmt.Errorf("failed to decode OTLP JSON: %w", err)
+		if hexIDs {
+			body, err = normalizeOTLPJSON(body, req.ProtoReflect().Descriptor())
+			if err != nil {
+				return zero, 0, fmt.Errorf("failed to decode OTLP JSON: %w", err)
+			}
 		}
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(normalized, req); err != nil {
-			return nil, 0, fmt.Errorf("failed to unmarshal JSON: %w", err)
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, req); err != nil {
+			return zero, 0, fmt.Errorf("failed to unmarshal JSON: %w", err)
 		}
 	}
-	return req, len(body), nil
+	return req, n, nil
+}
+
+func decodeTraceRequest(c *gin.Context) (*coltracepb.ExportTraceServiceRequest, int, error) {
+	return decodeRequest(c, maxBodySize, &coltracepb.ExportTraceServiceRequest{}, true)
 }
 
 func decodeMetricsRequest(c *gin.Context, maxBytes int64) (*colmetricspb.ExportMetricsServiceRequest, int, error) {
-	body, err := readBodyUpTo(c, maxBytes)
-	if err != nil {
-		return nil, 0, err
-	}
-	req := &colmetricspb.ExportMetricsServiceRequest{}
-	if isProtobuf(c) {
-		if err := proto.Unmarshal(body, req); err != nil {
-			return nil, 0, fmt.Errorf("failed to unmarshal protobuf: %w", err)
-		}
-	} else {
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, req); err != nil {
-			return nil, 0, fmt.Errorf("failed to unmarshal JSON: %w", err)
-		}
-	}
-	return req, len(body), nil
+	return decodeRequest(c, maxBytes, &colmetricspb.ExportMetricsServiceRequest{}, false)
 }
 
 func writeTraceResponse(c *gin.Context, invalidIDs, notStored int64) {
@@ -172,22 +207,20 @@ func writeMetricsResponse(c *gin.Context) {
 }
 
 func decodeProfilesPayload(c *gin.Context) ([]byte, int, error) {
-	body, err := readBody(c)
+	if isProtobuf(c) {
+		// The profiles decoder takes the bytes themselves after this function returns.
+		body, err := readBodyUpTo(c, maxBodySize, new(bytes.Buffer))
+		return body, len(body), err
+	}
+	req, n, err := decodeRequest(c, maxBodySize, &colprofilespb.ExportProfilesServiceRequest{}, false)
 	if err != nil {
 		return nil, 0, err
-	}
-	if isProtobuf(c) {
-		return body, len(body), nil
-	}
-	req := &colprofilespb.ExportProfilesServiceRequest{}
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, req); err != nil {
-		return nil, 0, fmt.Errorf("failed to unmarshal JSON: %w", err)
 	}
 	binary, err := proto.Marshal(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to re-encode profiles request: %w", err)
 	}
-	return binary, len(body), nil
+	return binary, n, nil
 }
 
 func writeProfilesResponse(c *gin.Context) {
@@ -202,25 +235,7 @@ func writeProfilesResponse(c *gin.Context) {
 }
 
 func decodeLogsRequest(c *gin.Context) (*collogspb.ExportLogsServiceRequest, int, error) {
-	body, err := readBody(c)
-	if err != nil {
-		return nil, 0, err
-	}
-	req := &collogspb.ExportLogsServiceRequest{}
-	if isProtobuf(c) {
-		if err := proto.Unmarshal(body, req); err != nil {
-			return nil, 0, fmt.Errorf("failed to unmarshal protobuf: %w", err)
-		}
-	} else {
-		normalized, err := normalizeOTLPJSON(body, req.ProtoReflect().Descriptor())
-		if err != nil {
-			return nil, 0, fmt.Errorf("failed to decode OTLP JSON: %w", err)
-		}
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(normalized, req); err != nil {
-			return nil, 0, fmt.Errorf("failed to unmarshal JSON: %w", err)
-		}
-	}
-	return req, len(body), nil
+	return decodeRequest(c, maxBodySize, &collogspb.ExportLogsServiceRequest{}, true)
 }
 
 func writeLogsResponse(c *gin.Context, dropped int) {

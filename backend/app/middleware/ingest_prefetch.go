@@ -53,8 +53,19 @@ func (b *byteBudget) tryAcquire(n int64) bool {
 func (b *byteBudget) release(n int64) { b.used.Add(-n) }
 
 type prefetchedBody struct {
-	bytes   int64
-	network time.Duration
+	*bytes.Buffer
+}
+
+func (*prefetchedBody) Close() error { return nil }
+
+// TakePrefetchedIngestBody consumes the unread bytes if the current body is
+// still the prefetch buffer. A replacement body must go through its own reader.
+func TakePrefetchedIngestBody(body io.ReadCloser) ([]byte, bool) {
+	p, ok := body.(*prefetchedBody)
+	if !ok {
+		return nil, false
+	}
+	return p.Next(p.Len()), true
 }
 
 func ingestPrefetchBudgetFromEnv() *byteBudget {
@@ -126,8 +137,8 @@ func prefetchIngestBody(c *gin.Context, budget *byteBudget, idle, total time.Dur
 		c.Abort()
 		return
 	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(data))
-	c.Set(ingestPrefetchKey, &prefetchedBody{bytes: length, network: network})
+	c.Request.Body = &prefetchedBody{bytes.NewBuffer(data)}
+	c.Set(ingestPrefetchKey, network)
 	c.Next()
 }
 
@@ -139,8 +150,8 @@ func skipPrefetch(c *gin.Context, reason string) {
 
 func prefetchedNetworkTime(c *gin.Context) time.Duration {
 	if v, ok := c.Get(ingestPrefetchKey); ok {
-		if p, ok := v.(*prefetchedBody); ok {
-			return p.network
+		if duration, ok := v.(time.Duration); ok {
+			return duration
 		}
 	}
 	return 0

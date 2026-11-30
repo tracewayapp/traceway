@@ -42,37 +42,10 @@ func init() {
 }
 
 func (r *metricPointRepository) InsertAsync(ctx context.Context, points []models.MetricPoint) error {
-	if len(points) == 0 {
-		return nil
-	}
-
-	tx, err := db.TelemetryDB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	for _, p := range points {
-		tags := sqlitetypes.NewSQLiteJSONMap(p.Tags)
-		tagsVal, _ := tags.Value()
-		query, args, err := lit.ParseNamedQuery(db.Driver,
-			"INSERT INTO metric_points (project_id, name, value, tags, recorded_at) VALUES (:project_id, :name, :value, :tags, :recorded_at)",
-			lit.P{
-				"project_id":  p.ProjectId,
-				"name":        p.Name,
-				"value":       p.Value,
-				"tags":        tagsVal,
-				"recorded_at": sqlitetypes.NewSQLiteTime(p.RecordedAt),
-			})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit()
+	return insertRows(ctx, points, "metric_points", "project_id, name, value, tags, recorded_at",
+		func(args []any, p *models.MetricPoint) []any {
+			return append(args, p.ProjectId, p.Name, p.Value, sqlitetypes.NewSQLiteJSONMap(p.Tags), sqlitetypes.NewSQLiteTime(p.RecordedAt))
+		})
 }
 
 func (r *metricPointRepository) QueryTimeSeries(ctx context.Context, projectId uuid.UUID, name string, from, to time.Time, intervalMinutes int, aggregation string, tagFilters map[string]string, groupBy string, maxGroups int) (map[string][]models.TimeSeriesPoint, error) {

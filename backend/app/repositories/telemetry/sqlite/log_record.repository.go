@@ -43,28 +43,6 @@ func init() {
 	})
 }
 
-func logRecordToRow(lr models.LogRecord) logRecord {
-	return logRecord{
-		Id:                 lr.Id,
-		ProjectId:          lr.ProjectId,
-		Timestamp:          sqlitetypes.NewSQLiteTime(lr.Timestamp),
-		TraceId:            lr.TraceId,
-		SpanId:             lr.SpanId,
-		TraceFlags:         lr.TraceFlags,
-		SeverityText:       lr.SeverityText,
-		SeverityNumber:     lr.SeverityNumber,
-		ServiceName:        lr.ServiceName,
-		Body:               lr.Body,
-		ResourceSchemaUrl:  lr.ResourceSchemaUrl,
-		ResourceAttributes: sqlitetypes.NewSQLiteJSONMap(lr.ResourceAttributes),
-		ScopeSchemaUrl:     lr.ScopeSchemaUrl,
-		ScopeName:          lr.ScopeName,
-		ScopeVersion:       lr.ScopeVersion,
-		ScopeAttributes:    sqlitetypes.NewSQLiteJSONMap(lr.ScopeAttributes),
-		LogAttributes:      sqlitetypes.NewSQLiteJSONMap(lr.LogAttributes),
-	}
-}
-
 func (r *logRecord) toModel() models.LogRecord {
 	lr := models.LogRecord{
 		Id:                r.Id,
@@ -107,23 +85,12 @@ const logRecordColumns = `id, project_id, timestamp, trace_id, span_id, trace_fl
 const maxTraceIdBranches = 100
 
 func (r *logRecordRepository) InsertAsync(ctx context.Context, records []models.LogRecord) error {
-	if len(records) == 0 {
-		return nil
-	}
-
-	tx, err := db.TelemetryDB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	for _, lr := range records {
-		row := logRecordToRow(lr)
-		if err := lit.InsertExistingUuid(tx, &row); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return insertRows(ctx, records, "log_records", logRecordColumns,
+		func(args []any, r *models.LogRecord) []any {
+			return append(args, r.Id, r.ProjectId, sqlitetypes.NewSQLiteTime(r.Timestamp), r.TraceId, r.SpanId, r.TraceFlags,
+				r.SeverityText, r.SeverityNumber, r.ServiceName, r.Body, r.ResourceSchemaUrl, sqlitetypes.NewSQLiteJSONMap(r.ResourceAttributes),
+				r.ScopeSchemaUrl, r.ScopeName, r.ScopeVersion, sqlitetypes.NewSQLiteJSONMap(r.ScopeAttributes), sqlitetypes.NewSQLiteJSONMap(r.LogAttributes))
+		})
 }
 
 func (r *logRecordRepository) Search(ctx context.Context, params shared.LogSearchParams) ([]models.LogRecord, int64, error) {

@@ -77,21 +77,6 @@ func (e *exceptionStackTraceRepository) FindAllBySessionId(ctx context.Context, 
 	return results, nil
 }
 
-// GetSessionIdForException returns the session_id for the given exception, or nil when not linked.
-func (e *exceptionStackTraceRepository) GetSessionIdForException(ctx context.Context, projectId, exceptionId uuid.UUID) (*uuid.UUID, error) {
-	var sessionId *uuid.UUID
-	err := chdb.Conn.QueryRow(ctx,
-		"SELECT session_id FROM exceptions_v2 WHERE project_id = ? AND id = ? LIMIT 1",
-		projectId, exceptionId).Scan(&sessionId)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return sessionId, nil
-}
-
 func (e *exceptionStackTraceRepository) CountBetween(ctx context.Context, projectId uuid.UUID, start, end time.Time) (int64, error) {
 	var count uint64
 	err := chdb.Conn.QueryRow(ctx, "SELECT count() FROM exceptions_v2 WHERE project_id = ? AND recorded_at >= ? AND recorded_at <= ?", projectId, start, end).Scan(&count)
@@ -209,7 +194,7 @@ func (e *exceptionStackTraceRepository) FindByHash(ctx context.Context, projectI
 	}
 
 	rows, err := chdb.Conn.Query(ctx,
-		"SELECT id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at, attributes, app_version, server_name, is_message FROM exceptions_v2 WHERE project_id = ? AND exception_hash = ? ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
+		"SELECT id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at, attributes, app_version, server_name, is_message, session_id FROM exceptions_v2 WHERE project_id = ? AND exception_hash = ? ORDER BY recorded_at DESC LIMIT ? OFFSET ?",
 		projectId, exceptionHash, pageSize, offset)
 	if err != nil {
 		return nil, nil, 0, err
@@ -221,7 +206,7 @@ func (e *exceptionStackTraceRepository) FindByHash(ctx context.Context, projectI
 		var o models.ExceptionStackTrace
 		var attributesJSON string
 		var isMessage uint8
-		if err := rows.Scan(&o.Id, &o.ProjectId, &o.TraceId, &o.SpanId, &o.TraceType, &o.ExceptionHash, &o.StackTrace, &o.RecordedAt, &attributesJSON, &o.AppVersion, &o.ServerName, &isMessage); err != nil {
+		if err := rows.Scan(&o.Id, &o.ProjectId, &o.TraceId, &o.SpanId, &o.TraceType, &o.ExceptionHash, &o.StackTrace, &o.RecordedAt, &attributesJSON, &o.AppVersion, &o.ServerName, &isMessage, &o.SessionId); err != nil {
 			return nil, nil, 0, err
 		}
 		o.IsMessage = isMessage == 1
@@ -419,7 +404,7 @@ func (e *exceptionStackTraceRepository) FindById(ctx context.Context, projectId 
 	var attributesJSON string
 	var isMessage uint8
 
-	query := `SELECT id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at, attributes, app_version, server_name, is_message
+	query := `SELECT id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at, attributes, app_version, server_name, is_message, session_id
 		FROM exceptions_v2
 		WHERE project_id = ? AND id = ?`
 	args := []any{projectId, id}
@@ -432,7 +417,7 @@ func (e *exceptionStackTraceRepository) FindById(ctx context.Context, projectId 
 
 	err := chdb.Conn.QueryRow(ctx, query, args...).Scan(
 		&est.Id, &est.ProjectId, &est.TraceId, &est.SpanId, &est.TraceType, &est.ExceptionHash, &est.StackTrace,
-		&est.RecordedAt, &attributesJSON, &est.AppVersion, &est.ServerName, &isMessage)
+		&est.RecordedAt, &attributesJSON, &est.AppVersion, &est.ServerName, &isMessage, &est.SessionId)
 
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

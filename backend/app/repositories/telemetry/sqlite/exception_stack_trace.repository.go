@@ -136,6 +136,16 @@ func (e *exceptionStackTraceRepository) CountBetween(ctx context.Context, projec
 	return int64(result.Count), nil
 }
 
+func (e *exceptionStackTraceRepository) ExistsBetween(ctx context.Context, projectId uuid.UUID, start, end time.Time) (bool, error) {
+	result, err := lit.SelectSingleNamed[models.CountResult](shared.Traced(ctx, db.TelemetryDB),
+		"SELECT COUNT(*) AS count FROM (SELECT 1 FROM exceptions_v2 WHERE project_id = :project_id AND recorded_at >= :from AND recorded_at <= :to LIMIT 1)",
+		lit.P{"project_id": projectId, "from": sqlitetypes.NewSQLiteTime(start), "to": sqlitetypes.NewSQLiteTime(end)})
+	if err != nil {
+		return false, err
+	}
+	return result != nil && result.Count > 0, nil
+}
+
 func (e *exceptionStackTraceRepository) FindGrouped(ctx context.Context, projectId uuid.UUID, fromDate, toDate time.Time, page, pageSize int, orderBy string, search string, searchType string, includeArchived bool) ([]models.ExceptionGroup, int64, error) {
 	offset := (page - 1) * pageSize
 

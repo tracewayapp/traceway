@@ -61,6 +61,46 @@ func TestExceptionRepository_CountBetween_TimeFilter(t *testing.T) {
 	}
 }
 
+func TestExceptionRepository_ExistsBetween(t *testing.T) {
+	setupTestDB(t)
+	ctx := context.Background()
+	projectId, otherProject := uuid.New(), uuid.New()
+	// Whole seconds: the ClickHouse driver binds times at second precision, and
+	// the boundary cases need a bound equal to a stored time.
+	now := time.Now().UTC().Truncate(time.Second)
+
+	exceptions := []models.ExceptionStackTrace{
+		makeException(projectId, "old-hash", "old error", now.Add(-48*time.Hour)),
+		makeException(projectId, "old-hash", "old error", now.Add(-47*time.Hour)),
+		makeException(otherProject, "other-hash", "other error", now),
+	}
+	if err := ExceptionStackTraceRepository.InsertAsync(ctx, exceptions); err != nil {
+		t.Fatalf("InsertAsync failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		project    uuid.UUID
+		start, end time.Time
+		want       bool
+	}{
+		{"rows in the window", projectId, now.Add(-72 * time.Hour), now, true},
+		{"inclusive start", projectId, now.Add(-47 * time.Hour), now, true},
+		{"inclusive end", projectId, now.Add(-72 * time.Hour), now.Add(-48 * time.Hour), true},
+		{"rows only before the window", projectId, now.Add(-24 * time.Hour), now, false},
+		{"rows only after the window", projectId, now.Add(-96 * time.Hour), now.Add(-72 * time.Hour), false},
+		{"another project's rows", uuid.New(), now.Add(-72 * time.Hour), now, false},
+	} {
+		got, err := ExceptionStackTraceRepository.ExistsBetween(ctx, tc.project, tc.start, tc.end)
+		if err != nil {
+			t.Fatalf("%s: ExistsBetween failed: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: ExistsBetween = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestExceptionRepository_FindGrouped(t *testing.T) {
 	setupTestDB(t)
 	ctx := context.Background()

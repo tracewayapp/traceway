@@ -73,7 +73,7 @@ func (d dashboardController) GetDashboardOverview(c *gin.Context) {
 
 var (
 	hasDataTimeout   = 10 * time.Second
-	countProjectData = countEndpointsAndExceptions
+	countProjectData = endpointsOrExceptionsExist
 
 	// Only a counted yes is remembered, for the life of the process: the
 	// answer turns back into no only when retention removes a project's last
@@ -152,32 +152,37 @@ const (
 	hasDataClockSlack   = 24 * time.Hour
 )
 
-func countEndpointsAndExceptions(ctx context.Context, projectId uuid.UUID, now time.Time) (bool, error) {
+// Asks whether a row exists, never how many: a count reads every row of the
+// project in the window, and a project that sent a large volume before going
+// quiet for a month kept its "older" count on ClickHouse past the deadline on
+// every visit, so the answer was never remembered and the page waited 10s each
+// time.
+func endpointsOrExceptionsExist(ctx context.Context, projectId uuid.UUID, now time.Time) (bool, error) {
 	for _, window := range hasDataWindows(projectId, now) {
 		countCtx, countSpan := traceway.StartSpan(ctx, "dashboard.count_endpoints")
 		traceway.SetAttribute(countCtx, "dashboard.window", window.name)
-		endpointCount, err := telemetry.EndpointRepository.CountBetween(countCtx, projectId, window.start, window.end)
+		endpointsExist, err := telemetry.EndpointRepository.ExistsBetween(countCtx, projectId, window.start, window.end)
 		if err == nil {
-			traceway.SetAttribute(countCtx, "dashboard.record_count", fmt.Sprint(endpointCount))
+			traceway.SetAttribute(countCtx, "dashboard.found", fmt.Sprint(endpointsExist))
 		}
 		countSpan.End()
 		if err != nil {
-			return true, fmt.Errorf("counting endpoints (%s): %w", window.name, err)
+			return true, fmt.Errorf("looking for endpoints (%s): %w", window.name, err)
 		}
-		if endpointCount > 0 {
+		if endpointsExist {
 			return true, nil
 		}
 		countCtx, countSpan = traceway.StartSpan(ctx, "dashboard.count_exceptions")
 		traceway.SetAttribute(countCtx, "dashboard.window", window.name)
-		exceptionCount, err := telemetry.ExceptionStackTraceRepository.CountBetween(countCtx, projectId, window.start, window.end)
+		exceptionsExist, err := telemetry.ExceptionStackTraceRepository.ExistsBetween(countCtx, projectId, window.start, window.end)
 		if err == nil {
-			traceway.SetAttribute(countCtx, "dashboard.record_count", fmt.Sprint(exceptionCount))
+			traceway.SetAttribute(countCtx, "dashboard.found", fmt.Sprint(exceptionsExist))
 		}
 		countSpan.End()
 		if err != nil {
-			return true, fmt.Errorf("counting exceptions (%s): %w", window.name, err)
+			return true, fmt.Errorf("looking for exceptions (%s): %w", window.name, err)
 		}
-		if exceptionCount > 0 {
+		if exceptionsExist {
 			return true, nil
 		}
 	}

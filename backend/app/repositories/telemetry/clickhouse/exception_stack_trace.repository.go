@@ -83,6 +83,14 @@ func (e *exceptionStackTraceRepository) CountBetween(ctx context.Context, projec
 	return int64(count), err
 }
 
+// The LIMIT stops the read at the first matching row, where a count reads every
+// row of the project in the window.
+func (e *exceptionStackTraceRepository) ExistsBetween(ctx context.Context, projectId uuid.UUID, start, end time.Time) (bool, error) {
+	var found uint64
+	err := chdb.Conn.QueryRow(ctx, "SELECT count() FROM (SELECT 1 FROM exceptions_v2 WHERE project_id = ? AND recorded_at >= ? AND recorded_at <= ? LIMIT 1)", projectId, start, end).Scan(&found)
+	return found > 0, err
+}
+
 func (e *exceptionStackTraceRepository) FindGrouped(ctx context.Context, projectId uuid.UUID, fromDate, toDate time.Time, page, pageSize int, orderBy string, search string, searchType string, includeArchived bool) ([]models.ExceptionGroup, int64, error) {
 	offset := (page - 1) * pageSize
 

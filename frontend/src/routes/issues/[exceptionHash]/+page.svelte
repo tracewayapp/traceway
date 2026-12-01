@@ -1,4 +1,13 @@
 <script lang="ts">
+	import type { Component } from 'svelte';
+	let IssueActions = $state<Component<{
+		organizationId: number;
+		projectId: string;
+		issue: string;
+	}> | null>(null);
+	$effect(() => {
+		void import('$billing/issue-actions-slot.svelte').then((m) => (IssueActions = m.default));
+	});
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -139,6 +148,11 @@
 	>
 		{#snippet actions()}
 			<OncallOwner />
+			{#if IssueActions && group && projectsState.currentProject?.organizationId && projectsState.currentProjectId}<IssueActions
+					organizationId={projectsState.currentProject.organizationId}
+					projectId={projectsState.currentProjectId}
+					issue={exceptionHash}
+				/>{/if}
 		{/snippet}
 	</PageHeader>
 

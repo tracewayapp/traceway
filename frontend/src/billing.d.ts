@@ -28,3 +28,20 @@ declare module '$billing/global-slot.svelte' {
 	const component: Component;
 	export default component;
 }
+
+declare module '$billing/billing-tab.svelte' {
+	import type { Component } from 'svelte';
+	const component: Component<{ organizationId: number }>;
+	export default component;
+}
+
+declare module '$billing/organization-settings-slot.svelte' {
+	import type { Component } from 'svelte';
+	const component: Component<{ organizationId: number }>;
+	export default component;
+}
+declare module '$billing/issue-actions-slot.svelte' {
+	import type { Component } from 'svelte';
+	const component: Component<{ organizationId: number; projectId: string; issue: string }>;
+	export default component;
+}

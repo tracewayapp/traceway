@@ -12,12 +12,21 @@ const resolvedBillingPath = billingPath ? path.resolve(import.meta.dirname, bill
 const billingExists = resolvedBillingPath && existsSync(resolvedBillingPath);
 
 function stubBillingImports(): Plugin {
-	if (billingExists) return { name: 'stub-billing-imports' };
+	// An existing extension may implement only the slots it needs.
+	const optionalSlots = ['organization-settings-slot.svelte', 'issue-actions-slot.svelte'];
+	const missingSlots = new Set(
+		resolvedBillingPath
+			? optionalSlots.flatMap((name) => {
+					const file = path.join(resolvedBillingPath, name);
+					return existsSync(file) ? [] : [file, '$billing/' + name];
+				})
+			: []
+	);
 	return {
 		name: 'stub-billing-imports',
 		enforce: 'pre',
 		resolveId(id) {
-			if (id.startsWith('$billing/')) {
+			if ((!billingExists && id.startsWith('$billing/')) || missingSlots.has(id)) {
 				return '\0virtual:billing-stub';
 			}
 		},

@@ -12,13 +12,19 @@
 	import type { Component } from 'svelte';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 
+	let OrganizationSettingsExtension = $state<Component<{ organizationId: number }> | null>(null);
+	$effect(() => {
+		void import('$billing/organization-settings-slot.svelte').then(
+			(m) => (OrganizationSettingsExtension = m.default)
+		);
+	});
+
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 	let BillingTab = $state<Component<{ organizationId: number }> | null>(null);
 
 	async function loadBillingModule() {
 		try {
-			// @ts-expect-error - $billing alias only exists when billing extension is available
 			const module = await import('$billing/billing-tab.svelte');
 			BillingTab = module.default;
 		} catch {
@@ -102,6 +108,9 @@
 			<OrganizationTab />
 			<UsersTab organizationId={currentOrganizationId!} />
 			<AgentAccessTab organizationId={currentOrganizationId!} />
+			{#if OrganizationSettingsExtension}<OrganizationSettingsExtension
+					organizationId={currentOrganizationId!}
+				/>{/if}
 			{#if BillingTab}
 				<BillingTab organizationId={currentOrganizationId!} />
 			{/if}

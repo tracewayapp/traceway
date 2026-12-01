@@ -16,6 +16,8 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
+const PoolSize = 64
+
 type ChConn interface {
 	Query(ctx context.Context, query string, args ...any) (driver.Rows, error)
 	QueryRow(ctx context.Context, query string, args ...any) driver.Row
@@ -67,8 +69,8 @@ func initExternal() error {
 			Method: clickhouse.CompressionLZ4,
 		},
 		DialTimeout:  time.Duration(10) * time.Second,
-		MaxOpenConns: 15,
-		MaxIdleConns: 15,
+		MaxOpenConns: PoolSize,
+		MaxIdleConns: PoolSize,
 		// Cloud load balancers silently drop TCP connections idle for about
 		// 350s, and the pool cannot see that until a query reads EOF. Retiring
 		// connections before then keeps a dead one from ever being handed out.

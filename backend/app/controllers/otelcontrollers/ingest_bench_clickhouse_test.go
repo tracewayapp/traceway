@@ -35,8 +35,8 @@ func setupBenchmarkStore(b *testing.B, tables map[string]int) func(string) (int,
 		Addr:            []string{addr},
 		Auth:            clickhouse.Auth{Database: schema, Username: user, Password: os.Getenv("TEST_CLICKHOUSE_PASSWORD")},
 		Compression:     &clickhouse.Compression{Method: clickhouse.CompressionLZ4},
-		MaxOpenConns:    15,
-		MaxIdleConns:    15,
+		MaxOpenConns:    chdb.PoolSize,
+		MaxIdleConns:    chdb.PoolSize,
 		BlockBufferSize: 10,
 	}
 	admin, err := clickhouse.Open(&opts)

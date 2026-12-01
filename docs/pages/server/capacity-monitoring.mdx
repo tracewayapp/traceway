@@ -124,7 +124,7 @@ Not emitted in SQLite mode.
 
 | Metric | Meaning |
 |--------|---------|
-| `traceway.ch.pool.open` / `traceway.ch.pool.idle` | Connection pool usage (max is 15) |
+| `traceway.ch.pool.open` / `traceway.ch.pool.idle` | Connection pool usage (up to 64 per backend instance) |
 | `traceway.ch.parts.active` / `traceway.ch.parts.rows` | Active parts and rows per telemetry table (tagged `table`) |
 | `traceway.ch.parts.max_per_partition` | Largest part count in any single partition, per table (tagged `table`). ClickHouse delays inserts at 1000 parts/partition and rejects them at 3000 |
 | `traceway.ch.merges.running` | Background merges currently running |
@@ -250,7 +250,7 @@ Two more rule types complete the picture:
 | `traceway.ch.delayed_inserts.delta` | max | gt | 0 | 10 | warning | ClickHouse is throttling inserts (merge back-pressure) |
 | `traceway.ch.parts.max_per_partition` | max | gt | 700 | 10 | warning | Approaching the insert-delay threshold (1000) |
 | `traceway.ch.disk.used_pcnt` | max | gt | 80 | 15 | warning | ClickHouse disk filling up |
-| `traceway.ch.pool.open` | avg | gte | 15 | 10 | warning | Connection pool saturated; check `insert_ms` next |
+| `traceway.ch.pool.open` | avg | gte | 64 | 10 | warning | Check `insert_ms` when the connection pool is saturated |
 | `traceway.recordings.dropped.delta` | max | gt | 0 | 5 | warning | Recording segments being dropped (ingestion overload) |
 | `traceway.slo.max_staleness_sec` | max | gt | 600 | 10 | warning | SLOs are 10 minutes behind: ticks take too long or the worker stopped. Check `tick.duration_ms` and `tick.slowest_ms` |
 | `traceway.slo.timeouts.delta` | max | gt | 0 | 15 | warning | An SLO query hit `SLO_COMPUTE_TIMEOUT_SECONDS`; the exception names it |
@@ -290,7 +290,7 @@ Fix: a bigger box, or multiple backend instances behind a load balancer (the bac
 Because inserts happen inside the request, every ClickHouse hiccup or burst becomes client-visible ingest latency. The tell-tale combination:
 
 - `traceway.ingest.batch.insert_ms` p95 spiking while ClickHouse CPU, disk, and merges look calm on average
-- `traceway.ch.pool.open` pinned at 15 (pool saturated) during peaks
+- `traceway.ch.pool.open` pinned at 64 (pool saturated) during peaks
 - `traceway.recordings.dropped.delta` > 0; the one buffered path is already overflowing during bursts
 - P95 on `POST /api/otel/v1/traces` rising even though total `traceway.ch.inserted_rows.delta` is well within what ClickHouse handles at steady state
 

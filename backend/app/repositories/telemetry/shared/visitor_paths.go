@@ -129,7 +129,7 @@ func ReadVisitorPaths(rows visitorPathRows, q VisitorPathQuery) (VisitorPaths, e
 		if err := rows.Scan(&session, &event, &route, &before, &encodedAttrs); err != nil {
 			return VisitorPaths{}, err
 		}
-		textBytes += len(session) + len(route) + len(encodedAttrs)
+		textBytes += len(session) + len(event) + len(route) + len(encodedAttrs)
 		if textBytes > visitorPathTextLimit {
 			return VisitorPaths{}, ErrVisitorPathReadLimit
 		}

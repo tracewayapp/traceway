@@ -1,3 +1,4 @@
+<!-- GENERATED FILE: copied from cli/pkg/skills/setup/ai-usage.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Tracking AI / LLM Usage in Traceway
 
 Read this file for a scoped run that names AI usage (`/traceway-setup track ai use`, "instrument the LLM calls", "track token cost", "monitor the agent"), and for Step 6 of a full setup. It is a complete procedure: find every model call in the codebase, instrument each one as an OpenTelemetry GenAI span, and confirm it lands in Traceway's AI Traces.

@@ -1,3 +1,4 @@
+<!-- GENERATED FILE: copied from cli/pkg/skills/setup/dashboard-project-setup.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Manual Fallback: Create the Project Structure in the Dashboard UI
 
 Use this guide only when the setup-token + CLI path in SKILL.md Step 3 is unavailable or the user prefers clicking through the UI, and only after "Analyze the Architecture" produced a repository inventory and "Propose and Confirm the Project Map" was confirmed by the user. Tailor every instruction to the detected components; do not hand the user a generic list of every supported platform. On this path ingest tokens never transit chat: the user saves each token straight into their env file or secret store.

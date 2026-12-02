@@ -1,3 +1,4 @@
+<!-- GENERATED FILE: copied from cli/pkg/skills/setup/data-model.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # How Traceway Interprets OpenTelemetry Data
 
 This is the framework-agnostic reference for connecting any OpenTelemetry project to Traceway. It explains what Traceway shows in the dashboard, how it classifies incoming OTel spans, and the quirks the instrumentation MUST respect for the data to display correctly. Read this before following any framework-specific guide.

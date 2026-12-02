@@ -1,3 +1,4 @@
+<!-- GENERATED FILE: copied from cli/pkg/skills/setup/kubernetes.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Kubernetes
 
 How to report a whole Kubernetes cluster to Traceway. Read this when "Deployment and Server Metrics" resolved the deployment to Kubernetes, or when the repo carries Kubernetes manifests, Helm charts, or Kustomize overlays for the deployed component.

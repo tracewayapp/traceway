@@ -1,3 +1,4 @@
+<!-- GENERATED FILE: copied from cli/pkg/skills/setup/android.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Android SDK Reference
 
 Native Android apps (Kotlin or Java) use the Traceway Android SDK, `com.tracewayapp:traceway` on Maven Central, and its Gradle plugin `com.tracewayapp.symbols`. Both are version **2.1.0**. The SDK is built on the official OpenTelemetry Java SDK: it reports crashes, native crashes, ANRs and app hangs as issues, keeps logs, requests, screens and taps on the device as breadcrumbs, records a wireframe session replay of views and Jetpack Compose screens, sends `app.*` performance metrics, and follows the project's **Data Collection** rules.

@@ -45,5 +45,6 @@ var (
 	TeamRepository                   = sqliterepo.TeamRepository
 	UserContactMethodRepository      = sqliterepo.UserContactMethodRepository
 	UserNotificationRuleRepository   = sqliterepo.UserNotificationRuleRepository
+	UserPreferenceRepository         = sqliterepo.UserPreferenceRepository
 	UserRepository                   = sqliterepo.UserRepository
 )

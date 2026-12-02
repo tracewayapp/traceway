@@ -44,12 +44,12 @@ const OtelImportanceOrder = " ORDER BY (status_code = 2) DESC, (parent_span_id =
 const OtelStatementPreviewLength = 240
 
 // OtelOutlineQuery reads one whole trace without its attributes, from every project named by the lookups: services of
-// one trace often report to different projects. statement is the backend's expression for the preview
-// of the database statement, the one attribute a row label needs.
-func OtelOutlineQuery(lookups []SpanLookup, combinedKey bool, statement string, timeValue func(time.Time) any) (string, []any) {
+// one trace often report to different projects. statement and httpStatus are the backend's expressions for the two
+// attributes a row label needs: the preview of the database statement and the HTTP response status.
+func OtelOutlineQuery(lookups []SpanLookup, combinedKey bool, statement, httpStatus string, timeValue func(time.Time) any) (string, []any) {
 	predicate, args := OtelTracePredicate(lookups, combinedKey)
 	predicate, args = OtelWindowPredicate(predicate, args, lookups, timeValue)
-	return "SELECT " + OtelTopologyColumns + ", " + statement + " FROM " + OtelWinningRows(OtelTopologyColumns+", span_attributes", predicate, OtelTextWinnerOrder) + OtelImportanceOrder + fmt.Sprintf(" LIMIT %d", MaxOtelGraphRows+1), args
+	return "SELECT " + OtelTopologyColumns + ", " + statement + ", " + httpStatus + " FROM " + OtelWinningRows(OtelTopologyColumns+", span_attributes", predicate, OtelTextWinnerOrder) + OtelImportanceOrder + fmt.Sprintf(" LIMIT %d", MaxOtelGraphRows+1), args
 }
 
 // OtelWindowPredicate adds the lookup window to a predicate on the spans table.

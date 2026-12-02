@@ -179,10 +179,12 @@ func (r *otelSpanRepository) FindTraceTopology(ctx context.Context, lookups []sh
 
 const clickhouseStatementPreview = `substringUTF8(if(span_attributes['db.query.text'] != '', span_attributes['db.query.text'], span_attributes['db.statement']), 1, 240)`
 
+const clickhouseHttpStatus = `substringUTF8(if(span_attributes['http.response.status_code'] != '', span_attributes['http.response.status_code'], span_attributes['http.status_code']), 1, 8)`
+
 func (r *otelSpanRepository) FindTraceOutline(ctx context.Context, lookups []shared.SpanLookup) ([]models.OtelSpan, error) {
 	predicate, args := clickhouseTracePredicate(lookups)
 	predicate, args = shared.OtelWindowPredicate(predicate, args, lookups, clickhouseOtelCodec.Time)
-	query := "SELECT " + shared.OtelTopologyColumns + ", " + clickhouseStatementPreview + " FROM " + shared.OtelWinningRows(shared.OtelTopologyColumns+", span_attributes", predicate, shared.OtelClickHouseWinnerOrder) + shared.OtelImportanceOrder + fmt.Sprintf(" LIMIT %d", shared.MaxOtelGraphRows+1) + otelReadSettings
+	query := "SELECT " + shared.OtelTopologyColumns + ", " + clickhouseStatementPreview + ", " + clickhouseHttpStatus + " FROM " + shared.OtelWinningRows(shared.OtelTopologyColumns+", span_attributes", predicate, shared.OtelClickHouseWinnerOrder) + shared.OtelImportanceOrder + fmt.Sprintf(" LIMIT %d", shared.MaxOtelGraphRows+1) + otelReadSettings
 	rows, err := chdb.Conn.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -191,15 +193,15 @@ func (r *otelSpanRepository) FindTraceOutline(ctx context.Context, lookups []sha
 	return scanClickhouseTopology(rows, true)
 }
 
-func scanClickhouseTopology(rows driver.Rows, withStatement bool) ([]models.OtelSpan, error) {
+func scanClickhouseTopology(rows driver.Rows, withPreviews bool) ([]models.OtelSpan, error) {
 	result := make([]models.OtelSpan, 0)
 	for rows.Next() {
 		var span models.OtelSpan
 		var nanos uint64
 		columns := []any{&span.ProjectId, &span.TraceId, &span.SpanId, &span.ParentSpanId,
 			&span.Name, &span.Duration, &span.SpanKind, &span.StatusCode, &span.ServiceName, &span.ScopeName, &nanos, &span.RecordedAt}
-		if withStatement {
-			columns = append(columns, &span.DbStatement)
+		if withPreviews {
+			columns = append(columns, &span.DbStatement, &span.HttpStatus)
 		}
 		if err := rows.Scan(columns...); err != nil {
 			return nil, err

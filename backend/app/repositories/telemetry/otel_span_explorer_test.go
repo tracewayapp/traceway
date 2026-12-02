@@ -282,9 +282,9 @@ func TestOtelWholeTraceLeavesAttributesToThePopover(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	statement := "SELECT * FROM orders WHERE note = 'žž' AND " + strings.Repeat("id = 1 OR ", 40)
 	query := canonicalSpan(project, trace, uuid.New(), nil)
-	query.Name, query.StartTime, query.Attributes = "SELECT shop.orders", now, map[string]string{"db.query.text": statement, "db.system.name": "postgresql"}
+	query.Name, query.StartTime, query.Attributes = "SELECT shop.orders", now, map[string]string{"db.query.text": statement, "db.system.name": "postgresql", "http.response.status_code": "503", "http.status_code": "200"}
 	legacy := canonicalSpan(project, trace, uuid.New(), nil)
-	legacy.Name, legacy.StartTime, legacy.Attributes = "old driver", now.Add(time.Millisecond), map[string]string{"db.statement": "DELETE FROM carts"}
+	legacy.Name, legacy.StartTime, legacy.Attributes = "old driver", now.Add(time.Millisecond), map[string]string{"db.statement": "DELETE FROM carts", "http.response.status_code": "", "http.status_code": "404"}
 	plain := canonicalSpan(project, trace, uuid.New(), nil)
 	plain.Name, plain.StartTime = "no attributes", now.Add(2*time.Millisecond)
 	if _, err := OtelSpanRepository.InsertAsync(ctx, []models.OtelSpan{query, legacy, plain}); err != nil {
@@ -306,6 +306,10 @@ func TestOtelWholeTraceLeavesAttributesToThePopover(t *testing.T) {
 	}
 	if graph.Spans[1].DbStatement != "DELETE FROM carts" || graph.Spans[2].DbStatement != "" {
 		t.Fatalf("db.statement is the fallback and other spans have none: %q %q", graph.Spans[1].DbStatement, graph.Spans[2].DbStatement)
+	}
+
+	if graph.Spans[0].HttpStatus != "503" || graph.Spans[1].HttpStatus != "404" || graph.Spans[2].HttpStatus != "" {
+		t.Fatalf("http.status_code is the fallback, also for an empty http.response.status_code, and other spans have no status: %q %q %q", graph.Spans[0].HttpStatus, graph.Spans[1].HttpStatus, graph.Spans[2].HttpStatus)
 	}
 
 	loaded, err := SpanRepository.FindSpanAttributes(ctx, project, query.TraceId, query.SpanId, now)

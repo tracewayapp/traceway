@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestSpanExplorerEndpoints(t *testing.T) {
 	trace, now := uuid.New(), time.Now().UTC()
 	traceHex := hex.EncodeToString(trace[:])
 	span := models.OtelSpan{Span: models.Span{ProjectId: project.Id, TraceId: traceHex, SpanId: "0102030405060708", Name: "documentLoad",
-		ServiceName: "web", SpanKind: 1, StartTime: now.Add(-time.Minute), Duration: time.Second, Attributes: map[string]string{"url.path": "/checkout"}}}
+		ServiceName: "web", SpanKind: 1, StartTime: now.Add(-time.Minute), Duration: time.Second, Attributes: map[string]string{"url.path": "/checkout", "http.response.status_code": "503"}}}
 	if _, err := telemetry.OtelSpanRepository.InsertAsync(context.Background(), []models.OtelSpan{span}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,8 +84,8 @@ func TestSpanExplorerEndpoints(t *testing.T) {
 	}
 	code, raw := call(http.MethodGet, "/spans/traces/"+traceHex+"?at="+now.Format(time.RFC3339Nano), "", traceParams, SpanExplorerController.GetTrace)
 	var whole SpanTraceResponse
-	if err := json.Unmarshal(raw, &whole); err != nil || code != http.StatusOK || len(whole.Spans) != 1 || len(whole.Spans[0].Attributes) != 0 {
-		t.Fatalf("whole trace, without attributes: %d %s", code, raw)
+	if err := json.Unmarshal(raw, &whole); err != nil || code != http.StatusOK || len(whole.Spans) != 1 || len(whole.Spans[0].Attributes) != 0 || !strings.Contains(string(raw), `"httpStatus":"503"`) {
+		t.Fatalf("whole trace, without attributes but with the response status: %d %s", code, raw)
 	}
 	if code, _ := call(http.MethodGet, "/spans/traces/"+traceHex+"?at="+now.Add(-72*time.Hour).Format(time.RFC3339Nano), "", traceParams, SpanExplorerController.GetTrace); code != http.StatusNotFound {
 		t.Fatalf("anchored three days away the trace is outside the window, got %d", code)

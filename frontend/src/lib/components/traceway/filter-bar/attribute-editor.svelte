@@ -37,6 +37,14 @@
 	let operator = $derived<FilterOperator>(start ? filterOperator(start) : '=');
 	let error = $state('');
 	let valueSuggestions = $state<string[]>([]);
+	let keySuggestions = $state<string[]>([]);
+	let suggestionStatus = $state<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
+	const remainingFilters = $derived(filters.filter((_, index) => index !== editIndex));
+	let keyStatus = $state<'loading' | 'ready' | 'unavailable'>('loading');
+	const keys = $derived(config.suggest ? undefined : config.keys);
+	const matchingKeys = $derived(
+		keySuggestions.filter((option) => option.toLowerCase().includes(key.trim().toLowerCase()))
+	);
 
 	const needsValue = $derived(!isExistenceOperator(operator));
 	const selected = $derived(operatorOption(operator));
@@ -45,6 +53,7 @@
 	$effect(() => {
 		const k = key.trim();
 		const load = config.loadValues;
+		if (config.suggest) return;
 		if (!load || !k || (config.keys && !config.keys.includes(k))) {
 			valueSuggestions = [];
 			return;
@@ -59,6 +68,55 @@
 			});
 		return () => {
 			current = false;
+		};
+	});
+
+	$effect(() => {
+		const suggest = config.suggest;
+		if (!suggest) return;
+		const request = new AbortController();
+		keySuggestions = [];
+		keyStatus = 'loading';
+		void suggest(remainingFilters, '', '', request.signal)
+			.then((items) => {
+				if (!request.signal.aborted) {
+					keySuggestions = items;
+					keyStatus = 'ready';
+				}
+			})
+			.catch(() => {
+				if (!request.signal.aborted) keyStatus = 'unavailable';
+			});
+		return () => request.abort();
+	});
+
+	$effect(() => {
+		const suggest = config.suggest;
+		const selectedKey = key.trim();
+		const input = value.trim();
+		if (!suggest) return;
+		valueSuggestions = [];
+		if (!selectedKey) {
+			suggestionStatus = 'idle';
+			return;
+		}
+		suggestionStatus = 'loading';
+		const current = remainingFilters;
+		const request = new AbortController();
+		const timer = setTimeout(() => {
+			void suggest(current, selectedKey, input, request.signal)
+				.then((items) => {
+					if (request.signal.aborted) return;
+					valueSuggestions = items;
+					suggestionStatus = 'ready';
+				})
+				.catch(() => {
+					if (!request.signal.aborted) suggestionStatus = 'unavailable';
+				});
+		}, 250);
+		return () => {
+			clearTimeout(timer);
+			request.abort();
 		};
 	});
 
@@ -90,7 +148,7 @@
 			placeholder={config.keyPlaceholder ?? 'attribute.key'}
 			aria-label="Attribute key"
 			class="h-8 font-mono text-xs"
-			list={config.keys?.length ? `${uid}-keys` : undefined}
+			list={keys?.length ? `${uid}-keys` : undefined}
 			autocomplete="off"
 			bind:value={key}
 			onkeydown={onKeydown}
@@ -125,21 +183,66 @@
 			placeholder={config.valuePlaceholder ?? 'Value'}
 			aria-label="Attribute value"
 			class="h-8 font-mono text-xs"
-			list={valueSuggestions.length ? `${uid}-values` : undefined}
+			list={!config.suggest && valueSuggestions.length ? `${uid}-values` : undefined}
 			autocomplete="off"
 			bind:value
 			onkeydown={onKeydown}
 		/>
 	{/if}
-	{#if config.keys?.length}
+	{#if keys?.length}
 		<datalist id="{uid}-keys">
-			{#each config.keys as k (k)}<option value={k}></option>{/each}
+			{#each keys as k (k)}<option value={k}></option>{/each}
 		</datalist>
 	{/if}
-	{#if valueSuggestions.length}
+	{#if !config.suggest && valueSuggestions.length}
 		<datalist id="{uid}-values">
 			{#each valueSuggestions as v (v)}<option value={v}></option>{/each}
 		</datalist>
+	{/if}
+	{#if config.suggest}
+		<div class="h-16 overflow-y-auto" aria-label="Filter suggestions">
+			{#if !key.trim() || (!keySuggestions.includes(key.trim()) && matchingKeys.length)}
+				<div class="flex flex-wrap gap-1">
+					{#each matchingKeys as option (option)}
+						<Button
+							variant="outline"
+							size="sm"
+							title={option}
+							onclick={() => {
+								key = option;
+								value = '';
+							}}
+						>
+							<span class="max-w-48 truncate">{option}</span>
+						</Button>
+					{:else}
+						<p class="text-xs text-muted-foreground" role="status">
+							{keyStatus === 'loading'
+								? 'Loading keys…'
+								: keyStatus === 'ready'
+									? 'No remaining keys for these sessions.'
+									: 'Key suggestions unavailable.'}
+						</p>
+					{/each}
+				</div>
+			{:else if valueSuggestions.length}
+				<div class="flex flex-wrap gap-1">
+					{#each valueSuggestions as option (option)}
+						<Button variant="outline" size="sm" title={option} onclick={() => (value = option)}>
+							<span class="max-w-48 truncate">{option}</span>
+						</Button>
+					{/each}
+				</div>
+			{:else if suggestionStatus === 'ready'}
+				<p class="text-xs text-muted-foreground" role="status">
+					No matching values in these sessions.
+				</p>
+			{:else if suggestionStatus === 'unavailable'}
+				<p class="text-xs text-muted-foreground" role="status">
+					Suggestions unavailable. You can enter a value manually.
+				</p>
+			{/if}
+		</div>
 	{/if}
 	{#if error}
 		<p class="text-xs text-destructive" role="alert">{error}</p>

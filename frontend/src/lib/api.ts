@@ -8,6 +8,7 @@ const BASE_URL = '/api';
 interface RequestOptions {
 	projectId?: string;
 	skipProjectId?: boolean;
+	signal?: AbortSignal;
 }
 
 let recovering = false;
@@ -28,7 +29,8 @@ async function request(method: string, endpoint: string, data?: unknown, options
 	const response = await fetch(url, {
 		method,
 		headers,
-		body: data ? JSON.stringify(data) : undefined
+		body: data ? JSON.stringify(data) : undefined,
+		signal: options?.signal
 	});
 
 	if (authState.token !== token) {

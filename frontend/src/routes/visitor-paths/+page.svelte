@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
-	import { RefreshCw, Route } from '@lucide/svelte';
+	import { ClockArrowDown, DatabaseZap, FunnelX, RefreshCw, Route } from '@lucide/svelte';
 	import { api } from '$lib/api';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import {
@@ -16,6 +16,7 @@
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import * as Select from '$lib/components/ui/select';
 	import { TimeRangePicker } from '$lib/components/ui/time-range-picker';
+	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { isBrowserFramework, projectsState } from '$lib/state/projects.svelte';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import {
@@ -84,8 +85,49 @@
 		return project && isBrowserFramework(project.framework) ? project.id : null;
 	});
 	let paths = $state<VisitorPaths | null>(null);
-	let error = $state<{ status: number; message: string } | null>(null);
+	// 'limit' is the API's 422 for a read over its budget, 'range' a period the API would refuse.
+	let error = $state<{ status: number; message: string; kind?: 'limit' | 'range' } | null>(null);
 	let revision = $state(0);
+
+	const maxRangeMs = 90 * 24 * 60 * 60 * 1000;
+	const shortestPreset = { value: '30m', ms: 30 * 60 * 1000 };
+	const canShorten = $derived(
+		pickerRange.to.getTime() - pickerRange.from.getTime() > shortestPreset.ms
+	);
+	const canClearFilters = $derived(error?.kind === 'limit' && filters.length > 0);
+	const limitCopy = $derived.by(() => {
+		if (error?.kind === 'range') {
+			return {
+				title: 'Visitor Paths covers up to 90 days',
+				text: 'Choose a period of 90 days or less.'
+			};
+		}
+		if (filters.length) {
+			return {
+				title: 'Too much data with these filters',
+				text: 'Filters check every record of each session, not just page views, so this period is too much to read. Clear them or try a shorter period.'
+			};
+		}
+		return {
+			title: 'Too much data in this period',
+			text: 'This period has more page views than Visitor Paths can read at once. Try a shorter period.'
+		};
+	});
+
+	function clearFilters() {
+		updateView([], depth.value);
+	}
+
+	function tryShorterPeriod() {
+		updateUrl(
+			{
+				preset: shortestPreset.value,
+				attr: filters.map(formatAttributeFilter),
+				depth: depth.value
+			},
+			{ pushToHistory: true }
+		);
+	}
 
 	function pickerDateTime(value: { date: CalendarDate; time: string }) {
 		const [hour, minute] = value.time.split(':').map(Number);
@@ -164,6 +206,10 @@
 			error = { status: 400, message: 'Choose an end time after the start time.' };
 			return;
 		}
+		if (range.to.getTime() - range.from.getTime() > maxRangeMs) {
+			error = { status: 422, message: '', kind: 'range' };
+			return;
+		}
 		const query = queryParams(range, scope);
 		query.set('depth', maxSteps);
 		try {
@@ -173,8 +219,14 @@
 			});
 			if (!signal.aborted) paths = response;
 		} catch (e) {
-			if (!signal.aborted)
-				error = { status: getErrorStatus(e) ?? 500, message: getErrorMessage(e) };
+			if (!signal.aborted) {
+				const status = getErrorStatus(e) ?? 500;
+				error = {
+					status,
+					message: getErrorMessage(e),
+					kind: status === 422 ? 'limit' : undefined
+				};
+			}
 		}
 	}
 
@@ -235,7 +287,43 @@
 		onApply={({ attributes }) => updateView(attributes, depth.value)}
 	/>
 
-	{#if error}
+	{#if filters.length && !error?.kind}
+		<WarningCallout title="Filters search the full session">
+			Filters check every record of each session, not only its page views, so a filtered report
+			searches much more data. It can take longer, and a long period may need to be shortened.
+		</WarningCallout>
+	{/if}
+
+	{#if error?.kind}
+		<section
+			class="flex flex-col items-center gap-5 rounded-lg border bg-card px-6 py-14 text-center"
+			aria-labelledby="visitor-paths-limit"
+		>
+			<div class="flex size-12 items-center justify-center rounded-full bg-[#ffab01]/15">
+				<DatabaseZap class="size-6 text-[#ffab01]" />
+			</div>
+			<div class="max-w-xl space-y-2">
+				<h2 id="visitor-paths-limit" class="text-lg font-semibold">{limitCopy.title}</h2>
+				<p class="text-sm text-muted-foreground">{limitCopy.text}</p>
+			</div>
+			{#if canClearFilters || canShorten}
+				<div class="flex flex-wrap justify-center gap-2">
+					{#if canClearFilters}
+						<Button onclick={clearFilters}>
+							<FunnelX class="size-4" />
+							Clear filters
+						</Button>
+					{/if}
+					{#if canShorten}
+						<Button variant={canClearFilters ? 'outline' : 'default'} onclick={tryShorterPeriod}>
+							<ClockArrowDown class="size-4" />
+							Try last 30min
+						</Button>
+					{/if}
+				</div>
+			{/if}
+		</section>
+	{:else if error}
 		<ErrorDisplay
 			status={error.status}
 			title="Could not load visitor paths"

@@ -114,7 +114,12 @@ export function spanType(span: Span): SpanType {
 	if (span.spanKind === 2) return 'server';
 	// A name alone says database only when nothing says HTTP: `POST /query` is a call, not a statement.
 	const http =
-		attrs['http.request.method'] ?? attrs['http.method'] ?? attrs['url.full'] ?? span.httpStatus;
+		attrs['http.request.method'] ??
+		attrs['http.method'] ??
+		attrs['url.full'] ??
+		attrs['http.response.status_code'] ??
+		attrs['http.status_code'] ??
+		span.httpStatus;
 	if (!http && STORE_NAME.test(name)) return 'db';
 	if (span.spanKind === 3) return 'http';
 	return 'internal';
@@ -404,4 +409,26 @@ export function packSpanLanes(nodes: SpanNode[]): Map<string, number> {
 		laneOf.set(node.key, lane);
 	}
 	return laneOf;
+}
+
+// What a flame draws of a trace too large to draw whole: its longest spans, with the marked ones. Lanes are packed for
+// those and their ancestors, so a block still sits below its parent, and the cost follows what is on screen.
+export function flameBlocks(
+	model: SpanModel,
+	marked: SpanNode[],
+	limit: number
+): { drawn: SpanNode[]; lanes: Map<string, number> } {
+	if (model.nodes.length <= limit) return { drawn: model.nodes, lanes: packSpanLanes(model.nodes) };
+	const shown = new Set([...model.nodes].sort((a, b) => b.durMs - a.durMs).slice(0, limit));
+	for (const node of marked) shown.add(node);
+	const placed = new Set(shown);
+	for (const node of shown) {
+		for (let parent = node.parent; parent && !placed.has(parent); parent = parent.parent) {
+			placed.add(parent);
+		}
+	}
+	return {
+		drawn: model.nodes.filter((node) => shown.has(node)),
+		lanes: packSpanLanes(model.nodes.filter((node) => placed.has(node)))
+	};
 }

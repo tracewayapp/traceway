@@ -3,6 +3,7 @@ import type { Span } from '$lib/types/spans';
 import {
 	buildSpanModel,
 	fittingTicks,
+	flameBlocks,
 	formatSpanMs,
 	packSpanLanes,
 	spanTicks,
@@ -69,6 +70,15 @@ describe('spanType', () => {
 		expect(
 			spanType(
 				span('01', { name: 'search_index', spanKind: 3, attributes: { 'http.method': 'GET' } })
+			)
+		).toBe('http');
+		expect(
+			spanType(
+				span('01', {
+					name: 'POST /query',
+					spanKind: 3,
+					attributes: { 'http.response.status_code': '200' }
+				})
 			)
 		).toBe('http');
 	});
@@ -248,6 +258,29 @@ describe('packSpanLanes', () => {
 		expect(lane('05')).toBe(2);
 		expect(lane('03')).toBe(2);
 		expect(lane('04')).toBe(1);
+	});
+});
+
+describe('flameBlocks', () => {
+	const model = buildSpanModel([
+		span('01', { ms: 100 }),
+		span('02', { parentSpanId: '01', at: 0, ms: 50 }),
+		span('03', { parentSpanId: '01', at: 50, ms: 1 }),
+		span('04', { parentSpanId: '03', at: 50, ms: 0.5 }),
+		span('05', { parentSpanId: '01', at: 60, ms: 40 })
+	]);
+	const ids = (nodes: { span: Span }[]) => nodes.map((node) => node.span.spanId);
+
+	it('draws everything while the trace is within the limit', () => {
+		expect(ids(flameBlocks(model, [], 5).drawn)).toEqual(['01', '02', '03', '04', '05']);
+	});
+
+	it('draws the longest spans and the marked one, which stays below its undrawn parent', () => {
+		const sliver = model.nodes.find((node) => node.span.spanId === '04')!;
+		const { drawn, lanes } = flameBlocks(model, [sliver], 3);
+		expect(ids(drawn)).toEqual(['01', '02', '04', '05']);
+		expect(lanes.get(sliver.key)).toBe(2);
+		expect(ids(flameBlocks(model, [], 3).drawn)).toEqual(['01', '02', '05']);
 	});
 });
 

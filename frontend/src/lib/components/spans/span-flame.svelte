@@ -10,8 +10,8 @@
 	import {
 		SPAN_TYPE_LABEL,
 		fittingTicks,
+		flameBlocks,
 		formatSpanMs,
-		packSpanLanes,
 		spanTickShift,
 		type SpanModel,
 		type SpanNode
@@ -35,23 +35,12 @@
 	const scale = $derived((width || 1000) / 100);
 	const ticks = $derived(fittingTicks(model.major, model.totalMs, width));
 
-	const drawn = $derived.by(() => {
-		if (model.nodes.length <= MAX_BLOCKS) return model.nodes;
-		const widest = new Set([...model.nodes].sort((a, b) => b.durMs - a.durMs).slice(0, MAX_BLOCKS));
-		const marked = [pickedKey, selectedKey].flatMap((key) => (key && model.byKey.get(key)) || []);
-		// With the ancestors that are not among the widest, so every block still sits below its parent.
-		const above = [...widest, ...marked].flatMap((node) => {
-			const line: SpanNode[] = [];
-			for (let parent = node.parent; parent && !widest.has(parent); parent = parent.parent) {
-				line.push(parent);
-			}
-			return line;
-		});
-		const keep = new Set([...widest, ...marked, ...above]);
-		return model.nodes.filter((node) => keep.has(node));
-	});
-	// Only what is drawn is packed: the cost grows with the blocks on screen, not with the trace.
-	const lanes = $derived(packSpanLanes(drawn));
+	const marked = $derived(
+		[pickedKey, selectedKey].flatMap((key) => (key && model.byKey.get(key)) || [])
+	);
+	const blocks = $derived(flameBlocks(model, marked, MAX_BLOCKS));
+	const drawn = $derived(blocks.drawn);
+	const lanes = $derived(blocks.lanes);
 	const depth = $derived.by(() => {
 		let deepest = 0;
 		for (const node of drawn) deepest = Math.max(deepest, lanes.get(node.key) ?? 0);

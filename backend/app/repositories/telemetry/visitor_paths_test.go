@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -104,7 +105,7 @@ func TestVisitorPaths(t *testing.T) {
 		}
 	}
 
-	query.EventName = "purchase"
+	query.Filters = []shared.VisitorPathFilter{{Key: "event.name", Value: "purchase"}}
 	filtered, err := LogRecordRepository.VisitorPaths(ctx, query)
 	if err != nil {
 		t.Fatal(err)
@@ -119,13 +120,13 @@ func TestVisitorPaths(t *testing.T) {
 			t.Errorf("purchase path step %d = %+v, want %s", i+1, node, route)
 		}
 	}
-	query.EventName = "missing"
+	query.Filters[0].Value = "missing"
 	noMatch, err := LogRecordRepository.VisitorPaths(ctx, query)
 	if err != nil || noMatch.Sessions != 0 || len(noMatch.Nodes) != 0 || len(noMatch.Links) != 0 {
 		t.Fatalf("unknown event = %+v, %v", noMatch, err)
 	}
 
-	query.EventName = ""
+	query.Filters = nil
 	query.From, query.To = to.Add(time.Second), to.Add(time.Minute)
 	empty, err := LogRecordRepository.VisitorPaths(ctx, query)
 	if err != nil || empty.Sessions != 0 || empty.Nodes == nil || empty.Links == nil || len(empty.Nodes)+len(empty.Links) != 0 {
@@ -170,6 +171,87 @@ func TestVisitorPathsGroupsRareRoutesAndPreservesLinks(t *testing.T) {
 	}
 	if total != got.Sessions {
 		t.Errorf("transition count = %d, want %d", total, got.Sessions)
+	}
+}
+
+func TestVisitorPathsDepthAndSuggestionsUseTheFilteredSessions(t *testing.T) {
+	setupTestDB(t)
+	ctx := context.Background()
+	project := uuid.New()
+	from := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	buyer, sameUser, otherUser := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	var logs []models.LogRecord
+	add := func(session, user, event, route string, second int) {
+		row := sessionLog(project, session, event, "", from.Add(time.Duration(second)*time.Second))
+		row.LogAttributes["user.id"] = user
+		if route != "" {
+			row.LogAttributes["http.route"] = route
+		}
+		logs = append(logs, row)
+	}
+	for i := 1; i <= 15; i++ {
+		add(buyer, "buyer-1", "page_view", fmt.Sprintf("/step-%d", i), i)
+	}
+	add(buyer, "buyer-1", "add_to_cart", "", 11)
+	add(buyer, "buyer-1", "purchase", "", 16)
+	add(buyer, "buyer-1", "receipt", "", 17)
+	add(buyer, "buyer-1", "session.end", "", 18)
+	add(sameUser, "buyer-1", "page_view", "/home", 2)
+	add(sameUser, "buyer-1", "refund", "", 3)
+	add(otherUser, "buyer-2", "page_view", "/home", 3)
+	add(otherUser, "buyer-2", "profile_updated", "", 5)
+	if err := LogRecordRepository.InsertAsync(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	query := shared.VisitorPathQuery{
+		ProjectId: project, From: from, To: from.Add(time.Minute),
+		Filters: []shared.VisitorPathFilter{{Key: "user.id", Value: "buyer-1"}},
+	}
+	run := func() shared.VisitorPaths {
+		t.Helper()
+		value, err := LogRecordRepository.VisitorPaths(ctx, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+
+	query.Suggestions = &shared.VisitorPathSuggestions{}
+	keys := run().Suggestions
+	if slices.Contains(keys, "user.id") || !slices.Contains(keys, "event.name") || !slices.Contains(keys, "http.route") {
+		t.Fatalf("unexpected remaining keys: %v", keys)
+	}
+	query.Suggestions.Key = "event.name"
+	events := run().Suggestions
+	if !slices.Contains(events, "purchase") || !slices.Contains(events, "refund") || slices.Contains(events, "profile_updated") {
+		t.Fatalf("unexpected event suggestions: %v", events)
+	}
+	query.Suggestions.Search = "pur"
+	if values := run().Suggestions; !slices.Equal(values, []string{"purchase"}) {
+		t.Fatalf("unexpected search results: %v", values)
+	}
+	query.Filters = append(query.Filters, shared.VisitorPathFilter{Key: "event.name", Value: "purchase"})
+	query.Suggestions.Search = ""
+	events = run().Suggestions
+	if slices.Contains(events, "purchase") || slices.Contains(events, "refund") || !slices.Contains(events, "add_to_cart") {
+		t.Fatalf("unexpected remaining event suggestions after purchase: %v", events)
+	}
+
+	query.Suggestions = nil
+	query.Filters = append(query.Filters, shared.VisitorPathFilter{Key: "event.name", Value: "add_to_cart"})
+	query.MaxSteps = 10
+	depth10 := run()
+	if depth10.Sessions != 1 || len(depth10.Nodes) != 10 || depth10.Nodes[9].Route != "/step-10" {
+		t.Fatalf("unexpected paths at depth 10: %+v", depth10)
+	}
+	query.MaxSteps = -1
+	all := run()
+	if all.Sessions != 1 || len(all.Nodes) != 16 || all.Nodes[14].Route != "/step-15" || all.Nodes[15].Kind != "exit" || len(all.Links) != 15 {
+		t.Fatalf("unexpected complete paths: %+v", all)
+	}
+	query.Filters[2].Value = "refund"
+	if result := run(); result.Sessions != 0 {
+		t.Fatalf("events in separate sessions should not match together: %+v", result)
 	}
 }
 

@@ -283,25 +283,28 @@ func (r *logRecordRepository) FindByTraceId(ctx context.Context, projectId uuid.
 }
 
 func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.VisitorPathQuery) (shared.VisitorPaths, error) {
-	rows, err := db.TelemetryDB.QueryContext(ctx, `SELECT session_id, event_name, route, timestamp < ?
+	extraRows, attributes, extraArgs := q.VisitorPathExtraRows("?", q.From.UTC(), "COALESCE(CAST(log_attributes AS VARCHAR), '')")
+	query := `SELECT session_id, event_name, route, timestamp < ?, ` + attributes + `
 		FROM (
 			SELECT id, timestamp, json_extract_string(log_attributes, '$."session.id"') AS session_id,
-				json_extract_string(log_attributes, '$."event.name"') AS event_name,
+				COALESCE(json_extract_string(log_attributes, '$."event.name"'), '') AS event_name, log_attributes,
 				COALESCE(json_extract_string(log_attributes, '$."http.route"'), '') AS route
 			FROM log_records
 			WHERE project_id = ? AND timestamp >= ? AND timestamp < ?
 		) AS events
 		WHERE session_id <> '' AND
 			((event_name = 'page_view' AND trim(route) <> '')
-			 OR event_name IN ('session.start', 'session.end')
-			 OR (event_name <> '' AND event_name = ? AND timestamp >= ?))
+			 OR event_name IN ('session.start', 'session.end')` + extraRows + `)
 		ORDER BY timestamp, event_name = 'session.end', id
-		LIMIT ?`, q.From.UTC(), q.ProjectId, q.Lookback().UTC(), q.To.UTC(), q.EventName, q.From.UTC(), shared.VisitorPathReadLimit+1)
+		LIMIT ?`
+	args := []any{q.From.UTC(), q.ProjectId, q.Lookback().UTC(), q.To.UTC()}
+	args = append(args, extraArgs...)
+	rows, err := db.TelemetryDB.QueryContext(ctx, query, append(args, shared.VisitorPathReadLimit+1)...)
 	if err != nil {
 		return shared.VisitorPaths{}, err
 	}
 	defer rows.Close()
-	return shared.ReadVisitorPaths(rows, q.EventName)
+	return shared.ReadVisitorPaths(rows, q)
 }
 
 // FindBySessionId returns a browser session's log records in a time window, oldest first.

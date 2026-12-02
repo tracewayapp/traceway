@@ -1,8 +1,8 @@
 package shared
 
 import (
+	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -11,18 +11,55 @@ import (
 )
 
 const (
-	visitorPathSteps         = 5
+	visitorPathDefaultSteps  = 5
 	visitorPathRoutesPerStep = 6
 	VisitorPathReadLimit     = 200_000
 	visitorPathTextLimit     = 16 << 20
+	VisitorPathMaxFilters    = 16
+	visitorPathSuggestLimit  = 100
 )
 
 var ErrVisitorPathReadLimit = errors.New("too many visitor path events in the selected period")
 
+type VisitorPathFilter struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type VisitorPathSuggestions struct {
+	Key    string
+	Search string
+}
+
 type VisitorPathQuery struct {
-	ProjectId uuid.UUID
-	From, To  time.Time
-	EventName string
+	ProjectId   uuid.UUID
+	From, To    time.Time
+	Filters     []VisitorPathFilter
+	MaxSteps    int // Zero uses the default. A negative value includes every observed step.
+	Suggestions *VisitorPathSuggestions
+}
+
+func (q VisitorPathQuery) needsAttributes() bool {
+	return q.Suggestions != nil || slices.ContainsFunc(q.Filters, func(filter VisitorPathFilter) bool {
+		return filter.Key != "event.name"
+	})
+}
+
+// VisitorPathExtraRows includes rows needed for filters and discovery inside the selected window only.
+// The SQL expressions come from the storage implementation. User-supplied values are bound separately.
+func (q VisitorPathQuery) VisitorPathExtraRows(fromExpression string, from any, attributesExpression string) (string, string, []any) {
+	if q.needsAttributes() {
+		return " OR timestamp >= " + fromExpression, attributesExpression, []any{from}
+	}
+	if len(q.Filters) == 0 {
+		return "", "''", nil
+	}
+	args := []any{from}
+	for _, filter := range q.Filters {
+		args = append(args, filter.Value)
+	}
+	params := strings.Repeat("?, ", len(q.Filters)-1) + "?"
+	return " OR (timestamp >= " + fromExpression + " AND event_name IN (" + params + "))", "''", args
 }
 
 func (q VisitorPathQuery) Lookback() time.Time {
@@ -43,9 +80,10 @@ type VisitorPathLink struct {
 }
 
 type VisitorPaths struct {
-	Sessions int               `json:"sessions"`
-	Nodes    []VisitorPathNode `json:"nodes"`
-	Links    []VisitorPathLink `json:"links"`
+	Sessions    int               `json:"sessions"`
+	Nodes       []VisitorPathNode `json:"nodes"`
+	Links       []VisitorPathLink `json:"links"`
+	Suggestions []string          `json:"suggestions"`
 }
 
 type visitorPathRows interface {
@@ -55,27 +93,36 @@ type visitorPathRows interface {
 }
 
 type observedPath struct {
-	routes       []string
-	before       bool
-	ended        bool
-	matchedEvent bool
+	routes      []string
+	before      bool
+	ended       bool
+	matches     uint32
+	suggestions map[string]struct{}
 }
 
 // ReadVisitorPaths consumes events in timestamp order. A pre-window start or view rules out a new
 // entry, and any view after an end invalidates that end. Only a recorded end adds an Exit node.
-func ReadVisitorPaths(rows visitorPathRows, eventName string) (VisitorPaths, error) {
+func ReadVisitorPaths(rows visitorPathRows, q VisitorPathQuery) (VisitorPaths, error) {
 	paths := make(map[string]*observedPath)
 	textBytes := 0
+	maxSteps := q.MaxSteps
+	if maxSteps == 0 {
+		maxSteps = visitorPathDefaultSteps
+	}
+	if maxSteps < 0 {
+		maxSteps = VisitorPathReadLimit + 1
+	}
+	filterMask := uint32(1)<<len(q.Filters) - 1
 	for i := 1; rows.Next(); i++ {
 		if i > VisitorPathReadLimit {
 			return VisitorPaths{}, ErrVisitorPathReadLimit
 		}
-		var session, event, route string
+		var session, event, route, encodedAttrs string
 		var before bool
-		if err := rows.Scan(&session, &event, &route, &before); err != nil {
+		if err := rows.Scan(&session, &event, &route, &before, &encodedAttrs); err != nil {
 			return VisitorPaths{}, err
 		}
-		textBytes += len(session) + len(route)
+		textBytes += len(session) + len(route) + len(encodedAttrs)
 		if textBytes > visitorPathTextLimit {
 			return VisitorPaths{}, ErrVisitorPathReadLimit
 		}
@@ -85,14 +132,33 @@ func ReadVisitorPaths(rows visitorPathRows, eventName string) (VisitorPaths, err
 			path = &observedPath{}
 			paths[session] = path
 		}
-		path.matchedEvent = path.matchedEvent || (!before && event == eventName)
+		if !before && (len(q.Filters) > 0 || q.Suggestions != nil) {
+			var attrs map[string]string
+			if encodedAttrs != "" {
+				if err := json.Unmarshal([]byte(encodedAttrs), &attrs); err != nil {
+					return VisitorPaths{}, err
+				}
+			}
+			for i, filter := range q.Filters {
+				value, exists := attrs[filter.Key]
+				if filter.Key == "event.name" {
+					value, exists = event, event != ""
+				}
+				if exists && value == filter.Value {
+					path.matches |= 1 << i
+				}
+			}
+			if q.Suggestions != nil {
+				path.collectSuggestions(attrs, q.Suggestions)
+			}
+		}
 		switch event {
 		case "page_view":
 			if route == "" {
 				continue
 			}
 			path.before = path.before || before
-			if !path.before && len(path.routes) < visitorPathSteps {
+			if !path.before && len(path.routes) < maxSteps {
 				path.routes = append(path.routes, route)
 			}
 			path.ended = false
@@ -105,34 +171,93 @@ func ReadVisitorPaths(rows visitorPathRows, eventName string) (VisitorPaths, err
 	if err := rows.Err(); err != nil {
 		return VisitorPaths{}, err
 	}
-	if eventName != "" {
-		maps.DeleteFunc(paths, func(_ string, path *observedPath) bool { return !path.matchedEvent })
+	cohort := make([]*observedPath, 0, len(paths))
+	for _, path := range paths {
+		if !path.before && len(path.routes) > 0 && path.matches == filterMask {
+			cohort = append(cohort, path)
+		}
 	}
-	return aggregateVisitorPaths(paths), nil
+	if q.Suggestions != nil {
+		return VisitorPaths{Suggestions: visitorPathSuggestions(cohort, q)}, nil
+	}
+	return aggregateVisitorPaths(cohort, maxSteps), nil
 }
 
-func aggregateVisitorPaths(paths map[string]*observedPath) VisitorPaths {
+func (p *observedPath) collectSuggestions(attrs map[string]string, q *VisitorPathSuggestions) {
+	if p.suggestions == nil {
+		p.suggestions = make(map[string]struct{})
+	}
+	if q.Key == "" {
+		for key, value := range attrs {
+			if value != "" {
+				p.suggestions[key] = struct{}{}
+			}
+		}
+	} else if value := attrs[q.Key]; value != "" && strings.Contains(strings.ToLower(value), q.Search) {
+		p.suggestions[value] = struct{}{}
+	}
+}
+
+func visitorPathSuggestions(cohort []*observedPath, q VisitorPathQuery) []string {
+	excluded := make(map[string]bool)
+	for _, f := range q.Filters {
+		if q.Suggestions.Key == "" && f.Key != "event.name" {
+			excluded[f.Key] = true
+		} else if f.Key == q.Suggestions.Key {
+			excluded[f.Value] = true
+		}
+	}
+	values := make(map[string]bool)
+	for _, path := range cohort {
+		for value := range path.suggestions {
+			if !excluded[value] {
+				values[value] = true
+			}
+		}
+	}
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	slices.Sort(result)
+	if q.Suggestions.Key == "" {
+		for _, preferred := range []string{"user.id", "event.name"} {
+			if i := slices.Index(result, preferred); i > 0 {
+				copy(result[1:i+1], result[:i])
+				result[0] = preferred
+			}
+		}
+	}
+	return result[:min(len(result), visitorPathSuggestLimit)]
+}
+
+func aggregateVisitorPaths(paths []*observedPath, maxSteps int) VisitorPaths {
 	result := VisitorPaths{Nodes: []VisitorPathNode{}, Links: []VisitorPathLink{}}
-	var routeCounts [visitorPathSteps]map[string]int
-	var exits [visitorPathSteps]int
+	result.Sessions = len(paths)
+	steps := 0
+	for _, path := range paths {
+		columns := len(path.routes)
+		if path.ended && columns < maxSteps {
+			columns++
+		}
+		steps = max(steps, columns)
+	}
+	routeCounts := make([]map[string]int, steps)
+	exits := make([]int, steps)
 	for i := range routeCounts {
 		routeCounts[i] = make(map[string]int)
 	}
 	for _, path := range paths {
-		if path.before || len(path.routes) == 0 {
-			continue
-		}
-		result.Sessions++
 		for i, route := range path.routes {
 			routeCounts[i][route]++
 		}
-		if path.ended && len(path.routes) < visitorPathSteps {
+		if path.ended && len(path.routes) < maxSteps {
 			exits[len(path.routes)]++
 		}
 	}
 
-	var nodeIDs [visitorPathSteps]map[string]int
-	var otherIDs, exitIDs [visitorPathSteps]int
+	nodeIDs := make([]map[string]int, steps)
+	otherIDs, exitIDs := make([]int, steps), make([]int, steps)
 	for i, counts := range routeCounts {
 		nodeIDs[i] = make(map[string]int)
 		routes := make([]string, 0, len(counts))
@@ -166,9 +291,6 @@ func aggregateVisitorPaths(paths map[string]*observedPath) VisitorPaths {
 
 	links := make(map[[2]int]int)
 	for _, path := range paths {
-		if path.before || len(path.routes) == 0 {
-			continue
-		}
 		var previous int
 		for i, route := range path.routes {
 			node, ok := nodeIDs[i][route]
@@ -180,7 +302,7 @@ func aggregateVisitorPaths(paths map[string]*observedPath) VisitorPaths {
 			}
 			previous = node
 		}
-		if path.ended && len(path.routes) < visitorPathSteps {
+		if path.ended && len(path.routes) < maxSteps {
 			links[[2]int{previous, exitIDs[len(path.routes)]}]++
 		}
 	}

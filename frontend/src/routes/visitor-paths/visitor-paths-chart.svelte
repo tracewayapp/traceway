@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+	import { Button } from '$lib/components/ui/button';
 	import { chartColor } from '$lib/utils/chart-colors';
 
 	let { paths }: { paths: VisitorPaths } = $props();
@@ -36,30 +37,62 @@
 		return node.kind === 'route' ? chartColor(node.step - 1) : 'var(--muted-foreground)';
 	}
 
+	const columnsPerPage = 12;
+	const stride = columnsPerPage - 1;
+	let stepPage = $state(0);
+	const lastStep = $derived(paths.nodes.at(-1)?.step ?? 1);
+	const pageCount = $derived(Math.max(1, Math.ceil((lastStep - 1) / stride)));
+	const firstStep = $derived(stepPage * stride + 1);
+	const endStep = $derived(Math.min(lastStep, firstStep + stride));
+	const unit = $derived.by(() => {
+		const columns: { count: number; sessions: number }[] = [];
+		for (const node of paths.nodes) {
+			const column = (columns[node.step - 1] ??= { count: 0, sessions: 0 });
+			column.count++;
+			column.sessions += node.sessions;
+		}
+		let scale = Infinity;
+		for (const column of columns) {
+			scale = Math.min(scale, (bodyHeight - (column.count - 1) * gap) / column.sessions);
+		}
+		return scale;
+	});
+	const visibleNodes = $derived.by(() => {
+		const result: { id: number; node: VisitorPathNode }[] = [];
+		for (const [id, node] of paths.nodes.entries()) {
+			if (node.step > endStep) break;
+			if (node.step >= firstStep) result.push({ id, node });
+		}
+		return result;
+	});
+	const visibleLinks = $derived(
+		paths.links.filter(
+			(link) =>
+				paths.nodes[link.source].step >= firstStep && paths.nodes[link.target].step <= endStep
+		)
+	);
 	const layout = $derived.by(() => {
-		const steps = Math.max(...paths.nodes.map((node) => node.step));
-		const columns = Array.from({ length: steps }, (_, step) =>
-			paths.nodes.filter((node) => node.step === step + 1)
-		);
-		const unit = Math.min(
-			...columns.map(
-				(column) =>
-					(bodyHeight - (column.length - 1) * gap) /
-					column.reduce((total, node) => total + node.sessions, 0)
-			)
-		);
-		const nextY = columns.map(() => top);
-		const nodes = paths.nodes.map((node) => {
-			const step = node.step - 1;
+		const steps = Array.from({ length: endStep - firstStep + 1 }, (_, index) => firstStep + index);
+		const nextY = steps.map(() => top);
+		const nodes: {
+			x: number;
+			y: number;
+			height: number;
+			incoming: number;
+			outgoing: number;
+		}[] = [];
+		const firstId = visibleNodes[0]?.id ?? 0;
+		for (const { node } of visibleNodes) {
+			const index = node.step - firstStep;
 			const height = node.sessions * unit;
-			const x = step * columnWidth + 18;
-			const y = nextY[step];
-			nextY[step] += height + gap;
-			return { x, y, height, incoming: y, outgoing: y };
-		});
-		const links = paths.links.map((link) => {
-			const source = nodes[link.source];
-			const target = nodes[link.target];
+			const x = index * columnWidth + 18;
+			const y = nextY[index];
+			nextY[index] += height + gap;
+			nodes.push({ x, y, height, incoming: y, outgoing: y });
+		}
+		const links = visibleLinks.map((link) => {
+			const source = nodes[link.source - firstId];
+			const target = nodes[link.target - firstId];
 			const start = source.x + nodeWidth;
 			const end = target.x;
 			const mid = (start + end) / 2;
@@ -71,62 +104,84 @@
 			return `M ${start},${y1} C ${mid},${y1} ${mid},${y2} ${end},${y2}
 				v ${size} C ${mid},${y2 + size} ${mid},${y1 + size} ${start},${y1 + size} Z`;
 		});
-		return { columns, nodes, links, width: steps * columnWidth };
+		return { steps, nodes, links, firstId, width: steps.length * columnWidth };
 	});
 </script>
 
-<!-- Keyboard users need a focusable scroll container. -->
-<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div
-	class="overflow-x-auto rounded-lg border"
-	role="region"
-	aria-label="Visitor paths diagram"
-	tabindex="0"
->
-	<svg
-		role="img"
-		aria-label={`Sankey diagram of ${number.format(paths.sessions)} browser sessions. See transition counts below for exact values.`}
-		viewBox="0 0 {layout.width} {chartHeight}"
-		width={layout.width}
-		height={chartHeight}
-		class="block max-w-none"
+{#if pageCount > 1}
+	<nav class="flex flex-wrap items-center justify-between gap-2" aria-label="Path steps">
+		<span class="text-sm text-muted-foreground" aria-live="polite">
+			Steps {number.format(firstStep)}–{number.format(endStep)} of {number.format(lastStep)}
+		</span>
+		<div class="flex gap-2">
+			<Button variant="outline" size="sm" disabled={stepPage === 0} onclick={() => stepPage--}>
+				Previous steps
+			</Button>
+			<Button
+				variant="outline"
+				size="sm"
+				disabled={stepPage === pageCount - 1}
+				onclick={() => stepPage++}
+			>
+				Next steps
+			</Button>
+		</div>
+	</nav>
+{/if}
+
+{#key stepPage}
+	<!-- Keyboard users need a focusable scroll container. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		class="overflow-x-auto rounded-lg border"
+		role="region"
+		aria-label="Visitor paths diagram"
+		tabindex="0"
 	>
-		{#each layout.columns as column (column[0].step)}
-			{@const step = column[0].step - 1}
-			<text x={step * columnWidth + 18} y="26" class="fill-muted-foreground text-xs font-medium"
-				>{step === 0 ? 'Entry' : `Step ${step + 1}`}</text
-			>
-		{/each}
-		{#each paths.links as link, i (`${link.source}-${link.target}`)}
-			<path
-				d={layout.links[i]}
-				fill={color(paths.nodes[link.source])}
-				class="opacity-25 hover:opacity-60"
-			>
-				<title
-					>{label(paths.nodes[link.source])} → {label(paths.nodes[link.target])} · {number.format(
-						link.sessions
-					)} sessions</title
+		<svg
+			role="img"
+			aria-label={`Sankey diagram of ${number.format(paths.sessions)} browser sessions. See transition counts below for exact values.`}
+			viewBox="0 0 {layout.width} {chartHeight}"
+			width={layout.width}
+			height={chartHeight}
+			class="block max-w-none"
+		>
+			{#each layout.steps as step, i (step)}
+				<text x={i * columnWidth + 18} y="26" class="fill-muted-foreground text-xs font-medium"
+					>{step === 1 ? 'Entry' : `Step ${step}`}</text
 				>
-			</path>
-		{/each}
-		{#each paths.nodes as node, i (i)}
-			{@const { x, y, height } = layout.nodes[i]}
-			{@const name = label(node)}
-			<g>
-				<title>{name} · {number.format(node.sessions)} sessions</title>
-				<rect {x} {y} width={nodeWidth} {height} rx="2" fill={color(node)} />
-				<text
-					x={x + nodeWidth + 6}
-					y={y + height / 2}
-					dominant-baseline="middle"
-					class="fill-foreground stroke-background stroke-3 font-mono text-xs font-semibold [paint-order:stroke]"
-					>{name.length > 20 ? name.slice(0, 19) + '…' : name}</text
+			{/each}
+			{#each visibleLinks as link, i (`${link.source}-${link.target}`)}
+				<path
+					d={layout.links[i]}
+					fill={color(paths.nodes[link.source])}
+					class="opacity-25 hover:opacity-60"
 				>
-			</g>
-		{/each}
-	</svg>
-</div>
+					<title
+						>{label(paths.nodes[link.source])} → {label(paths.nodes[link.target])} · {number.format(
+							link.sessions
+						)} sessions</title
+					>
+				</path>
+			{/each}
+			{#each visibleNodes as { id, node } (id)}
+				{@const { x, y, height } = layout.nodes[id - layout.firstId]}
+				{@const name = label(node)}
+				<g>
+					<title>{name} · {number.format(node.sessions)} sessions</title>
+					<rect {x} {y} width={nodeWidth} {height} rx="2" fill={color(node)} />
+					<text
+						x={x + nodeWidth + 6}
+						y={y + height / 2}
+						dominant-baseline="middle"
+						class="fill-foreground stroke-background stroke-3 font-mono text-xs font-semibold [paint-order:stroke]"
+						>{name.length > 20 ? name.slice(0, 19) + '…' : name}</text
+					>
+				</g>
+			{/each}
+		</svg>
+	</div>
+{/key}
 
 <details class="rounded-lg border px-4 py-3">
 	<summary class="cursor-pointer text-sm font-medium">Transition counts</summary>
@@ -141,7 +196,7 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each paths.nodes.filter((node) => node.step === 1) as node (node)}
+				{#each visibleNodes.filter(({ node }) => node.step === 1) as { id, node } (id)}
 					<tr class="border-t">
 						<td class="p-2">1</td>
 						<td class="p-2">Entry</td>
@@ -149,7 +204,7 @@
 						<td class="p-2 text-right tabular-nums">{number.format(node.sessions)}</td>
 					</tr>
 				{/each}
-				{#each paths.links as link (`${link.source}-${link.target}`)}
+				{#each visibleLinks as link (`${link.source}-${link.target}`)}
 					<tr class="border-t">
 						<td class="p-2">{paths.nodes[link.target].step}</td>
 						<td class="p-2 font-mono [overflow-wrap:anywhere]">{label(paths.nodes[link.source])}</td

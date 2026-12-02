@@ -74,6 +74,13 @@ export type FilterField = SelectField | RangeField | TextField;
 
 export type FilterValues = Record<string, string>;
 
+export type AttributeSuggestions = (
+	filters: readonly AttributeFilter[],
+	key: string,
+	search: string,
+	signal: AbortSignal
+) => Promise<string[]>;
+
 export type AttributeConfig = {
 	filters: readonly AttributeFilter[];
 	operators: readonly OperatorOption[];
@@ -84,6 +91,7 @@ export type AttributeConfig = {
 	// Suggestions for the key box, and for the value box once a key is typed.
 	keys?: readonly string[];
 	loadValues?: (key: string) => Promise<string[]>;
+	suggest?: AttributeSuggestions;
 	// Returns the filter to keep, or the error to show in the editor.
 	parse: (
 		key: string,

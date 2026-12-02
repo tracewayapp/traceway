@@ -260,25 +260,28 @@ func (r *logRecordRepository) FindByTraceId(ctx context.Context, projectId uuid.
 }
 
 func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.VisitorPathQuery) (shared.VisitorPaths, error) {
-	rows, err := db.TelemetryDB.QueryContext(ctx, `SELECT session_id, event_name, route, timestamp < ?
+	extraRows, attributes, extraArgs := q.VisitorPathExtraRows("?", sqlitetypes.NewSQLiteTime(q.From), "COALESCE(log_attributes, '')")
+	query := `SELECT session_id, event_name, route, timestamp < ?, ` + attributes + `
 		FROM (
 			SELECT id, timestamp, json_extract(log_attributes, '$."session.id"') AS session_id,
-				json_extract(log_attributes, '$."event.name"') AS event_name,
+				COALESCE(json_extract(log_attributes, '$."event.name"'), '') AS event_name, log_attributes,
 				COALESCE(json_extract(log_attributes, '$."http.route"'), '') AS route
 			FROM log_records
 			WHERE project_id = ? AND timestamp >= ? AND timestamp < ?
 		) AS events
 		WHERE session_id <> '' AND
 			((event_name = 'page_view' AND trim(route) <> '')
-			 OR event_name IN ('session.start', 'session.end')
-			 OR (event_name <> '' AND event_name = ? AND timestamp >= ?))
+			 OR event_name IN ('session.start', 'session.end')` + extraRows + `)
 		ORDER BY timestamp, event_name = 'session.end', id
-		LIMIT ?`, sqlitetypes.NewSQLiteTime(q.From), q.ProjectId, sqlitetypes.NewSQLiteTime(q.Lookback()), sqlitetypes.NewSQLiteTime(q.To), q.EventName, sqlitetypes.NewSQLiteTime(q.From), shared.VisitorPathReadLimit+1)
+		LIMIT ?`
+	args := []any{sqlitetypes.NewSQLiteTime(q.From), q.ProjectId, sqlitetypes.NewSQLiteTime(q.Lookback()), sqlitetypes.NewSQLiteTime(q.To)}
+	args = append(args, extraArgs...)
+	rows, err := db.TelemetryDB.QueryContext(ctx, query, append(args, shared.VisitorPathReadLimit+1)...)
 	if err != nil {
 		return shared.VisitorPaths{}, err
 	}
 	defer rows.Close()
-	return shared.ReadVisitorPaths(rows, q.EventName)
+	return shared.ReadVisitorPaths(rows, q)
 }
 
 // FindBySessionId returns a browser session's log records in a time window, oldest first: its console lines,

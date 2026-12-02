@@ -98,7 +98,7 @@ Some of these send an invoice. The rest cost you weekends. One MIT repo replaces
 | ELK Stack, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
 | Grafana Cloud | Dashboards |
 | SpeedCurve | RUM, release regressions |
-| LogRocket | Session replay |
+| LogRocket, PostHog | Session replay |
 | Langfuse | AI tracing |
 | Pingdom, Uptime Kuma | Uptime monitors |
 | Statuspage | Status pages |

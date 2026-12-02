@@ -26,6 +26,7 @@
 	import { api } from '$lib/api';
 	import {
 		projectsState,
+		isBrowserFramework,
 		clientScopeMetrics,
 		defaultClientDashboard,
 		isFrontendFramework
@@ -56,7 +57,8 @@
 		Link2,
 		CircleMinus,
 		ChartNoAxesCombined,
-		Search
+		Search,
+		Route
 	} from '@lucide/svelte';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
@@ -186,6 +188,18 @@
 	let toDate = $state<CalendarDate>(dateToCalendarDate(initialRange.to, initialTimezone));
 	let fromTime = $state(dateToTimeString(initialRange.from, initialTimezone));
 	let toTime = $state(dateToTimeString(initialRange.to, initialTimezone));
+	const visitorPathsHref = $derived.by(() => {
+		const params = new SvelteURLSearchParams();
+		const projectId = projectsState.currentProjectId;
+		if (projectId) params.set('projectId', projectId);
+		if (selectedPreset) {
+			params.set('preset', selectedPreset);
+		} else {
+			params.set('from', getFromDateTimeUTC());
+			params.set('to', getToDateTimeUTC());
+		}
+		return `/visitor-paths?${params}`;
+	});
 	let sharedTimeDomain = $state<[Date, Date] | null>(null);
 
 	const lastUpdatedFormatted = $derived(
@@ -1145,6 +1159,12 @@
 <div class="space-y-4">
 	<PageHeader title="Dashboards">
 		{#snippet actions()}
+			{#if projectsState.currentProject && isBrowserFramework(projectsState.currentProject.framework)}
+				<Button variant="outline" href={visitorPathsHref}>
+					<Route class="size-4" />
+					Visitor Paths
+				</Button>
+			{/if}
 			{#if dashboards.length > 0}
 				<button
 					class="inline-flex h-9 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground @2xl:w-64"

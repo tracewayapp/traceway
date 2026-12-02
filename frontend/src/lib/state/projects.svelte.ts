@@ -108,10 +108,10 @@ export function isBrowserFramework(fw: Framework): boolean {
 	return BROWSER_FRAMEWORKS.includes(fw);
 }
 
-// The mobile SDKs report like the browser SDK: sessions, replay, logs and spans, and app.* client metrics, so
-// their projects have every view a browser project has. Sessions and Data Collection need such an SDK.
+// Sessions and Data Collection are shared by the browser and mobile SDKs.
 export function isProjectViewAvailable(fw: Framework, pathname: string): boolean {
 	const view = pathname.split('/')[1];
+	if (view === 'visitor-paths') return isBrowserFramework(fw);
 	if (view === 'data-collection' || view === 'sessions') return SDK_CONFIG_FRAMEWORKS.includes(fw);
 	return true;
 }

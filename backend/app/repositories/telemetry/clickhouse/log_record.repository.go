@@ -222,6 +222,29 @@ func (r *logRecordRepository) FindByTraceId(ctx context.Context, projectId uuid.
 	return scanChLogRecords(rows)
 }
 
+func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.VisitorPathQuery) (shared.VisitorPaths, error) {
+	query := `SELECT session_id, log_attributes['event.name'] AS event_name,
+			log_attributes['http.route'] AS route, CAST(timestamp < toDateTime64(?, 9, 'UTC'), 'Bool')
+		FROM log_records
+		WHERE project_id = ? AND timestamp_date >= ? AND timestamp_date <= ?
+			AND timestamp >= toDateTime64(?, 9, 'UTC') AND timestamp < toDateTime64(?, 9, 'UTC')
+			AND session_id <> '' AND
+			((event_name = 'page_view' AND trimBoth(route) <> '') OR event_name IN ('session.start', 'session.end'))
+		ORDER BY timestamp, event_name = 'session.end', id
+		LIMIT ?`
+
+	const timestampFormat = "2006-01-02 15:04:05.000000000"
+	from, to, lookback := q.From.UTC(), q.To.UTC(), q.Lookback().UTC()
+	rows, err := chdb.Conn.Query(ctx, query, from.Format(timestampFormat), q.ProjectId,
+		lookback.AddDate(0, 0, -1).Format(time.DateOnly), to.AddDate(0, 0, 1).Format(time.DateOnly),
+		lookback.Format(timestampFormat), to.Format(timestampFormat), shared.VisitorPathReadLimit+1)
+	if err != nil {
+		return shared.VisitorPaths{}, err
+	}
+	defer rows.Close()
+	return shared.ReadVisitorPaths(rows)
+}
+
 // FindBySessionId returns a browser session's log records in a time window, oldest first; it reads through the
 // materialized session_id column and its bloom filter.
 func (r *logRecordRepository) FindBySessionId(ctx context.Context, q shared.SessionBreadcrumbQuery) ([]models.LogRecord, error) {

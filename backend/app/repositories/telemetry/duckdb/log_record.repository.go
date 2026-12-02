@@ -282,6 +282,26 @@ func (r *logRecordRepository) FindByTraceId(ctx context.Context, projectId uuid.
 	return records, nil
 }
 
+func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.VisitorPathQuery) (shared.VisitorPaths, error) {
+	rows, err := db.TelemetryDB.QueryContext(ctx, `SELECT session_id, event_name, route, timestamp < ?
+		FROM (
+			SELECT id, timestamp, json_extract_string(log_attributes, '$."session.id"') AS session_id,
+				json_extract_string(log_attributes, '$."event.name"') AS event_name,
+				COALESCE(json_extract_string(log_attributes, '$."http.route"'), '') AS route
+			FROM log_records
+			WHERE project_id = ? AND timestamp >= ? AND timestamp < ?
+		) AS events
+		WHERE session_id <> '' AND
+			((event_name = 'page_view' AND trim(route) <> '') OR event_name IN ('session.start', 'session.end'))
+		ORDER BY timestamp, event_name = 'session.end', id
+		LIMIT ?`, q.From.UTC(), q.ProjectId, q.Lookback().UTC(), q.To.UTC(), shared.VisitorPathReadLimit+1)
+	if err != nil {
+		return shared.VisitorPaths{}, err
+	}
+	defer rows.Close()
+	return shared.ReadVisitorPaths(rows)
+}
+
 // FindBySessionId returns a browser session's log records in a time window, oldest first.
 func (r *logRecordRepository) FindBySessionId(ctx context.Context, q shared.SessionBreadcrumbQuery) ([]models.LogRecord, error) {
 	rows, err := lit.SelectNamed[logRecord](shared.Traced(ctx, db.TelemetryDB),

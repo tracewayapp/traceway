@@ -15,6 +15,7 @@
 		ChartNoAxesCombined,
 		FileText,
 		Film,
+		Route,
 		Flame,
 		FolderKanban,
 		Gauge,
@@ -75,6 +76,12 @@
 		{ Icon: Flame, href: '/profiles', title: 'Profiles', stickyParams: ['preset', 'from', 'to'] },
 		{ Icon: Film, href: '/sessions', title: 'Sessions', stickyParams: ['preset', 'from', 'to'] },
 		{
+			Icon: Route,
+			href: '/visitor-paths',
+			title: 'Visitor Paths',
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
 			Icon: Workflow,
 			href: '/ai-traces',
 			title: 'AI Traces',
@@ -102,7 +109,9 @@
 	const sidebarItems = $derived.by(() => {
 		const framework = projectsState.currentProject?.framework;
 		const items = allSidebarItems.filter((item) =>
-			framework ? isProjectViewAvailable(framework, item.href) : item.href !== '/data-collection'
+			framework
+				? isProjectViewAvailable(framework, item.href)
+				: !['/data-collection', '/visitor-paths'].includes(item.href)
 		);
 		if (framework && isFrontendFramework(framework)) {
 			return items.filter((item) => !hiddenForBrowser.has(item.title));

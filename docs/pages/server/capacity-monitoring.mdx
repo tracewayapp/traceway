@@ -137,6 +137,8 @@ Not emitted in SQLite mode.
 | `traceway.ch.memory.tracking_bytes` | Memory the ClickHouse server is currently tracking |
 | `traceway.ch.memory.os_available_bytes` | Available OS memory on the ClickHouse host |
 
+The four `*.delta` insert counters come from `system.events`, which every ClickHouse server keeps for itself since it started. Behind a load balancer, as on ClickHouse Cloud, each tick is answered by one replica, so it reports what that replica counted since the reporter last read the same replica.
+
 ### Session recording uploader (every 10s)
 
 | Metric | Meaning |

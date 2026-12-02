@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { RefreshCw, Route } from '@lucide/svelte';
 	import { api } from '$lib/api';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
 	import { ErrorDisplay } from '$lib/components/ui/error-display';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import { TimeRangePicker } from '$lib/components/ui/time-range-picker';
@@ -24,6 +27,8 @@
 
 	const timezone = $derived(getTimezone());
 	const timeParams = $derived(parseTimeRangeFromUrl(timezone, '24h', page.url.searchParams));
+	const eventName = $derived(page.url.searchParams.get('event')?.trim() ?? '');
+	let eventDraft = $derived(eventName);
 	const pickerRange = $derived(getResolvedTimeRange(timeParams, timezone));
 	const pickerEnd = $derived(new Date(pickerRange.to.getTime() - 1));
 	const browserProjectId = $derived.by(() => {
@@ -50,12 +55,27 @@
 					from: toUTCISO(pickerDateTime(from)),
 					to: toUTCISO(pickerDateTime(to).plus({ minutes: 1 }))
 				};
-		updateUrl(params, { pushToHistory: true });
+		updateUrl({ ...params, event: eventName }, { pushToHistory: true });
+	}
+
+	function applyEvent(value: string) {
+		eventDraft = value.trim();
+		if (eventDraft === eventName) return;
+		updateUrl(
+			{
+				event: eventDraft,
+				preset: timeParams.preset,
+				from: timeParams.from?.toISOString(),
+				to: timeParams.to?.toISOString()
+			},
+			{ pushToHistory: true }
+		);
 	}
 
 	async function loadPaths(
 		projectId: string,
 		range: { from: Date; to: Date },
+		event: string,
 		signal: AbortSignal
 	) {
 		paths = null;
@@ -64,10 +84,11 @@
 			error = { status: 400, message: 'Choose an end time after the start time.' };
 			return;
 		}
-		const query = new URLSearchParams({
+		const query = new SvelteURLSearchParams({
 			from: range.from.toISOString(),
 			to: range.to.toISOString()
 		});
+		if (event) query.set('event', event);
 		try {
 			const response: VisitorPaths = await api.get(`/visitor-paths?${query}`, {
 				projectId,
@@ -84,7 +105,12 @@
 		void revision;
 		if (!browserProjectId) return;
 		const request = new AbortController();
-		void loadPaths(browserProjectId, getResolvedTimeRange(timeParams, timezone), request.signal);
+		void loadPaths(
+			browserProjectId,
+			getResolvedTimeRange(timeParams, timezone),
+			eventName,
+			request.signal
+		);
 		return () => request.abort();
 	});
 </script>
@@ -112,6 +138,32 @@
 		{/snippet}
 	</PageHeader>
 
+	<form
+		class="space-y-2"
+		onsubmit={(event) => {
+			event.preventDefault();
+			applyEvent(eventDraft);
+		}}
+	>
+		<Label for="visitor-path-event">Session event</Label>
+		<div class="flex flex-wrap gap-2">
+			<Input
+				id="visitor-path-event"
+				bind:value={eventDraft}
+				placeholder="e.g. purchase"
+				autocomplete="off"
+				class="min-w-36 flex-1 sm:max-w-64"
+			/>
+			<Button type="submit" variant="outline">Apply</Button>
+			{#if eventName}
+				<Button variant="ghost" onclick={() => applyEvent('')}>Clear</Button>
+			{/if}
+		</div>
+		<p class="text-xs text-muted-foreground">
+			Include sessions that recorded this exact event name in the selected period.
+		</p>
+	</form>
+
 	{#if error}
 		<ErrorDisplay
 			status={error.status}
@@ -123,7 +175,9 @@
 		<div class="flex justify-center py-20"><LoadingCircle size="xlg" /></div>
 	{:else if paths.sessions === 0}
 		<EmptyState
-			message="No visitor paths in this period. Page views need a page_view event with http.route and session.id."
+			message={eventName
+				? `No visitor paths with the event “${eventName}” in this period.`
+				: 'No visitor paths in this period. Page views need a page_view event with http.route and session.id.'}
 		>
 			{#snippet icon()}<Route class="size-6 text-muted-foreground" />{/snippet}
 		</EmptyState>

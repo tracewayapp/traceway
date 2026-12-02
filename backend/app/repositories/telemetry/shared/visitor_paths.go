@@ -2,6 +2,7 @@ package shared
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ var ErrVisitorPathReadLimit = errors.New("too many visitor path events in the se
 type VisitorPathQuery struct {
 	ProjectId uuid.UUID
 	From, To  time.Time
+	EventName string
 }
 
 func (q VisitorPathQuery) Lookback() time.Time {
@@ -53,14 +55,15 @@ type visitorPathRows interface {
 }
 
 type observedPath struct {
-	routes []string
-	before bool
-	ended  bool
+	routes       []string
+	before       bool
+	ended        bool
+	matchedEvent bool
 }
 
 // ReadVisitorPaths consumes events in timestamp order. A pre-window start or view rules out a new
 // entry, and any view after an end invalidates that end. Only a recorded end adds an Exit node.
-func ReadVisitorPaths(rows visitorPathRows) (VisitorPaths, error) {
+func ReadVisitorPaths(rows visitorPathRows, eventName string) (VisitorPaths, error) {
 	paths := make(map[string]*observedPath)
 	textBytes := 0
 	for i := 1; rows.Next(); i++ {
@@ -77,16 +80,17 @@ func ReadVisitorPaths(rows visitorPathRows) (VisitorPaths, error) {
 			return VisitorPaths{}, ErrVisitorPathReadLimit
 		}
 		route = strings.TrimSpace(route)
-		if event == "page_view" && route == "" {
-			continue
-		}
 		path := paths[session]
 		if path == nil {
 			path = &observedPath{}
 			paths[session] = path
 		}
+		path.matchedEvent = path.matchedEvent || (!before && event == eventName)
 		switch event {
 		case "page_view":
+			if route == "" {
+				continue
+			}
 			path.before = path.before || before
 			if !path.before && len(path.routes) < visitorPathSteps {
 				path.routes = append(path.routes, route)
@@ -100,6 +104,9 @@ func ReadVisitorPaths(rows visitorPathRows) (VisitorPaths, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return VisitorPaths{}, err
+	}
+	if eventName != "" {
+		maps.DeleteFunc(paths, func(_ string, path *observedPath) bool { return !path.matchedEvent })
 	}
 	return aggregateVisitorPaths(paths), nil
 }

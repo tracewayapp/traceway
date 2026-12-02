@@ -292,14 +292,16 @@ func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.Visitor
 			WHERE project_id = ? AND timestamp >= ? AND timestamp < ?
 		) AS events
 		WHERE session_id <> '' AND
-			((event_name = 'page_view' AND trim(route) <> '') OR event_name IN ('session.start', 'session.end'))
+			((event_name = 'page_view' AND trim(route) <> '')
+			 OR event_name IN ('session.start', 'session.end')
+			 OR (event_name <> '' AND event_name = ? AND timestamp >= ?))
 		ORDER BY timestamp, event_name = 'session.end', id
-		LIMIT ?`, q.From.UTC(), q.ProjectId, q.Lookback().UTC(), q.To.UTC(), shared.VisitorPathReadLimit+1)
+		LIMIT ?`, q.From.UTC(), q.ProjectId, q.Lookback().UTC(), q.To.UTC(), q.EventName, q.From.UTC(), shared.VisitorPathReadLimit+1)
 	if err != nil {
 		return shared.VisitorPaths{}, err
 	}
 	defer rows.Close()
-	return shared.ReadVisitorPaths(rows)
+	return shared.ReadVisitorPaths(rows, q.EventName)
 }
 
 // FindBySessionId returns a browser session's log records in a time window, oldest first.

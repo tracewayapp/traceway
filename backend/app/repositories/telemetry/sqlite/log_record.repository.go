@@ -269,14 +269,16 @@ func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.Visitor
 			WHERE project_id = ? AND timestamp >= ? AND timestamp < ?
 		) AS events
 		WHERE session_id <> '' AND
-			((event_name = 'page_view' AND trim(route) <> '') OR event_name IN ('session.start', 'session.end'))
+			((event_name = 'page_view' AND trim(route) <> '')
+			 OR event_name IN ('session.start', 'session.end')
+			 OR (event_name <> '' AND event_name = ? AND timestamp >= ?))
 		ORDER BY timestamp, event_name = 'session.end', id
-		LIMIT ?`, sqlitetypes.NewSQLiteTime(q.From), q.ProjectId, sqlitetypes.NewSQLiteTime(q.Lookback()), sqlitetypes.NewSQLiteTime(q.To), shared.VisitorPathReadLimit+1)
+		LIMIT ?`, sqlitetypes.NewSQLiteTime(q.From), q.ProjectId, sqlitetypes.NewSQLiteTime(q.Lookback()), sqlitetypes.NewSQLiteTime(q.To), q.EventName, sqlitetypes.NewSQLiteTime(q.From), shared.VisitorPathReadLimit+1)
 	if err != nil {
 		return shared.VisitorPaths{}, err
 	}
 	defer rows.Close()
-	return shared.ReadVisitorPaths(rows)
+	return shared.ReadVisitorPaths(rows, q.EventName)
 }
 
 // FindBySessionId returns a browser session's log records in a time window, oldest first: its console lines,

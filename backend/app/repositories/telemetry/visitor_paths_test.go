@@ -63,6 +63,16 @@ func TestVisitorPaths(t *testing.T) {
 	add(project, tabA, "browser.navigation", "/native-navigation", from)
 	add(uuid.New(), tabA, "page_view", "/other-project", from.Add(-time.Second))
 
+	// A conversion after the displayed steps includes the entry path once.
+	add(project, tabA, "purchase", "", from.Add(29*time.Second))
+	add(project, tabA, "purchase", "", from.Add(30*time.Second))
+	add(project, tabB, "purchase", "", from.Add(-time.Second))
+	add(project, tabB, "Purchase", "", from.Add(15*time.Second))
+	add(project, tabB, "purchase", "", to)
+	add(uuid.New(), tabC, "purchase", "", from.Add(25*time.Second))
+	add(project, carryOver, "purchase", "", from.Add(15*time.Second))
+	add(project, uuid.NewString(), "purchase", "", from)
+
 	if err := LogRecordRepository.InsertAsync(ctx, logs); err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +104,28 @@ func TestVisitorPaths(t *testing.T) {
 		}
 	}
 
+	query.EventName = "purchase"
+	filtered, err := LogRecordRepository.VisitorPaths(ctx, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoute := []string{"/", "/catalog", "/item/:id", "/catalog", "/checkout"}
+	if filtered.Sessions != 1 || len(filtered.Nodes) != len(wantRoute) || len(filtered.Links) != len(wantRoute)-1 {
+		t.Fatalf("unexpected purchase paths: %+v", filtered)
+	}
+	for i, route := range wantRoute {
+		node := filtered.Nodes[i]
+		if node.Route != route || node.Step != i+1 || node.Sessions != 1 {
+			t.Errorf("purchase path step %d = %+v, want %s", i+1, node, route)
+		}
+	}
+	query.EventName = "missing"
+	noMatch, err := LogRecordRepository.VisitorPaths(ctx, query)
+	if err != nil || noMatch.Sessions != 0 || len(noMatch.Nodes) != 0 || len(noMatch.Links) != 0 {
+		t.Fatalf("unknown event = %+v, %v", noMatch, err)
+	}
+
+	query.EventName = ""
 	query.From, query.To = to.Add(time.Second), to.Add(time.Minute)
 	empty, err := LogRecordRepository.VisitorPaths(ctx, query)
 	if err != nil || empty.Sessions != 0 || empty.Nodes == nil || empty.Links == nil || len(empty.Nodes)+len(empty.Links) != 0 {

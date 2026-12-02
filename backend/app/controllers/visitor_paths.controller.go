@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -32,7 +33,7 @@ func getVisitorPaths(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
 	paths, err := telemetry.LogRecordRepository.VisitorPaths(ctx, shared.VisitorPathQuery{
-		ProjectId: projectId, From: from, To: to,
+		ProjectId: projectId, From: from, To: to, EventName: strings.TrimSpace(c.Query("event")),
 	})
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return

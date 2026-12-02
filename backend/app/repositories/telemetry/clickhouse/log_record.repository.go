@@ -229,7 +229,9 @@ func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.Visitor
 		WHERE project_id = ? AND timestamp_date >= ? AND timestamp_date <= ?
 			AND timestamp >= toDateTime64(?, 9, 'UTC') AND timestamp < toDateTime64(?, 9, 'UTC')
 			AND session_id <> '' AND
-			((event_name = 'page_view' AND trimBoth(route) <> '') OR event_name IN ('session.start', 'session.end'))
+			((event_name = 'page_view' AND trimBoth(route) <> '')
+			 OR event_name IN ('session.start', 'session.end')
+			 OR (event_name <> '' AND event_name = ? AND timestamp >= toDateTime64(?, 9, 'UTC')))
 		ORDER BY timestamp, event_name = 'session.end', id
 		LIMIT ?`
 
@@ -237,12 +239,12 @@ func (r *logRecordRepository) VisitorPaths(ctx context.Context, q shared.Visitor
 	from, to, lookback := q.From.UTC(), q.To.UTC(), q.Lookback().UTC()
 	rows, err := chdb.Conn.Query(ctx, query, from.Format(timestampFormat), q.ProjectId,
 		lookback.AddDate(0, 0, -1).Format(time.DateOnly), to.AddDate(0, 0, 1).Format(time.DateOnly),
-		lookback.Format(timestampFormat), to.Format(timestampFormat), shared.VisitorPathReadLimit+1)
+		lookback.Format(timestampFormat), to.Format(timestampFormat), q.EventName, from.Format(timestampFormat), shared.VisitorPathReadLimit+1)
 	if err != nil {
 		return shared.VisitorPaths{}, err
 	}
 	defer rows.Close()
-	return shared.ReadVisitorPaths(rows)
+	return shared.ReadVisitorPaths(rows, q.EventName)
 }
 
 // FindBySessionId returns a browser session's log records in a time window, oldest first; it reads through the

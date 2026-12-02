@@ -4,15 +4,19 @@ package monitoring
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/tracewayapp/traceway/backend/v2/app/chdb"
 )
 
-func TestReadRunningQueriesSeesALongReadAndNotItself(t *testing.T) {
+// useTestClickHouse points chdb.Conn at TEST_CLICKHOUSE_SERVER for one test.
+func useTestClickHouse(t *testing.T) driver.Conn {
+	t.Helper()
 	server := os.Getenv("TEST_CLICKHOUSE_SERVER")
 	if server == "" {
 		t.Skip("TEST_CLICKHOUSE_SERVER not set")
@@ -25,11 +29,48 @@ func TestReadRunningQueriesSeesALongReadAndNotItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
 	previous := chdb.Conn
 	chdb.Conn = conn
-	defer func() { chdb.Conn = previous }()
+	t.Cleanup(func() {
+		chdb.Conn = previous
+		conn.Close()
+	})
+	return conn
+}
 
+func TestReadEventCountersNamesTheServerAndSeesInserts(t *testing.T) {
+	conn := useTestClickHouse(t)
+	ctx := context.Background()
+	table := fmt.Sprintf("monitoring_event_counters_%d", time.Now().UnixNano())
+	if err := conn.Exec(ctx, "CREATE TABLE "+table+" (n UInt64) ENGINE = Memory"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Exec(context.Background(), "DROP TABLE IF EXISTS "+table) })
+
+	host, before, err := readEventCounters(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host == "" {
+		t.Fatal("no host name read with the counters")
+	}
+	if err := conn.Exec(ctx, "INSERT INTO "+table+" SELECT number FROM numbers(3)"); err != nil {
+		t.Fatal(err)
+	}
+	againHost, after, err := readEventCounters(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if againHost != host {
+		t.Fatalf("one server answered as %q and then %q", host, againHost)
+	}
+	if after.insertedRows < before.insertedRows+3 {
+		t.Fatalf("InsertedRows went from %d to %d after inserting 3 rows", before.insertedRows, after.insertedRows)
+	}
+}
+
+func TestReadRunningQueriesSeesALongReadAndNotItself(t *testing.T) {
+	conn := useTestClickHouse(t)
 	ctx := context.Background()
 	idle, err := readRunningQueries(ctx)
 	if err != nil {

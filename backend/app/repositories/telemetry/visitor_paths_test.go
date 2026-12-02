@@ -105,7 +105,7 @@ func TestVisitorPaths(t *testing.T) {
 		}
 	}
 
-	query.Filters = []shared.VisitorPathFilter{{Key: "event.name", Value: "purchase"}}
+	query.Filters = []shared.SessionAttributeFilter{{Key: "event.name", Value: "purchase"}}
 	filtered, err := LogRecordRepository.VisitorPaths(ctx, query)
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestVisitorPathsDepthAndSuggestionsUseTheFilteredSessions(t *testing.T) {
 	}
 	query := shared.VisitorPathQuery{
 		ProjectId: project, From: from, To: from.Add(time.Minute),
-		Filters: []shared.VisitorPathFilter{{Key: "user.id", Value: "buyer-1"}},
+		Filters: []shared.SessionAttributeFilter{{Key: "user.id", Value: "buyer-1"}},
 	}
 	run := func() shared.VisitorPaths {
 		t.Helper()
@@ -230,7 +230,7 @@ func TestVisitorPathsDepthAndSuggestionsUseTheFilteredSessions(t *testing.T) {
 	if values := run().Suggestions; !slices.Equal(values, []string{"purchase"}) {
 		t.Fatalf("unexpected search results: %v", values)
 	}
-	query.Filters = append(query.Filters, shared.VisitorPathFilter{Key: "event.name", Value: "purchase"})
+	query.Filters = append(query.Filters, shared.SessionAttributeFilter{Key: "event.name", Value: "purchase"})
 	query.Suggestions.Search = ""
 	events = run().Suggestions
 	if slices.Contains(events, "purchase") || slices.Contains(events, "refund") || !slices.Contains(events, "add_to_cart") {
@@ -238,7 +238,7 @@ func TestVisitorPathsDepthAndSuggestionsUseTheFilteredSessions(t *testing.T) {
 	}
 
 	query.Suggestions = nil
-	query.Filters = append(query.Filters, shared.VisitorPathFilter{Key: "event.name", Value: "add_to_cart"})
+	query.Filters = append(query.Filters, shared.SessionAttributeFilter{Key: "event.name", Value: "add_to_cart"})
 	query.MaxSteps = 10
 	depth10 := run()
 	if depth10.Sessions != 1 || len(depth10.Nodes) != 10 || depth10.Nodes[9].Route != "/step-10" {
@@ -252,6 +252,73 @@ func TestVisitorPathsDepthAndSuggestionsUseTheFilteredSessions(t *testing.T) {
 	query.Filters[2].Value = "refund"
 	if result := run(); result.Sessions != 0 {
 		t.Fatalf("events in separate sessions should not match together: %+v", result)
+	}
+}
+
+func TestVisitorPathsAttributeOperators(t *testing.T) {
+	setupTestDB(t)
+	ctx := context.Background()
+	project := uuid.New()
+	from := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	buyer, prospect, anonymous := uuid.NewString(), uuid.NewString(), uuid.NewString()
+
+	var logs []models.LogRecord
+	add := func(session, event string, attrs map[string]string) {
+		row := sessionLog(project, session, event, "", from.Add(time.Duration(len(logs))*time.Second))
+		for key, value := range attrs {
+			row.LogAttributes[key] = value
+		}
+		logs = append(logs, row)
+	}
+	add(buyer, "page_view", map[string]string{"http.route": "/buyer", "user.id": "alice"})
+	add(buyer, "add_to_cart", map[string]string{"user.id": "bob_1"})
+	add(buyer, "purchase", nil)
+	add(prospect, "page_view", map[string]string{"http.route": "/prospect", "user.id": "BOB"})
+	add(prospect, "Purchase_pending", nil)
+	add(anonymous, "page_view", map[string]string{"http.route": "/anonymous", "cohort": ""})
+	if err := LogRecordRepository.InsertAsync(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	query := shared.VisitorPathQuery{ProjectId: project, From: from, To: from.Add(time.Minute)}
+	for _, tc := range []struct {
+		name   string
+		filter shared.SessionAttributeFilter
+		entry  []string
+	}{
+		{"equals is case-sensitive", shared.SessionAttributeFilter{Key: "user.id", Value: "bob"}, nil},
+		{"not equals includes missing keys", shared.SessionAttributeFilter{Key: "user.id", Value: "alice", Exclude: true}, []string{"/anonymous", "/prospect"}},
+		{"contains ignores case", shared.SessionAttributeFilter{Key: "user.id", Value: "BOB", Contains: true}, []string{"/buyer", "/prospect"}},
+		{"contains treats underscore literally", shared.SessionAttributeFilter{Key: "user.id", Value: "_", Contains: true}, []string{"/buyer"}},
+		{"not contains checks every record", shared.SessionAttributeFilter{Key: "user.id", Value: "AL", Contains: true, Exclude: true}, []string{"/anonymous", "/prospect"}},
+		{"event not equals", shared.SessionAttributeFilter{Key: "event.name", Value: "purchase", Exclude: true}, []string{"/anonymous", "/prospect"}},
+		{"event contains", shared.SessionAttributeFilter{Key: "event.name", Value: "PURCHASE", Contains: true}, []string{"/buyer", "/prospect"}},
+		{"event not contains", shared.SessionAttributeFilter{Key: "event.name", Value: "PURCHASE", Contains: true, Exclude: true}, []string{"/anonymous"}},
+		{"empty stored value", shared.SessionAttributeFilter{Key: "cohort", Value: ""}, []string{"/anonymous"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := query
+			q.Filters = []shared.SessionAttributeFilter{tc.filter}
+			result, err := LogRecordRepository.VisitorPaths(ctx, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var routes []string
+			for _, node := range result.Nodes {
+				routes = append(routes, node.Route)
+			}
+			if !slices.Equal(routes, tc.entry) || result.Sessions != len(tc.entry) {
+				t.Fatalf("routes = %v, got %d sessions; want %v", routes, result.Sessions, tc.entry)
+			}
+		})
+	}
+	query.Filters = []shared.SessionAttributeFilter{
+		{Key: "event.name", Value: "purchase", Contains: true},
+		{Key: "event.name", Value: "purchase", Exclude: true},
+	}
+	query.Suggestions = &shared.VisitorPathSuggestions{Key: "user.id"}
+	suggestions, err := LogRecordRepository.VisitorPaths(ctx, query)
+	if err != nil || !slices.Equal(suggestions.Suggestions, []string{"BOB"}) {
+		t.Fatalf("suggestions after combining operators = %v, %v", suggestions.Suggestions, err)
 	}
 }
 

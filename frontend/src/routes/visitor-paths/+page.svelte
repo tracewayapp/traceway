@@ -7,7 +7,8 @@
 	import {
 		attributeConfig,
 		FilterBar,
-		parseAttributeInput
+		parseAttributeInput,
+		storedValueRules
 	} from '$lib/components/traceway/filter-bar';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -18,10 +19,8 @@
 	import { isBrowserFramework, projectsState } from '$lib/state/projects.svelte';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import {
-		filterOperator,
 		formatAttributeFilter,
 		operatorFlags,
-		operatorOption,
 		parseAttributeFilter,
 		type AttributeFilter
 	} from '$lib/utils/attribute-filters';
@@ -44,11 +43,9 @@
 		{ value: 'all', label: 'All steps' }
 	];
 	const rules = {
-		operators: [operatorOption('=')],
-		keyPlaceholder: 'e.g. user.id or event.name',
-		requireValue: true,
+		...storedValueRules('e.g. user.id or event.name', 'Value', 'sessions'),
 		max: 16,
-		hint: 'All conditions must occur in the same session during the selected period. Add event.name again to require another event.'
+		hint: 'All filters apply to the same session in the selected period. Contains ignores case. Excluded filters also include sessions without the attribute.'
 	};
 	const timezone = $derived(getTimezone());
 	const timeParams = $derived(parseTimeRangeFromUrl(timezone, '24h', page.url.searchParams));
@@ -58,7 +55,7 @@
 	const filters = $derived.by(() => {
 		const applied = page.url.searchParams.getAll('attr').flatMap((raw) => {
 			const filter = parseAttributeFilter(raw);
-			return filter && filterOperator(filter) === '=' && filter.value ? [filter] : [];
+			return filter && !filter.exists ? [filter] : [];
 		});
 		const legacyEvent = page.url.searchParams.get('event')?.trim();
 		if (legacyEvent) applied.push({ key: 'event.name', value: legacyEvent, ...operatorFlags('=') });
@@ -130,7 +127,9 @@
 			from: range.from.toISOString(),
 			to: range.to.toISOString()
 		});
-		for (const { key, value } of scope) query.append('filter', JSON.stringify({ key, value }));
+		for (const { key, value, contains, exclude } of scope) {
+			query.append('filter', JSON.stringify({ key, value, contains, exclude }));
+		}
 		return query;
 	}
 

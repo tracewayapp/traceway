@@ -46,7 +46,7 @@ func getVisitorPaths(c *gin.Context) {
 		return
 	}
 	if name := strings.TrimSpace(c.Query("event")); name != "" {
-		query.Filters = append(query.Filters, shared.VisitorPathFilter{Key: "event.name", Value: name})
+		query.Filters = append(query.Filters, shared.SessionAttributeFilter{Key: "event.name", Value: name})
 	}
 	rawFilters := c.QueryArray("filter")
 	if len(rawFilters)+len(query.Filters) > shared.VisitorPathMaxFilters {
@@ -54,9 +54,9 @@ func getVisitorPaths(c *gin.Context) {
 		return
 	}
 	for _, raw := range rawFilters {
-		var filter shared.VisitorPathFilter
-		if err := json.Unmarshal([]byte(raw), &filter); err != nil || strings.TrimSpace(filter.Key) == "" || filter.Value == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Each filter needs an attribute key and value."})
+		var filter shared.SessionAttributeFilter
+		if err := json.Unmarshal([]byte(raw), &filter); err != nil || strings.TrimSpace(filter.Key) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Each filter needs an attribute key."})
 			return
 		}
 		query.Filters = append(query.Filters, filter)

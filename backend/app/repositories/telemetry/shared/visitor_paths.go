@@ -21,11 +21,6 @@ const (
 
 var ErrVisitorPathReadLimit = errors.New("too many visitor path events in the selected period")
 
-type VisitorPathFilter struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
 type VisitorPathSuggestions struct {
 	Key    string
 	Search string
@@ -34,13 +29,13 @@ type VisitorPathSuggestions struct {
 type VisitorPathQuery struct {
 	ProjectId   uuid.UUID
 	From, To    time.Time
-	Filters     []VisitorPathFilter
+	Filters     []SessionAttributeFilter
 	MaxSteps    int // Zero uses the default. A negative value includes every observed step.
 	Suggestions *VisitorPathSuggestions
 }
 
 func (q VisitorPathQuery) needsAttributes() bool {
-	return q.Suggestions != nil || slices.ContainsFunc(q.Filters, func(filter VisitorPathFilter) bool {
+	return q.Suggestions != nil || slices.ContainsFunc(q.Filters, func(filter SessionAttributeFilter) bool {
 		return filter.Key != "event.name"
 	})
 }
@@ -53,6 +48,9 @@ func (q VisitorPathQuery) VisitorPathExtraRows(fromExpression string, from any, 
 	}
 	if len(q.Filters) == 0 {
 		return "", "''", nil
+	}
+	if slices.ContainsFunc(q.Filters, func(filter SessionAttributeFilter) bool { return filter.Contains }) {
+		return " OR (timestamp >= " + fromExpression + " AND event_name <> '')", "''", []any{from}
 	}
 	args := []any{from}
 	for _, filter := range q.Filters {
@@ -112,7 +110,16 @@ func ReadVisitorPaths(rows visitorPathRows, q VisitorPathQuery) (VisitorPaths, e
 	if maxSteps < 0 {
 		maxSteps = VisitorPathReadLimit + 1
 	}
-	filterMask := uint32(1)<<len(q.Filters) - 1
+	var filterMask uint32
+	foldedValues := make([]string, len(q.Filters))
+	for i, filter := range q.Filters {
+		if !filter.Exclude {
+			filterMask |= 1 << i
+		}
+		if filter.Contains {
+			foldedValues[i] = strings.ToLower(filter.Value)
+		}
+	}
 	for i := 1; rows.Next(); i++ {
 		if i > VisitorPathReadLimit {
 			return VisitorPaths{}, ErrVisitorPathReadLimit
@@ -144,7 +151,14 @@ func ReadVisitorPaths(rows visitorPathRows, q VisitorPathQuery) (VisitorPaths, e
 				if filter.Key == "event.name" {
 					value, exists = event, event != ""
 				}
-				if exists && value == filter.Value {
+				if !exists || path.matches&(1<<i) != 0 {
+					continue
+				}
+				matches := value == filter.Value
+				if filter.Contains {
+					matches = strings.Contains(strings.ToLower(value), foldedValues[i])
+				}
+				if matches {
 					path.matches |= 1 << i
 				}
 			}
@@ -171,6 +185,7 @@ func ReadVisitorPaths(rows visitorPathRows, q VisitorPathQuery) (VisitorPaths, e
 	if err := rows.Err(); err != nil {
 		return VisitorPaths{}, err
 	}
+	// A negative condition passes only if no record in the session matched it.
 	cohort := make([]*observedPath, 0, len(paths))
 	for _, path := range paths {
 		if !path.before && len(path.routes) > 0 && path.matches == filterMask {
@@ -203,7 +218,7 @@ func visitorPathSuggestions(cohort []*observedPath, q VisitorPathQuery) []string
 	for _, f := range q.Filters {
 		if q.Suggestions.Key == "" && f.Key != "event.name" {
 			excluded[f.Key] = true
-		} else if f.Key == q.Suggestions.Key {
+		} else if f.Key == q.Suggestions.Key && !f.Contains && !f.Exclude {
 			excluded[f.Value] = true
 		}
 	}

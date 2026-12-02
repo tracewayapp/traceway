@@ -195,7 +195,7 @@
 					{@const parent = node.parent}
 					<button
 						type="button"
-						class="-mx-1.5 flex w-[calc(100%+12px)] cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-xs hover:bg-muted"
+						class="-mx-1 flex w-[calc(100%+8px)] cursor-pointer items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-muted"
 						aria-label="Open the parent span, {parent.label}"
 						onclick={() => onpick(parent)}
 					>
@@ -213,7 +213,7 @@
 					{#each node.children.slice(0, CHILD_LIMIT) as child (child.key)}
 						<button
 							type="button"
-							class="-mx-1.5 flex w-[calc(100%+12px)] cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-xs hover:bg-muted"
+							class="-mx-1 flex w-[calc(100%+8px)] cursor-pointer items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-muted"
 							onclick={() => onpick(child)}
 						>
 							{@render jump(child)}

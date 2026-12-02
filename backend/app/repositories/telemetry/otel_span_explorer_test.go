@@ -284,7 +284,7 @@ func TestOtelWholeTraceLeavesAttributesToThePopover(t *testing.T) {
 	query := canonicalSpan(project, trace, uuid.New(), nil)
 	query.Name, query.StartTime, query.Attributes = "SELECT shop.orders", now, map[string]string{"db.query.text": statement, "db.system.name": "postgresql", "http.response.status_code": "503", "http.status_code": "200"}
 	legacy := canonicalSpan(project, trace, uuid.New(), nil)
-	legacy.Name, legacy.StartTime, legacy.Attributes = "old driver", now.Add(time.Millisecond), map[string]string{"db.statement": "DELETE FROM carts", "http.status_code": "404"}
+	legacy.Name, legacy.StartTime, legacy.Attributes = "old driver", now.Add(time.Millisecond), map[string]string{"db.statement": "DELETE FROM carts", "http.response.status_code": "", "http.status_code": "404"}
 	plain := canonicalSpan(project, trace, uuid.New(), nil)
 	plain.Name, plain.StartTime = "no attributes", now.Add(2*time.Millisecond)
 	if _, err := OtelSpanRepository.InsertAsync(ctx, []models.OtelSpan{query, legacy, plain}); err != nil {
@@ -309,7 +309,7 @@ func TestOtelWholeTraceLeavesAttributesToThePopover(t *testing.T) {
 	}
 
 	if graph.Spans[0].HttpStatus != "503" || graph.Spans[1].HttpStatus != "404" || graph.Spans[2].HttpStatus != "" {
-		t.Fatalf("http.status_code is the fallback and other spans have no status: %q %q %q", graph.Spans[0].HttpStatus, graph.Spans[1].HttpStatus, graph.Spans[2].HttpStatus)
+		t.Fatalf("http.status_code is the fallback, also for an empty http.response.status_code, and other spans have no status: %q %q %q", graph.Spans[0].HttpStatus, graph.Spans[1].HttpStatus, graph.Spans[2].HttpStatus)
 	}
 
 	loaded, err := SpanRepository.FindSpanAttributes(ctx, project, query.TraceId, query.SpanId, now)

@@ -1,10 +1,18 @@
 <script lang="ts">
 	import SpanTypeIcon from './span-type-icon.svelte';
-	import { SPAN_ERROR_COLOR, spanBarFill, spanBarInk, spanIconColor } from '$lib/utils/span-colors';
+	import {
+		SPAN_ERROR_COLOR,
+		spanBarFill,
+		spanBarInk,
+		spanBarInkHalo,
+		spanIconColor
+	} from '$lib/utils/span-colors';
 	import {
 		SPAN_TYPE_LABEL,
+		fittingTicks,
 		formatSpanMs,
 		packSpanLanes,
+		spanTickShift,
 		type SpanModel,
 		type SpanNode
 	} from '$lib/utils/span-model';
@@ -25,15 +33,25 @@
 
 	let width = $state(0);
 	const scale = $derived((width || 1000) / 100);
+	const ticks = $derived(fittingTicks(model.major, model.totalMs, width));
 
-	const lanes = $derived(packSpanLanes(model.nodes));
 	const drawn = $derived.by(() => {
 		if (model.nodes.length <= MAX_BLOCKS) return model.nodes;
-		const widest = [...model.nodes].sort((a, b) => b.durMs - a.durMs).slice(0, MAX_BLOCKS);
+		const widest = new Set([...model.nodes].sort((a, b) => b.durMs - a.durMs).slice(0, MAX_BLOCKS));
 		const marked = [pickedKey, selectedKey].flatMap((key) => (key && model.byKey.get(key)) || []);
-		const keep = new Set([...widest, ...marked]);
+		// With the ancestors that are not among the widest, so every block still sits below its parent.
+		const above = [...widest, ...marked].flatMap((node) => {
+			const line: SpanNode[] = [];
+			for (let parent = node.parent; parent && !widest.has(parent); parent = parent.parent) {
+				line.push(parent);
+			}
+			return line;
+		});
+		const keep = new Set([...widest, ...marked, ...above]);
 		return model.nodes.filter((node) => keep.has(node));
 	});
+	// Only what is drawn is packed: the cost grows with the blocks on screen, not with the trace.
+	const lanes = $derived(packSpanLanes(drawn));
 	const depth = $derived.by(() => {
 		let deepest = 0;
 		for (const node of drawn) deepest = Math.max(deepest, lanes.get(node.key) ?? 0);
@@ -58,19 +76,15 @@
 		const position = (event.clientX - rect.left) / (rect.width || 1);
 		cursorMs = position >= 0 && position <= 1 ? position * model.totalMs : null;
 	}
-
-	function tickTransform(ms: number, index: number): string {
-		const at = pct(ms);
-		return `translate(${index === 0 ? '0' : at > 94 ? '-100%' : '-50%'}, -50%)`;
-	}
 </script>
 
 <div class="font-mono text-xs" bind:clientWidth={width}>
 	<div class="relative h-7">
-		{#each model.major as tick, i (tick.ms)}
+		{#each ticks as tick (tick.ms)}
 			<span
 				class="absolute top-1/2 text-[11px] whitespace-nowrap text-muted-foreground"
-				style="left: {pct(tick.ms)}%; transform: {tickTransform(tick.ms, i)}">{tick.label}</span
+				style="left: {pct(tick.ms)}%; transform: translate({spanTickShift(tick.ms, model.totalMs) *
+					100}%, -50%)">{tick.label}</span
 			>
 		{/each}
 		{#if cursorMs !== null}
@@ -114,7 +128,7 @@
 					node.startMs
 				)}%; width: calc({share}% - 1px); min-width: 2px; background: {spanBarFill(
 					node
-				)}; color: {spanBarInk(node)}"
+				)}; color: {spanBarInk(node)}; text-shadow: {spanBarInkHalo(node)}"
 				aria-label="{node.error ? 'Error: ' : ''}{node.label}, {formatSpanMs(node.durMs)}"
 				aria-current={selectedKey === node.key ? 'true' : undefined}
 				data-span-key={node.key}

@@ -12,19 +12,13 @@
 		type SpanViewerConfig
 	} from '$lib/state/span-viewer.svelte';
 
-	type Props = { open?: boolean };
-	let { open = $bindable(false) }: Props = $props();
+	let open = $state(false);
 
 	// The menu edits a copy. Apply puts it on the view and saves it for the user.
 	let draft = $state<SpanViewerConfig>({ ...spanViewerConfig });
 	$effect(() => {
 		if (open) draft = { ...spanViewerConfig };
 	});
-	const changed = $derived(
-		(Object.keys(draft) as (keyof SpanViewerConfig)[]).some(
-			(key) => draft[key] !== spanViewerConfig[key]
-		)
-	);
 
 	const LAYOUTS = [
 		{ id: 'tree', label: 'Tree', icon: ListTree },
@@ -111,7 +105,7 @@
 		</div>
 
 		<div class="mt-2 flex justify-end border-t border-border pt-3">
-			<Button size="sm" class="h-7 px-3 text-xs" disabled={!changed} onclick={apply}>Apply</Button>
+			<Button size="sm" class="h-7 px-3 text-xs" onclick={apply}>Apply</Button>
 		</div>
 	</Popover.Content>
 </Popover.Root>

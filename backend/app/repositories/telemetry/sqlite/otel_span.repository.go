@@ -103,7 +103,7 @@ func (r *otelSpanRepository) FindTraceTopology(ctx context.Context, lookups []sh
 
 const sqliteStatementPreview = `substr(coalesce(json_extract(span_attributes, '$."db.query.text"'), json_extract(span_attributes, '$."db.statement"'), ''), 1, 240)`
 
-const sqliteHttpStatus = `substr(coalesce(json_extract(span_attributes, '$."http.response.status_code"'), json_extract(span_attributes, '$."http.status_code"'), ''), 1, 8)`
+const sqliteHttpStatus = `substr(coalesce(nullif(json_extract(span_attributes, '$."http.response.status_code"'), ''), json_extract(span_attributes, '$."http.status_code"'), ''), 1, 8)`
 
 func (r *otelSpanRepository) FindTraceOutline(ctx context.Context, lookups []shared.SpanLookup) ([]models.OtelSpan, error) {
 	query, args := shared.OtelOutlineQuery(lookups, false, sqliteStatementPreview, sqliteHttpStatus, sqliteOtelCodec.Time)

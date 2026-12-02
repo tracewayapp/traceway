@@ -220,6 +220,11 @@ it('opens a span beside the chart with its fields, and closes it again', async (
 
 	await fireEvent.click(getByText('GET /orders'));
 	expect(getByLabelText('Span details')).toBeTruthy();
+	// An Escape that a menu took for itself closes the menu alone.
+	const taken = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+	taken.preventDefault();
+	await fireEvent(window, taken);
+	expect(getByLabelText('Span details')).toBeTruthy();
 	await fireEvent.keyDown(window, { key: 'Escape' });
 	expect(queryByLabelText('Span details')).toBeNull();
 
@@ -362,7 +367,6 @@ it('applies the view settings from the cog and saves them for the user', async (
 	});
 	await fireEvent.click(getByRole('button', { name: 'View settings' }));
 	const apply = await findByRole('button', { name: 'Apply' });
-	expect((apply as HTMLButtonElement).disabled).toBe(true);
 	expect(getByRole('switch', { name: 'Self time' })).toBeTruthy();
 	expect(getByRole('switch', { name: 'Parent box' })).toBeTruthy();
 
@@ -376,7 +380,6 @@ it('applies the view settings from the cog and saves them for the user', async (
 	expect(queryByText('Where the time went')).toBeNull();
 	expect(api.put).not.toHaveBeenCalled();
 
-	expect((apply as HTMLButtonElement).disabled).toBe(false);
 	await fireEvent.click(apply);
 	expect(api.put).toHaveBeenCalledWith('/me/preferences/span-viewer', {
 		layout: 'flame',

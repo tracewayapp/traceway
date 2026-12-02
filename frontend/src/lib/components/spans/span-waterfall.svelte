@@ -13,7 +13,7 @@
 		spanTreeLines,
 		type SpanNode
 	} from '$lib/utils/span-model';
-	import { SPAN_TYPE_COLOR, spanTypeIconColor } from '$lib/utils/span-colors';
+	import { SPAN_TYPE_COLOR, spanServiceColor, spanTypeIconColor } from '$lib/utils/span-colors';
 	import { spanTraceHref } from '$lib/utils/span-explorer';
 	import { resolveHref } from '$lib/utils/links';
 	import { loadSpanViewerConfig, spanViewerConfig as config } from '$lib/state/span-viewer.svelte';
@@ -124,7 +124,6 @@
 
 	let pickedKey = $state<string | null>(null);
 	const picked = $derived(pickedKey ? model.byKey.get(pickedKey) : undefined);
-	let settingsOpen = $state(false);
 
 	const selectedKey = $derived.by(() => {
 		if (!selectedSpanId) return null;
@@ -214,7 +213,8 @@
 	const hiddenRows = $derived(config.layout === 'tree' ? lines.length - visibleLines.length : 0);
 
 	function onkeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape' && pickedKey && beside && !settingsOpen) pickedKey = null;
+		// A menu that was open has taken the key already, and closes alone.
+		if (event.key === 'Escape' && !event.defaultPrevented && pickedKey && beside) pickedKey = null;
 	}
 </script>
 
@@ -277,7 +277,7 @@
 					onclick={collapseAll}><ChevronsDownUp class="h-4 w-4" /></button
 				>
 			{/if}
-			<SpanViewSettings bind:open={settingsOpen} />
+			<SpanViewSettings />
 		</div>
 	</div>
 
@@ -309,6 +309,26 @@
 					</span>
 				{/each}
 			</div>
+		</div>
+	{/if}
+
+	<!-- Above the chart and the details, so opening a span does not rewrap them and move the rows. -->
+	{#if config.layout === 'tree' && model.services.length > 1}
+		<div class="mb-3 flex flex-wrap gap-2 text-[11px]">
+			{#each model.byService as entry (entry.service)}
+				<span
+					class="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5"
+					style="background: color-mix(in oklab, {spanServiceColor(entry.index)} 10%, transparent)"
+				>
+					<span class="h-2 w-2 rounded-[2px]" style="background: {spanServiceColor(entry.index)}"
+					></span>
+					<span class="font-medium">{entry.service}</span>
+					<span class="font-mono text-muted-foreground"
+						>{entry.count}
+						{entry.count === 1 ? 'span' : 'spans'} · {formatSpanMs(entry.selfMs)}</span
+					>
+				</span>
+			{/each}
 		</div>
 	{/if}
 

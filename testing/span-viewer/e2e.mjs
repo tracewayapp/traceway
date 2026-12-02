@@ -450,7 +450,6 @@ await row(desk, "cart.load")
 assert.equal(await spans(desk).count(), total);
 
 await desk.getByRole("button", { name: "View settings" }).click();
-assert(await desk.getByRole("button", { name: "Apply" }).isDisabled());
 await toggle(desk, "Self time").waitFor();
 await toggle(desk, "Parent box").waitFor();
 await desk.getByRole("button", { name: "Flame" }).click();

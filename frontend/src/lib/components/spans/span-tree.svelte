@@ -10,13 +10,18 @@
 		spanBarColor,
 		spanBarFill,
 		spanBarInk,
+		spanBarInkHalo,
 		spanHatch,
 		spanIconColor,
 		spanServiceColor
 	} from '$lib/utils/span-colors';
 	import {
+		MAX_SPAN_INDENT,
+		SPAN_LABEL_CHAR_PX,
 		SPAN_TYPE_LABEL,
+		fittingTicks,
 		formatSpanMs,
+		spanTickShift,
 		type SpanModel,
 		type SpanNode,
 		type SpanTreeLine
@@ -74,19 +79,30 @@
 		return out;
 	});
 
+	// A deep trace narrows every indent step alike, so the name column keeps room for names.
+	const indentLevels = $derived(
+		Math.min(
+			MAX_SPAN_INDENT,
+			model.nodes.reduce((deepest, node) => Math.max(deepest, node.depth), 1)
+		)
+	);
+
 	let track = $state<HTMLDivElement>();
+	let trackWidth = $state(0);
 	let cursorMs = $state<number | null>(null);
+	const ticks = $derived(fittingTicks(model.major, model.totalMs, trackWidth));
+
+	// A duration goes after its bar where it fits, else before it, else over the end of the track.
+	function labelSide(left: number, end: number, text: string): 'after' | 'before' | 'over' {
+		const needed = ((text.length * SPAN_LABEL_CHAR_PX + 12) / (trackWidth || 600)) * 100;
+		return 100 - end >= needed ? 'after' : left >= needed ? 'before' : 'over';
+	}
 
 	function onpointermove(event: PointerEvent) {
 		if (event.pointerType !== 'mouse' || !track) return;
 		const rect = track.getBoundingClientRect();
 		const position = (event.clientX - rect.left) / (rect.width || 1);
 		cursorMs = position >= 0 && position <= 1 ? position * model.totalMs : null;
-	}
-
-	function tickTransform(ms: number, index: number): string {
-		const at = pct(ms);
-		return `translate(${index === 0 ? '0' : at > 94 ? '-100%' : '-50%'}, -50%)`;
 	}
 </script>
 
@@ -179,6 +195,9 @@
 	{@const width = pct(node.durMs)}
 	{@const end = left + width}
 	{@const color = spanBarColor(node)}
+	{@const self =
+		config.selfTime && node.children.length ? ` · ${formatSpanMs(node.selfMs)} self` : ''}
+	{@const side = labelSide(left, end, formatSpanMs(node.durMs) + self)}
 	{#if config.selfTime}
 		<div
 			class="absolute top-1/2 -translate-y-1/2"
@@ -197,7 +216,7 @@
 			class="absolute top-1/2 flex -translate-y-1/2 items-center justify-end overflow-hidden"
 			style="left: {left}%; width: {width}%; min-width: 2px; height: {BAR}px; background: {spanBarFill(
 				node
-			)}; color: {spanBarInk(node)}"
+			)}; color: {spanBarInk(node)}; text-shadow: {spanBarInkHalo(node)}"
 		>
 			{#if labelled && width > 62}
 				<span class="pr-1.5 text-[11px] font-medium">{formatSpanMs(node.durMs)}</span>
@@ -207,39 +226,22 @@
 	{#if labelled && (width <= 62 || config.selfTime)}
 		<span
 			class="absolute top-1/2 -translate-y-1/2 text-[11px] whitespace-nowrap"
-			style="{end <= 84
+			style="{side === 'after'
 				? `left: calc(${end}% + 6px)`
-				: left > 30
+				: side === 'before'
 					? `right: calc(${100 - left}% + 6px)`
 					: 'right: 6px; padding: 1px 5px; border-radius: 3px; background: var(--card)'}; color: {node.error
 				? SPAN_ERROR_COLOR
 				: 'var(--muted-foreground)'}"
-			>{formatSpanMs(node.durMs)}{#if config.selfTime && node.children.length}
-				<span class="ml-1 opacity-60">· {formatSpanMs(node.selfMs)} self</span>{/if}</span
+			>{formatSpanMs(node.durMs)}{#if self}<span class="opacity-60">{self}</span>{/if}</span
 		>
 	{/if}
 {/snippet}
 
-<div class={['wf-tree font-mono text-xs', compact && 'compact']}>
-	{#if bands}
-		<div class="mb-3 flex flex-wrap gap-2 font-sans text-[11px]">
-			{#each model.byService as entry (entry.service)}
-				<span
-					class="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5"
-					style="background: color-mix(in oklab, {spanServiceColor(entry.index)} 10%, transparent)"
-				>
-					<span class="h-2 w-2 rounded-[2px]" style="background: {spanServiceColor(entry.index)}"
-					></span>
-					<span class="font-medium">{entry.service}</span>
-					<span class="font-mono text-muted-foreground"
-						>{entry.count}
-						{entry.count === 1 ? 'span' : 'spans'} · {formatSpanMs(entry.selfMs)}</span
-					>
-				</span>
-			{/each}
-		</div>
-	{/if}
-
+<div
+	class={['wf-tree font-mono text-xs', compact && 'compact']}
+	style="--wf-levels: {indentLevels}"
+>
 	<div class="flex h-7 items-center">
 		{#if !compact}
 			<div
@@ -251,10 +253,13 @@
 		{/if}
 		<div class="relative h-full min-w-0 flex-1">
 			<div class="wf-inset absolute inset-y-0">
-				{#each model.major as tick, i (tick.ms)}
+				{#each ticks as tick (tick.ms)}
 					<span
 						class="absolute top-1/2 text-[11px] whitespace-nowrap text-muted-foreground"
-						style="left: {pct(tick.ms)}%; transform: {tickTransform(tick.ms, i)}">{tick.label}</span
+						style="left: {pct(tick.ms)}%; transform: translate({spanTickShift(
+							tick.ms,
+							model.totalMs
+						) * 100}%, -50%)">{tick.label}</span
 					>
 				{/each}
 				{#if cursorMs !== null}
@@ -273,7 +278,11 @@
 		{onpointermove}
 		onpointerleave={() => (cursorMs = null)}
 	>
-		<div bind:this={track} class="wf-track pointer-events-none absolute inset-y-0">
+		<div
+			bind:this={track}
+			bind:clientWidth={trackWidth}
+			class="wf-track pointer-events-none absolute inset-y-0"
+		>
 			{#each boxes as box (box.node.key)}
 				{@const color = spanBarColor(box.node)}
 				<div
@@ -416,16 +425,17 @@
 			display: block;
 		}
 	}
+	/* The name column is a container: its indent steps share what a name of a dozen characters leaves over. */
 	.wf-guide {
 		position: relative;
 		flex: none;
-		width: 18px;
+		width: clamp(7px, calc((100cqw - 120px) / var(--wf-levels)), 18px);
 		align-self: stretch;
 	}
 	.wf-guide.on::before {
 		content: '';
 		position: absolute;
-		left: 7px;
+		left: 39%;
 		top: 0;
 		bottom: 0;
 		border-left: 1px solid color-mix(in oklab, var(--foreground) 24%, transparent);
@@ -436,8 +446,8 @@
 	.wf-guide.elbow::after {
 		content: '';
 		position: absolute;
-		left: 7px;
-		right: 3px;
+		left: 39%;
+		right: 15%;
 		top: 50%;
 		border-top: 1px solid color-mix(in oklab, var(--foreground) 24%, transparent);
 	}

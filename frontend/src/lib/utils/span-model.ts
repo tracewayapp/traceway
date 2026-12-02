@@ -110,8 +110,12 @@ export function spanType(span: Span): SpanType {
 	const system = attrs['db.system.name'] ?? attrs['db.system'] ?? '';
 	const statement = attrs['db.query.text'] || attrs['db.statement'] || span.dbStatement;
 	if (system === 'redis' || system === 'memcached' || /redis|memcache/.test(scope)) return 'cache';
-	if (system || statement || scope.includes('sql') || STORE_NAME.test(name)) return 'db';
+	if (system || statement || scope.includes('sql')) return 'db';
 	if (span.spanKind === 2) return 'server';
+	// A name alone says database only when nothing says HTTP: `POST /query` is a call, not a statement.
+	const http =
+		attrs['http.request.method'] ?? attrs['http.method'] ?? attrs['url.full'] ?? span.httpStatus;
+	if (!http && STORE_NAME.test(name)) return 'db';
 	if (span.spanKind === 3) return 'http';
 	return 'internal';
 }
@@ -160,6 +164,37 @@ export function spanTicks(totalMs: number): { major: SpanTick[]; minor: number[]
 		if (i % divisions !== 0) minor.push(i * part);
 	}
 	return { major, minor };
+}
+
+// The width of one character of the 11px monospace labels on the chart, near enough to place them.
+export const SPAN_LABEL_CHAR_PX = 6.7;
+
+// A tick label is centred on its line, except at the two ends of the track, where it stays inside.
+export function spanTickShift(ms: number, totalMs: number): number {
+	return ms === 0 ? 0 : ms / totalMs > 0.94 ? -1 : -0.5;
+}
+
+// The tick labels that fit a track this wide: every one, every second one and so on, until none runs into the next.
+// The last line keeps its label, at the cost of the one before it. Every line is still drawn.
+export function fittingTicks(major: SpanTick[], totalMs: number, width: number): SpanTick[] {
+	if (width <= 0) return major;
+	const clear = (tick: SpanTick, next: SpanTick) => {
+		const edge = (of: SpanTick, side: 0 | 1) =>
+			(of.ms / totalMs) * width +
+			(spanTickShift(of.ms, totalMs) + side) * of.label.length * SPAN_LABEL_CHAR_PX;
+		return edge(tick, 1) + 4 <= edge(next, 0);
+	};
+	let stride = 1;
+	const fits = () =>
+		major.every((tick, i) => i % stride || !major[i + stride] || clear(tick, major[i + stride]));
+	while (stride < major.length && !fits()) stride++;
+	const kept = major.filter((_, i) => i % stride === 0);
+	const last = major[major.length - 1];
+	if (kept[kept.length - 1] !== last) {
+		while (kept.length > 1 && !clear(kept[kept.length - 1], last)) kept.pop();
+		kept.push(last);
+	}
+	return kept;
 }
 
 // What is left of a span once the time its children cover is taken out.

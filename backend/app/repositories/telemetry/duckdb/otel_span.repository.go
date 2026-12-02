@@ -109,7 +109,7 @@ func (r *otelSpanRepository) FindTraceTopology(ctx context.Context, lookups []sh
 
 const duckdbStatementPreview = `substr(coalesce(json_extract_string(span_attributes, '$."db.query.text"'), json_extract_string(span_attributes, '$."db.statement"'), ''), 1, 240)`
 
-const duckdbHttpStatus = `substr(coalesce(json_extract_string(span_attributes, '$."http.response.status_code"'), json_extract_string(span_attributes, '$."http.status_code"'), ''), 1, 8)`
+const duckdbHttpStatus = `substr(coalesce(nullif(json_extract_string(span_attributes, '$."http.response.status_code"'), ''), json_extract_string(span_attributes, '$."http.status_code"'), ''), 1, 8)`
 
 func (r *otelSpanRepository) FindTraceOutline(ctx context.Context, lookups []shared.SpanLookup) ([]models.OtelSpan, error) {
 	query, args := shared.OtelOutlineQuery(lookups, true, duckdbStatementPreview, duckdbHttpStatus, duckdbOtelCodec.Time)

@@ -50,6 +50,11 @@ export function spanBarInk(node: SpanNode): string {
 	return node.error ? 'var(--foreground)' : '#10131f';
 }
 
+// So on the hatch the text carries a halo of the card under it, or it is lost against the solid stripes.
+export function spanBarInkHalo(node: SpanNode): string {
+	return node.error ? '0 0 2px var(--card), 0 0 2px var(--card), 0 0 3px var(--card)' : 'none';
+}
+
 export function spanServiceColor(index: number): string {
 	return `var(--chart-${(index % 8) + 1})`;
 }

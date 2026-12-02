@@ -27,9 +27,3 @@ export function spanStatusLabel(status: number | undefined): string {
 export function isErrorSpan(span: Pick<Span, 'statusCode'>): boolean {
 	return span.statusCode === SPAN_STATUS_ERROR;
 }
-
-export function spanServices(spans: Span[]): string[] {
-	return [...new Set(spans.map((span) => span.serviceName).filter((name) => !!name))].sort((a, b) =>
-		a!.localeCompare(b!)
-	) as string[];
-}

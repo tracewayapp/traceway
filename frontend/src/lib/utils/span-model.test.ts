@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Span } from '$lib/types/spans';
 import {
 	buildSpanModel,
+	fittingTicks,
 	formatSpanMs,
 	packSpanLanes,
 	spanTicks,
@@ -57,6 +58,19 @@ describe('spanType', () => {
 		expect(spanType(span('01', { name: 'GET', spanKind: 3 }))).toBe('http');
 		expect(spanType(span('01', { name: 'AuthGuard.canActivate', spanKind: 1 }))).toBe('internal');
 		expect(spanType(span('01'))).toBe('internal');
+	});
+
+	it('takes a name for a database only when nothing says HTTP', () => {
+		expect(spanType(span('01', { name: 'vector_search', spanKind: 1 }))).toBe('db');
+		expect(spanType(span('01', { name: 'POST /query', spanKind: 2 }))).toBe('server');
+		expect(spanType(span('01', { name: 'POST /query', spanKind: 3, httpStatus: '200' }))).toBe(
+			'http'
+		);
+		expect(
+			spanType(
+				span('01', { name: 'search_index', spanKind: 3, attributes: { 'http.method': 'GET' } })
+			)
+		).toBe('http');
 	});
 });
 
@@ -269,6 +283,31 @@ describe('spanTicks', () => {
 		expect(spanTicks(2600).minor).toEqual(
 			Array.from({ length: 26 }, (_, i) => (i + 1) * 100).filter((ms) => ms % 500 !== 0)
 		);
+	});
+});
+
+describe('fittingTicks', () => {
+	const labels = (width: number) =>
+		fittingTicks(spanTicks(600).major, 600, width).map((tick) => tick.label);
+
+	it('keeps every label on a wide track and before the track is measured', () => {
+		const all = ['0', '100ms', '200ms', '300ms', '400ms', '500ms', '600ms'];
+		expect(labels(900)).toEqual(all);
+		expect(labels(0)).toEqual(all);
+	});
+
+	it('thins evenly once two labels would run into each other, as on a phone', () => {
+		expect(labels(270)).toEqual(['0', '200ms', '400ms', '600ms']);
+		expect(labels(120)).toEqual(['0', '300ms', '600ms']);
+	});
+
+	it('names the last line even when the stride misses it', () => {
+		const major = spanTicks(500).major;
+		expect(fittingTicks(major, 500, 180).map((tick) => tick.label)).toEqual([
+			'0',
+			'200ms',
+			'500ms'
+		]);
 	});
 });
 

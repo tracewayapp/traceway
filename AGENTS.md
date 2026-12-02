@@ -345,6 +345,7 @@ $effect(() => { /* reactive code */ })
 | `src/lib/state/projects.svelte.ts` | Multi-project management | localStorage |
 | `src/lib/state/theme.svelte.ts` | Dark/light mode toggle | localStorage |
 | `src/lib/state/timezone.svelte.ts` | UTC/local timezone toggle | localStorage |
+| `src/lib/state/span-viewer.svelte.ts` | Span viewer view settings (layout, self time, time breakdown, parent box) | Server, per user (`/api/me/preferences`); a localStorage copy only spares a reload the default view |
 
 #### Singleton Pattern
 State files export class instances as singletons:
@@ -503,6 +504,9 @@ Uses shadcn-svelte registry with bits-ui primitives. Key components:
 - `select`, `input`, `checkbox`
 - `sheet` (slide-out panels), `dialog` (modals)
 
+### Span Viewer
+`src/lib/components/spans/span-waterfall.svelte` is the one span viewer, mounted by the whole trace, endpoint request, task run and AI trace pages with the same props. It builds a model (`utils/span-model.ts`: span type, self time, ticks, tree lines, flame lanes; iterative throughout, since a trace can be thousands of spans deep) and draws it as a tree (`span-tree.svelte`) or a flame (`span-flame.svelte`), with the details of the clicked span (`span-details.svelte`) and the view settings behind the cog (`span-view-settings.svelte`, saved per user on Apply through `state/span-viewer.svelte.ts`). Colors are one fixed chart color per span type (`utils/span-colors.ts`), never per row. Width decides the shape: details beside the chart from 880px of viewer width, in a side sheet below that, in a bottom sheet under a 640px window; under 640px of viewer width a tree row is two lines. Behavior that pages rely on and tests hold (`span-waterfall.test.ts`, `utils/span-model.test.ts`, `state/span-viewer.test.ts`, browser run in `testing/span-viewer/`): rows render 500 at a time, a trace over 500 spans opens with its widest nodes folded, `selectedSpanId` unfolds, marks and opens its span, and attributes missing from a whole trace load once when a span is opened. More in `dev-docs/telemetry-internals.md`.
+
 ---
 
 ## Backend (`/backend`)
@@ -585,6 +589,10 @@ backend/
 | POST | `/api/forgot-password` | None | Request password reset email |
 | GET | `/api/password-reset/:token` | None | Validate reset token |
 | POST | `/api/password-reset/:token` | None | Reset password with token |
+| GET | `/api/me/preferences` | App | The signed-in user's dashboard preferences, `{spanViewer: {layout, selfTime, breakdown, parentBox}}`; defaults when nothing is stored or the stored value no longer reads |
+| PUT | `/api/me/preferences/span-viewer` | App | Save the span viewer's view settings for the user (`layout` is `tree` or `flame`, anything else is a 422) |
+
+User preferences (`user_preference.controller.go`, `user_preferences` in the main DB: `pg/0181`-`0182`, `sqlite/0100`) are per user, never per project or organization: one row per `(user_id, pref_key)` holding a JSON value whose shape belongs to the key, written with one upsert. A new preference needs a key, a struct that validates it and a route, not a migration. They are not agent routes.
 
 **CLI Device Auth & OAuth** (see the Authentication section above)
 | Method | Endpoint | Auth | Purpose |
@@ -909,6 +917,7 @@ Log filters and charts (`log.controller.go`, `saved_filter.controller.go`, `char
 | `sdk_config_rules` | Remote SDK config rules per project: ordered (`position`), `conditions` JSON (targeting) and `settings` JSON (the overlay), `enabled`; see "Remote SDK Config" |
 | `sdk_captures` | On-demand captures per project: UUID id, `conditions` (one attribute eq), `actions` (`{lookbackSeconds, signals, replay}`), `expires_at` (max 24h), `cancelled_at` |
 | `saved_filters` | Named filter sets of a dashboard page (`page` = `logs` or `spans`), per project: the page's URL query, unique `(project_id, page, name)` |
+| `user_preferences` | Settings a user keeps across browsers: a JSON `value` per `pref_key` (`span_viewer`), unique `(user_id, pref_key)`, ON DELETE CASCADE with the user |
 | `synthetic_runners` | Liveness registry for self-registered runner fleet (unique name, version, first/last_seen_at; no credentials, no org scoping) |
 | `status_pages` | Public uptime pages (org-scoped slug + selected check ids + branding: description, logo_key, unique custom_domain) |
 | `widget_groups` / `widget_group_widgets` / `starred_widgets` | Legacy, unused. Do not read or write them |
@@ -936,6 +945,7 @@ Both embedded builds (SQLite and DuckDB telemetry) are single-instance: the data
 - `synthetic_checks`, `check_runs`, `check_incidents`, `incident_updates`, `post_mortems`, `post_mortem_events`, `synthetic_runners`, `status_pages`
 - `sdk_config_rules`, `sdk_captures`
 - `saved_filters`
+- `user_preferences`
 
 **Telemetry DB tables** (`db.TelemetryDB` — non-transactional, uses lit with `db.TelemetryDB` directly):
 - `endpoints_v2`, `tasks_v2`, `ai_traces_v2`, `exceptions_v2`, `spans_v2`, `metric_points`

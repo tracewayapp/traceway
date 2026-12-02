@@ -37,7 +37,7 @@ type OtelSpanAttributes struct {
 type OtelGraphReader interface {
 	// FindTraceTopology returns scalar span rows in (start, span ID) order, at most MaxOtelGraphRows+1 of them.
 	FindTraceTopology(ctx context.Context, lookups []SpanLookup, fromUnixNano uint64) ([]models.OtelSpan, error)
-	// FindTraceOutline returns one whole trace across the projects of the lookups, most important spans first, at most MaxOtelGraphRows+1 rows, each with its statement preview and no attributes.
+	// FindTraceOutline returns one whole trace across the projects of the lookups, most important spans first, at most MaxOtelGraphRows+1 rows, each with its statement preview, its HTTP status and no attributes.
 	FindTraceOutline(ctx context.Context, lookups []SpanLookup) ([]models.OtelSpan, error)
 	FindSpanAttributes(ctx context.Context, lookup SpanLookup, spanIds []string, limits OtelAttributeLimits) (map[string]OtelSpanAttributes, error)
 	IsReadLimitError(err error) bool

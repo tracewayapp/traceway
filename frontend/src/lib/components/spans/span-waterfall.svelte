@@ -1,16 +1,27 @@
 <script lang="ts">
 	import type { Span, SpanAttributeLoader } from '$lib/types/spans';
-	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-	import { untrack } from 'svelte';
-	import ScrollArea from '../ui/scroll-area/scroll-area.svelte';
-	import SpanRow from './span-row.svelte';
-	import { preciseTimeMs } from '$lib/utils/formatters';
-	import { buildSpanTree, flattenBuiltTree, initiallyCollapsed } from '$lib/utils/span-tree';
+	import { onMount, tick, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import ChevronsDownUp from '@lucide/svelte/icons/chevrons-down-up';
 	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
-	import { spanServices } from '$lib/utils/span-fields';
+	import * as Sheet from '$lib/components/ui/sheet';
+	import { initiallyCollapsed, spanTreeKey } from '$lib/utils/span-tree';
+	import {
+		SPAN_TYPE_LABEL,
+		buildSpanModel,
+		formatSpanMs,
+		spanTreeLines,
+		type SpanNode
+	} from '$lib/utils/span-model';
+	import { SPAN_TYPE_COLOR, spanTypeIconColor } from '$lib/utils/span-colors';
 	import { spanTraceHref } from '$lib/utils/span-explorer';
 	import { resolveHref } from '$lib/utils/links';
+	import { loadSpanViewerConfig, spanViewerConfig as config } from '$lib/state/span-viewer.svelte';
+	import SpanTypeIcon from './span-type-icon.svelte';
+	import SpanTree from './span-tree.svelte';
+	import SpanFlame from './span-flame.svelte';
+	import SpanDetails from './span-details.svelte';
+	import SpanViewSettings from './span-view-settings.svelte';
 
 	type Props = {
 		spans: Span[];
@@ -21,7 +32,7 @@
 		rootSpanId?: string;
 		linkTraces?: boolean;
 		selectedSpanId?: string | null;
-		// Set by a page whose spans arrive without attributes: the popover asks for them when it opens.
+		// Set by a page whose spans arrive without attributes: the details ask for them when a span is opened.
 		loadAttributes?: SpanAttributeLoader;
 		missingParentLabel?: string;
 		// Set by the whole trace view, whose spans come from every project of the organization.
@@ -41,29 +52,36 @@
 		projectNames
 	}: Props = $props();
 
-	const services = $derived(spanServices(rawSpans));
-	const showService = $derived(services.length > 1);
-
-	// One colour per service once a trace crosses services, so the hops read at a glance. A single service keeps a colour per row.
-	function colorIndex(service: string | undefined, row: number): number {
-		return showService ? Math.max(0, services.indexOf(service ?? '')) : row;
-	}
-
-	// A complete trace can hold thousands of spans. Rendering them all at once stalls the page.
-	const ROW_PAGE = 500;
-	let visibleRows = $state(ROW_PAGE);
-
-	const wholeTraceHref = $derived.by(() => {
-		if (!linkTraces) return undefined;
-		if (traceId) return spanTraceHref({ traceId, spanId: '', recordedAt: traceStartTime });
-		return rawSpans.length ? spanTraceHref(rawSpans[0]) : undefined;
+	onMount(() => {
+		loadSpanViewerConfig();
 	});
 
-	const tree = $derived(buildSpanTree(rawSpans, rootSpanId, !!projectNames));
+	const acrossProjects = $derived(!!projectNames);
+
+	// Attributes fetched for the spans someone opened. An entry holds only for the span object it was fetched for, so a
+	// newer version of the span is asked again.
+	type Loaded = { span: Span; attributes: Record<string, string>; omitted: boolean };
+	let loaded = $state.raw(new Map<string, Loaded>());
+	let loadingKey = $state<string | null>(null);
+	let failed = $state.raw<{ key: string; span: Span } | null>(null);
+
+	const spans = $derived.by(() => {
+		if (!loaded.size) return rawSpans;
+		return rawSpans.map((span) => {
+			const hit = loaded.get(spanTreeKey(span, acrossProjects));
+			return hit && hit.span === span
+				? { ...span, attributes: hit.attributes, attributesOmitted: hit.omitted }
+				: span;
+		});
+	});
+
+	const model = $derived(
+		buildSpanModel(spans, { rootSpanId, acrossProjects, traceStartTime, traceDuration })
+	);
 
 	// A large trace opens with its widest nodes folded. What someone clicks is kept as the difference from that default,
 	// so the default can follow the spans without an effect.
-	const foldedByDefault = $derived(initiallyCollapsed(tree));
+	const foldedByDefault = $derived(initiallyCollapsed(model.tree));
 	const flipped = new SvelteSet<string>();
 	const collapsed = $derived(
 		new Set([
@@ -72,8 +90,14 @@
 		])
 	);
 
-	function toggleCollapse(key: string) {
-		if (!flipped.delete(key)) flipped.add(key);
+	// A complete trace can hold thousands of spans. Rendering them all at once stalls the page.
+	const ROW_PAGE = 500;
+	let visibleRows = $state(ROW_PAGE);
+	const lines = $derived(spanTreeLines(model, collapsed));
+	const visibleLines = $derived(lines.length > visibleRows ? lines.slice(0, visibleRows) : lines);
+
+	function toggle(node: SpanNode) {
+		if (!flipped.delete(node.key)) flipped.add(node.key);
 	}
 
 	function flipExactly(keys: Iterable<string>) {
@@ -84,184 +108,240 @@
 
 	const expandAll = () => flipExactly(foldedByDefault);
 	const collapseAll = () =>
-		flipExactly([...tree.childrenById.keys()].filter((key) => !foldedByDefault.has(key)));
+		flipExactly([...model.tree.childrenById.keys()].filter((key) => !foldedByDefault.has(key)));
 
-	const treeRows = $derived(flattenBuiltTree(tree, collapsed));
+	let container = $state<HTMLDivElement>();
+	let containerWidth = $state(0);
+	// Beside the chart only where both fit. Below that the details slide over it: from the side, or from the bottom on a
+	// phone.
+	const DETAILS_BESIDE_MIN = 880;
+	const COMPACT_MAX = 640;
+	const besideFits = (width: number) => width === 0 || width >= DETAILS_BESIDE_MIN;
+	const beside = $derived(besideFits(containerWidth));
+	const compact = $derived(containerWidth > 0 && containerWidth < COMPACT_MAX);
+	let windowWidth = $state(0);
+	const sheetSide = $derived(windowWidth > 0 && windowWidth < COMPACT_MAX ? 'bottom' : 'right');
 
+	let pickedKey = $state<string | null>(null);
+	const picked = $derived(pickedKey ? model.byKey.get(pickedKey) : undefined);
+	let settingsOpen = $state(false);
+
+	const selectedKey = $derived.by(() => {
+		if (!selectedSpanId) return null;
+		for (const node of model.nodes) if (node.span.spanId === selectedSpanId) return node.key;
+		return null;
+	});
+
+	function reveal(node: SpanNode) {
+		for (let parent = node.parent; parent; parent = parent.parent) {
+			if (foldedByDefault.has(parent.key)) flipped.add(parent.key);
+			else flipped.delete(parent.key);
+		}
+		const index = lines.findIndex((line) => line.node.key === node.key);
+		visibleRows = Math.max(visibleRows, index + 1);
+		tick().then(() => {
+			const row = [...(container?.querySelectorAll('[data-span-key]') ?? [])].find(
+				(element) => element.getAttribute('data-span-key') === node.key
+			);
+			row?.scrollIntoView?.({ block: 'nearest' });
+		});
+	}
+
+	// The span a link points at is unfolded and, where the details sit beside the chart, opened.
 	$effect(() => {
-		const currentTree = tree;
-		const selection = selectedSpanId;
-		if (!selection) return;
+		const key = selectedKey;
+		if (!key) return;
 		untrack(() => {
-			const parents = new SvelteMap<string, string>();
-			for (const [parent, children] of currentTree.childrenById) {
-				for (const child of children) parents.set(child, parent);
-			}
-			for (const [key, span] of currentTree.byId) {
-				if (span.spanId !== selection) continue;
-				for (let parent = parents.get(key); parent; parent = parents.get(parent)) {
-					if (foldedByDefault.has(parent)) flipped.add(parent);
-					else flipped.delete(parent);
-				}
-			}
-			const index = treeRows.findLastIndex((row) => row.span.spanId === selection);
-			visibleRows = Math.max(visibleRows, index + 1);
+			const node = model.byKey.get(key);
+			if (!node) return;
+			reveal(node);
+			if (besideFits(container?.clientWidth ?? 0)) pickedKey = key;
 		});
 	});
 
-	const traceStart = $derived(
-		rawSpans.reduce(
-			(earliest, span) => Math.min(earliest, preciseTimeMs(span.startTime)),
-			preciseTimeMs(traceStartTime)
-		)
-	);
-	const timelineDuration = $derived(
-		Math.max(
-			traceDuration,
-			...rawSpans.map(
-				(span) => (preciseTimeMs(span.startTime) - traceStart) * 1_000_000 + span.duration
-			),
-			(preciseTimeMs(traceStartTime) - traceStart) * 1_000_000 + traceDuration,
-			1
-		)
-	);
-	const durationMs = $derived(timelineDuration / 1_000_000);
+	function pick(node: SpanNode) {
+		pickedKey = pickedKey === node.key ? null : node.key;
+	}
 
-	let measuredNameWidth = $state(180); // default minimum
-	let containerWidth = $state(0);
+	function jump(node: SpanNode) {
+		pickedKey = node.key;
+		reveal(node);
+	}
 
-	// On a phone a 400px name column would push every bar off screen.
-	const nameColumnWidth = $derived(
-		containerWidth > 0
-			? Math.min(measuredNameWidth, Math.max(140, Math.round(containerWidth * 0.5)))
-			: measuredNameWidth
-	);
-
-	// On a narrow screen the prefix would crowd out the span name. The bar colour and the popover still name the service.
-	const showServiceLabel = $derived(showService && (containerWidth === 0 || containerWidth >= 520));
-
-	function updateNameWidth(width: number) {
-		if (width > 400) {
-			width = 400;
-		}
-		if (width > measuredNameWidth) {
-			measuredNameWidth = width;
+	async function ensureAttributes(node: SpanNode) {
+		const span = node.span;
+		if (!loadAttributes || span.attributes || span.attributesOmitted) return;
+		if (loadingKey === node.key || (failed?.key === node.key && failed.span === span)) return;
+		loadingKey = node.key;
+		try {
+			const result = await loadAttributes(span);
+			loaded = new Map([
+				...loaded,
+				[
+					node.key,
+					{ span, attributes: result.attributes ?? {}, omitted: !!result.attributesOmitted }
+				]
+			]);
+		} catch (e) {
+			console.error(e);
+			failed = { key: node.key, span };
+		} finally {
+			if (loadingKey === node.key) loadingKey = null;
 		}
 	}
 
-	let isHovered = $state(false);
-	let tooltipX = $state(0);
+	$effect(() => {
+		const node = picked;
+		if (node) untrack(() => ensureAttributes(node));
+	});
 
-	function handleMouseEnter(x: number) {
-		isHovered = true;
-		tooltipX = x;
+	const attributeState = $derived(
+		!picked
+			? 'ready'
+			: loadingKey === picked.key
+				? 'loading'
+				: failed?.key === picked.key && failed.span === picked.span
+					? 'failed'
+					: 'ready'
+	);
+
+	const wholeTraceHref = $derived.by(() => {
+		if (!linkTraces) return undefined;
+		if (traceId) return spanTraceHref({ traceId, spanId: '', recordedAt: traceStartTime });
+		return rawSpans.length ? spanTraceHref(rawSpans[0]) : undefined;
+	});
+
+	const hiddenRows = $derived(config.layout === 'tree' ? lines.length - visibleLines.length : 0);
+
+	function onkeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape' && pickedKey && beside && !settingsOpen) pickedKey = null;
 	}
-
-	function handleMouseMove(x: number) {
-		if (isHovered) {
-			tooltipX = x;
-		}
-	}
-
-	function handleMouseLeave() {
-		isHovered = false;
-	}
-
-	let timelineElement = $state<HTMLDivElement>();
 </script>
 
-<div bind:clientWidth={containerWidth}>
-	<ScrollArea orientation="horizontal" class="p-relative rounded-md border border-border">
-		<div class="relative overflow-hidden">
-			<!-- Header -->
-			<div class="flex border-b border-border bg-muted/30">
-				<div
-					class="flex-shrink-0 border-r border-border px-3 py-1.5 text-xs font-medium"
-					style="min-width: {nameColumnWidth}px"
+<svelte:window {onkeydown} bind:innerWidth={windowWidth} />
+
+{#snippet details(node: SpanNode, onclose?: () => void)}
+	<SpanDetails
+		{node}
+		{model}
+		{attributeState}
+		projectName={projectNames?.[node.span.projectId]}
+		traceHref={linkTraces ? spanTraceHref(node.span) : undefined}
+		{missingParentLabel}
+		onpick={jump}
+		{onclose}
+	/>
+{/snippet}
+
+<div bind:this={container} bind:clientWidth={containerWidth}>
+	<!-- The legend, or the time breakdown in its place, and the view controls. -->
+	<div class="mb-2 flex items-center gap-3">
+		{#if config.breakdown}
+			<div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 text-xs">
+				<span class="font-medium">Where the time went</span>
+				<span class="truncate text-muted-foreground"
+					>self time, {formatSpanMs(model.selfMs)} of work in {formatSpanMs(model.totalMs)}</span
 				>
-					<div class="flex items-center justify-between gap-2">
-						<span>Span Name</span>
-						{#if tree.childrenById.size > 0}
-							<span class="flex items-center gap-0.5">
-								<button
-									type="button"
-									class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-									aria-label="Expand all"
-									title="Expand all"
-									onclick={expandAll}
-								>
-									<ChevronsUpDown class="h-3.5 w-3.5" />
-								</button>
-								<button
-									type="button"
-									class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-									aria-label="Collapse all"
-									title="Collapse all"
-									onclick={collapseAll}
-								>
-									<ChevronsDownUp class="h-3.5 w-3.5" />
-								</button>
-							</span>
-						{/if}
-					</div>
-				</div>
-				<div bind:this={timelineElement} class="min-w-[200px] flex-1 px-3 py-1.5">
-					<div class="flex justify-between text-xs text-muted-foreground">
-						<span>0ms</span>
-						<span>{(durationMs / 2).toFixed(0)}ms</span>
-						<span>{durationMs.toFixed(0)}ms</span>
-					</div>
-				</div>
-				<div
-					class="w-[100px] flex-shrink-0 border-l border-border px-3 py-1.5 text-right text-xs font-medium"
-				>
-					Duration
-				</div>
 			</div>
-
-			<!-- Spans -->
-			{#each treeRows.slice(0, visibleRows) as treeRow, i (treeRow.key)}
-				{#key treeRow.span}
-					<SpanRow
-						row={colorIndex(treeRow.span.serviceName, i)}
-						span={treeRow.span}
-						{traceStart}
-						traceDuration={timelineDuration}
-						isOdd={i % 2 === 1}
-						depth={treeRow.depth}
-						hasChildren={treeRow.hasChildren}
-						missingParent={treeRow.missingParent}
-						{missingParentLabel}
-						descendants={treeRow.descendants}
-						errorBelow={treeRow.errorBelow}
-						{loadAttributes}
-						projectName={projectNames?.[treeRow.span.projectId]}
-						showService={showServiceLabel}
-						isSelected={!!selectedSpanId && treeRow.span.spanId === selectedSpanId}
-						traceHref={linkTraces ? spanTraceHref(treeRow.span) : undefined}
-						isCollapsed={collapsed.has(treeRow.key)}
-						onToggle={() => toggleCollapse(treeRow.key)}
-						{nameColumnWidth}
-						{updateNameWidth}
-						spanCellHandleMouseEnter={handleMouseEnter}
-						spanCellHandleMouseMove={handleMouseMove}
-						spanCellHandleMouseLeave={handleMouseLeave}
-					/>
-				{/key}
-			{/each}
-
-			{#if treeRows.length > visibleRows || wholeTraceHref}
-				<div
-					class="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
+		{:else}
+			<div
+				class="flex min-w-0 flex-1 flex-wrap gap-x-3.5 gap-y-1 text-[11px] text-muted-foreground"
+			>
+				{#each model.byType as entry (entry.type)}
+					<span class="inline-flex items-center gap-1.5">
+						<SpanTypeIcon
+							type={entry.type}
+							class="h-3 w-3"
+							style="color: {spanTypeIconColor(entry.type)}"
+						/>
+						{SPAN_TYPE_LABEL[entry.type]}
+						<span class="font-mono opacity-70">{entry.count.toLocaleString()}</span>
+					</span>
+				{/each}
+			</div>
+		{/if}
+		<div class="flex shrink-0 items-center gap-0.5 self-start">
+			{#if config.layout === 'tree' && model.tree.childrenById.size > 0}
+				<button
+					type="button"
+					class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+					title="Expand all"
+					aria-label="Expand all"
+					onclick={expandAll}><ChevronsUpDown class="h-4 w-4" /></button
 				>
-					{#if treeRows.length > visibleRows}
+				<button
+					type="button"
+					class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+					title="Collapse all"
+					aria-label="Collapse all"
+					onclick={collapseAll}><ChevronsDownUp class="h-4 w-4" /></button
+				>
+			{/if}
+			<SpanViewSettings bind:open={settingsOpen} />
+		</div>
+	</div>
+
+	{#if config.breakdown && model.selfMs > 0}
+		<div class="mb-4">
+			<div class="flex h-2.5 gap-px overflow-hidden rounded-full">
+				{#each model.byType as entry (entry.type)}
+					<div
+						style="width: {(entry.selfMs / model.selfMs) * 100}%; background: {SPAN_TYPE_COLOR[
+							entry.type
+						]}"
+					></div>
+				{/each}
+			</div>
+			<div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+				{#each model.byType as entry (entry.type)}
+					<span class="inline-flex items-center gap-1.5">
+						<SpanTypeIcon
+							type={entry.type}
+							class="h-3 w-3"
+							style="color: {spanTypeIconColor(entry.type)}"
+						/>
+						<span>{SPAN_TYPE_LABEL[entry.type]}</span>
+						<span class="font-mono text-muted-foreground"
+							>{Math.round((entry.selfMs / model.selfMs) * 100)}% · {formatSpanMs(
+								entry.selfMs
+							)}</span
+						>
+					</span>
+				{/each}
+			</div>
+		</div>
+	{/if}
+
+	<div class="flex items-stretch">
+		<div class="min-w-0 flex-1">
+			{#if config.layout === 'tree'}
+				<SpanTree
+					{model}
+					lines={visibleLines}
+					{config}
+					{compact}
+					{pickedKey}
+					{selectedKey}
+					traceId={traceId ?? rawSpans[0]?.traceId ?? ''}
+					{missingParentLabel}
+					ontoggle={toggle}
+					onpick={pick}
+				/>
+			{:else}
+				<SpanFlame {model} {pickedKey} {selectedKey} onpick={pick} />
+			{/if}
+
+			{#if hiddenRows > 0 || wholeTraceHref}
+				<div
+					class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground"
+				>
+					{#if hiddenRows > 0}
 						<button
 							type="button"
 							class="cursor-pointer underline underline-offset-2 hover:text-foreground"
 							onclick={() => (visibleRows += ROW_PAGE)}
 						>
-							Show {Math.min(ROW_PAGE, treeRows.length - visibleRows)} more of {treeRows.length -
-								visibleRows} hidden spans
+							Show {Math.min(ROW_PAGE, hiddenRows)} more of {hiddenRows} hidden spans
 						</button>
 					{:else}
 						<span></span>
@@ -274,25 +354,36 @@
 					{/if}
 				</div>
 			{/if}
-
-			{#if isHovered}
-				<div
-					class="pointer-events-none absolute top-[28px] bottom-0 border-l border-border"
-					style="left: {tooltipX + nameColumnWidth}px"
-				></div>
-				<div
-					class="absolute top-[1px] -translate-x-1/2"
-					style="left: {tooltipX + nameColumnWidth}px"
-				>
-					<div
-						class="rounded-md border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground shadow-md"
-					>
-						<div class="font-medium">
-							{Math.round(durationMs * ((tooltipX + 1) / (timelineElement?.clientWidth || 1)))}ms
-						</div>
-					</div>
-				</div>
-			{/if}
 		</div>
-	</ScrollArea>
+		{#if picked && beside}
+			<!-- A rule the height of the chart separates the details, which stay in view while the page scrolls. -->
+			<aside class="ml-4 w-[340px] shrink-0 border-l border-border" aria-label="Span details">
+				<div class="sticky top-4 flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
+					{@render details(picked, () => (pickedKey = null))}
+				</div>
+			</aside>
+		{/if}
+	</div>
 </div>
+
+{#if !beside}
+	<Sheet.Root
+		open={!!picked}
+		onOpenChange={(open) => {
+			if (!open) pickedKey = null;
+		}}
+	>
+		<Sheet.Content
+			side={sheetSide}
+			class={sheetSide === 'bottom'
+				? 'max-h-[85dvh] gap-0 rounded-t-xl pt-4 pr-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+				: 'w-[400px] max-w-[90vw] gap-0 pt-4 pr-3 pb-3 sm:max-w-md'}
+			aria-describedby={undefined}
+		>
+			<Sheet.Title class="sr-only">Span details</Sheet.Title>
+			{#if picked}
+				{@render details(picked)}
+			{/if}
+		</Sheet.Content>
+	</Sheet.Root>
+{/if}

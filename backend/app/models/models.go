@@ -93,6 +93,7 @@ func Init(driver lit.Driver) {
 	lit.RegisterModel[SavedFilter](driver)
 	lit.RegisterModel[SavedFilterListItem](driver)
 	lit.RegisterModel[SdkCapture](driver)
+	lit.RegisterModel[UserPreference](driver)
 
 	for _, register := range ExtensionModelRegistrations {
 		register(driver)

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 vi.mock('$lib/state/timezone.svelte', () => ({ getTimezone: () => 'UTC' }));
+const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
+vi.mock('$lib/api', () => ({ api }));
 import SpanWaterfall from './span-waterfall.svelte';
+import { SPAN_VIEWER_DEFAULTS, spanViewerConfig } from '$lib/state/span-viewer.svelte';
 import type { Span } from '$lib/types/spans';
 
 beforeEach(() => {
@@ -13,27 +16,42 @@ beforeEach(() => {
 			disconnect() {}
 		}
 	);
+	api.get.mockReset();
+	api.put.mockReset().mockResolvedValue({});
 });
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
+	Object.assign(spanViewerConfig, SPAN_VIEWER_DEFAULTS);
 });
 
-it('collapses descendants and keeps siblings visible, then restores the subtree', async () => {
-	const makeSpan = (id: string, parentSpanId?: string): Span => ({
+const T0 = Date.parse('2026-09-17T00:00:00Z');
+
+function makeSpan(id: string, overrides: Partial<Span> & { at?: number; ms?: number } = {}): Span {
+	const { at = 0, ms = 1, ...rest } = overrides;
+	return {
 		spanId: id,
-		parentSpanId,
 		traceId: 'trace',
 		projectId: 'project',
 		name: `span ${id}`,
-		startTime: '2026-09-17T00:00:00Z',
+		startTime: new Date(T0 + at).toISOString(),
 		recordedAt: '',
-		duration: 1_000_000
-	});
+		duration: ms * 1_000_000,
+		...rest
+	};
+}
+
+const window5ms = { traceStartTime: '2026-09-17T00:00:00Z', traceDuration: 5_000_000 };
+
+it('collapses descendants and keeps siblings visible, then restores the subtree', async () => {
 	const { getAllByRole, getByRole, queryByText, getByText } = render(SpanWaterfall, {
-		spans: [makeSpan('01'), makeSpan('02', '01'), makeSpan('03', '02'), makeSpan('04')],
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000
+		spans: [
+			makeSpan('01'),
+			makeSpan('02', { parentSpanId: '01' }),
+			makeSpan('03', { parentSpanId: '02' }),
+			makeSpan('04')
+		],
+		...window5ms
 	});
 	expect(getAllByRole('button', { name: 'Collapse children' })).toHaveLength(2);
 	await fireEvent.click(getAllByRole('button', { name: 'Collapse children' })[0]);
@@ -48,70 +66,41 @@ it('collapses descendants and keeps siblings visible, then restores the subtree'
 	expect(getAllByRole('button', { name: 'Collapse children' })).toHaveLength(2);
 });
 
-it('marks errors, missing parents, the selected span, and names services once there are several', () => {
-	const makeSpan = (id: string, overrides: Partial<Span>): Span => ({
-		spanId: id,
-		traceId: 'trace',
-		projectId: 'project',
-		name: `span ${id}`,
-		startTime: '2026-09-17T00:00:00Z',
-		recordedAt: '',
-		duration: 1_000_000,
-		...overrides
-	});
-	const { getAllByLabelText, getByText, container } = render(SpanWaterfall, {
+it('marks errors, missing parents, the selected span, and bands the services once there are several', async () => {
+	const { getAllByLabelText, getAllByText, getByLabelText, container } = render(SpanWaterfall, {
 		spans: [
 			makeSpan('01', { serviceName: 'web', statusCode: 2 }),
 			makeSpan('02', { serviceName: 'api', parentSpanId: '99' })
 		],
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000,
+		...window5ms,
 		selectedSpanId: '02'
 	});
-	expect(getAllByLabelText('Error')).toHaveLength(1);
+	expect(getAllByText('Error:')).toHaveLength(1);
 	expect(getAllByLabelText('Parent span is unavailable')).toHaveLength(1);
-	expect(getByText('web')).toBeTruthy();
-	expect(getByText('api')).toBeTruthy();
+	expect(getAllByText('web').length).toBeGreaterThan(0);
+	expect(getAllByText('api').length).toBeGreaterThan(0);
 	const selected = container.querySelectorAll('[aria-current="true"]');
 	expect(selected).toHaveLength(1);
 	expect(selected[0].textContent).toContain('span 02');
+	// The span a link points at opens with its details.
+	await waitFor(() =>
+		expect(getByLabelText('Span details').textContent).toContain('Parent span is unavailable.')
+	);
 });
 
 it('leaves the service name out when the whole trace is one service', () => {
 	const { queryByText } = render(SpanWaterfall, {
-		spans: [
-			{
-				spanId: '01',
-				traceId: 'trace',
-				projectId: 'project',
-				name: 'only span',
-				serviceName: 'web',
-				startTime: '2026-09-17T00:00:00Z',
-				recordedAt: '',
-				duration: 1_000_000
-			}
-		],
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000
+		spans: [makeSpan('01', { name: 'only span', serviceName: 'web' })],
+		...window5ms
 	});
 	expect(queryByText('web')).toBeNull();
 });
 
 it('pages a very large trace and links to the whole trace', async () => {
-	const spans: Span[] = Array.from({ length: 620 }, (_, i) => ({
-		spanId: i.toString(16).padStart(16, '0'),
-		traceId: 'abc',
-		projectId: 'project',
-		name: `span ${i}`,
-		startTime: '2026-09-17T00:00:00Z',
-		recordedAt: '',
-		duration: 1_000_000 + i
-	}));
-	const { getByRole, queryByText, getByText } = render(SpanWaterfall, {
-		spans,
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000
-	});
+	const spans: Span[] = Array.from({ length: 620 }, (_, i) =>
+		makeSpan(i.toString(16).padStart(16, '0'), { traceId: 'abc', name: `span ${i}` })
+	);
+	const { getByRole, queryByText, getByText } = render(SpanWaterfall, { spans, ...window5ms });
 	expect(queryByText('span 619')).toBeNull();
 	await fireEvent.click(getByRole('button', { name: /Show 120 more/ }));
 	expect(getByText('span 619')).toBeTruthy();
@@ -122,60 +111,36 @@ it('pages a very large trace and links to the whole trace', async () => {
 
 it('links the whole trace by the trace id and start time of the page it sits on', () => {
 	const { getByRole } = render(SpanWaterfall, {
-		spans: [
-			{
-				spanId: '02',
-				parentSpanId: '01',
-				traceId: 'abc',
-				projectId: 'project',
-				name: 'child',
-				startTime: '2026-09-17T00:00:00.250Z',
-				recordedAt: '',
-				duration: 1_000_000
-			}
-		],
+		spans: [makeSpan('02', { parentSpanId: '01', traceId: 'abc', name: 'child', at: 250 })],
 		traceId: 'abc',
 		rootSpanId: '01',
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000
+		...window5ms
 	});
 	expect(getByRole('link', { name: 'Open the whole trace' }).getAttribute('href')).toBe(
 		'/spans/abc?at=2026-09-17T00%3A00%3A00Z'
 	);
 });
 
-it('has no whole-trace link inside the trace view itself', () => {
-	const { queryByRole } = render(SpanWaterfall, {
-		spans: [
-			{
-				spanId: '01',
-				traceId: 'abc',
-				projectId: 'project',
-				name: 'only span',
-				startTime: '2026-09-17T00:00:00Z',
-				recordedAt: '',
-				duration: 1_000_000
-			}
-		],
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000,
+it('has no whole-trace link inside the trace view itself', async () => {
+	const { queryByRole, getByText, getByLabelText } = render(SpanWaterfall, {
+		spans: [makeSpan('01', { traceId: 'abc', name: 'only span' })],
+		...window5ms,
 		linkTraces: false
 	});
 	expect(queryByRole('link', { name: 'Open the whole trace' })).toBeNull();
+	await fireEvent.click(getByText('only span'));
+	expect(within(getByLabelText('Span details')).queryByRole('link')).toBeNull();
 });
 
 function wideTrace(): Span[] {
-	const make = (id: number, parent?: number, statusCode?: number): Span => ({
-		spanId: id.toString(16).padStart(16, '0'),
-		parentSpanId: parent === undefined ? undefined : parent.toString(16).padStart(16, '0'),
-		traceId: 'abc',
-		projectId: 'project',
-		name: `span ${id}`,
-		startTime: '2026-09-17T00:00:00Z',
-		recordedAt: '',
-		duration: 1_000_000,
-		statusCode
-	});
+	const id = (n: number) => n.toString(16).padStart(16, '0');
+	const make = (n: number, parent?: number, statusCode?: number): Span =>
+		makeSpan(id(n), {
+			traceId: 'abc',
+			name: `span ${n}`,
+			parentSpanId: parent === undefined ? undefined : id(parent),
+			statusCode
+		});
 	return [
 		make(1),
 		make(2, 1),
@@ -187,8 +152,7 @@ function wideTrace(): Span[] {
 it('opens a large trace with its widest node folded into a pill that flags the error inside', async () => {
 	const { getByRole, getByText, queryByText, getAllByLabelText } = render(SpanWaterfall, {
 		spans: wideTrace(),
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000
+		...window5ms
 	});
 	expect(getByText('span 3')).toBeTruthy();
 	expect(queryByText('span 100')).toBeNull();
@@ -199,11 +163,10 @@ it('opens a large trace with its widest node folded into a pill that flags the e
 	expect(getByText('span 100')).toBeTruthy();
 });
 
-it('collapses and expands everything from the header', async () => {
+it('collapses and expands everything from the toolbar', async () => {
 	const { getByRole, getByText, queryByText } = render(SpanWaterfall, {
 		spans: wideTrace(),
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000
+		...window5ms
 	});
 	await fireEvent.click(getByRole('button', { name: 'Collapse all' }));
 	expect(getByText('span 1')).toBeTruthy();
@@ -215,30 +178,86 @@ it('collapses and expands everything from the header', async () => {
 });
 
 it('reveals a selected span inside a folded subtree beyond the first page', async () => {
-	const { findByText, container, rerender } = render(SpanWaterfall, {
+	const { findAllByText, container, rerender } = render(SpanWaterfall, {
 		spans: wideTrace(),
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000
+		...window5ms
 	});
 	await rerender({ selectedSpanId: (699).toString(16).padStart(16, '0') });
-	expect(await findByText('span 699')).toBeTruthy();
+	expect((await findAllByText('span 699')).length).toBeGreaterThan(0);
 	expect(container.querySelector('[aria-current="true"]')?.textContent).toContain('span 699');
 }, 30_000);
+
+it('opens a span beside the chart with its fields, and closes it again', async () => {
+	const { getByText, getByLabelText, queryByLabelText, getByRole } = render(SpanWaterfall, {
+		spans: [
+			makeSpan('01', {
+				name: 'GET /orders',
+				spanKind: 2,
+				serviceName: 'web',
+				scopeName: 'otelgin',
+				ms: 4,
+				attributes: { 'http.response.status_code': '200', 'http.route': '/orders' }
+			}),
+			makeSpan('02', { parentSpanId: '01', name: 'SELECT orders', at: 1, ms: 2, dbStatement: 'x' })
+		],
+		projectNames: { project: 'Backend API' },
+		...window5ms
+	});
+	expect(queryByLabelText('Span details')).toBeNull();
+	await fireEvent.click(getByText('GET /orders'));
+	const details = within(getByLabelText('Span details'));
+	expect(details.getByText(/^Request/).textContent).toContain('200');
+	expect(details.getByText('Backend API')).toBeTruthy();
+	expect(details.getByText('otelgin')).toBeTruthy();
+	expect(details.getByText('Server')).toBeTruthy();
+	expect(details.getByText('http.route')).toBeTruthy();
+	expect(details.getByText('1 child')).toBeTruthy();
+	// 4ms long with a 2ms child inside it.
+	expect(details.getByText('Self time').nextElementSibling?.textContent).toBe('2ms');
+
+	await fireEvent.click(details.getByRole('button', { name: 'Close span details' }));
+	expect(queryByLabelText('Span details')).toBeNull();
+
+	await fireEvent.click(getByText('GET /orders'));
+	expect(getByLabelText('Span details')).toBeTruthy();
+	await fireEvent.keyDown(window, { key: 'Escape' });
+	expect(queryByLabelText('Span details')).toBeNull();
+
+	await fireEvent.click(getByText('GET /orders'));
+	await fireEvent.click(getByRole('button', { name: 'GET /orders' }));
+	expect(queryByLabelText('Span details')).toBeNull();
+});
+
+it('walks to a child and back to the parent from the details, unfolding what hides them', async () => {
+	const { getByText, getByLabelText, getByRole, queryByText } = render(SpanWaterfall, {
+		spans: [
+			makeSpan('01', { name: 'parent', ms: 4 }),
+			makeSpan('02', { parentSpanId: '01', name: 'child', ms: 2 })
+		],
+		...window5ms
+	});
+	await fireEvent.click(getByText('parent'));
+	await fireEvent.click(getByRole('button', { name: 'Collapse children' }));
+	expect(queryByText('child', { selector: '.wf-row button' })).toBeNull();
+	await fireEvent.click(within(getByLabelText('Span details')).getByText('child'));
+	expect(getByText('child', { selector: '.wf-row button' })).toBeTruthy();
+	expect(
+		within(getByLabelText('Span details')).getByText('This span has no attributes.')
+	).toBeTruthy();
+	await fireEvent.click(
+		within(getByLabelText('Span details')).getByRole('button', {
+			name: 'Open the parent span, parent'
+		})
+	);
+	expect(within(getByLabelText('Span details')).getByText('1 child')).toBeTruthy();
+});
 
 it('reloads lazy attributes after a new version of the same span arrives', async () => {
 	const loadAttributes = vi
 		.fn()
 		.mockResolvedValueOnce({ attributes: { version: 'before' } })
 		.mockResolvedValueOnce({ attributes: { version: 'after' } });
-	const span: Span = {
-		spanId: '01',
-		traceId: 'abc',
-		projectId: 'project',
-		name: 'refreshed span',
-		startTime: '2026-09-17T00:00:00Z',
-		recordedAt: '',
-		duration: 1_000_000
-	};
+	const span = makeSpan('01', { traceId: 'abc', name: 'refreshed span' });
 	const { getByText, findByText, queryByText, rerender } = render(SpanWaterfall, {
 		spans: [span],
 		traceStartTime: span.startTime,
@@ -248,35 +267,137 @@ it('reloads lazy attributes after a new version of the same span arrives', async
 	await fireEvent.click(getByText('refreshed span'));
 	expect(await findByText('before')).toBeTruthy();
 	await rerender({ spans: [{ ...span, duration: 2_000_000 }] });
-	await fireEvent.click(getByText('refreshed span'));
 	expect(await findByText('after')).toBeTruthy();
 	expect(queryByText('before')).toBeNull();
 	expect(loadAttributes).toHaveBeenCalledTimes(2);
 });
 
-it("asks for a span's attributes once, when its popover opens", async () => {
+it("asks for a span's attributes once, when it is first opened", async () => {
 	const loadAttributes = vi.fn(async () => ({ attributes: { 'url.path': '/checkout' } }));
-	const { getByText, getAllByText, findByText } = render(SpanWaterfall, {
-		spans: [
-			{
-				spanId: '01',
-				traceId: 'abc',
-				projectId: 'project',
-				name: 'lazy span',
-				startTime: '2026-09-17T00:00:00Z',
-				recordedAt: '',
-				duration: 1_000_000
-			}
-		],
-		traceStartTime: '2026-09-17T00:00:00Z',
-		traceDuration: 5_000_000,
+	const { getByRole, findByText, queryByLabelText } = render(SpanWaterfall, {
+		spans: [makeSpan('01', { traceId: 'abc', name: 'lazy span' })],
+		...window5ms,
 		loadAttributes
 	});
 	expect(loadAttributes).not.toHaveBeenCalled();
-	await fireEvent.click(getByText('lazy span'));
+	const row = getByRole('button', { name: 'lazy span' });
+	await fireEvent.click(row);
 	expect(await findByText('/checkout')).toBeTruthy();
-	// The popover repeats the name, so the row label is the first match.
-	await fireEvent.click(getAllByText('lazy span')[0]);
-	await fireEvent.click(getAllByText('lazy span')[0]);
+	await fireEvent.click(row);
+	expect(queryByLabelText('Span details')).toBeNull();
+	await fireEvent.click(row);
+	expect(await findByText('/checkout')).toBeTruthy();
 	expect(loadAttributes).toHaveBeenCalledTimes(1);
+});
+
+it('refines a span from the attributes it loads: the status beside the name, the type', async () => {
+	const loadAttributes = vi.fn(async () => ({
+		attributes: { 'http.response.status_code': '503', 'db.system.name': 'redis' }
+	}));
+	const { getByRole, getByLabelText, getByTitle, findByText } = render(SpanWaterfall, {
+		spans: [makeSpan('01', { name: 'GET', spanKind: 3 })],
+		...window5ms,
+		loadAttributes
+	});
+	expect(getByTitle('HTTP call')).toBeTruthy();
+	await fireEvent.click(getByRole('button', { name: 'GET' }));
+	expect(await findByText('db.system.name')).toBeTruthy();
+	expect(getByTitle('Cache')).toBeTruthy();
+	expect(within(getByLabelText('Span details')).getByText(/^Cache/).textContent).toContain('503');
+	expect(document.querySelector('.wf-row')?.textContent).toContain('503');
+});
+
+it('says so when the attributes of a span cannot be loaded, and does not ask in a loop', async () => {
+	const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+	const loadAttributes = vi.fn().mockRejectedValue(new Error('boom'));
+	const { getByText, findByText } = render(SpanWaterfall, {
+		spans: [makeSpan('01', { name: 'broken span' })],
+		...window5ms,
+		loadAttributes
+	});
+	await fireEvent.click(getByText('broken span'));
+	expect(await findByText('Attributes could not be loaded for this span.')).toBeTruthy();
+	expect(loadAttributes).toHaveBeenCalledTimes(1);
+	error.mockRestore();
+});
+
+it('shows where the time went in place of the legend when the breakdown is on', () => {
+	spanViewerConfig.breakdown = true;
+	const { getByText, container } = render(SpanWaterfall, {
+		spans: [
+			makeSpan('01', { name: 'GET /orders', spanKind: 2, ms: 4 }),
+			makeSpan('02', { parentSpanId: '01', name: 'SELECT orders', ms: 3, dbStatement: 'x' })
+		],
+		...window5ms
+	});
+	expect(getByText('Where the time went')).toBeTruthy();
+	expect(getByText('self time, 4ms of work in 5ms')).toBeTruthy();
+	expect(container.textContent).toContain('25% · 1ms');
+	expect(container.textContent).toContain('75% · 3ms');
+});
+
+it('draws the flame layout, where a block opens the same details', async () => {
+	spanViewerConfig.layout = 'flame';
+	const { getByRole, getByLabelText, queryByRole } = render(SpanWaterfall, {
+		spans: [
+			makeSpan('01', { name: 'GET /orders', spanKind: 2, ms: 4, statusCode: 2 }),
+			makeSpan('02', { parentSpanId: '01', name: 'SELECT orders', ms: 3, dbStatement: 'x' })
+		],
+		...window5ms,
+		selectedSpanId: '02'
+	});
+	expect(queryByRole('button', { name: 'Collapse all' })).toBeNull();
+	expect(getByRole('button', { name: 'Error: GET /orders, 4ms' })).toBeTruthy();
+	const child = getByRole('button', { name: 'x, 3ms' });
+	expect(child.getAttribute('aria-current')).toBe('true');
+	expect(getByLabelText('Span details').textContent).toContain('SELECT orders');
+	await fireEvent.click(getByRole('button', { name: 'Error: GET /orders, 4ms' }));
+	expect(getByLabelText('Span details').textContent).toMatch(/1\s+child/);
+});
+
+it('applies the view settings from the cog and saves them for the user', async () => {
+	const { getByRole, queryByRole, findByRole, getByText, queryByText } = render(SpanWaterfall, {
+		spans: [makeSpan('01', { name: 'GET /orders', spanKind: 2, ms: 4 })],
+		...window5ms
+	});
+	await fireEvent.click(getByRole('button', { name: 'View settings' }));
+	const apply = await findByRole('button', { name: 'Apply' });
+	expect((apply as HTMLButtonElement).disabled).toBe(true);
+	expect(getByRole('switch', { name: 'Self time' })).toBeTruthy();
+	expect(getByRole('switch', { name: 'Parent box' })).toBeTruthy();
+
+	await fireEvent.click(getByRole('switch', { name: 'Time breakdown' }));
+	await fireEvent.click(getByRole('button', { name: 'Flame' }));
+	// Options that do nothing on the flame layout are left out, not greyed.
+	expect(queryByRole('switch', { name: 'Self time' })).toBeNull();
+	expect(queryByRole('switch', { name: 'Parent box' })).toBeNull();
+	expect(getByRole('switch', { name: 'Time breakdown' })).toBeTruthy();
+	// Nothing changes until Apply.
+	expect(queryByText('Where the time went')).toBeNull();
+	expect(api.put).not.toHaveBeenCalled();
+
+	expect((apply as HTMLButtonElement).disabled).toBe(false);
+	await fireEvent.click(apply);
+	expect(api.put).toHaveBeenCalledWith('/me/preferences/span-viewer', {
+		layout: 'flame',
+		selfTime: false,
+		breakdown: true,
+		parentBox: false
+	});
+	expect(getByText('Where the time went')).toBeTruthy();
+	expect(getByRole('button', { name: 'GET /orders, 4ms' })).toBeTruthy();
+	await waitFor(() => expect(queryByRole('button', { name: 'Apply' })).toBeNull());
+});
+
+it('draws self time and parent boxes when they are on', () => {
+	Object.assign(spanViewerConfig, { selfTime: true, parentBox: true });
+	const { container, getByText } = render(SpanWaterfall, {
+		spans: [
+			makeSpan('01', { name: 'GET /orders', spanKind: 2, ms: 4 }),
+			makeSpan('02', { parentSpanId: '01', name: 'SELECT orders', at: 1, ms: 2, dbStatement: 'x' })
+		],
+		...window5ms
+	});
+	expect(getByText('· 2ms self')).toBeTruthy();
+	expect(container.querySelectorAll('.wf-track > .rounded-\\[3px\\]')).toHaveLength(1);
 });

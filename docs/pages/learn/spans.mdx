@@ -90,15 +90,26 @@ The picker in the chart's corner, **Duration** by default, switches the chart to
 
 ### Filtering from a trace
 
-In any span waterfall, on the trace page, an endpoint request or a task run, click a span to see its attributes. The filter icon beside each attribute opens the span explorer filtered on it, with the same six operators. An attribute holding a number also offers **Chart values**, which opens its chart across the same operation: the same service and span name. The explorer keeps the time range of the page you came from, or else looks at the hour around the span, and searches the span's own project.
+In any span waterfall, on the trace page, an endpoint request or a task run, click a span to open its details. The filter icon beside each attribute opens the span explorer filtered on it, with the same six operators. An attribute holding a number also offers **Chart values**, which opens its chart across the same operation: the same service and span name. The explorer keeps the time range of the page you came from, or else looks at the hour around the span, and searches the span's own project.
 
-<img src="/spans/spans-popover-filter.png" alt="A SELECT orders span opened in a waterfall, with the filter menu of its db.response.returned_rows attribute and Chart values" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/spans/spans-details-filter.png" alt="A SELECT orders span opened in a waterfall, with the filter menu of its db.response.returned_rows attribute and Chart values" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
 ### Saved filters
 
 **Saved filters**, at the right of the filter pills, store the search, its filters and the chart under a name, with or without the time range, exactly as on the [Logs page](/learn/logs#saved-filters). They belong to the project and are shared with everyone who can open it, and each page keeps its own list.
 
 <img src="/spans/spans-saved-filters.png" alt="The saved filters menu of the Spans page, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+
+## Reading a waterfall
+
+Every waterfall, on the trace page, an endpoint request, a task run or an AI trace, is the same viewer.
+
+- **Types.** Each span has an icon and a color for what it is: a request served, an outgoing HTTP call, a database statement, a cache command, a queue message, your own code, or, in an AI trace, the agent, a model call, a tool, embeddings or a guardrail. A failed span is red and hatched, and an HTTP span shows its status code beside its name.
+- **Services.** Once a trace crosses services, its rows are tinted per service and each hop into another service is labelled.
+- **Details.** Click a span to open its timing, its self time (the time not covered by its children), its service, kind, status and scope, its parent and children, and its attributes. Click the icon of a span to fold what it contains.
+- **View settings.** The cog switches between **Tree** and **Flame** and turns on **Self time** (the solid part of a bar is the span's own work, the faded part is waiting on children), **Time breakdown** (where the time went, by span type) and **Parent box** (a box behind everything a span contains). **Apply** saves the choice to your account, so every trace opens the way you left it, in any browser.
+
+On a phone a row is two lines, the name above its bar, and the details open in a sheet.
 
 ## What spans are good for
 

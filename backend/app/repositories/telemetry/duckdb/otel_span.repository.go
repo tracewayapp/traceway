@@ -75,15 +75,15 @@ func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []m
 
 var OtelSpanRepository = &otelSpanRepository{}
 
-func scanDuckdbTopology(rows *sql.Rows, withStatement bool) ([]models.OtelSpan, error) {
+func scanDuckdbTopology(rows *sql.Rows, withPreviews bool) ([]models.OtelSpan, error) {
 	result := make([]models.OtelSpan, 0)
 	for rows.Next() {
 		var span models.OtelSpan
 		var nanos uint64
 		columns := []any{&span.ProjectId, &span.TraceId, &span.SpanId, &span.ParentSpanId,
 			&span.Name, &span.Duration, &span.SpanKind, &span.StatusCode, &span.ServiceName, &span.ScopeName, &nanos, &span.RecordedAt}
-		if withStatement {
-			columns = append(columns, &span.DbStatement)
+		if withPreviews {
+			columns = append(columns, &span.DbStatement, &span.HttpStatus)
 		}
 		if err := rows.Scan(columns...); err != nil {
 			return nil, err
@@ -109,8 +109,10 @@ func (r *otelSpanRepository) FindTraceTopology(ctx context.Context, lookups []sh
 
 const duckdbStatementPreview = `substr(coalesce(json_extract_string(span_attributes, '$."db.query.text"'), json_extract_string(span_attributes, '$."db.statement"'), ''), 1, 240)`
 
+const duckdbHttpStatus = `substr(coalesce(json_extract_string(span_attributes, '$."http.response.status_code"'), json_extract_string(span_attributes, '$."http.status_code"'), ''), 1, 8)`
+
 func (r *otelSpanRepository) FindTraceOutline(ctx context.Context, lookups []shared.SpanLookup) ([]models.OtelSpan, error) {
-	query, args := shared.OtelOutlineQuery(lookups, true, duckdbStatementPreview, duckdbOtelCodec.Time)
+	query, args := shared.OtelOutlineQuery(lookups, true, duckdbStatementPreview, duckdbHttpStatus, duckdbOtelCodec.Time)
 	rows, err := db.TelemetryDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

@@ -28,7 +28,7 @@ Instrumentation supplies telemetry. Dashboards visualize it; project alert rules
 
 Use a write credential and an organization whose admin enabled Agent Access. Project writes require the caller's project write role; organization configuration requires owner/admin. Any member can create schedule overrides; deleting one requires its creator, covering user or an admin. Personal contacts and notification chains belong only to the authenticated person. Acknowledging and resolving pages need project read access, but agent calls still need a write credential and the organization opt-in.
 
-Only make changes the user requested. Inspect the current configuration, preserve unrelated settings, state the intended change, then apply it. Existing authorization covers the requested work; do not repeatedly ask for permission. In noninteractive CLI calls use `--yes`.
+Only make changes the user requested. Inspect the current configuration, preserve unrelated settings, state the intended change, then apply it. Existing authorization covers the requested work; do not repeatedly ask for permission. In noninteractive CLI calls use `--yes`. Testing a channel or contact sends a real notification; testing an escalation channel opens a real page. Do not test delivery merely to verify that configuration saved.
 
 ### When to ask before you change something
 
@@ -47,7 +47,7 @@ Working out the likely answer yourself does not replace the question while someo
 
 Put the finding in the question, so one word answers it: "Two rules match 'the disk alert': `Disk > 90% (db hosts)` fired six times today, `Disk > 80% (all hosts)` has not fired this week. Snooze the first for an hour and leave the second?"
 
-Ask the way the session offers: the user in a conversation, the operator command an unattended task gives you. Only when nobody can be asked, make the part of the change that fits every reading, leave the rest alone, and report what you left with the command that would finish it. Testing a channel or contact sends a real notification; testing an escalation channel opens a real page. Do not test delivery merely to verify that configuration saved.
+Ask the way the session offers: the user in a conversation, the operator command an unattended task gives you. Only when nobody can be asked, make the part of the change that fits every reading, leave the rest alone, and report what you left with the command that would finish it.
 
 Read back the result and report the effect and any remaining verification. One read that shows the new state is the verification: do not repeat the investigation after the change. A 403 is a policy decision: explain whether the credential, organization opt-in or caller role blocked it; do not bypass it. Agent writes are audited. Treat channel/contact configuration as sensitive: do not echo tokens or webhook URLs into summaries.
 

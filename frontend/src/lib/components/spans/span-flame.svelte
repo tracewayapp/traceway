@@ -22,7 +22,7 @@
 		model: SpanModel;
 		pickedKey: string | null;
 		selectedKey: string | null;
-		onpick: (node: SpanNode) => void;
+		onpick: (node: SpanNode, byKeyboard?: boolean) => void;
 	};
 	let { model, pickedKey, selectedKey, onpick }: Props = $props();
 
@@ -123,7 +123,7 @@
 				data-span-key={node.key}
 				onmouseenter={() => (hovered = node)}
 				onmouseleave={() => (hovered = null)}
-				onclick={() => onpick(node)}
+				onclick={(event) => onpick(node, event.detail === 0)}
 			>
 				{#if px > 22}
 					<SpanTypeIcon type={node.type} kind={node.span.spanKind} class="h-3 w-3 shrink-0" />

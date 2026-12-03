@@ -38,7 +38,8 @@
 		traceId: string;
 		missingParentLabel: string;
 		ontoggle: (node: SpanNode) => void;
-		onpick: (node: SpanNode) => void;
+		// byKeyboard: the click came from Enter or Space on the row's button, not from a pointer.
+		onpick: (node: SpanNode, byKeyboard?: boolean) => void;
 	};
 	let {
 		model,
@@ -321,7 +322,7 @@
 					: ''}"
 				aria-current={selectedKey === node.key ? 'true' : undefined}
 				data-span-key={node.key}
-				onclick={() => onpick(node)}
+				onclick={(event) => onpick(node, event.detail === 0)}
 			>
 				{#if bands && node.service}
 					<span

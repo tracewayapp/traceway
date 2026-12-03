@@ -64,6 +64,7 @@
 	<a
 		bind:this={ref}
 		data-slot="button"
+		data-variant={variant}
 		class={cn(buttonVariants({ variant, size }), className)}
 		{...disabled
 			? { 'aria-disabled': true, role: 'link', tabindex: -1 }
@@ -76,6 +77,7 @@
 	<button
 		bind:this={ref}
 		data-slot="button"
+		data-variant={variant}
 		class={cn(buttonVariants({ variant, size }), className)}
 		{type}
 		{disabled}

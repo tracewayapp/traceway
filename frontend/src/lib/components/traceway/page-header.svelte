@@ -31,6 +31,7 @@
 			<div class="min-w-0">
 				<div class="flex flex-wrap items-center gap-2">
 					<h1
+						data-slot="page-title"
 						class="min-w-0 text-3xl font-semibold tracking-tight text-balance [overflow-wrap:anywhere]"
 					>
 						{title}

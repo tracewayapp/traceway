@@ -430,7 +430,9 @@
 				class="ml-4 w-[340px] shrink-0 border-l border-border outline-none"
 				aria-label="Span details"
 			>
-				<div class="sticky top-4 flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
+				<div
+					class="sticky top-4 flex max-h-[calc(var(--app-scroll-height)-2rem)] flex-col overflow-hidden"
+				>
 					{@render details(picked, closeDetails)}
 				</div>
 			</aside>

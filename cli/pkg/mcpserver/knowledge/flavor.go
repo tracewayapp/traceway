@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // Flavor selects who a chunk is rendered for. The chunks are written once;
@@ -42,6 +43,25 @@ var verbatim = map[string]bool{
 // Render returns the named chunk in the given flavor. It panics on a missing
 // chunk or malformed markers: both are build defects, which TestEveryChunkRendersInBothFlavors catches.
 func Render(name string, f Flavor) string {
+	key := renderKey{name, f}
+	if text, ok := rendered.Load(key); ok {
+		return text.(string)
+	}
+	text := render(name, f)
+	rendered.Store(key, text)
+	return text
+}
+
+type renderKey struct {
+	name   string
+	flavor Flavor
+}
+
+// The backend builds a server per MCP session and every one reads all of its
+// chunks, which never change after the build.
+var rendered sync.Map
+
+func render(name string, f Flavor) string {
 	b, err := FS.ReadFile(name)
 	if err != nil {
 		panic("mcpserver knowledge: missing embedded chunk " + name + ": " + err.Error())

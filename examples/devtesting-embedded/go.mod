@@ -20,7 +20,7 @@ require (
 
 require (
 	github.com/oschwald/maxminddb-golang/v2 v2.4.1 // indirect
-	github.com/tracewayapp/traceway/cli/v2 v2.0.11 // indirect
+	github.com/tracewayapp/traceway/cli/v2 v2.1.2 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

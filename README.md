@@ -237,6 +237,7 @@ Traceway supports both OpenTelemetry GenAI and OpenInference over OTLP/HTTP. Mod
 <tbody>
 <tr>
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/learn/ai-tracing"><img src="./docs/public/otel.png" height="28" alt="OpenTelemetry GenAI" /><br/><b>OTel GenAI</b></a></td>
+<td align="center" width="150"><a href="https://openinf.dev/"><img src="./docs/public/openinference.png" height="28" alt="OpenInference" /><br/><b>OpenInference</b></a></td>
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/client/openrouter"><img src="./docs/public/openrouter.png" height="28" alt="OpenRouter" style="filter: contrast(0.5);" /><br/><b>OpenRouter</b></a></td>
 </tr>
 </tbody>

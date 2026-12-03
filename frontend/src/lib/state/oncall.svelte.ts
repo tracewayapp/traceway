@@ -473,3 +473,41 @@ class OncallState {
 }
 
 export const oncallState = new OncallState();
+
+export interface PolicyTargetOption {
+	id: number;
+	label: string;
+}
+
+// An escalation chain names its targets through these labels, keyed `type:id`; a target with no
+// label is shown as `type #id`.
+export function policyTargetLabels(
+	options: Partial<Record<PolicyTargetType, PolicyTargetOption[]>>
+): Record<string, string> {
+	const labels: Record<string, string> = {};
+	for (const [type, list] of Object.entries(options)) {
+		for (const option of list ?? []) {
+			labels[`${type}:${option.id}`] = option.label;
+		}
+	}
+	return labels;
+}
+
+// The alert channels a policy step can target: every channel of the organization's projects
+// except escalation channels, labelled with its project.
+export async function channelTargetOptions(organizationId: number): Promise<PolicyTargetOption[]> {
+	const orgProjects = projectsState.projects.filter((p) => p.organizationId === organizationId);
+	const results = await Promise.all(
+		orgProjects.map((project) =>
+			api
+				.get('/notification-channels', { projectId: project.id })
+				.then((res) =>
+					((res.channels || []) as { id: number; name: string; channelType: string }[])
+						.filter((ch) => ch.channelType !== 'escalation')
+						.map((ch) => ({ id: ch.id, label: `${project.name}: ${ch.name}` }))
+				)
+				.catch(() => [] as PolicyTargetOption[])
+		)
+	);
+	return results.flat();
+}

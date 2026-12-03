@@ -7,7 +7,14 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
 	import { projectsState } from '$lib/state/projects.svelte';
-	import { type PageDetailResponse, type PageNotification } from '$lib/state/oncall.svelte';
+	import {
+		channelTargetOptions,
+		oncallState,
+		policyTargetLabels,
+		type PageDetailResponse,
+		type PageNotification,
+		type PolicyTargetOption
+	} from '$lib/state/oncall.svelte';
 	import { formatDateTime, formatRelativeTimeAgo } from '$lib/utils/formatters';
 	import { runPageAction } from './page-actions';
 	import PageBadges from '$lib/components/traceway/page-badges.svelte';
@@ -28,6 +35,32 @@
 	let actionLoading = $state(false);
 
 	const pageData = $derived(detail?.page ?? null);
+
+	// Schedules and teams are loaded by the on-call page; user names come with the page detail.
+	let channelOptions = $state<PolicyTargetOption[]>([]);
+	const targetLabels = $derived(
+		policyTargetLabels({
+			schedule: oncallState.schedules.map((s) => ({ id: s.id, label: s.name })),
+			team: oncallState.teams.map((t) => ({ id: t.id, label: t.name })),
+			user: Object.entries(detail?.users ?? {}).map(([id, name]) => ({
+				id: Number(id),
+				label: name
+			})),
+			channel: channelOptions
+		})
+	);
+
+	// Channel names cost a request per project, so they are fetched only for a chain that has one.
+	$effect(() => {
+		const page = pageData;
+		const targetsChannel = page?.policySnapshot?.steps?.some((step) =>
+			step.targets.some((target) => target.type === 'channel')
+		);
+		if (!page || !targetsChannel) return;
+		channelTargetOptions(page.organizationId).then((options) => {
+			channelOptions = options;
+		});
+	});
 
 	let loadSeq = 0;
 
@@ -173,6 +206,7 @@
 					<div class="text-xs text-muted-foreground">Escalation chain</div>
 					<EscalationChain
 						definition={pageData.policySnapshot}
+						labels={targetLabels}
 						currentLevel={pageData.escalationLevel >= 0 ? pageData.escalationLevel : null}
 					/>
 					{#if pageData.status === 'open' && pageData.nextEscalationAt === null && pageData.escalationLevel >= 0}

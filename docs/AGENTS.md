@@ -1,5 +1,10 @@
 # AGENTS.md - Docs
 
+## Theme
+
+- **Masthead, light and dark.** The look comes from the sales PDFs (`traceway-marketing`): a solid cobalt `#1f4fe0` top bar in both modes, paper with navy headings in light, black in dark, 1px lines instead of filled boxes, Inter for everything but code. The docs follow the reader's system setting until they pick System, Light or Dark in the masthead switch (`components/ThemeToggle.jsx`, wired through `navbar.extraContent`; the choice is stored under `traceway-docs-theme`). Nextra's own switch stays off (`darkMode: false`).
+- **Colors are tokens.** `styles/custom.css` defines every token twice: light values on `:root`, dark values on `html[class~="dark"]`. A component takes its colors from them (`--ink-*` surfaces, `--fg-*` text, `--hair*` lines, `--a1` cobalt fills, `--a2` link text), never from a literal that only works in one mode. White on the masthead is the exception, because the bar is cobalt in both modes. Check a change in both modes.
+
 ## Navbar
 
 - The header navbar items must always be aligned to the left (next to the logo), not centered or spread across the header. This is achieved via CSS in `styles/custom.css`.

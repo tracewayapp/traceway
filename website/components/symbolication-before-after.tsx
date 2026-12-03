@@ -100,7 +100,7 @@ export function SymbolicationBeforeAfter() {
                 className="flex flex-wrap items-baseline gap-x-3 px-5 py-3"
                 style={{
                   borderTop: i > 0 ? "1px solid var(--hair)" : "none",
-                  borderLeft: `3px solid ${f.top ? "var(--a2)" : "var(--ink-5)"}`,
+                  borderLeft: `3px solid ${f.top ? "var(--cobalt)" : "var(--ink-5)"}`,
                   overflowWrap: "anywhere",
                 }}
               >

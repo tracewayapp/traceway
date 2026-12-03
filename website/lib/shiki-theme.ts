@@ -56,7 +56,7 @@ const tokenColors: RawThemeSetting[] = [
         "meta.function-call.generic",
         "variable.function",
       ],
-      settings: { foreground: "#00d4ff" },
+      settings: { foreground: "#7b98ff" },
     },
     {
       scope: [
@@ -67,7 +67,7 @@ const tokenColors: RawThemeSetting[] = [
         "entity.other.inherited-class",
         "storage.type.class",
       ],
-      settings: { foreground: "#00d4ff" },
+      settings: { foreground: "#7b98ff" },
     },
     {
       scope: [
@@ -88,7 +88,7 @@ const tokenColors: RawThemeSetting[] = [
     },
     {
       scope: ["support.type.property-name.json"],
-      settings: { foreground: "#00d4ff" },
+      settings: { foreground: "#7b98ff" },
     },
     {
       scope: ["meta.tag", "entity.name.tag", "punctuation.definition.tag"],
@@ -117,7 +117,7 @@ const tokenColors: RawThemeSetting[] = [
         "entity.name.type.class.dart",
         "storage.type.annotation.dart",
       ],
-      settings: { foreground: "#00d4ff" },
+      settings: { foreground: "#7b98ff" },
     },
 ];
 

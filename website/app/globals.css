@@ -30,9 +30,12 @@
   --fg-2: #8a93a6;
   --fg-3: #5a6374;
 
-  /* Accent: Electric Indigo palette */
+  /* Accent: Electric Indigo palette, with the docs' cobalt as the blue.
+     --cobalt fills (bars, underlines, borders); --a2 is cobalt text, lighter
+     on dark surfaces because #1f4fe0 is only 3.3:1 on black (as in the docs). */
   --a1: #7c5cff;
-  --a2: #00d4ff;
+  --cobalt: #1f4fe0;
+  --a2: #7b98ff;
   --a3: #ff4d8d;
   --a4: #ffd166;
   --ok: #22e0a8;
@@ -49,11 +52,11 @@
   --series-7: #9085e9;
   --series-8: #e66767;
 
-  /* Dashboard blue family, shared with the docs restyle. Used for links
-     site-wide and as the blog band's accent. */
-  --blue: oklch(0.623 0.214 259.815);
-  --blue-bright: oklch(0.707 0.165 254.624);
-  --blue-deep: oklch(0.546 0.245 262.881);
+  /* The docs' cobalt family. Used for links site-wide and as the blog band's
+     accent: --blue and --blue-bright are text, --blue-deep fills. */
+  --blue: #7b98ff;
+  --blue-bright: #7b98ff;
+  --blue-deep: #1f4fe0;
 
   /* Fonts are self-hosted through @fontsource (imported in layout.tsx): fetching
      them from Google Fonts at build time made the deploy depend on its response. */
@@ -138,6 +141,7 @@
   --color-fg-3: var(--fg-3);
   --color-a1: var(--a1);
   --color-a2: var(--a2);
+  --color-cobalt: var(--cobalt);
   --color-a3: var(--a3);
   --color-a4: var(--a4);
   --color-blue: var(--blue);
@@ -300,7 +304,9 @@
     --fg-1: #353d4e;
     --fg-2: #5d6678;
     --fg-3: #8a93a6;
-    --a2: #0080b3;
+    --a2: #1f4fe0;
+    --blue: #1f4fe0;
+    --blue-bright: #1f4fe0;
     --a4: #9a7b1a;
     --ok: #0c9d6e;
     --crit: #d63b41;
@@ -327,7 +333,9 @@
     --fg-1: #c9d0dd;
     --fg-2: #8a93a6;
     --fg-3: #5a6374;
-    --a2: #00d4ff;
+    --a2: #7b98ff;
+    --blue: #7b98ff;
+    --blue-bright: #7b98ff;
     --ok: #22e0a8;
     color-scheme: dark;
     background: var(--ink-1);
@@ -345,7 +353,9 @@
     --fg-1: #c9d0dd;
     --fg-2: #8a93a6;
     --fg-3: #5a6374;
-    --a2: #00d4ff;
+    --a2: #7b98ff;
+    --blue: #7b98ff;
+    --blue-bright: #7b98ff;
     --ok: #22e0a8;
     color-scheme: dark;
     box-shadow: 0 24px 48px -28px rgba(10, 14, 24, 0.35);
@@ -699,7 +709,7 @@
     display: inline-block;
     width: 8px;
     height: 14px;
-    background: var(--a2);
+    background: var(--cobalt);
     vertical-align: -2px;
     animation: blink 1.2s steps(2) infinite;
   }

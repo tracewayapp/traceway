@@ -293,24 +293,24 @@
 	<Card.Content class="space-y-6">
 		<!-- Event Details -->
 		<div class="grid grid-cols-2 gap-4 {isFrontend ? 'md:grid-cols-2' : 'md:grid-cols-4'}">
-			<div class="space-y-1">
+			<div class="min-w-0 space-y-1">
 				<p class="text-sm text-muted-foreground">Recorded At</p>
 				<p class="font-mono text-sm">{formatDateTime(occurrence.recordedAt, { timezone: tz })}</p>
 			</div>
 			{#if !isFrontend}
-				<div class="space-y-1">
+				<div class="min-w-0 space-y-1">
 					<p class="text-sm text-muted-foreground">Server</p>
 					<p class="font-mono text-sm">{occurrence.serverName || '-'}</p>
 				</div>
 			{/if}
-			<div class="space-y-1">
+			<div class="min-w-0 space-y-1">
 				<p class="text-sm text-muted-foreground">Version</p>
 				<p class="font-mono text-sm">{occurrence.appVersion || '-'}</p>
 			</div>
 			{#if !isFrontend}
-				<div class="space-y-1">
+				<div class="min-w-0 space-y-1">
 					<p class="text-sm text-muted-foreground">Trace</p>
-					<p class="font-mono text-sm">{occurrence.traceId || '-'}</p>
+					<p class="font-mono text-sm break-all">{occurrence.traceId || '-'}</p>
 				</div>
 			{/if}
 		</div>

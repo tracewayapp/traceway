@@ -307,6 +307,12 @@ Two-tier system:
 - **Build**: Vite 7, static adapter with SPA fallback
 - **SSR**: Disabled - pure client-side SPA (`ssr = false` in `+layout.ts`)
 
+### App Shell and Theme
+
+The page is a rounded panel inside the sidebar's frame (shadcn's `inset` sidebar variant) in both themes. From the `md` breakpoint up the panel scrolls, not the window: `<main data-app-scroll>` in `routes/+layout.svelte` is the scroll container, so the frame and the header stay put. Code must not read `window.scrollY` or size things with `100vh`: sticky panels use `var(--app-scroll-height)` (the visible height of the scroll area, defined in `layout.css`). `lib/utils/panel-scroll.ts` does what the browser does for the window: a new page opens at the top, a query-only change keeps the position, Back/Forward restore it, and the scroll keys work while focus is on the page. Phones keep window scrolling.
+
+Dark mode is the "Layered" theme in the `.dark` blocks of `routes/layout.css`: depth from lightness (`--ink-0` frame, `--ink-1` page, `--ink-2` cards, `--ink-3` popovers), off-white text, a calmer cobalt (`--cobalt`), Okabe-Ito chart series, and its own values for Tailwind's red/green/amber/blue (the `-600` shades stay dark enough for white text). Its component rules hook onto `data-app-header`, `data-app-scroll`, `data-slot="page-title"`, `data-slot="table-frame"` and `Button`'s `data-variant`. Light mode keeps the `:root` tokens.
+
 ### Project Structure
 ```
 frontend/

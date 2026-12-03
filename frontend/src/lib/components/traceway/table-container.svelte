@@ -17,7 +17,7 @@
 
 <!-- Wide tables scroll inside this container instead of squishing their columns
      or silently clipping them at the viewport edge. -->
-<div class={cn('overflow-x-auto rounded-md border', className)}>
+<div data-slot="table-frame" class={cn('overflow-x-auto rounded-md border', className)}>
 	<div style:min-width={empty ? undefined : minWidth}>
 		{@render children()}
 	</div>

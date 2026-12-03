@@ -17,17 +17,24 @@
    ============================================================= */
 
 :root {
-	/* Dark surface scale, consumed by the .dark alias block */
-	--ink-0: #0b0d16;
-	--ink-1: #0f1220;
-	--ink-2: #151a2c;
-	--ink-3: #1b2138;
-	--ink-4: #252c47;
-	--ink-5: #313a5b;
-	--fg-0: #f4f6fc;
-	--fg-1: #cbd2e4;
-	--fg-2: #929bb4;
-	--fg-3: #5f6780;
+	/* Dark surface scale, consumed by the .dark alias block. Each step up is a
+	   surface raised one level: frame, page, card, popover, hover. */
+	--ink-0: #0f1013;
+	--ink-1: #16171b;
+	--ink-2: #1c1d22;
+	--ink-3: #24252b;
+	--ink-4: #2c2d34;
+	--ink-5: #383a42;
+	--fg-0: #ececef;
+	--fg-1: #c6c7ce;
+	--fg-2: #9294a0;
+	--fg-3: #62646d;
+
+	/* Cobalt calmed for dark surfaces: fills carry white text at 5.5:1. */
+	--cobalt: #3d5fd6;
+	--cobalt-hover: #4a6ae0;
+	--cobalt-text: #93a9f5;
+	--cobalt-bright: #7f98ef;
 
 	/* Accent family — shared by both modes */
 	--blue: oklch(0.623 0.214 259.815);
@@ -103,38 +110,42 @@
 }
 
 /* =============================================================
-   .dark — ink surfaces with vivid accents
+   .dark — Layered: the sidebar is a recessed frame, the page a panel
+   raised above it, cards and menus raised above the page. Depth comes
+   from lightness, not outlines. Text is never pure white.
    ============================================================= */
 
 .dark {
-	--background: var(--ink-0);
+	--background: var(--ink-1);
 	--foreground: var(--fg-0);
 	--card: var(--ink-2);
 	--card-foreground: var(--fg-0);
 	--popover: var(--ink-3);
 	--popover-foreground: var(--fg-0);
-	--primary: var(--blue-deep);
-	--primary-foreground: oklch(0.985 0.003 255);
+	--primary: var(--cobalt);
+	--primary-foreground: #fff;
 	--secondary: var(--ink-3);
 	--secondary-foreground: var(--fg-0);
 	--muted: var(--ink-3);
 	--muted-foreground: var(--fg-2);
 	--accent: var(--ink-4);
 	--accent-foreground: var(--fg-0);
-	--destructive: var(--crit);
-	--border: oklch(1 0 0 / 8%);
-	--input: oklch(1 0 0 / 12%);
-	--ring: oklch(0.707 0.165 254.624 / 70%);
-	--chart-1: var(--blue-bright);
-	--chart-2: oklch(0.68 0.12 182.5);
-	--chart-3: oklch(0.72 0.156 70.08);
-	--chart-4: oklch(0.67 0.241 354.31);
-	--chart-5: oklch(0.645 0.208 292.72);
-	--chart-6: oklch(0.69 0.189 47.6);
-	--chart-7: oklch(0.68 0.149 237.32);
-	--chart-8: oklch(0.69 0.15 162.48);
-	--brand: var(--blue-bright);
-	--trend-bar: var(--blue-bright);
+	--destructive: oklch(0.66 0.21 33);
+	--border: rgb(255 255 255 / 7%);
+	--input: rgb(255 255 255 / 11%);
+	--ring: rgb(127 152 239 / 70%);
+	/* Okabe-Ito, the colour-blind-safe series set, lifted for charcoal. */
+	--chart-1: #56b4e9;
+	--chart-2: #e69f00;
+	--chart-3: #2bc29a;
+	--chart-4: #cc79a7;
+	--chart-5: #d8cc45;
+	--chart-6: #ef6a1f;
+	--chart-7: #5c9fe0;
+	--chart-8: #b0b0b0;
+	--brand: var(--cobalt-bright);
+	/* Issue trend bars are errors, so they take the error colour. */
+	--trend-bar: oklch(0.62 0.17 33);
 	--log-fatal: oklch(0.5 0.19 27);
 	--log-error: oklch(0.68 0.19 22.22);
 	--log-warn: oklch(0.8 0.165 85);
@@ -142,15 +153,104 @@
 	--log-debug: oklch(0.55 0.2 293);
 	--log-trace: oklch(0.62 0.04 257);
 	--log-unknown: oklch(0.48 0 0);
-	--log-empty: oklch(1 0 0 / 10%);
-	--sidebar: var(--ink-1);
+	--log-empty: rgb(255 255 255 / 7%);
+	--sidebar: var(--ink-0);
 	--sidebar-foreground: var(--fg-1);
-	--sidebar-primary: var(--blue-deep);
-	--sidebar-primary-foreground: oklch(0.985 0.003 255);
-	--sidebar-accent: var(--blue-deep);
-	--sidebar-accent-foreground: oklch(0.985 0.003 255);
-	--sidebar-border: oklch(1 0 0 / 6%);
-	--sidebar-ring: oklch(0.707 0.165 254.624 / 70%);
+	--sidebar-primary: var(--cobalt);
+	--sidebar-primary-foreground: #fff;
+	--sidebar-accent: var(--cobalt);
+	--sidebar-accent-foreground: #fff;
+	--sidebar-border: transparent;
+	--sidebar-ring: rgb(127 152 239 / 70%);
+
+	/* Status colours for dark: red and green differ in lightness as well
+	   as hue, so they stay apart under red-green colour blindness. The 600
+	   shades fill buttons and badges that carry white text, so they stay
+	   dark enough for it (about 4.5:1). */
+	--color-red-400: oklch(0.72 0.19 33);
+	--color-red-500: oklch(0.66 0.21 33);
+	--color-red-600: oklch(0.55 0.2 33);
+	--color-green-400: oklch(0.85 0.15 168);
+	--color-green-500: oklch(0.8 0.15 168);
+	--color-green-600: oklch(0.56 0.12 165);
+	--color-amber-400: oklch(0.87 0.16 88);
+	--color-amber-500: oklch(0.83 0.16 82);
+	--color-blue-400: oklch(0.76 0.13 240);
+	--color-blue-500: oklch(0.7 0.15 245);
+	--color-pink-400: oklch(0.72 0.2 33);
+}
+
+/* The visible height of the app's scrolling area: the window below md, the
+   page panel under its header from md up (16px of frame, 2px of border and
+   the 48px header). Sticky panels size themselves with it. */
+:root {
+	--app-scroll-height: 100vh;
+}
+@media (min-width: 48rem) {
+	:root {
+		--app-scroll-height: calc(100svh - 4rem - 2px);
+	}
+}
+
+/* The app header paints its own background, so inside the inset layout it
+   takes the panel's rounded top corners instead of squaring them off. */
+[data-slot='sidebar-inset'] > [data-app-header] {
+	border-top-left-radius: inherit;
+	border-top-right-radius: inherit;
+}
+
+/* Unlayered on purpose, so these sit above Tailwind's utilities. */
+.dark {
+	& [data-slot='sidebar-wrapper'] {
+		background: var(--ink-0);
+	}
+	& [data-slot='sidebar-inset'] {
+		background: var(--ink-1);
+		border: 1px solid rgb(255 255 255 / 5%);
+		box-shadow:
+			0 1px 0 rgb(255 255 255 / 3%) inset,
+			0 12px 40px -16px rgb(0 0 0 / 70%);
+	}
+	& [data-app-header] {
+		border-bottom-color: rgb(255 255 255 / 5%);
+	}
+	& [data-slot='card'],
+	& [data-slot='table-frame'] {
+		background: var(--ink-2);
+		border-color: transparent;
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 4.5%),
+			0 1px 2px rgb(0 0 0 / 35%);
+	}
+	& [data-slot='card'] [data-slot='table-frame'] {
+		background: transparent;
+		box-shadow: none;
+	}
+	& [data-slot='popover-content'],
+	& [data-slot='dropdown-menu-content'],
+	& [data-slot='select-content'],
+	& [data-slot='alert-dialog-content'],
+	& [data-slot='sheet-content'] {
+		border-color: rgb(255 255 255 / 8%);
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 6%),
+			0 16px 48px -12px rgb(0 0 0 / 80%);
+	}
+	& [data-sidebar='menu-button'][data-active='true'] {
+		box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+	}
+	& [data-slot='button'][data-variant='default']:hover {
+		background: var(--cobalt-hover);
+	}
+	& .text-primary {
+		color: var(--cobalt-text);
+	}
+	& [data-tabs-list] {
+		background: var(--ink-0);
+	}
+	& [data-slot='page-title'] {
+		letter-spacing: -0.02em;
+	}
 }
 
 @theme inline {
@@ -265,10 +365,7 @@
 		background: var(--ink-0);
 	}
 	html.dark body {
-		background:
-			radial-gradient(1100px 600px at 88% -12%, oklch(0.623 0.214 259.815 / 10%), transparent 60%),
-			radial-gradient(800px 500px at -8% 15%, oklch(0.715 0.143 215.221 / 5%), transparent 60%),
-			var(--ink-0);
+		background: var(--ink-0);
 	}
 
 	html.dark h1,

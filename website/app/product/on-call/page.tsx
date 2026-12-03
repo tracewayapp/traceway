@@ -71,7 +71,9 @@ export default function OnCallPage() {
             ]}
             image={{
               src: "/images/oncall-pages.png",
-              alt: "The Traceway on-call incident queue",
+              alt: "The on-call queue: a latency page still open, a monitor page acknowledged, and an error-rate page that has fired many times but is still one page",
+              width: 2128,
+              height: 1022,
             }}
           />
         </section>
@@ -93,8 +95,10 @@ export default function OnCallPage() {
               "The timeline renders the stack, so you can see it before it pages",
             ]}
             image={{
-              src: "/images/oncall-layer-editor.png",
-              alt: "Editing on-call schedule layers and restrictions",
+              src: "/images/oncall-schedule.png",
+              alt: "A week of the Shoply Primary On-Call schedule: a daytime layer, an overnight layer, and the final schedule row with an override",
+              width: 1940,
+              height: 924,
             }}
           />
         </section>
@@ -115,8 +119,10 @@ export default function OnCallPage() {
               "Each page snapshots its policy, so edits never disturb live incidents",
             ]}
             image={{
-              src: "/images/oncall-policy-dialog.png",
-              alt: "A three level escalation policy",
+              src: "/images/oncall-policies.png",
+              alt: "A three level escalation policy: the primary schedule, the secondary schedule after five minutes, a person after ten more, repeated twice",
+              width: 1468,
+              height: 750,
             }}
           />
         </section>
@@ -138,8 +144,10 @@ export default function OnCallPage() {
               "No contact methods configured falls back to your account email",
             ]}
             image={{
-              src: "/images/oncall-contact-methods.png",
-              alt: "Contact methods and per-urgency notification rules",
+              src: "/images/oncall-notification-rules.png",
+              alt: "Notification rules per urgency: Slack at once, Pushover after two minutes, Telegram after five, email after ten",
+              width: 1708,
+              height: 1544,
             }}
           />
         </section>
@@ -185,6 +193,8 @@ export default function OnCallPage() {
             image={{
               src: "/images/oncall-channel-dialog.png",
               alt: "Creating an escalation channel from an alert rule",
+              width: 896,
+              height: 840,
             }}
           />
         </section>
@@ -206,6 +216,8 @@ export default function OnCallPage() {
             image={{
               src: "/images/oncall-overview.png",
               alt: "Current and next on-call per team and schedule",
+              width: 978,
+              height: 780,
             }}
           />
         </section>
@@ -228,7 +240,9 @@ export default function OnCallPage() {
             ]}
             image={{
               src: "/images/oncall-page-detail.png",
-              alt: "Page detail with escalation chain and delivery log",
+              alt: "An open error-rate page that fired nine times: its escalation chain at level two, and each delivery with its destination and result",
+              width: 1120,
+              height: 1328,
             }}
           />
         </section>

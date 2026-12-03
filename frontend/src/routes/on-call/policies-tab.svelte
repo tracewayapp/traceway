@@ -13,11 +13,12 @@
 	import ConfirmDeleteDialog from '$lib/components/traceway/confirm-delete-dialog.svelte';
 	import { Pencil, Trash2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
-	import { api } from '$lib/api';
-	import { projectsState } from '$lib/state/projects.svelte';
 	import {
+		channelTargetOptions,
 		oncallState,
+		policyTargetLabels,
 		type EscalationPolicy,
+		type PolicyTargetOption,
 		type PolicyTargetType
 	} from '$lib/state/oncall.svelte';
 	import EscalationChain from '$lib/components/traceway/escalation-chain.svelte';
@@ -30,13 +31,8 @@
 
 	let { organizationId, canManage }: Props = $props();
 
-	interface TargetOption {
-		id: number;
-		label: string;
-	}
-
-	let memberOptions = $state<TargetOption[]>([]);
-	let channelOptions = $state<TargetOption[]>([]);
+	let memberOptions = $state<PolicyTargetOption[]>([]);
+	let channelOptions = $state<PolicyTargetOption[]>([]);
 
 	let policyDialogOpen = $state(false);
 	let editingPolicy = $state<EscalationPolicy | null>(null);
@@ -46,29 +42,21 @@
 	let deleting = $state(false);
 	let deleteError = $state('');
 
-	const scheduleOptions = $derived<TargetOption[]>(
+	const scheduleOptions = $derived<PolicyTargetOption[]>(
 		oncallState.schedules.map((s) => ({ id: s.id, label: s.name }))
 	);
-	const teamOptions = $derived<TargetOption[]>(
+	const teamOptions = $derived<PolicyTargetOption[]>(
 		oncallState.teams.map((t) => ({ id: t.id, label: t.name }))
 	);
 
-	const targetOptions = $derived<Record<PolicyTargetType, TargetOption[]>>({
+	const targetOptions = $derived<Record<PolicyTargetType, PolicyTargetOption[]>>({
 		schedule: scheduleOptions,
 		user: memberOptions,
 		team: teamOptions,
 		channel: channelOptions
 	});
 
-	const labels = $derived.by(() => {
-		const result: Record<string, string> = {};
-		for (const [type, options] of Object.entries(targetOptions)) {
-			for (const option of options) {
-				result[`${type}:${option.id}`] = option.label;
-			}
-		}
-		return result;
-	});
+	const labels = $derived(policyTargetLabels(targetOptions));
 
 	$effect(() => {
 		oncallState.loadPolicies(organizationId);
@@ -90,20 +78,8 @@
 	});
 
 	$effect(() => {
-		const orgProjects = projectsState.projects.filter((p) => p.organizationId === organizationId);
-		Promise.all(
-			orgProjects.map((project) =>
-				api
-					.get('/notification-channels', { projectId: project.id })
-					.then((res) =>
-						((res.channels || []) as { id: number; name: string; channelType: string }[])
-							.filter((ch) => ch.channelType !== 'escalation')
-							.map((ch) => ({ id: ch.id, label: `${project.name}: ${ch.name}` }))
-					)
-					.catch(() => [] as TargetOption[])
-			)
-		).then((results) => {
-			channelOptions = results.flat();
+		channelTargetOptions(organizationId).then((options) => {
+			channelOptions = options;
 		});
 	});
 

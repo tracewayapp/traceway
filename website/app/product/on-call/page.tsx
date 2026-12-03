@@ -240,9 +240,9 @@ export default function OnCallPage() {
             ]}
             image={{
               src: "/images/oncall-page-detail.png",
-              alt: "An open error-rate page that fired nine times: its escalation chain at level two, and each delivery with its destination and result",
+              alt: "An acknowledged page: its rule and event count, the escalation chain stopped at the primary schedule, and the delivery log with the email to Grace Kim and Grace Kim's acknowledgement",
               width: 1120,
-              height: 1328,
+              height: 1304,
             }}
           />
         </section>

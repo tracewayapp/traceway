@@ -1386,20 +1386,20 @@ li:has(> .sdk-selector) > span:first-child {
    ========================================================================= */
 
 /* Protocol page - hide sidebar placeholder to expand content */
-body[data-page="protocol"] .nx-mx-auto.nx-flex > div.nx-w-64.nx-shrink-0,
-body[data-page^="protocol"] .nx-mx-auto.nx-flex > div.nx-w-64.nx-shrink-0 {
+.docs-root[data-page="protocol"] .nx-mx-auto.nx-flex > div.nx-w-64.nx-shrink-0,
+.docs-root[data-page^="protocol"] .nx-mx-auto.nx-flex > div.nx-w-64.nx-shrink-0 {
   display: none !important;
 }
 
 /* Client index page - full width content on large screens */
 @media (min-width: 1280px) {
-  body[data-page="client"] .nx-mx-auto.nx-flex > div.nx-w-64.nx-shrink-0 {
+  .docs-root[data-page="client"] .nx-mx-auto.nx-flex > div.nx-w-64.nx-shrink-0 {
     display: none !important;
   }
-  body[data-page="client"] nav.nextra-toc {
+  .docs-root[data-page="client"] nav.nextra-toc {
     display: none !important;
   }
-  body[data-page="client"] main.nx-max-w-6xl {
+  .docs-root[data-page="client"] main.nx-max-w-6xl {
     max-width: none !important;
   }
 }

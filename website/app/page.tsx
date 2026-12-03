@@ -21,6 +21,7 @@ import { StatsStrip } from "@/components/stats-strip";
 import { HeroEmailCTA } from "@/components/hero-email-cta";
 import { HeroCarousel } from "@/components/hero-carousel";
 import { Holiday } from "@/components/holiday";
+import { SnowGarland } from "@/components/giving-garland";
 import { getCalendlyUrl } from "@/lib/calendly";
 import { GITHUB_URL, DISCORD_URL } from "@/lib/links";
 
@@ -78,12 +79,7 @@ export default function Home() {
     <main className="relative">
       {/* HERO: centered chip, title, subhead, email form */}
       <section className="hero">
-        <Holiday
-          src="/holiday/festoon-lights.svg"
-          width={256}
-          height={54}
-          className="absolute left-1/2 top-3 w-[256px] -translate-x-1/2"
-        />
+        <SnowGarland className="holiday absolute inset-x-0 top-0 h-[72px]" />
         <div className="wrap">
           <div className="text-center max-w-4xl mx-auto flex flex-col items-center">
             <Image

@@ -1,43 +1,41 @@
 /* =========================================================================
-   Traceway Docs: dark-only design tokens matching the dashboard's dark mode
-   (frontend/src/routes/layout.css). Override Nextra's default theme colors
-   and apply mono-native typography.
+   Traceway Docs: the "Masthead" theme, taken from the sales PDFs in
+   traceway-marketing. A solid cobalt top bar in both modes, then paper and
+   navy (light) or black (dark), 1px lines instead of filled boxes, Inter for
+   everything but code. Light and dark follow the reader's system setting
+   until they pick one with the toggle in the top bar (ThemeToggle.jsx).
    ========================================================================= */
 
-:root,
-:is(html[class~="dark"]) {
-  /* Ink & surfaces: pure black page ground (website style), dashboard navy
-     --ink-* scale for raised surfaces */
-  --ink-0: #000;
-  --ink-1: #0f1220;
-  --ink-2: #151a2c;
-  --ink-3: #1b2138;
-  --ink-4: #252c47;
-  --ink-5: #313a5b;
-  --hair: rgba(255, 255, 255, 0.08);
-  --hair-2: rgba(255, 255, 255, 0.12);
+:root {
+  /* Surfaces: paper, then the PDFs' tint and line colors */
+  --ink-0: #ffffff;
+  --ink-1: #f7f8fb;
+  --ink-2: #f3f5fa;
+  --ink-3: #edf0f8;
+  --ink-4: #dfe4ee;
+  --ink-5: #cfd8ea;
+  --hair: #e3e7ef;
+  --hair-2: #d3d9e4;
 
-  /* Text (dashboard --fg-* scale) */
-  --fg-0: #f4f6fc;
-  --fg-1: #cbd2e4;
-  --fg-2: #929bb4;
-  --fg-3: #5f6780;
+  /* Text: navy headings, slate body, muted captions */
+  --fg-0: #17233f;
+  --fg-1: #3c4763;
+  --fg-2: #5f6a84;
+  --fg-3: #8a93aa;
 
-  /* Accent: dashboard blue family */
-  --blue: oklch(0.623 0.214 259.815);
-  --blue-bright: oklch(0.707 0.165 254.624);
-  --blue-deep: oklch(0.546 0.245 262.881);
-  --a1: var(--blue-deep);
-  --a2: var(--blue-bright);
+  /* Accent: the PDFs' cobalt. --a1 fills, --a2 is text (links) */
+  --masthead: #1f4fe0;
+  --a1: #1f4fe0;
+  --a2: #1f4fe0;
   --a3: oklch(0.656 0.241 354.308); /* pink */
   --a4: oklch(0.769 0.188 70.08); /* amber */
   --ok: #22c08a;
   --crit: #f43f5e;
 
-  /* Nextra theme overrides: blue-deep ≈ hsl(221, 83%, 53%) */
-  --nextra-primary-hue: 221deg;
-  --nextra-primary-saturation: 83%;
-  --nextra-bg: 0, 0, 0; /* ink-0 triplet */
+  /* Nextra theme overrides: cobalt #1f4fe0 ≈ hsl(225, 76%, 50%) */
+  --nextra-primary-hue: 225deg;
+  --nextra-primary-saturation: 76%;
+  --nextra-bg: 255, 255, 255; /* ink-0 triplet */
 
   /* Radius + layout (dashboard: 0.75rem base, 8px controls) */
   --radius: 8px;
@@ -45,15 +43,69 @@
   --max: 1240px;
 
   /* Font aliases mirroring website var names
-     (--font-display / --font-mono are populated by next/font in _app.jsx) */
+     (--font-body / --font-mono are populated by next/font in _app.jsx) */
   --f-display:
-    var(--font-display, "JetBrains Mono"), "IBM Plex Mono", ui-monospace,
-    monospace;
+    var(--font-body, "Inter"), ui-sans-serif, system-ui, -apple-system,
+    sans-serif;
   --f-body:
     var(--font-body, "Inter"), ui-sans-serif, system-ui, -apple-system,
     sans-serif;
   --f-mono:
     var(--font-mono, "IBM Plex Mono"), "JetBrains Mono", ui-monospace, monospace;
+
+  /* Code colors: one palette per ground instead of Nextra's GitHub defaults */
+  --code-text: #2b3350;
+  --code-constant: #c2410c;
+  --code-string: #0d7a50;
+  --code-comment: #8a93aa;
+  --code-keyword: #1f4fe0;
+  --code-function: #7a3ef0;
+  --code-punctuation: #5f6a84;
+}
+
+/* Dark: black instead of the old navy, neutral grays, and a lighter cobalt
+   for text, because #1f4fe0 is only 3.3:1 on black. */
+html[class~="dark"] {
+  --ink-0: #000000;
+  --ink-1: #0a0a0a;
+  --ink-2: #111111;
+  --ink-3: #181818;
+  --ink-4: #222222;
+  --ink-5: #2e2e2e;
+  --hair: rgb(255 255 255 / 0.1);
+  --hair-2: rgb(255 255 255 / 0.16);
+
+  --fg-0: #fafafa;
+  --fg-1: #c9c9c9;
+  --fg-2: #8b8b8b;
+  --fg-3: #5c5c5c;
+
+  --a2: #7b98ff;
+  --nextra-bg: 0, 0, 0;
+
+  --code-text: #d9d9de;
+  --code-constant: #9db3ff;
+  --code-string: #f0b97a;
+  --code-comment: #6e6e78;
+  --code-keyword: #7b98ff;
+  --code-function: #5fd4c2;
+  --code-punctuation: #9a9aa3;
+}
+
+/* Nextra sets its shiki variables on :root and .dark (and again under
+   @supports for lab colors); html:root and html.dark outrank both. */
+html:root,
+html[class~="dark"] {
+  --shiki-color-text: var(--code-text);
+  --shiki-token-constant: var(--code-constant);
+  --shiki-token-string: var(--code-string);
+  --shiki-token-comment: var(--code-comment);
+  --shiki-token-keyword: var(--code-keyword);
+  --shiki-token-parameter: var(--code-constant);
+  --shiki-token-function: var(--code-function);
+  --shiki-token-string-expression: var(--code-string);
+  --shiki-token-punctuation: var(--code-punctuation);
+  --shiki-token-link: var(--code-keyword);
 }
 
 /* =========================================================================
@@ -64,7 +116,6 @@ html,
 body {
   background: var(--ink-0) !important;
   color: var(--fg-1);
-  color-scheme: dark;
   font-family:
     var(--font-body, "Inter"),
     ui-sans-serif,
@@ -79,25 +130,6 @@ body {
    body font where they actually resolve. */
 .docs-root {
   font-family: var(--f-body);
-}
-
-/* Dashboard's ambient radial glows (blue top-right, cyan left), fixed to the
-   viewport so long pages don't shift the gradient while scrolling. */
-body {
-  background:
-    radial-gradient(
-        1100px 600px at 88% -12%,
-        oklch(0.623 0.214 259.815 / 10%),
-        transparent 60%
-      )
-      fixed,
-    radial-gradient(
-        800px 500px at -8% 15%,
-        oklch(0.715 0.143 215.221 / 5%),
-        transparent 60%
-      )
-      fixed,
-    var(--ink-0) !important;
 }
 
 main h1,
@@ -124,12 +156,13 @@ main h6,
   text-wrap: balance;
 }
 
+/* The PDFs' headings: weight 700 with tight tracking. */
 main h1,
 .nextra-content h1 {
   font-size: clamp(40px, 5.6vw, 75px) !important;
   line-height: 1.02 !important;
   letter-spacing: -0.035em !important;
-  font-weight: 600 !important;
+  font-weight: 700 !important;
 }
 
 main h2,
@@ -137,7 +170,8 @@ main h2,
   font-size: clamp(28px, 3.2vw, 46px) !important;
   line-height: 1.05 !important;
   letter-spacing: -0.025em !important;
-  font-weight: 600 !important;
+  font-weight: 700 !important;
+  border-color: var(--hair) !important;
 }
 
 main h3,
@@ -145,7 +179,7 @@ main h3,
   font-size: clamp(20px, 1.7vw, 26px) !important;
   line-height: 1.2 !important;
   letter-spacing: -0.015em !important;
-  font-weight: 600 !important;
+  font-weight: 650 !important;
 }
 
 main h1:has(em),
@@ -176,39 +210,38 @@ main a,
   text-underline-offset: 3px;
 }
 
+/* Toward the heading color: darker in light mode, lighter in dark mode. */
 main a:hover,
 .nextra-content a:hover {
-  color: color-mix(in oklab, var(--a2) 70%, white) !important;
+  color: color-mix(in oklab, var(--a2) 75%, var(--fg-0)) !important;
 }
 
 /* =========================================================================
    Navbar + sidebar + content containers
    ========================================================================= */
 
+/* The masthead: the top bar is solid cobalt in both modes, like the cover of
+   the sales PDFs. Nextra's translucent white or dark bar, its blur and its
+   shadow are all replaced. */
 .nextra-nav-container {
-  border-bottom: 1px solid var(--hair);
+  border-bottom: 1px solid var(--masthead);
 }
 
-/* Same fixed-attachment gradient as body so the opaque navbar blends into the
-   page's top-right glow instead of cutting it off. */
-html[class~="dark"] .nextra-nav-container-blur.nextra-nav-container-blur {
-  background:
-    radial-gradient(
-        1100px 600px at 88% -12%,
-        oklch(0.623 0.214 259.815 / 10%),
-        transparent 60%
-      )
-      fixed,
-    radial-gradient(
-        800px 500px at -8% 15%,
-        oklch(0.715 0.143 215.221 / 5%),
-        transparent 60%
-      )
-      fixed,
-    var(--ink-0) !important;
+/* html:root outranks Nextra's own `:is(html.dark) .nextra-nav-container-blur`,
+   which sets a translucent dark bar with !important. */
+html:root .nextra-nav-container-blur.nextra-nav-container-blur {
+  background: var(--masthead) !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   box-shadow: none !important;
+}
+
+/* Direct children only: the search results list also lives inside this nav
+   and keeps the page colors. */
+.nextra-nav-container nav > a,
+.nextra-nav-container nav > a svg,
+.nextra-nav-container nav > button svg {
+  color: #fff !important;
 }
 
 .nextra-sidebar-container {
@@ -216,8 +249,13 @@ html[class~="dark"] .nextra-nav-container-blur.nextra-nav-container-blur {
   border-right: 1px solid var(--hair);
 }
 
+/* The vertical line beside nested sidebar lists */
+.nextra-sidebar-container ul::before {
+  background: var(--hair) !important;
+}
+
 /* Nextra masks the sidebar with a 20px top fade (scrolling items dissolve
-   near the top edge). Our first item is a filled blue pill, so the fade cuts
+   near the top edge). Our first item can be the filled cobalt pill, so the fade cuts
    visibly through it and reads as a stray gradient. Drop the mask; scrolled
    items simply clip at the edge instead. */
 .nextra-sidebar-container,
@@ -230,7 +268,8 @@ html[class~="dark"] .nextra-nav-container-blur.nextra-nav-container-blur {
 .nextra-sidebar-container a,
 .nextra-sidebar-container button {
   color: var(--fg-2) !important;
-  font-family: var(--font-mono), ui-monospace, monospace;
+  font-family: var(--f-body);
+  font-size: 14px;
   border: 1px solid transparent !important;
 }
 
@@ -245,12 +284,13 @@ html[class~="dark"] .nextra-nav-container-blur.nextra-nav-container-blur {
   background: transparent !important;
 }
 
-/* Active page: filled blue pill, matching the dashboard sidebar. */
+/* Active page: a solid cobalt pill, matching the masthead. */
 .nextra-sidebar-container a.nx-bg-primary-100,
 .nextra-sidebar-container a[aria-current="page"] {
   color: #fff !important;
-  background: var(--blue-deep) !important;
+  background: var(--a1) !important;
   border-color: transparent !important;
+  font-weight: 600;
 }
 
 /* Expanded top-level folder containing the active page: Nextra fills it with the
@@ -342,20 +382,23 @@ footer.nx-bg-gray-100 .nx-text-gray-600 {
    Code blocks + inline code
    ========================================================================= */
 
+/* Inline code is a plain chip, so it never competes with links for the
+   accent color. */
 .nextra-content code,
 main code {
-  background: color-mix(in oklab, var(--a2) 10%, transparent);
-  color: var(--a2);
-  border: 1px solid color-mix(in oklab, var(--a2) 20%, transparent);
+  background: var(--ink-2);
+  color: var(--fg-0);
+  border: 1px solid var(--hair-2);
   border-radius: 4px;
   padding: 2px 6px;
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 0.92em;
 }
 
+/* Code blocks sit on the page ground inside a 1px line. */
 .nextra-code-block pre,
 pre.nextra-code {
-  background: var(--ink-1) !important;
+  background: var(--ink-0) !important;
   border: 1px solid var(--hair-2);
   border-radius: 10px;
 }
@@ -387,7 +430,7 @@ main table,
 
 main th,
 .nextra-content th {
-  background: var(--ink-2) !important;
+  background: transparent !important;
   color: var(--fg-0) !important;
   border-color: var(--hair) !important;
 }
@@ -427,12 +470,35 @@ main hr,
   background: color-mix(in oklab, var(--ink-2) 80%, transparent) !important;
   border: 1px solid var(--hair-2) !important;
   color: var(--fg-0) !important;
-  font-family: var(--font-mono), ui-monospace, monospace;
+  font-family: var(--f-body);
 }
 
 .nextra-search input:focus {
   border-color: color-mix(in oklab, var(--a1) 60%, var(--hair-2)) !important;
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--a1) 15%, transparent);
+}
+
+/* The search box on the cobalt masthead (desktop). On phones the search sits
+   in the menu and keeps the rules above. */
+.nextra-nav-container .nextra-search input {
+  background: rgb(255 255 255 / 0.12) !important;
+  border-color: rgb(255 255 255 / 0.3) !important;
+  color: #fff !important;
+}
+
+.nextra-nav-container .nextra-search input::placeholder {
+  color: rgb(255 255 255 / 0.75) !important;
+}
+
+.nextra-nav-container .nextra-search input:focus {
+  border-color: #fff !important;
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.25);
+}
+
+.nextra-nav-container .nextra-search kbd {
+  color: #fff !important;
+  border-color: rgb(255 255 255 / 0.35) !important;
+  background: transparent !important;
 }
 
 /* Results panel: solid surface. Nextra's default is translucent + backdrop-blur,
@@ -464,30 +530,69 @@ main hr,
   margin-right: 24px !important;
 }
 
-/* Top-nav menu links: match the marketing website header (JetBrains Mono,
-   14px / 500, h-9 px-3 rounded-md pills). Selector scoped to the page-nav
-   anchors via nx-text-sm so the logo and GitHub icon link are untouched. */
+/* Top-nav menu links: white on the cobalt masthead (14px / 500, h-9 px-3
+   rounded-md pills). Selector scoped to the page-nav anchors via nx-text-sm
+   so the logo and GitHub icon link are untouched. */
 .nextra-nav-container nav a.nx-text-sm {
-  font-family: var(--font-display) !important;
+  font-family: var(--f-body) !important;
   font-size: 14px !important;
   font-weight: 500 !important;
   padding: 0 12px !important;
   border-radius: var(--radius) !important;
-  color: var(--fg-1) !important;
+  color: rgb(255 255 255 / 0.82) !important;
 }
 
 .nextra-nav-container nav a.nx-text-sm:hover {
-  color: var(--fg-0) !important;
-  background: var(--ink-2) !important;
+  color: #fff !important;
+  background: rgb(255 255 255 / 0.14) !important;
 }
 
 .nextra-nav-container nav a.nx-text-sm.nx-text-primary-600,
 .nextra-nav-container nav a.nx-text-sm[aria-current="true"] {
-  color: var(--fg-0) !important;
+  color: #fff !important;
+  background: rgb(255 255 255 / 0.14) !important;
 }
 
 .nextra-nav-container .nextra-search {
   margin-left: auto;
+}
+
+/* Theme switch in the masthead (components/ThemeToggle.jsx): system, light,
+   dark. The chosen one is a white chip with a cobalt icon. */
+.theme-toggle {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid rgb(255 255 255 / 0.3);
+  border-radius: var(--radius);
+}
+
+.theme-toggle button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  color: rgb(255 255 255 / 0.78);
+  background: transparent;
+  cursor: pointer;
+}
+
+.theme-toggle button:hover {
+  color: #fff;
+  background: rgb(255 255 255 / 0.14);
+}
+
+.theme-toggle button[aria-pressed="true"] {
+  color: var(--masthead);
+  background: #fff;
+}
+
+.theme-toggle button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
 }
 
 @media (max-width: 767px) {
@@ -791,9 +896,9 @@ li:has(> .sdk-selector) > span:first-child {
   gap: 20px;
   margin-top: 28px;
   padding: 12px 16px;
-  border: 1px solid var(--hair);
+  border: 1px solid var(--hair-2);
   border-radius: 10px;
-  background: var(--ink-1);
+  background: var(--ink-0);
 }
 
 .agent-skills-text {
@@ -935,10 +1040,10 @@ li:has(> .sdk-selector) > span:first-child {
 .setup-skill {
   container-type: inline-size;
   margin-top: 28px;
-  border: 1px solid var(--blue-deep);
+  border: 1px solid var(--hair-2);
   border-radius: 10px;
   overflow: hidden;
-  background: var(--ink-1);
+  background: var(--ink-0);
   font-size: 14px;
   line-height: 1.55;
 }
@@ -950,7 +1055,7 @@ li:has(> .sdk-selector) > span:first-child {
   gap: 8px 10px;
   padding: 9px 10px 9px 14px;
   color: #fff;
-  background: linear-gradient(90deg, var(--blue-deep), oklch(0.488 0.243 264.376));
+  background: var(--a1);
 }
 
 .setup-skill-bar > svg {
@@ -1028,7 +1133,7 @@ li:has(> .sdk-selector) > span:first-child {
   font-size: 11px;
   font-weight: 500;
   color: #fff;
-  background: var(--blue-deep);
+  background: var(--a1);
 }
 
 .setup-skill-cmd {
@@ -1150,9 +1255,9 @@ li:has(> .sdk-selector) > span:first-child {
   align-items: flex-start;
   gap: 8px;
   padding: 24px;
-  border: 1px solid var(--hair);
+  border: 1px solid var(--hair-2);
   border-radius: 12px;
-  background: var(--ink-1);
+  background: var(--ink-0);
   cursor: pointer;
   transition:
     border-color 0.15s,

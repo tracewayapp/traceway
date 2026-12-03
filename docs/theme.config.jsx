@@ -4,6 +4,7 @@ import HiddenItem from "./components/HiddenItem";
 import { LearnSidebarTitle } from "./components/LearnSidebar";
 import { useSdk } from "./components/SdkContext";
 import Holiday from "./components/Holiday";
+import ThemeToggle from "./components/ThemeToggle";
 
 // Keyed by the first path segment after /client/. Every OTel-based backend guide
 // now lives under /client/otel/*, so the whole backend story is one `otel` entry.
@@ -66,20 +67,27 @@ export default {
         name="description"
         content="Traceway - Error tracking and monitoring platform"
       />
-      <meta name="theme-color" content="#000000" />
-      <meta name="color-scheme" content="dark" />
+      <meta name="theme-color" content="#1f4fe0" />
+      <meta name="color-scheme" content="light dark" />
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
       <link rel="alternate icon" href="/favicon.ico" sizes="any" />
       <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     </>
   ),
-  // Dashboard blue (oklch(0.546 0.245 262.881) ≈ #2563eb) ≈ hsl(221, 83%, 53%)
-  primaryHue: 221,
-  primarySaturation: 83,
+  // Masthead cobalt #1f4fe0 ≈ hsl(225, 76%, 50%)
+  primaryHue: 225,
+  primarySaturation: 76,
+  // Nextra's own theme switch (sidebar footer and mobile menu) stays off: the
+  // one switch is ThemeToggle in the masthead.
   darkMode: false,
   nextThemes: {
-    defaultTheme: "dark",
-    forcedTheme: "dark",
+    defaultTheme: "system",
+    // A new key, so readers start on their system setting instead of a
+    // value stored while the docs were dark only.
+    storageKey: "traceway-docs-theme",
+  },
+  navbar: {
+    extraContent: <ThemeToggle />,
   },
   sidebar: {
     defaultMenuCollapseLevel: 1,

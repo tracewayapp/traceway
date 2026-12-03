@@ -32,9 +32,6 @@ export default function App({ Component, pageProps }) {
   useEffect(() => {
     const path = router.pathname.replace(/\//g, '-').replace(/^-/, '') || 'index'
     document.body.setAttribute('data-page', path)
-    // lock to dark; Nextra's forcedTheme is respected but belt-and-suspenders
-    document.documentElement.classList.add('dark')
-    document.documentElement.style.colorScheme = 'dark'
   }, [router.pathname])
 
   return (

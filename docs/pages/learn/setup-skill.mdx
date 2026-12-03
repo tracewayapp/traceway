@@ -1,43 +1,46 @@
 # Set Up Traceway with a Coding Agent
 
-import { AgentName, AgentSelect, ForAgents, SetupCommand, SkillCommand, SkillPrompt } from "../../components/SkillAgent";
+import { Tabs } from "nextra/components";
+import { AgentSelect, SkillCommand, SkillPrompt } from "../../components/SkillAgent";
 
 The `traceway-setup` skill lets your coding agent do the integration work. It reads your repository, proposes which Traceway projects you need, adds OpenTelemetry to your backend and the Traceway SDK to your browser or mobile app, and then checks that data arrives. You approve the plan before anything is created, and you review the code changes like any other diff.
 
-It works with Claude Code, Cursor, Codex and every other agent that reads `SKILL.md`. Claude Code gets it from the Traceway MCP server along with the read tools; other agents install it as files.
+It works with Claude Code, Cursor, Codex and every other agent that reads `SKILL.md`.
 
 | | What you do | How often |
 |---|---|---|
-| **1** | [Give your agent the skill](#step-1-give-your-agent-the-skill) | Once per machine |
+| **1** | [Install the skill](#step-1-install-the-skill) | Once per machine |
 | **2** | [Run it in your repository](#step-2-run-it-in-your-repository) and confirm what it found | Once per repository |
 | **3** | [Approve the plan](#step-3-approve-the-plan) in Traceway | Once per repository |
 | **or** | [Start from a project you already created](#alternative-start-from-a-project-you-already-created), in place of step 3 | Once per project |
 
-## Step 1: Give your agent the skill
+## Step 1: Install the skill
 
-The skill is a set of Markdown files that teach the agent how Traceway works and how each language and framework is instrumented. It runs no code by itself. Pick your agent, <AgentSelect />, and the commands on this page follow it.
+The skill is a set of Markdown files that teach the agent how Traceway works and how each language and framework is instrumented. It runs no code by itself.
 
-<ForAgents mcp>
+<Tabs items={['Any agent', 'Claude Code plugin']}>
+<Tabs.Tab>
 
-Add the Traceway MCP server. The skills come with the connection:
+```bash
+npx skills add tracewayapp/skills --skill traceway-setup
+```
 
-<SetupCommand />
+`--all` in place of `--skill traceway-setup` installs all four Traceway skills, including [`traceway`](/learn/cli#use-it-from-an-ai-agent) for querying production data afterwards.
 
-Then run `/mcp`, select `traceway`, choose **Authenticate** and approve the connection in your browser. If you have no Traceway account yet, [register](https://cloud.tracewayapp.com/register) first. On your own server, use its address followed by `/mcp`. [Connect an AI Agent](/learn/ai-agents) covers the connection in detail.
+You invoke it as <SkillCommand /> in <AgentSelect />. Agents name a skill differently, and the prompts on this page follow the one you pick.
 
-You invoke the skill as <SkillCommand />. `/skills` lists it once the connection is approved.
+</Tabs.Tab>
+<Tabs.Tab>
 
-</ForAgents>
+```
+/plugin marketplace add tracewayapp/skills
+/plugin install tw@traceway
+```
 
-<ForAgents>
+You invoke it as `/tw:traceway-setup`.
 
-<AgentName /> does not load skills from the Traceway MCP server yet, so install them as files:
-
-<SetupCommand />
-
-This installs all four Traceway skills, including `traceway` for querying production data afterwards. You invoke the setup skill as <SkillCommand />. [Skills without MCP](/learn/skills) has the other ways to install them.
-
-</ForAgents>
+</Tabs.Tab>
+</Tabs>
 
 ## Step 2: Run it in your repository
 
@@ -74,13 +77,7 @@ A setup token expires after 6 hours, and **Generate New Token** replaces it. It 
 
 If the project exists, skip the plan. Open the project's **Connection** page in Traceway. Its **AI** tab shows two steps, **Install the Traceway Skill** and **Run the Setup Prompt**, and the prompt already carries the project's token and your server's address:
 
-<SkillPrompt files args="with token <project token> and url https://cloud.tracewayapp.com" />
-
-<ForAgents mcp>
-
-The dashboard installs the skills as files, which is why this prompt has no `traceway:` prefix. If you connected <AgentName /> over MCP in step 1, you can skip the install and run the same prompt as <SkillCommand />.
-
-</ForAgents>
+<SkillPrompt args="with token <project token> and url https://cloud.tracewayapp.com" />
 
 <img src="/setup-skill/connection-ai.png" alt="The AI tab of a project's Connection page, with the skill install command and the setup prompt" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 

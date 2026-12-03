@@ -1,15 +1,14 @@
 import { useState } from "react";
-import Link from "next/link";
-import { AgentSelect, SkillCommand, setupCommand, useSkillAgent } from "./SkillAgent";
+import { AgentSelect, SkillCommand } from "./SkillAgent";
+
+const COMMAND = "npx skills add tracewayapp/skills --all";
 
 export default function AgentSkillsCallout() {
   const [copied, setCopied] = useState(false);
-  const agent = useSkillAgent();
-  const command = setupCommand(agent);
 
   async function copyCommand() {
     try {
-      await navigator.clipboard.writeText(command);
+      await navigator.clipboard.writeText(COMMAND);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -21,21 +20,25 @@ export default function AgentSkillsCallout() {
     <div className="agent-skills">
       <p className="agent-skills-text">
         Using a coding agent?{" "}
-        <Link href="/learn/ai-agents">
-          {agent.mcpSkills ? "Connect it to Traceway" : "Install the Traceway skills"}
-        </Link>{" "}
+        <a
+          href="https://tracewayapp.com/product/agent-skills"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Install the Traceway skills
+        </a>{" "}
         and run <SkillCommand /> in <AgentSelect /> to have it wire this up for you.
       </p>
       <button
         type="button"
         className="agent-skills-cmd"
         onClick={copyCommand}
-        title={copied ? "Copied" : "Copy the command"}
+        title={copied ? "Copied" : "Copy install command"}
       >
         <span className="agent-skills-prompt" aria-hidden>
           $
         </span>
-        <span className="agent-skills-cmd-text">{command}</span>
+        <span className="agent-skills-cmd-text">{COMMAND}</span>
         {copied ? (
           <svg
             className="agent-skills-cmd-icon agent-skills-cmd-icon--ok"

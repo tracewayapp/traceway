@@ -369,12 +369,19 @@ export function SiteHeader() {
         </div>
 
         <div className="hidden md:flex phone-landscape:hidden items-center gap-3">
-          <Holiday
-            src="/holiday/peppermint-cocoa.svg"
-            width={100}
-            height={100}
-            className="hidden xl:block size-9"
-          />
+          <Link
+            href="/giving"
+            title="Your next coffee is on us"
+            className="holiday hidden xl:block rounded-md transition-transform hover:scale-110"
+          >
+            <Holiday
+              src="/holiday/peppermint-cocoa.svg"
+              width={100}
+              height={100}
+              className="size-9"
+            />
+            <span className="sr-only">Your next coffee is on us</span>
+          </Link>
           <Link
             href={GITHUB_URL}
             target="_blank"

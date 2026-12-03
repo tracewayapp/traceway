@@ -39,15 +39,14 @@ rm -rf "$ROOT_DIR/backend/static/frontend"
 mkdir -p "$ROOT_DIR/backend/static/frontend"
 cp -r "$ROOT_DIR/frontend/build/"* "$ROOT_DIR/backend/static/frontend/"
 
-# The backend imports the cli module, and importers of the backend ignore its
-# replace directive: pin the cli version that release-cli.yml tags from this commit.
 echo "==> Pinning the cli module to v${VERSION}..."
-(cd "$ROOT_DIR/backend" && go mod edit -require="github.com/tracewayapp/traceway/cli/v2@v${VERSION}")
+"$SCRIPT_DIR/pin-cli-version.sh" "$VERSION"
 
 # 4. Stage and commit
 echo "==> Committing..."
 git add backend/static/frontend/
 git add -A backend/
+git add cli/test/contract/go.mod examples/devtesting-embedded/go.mod examples/embedded-backend-otel/go.mod
 git commit -m "release: backend v${VERSION}"
 
 # 5. Tag

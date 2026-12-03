@@ -1555,3 +1555,145 @@ nav.nextra-toc .nx-sticky.nx-bottom-0,
   line-height: 1.4;
   color: var(--fg-2);
 }
+
+/* Season of giving banner (components/GivingStrip.jsx in Nextra's top banner).
+   Hidden unless the strip's script marked the season; Nextra hides it for good
+   once dismissed. It sits above the cobalt masthead: pale ice in light mode,
+   deep navy in dark mode, and it scrolls away instead of sticking on phones,
+   where the masthead alone already takes the top of the screen. */
+html:root {
+  --nextra-banner-height: 3rem;
+}
+html:not(.giving-season) .nextra-banner-container {
+  display: none !important;
+}
+.nextra-banner-container {
+  --giving-bg: linear-gradient(90deg, #dde8fc, #edf3ff 50%, #dde8fc);
+  --giving-fg: #17233f;
+  --giving-muted: #3c4763;
+  --giving-cta: #1f4fe0;
+  --giving-string: #9fb6ea;
+  --giving-flake: #5d82dc;
+  --giving-flake-2: #9db6ee;
+  --giving-star: #d08a1e;
+  position: relative !important;
+  overflow: hidden;
+  background: var(--giving-bg) !important;
+  color: var(--giving-fg) !important;
+}
+html[class~="dark"] .nextra-banner-container {
+  --giving-bg: linear-gradient(90deg, #091331, #13245e 50%, #091331);
+  --giving-fg: #f4f6fb;
+  --giving-muted: #c4cde3;
+  --giving-cta: #ffffff;
+  --giving-string: #dbe4fa;
+  --giving-flake: #f4f8fb;
+  --giving-flake-2: #b9ccf4;
+  --giving-star: #e9ae51;
+}
+.nextra-banner-container > button {
+  position: relative;
+  z-index: 2;
+}
+/* Nextra's phone layout assumes a sticky banner: it holds the navbar 2.5rem
+   down and pads the menu for both bars. This banner scrolls away (and is
+   hidden out of season), so the navbar sticks to the very top instead. A
+   dismissed banner is handled by Nextra's own .nextra-banner-hidden rules. */
+@media (max-width: 767px) {
+  html .nextra-banner-container ~ div.nextra-nav-container {
+    top: 0 !important;
+  }
+  html .nextra-banner-container ~ div .nextra-sidebar-container {
+    padding-top: calc(4rem + var(--nextra-banner-height));
+  }
+  html:not(.giving-season) .nextra-banner-container ~ div .nextra-sidebar-container {
+    padding-top: 4rem;
+  }
+}
+.giving-strip-garland {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.giving-strip-string {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 10px;
+  stroke: var(--giving-string);
+}
+.giving-strip-flake {
+  color: var(--giving-flake);
+}
+.giving-strip-flake-2 {
+  color: var(--giving-flake-2);
+}
+.giving-strip-star {
+  color: var(--giving-star);
+}
+.giving-strip-piece {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform-origin: 50% 0;
+}
+.giving-strip-thread {
+  display: block;
+  width: 1px;
+  background: var(--giving-string);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .giving-strip-piece {
+    animation: giving-strip-swing 4s ease-in-out infinite;
+  }
+}
+@keyframes giving-strip-swing {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+}
+.giving-strip-link {
+  position: relative;
+  z-index: 1;
+  color: var(--giving-fg);
+  text-decoration: none;
+}
+.giving-strip-link strong {
+  font-weight: 600;
+}
+.giving-strip-long {
+  color: var(--giving-muted);
+  font-weight: 400;
+}
+.giving-strip-cta {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--giving-cta);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.giving-strip-arrow {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .giving-strip-long,
+  .giving-strip-wide {
+    display: none;
+  }
+}
+@media (max-width: 639px) {
+  .giving-strip-piece,
+  .giving-strip-cta {
+    display: none;
+  }
+  .giving-strip-arrow {
+    display: inline;
+  }
+}

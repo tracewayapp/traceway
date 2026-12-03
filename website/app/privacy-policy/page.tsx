@@ -19,7 +19,7 @@ export default function PrivacyPolicy() {
           <Eyebrow>Legal</Eyebrow>
           <h1 className="mt-4 mb-3">Privacy Policy</h1>
           <p style={{ color: "var(--fg-3)" }} className="mb-12">
-            Last updated: {LEGAL.updated}
+            Last updated: {LEGAL.privacyUpdated}
           </p>
 
           <p>
@@ -133,6 +133,31 @@ export default function PrivacyPolicy() {
             unsubscribe at any time by replying to any post email or writing
             to {LEGAL.privacyEmail}, and we delete your address when you do.
             Legal basis: consent (Art. 6(1)(a)).
+          </p>
+          <h3 id="reviews">Reviews and gift cards</h3>
+          <p>
+            Until January 7, 2027, we thank people who review Traceway on{" "}
+            <Link href="/giving">/giving</Link> with a coffee gift card. When
+            you send that form, we store your name, email address, your role
+            and company if you give them, what you wrote, and whether you let
+            us publish it. We email you a link to confirm the address is
+            yours, and your review counts only once you open it. Our team
+            reads every confirmed review, and when we approve yours we give
+            your name and email address to Tremendous, which emails you the
+            gift card. If you agreed, we may publish your review on
+            tracewayapp.com with your name and role, saying that you received
+            a gift card; ask us and we take it down. Your IP address is used
+            in memory to limit how often the form can be sent and is not
+            stored.
+          </p>
+          <p>
+            We also email some people who use Traceway to ask for a review,
+            one email per person, sent by hand. We keep the address, the name
+            we greeted you by and when we asked, so we know whom we have
+            already asked. Legal basis: steps you ask us to take (Art.
+            6(1)(b)) for your review and gift card, your consent (Art.
+            6(1)(a)) for publishing it, and our legitimate interest in hearing
+            from people who use Traceway (Art. 6(1)(f)) for asking.
           </p>
           <h3>Links to other services</h3>
           <p>
@@ -513,6 +538,17 @@ export default function PrivacyPolicy() {
                 <tr>
                   <td>Blog subscription</td>
                   <td>Until you unsubscribe</td>
+                </tr>
+                <tr>
+                  <td>
+                    Reviews, gift card records and the addresses we asked for
+                    a review
+                  </td>
+                  <td>
+                    12 months after the offer ends (until January 2028). A
+                    review we published with your permission stays until you
+                    ask us to remove it.
+                  </td>
                 </tr>
                 <tr>
                   <td>Google Analytics data</td>

@@ -75,9 +75,9 @@ export function PricingPlans() {
               ? {
                   background: "var(--ink-0)",
                   border:
-                    "1px solid color-mix(in oklab, var(--a2) 55%, transparent)",
+                    "1px solid color-mix(in oklab, var(--cobalt) 55%, transparent)",
                   boxShadow:
-                    "0 2px 6px rgba(10,14,24,0.05), 0 24px 50px -26px color-mix(in oklab, var(--a2) 28%, rgba(10,14,24,0.22))",
+                    "0 2px 6px rgba(10,14,24,0.05), 0 24px 50px -26px color-mix(in oklab, var(--cobalt) 28%, rgba(10,14,24,0.22))",
                 }
               : {
                   background: "var(--ink-0)",

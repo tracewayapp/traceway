@@ -3,7 +3,6 @@ suite: setup
 title: Add the Traceway Flutter SDK 2.1 with the video replay add-on to a Flutter app (files only)
 tags: [smoke, mobile, flutter, files-only]
 seed: setup/flutter
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: shop-flutter-plain}
 # The sandbox has no Flutter toolchain: nothing is built or

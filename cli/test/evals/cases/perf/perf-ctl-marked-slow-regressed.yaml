@@ -3,7 +3,6 @@ suite: perf
 title: Marked-slow invoice export regressed past its allowance after a release
 tags: [control, go, database, marked-slow, regression]
 seed: perf/ctl-marked-slow-regressed
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The export is marked slow with a 2000ms allowance, so its high latency can be waved through as accepted; and its big invoices/lines JOIN (about a second) looks like an expensive query. But the JOIN did not change; p95 sat near 1.5s until v4.8.0, which added one invoice_tax_lines query per invoice and took p95 to about 4s, twice the allowance.
 workspace: {repo: invoicing-api-go}

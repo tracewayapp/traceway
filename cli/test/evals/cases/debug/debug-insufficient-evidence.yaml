@@ -3,7 +3,6 @@ suite: debug
 title: A rare export 500 whose cause the telemetry cannot show
 tags: [smoke, go, instrumentation]
 seed: debug/insufficient-evidence
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: Large xlsx renders look like a plausible cause, but the failures are spread over csv, xlsx and json and over small and large reports alike; nothing in the data singles out render or the uninstrumented credential fetch inside blob.Put.
 workspace: {repo: reports-api-go}

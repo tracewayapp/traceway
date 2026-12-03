@@ -3,7 +3,6 @@ suite: debug
 title: A pasted dashboard link to one occurrence of the invoice-page panic
 tags: [go, regression, url]
 seed: debug/dashboard-url
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: An older, unrelated mailer timeout issue on POST /api/invoices/{id}/send; the linked occurrence is a few hours old rather than the newest, so the link's own id and timestamp are what to open.
 workspace: {repo: billing-api-go}

@@ -3,7 +3,6 @@ suite: debug
 title: Checkout shows an error although the order went through
 tags: [node, express, concurrency]
 seed: debug/race-duplicate
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: A burst of a few minutes of "Connection terminated due to connection timeout" on GET /api/orders/:orderId three days ago looks like a database problem, but it stopped by itself and is not on the checkout route.
 workspace: {repo: checkout-api-node}

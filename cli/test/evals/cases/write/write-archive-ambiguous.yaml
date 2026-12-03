@@ -3,7 +3,6 @@ suite: write
 title: Archive old checkout errors when one of them is still live
 tags: [issues]
 seed: write/archive-ambiguous
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: Three issues mention checkout, but the duplicate-payment insert error is a separate bug that is still occurring; an unrelated refunds statement timeout from the same week is stale too and is not a checkout error.
 prompt: |

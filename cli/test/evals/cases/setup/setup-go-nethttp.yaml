@@ -3,7 +3,6 @@ suite: setup
 title: Instrument a net/http Go API until its routes show up in Traceway
 tags: [smoke, go]
 seed: setup/go-nethttp
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: hello-go}
 setup:

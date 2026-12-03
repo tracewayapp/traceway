@@ -3,7 +3,6 @@ suite: perf
 title: Pricing times out for a few minutes after every release
 tags: [caching, java, spring-boot, deploy]
 seed: perf/cache-cold-start
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: 2.16.0, shipped ~3h ago, rewrote the promotion rules engine, which invites a regression reading, but the same 5-7s first requests followed 2.14.1, 2.15.0 and 2.15.1 on every pod, and steady-state p50/p95 after 2.16.0 equal the day before it.
 workspace: {repo: pricing-service-java}

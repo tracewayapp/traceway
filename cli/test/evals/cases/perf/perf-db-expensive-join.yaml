@@ -3,7 +3,6 @@ suite: perf
 title: The revenue report takes two seconds every time, busy or quiet
 tags: [database, php, laravel]
 seed: perf/db-expensive-join
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: Saturation (ops wants more PHP-FPM workers). CPU follows the daily traffic gently and stays under 40%, every other endpoint answers within about 20ms at the same moments, and the report takes ~1.8s at the quietest hour exactly as at the peak.
 workspace: {repo: merchant-api-php}

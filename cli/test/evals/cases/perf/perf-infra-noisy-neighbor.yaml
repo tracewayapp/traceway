@@ -3,7 +3,6 @@ suite: perf
 title: One of three VMs loses a third of its CPU to steal and serves every request slowly
 tags: [infrastructure, go]
 seed: perf/infra-noisy-neighbor
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: Fleet-wide CPU saturation (every endpoint's p95 doubled, so add servers); but traffic is flat, tickets-node-a and tickets-node-b are ~70% idle with unchanged latency, and only tickets-node-c is slow, where ~30% of the CPU time goes to steal while its own user and system time did not grow.
 workspace: {repo: tickets-api-go}

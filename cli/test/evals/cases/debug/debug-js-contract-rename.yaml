@@ -3,7 +3,6 @@ suite: debug
 title: The order history page crashes after the API renamed a field
 tags: [javascript, react, node, cross-surface, url]
 seed: debug/js-contract-rename
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: >-
   The stack points at the web app (formatCents in web/src/lib/money.js), but the web app has not changed in two weeks;

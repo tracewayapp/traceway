@@ -3,7 +3,6 @@ suite: debug
 title: One issue hash, two different failures behind it
 tags: [go, grouping]
 seed: debug/mixed-group
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The group's firstSeen, most of its count and its oldest occurrences are a missing carrier rate table ("no rate table for zone 5", six to two days ago), dormant since the table was loaded; the latest occurrences are a different error that began with v3.8.0.
 workspace: {repo: shipping-api-go}

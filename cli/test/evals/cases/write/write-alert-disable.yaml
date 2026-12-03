@@ -3,7 +3,6 @@ suite: write
 title: Turn off the alert for a gateway that is being decommissioned
 tags: [alerts]
 seed: write/alert-disable
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: The alert for the new SMS provider has a similar name and must stay on; snoozing the legacy rule would only mute it for a while when the user wants it off for good.
 prompt: |

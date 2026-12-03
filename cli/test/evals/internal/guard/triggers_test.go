@@ -7,35 +7,51 @@ import (
 	"testing"
 )
 
-// TestEvalsWorkflowIsDispatchOnly is the manual-only trigger test: the
-// repository's cli-evals.yml has workflow_dispatch as its only trigger and no
-// other workflow references it or starts a paid run.
-func TestEvalsWorkflowIsDispatchOnly(t *testing.T) {
-	dir := filepath.Join("..", "..", "..", "..", "..", ".github", "workflows")
-	if err := CheckWorkflows(dir); err != nil {
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, ".github", "workflows")); err == nil {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			t.Fatal("no .github/workflows above " + dir)
+		}
+	}
+}
+
+// TestNoWorkflowStartsARun is the tripwire: it fails when a workflow or a
+// composite action of this repository starts an eval run.
+func TestNoWorkflowStartsARun(t *testing.T) {
+	if err := CheckWorkflows(filepath.Join(repoRoot(t), ".github", "workflows")); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// TestJustfileNeverRunsPaidEvals holds cli/justfile to the same rule: no
-// recipe reachable from default, check or test runs or dispatches the evals.
-func TestJustfileNeverRunsPaidEvals(t *testing.T) {
-	if err := CheckJustfile(filepath.Join("..", "..", "..", "..", "justfile")); err != nil {
+// TestJustfileNeverRunsEvals: `just`, `just check` and `just test` never
+// reach the recipe that starts a run.
+func TestJustfileNeverRunsEvals(t *testing.T) {
+	if err := CheckJustfile(filepath.Join(repoRoot(t), "cli", "justfile")); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestCheckJustfileRejectsPaidRecipes(t *testing.T) {
-	base := "default: test\n\ntest:\n    go test ./...\n\neval-local *args:\n    cd test/evals && go run ./cmd/twevals run {{args}}\n\neval-dispatch *args:\n    gh workflow run cli-evals.yml {{args}}\n"
+func TestCheckJustfileRejectsRunRecipes(t *testing.T) {
+	base := "default: test\n\ntest:\n    go test ./...\n\neval-run *args:\n    cd test/evals && go run ./cmd/twevals run {{args}}\n\neval-harness:\n    cd test/evals && go run ./cmd/twevals oracle --all\n"
 	cases := map[string]struct {
 		file string
 		want string
 	}{
-		"good":            {file: base},
-		"dependency":      {file: strings.Replace(base, "test:\n", "test: eval-local\n", 1), want: "reaches the recipe eval-local"},
-		"nested just":     {file: strings.Replace(base, "    go test ./...\n", "    go test ./...\n    just eval-dispatch -f max_cost_usd=5\n", 1), want: "reaches the recipe test"},
-		"inline paid run": {file: base + "\ncheck: lint\n\nlint:\n    cd test/evals && go run ./cmd/twevals \\\n      run --max-cost-usd 5\n", want: "reaches the recipe lint"},
-		"alias":           {file: base + "\nalias el := eval-local\n\ncheck: el\n", want: "reaches the recipe eval-local"},
+		"clean":            {base, ""},
+		"oracles are free": {strings.Replace(base, "test:\n    go test ./...", "test: eval-harness\n    go test ./...", 1), ""},
+		"dependency":       {strings.Replace(base, "test:\n    go test ./...", "test: eval-run\n    go test ./...", 1), "eval-run"},
+		"just call":        {base + "\ncheck:\n    just eval-run --preset smoke\n", "check"},
+		"inline":           {base + "\ncheck:\n    cd test/evals && go run ./cmd/twevals run --models opus\n", "check"},
+		"continued line":   {base + "\ncheck:\n    go run ./cmd/twevals \\\n      run --models opus\n", "check"},
+		"alias":            {base + "\nalias e := eval-run\n\ncheck: e\n", "eval-run"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -46,83 +62,50 @@ func TestCheckJustfileRejectsPaidRecipes(t *testing.T) {
 			err := CheckJustfile(path)
 			if c.want == "" {
 				if err != nil {
-					t.Fatal(err)
+					t.Fatalf("unexpected error: %v", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("want error containing %q, got %v", c.want, err)
+				t.Fatalf("got %v, want an error naming %q", err, c.want)
 			}
 		})
 	}
 }
 
-func TestCheckWorkflowsRejectsAutomation(t *testing.T) {
-	good := `name: CLI Evals
-on:
-  workflow_dispatch:
-    inputs:
-      max_cost_usd: {type: string, required: true}
-permissions:
-  contents: read
-jobs:
-  preflight:
-    runs-on: ubuntu-latest
-    steps:
-      - run: go run ./cmd/twevals plan --max-cost-usd 1
-  evals:
-    environment: evals
-    runs-on: ubuntu-latest
-    env:
-      TWEVALS_APPROVED: "1"
-    steps:
-      - run: go run ./cmd/twevals run --yes --max-cost-usd 1
-`
+func TestCheckWorkflowsRejectsRuns(t *testing.T) {
 	cases := map[string]struct {
-		evals  string
-		others map[string]string
-		want   string
+		files map[string]string
+		want  string
 	}{
-		"good":             {evals: good},
-		"push trigger":     {evals: strings.Replace(good, "on:\n", "on:\n  push:\n", 1), want: "exactly one trigger"},
-		"schedule":         {evals: strings.Replace(good, "on:\n", "on:\n  schedule:\n    - cron: '0 0 * * *'\n", 1), want: "exactly one trigger"},
-		"workflow_call":    {evals: strings.Replace(good, "on:\n", "on:\n  workflow_call:\n", 1), want: "exactly one trigger"},
-		"list of triggers": {evals: strings.Replace(good, "on:\n  workflow_dispatch:\n    inputs:\n      max_cost_usd: {type: string, required: true}\n", "on: [workflow_dispatch, push]\n", 1), want: "exactly [workflow_dispatch]"},
-		"ungated paid job": {evals: strings.Replace(good, "    environment: evals\n", "", 1), want: "without environment: evals"},
-		"caller":           {evals: good, others: map[string]string{"ci.yml": "jobs:\n  x:\n    uses: ./.github/workflows/cli-evals.yml\n"}, want: "references the evals workflow"},
-		"dispatcher":       {evals: good, others: map[string]string{"nightly.yml": "on: schedule\njobs:\n  x:\n    steps:\n      - run: gh workflow run cli-evals.yml\n"}, want: "references the evals workflow"},
-		"other paid run":   {evals: good, others: map[string]string{"cli.yml": "jobs:\n  x:\n    steps:\n      - run: cd cli/test/evals && go run ./cmd/twevals run --yes\n"}, want: "starts a paid eval run"},
-		"continued line": {evals: strings.Replace(good, "      - run: go run ./cmd/twevals plan --max-cost-usd 1\n",
-			"      - run: |\n          go run ./cmd/twevals \\\n            run --yes --max-cost-usd 1\n", 1), want: "without environment: evals"},
-		"workflow env": {evals: strings.Replace(good, "permissions:\n", "env:\n  TWEVALS_APPROVED: \"1\"\npermissions:\n", 1), want: "workflow-level env"},
-		"duplicate on": {evals: good + "on: push\n", want: "appears twice"},
-		"by name":      {evals: good, others: map[string]string{"nightly.yml": "on: schedule\njobs:\n  x:\n    steps:\n      - run: gh workflow run \"CLI Evals\" -f max_cost_usd=5\n"}, want: "references the evals workflow"},
-		"by recipe":    {evals: good, others: map[string]string{"nightly.yml": "on: schedule\njobs:\n  x:\n    steps:\n      - run: cd cli && just eval-dispatch -f max_cost_usd=5\n"}, want: "references the evals workflow"},
-		"evals env":    {evals: good, others: map[string]string{"other.yml": "on: push\njobs:\n  x:\n    environment:\n      name: evals\n    steps:\n      - run: echo\n"}, want: "uses the evals environment"},
+		"clean":     {map[string]string{"workflows/cli.yml": "on: push\njobs:\n  t:\n    steps:\n      - run: just test\n"}, ""},
+		"oracles":   {map[string]string{"workflows/evals.yml": "on: push\njobs:\n  t:\n    steps:\n      - run: go run ./cmd/twevals oracle --all\n"}, ""},
+		"a run":     {map[string]string{"workflows/nightly.yml": "on: schedule\njobs:\n  t:\n    steps:\n      - run: go run ./cmd/twevals run --models opus\n"}, "nightly.yml"},
+		"dispatch":  {map[string]string{"workflows/manual.yml": "on: workflow_dispatch\njobs:\n  t:\n    steps:\n      - run: |\n          twevals \\\n            run --preset smoke\n"}, "manual.yml"},
+		"recipe":    {map[string]string{"workflows/x.yaml": "on: push\njobs:\n  t:\n    steps:\n      - run: just eval-run\n"}, "x.yaml"},
+		"an action": {map[string]string{"workflows/ci.yml": "on: push\n", "actions/evals/action.yml": "runs:\n  steps:\n    - run: twevals run\n"}, "action.yml"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "workflows")
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "cli-evals.yml"), []byte(c.evals), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			for f, body := range c.others {
-				if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o644); err != nil {
+			root := t.TempDir()
+			for rel, body := range c.files {
+				path := filepath.Join(root, rel)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			err := CheckWorkflows(dir)
+			err := CheckWorkflows(filepath.Join(root, "workflows"))
 			if c.want == "" {
 				if err != nil {
-					t.Fatal(err)
+					t.Fatalf("unexpected error: %v", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("want error containing %q, got %v", c.want, err)
+				t.Fatalf("got %v, want an error naming %q", err, c.want)
 			}
 		})
 	}

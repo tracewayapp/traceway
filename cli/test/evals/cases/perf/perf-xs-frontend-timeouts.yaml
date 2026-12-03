@@ -3,7 +3,6 @@ suite: perf
 title: Web shop search times out in the browser; the API's search provider is slow
 tags: [cross-surface, browser, react, node, network]
 seed: perf/xs-frontend-timeouts
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: A frontend bug. The web app gives up after 8 seconds (AbortSignal.timeout) and the issue's stack points into its search client, so raising the timeout or retrying in the browser looks like the fix. But every timed-out search lines up with a GET /api/search on shop-api that ran past 8s, and those requests spend nearly all their time in the POST to the hosted search index (shop-prod.search-cloud.example), which got slow about ten hours ago; the API's own database work stays at a few milliseconds and CPU is flat.
 workspace: {repo: shop-web-and-api}

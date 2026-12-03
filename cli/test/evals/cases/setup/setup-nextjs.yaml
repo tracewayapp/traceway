@@ -3,7 +3,6 @@ suite: setup
 title: Instrument the server side of a Next.js App Router app until its API route shows up in Traceway
 tags: [node, nextjs]
 seed: setup/nextjs
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: catalog-next}
 setup:

@@ -3,7 +3,6 @@ suite: write
 title: Mark an endpoint that is slow by design as expected-slow
 tags: [endpoints]
 seed: write/mark-slow
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: GET /api/reports is the next slowest endpoint and is not accepted as slow; a round guess (say 10 seconds) instead of an offset just above the measured p95 would hide real regressions.
 prompt: |

@@ -1,12 +1,12 @@
 name: Eval Guard
 
-# Enforces the manual-only rule of the skill and MCP evals on every change to a
-# workflow, a composite action or the CLI justfile: the paid eval workflow keeps
-# workflow_dispatch as its only trigger, nothing else dispatches it or uses its
-# environment, and no check/test/default recipe runs it. cli/test/evals is its
-# own Go module, so the CLI workflow's `go test ./...` never reaches these
-# tests. Free: no model calls. Equivalent local command:
-# cd cli/test/evals && go test ./internal/guard/
+# Enforces the manual-only rule of the agent benchmark on every change to a
+# workflow, a composite action or the CLI justfile: no workflow starts an eval
+# run, and no check/test/default recipe reaches the one that does. A run
+# starts a coding tool on that tool's own login, by hand, on a developer
+# machine. cli/test/evals is its own Go module, so the CLI workflow's
+# `go test ./...` never reaches these tests. Free: no model calls. Equivalent
+# local command: cd cli/test/evals && go test ./internal/guard/
 on:
   push:
     branches: [main]

@@ -35,7 +35,7 @@ All commands are read-only. Never archive or mutate anything during a performanc
    CPU and memory host metrics are split by a `state` tag, so always filter or group by it. `system.cpu.utilization` has one series per state (user, system, idle, wait, steal, ...) whose fractions add up to 1: an unfiltered query averages the states and reads as a flat fraction whatever the load. The busy share is 1 minus `state=idle`, and the minimum idle in a bucket is its peak load. Runtime metrics use the OpenTelemetry name for the language: `jvm.memory.used` and `jvm.gc.duration.avg` (JVM), `go.memory.used` and `go.memory.gc.goal` (Go), `v8js.memory.heap.used` (Node.js), `process.runtime.cpython.memory` (Python). Projects on the native protocol report `cpu.used_pcnt` and `mem.used`/`mem.total` instead.
    A metric spike that lines up with the latency rise points at saturation; flat metrics under rising latency point at a code or query problem.
 
-5. **Correlate with code and deploys.** Open the slow path in the source and read it. If p95 climbed at a specific time, check what shipped then (`git log --since ... --until ...` or deploy history). Latency that jumped at a release is a regression; latency that crept up without one is usually data growth.
+5. **Correlate with code and deploys.** Open the slow path in the source and read it. If p95 climbed at a specific time, check what shipped then (`git log --since ... --until ...` or deploy history). Latency that jumped at a release is a regression; latency that crept up without one is usually data growth. A commit time is not a deploy time: read the running version from the telemetry, and to rule a release in or out, show the same measurement on the version before it.
 
 6. **Report.** State the bottleneck, the evidence (endpoint percentiles, the dominating span, any correlated metric), the root cause mapped to a specific checklist item, and a concrete fix. Include the `endpoints show` / `traces show` references so the user can verify.
 
@@ -127,7 +127,7 @@ Each row: the suspect, and how to confirm it from Traceway telemetry.
 | **Synchronous work that belongs in a background task** | A long handler span runs before the response returns, for work the user does not wait on (emails, exports, image processing). It should be a `CaptureTask`. |
 | **CPU-bound serialization** | A compute gap between IO spans (large JSON encode/decode); busy CPU (1 minus `system.cpu.utilization` with `state=idle`) up during the request. |
 | **Inefficient algorithm / O(n^2) hot path** | Latency scales superlinearly with input size across traces; no IO to blame in the waterfall. |
-| **Unbounded in-memory work / large allocations** | The runtime heap (`jvm.memory.used`, `go.memory.used`, `v8js.memory.heap.used`) and GC activity climb with p99; large compute spans. |
+| **Unbounded in-memory work / large allocations** | A request builds something large in memory (a whole result set, a big buffer or document). The requests that do that work are the slow ones, with large compute spans, and the runtime heap (`jvm.memory.used`, `go.memory.used`, `v8js.memory.heap.used`) rises and falls with them. When every endpoint stalls as the heap nears its limit, the row is "Memory pressure / GC pauses". |
 | **Excessive logging / telemetry in the hot path** | Many log lines per request in `logs query`; logging spans visible in the waterfall. |
 
 ### Network, IO, and external dependencies
@@ -151,7 +151,7 @@ Each row: the suspect, and how to confirm it from Traceway telemetry.
 | Suspect | How to confirm in Traceway |
 |---|---|
 | **CPU saturation** | Busy CPU (1 minus `system.cpu.utilization` with `state=idle`) spikes in line with the latency rise across many endpoints at once. |
-| **Memory pressure / GC pauses** | `system.memory.utilization` (`state=used`), the runtime heap and GC time (`jvm.gc.duration.avg`, `go.memory.gc.goal`) correlate with p99; pauses visible as gaps in the waterfall. |
+| **Memory pressure / GC pauses** | The process as a whole runs near its memory limit, whatever filled it (a leak, a cache that never evicts, a limit set too low). `system.memory.utilization` (`state=used`), the runtime heap and GC activity (`jvm.gc.duration.avg`; for Go, `go.memory.used` close to its target `go.memory.gc.goal`) correlate with p99 on every endpoint, including ones that allocate little, and pauses are visible as gaps in the waterfall. A heap that climbs for hours or drops only at a restart points to a leak; a small heap that churns can cause the same pauses. What fills the heap is the root cause to name and fix; the bottleneck is this row. |
 | **Disk / IO bottleneck** | `system.disk.*` or IO-wait metrics up; slow IO spans with no CPU cost. |
 | **Undersized / noisy-neighbor instance** | Broad latency rise with no single span culprit; infra metrics elevated with no code change. |
 

@@ -1,6 +1,5 @@
-// Package report turns run results into results.json and summary.md,
-// compares them with the committed baseline, and estimates cost from live
-// OpenRouter prices.
+// Package report turns run results into results.json and summary.md, and
+// compares them with the committed baseline.
 package report
 
 import (
@@ -38,9 +37,12 @@ type Header struct {
 	Finished       time.Time         `json:"finished"`
 	MaxCostUSD     float64           `json:"maxCostUsd"`
 	// ReplacedSpendUSD is what the runs a resume ran again had cost.
-	ReplacedSpendUSD float64           `json:"replacedSpendUsd,omitempty"`
-	Oracle           bool              `json:"oracle,omitempty"`
-	CI               map[string]string `json:"ci,omitempty"`
+	ReplacedSpendUSD float64 `json:"replacedSpendUsd,omitempty"`
+	Oracle           bool    `json:"oracle,omitempty"`
+	// Agent is the traceway-sre-agent version of a bench run, whose runs
+	// went through the agent and a coding tool instead of the harness loop.
+	Agent string            `json:"agent,omitempty"`
+	CI    map[string]string `json:"ci,omitempty"`
 	// Regraded is set when the offline graders were run again over the
 	// stored run records (twevals regrade).
 	Regraded string `json:"regraded,omitempty"`
@@ -80,11 +82,8 @@ func NewHeader(repoRoot, runID string, models *catalog.Models, binHash string, c
 	h.BackendVersion = git("describe", "--tags", "--match", "backend/v*", "--abbrev=0")
 	if models != nil {
 		h.ModelsDigest = models.Digest
-		for k, m := range models.Agents {
-			h.Models[k] = m.ID
-		}
-		if models.Judge != nil {
-			h.Models["judge"] = models.Judge.ID
+		for k, m := range models.Models {
+			h.Models[k] = m.ID()
 		}
 	}
 	h.Command = strings.Join(cmdline, " ")
@@ -144,8 +143,10 @@ func Load(dir string) (*Results, error) {
 		if err != nil {
 			return nil
 		}
+		// The agent keeps a result.json of its own beside each run's; only a
+		// file that names its case is a run result.
 		var one runner.Result
-		if json.Unmarshal(b, &one) == nil {
+		if json.Unmarshal(b, &one) == nil && one.Case != "" {
 			r.Runs = append(r.Runs, &one)
 		}
 		return nil

@@ -3,7 +3,6 @@ suite: perf
 title: Stock reservations stall and fail during the evening product drop
 tags: [database, go, pgx]
 seed: perf/db-lock-contention
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: Connection-pool exhaustion. Release 1.32.0 a week ago raised the pgx pool from 20 to 40 connections and the evening spikes look the same before and after; in the slow requests pool.acquire hands out a connection in well under a millisecond, BEGIN follows at once, and the time is inside the UPDATE inventory spans.
 workspace: {repo: inventory-api-go}

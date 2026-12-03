@@ -3,7 +3,6 @@ suite: debug
 title: A pasted new-error email for a panic inside the label worker's consumer
 tags: [go, task, notification]
 seed: debug/go-task-panic
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: An older group on the same task, carrier 429 Too Many Requests during a sale peak five days ago, stopped by itself; the panic is new with v2.4.0 and hits only orders whose packages query returns no rows.
 workspace: {repo: fulfillment-worker-go}

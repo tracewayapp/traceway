@@ -18,7 +18,7 @@ func TestInvokeMatchesPrompt(t *testing.T) {
 		{"slash", "Checkout got slow this week.", false},
 		{"natural", "/traceway perf GET /api/orders", false},
 	} {
-		cs := &Case{ID: "perf-x", Suite: "perf", Seed: "perf/x", Arms: []string{ArmCLISkill}, Invoke: c.invoke, Prompt: c.prompt,
+		cs := &Case{ID: "perf-x", Suite: "perf", Seed: "perf/x", Invoke: c.invoke, Prompt: c.prompt,
 			Oracle: []Step{{Shell: "true"}}, Expect: Expect{Answer: &Answer{ChecklistItem: "none_found"}}, Distractor: "x"}
 		err := cs.Validate()
 		if got := err == nil || !strings.Contains(err.Error(), "invoke: slash"); got != c.ok {
@@ -27,12 +27,11 @@ func TestInvokeMatchesPrompt(t *testing.T) {
 	}
 }
 
-// TestValidateRejectsCasesTheHarnessCannotRun: arms the suite cannot run,
-// unknown hook actions, setup values the runner does not know, and a debug
-// answer that checks nothing.
+// TestValidateRejectsCasesTheHarnessCannotRun: unknown hook actions, setup
+// values the runner does not know, and a debug answer that checks nothing.
 func TestValidateRejectsCasesTheHarnessCannotRun(t *testing.T) {
 	base := func() *Case {
-		return &Case{ID: "debug-x", Suite: "debug", Seed: "debug/x", Arms: []string{ArmCLISkill}, Prompt: "Fix it.",
+		return &Case{ID: "debug-x", Suite: "debug", Seed: "debug/x", Prompt: "Fix it.",
 			Oracle: []Step{{Shell: "true"}}, Expect: Expect{Answer: &Answer{Category: "logic"}}, Distractor: "x"}
 	}
 	if err := base().Validate(); err != nil {
@@ -42,11 +41,10 @@ func TestValidateRejectsCasesTheHarnessCannotRun(t *testing.T) {
 		edit func(*Case)
 		want string
 	}{
-		"setup arm":    {func(c *Case) { c.Arms = []string{ArmCLISetupSkill} }, "does not run the debug suite"},
 		"hook action":  {func(c *Case) { c.Hooks = []Hook{{Action: "edit_postmortem"}} }, "unknown action"},
 		"empty answer": {func(c *Case) { c.Expect.Answer = &Answer{} }, "need expect.answer.category"},
 		"setup token": {func(c *Case) {
-			c.ID, c.Suite, c.Arms = "setup-x", "setup", []string{ArmCLISetupSkill}
+			c.ID, c.Suite = "setup-x", "setup"
 			c.Expect = Expect{State: []StateAssert{{Kind: "file"}}}
 			c.Setup = &SetupSpec{Token: "write"}
 		}, "setup.token must be"},

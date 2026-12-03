@@ -3,7 +3,6 @@ suite: setup
 title: Instrument an ES-module Express API until its routes show up in Traceway
 tags: [node, express]
 seed: setup/node-express
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: orders-express}
 setup:

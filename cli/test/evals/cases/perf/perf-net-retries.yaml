@@ -3,7 +3,6 @@ suite: perf
 title: Shipping quotes occasionally take 6 to 13 seconds
 tags: [network, python, fastapi]
 seed: perf/net-retries
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The carrier's rate API is the long pole of the slow requests, which reads like a slow upstream, but its successful answers take ~150ms and the slow requests are the client waiting out httpx's default 5s timeout and backing off, one or two times, before the same call succeeds.
 workspace: {repo: shipping-quotes-py}

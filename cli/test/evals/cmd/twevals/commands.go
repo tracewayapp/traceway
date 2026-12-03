@@ -77,11 +77,10 @@ func parseInterleaved(fs *flag.FlagSet, args []string) []string {
 type selFlags struct{ sel catalog.Selection }
 
 func (s *selFlags) bind(fs *flag.FlagSet) {
-	fs.StringVar(&s.sel.Preset, "preset", "", "smoke | core | full")
+	fs.StringVar(&s.sel.Preset, "preset", "", "smoke | core")
 	fs.StringVar(&s.sel.Cases, "cases", "", "comma-separated case ids or globs (overrides the preset)")
 	fs.StringVar(&s.sel.Suites, "suites", "", "comma-separated suites")
 	fs.StringVar(&s.sel.Tags, "tags", "", "comma-separated tags, all required")
-	fs.StringVar(&s.sel.Arms, "arms", "", "comma-separated arms")
 }
 
 func cmdList(args []string) error {
@@ -95,36 +94,39 @@ func cmdList(args []string) error {
 	}
 	sel := sf.sel
 	if sel.Preset == "" && sel.Cases == "" {
-		sel.Preset = "full"
+		sel.Preset = "core"
 	}
 	units, err := catalog.Select(ws.cases, ws.presets, sel)
 	if err != nil {
 		return err
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "CASE\tARM\tTAGS\tTITLE")
+	fmt.Fprintln(tw, "CASE\tTAGS\tTITLE")
 	for _, u := range units {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", u.Case.ID, u.Arm, strings.Join(u.Case.Tags, ","), u.Case.Title)
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", u.Case.ID, strings.Join(u.Case.Tags, ","), u.Case.Title)
 	}
 	tw.Flush()
 	fmt.Printf("\n%d runs per model\n", len(units))
 	return nil
 }
 
+// cmdOracle plays the cases' oracles through the agent, with a scripted
+// stand-in where the coding tool would be. It calls no model, so it needs
+// no confirmation.
 func cmdOracle(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("oracle", flag.ExitOnError)
 	all := fs.Bool("all", false, "every case")
-	arms := fs.String("arms", "", "comma-separated arms (default: every arm the case lists)")
-	jobs := fs.Int("j", 3, "parallel runs")
-	keep := fs.Bool("keep", false, "keep run directories")
+	jobs := fs.Int("j", 2, "parallel runs")
+	keep := fs.Bool("keep", false, "keep every run's repository and agent files")
 	suites := fs.String("suites", "", "comma-separated suites")
 	out := fs.String("out", "", "results directory")
+	agentBin := fs.String("agent-bin", "", "traceway-sre-agent binary (default: TWEVALS_SRE_AGENT, then PATH)")
 	ids := parseInterleaved(fs, args)
 	ws, err := load()
 	if err != nil {
 		return err
 	}
-	sel := catalog.Selection{Preset: "full", Arms: *arms, Suites: *suites}
+	sel := catalog.Selection{Preset: "core", Suites: *suites}
 	if !*all {
 		if len(ids) == 0 && *suites == "" {
 			return errors.New("name case ids, or pass --all")
@@ -132,6 +134,14 @@ func cmdOracle(ctx context.Context, args []string) error {
 		sel.Cases = strings.Join(ids, ",")
 	}
 	units, err := catalog.Select(ws.cases, ws.presets, sel)
+	if err != nil {
+		return err
+	}
+	agent, err := agentBinary(*agentBin)
+	if err != nil {
+		return &exitError{2, err.Error()}
+	}
+	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
@@ -143,16 +153,20 @@ func cmdOracle(ctx context.Context, args []string) error {
 	if outDir == "" {
 		outDir = filepath.Join(ws.root, ".cache", "oracle", time.Now().UTC().Format("20060102-150405"))
 	}
+	if outDir, err = filepath.Abs(outDir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
 	}
-	oracleModel := &catalog.Model{Key: "oracle", ID: "fake/oracle", Caching: "none"}
-	opt := runner.Options{EvalsRoot: ws.root, RepoRoot: ws.repo, OutDir: outDir, Bins: bins, Models: []*catalog.Model{oracleModel},
-		Runs: 1, Jobs: *jobs, Keep: *keep, Oracle: true, Log: os.Stderr}
+	opt := runner.Options{EvalsRoot: ws.root, RepoRoot: ws.repo, OutDir: outDir, Bins: bins, Models: []*catalog.Model{runner.OracleModel},
+		Runs: 1, Jobs: *jobs, Keep: *keep, Oracle: true, Log: os.Stderr, AgentBin: agent, Twevals: self, Scratch: os.Getenv("TWEVALS_SCRATCH")}
 	opt.SandboxImage = sandboxImage(ctx, ws, units)
-	header := report.NewHeader(ws.repo, filepath.Base(outDir), ws.models, bins.Hash, os.Args)
+	header := report.NewHeader(ws.repo, filepath.Base(outDir), nil, bins.Hash, os.Args)
 	header.Oracle = true
-	header.Models = map[string]string{oracleModel.Key: oracleModel.ID}
+	header.ModelsDigest = ws.models.Digest
+	header.Models = map[string]string{runner.OracleModel.Key: runner.OracleModel.ID()}
+	header.Agent = agentVersion(agent)
 	results := runner.Execute(ctx, opt, runner.Jobs(units, opt.Models, 1))
 	header.Finished = time.Now().UTC()
 	if err := report.Save(outDir, &report.Results{Header: header, Runs: results}); err != nil {

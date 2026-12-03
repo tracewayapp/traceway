@@ -202,8 +202,8 @@ export function BenchmarkCaseMatrix({
           <div key={suite.id} className="mt-8">
             <p className="font-mono text-[0.6875rem] uppercase tracking-[0.14em] text-fg-3">
               {suite.label} · {rows.length}{" "}
-              {rows.length === 1 ? "case" : "cases"} on {suite.setups.length}{" "}
-              setups · {models.length} models · {runCount} runs
+              {rows.length === 1 ? "case" : "cases"} · {models.length}{" "}
+              {models.length === 1 ? "model" : "models"} · {runCount} runs
             </p>
             <div
               className="mt-3 overflow-x-auto rounded-xl"
@@ -586,7 +586,6 @@ function RunSummary({
       <p className="font-mono text-[0.6875rem] text-fg-3 tabular-nums">
         {run.toolCalls} tool calls · {formatUsd(run.costUsd)} ·{" "}
         {Math.round(run.wallS)}s
-        {run.judge !== null ? ` · judge ${run.judge.toFixed(2)}` : ""}
       </p>
     </div>
   );

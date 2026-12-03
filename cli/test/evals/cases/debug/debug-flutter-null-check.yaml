@@ -3,7 +3,6 @@ suite: debug
 title: Flutter product pages fail with a null check on listings without photos
 tags: [mobile, flutter, dart]
 seed: debug/flutter-null-check
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: >-
   No app release lines up with the crash (it hits 4.2.1 and 4.3.0 alike, and 4.3.0 shipped nine days ago); a steady

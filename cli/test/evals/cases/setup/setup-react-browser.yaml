@@ -3,7 +3,6 @@ suite: setup
 title: Add the Traceway browser SDK to a React + Vite SPA, with debug IDs and source map upload in CI
 tags: [browser, react, vite]
 seed: setup/react-browser
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: shop-web-vite}
 setup:

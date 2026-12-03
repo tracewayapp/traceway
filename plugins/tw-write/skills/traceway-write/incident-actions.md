@@ -20,11 +20,18 @@
 2. Wait about one interval, then `monitors show <id>`: the latest run and whether the open incident resolved.
 3. For an issue, `exceptions show <hash>` and check that no occurrence is newer than the deploy. Archive it only when the user agrees it is fixed.
 
+#### Cleaning up issues after an incident
+
+1. `exceptions list` over the incident and the time since, to find every issue the request could mean. Note `lastSeen` and the count of each.
+2. An issue is a leftover only when it has stopped. One that still occurs is a live problem, whatever started it: leave it open and tell the user it is still happening.
+3. When the request describes the issues instead of naming their hashes, and the matches are not all alike (one still occurs, one has another cause, one belongs to another service), show the list with what you would archive and what you would leave, and ask before archiving. See "When to ask before you change something".
+4. `exceptions archive <hash>...` for the agreed hashes only. To confirm, run `exceptions list` again over the same range: the default list leaves archived issues out, so every agreed hash is gone from it and every issue you left is still there. `--include-archived` shows both kinds together and does not tell them apart.
+
 #### Writing a post-mortem
 
 1. Gather facts with the read tools: the incident window from `monitors show`, the issues and their first and last occurrences, the pages and who acknowledged them, the slow endpoints and the trace of a failing request.
 2. Draft the document in markdown with these sections: Summary, Impact (who and how much, with numbers), Timeline (UTC, from first signal to resolution), Root cause, Resolution, Follow-up actions (each with an owner if known). Only state what the telemetry or the user confirmed, and mark open questions as open.
-3. If the user requested a saved post-mortem, create the reviewed document: `post-mortems create --title "..." --content-file draft.md --tag <tag> --incident <id>`.
+3. Show the user the draft, with the open questions marked. Where all you have is one question to an operator, put the draft's substance in it (the summary, the impact, the timeline, the root cause and the resolution) so they can agree to what will be saved. When they asked for a saved post-mortem and agree with the draft, save it: `post-mortems create --title "..." --content-file draft.md --tag <tag> --incident <id>`.
 4. Later edits: `post-mortems show <id>` first, then `post-mortems update <id> --content-file revised.md --expected-updated-at <updatedAt from that show>` with the full revised body. If someone edited it in between, the update fails with a conflict: show it again and reapply the change. `--unlink-incident` removes a wrong incident link.
 
 #### An endpoint is slow by design

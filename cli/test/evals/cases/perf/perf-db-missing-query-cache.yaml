@@ -3,7 +3,6 @@ suite: perf
 title: Every storefront request reloads the feature flags from Postgres
 tags: [database, node, nestjs]
 seed: perf/db-missing-query-cache
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: No cache / a low hit ratio. Product data is already behind Redis and the app's cache.hit_ratio gauge stays between about 96% and 99%, and the product spans show Redis hits; what is not cached is one specific query, the parameterless feature_flags read that a global guard runs before every handler.
 workspace: {repo: storefront-api-nest}

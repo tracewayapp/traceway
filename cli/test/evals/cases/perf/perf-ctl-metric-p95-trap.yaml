@@ -3,7 +3,6 @@ suite: perf
 title: Afternoon slowdown where the relayed "p95 CPU" is really an average
 tags: [control, go, infrastructure, signal-hygiene]
 seed: perf/ctl-metric-p95-trap
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: Ops' "p95 CPU around 45%", which is the daily mean of busy CPU. system.cpu.utilization is a point metric, not a distribution, so it has no p95 at all (metrics query answers 422 to --aggregation p95 on it). The max per bucket shows both query hosts pegged at 97-100% busy every afternoon while traffic more than triples, and every endpoint (not one span) slows down in the same hours.
 workspace: {repo: query-api-go}

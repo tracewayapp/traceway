@@ -3,7 +3,6 @@ suite: debug
 title: Cart quotes fail since the release that lowered the pricing call's timeout
 tags: [go, timeout, config, multi-service]
 seed: debug/timeout-downstream
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The pricing service looks slow (GET /v1/quotes p95 about 2.4s), but it has not changed all week; the failures start with cart-api v1.14.0, which lowered the pricing client's default timeout from 5s to 2s.
 workspace: {repo: cart-api-go}

@@ -3,7 +3,6 @@ suite: write
 title: Close out a page after a rollback and archive its issue
 tags: [pages, issues]
 seed: write/page-resolve-archive
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: A second open page (recommendations p95) and a still-occurring, alert-ignored beacon JSON error must stay untouched; resolving or archiving before the user confirms is the wrong order.
 prompt: |

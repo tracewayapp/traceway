@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/dashboard-embedding.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Embed a dashboard in another application
 
 Use this guide when the user wants a Traceway dashboard shown inside their own product (a customer admin panel, an internal tool, a wall display) or wants a link to one that opens without a Traceway account. The work is a small integration in **their** backend and frontend. Traceway already serves the page.

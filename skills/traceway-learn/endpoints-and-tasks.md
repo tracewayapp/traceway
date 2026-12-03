@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/endpoints-and-tasks.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Endpoints and tasks
 
 Both pages are hidden for browser and mobile projects. Both are built from spans promoted at ingest (`traces-and-logs.md`), so a request or a task run always opens its own span waterfall.
@@ -53,7 +52,7 @@ Every endpoint has an **impact reason** naming the dominant factor: "P99 latency
 
 - Details: endpoint, status, duration, recorded at, server, version, client IP, body size, attributes.
 - **Exception Occurred**, linking to the issue, and captured **Messages**.
-- The **Spans** waterfall: database queries, outgoing HTTP calls and other work inside the request, nested by parent. Large traces start folded, with **Expand all** and **Collapse all**. Each span opens its attributes. **Open the whole trace** jumps to the trace page.
+- The **Spans** waterfall: database queries, outgoing HTTP calls and other work inside the request, nested by parent, each with an icon and a color for its type (request, HTTP call, database, cache, queue, app code). Large traces start folded, with **Expand all** and **Collapse all**. A click on a span opens its details: timing, self time, parent, children and attributes. The cog switches between **Tree** and **Flame** and turns on **Self time**, **Time breakdown** and **Parent box**; **Apply** saves the view to the user's account. **Open the whole trace** jumps to the trace page.
 - **Logs** for the trace, and the **Distributed Trace** card.
 
 ## Tasks (`/tasks`)

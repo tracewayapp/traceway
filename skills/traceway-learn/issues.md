@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/issues.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Issues and exceptions
 
 An **issue** is a group of exceptions (or captured messages) that share one fingerprint. The issues list ranks root causes, not repetitions: a bug in a hot path that throws ten thousand times is one row with a count of ten thousand.

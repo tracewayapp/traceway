@@ -63,7 +63,7 @@ func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []m
 
 var OtelSpanRepository = &otelSpanRepository{}
 
-func scanSqliteTopology(rows *sql.Rows, withStatement bool) ([]models.OtelSpan, error) {
+func scanSqliteTopology(rows *sql.Rows, withPreviews bool) ([]models.OtelSpan, error) {
 	result := make([]models.OtelSpan, 0)
 	for rows.Next() {
 		var span models.OtelSpan
@@ -71,8 +71,8 @@ func scanSqliteTopology(rows *sql.Rows, withStatement bool) ([]models.OtelSpan, 
 		var recordedAt sqlitetypes.SQLiteTime
 		columns := []any{&span.ProjectId, &span.TraceId, &span.SpanId, &span.ParentSpanId,
 			&span.Name, &span.Duration, &span.SpanKind, &span.StatusCode, &span.ServiceName, &span.ScopeName, &nanos, &recordedAt}
-		if withStatement {
-			columns = append(columns, &span.DbStatement)
+		if withPreviews {
+			columns = append(columns, &span.DbStatement, &span.HttpStatus)
 		}
 		if err := rows.Scan(columns...); err != nil {
 			return nil, err
@@ -103,8 +103,10 @@ func (r *otelSpanRepository) FindTraceTopology(ctx context.Context, lookups []sh
 
 const sqliteStatementPreview = `substr(coalesce(json_extract(span_attributes, '$."db.query.text"'), json_extract(span_attributes, '$."db.statement"'), ''), 1, 240)`
 
+const sqliteHttpStatus = `substr(coalesce(nullif(json_extract(span_attributes, '$."http.response.status_code"'), ''), json_extract(span_attributes, '$."http.status_code"'), ''), 1, 8)`
+
 func (r *otelSpanRepository) FindTraceOutline(ctx context.Context, lookups []shared.SpanLookup) ([]models.OtelSpan, error) {
-	query, args := shared.OtelOutlineQuery(lookups, false, sqliteStatementPreview, sqliteOtelCodec.Time)
+	query, args := shared.OtelOutlineQuery(lookups, false, sqliteStatementPreview, sqliteHttpStatus, sqliteOtelCodec.Time)
 	rows, err := db.TelemetryDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

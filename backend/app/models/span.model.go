@@ -27,4 +27,6 @@ type Span struct {
 	AttributesOmitted bool              `json:"attributesOmitted,omitempty"`
 	// DbStatement is a short preview of the database statement, sent when a read leaves the attributes out.
 	DbStatement string `json:"dbStatement,omitempty"`
+	// HttpStatus is the HTTP response status of the span, sent when a read leaves the attributes out.
+	HttpStatus string `json:"httpStatus,omitempty"`
 }

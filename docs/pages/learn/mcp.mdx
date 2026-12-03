@@ -296,6 +296,19 @@ These are the same documents the [Traceway skills](https://github.com/tracewayap
 
 The same guide ships as the `traceway-learn` skill, installed with the other skills (`npx skills add tracewayapp/skills --all`, or the `tw` Claude Code plugin).
 
+### Skills
+
+The server also serves the Traceway skills through the MCP [Skills extension](https://modelcontextprotocol.io/seps/2640-skills-extension), so a client that supports it gets them with the connection and nothing needs installing:
+
+| Skill | What it does | Served by |
+|---|---|---|
+| `traceway` | Debugs issues and slow endpoints to root cause | both servers |
+| `traceway-learn` | The product guide | both servers |
+| `traceway-setup` | Instruments an application to report to Traceway | both servers |
+| `traceway-write` | Configures alerting, SLOs, on-call, dashboards and SDK collection | the [write server](#the-write-server) |
+
+They are the same files that `npx skills add tracewayapp/skills` installs, published from the same release. Claude Code (2.1.331 or later) lists them under `/skills` as `<server>:<skill>`, for example `/traceway:traceway-setup` when you named the server `traceway`. A client without the extension still has the resources above.
+
 ## The write server
 
 A second server adds the tools that change things: `https://cloud.tracewayapp.com/mcp/write`, or `traceway-write mcp` locally. It needs a write login and an organization that allows agent writes. [Agent Write Access](/learn/agent-write-access) covers the setup and lists every write tool.

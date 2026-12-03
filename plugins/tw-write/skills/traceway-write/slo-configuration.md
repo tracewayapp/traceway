@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/slo-configuration.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Service level objectives
 
 An SLO holds an indicator (the share of good events) to a target over a rolling window. It belongs to one project. The server computes it in the background; alert rules of type `slo_burn_rate` and `slo_budget_consumed` read the result. Read the learn guides for error budgets, burn rates and how history is computed.

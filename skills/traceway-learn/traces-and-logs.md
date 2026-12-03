@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/traces-and-logs.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Spans, traces and logs
 
 ## Spans are the primitive
@@ -48,8 +47,9 @@ Cost, on ClickHouse: a search first finds the spans stored more than once and co
 
 The whole trace as one waterfall, across every service and **every project of the organization**, because the services of one trace usually report to different projects. Other organizations stay out.
 
-- Each row names its service. Bars are coloured per service once a trace crosses services, and error spans are marked.
-- Clicking a span opens its attributes, service, kind, status and scope. Attributes load when the popover opens, and each one links to the span explorer (see above).
+- Each span has an icon and a color for its type (request, HTTP call, database, cache, queue, app code, and in AI traces agent, model, tool, embeddings, guardrail). Rows are tinted per service once a trace crosses services, error spans are red and hatched, and an HTTP span shows its status code.
+- Clicking a span opens its details beside the waterfall (in a sheet on a narrow screen): timing, self time, service, kind, status, scope, parent and children, and attributes. Attributes load when the span is opened, and each one links to the span explorer (see above).
+- The cog holds the view settings: **Tree** or **Flame** layout, **Self time**, **Time breakdown** and **Parent box**. **Apply** saves them to the user's account, so they follow the user to every waterfall and browser.
 - Large traces: over 500 spans, any node with more than 50 children starts folded, with a pill counting the hidden spans and an error marker when one of them failed. **Expand all** and **Collapse all** sit in the header. Over the row cap, the page keeps errors first, then entry points, then the slowest spans, and says the trace is partial.
 - The trace's logs are listed alongside, from every project of the organization, with a service column.
 - The URL needs `?at=` (any time near the trace) and can carry `?span=` to highlight one span.
@@ -99,6 +99,6 @@ Retention: 90 days on ClickHouse. Self-hosted SQLite and DuckDB keep 30 days by 
 | Logs of one request | `traceway logs query --trace-id <trace-id> --since 24h` | `query_logs` with `trace_id` |
 | A whole distributed trace | `traceway traces show <trace-id> --recorded-at <t>` | `get_trace` |
 
-The span explorer and the waterfall attributes popover are dashboard only. For one request's spans, open the endpoint or task request (`get_endpoint_request`, `get_task`), which returns its span waterfall.
+The span explorer and the waterfall's span details are dashboard only. For one request's spans, open the endpoint or task request (`get_endpoint_request`, `get_task`), which returns its span waterfall.
 
 A trace id is usually the fastest route to a root cause: one id gives the request, its downstream calls, its logs and its exceptions.

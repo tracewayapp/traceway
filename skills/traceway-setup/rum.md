@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/rum.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Real User Monitoring (RUM)
 
 Use this reference for browser measurement, release investigations, performance dashboards, frontend SLOs and collection policy. RUM connects population metrics to individual sessions, source-mapped errors, replay and backend traces. It does not require full-session recording.

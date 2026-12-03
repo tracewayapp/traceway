@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/on-call.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # On-call: teams, schedules, escalation and pages
 
 On-call turns an alert into a person's phone ringing. An alert alone posts to a channel and hopes someone is watching. A **page** keeps escalating until a human acknowledges it.

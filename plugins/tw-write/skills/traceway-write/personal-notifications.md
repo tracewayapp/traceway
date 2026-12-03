@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/personal-notifications.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Personal contacts and notification chains
 
 A page's escalation policy selects a person. That person's **contact methods** hold delivery destinations; their **high** and **low** urgency chains decide when each destination is tried. These settings belong only to the authenticated person, even if they are an organization admin. They are not project alert rules or team-wide channels.

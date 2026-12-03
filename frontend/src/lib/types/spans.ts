@@ -16,6 +16,8 @@ export type Span = {
 	attributes?: Record<string, string> | null;
 	attributesOmitted?: boolean;
 	dbStatement?: string;
+	// Sent in place of the attributes by a read that leaves them out, like dbStatement.
+	httpStatus?: string;
 };
 
 export type TraceIdentity = {

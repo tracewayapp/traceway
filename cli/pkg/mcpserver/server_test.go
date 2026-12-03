@@ -524,8 +524,14 @@ func TestResources_listAndRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Resources) != len(knowledgeResources) {
-		t.Errorf("got %d resources, want %d", len(list.Resources), len(knowledgeResources))
+	knowledgeCount := 0
+	for _, r := range list.Resources {
+		if strings.HasPrefix(r.URI, "traceway://knowledge/") {
+			knowledgeCount++
+		}
+	}
+	if knowledgeCount != len(knowledgeResources) {
+		t.Errorf("got %d knowledge resources, want %d", knowledgeCount, len(knowledgeResources))
 	}
 
 	res, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "traceway://knowledge/performance"})

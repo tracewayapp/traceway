@@ -45,5 +45,6 @@ var (
 	TeamRepository                   = pgrepo.TeamRepository
 	UserContactMethodRepository      = pgrepo.UserContactMethodRepository
 	UserNotificationRuleRepository   = pgrepo.UserNotificationRuleRepository
+	UserPreferenceRepository         = pgrepo.UserPreferenceRepository
 	UserRepository                   = pgrepo.UserRepository
 )

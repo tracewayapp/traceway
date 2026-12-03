@@ -154,6 +154,7 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.POST("/tasks/task", middleware.UseAppAuth, middleware.RequireProjectAccess, TaskController.FindByTaskName)
 	router.POST("/tasks/:taskId", middleware.UseAppAuth, middleware.RequireProjectAccess, TaskDetailController.GetTaskDetail)
 
+	router.GET("/visitor-paths", middleware.UseAppAuth, middleware.RequireProjectAccess, getVisitorPaths)
 	router.GET("/sessions/recording-reasons", middleware.UseAppAuth, middleware.RequireProjectAccess, SessionController.RecordingReasons)
 	router.POST("/sessions", middleware.UseAppAuth, middleware.RequireProjectAccess, SessionController.FindAllSessions)
 	router.POST("/sessions/:sessionId", middleware.UseAppAuth, middleware.RequireProjectAccess, SessionDetailController.GetSessionDetail)
@@ -201,6 +202,8 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.POST("/login", middleware.RateLimitPerIP(10, time.Minute), middleware.BufferAuthBody, middleware.Transactional, AuthController.Login)
 	router.POST("/register", middleware.RateLimitPerIP(10, time.Minute), middleware.BufferAuthBody, middleware.Transactional, AuthController.Register)
 	router.GET("/me/login-bundle", middleware.UseAppAuth, middleware.Transactional, AuthController.LoginBundle)
+	router.GET("/me/preferences", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.Get)
+	router.PUT("/me/preferences/span-viewer", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.PutSpanViewer)
 
 	router.GET("/auth/providers", OAuthController.ListProviders)
 	router.GET("/auth/start/:provider", middleware.RateLimitPerIP(20, time.Minute), middleware.Transactional, OAuthController.Begin)

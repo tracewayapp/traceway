@@ -36,14 +36,6 @@ var telemetryTables = []string{
 	"ai_traces",
 }
 
-type chBaselines struct {
-	insertedRows    uint64
-	failedInserts   uint64
-	delayedInserts  uint64
-	rejectedInserts uint64
-	first           bool
-}
-
 const transientReportInterval = 10 * time.Minute
 
 var (
@@ -94,7 +86,7 @@ func StartClickHouseReporter(ctx context.Context) {
 		ticker := time.NewTicker(reportInterval)
 		defer ticker.Stop()
 
-		baselines := &chBaselines{first: true}
+		baselines := &chReplicaBaselines{}
 
 		// Fire once immediately so we don't wait 60s for the first data point.
 		reportOnce(ctx, baselines)
@@ -110,7 +102,7 @@ func StartClickHouseReporter(ctx context.Context) {
 	}()
 }
 
-func reportOnce(ctx context.Context, b *chBaselines) {
+func reportOnce(ctx context.Context, b *chReplicaBaselines) {
 	// Bound each tick so a stuck CH doesn't wedge the reporter forever.
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -245,52 +237,40 @@ func readRunningQueries(ctx context.Context) (map[string]runningQueries, error) 
 	return byKind, err
 }
 
-func reportEventDeltas(ctx context.Context, b *chBaselines) {
-	curInserted, err := scanEventValue(ctx, "InsertedRows")
+func reportEventDeltas(ctx context.Context, b *chReplicaBaselines) {
+	host, cur, err := readEventCounters(ctx)
 	if err != nil {
-		captureMonitoringErr(fmt.Errorf("monitoring: system.events InsertedRows failed: %w", err))
+		captureMonitoringErr(fmt.Errorf("monitoring: system.events query failed: %w", err))
 		return
 	}
-	curFailed, err := scanEventValue(ctx, "FailedInsertQuery")
-	if err != nil {
-		captureMonitoringErr(fmt.Errorf("monitoring: system.events FailedInsertQuery failed: %w", err))
+	// A server's first reading has no baseline: the "delta" would be its
+	// lifetime counter.
+	delta, ok := b.advance(host, cur, time.Now())
+	if !ok {
 		return
 	}
-	curDelayed, err := scanEventValue(ctx, "DelayedInserts")
-	if err != nil {
-		captureMonitoringErr(fmt.Errorf("monitoring: system.events DelayedInserts failed: %w", err))
-		return
-	}
-	curRejected, err := scanEventValue(ctx, "RejectedInserts")
-	if err != nil {
-		captureMonitoringErr(fmt.Errorf("monitoring: system.events RejectedInserts failed: %w", err))
-		return
-	}
-
-	// First tick has no baseline — the "delta" would be the lifetime counter.
-	if !b.first {
-		traceway.CaptureMetric("traceway.ch.inserted_rows.delta", float64(safeDelta(b.insertedRows, curInserted)))
-		traceway.CaptureMetric("traceway.ch.failed_inserts.delta", float64(safeDelta(b.failedInserts, curFailed)))
-		traceway.CaptureMetric("traceway.ch.delayed_inserts.delta", float64(safeDelta(b.delayedInserts, curDelayed)))
-		traceway.CaptureMetric("traceway.ch.rejected_inserts.delta", float64(safeDelta(b.rejectedInserts, curRejected)))
-	}
-	b.insertedRows = curInserted
-	b.failedInserts = curFailed
-	b.delayedInserts = curDelayed
-	b.rejectedInserts = curRejected
-	b.first = false
+	traceway.CaptureMetric("traceway.ch.inserted_rows.delta", float64(delta.insertedRows))
+	traceway.CaptureMetric("traceway.ch.failed_inserts.delta", float64(delta.failedInserts))
+	traceway.CaptureMetric("traceway.ch.delayed_inserts.delta", float64(delta.delayedInserts))
+	traceway.CaptureMetric("traceway.ch.rejected_inserts.delta", float64(delta.rejectedInserts))
 }
 
-func scanEventValue(ctx context.Context, event string) (uint64, error) {
-	var value uint64
+// readEventCounters reads every counter in one query, so all of them and the
+// host name come from the same server even behind a load balancer.
+func readEventCounters(ctx context.Context) (string, chEventCounters, error) {
+	var host string
+	var c chEventCounters
 	err := withRetry(func() error {
-		return chdb.Conn.QueryRow(
-			ctx,
-			"SELECT coalesce(sum(value), 0) FROM system.events WHERE event = ?",
-			event,
-		).Scan(&value)
+		return chdb.Conn.QueryRow(ctx,
+			`SELECT hostName() AS host,
+				sumIf(value, event = 'InsertedRows'),
+				sumIf(value, event = 'FailedInsertQuery'),
+				sumIf(value, event = 'DelayedInserts'),
+				sumIf(value, event = 'RejectedInserts')
+			FROM system.events GROUP BY host`,
+		).Scan(&host, &c.insertedRows, &c.failedInserts, &c.delayedInserts, &c.rejectedInserts)
 	})
-	return value, err
+	return host, c, err
 }
 
 func reportDiskUsage(ctx context.Context) {

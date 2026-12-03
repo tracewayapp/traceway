@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/alert-configuration.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Alert channels and project rules
 
 A project **rule** watches a condition and routes to exactly one **channel**. Ordinary channels send notifications; an `escalation` channel opens an on-call page. Read the learn alert guide for evaluation timing, cooldowns, severities and recovery behavior. Personal notification chains are a different concept: they decide how to reach a responder after a page targets that person.

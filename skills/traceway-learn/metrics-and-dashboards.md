@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/metrics-and-dashboards.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Metrics and dashboards
 
 ## Metrics

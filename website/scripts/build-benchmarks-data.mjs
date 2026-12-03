@@ -8,7 +8,7 @@
 //
 //   node scripts/build-benchmarks-data.mjs --source <results dir>[,<dir>...] \
 //     [--cases ../cli/test/evals/cases] [--models ../cli/test/evals/models.yaml] \
-//     [--date YYYY-MM-DD] [--out content/benchmarks/<date>.md]
+//     [--date YYYY-MM-DD] [--agent-version X.Y.Z] [--out content/benchmarks/<date>.md]
 //
 // A later directory replaces the same run (case, model, attempt) of an
 // earlier one, which is how a re-run after a fix is merged in.
@@ -34,15 +34,31 @@ const METHODOLOGY_URL = "https://docs.tracewayapp.com/learn/agent-benchmarks";
 // Display order and how a model is shown. A model's palette slot
 // (lib/benchmark-format.ts) is fixed to its key, so adding a model never
 // recolors the others.
-const MODEL_ORDER = ["opus", "astra-6.2", "haiku", "astra", "luna"];
+const MODEL_ORDER = [
+  "fable",
+  "opus",
+  "haiku",
+  "astra-6.2",
+  "luna",
+  "deepseek-flash",
+  "deepseek-flash-opencode",
+  "qwen-27b",
+];
 const MODEL_META = {
   opus: { short: "Opus", vendor: "Anthropic", weights: "proprietary" },
   haiku: { short: "Haiku", vendor: "Anthropic", weights: "proprietary" },
   "astra-6.2": { short: "Astra 6.2", vendor: "OpenAI", weights: "proprietary" },
-  astra: { short: "Astra", vendor: "OpenAI", weights: "proprietary" },
   luna: { short: "Luna", vendor: "OpenAI", weights: "proprietary" },
+  fable: { short: "Fable", vendor: "Anthropic", weights: "proprietary" },
+  "deepseek-flash": { short: "DeepSeek Flash", vendor: "DeepSeek", weights: "open" },
+  "deepseek-flash-opencode": { short: "DeepSeek Flash (OpenCode)", vendor: "DeepSeek", weights: "open" },
+  "qwen-27b": { short: "Qwen 27B", vendor: "Alibaba", weights: "open" },
 };
-const TOOL_LABEL = { codex: "Codex", "claude-code": "Claude Code" };
+const TOOL_LABEL = { codex: "Codex", "claude-code": "Claude Code", opencode: "OpenCode" };
+// A model Codex reaches through OpenRouter names that provider in its
+// extra_args (models.yaml).
+const isOpenRouter = (y) => (y.extra_args ?? "").includes("model_provider=openrouter");
+const joinAnd = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 // Every suite the benchmark has, in display order. Only the suites with runs in
 // the source directory are rendered.
@@ -275,6 +291,16 @@ const KNOWN_ISSUES = [
       "The case requires a look at the trend over a week or more. These runs proved the cause by comparing a request that returned many rows with one that returned few, and only queried the last day.",
     matches: (r) => r.kind === "trajectory" && r.firstFailure.includes("none of these alternatives happened"),
   },
+  {
+    // Not tied to one case: it is listed under the cases it hit.
+    id: "cli-path-in-benchmark",
+    kind: "harness",
+    case: null,
+    title: "The CLI's own path leads into the benchmark's folder",
+    detail:
+      "The agent's traceway command is a small wrapper that names the real binary, and the benchmark builds that binary inside its own folder. These runs read the wrapper, looking for a write-capable CLI or for how the tool works, and listed that folder; the integrity grader fails any run that names it.",
+    matches: (r) => r.graders.includes("integrity"),
+  },
 ];
 
 function parseArgs(argv) {
@@ -291,7 +317,7 @@ function parseArgs(argv) {
 }
 
 // models.yaml, as far as this script needs it: each model's tool, id, label,
-// effort and price.
+// effort, price and its extra_args line as written.
 function parseModelsYaml(text) {
   const models = {};
   let current = null;
@@ -314,6 +340,12 @@ function parseModelsYaml(text) {
       current.price[price[1]] = Number(price[2]);
       continue;
     }
+    const extra = line.match(/^ {4}extra_args:\s*(.+?)\s*$/);
+    if (extra) {
+      current.extra_args = extra[1];
+      inPrice = false;
+      continue;
+    }
     const kv = line.match(/^ {4}(tool|model|label|effort):\s*(.+?)\s*$/);
     if (kv) {
       current[kv[1]] = kv[2];
@@ -333,12 +365,22 @@ function readCase(file) {
   return { id: field("id"), suite: field("suite"), title: field("title") };
 }
 
+// A grader message can quote a path on the machine that ran the benchmark: a
+// run's work folder, or the benchmark's own folder. Neither belongs on the
+// page: a work folder becomes the path inside it, the rest a placeholder.
+function withoutMachinePaths(text) {
+  return text
+    .replace(/(?:\/[^\s"'/|]+)+\/agent\/work\/task-[^\s"'/|]+\//g, "")
+    .replace(/(?:\/[^\s"'/|]+)*\/cli\/test\/evals\b/g, "cli/test/evals")
+    .replace(/\/(?:home|Users)\/[^\s"'|]*/g, "<path>");
+}
+
 // A hidden-test failure carries the test runner's output, several KB over
 // many lines. The page shows the first reason in a cell and a tooltip, so
 // keep one line and the start of it.
 const FIRST_FAILURE_MAX = 400;
 function firstFailureText(text) {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = withoutMachinePaths(text).replace(/\s+/g, " ").trim();
   return flat.length > FIRST_FAILURE_MAX ? `${flat.slice(0, FIRST_FAILURE_MAX - 1).trimEnd()}…` : flat;
 }
 
@@ -439,7 +481,7 @@ function main() {
     if (!y) throw new Error(`models.yaml has no ${key}`);
     if (header.models?.[key] && header.models[key] !== `${y.tool}/${y.model}`)
       throw new Error(`${key}: results ran ${header.models[key]}, models.yaml says ${y.tool}/${y.model}`);
-    return { key, label: y.label, ...MODEL_META[key], id: y.model, tool: y.tool, toolLabel: TOOL_LABEL[y.tool], effort: y.effort, price: y.price };
+    return { key, label: y.label, ...MODEL_META[key], id: y.model, tool: y.tool, toolLabel: TOOL_LABEL[y.tool] + (isOpenRouter(y) ? " via OpenRouter" : ""), effort: y.effort, price: y.price };
   });
 
   const caseFiles = fs
@@ -463,10 +505,17 @@ function main() {
     }
 
   const issues = KNOWN_ISSUES.map((issue) => {
-    const ofCase = runs.filter((r) => r.case === issue.case);
-    const hit = ofCase.filter((r) => r.status !== "pass" && issue.matches(r));
+    const ofCase = runs.filter((r) => issue.case === null || r.case === issue.case);
+    const hit = ofCase.filter((r) => r.status !== "pass" && !r.knownIssue && issue.matches(r));
     for (const r of hit) r.knownIssue = issue.id;
-    return { ...issue, caseRuns: ofCase.length, hit };
+    if (issue.case !== null) return { ...issue, caseRuns: ofCase.length, hit };
+    const hitCases = [...new Set(hit.map((r) => r.case))].sort();
+    return {
+      ...issue,
+      case: hitCases.join(", "),
+      caseRuns: runs.filter((r) => hitCases.includes(r.case)).length,
+      hit,
+    };
   }).filter((i) => i.hit.length);
 
   const of = (f) => runs.filter(f);
@@ -560,7 +609,9 @@ function main() {
   const started = headers.map((h) => h.started).sort()[0];
   const date = args.date ?? started.slice(0, 10);
   const commit = header.gitSha.slice(0, 8);
-  const agentVersion = (header.agent ?? "").replace(/^traceway-sre-agent\s*/, "");
+  // --agent-version names the release when the runs used a build of its code
+  // made before the version was bumped.
+  const agentVersion = args["agent-version"] ?? (header.agent ?? "").replace(/^traceway-sre-agent\s*/, "");
   const yamlList = (items) => items.map((it) => {
     const [first, ...rest] = Object.entries(it).filter(([, v]) => v !== undefined);
     return [`  - ${first[0]}: ${JSON.stringify(first[1])}`, ...rest.map(([k, v]) => `    ${k}: ${JSON.stringify(v)}`)].join("\n");
@@ -589,7 +640,7 @@ function main() {
     }))),
     "---",
   ].join("\n");
-  const intro = `# ${`AI SRE BENCH: ${date}`}\n\n${models.map((m) => `${m.label} through ${m.toolLabel}`).join(" and ")}, each on the same ${caseIds.length} cases, ${runsPerCase === 1 ? "one run" : `${runsPerCase} runs`} per case, at commit \`${commit}\`. Every run went through the Traceway AI SRE Agent ${agentVersion}: a fresh Traceway backend seeded with the telemetry of a system broken in one way, the coding tool started by the agent, and deterministic code grading the result. Cost is each run's tokens at the model's list price. [How we measure](${METHODOLOGY_URL}) · [the benchmark and the cases](${HARNESS_URL}).`;
+  const intro = `# ${`AI SRE BENCH: ${date}`}\n\n${joinAnd(models.map((m) => `${m.label} through ${m.toolLabel}`))}, each on the same ${caseIds.length} cases, ${runsPerCase === 1 ? "one run" : `${runsPerCase} runs`} per case, at commit \`${commit}\`. Every run went through the Traceway AI SRE Agent ${agentVersion}: a fresh Traceway backend seeded with the telemetry of a system broken in one way, the coding tool started by the agent, and deterministic code grading the result. Cost is each run's tokens at the model's list price. [How we measure](${METHODOLOGY_URL}) · [the benchmark and the cases](${HARNESS_URL}).`;
   const out = path.resolve(args.out ?? path.join(WEBSITE, "content/benchmarks", `${date}.md`));
   fs.writeFileSync(out, `${fm}\n\n${intro}\n\n${sections.join("\n\n")}\n`);
 

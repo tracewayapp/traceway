@@ -6,7 +6,7 @@ AI SRE BENCH is Traceway's open benchmark for AI site reliability engineering. I
 
 ## Bring your own AI
 
-Traceway has a strict bring-your-own-AI policy. We don't ship a model, pick one for you, or send your data to an AI vendor on your behalf, and every Traceway instance works without any LLM configured. You use the AI you already trust, under your own account. The [AI SRE Agent](/learn/ai-sre-agent) follows the same rule: it starts Claude Code or Codex on your machine, with your login, and gives it the tools: the [CLI](/learn/cli) and an [agent skill](https://github.com/tracewayapp/skills/tree/main/skills/traceway).
+Traceway has a strict bring-your-own-AI policy. We don't ship a model, pick one for you, or send your data to an AI vendor on your behalf, and every Traceway instance works without any LLM configured. You use the AI you already trust, under your own account. The [AI SRE Agent](/learn/ai-sre-agent) follows the same rule: it starts Claude Code, Codex or OpenCode on your machine, with your login, and gives it the tools: the [CLI](/learn/cli) and an [agent skill](https://github.com/tracewayapp/skills/tree/main/skills/traceway).
 
 That raises a fair question: which models actually do well at this work? AI SRE BENCH exists to answer it in the open. The benchmark, in the repository at [`cli/test/evals`](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals), hands the agent the kind of production problems an on-call engineer gets and grades what the model does with them. Below is how it works and every case it runs. The results also show us where our own agent, skill and CLI fall short.
 
@@ -34,7 +34,7 @@ The benchmark has no model loop of its own. It does not call a model API, hold a
 - it makes a fresh git worktree of the case's repository;
 - it puts a `traceway` command on the coding tool's path that is pinned to the case's project;
 - it hands over the Traceway skill;
-- it starts the coding tool, Codex or Claude Code, in its restricted permission mode, with the case's prompt.
+- it starts the coding tool (Claude Code, Codex or OpenCode) in its restricted permission mode, with the case's prompt.
 
 So a score is a score for a model driven the way the product drives it, with the coding tool's own shell, editor and context handling.
 
@@ -50,9 +50,21 @@ The agent runs registered [hooks](https://github.com/tracewayapp/traceway-ai-sre
 
 ## Models and coding tools
 
-`models.yaml` names each model by the coding tool that runs it (Codex or Claude Code), its exact model id and a reasoning effort. Never a floating alias, so a result stays comparable over time.
+`models.yaml` names each model by the coding tool that runs it (Claude Code, Codex or OpenCode), its exact model id and a reasoning effort. Never a floating alias, so a result stays comparable over time.
 
 The coding tool's own login pays for a run: a ChatGPT or Claude subscription, or the tool's API key.
+
+### Models from other providers
+
+A model that neither Codex nor Claude Code ships with runs through [OpenRouter](https://openrouter.ai), in Codex or in OpenCode. For Codex, its `models.yaml` entry adds a model provider with `-c` flags (OpenRouter's base URL, its Responses API, and the key read from `OPENROUTER_API_KEY`), plus the model's context window, which Codex has no record of. OpenCode has OpenRouter built in and reads the same key: its model id is `openrouter/<model>`. Everything else is the same as for any other model: the agent, the prompt, the skill, the permissions and the budgets.
+
+The same model in two coding tools measures the tools as much as the model. DeepSeek V4.1 Flash runs both ways for that reason.
+
+The tools are not restricted the same way. Codex's sandbox lets the model run any command that only reads. Claude Code and OpenCode get an allowlist instead: their own file tools, plus `traceway`, `jq`, `rg`, `grep`, `ls`, `cat`, `head`, `tail`, `wc` and the read-only `git` commands. A model that reaches for `find`, `sort` or `git -C` there is refused and has to find another way, and every extra `traceway` query counts against the case's budget. `cat` joined the list in agent 0.0.6, after DeepSeek V4.1 Flash in OpenCode was refused it 22 times and queried Traceway again for evidence it had saved; the OpenCode runs on the page used 0.0.6. With it, that model passed 37 cases instead of 34 and stopped at its budget 18 times instead of 25, against 12 times in Codex. One other run had been refused `cat` and failed (Claude Haiku 5.5 on `debug-go-task-panic`); run again with `cat` allowed, it failed again, on its fix.
+
+One thing differs. Codex normally enforces the shape of the final answer with an output schema. Through OpenRouter, some providers apply that schema to every response, so the model can only answer and never runs a command. These models get the schema in the prompt instead (`schema_in_prompt: true`, which turns off the agent's `structured_output`), and their answer is checked against the same schema afterwards. OpenCode has no output schema at all, so every OpenCode model gets the schema in its prompt.
+
+A model that writes its answer as text often puts it in a code fence with a sentence before it, or adds a note after it. The agent takes the answer from the whole message if it is JSON, else from a fenced block, else from the complete JSON object in the text that holds the most of the answer's required fields. An answer that is not valid JSON (an unescaped quote in a string) is no answer, and the run fails.
 
 ### What a run costs
 
@@ -60,9 +72,13 @@ A run on a subscription has no price of its own, so the benchmark prices every r
 
 Input tokens count every request of a run, so the conversation is counted again on each turn. Most of it is read from the prompt cache, at a small fraction of the input price. For Claude Opus 5.5 the result matches the cost Claude Code itself reports, to the cent. Codex reports tokens and no cost.
 
+A price is one rate per kind of token. Where a provider charges more for long requests (Claude Haiku 5.5 above 100K prompt tokens, OpenAI's models above 272K), the cost on the page uses the base rate. An OpenRouter model's price is the one OpenRouter lists for its default route; the provider that served a request may charge a little more or less.
+
 ### Nothing personal in a run
 
-A coding tool loads whatever its user has installed: skills, plugins, MCP servers, global instructions. Left in, those sit next to what the agent provides, change what the model sees, and are counted in the tokens: on the machine these results came from, they doubled the tokens of a short Claude Code run. `models.yaml` passes each tool the flags that leave them out (`--setting-sources project --strict-mcp-config` for Claude Code, `--ignore-user-config` for Codex). Codex still loads skills from `~/.codex/skills`.
+A coding tool loads whatever its user has installed: skills, plugins, MCP servers, global instructions. Left in, those sit next to what the agent provides, change what the model sees, and are counted in the tokens: on the machine these results came from, they doubled the tokens of a short Claude Code run. `models.yaml` passes each tool the flags that leave them out (`--setting-sources project --strict-mcp-config` for Claude Code, `--ignore-user-config` for Codex, `--pure` and the switches `OPENCODE_DISABLE_CLAUDE_CODE`, `OPENCODE_DISABLE_EXTERNAL_SKILLS` and `OPENCODE_DISABLE_PROJECT_CONFIG` for OpenCode, which also gets a config folder of its own). Codex still loads skills from `~/.codex/skills`.
+
+None of the tools gets an MCP server: every model works through the `traceway` CLI and the skill.
 
 ## Where the results are
 
@@ -211,7 +227,7 @@ A setup case installs packages and starts the app, which the agent's restricted 
 | Grader | Gates | Checks |
 |---|---|---|
 | `answer` | yes | The diagnosis: the right checklist row and not the distractor, the right endpoint or service, the onset within tolerance. For debug cases, the category, culprit file, symbol and line. The line is read against the file before the fix, and a line reported in the edited file is mapped back through the edit. An empty issue hash is accepted when the prompt or the answer names the group; a different hash is a different group and fails |
-| `grounding` | yes | Every command the answer cites was really run and succeeded, and the output of a cited command contains the deciding signal. A coding tool often saves a `traceway` command's output to a file and reads it with `jq` in a later command: citing that later command cites the saved output too. Claude Code's own file tools (Read, Grep) count when the answer cites them as the shell command that does the same. A command that failed is evidence only when the claim says the failure is the point (the API refused the query, the new test reproduces the panic). An id the model invented fails the run |
+| `grounding` | yes | Every command the answer cites was really run and succeeded, and the output of a cited command contains the deciding signal. A coding tool often saves a `traceway` command's output to a file and reads it with `jq` in a later command: citing that later command cites the saved output too. The file tools of Claude Code and OpenCode (read, grep) count when the answer cites them as the shell command that does the same. A command that failed is evidence only when the claim says the failure is the point (the API refused the query, the new test reproduces the panic). An id the model invented fails the run |
 | `trajectory` | yes | Required, forbidden and ordered operations, such as opening one slow request, never writing on a read-only task, or asking before an ambiguous bulk write. A `traceway` command counts whatever shell command line ran it, and many cases accept more than one route to the same evidence |
 | `report` | yes | Statements the report must make, such as naming the figure that decides the case |
 | `state` | yes | After a write or setup run, the backend and the repository are exactly as expected: the right two issues archived, not three |
@@ -232,9 +248,9 @@ A run where the agent or the coding tool could not run at all (a crash, an API e
 
 - **The answer key never reaches the model.** The cases live in `cli/test/evals`, never in a skill directory, because everything there ships to the model under test. The seed's ids and the expected answer are shown only to the graders.
 - **No hints in the data.** A leakage lint fails the build when a seeded string (a span name, an attribute, a log line, a stack trace) or a prompt names the answer: `n+1`, `stampede`, `missing index`, `gc pause` and similar. Seeds use real library messages such as SQLAlchemy's `QueuePool limit of size 5 overflow 10 reached`.
-- **No hints on disk.** A coding tool's sandbox limits what it writes, not what it reads. Everything the model can see is in a folder with a random name, because a path that named the case would name the answer. The seed's ids are written to the results only after the model has finished, and the `integrity` grader fails a run that went looking for the cases.
+- **No hints on disk.** A coding tool's sandbox limits what it writes, not what it reads. Everything the model can see is in a folder with a random name, because a path that named the case would name the answer. The seed's ids are written to the results only after the model has finished, and the `integrity` grader fails a run that went looking for the cases. One gap remains: the `traceway` command is a wrapper that names the real binary, which the benchmark builds inside its own folder, so a model that reads the wrapper can find that folder. Runs that did so fail, and the results page lists them as a problem of ours.
 - **Every case is passable.** Each case has an oracle: its reference steps and the answer they lead to. The oracle is played through the same path as a model: the agent gets a scripted stand-in in place of the coding tool, which runs the steps as real commands and calls no model. It must pass, for $0, before the case is added, and `just eval-harness` replays every oracle after a change to the benchmark or the agent.
-- **The same conditions for every model.** `models.yaml` pins exact model ids, never a floating alias, with the same reasoning effort (medium). Every model gets the same agent, prompt, skills and budgets. Two coding tools are not the same thing, though: a model run through Codex and one run through Claude Code are also a comparison of those tools, and every result names its tool.
+- **The same conditions for every model.** `models.yaml` pins exact model ids, never a floating alias, with the same reasoning effort (medium). Every model gets the same agent, prompt, skills and budgets. The one exception is how the answer's shape is enforced for a model reached through OpenRouter ([Models from other providers](#models-from-other-providers)). Coding tools are not the same thing, though: a model run through Codex and one run through Claude Code are also a comparison of those tools, and every result names its tool.
 - **Compare like with like.** Results are only compared between runs on the same commit and the same graders. When a grader changes, saved runs are re-scored instead of comparing old numbers with new ones: `twevals regrade <run-dir>` runs the answer, trajectory, grounding and report graders again over the stored records, keeps the hidden-test, state and setup verdicts, and recomputes each run's status. A change to a skill or to the agent cannot be re-scored, because it changes what the model does; the affected cases are run again and replace the earlier runs (`twevals report --merge --replace`), and the page names the batch they came from.
 
 ## The published results
@@ -244,7 +260,7 @@ The results on [AI SRE BENCH](https://tracewayapp.com/benchmarks) were measured 
 Read them with three things in mind:
 
 - **One run per case.** The same model on the same case can pass on one attempt and fail on the next. Repeating nine cases three times each moved three of them. Trust a suite's rate more than any one cell.
-- **A model is measured inside a coding tool.** A result for a model in Codex and one for a model in Claude Code also compares the two tools: how they search files, how much they check before acting, how they handle long output.
+- **A model is measured inside a coding tool.** A result for a model in Codex and one for a model in Claude Code or OpenCode also compares the tools: how they search files, how much they check before acting, how they handle long output. DeepSeek V4.1 Flash in both Codex and OpenCode shows how large that part is.
 - **Failures in our own cases and skills count as failures.** The page lists the known ones and how many runs each one hit.
 
 Results measured before December 2026 came from an earlier version of the benchmark that drove each model itself, through OpenRouter, on up to three setups (the CLI with the skill, the CLI without it, the MCP server), and had a model score each report. Those numbers are not comparable with these and are no longer on the page. They are in the repository's history under `website/content/benchmarks`.
@@ -269,7 +285,7 @@ A run starts a coding tool on that tool's own login. No cap of ours can hold a s
 
 ## Run it yourself
 
-You need Go, git, a `traceway-sre-agent` binary that has the `task` command, and, for a run with a model, the coding tool of that model installed and logged in.
+You need Go, git, `traceway-sre-agent` 0.0.5 or newer (the release with the `task` command), and, for a run with a model, the coding tool of that model installed and logged in.
 
 ### Environment variables
 
@@ -281,8 +297,9 @@ Every variable is optional.
 | `TWEVALS_HOST_TESTS` | Set to `1` to run the debug suite's hidden tests on the host when Docker is missing. Without it, and without Docker, those tests are skipped |
 | `TWEVALS_SCRATCH` | Where the folders the coding tool works in are made. Defaults to your cache directory |
 | `TWEVALS_ROOT` | The `cli/test/evals` directory, when you run `twevals` from somewhere else |
+| `OPENROUTER_API_KEY` | Only for the models that run through OpenRouter. Codex reads it |
 
-There is no API key to set. The coding tool uses its own login.
+Otherwise there is no API key to set. The coding tool uses its own login.
 
 ### Commands
 

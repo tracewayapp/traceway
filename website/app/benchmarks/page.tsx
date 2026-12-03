@@ -56,9 +56,16 @@ const regradedText = run.regraded
   ? `Every transcript was scored on ${run.regraded} by the same graders. After a grader fix, every transcript is scored again, so no number here mixes two versions of a grader.`
   : "";
 const runDates = [...new Set(run.parts.map((p) => p.date))].sort();
-// The coding tools the agent started: each model runs in one.
-const tools = [...new Set(models.map((m) => m.toolLabel))];
-const ranIn = joinList(models.map((m) => `${m.short} in ${m.toolLabel}`));
+// The coding tools the agent started: each model runs in one. Codex through
+// OpenRouter is still Codex.
+const tools = [...new Set(models.map((m) => m.tool))];
+const TOOL_NAME: Record<string, string> = { codex: "Codex", "claude-code": "Claude Code", opencode: "OpenCode" };
+// A short name that already says its tool, "DeepSeek Flash (OpenCode)",
+// drops it here: "DeepSeek Flash in OpenCode via OpenRouter".
+const shortWithoutTool = (m: Model) => m.short.replace(` (${TOOL_NAME[m.tool] ?? m.tool})`, "");
+const ranIn = [...new Set(models.map((m) => m.toolLabel))]
+  .map((label) => `${joinList(models.filter((m) => m.toolLabel === label).map(shortWithoutTool))} in ${label}`)
+  .join("; ");
 const totalCases = suites.reduce((n, s) => n + s.cases, 0);
 const runsPerCaseText = run.runsPerCase === 1 ? "one run" : `${run.runsPerCase} runs`;
 const modelCount = numberWord(models.length);
@@ -131,6 +138,8 @@ const cheapest = pickBy((m) => m.totals.costUsd, "min");
 const priciest = pickBy((m) => m.totals.costUsd, "max");
 const fewestCalls = pickBy((m) => m.totals.avgToolCalls, "min");
 const fastest = pickBy((m) => m.totals.avgWallS, "min");
+const mostCalls = pickBy((m) => m.totals.avgToolCalls, "max");
+const slowest = pickBy((m) => m.totals.avgWallS, "max");
 
 const BADGES: Partial<Record<ModelKey, string[]>> = {};
 if (models.length > 1) {
@@ -159,6 +168,9 @@ const debugLead =
   byDebug.length > 1
     ? suitePasses("debug", byDebug[0].key) - suitePasses("debug", byDebug[1].key)
     : 0;
+const debugLeaders = byDebug.filter(
+  (m) => suitePasses("debug", m.key) === suitePasses("debug", byDebug[0].key),
+);
 // "Of 14 cases, Opus passed 14 and Astra 6.2 12."
 const debugTotalsText = !hasSuite("debug")
   ? ""
@@ -221,7 +233,9 @@ const issueKinds = Object.keys(KIND_WORD)
   .filter((k) => knownIssues.some((i) => i.kind === k))
   .map((k) => KIND_WORD[k]);
 const issueGroups = groups
-  .filter((g) => knownIssues.some((i) => cases.find((c) => c.id === i.case)?.group === g.id))
+  .filter((g) =>
+    knownIssues.some((i) => i.case.split(", ").some((id) => cases.find((c) => c.id === id)?.group === g.id)),
+  )
   .map((g) => g.label);
 
 const groupRightAnswer = (groupId: string, key: ModelKey) =>
@@ -333,10 +347,13 @@ const GROUP_ORDER = [
 const smallestGroup = Math.min(
   ...groups.map((g) => g.results[models[0].key].runs),
 );
-const tokensText = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
+const tokensText = (n: number) =>
+  n >= 999_500 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n);
 // "$4 in, $20 out per million tokens"
+const usdPerMillion = (n: number) => (n < 1 ? `$${n.toFixed(n < 0.1 ? 3 : 2)}` : `$${n}`);
 const priceText = (m: Model) =>
-  m.price ? `$${m.price.input} in, $${m.price.output} out` : "no list price";
+  m.price ? `${usdPerMillion(m.price.input)} in, ${usdPerMillion(m.price.output)} out` : "no list price";
+const ratioText = (r: number) => (r >= 10 ? `${Math.round(r)}×` : `${r.toFixed(1)}×`);
 const comparisonRows: ComparisonRow[] = [
   ...suites.map((s) =>
     perModelRow(SUITE_ROW[s.id] ?? s.label, `${s.id} · ${s.cases} cases`, (k) => [
@@ -544,10 +561,12 @@ How well can AI agents do the work of a site reliability engineer?
                 passed {rate(runnerUp.totals.pass, runnerUp.totals.runs)}% for{" "}
                 {formatUsd(runnerUp.totals.costUsd)},{" "}
                 {formatUsd(costPerPass(runnerUp))} per passing run. Cost here is
-                each run&apos;s tokens at the model&apos;s list price ({joinList(
-                  models.map((m) => `${m.short} ${priceText(m)}`),
-                )}{" "}
-                per million), whatever login paid for the run.
+                each run&apos;s tokens at the model&apos;s list price, whatever
+                login paid for the run. The prices are in{" "}
+                <a href="#cost" className="text-blue-bright hover:underline">
+                  what a run costs
+                </a>
+                .
               </Finding>
             ) : null}
             <Finding
@@ -560,14 +579,16 @@ How well can AI agents do the work of a site reliability engineer?
             >
               A coding tool does more than query Traceway: it reads the code,
               saves evidence and, on most performance cases, writes the fix
-              without being asked. Per run,{" "}
-              {joinList(
-                models.map(
-                  (m) =>
-                    `${m.short} made ${m.totals.avgToolCalls.toFixed(0)} tool calls in ${Math.round(m.totals.avgWallS)}s and wrote ${tokensText(m.totals.avgOutputTokens)} tokens`,
-                ),
-              )}
-              . None of that decides a pass.
+              without being asked.{" "}
+              {models.length > 2
+                ? `Per run, ${fewestCalls.short} made the fewest tool calls (${fewestCalls.totals.avgToolCalls.toFixed(0)}) and ${mostCalls.short} the most (${mostCalls.totals.avgToolCalls.toFixed(0)}); ${fastest.short} took the least time (${Math.round(fastest.totals.avgWallS)}s) and ${slowest.short} the most (${Math.round(slowest.totals.avgWallS)}s). The table above has every model's numbers.`
+                : `Per run, ${joinList(
+                    models.map(
+                      (m) =>
+                        `${m.short} made ${m.totals.avgToolCalls.toFixed(0)} tool calls in ${Math.round(m.totals.avgWallS)}s and wrote ${tokensText(m.totals.avgOutputTokens)} tokens`,
+                    ),
+                  )}.`}{" "}
+              None of that decides a pass.
             </Finding>
             <Finding label="04 · Our bugs" title="Some failures are ours.">
               {capitalize(numberWord(knownIssues.length))}{" "}
@@ -586,11 +607,13 @@ How well can AI agents do the work of a site reliability engineer?
               <Finding
                 label="05 · Fixing code"
                 title={
-                  debugLead === 0
-                    ? byDebug.length > 1
+                  byDebug.length === 1
+                    ? `${byDebug[0].short} on fixing code.`
+                    : debugLeaders.length === byDebug.length
                       ? "The models tie on fixing code."
-                      : `${byDebug[0].short} on fixing code.`
-                    : `${byDebug[0].short} fixes the most bugs${debugLead === 1 ? ", by one" : ""}.`
+                      : debugLeaders.length > 1
+                        ? `${joinList(debugLeaders.map((m) => m.short))} fix the most bugs.`
+                        : `${byDebug[0].short} fixes the most bugs${debugLead === 1 ? ", by one" : ""}.`
                 }
               >
                 On the debug suite the model finds the culprit in the telemetry
@@ -775,9 +798,9 @@ How well can AI agents do the work of a site reliability engineer?
                 What a diagnosis <em>costs.</em>
               </>
             }
-            description={`Cost is each run's tokens, as the coding tool reported them, at the model's API list price. The runs were made on subscriptions, so nobody paid these amounts; they are what the same runs cost on an API key.${
+            description={`Cost is each run's tokens, as the coding tool reported them, at the model's API list price. Most runs were made on subscriptions, where nobody pays per token; these are what the same runs cost on an API key.${
               models.length > 1 && priciest.key !== cheapest.key
-                ? ` ${priciest.short} cost ${(priciest.totals.costUsd / cheapest.totals.costUsd).toFixed(1)}× as much as ${cheapest.short} for the same ${run.runsPerModel} cases.`
+                ? ` ${priciest.short} cost ${ratioText(priciest.totals.costUsd / cheapest.totals.costUsd)} as much as ${cheapest.short} for the same ${run.runsPerModel} cases.`
                 : ""
             }`}
           />
@@ -854,7 +877,8 @@ How well can AI agents do the work of a site reliability engineer?
               </tbody>
             </DataTable>
             <p className="dim mt-4 text-[0.8125rem]">
-              Runs went one at a time on one machine. Input tokens count
+              Runs went on one machine, several at a time, so a run&apos;s
+              wall time also depends on what ran beside it. Input tokens count
               every request of a run, so the context is counted again on each
               turn; most of it is read from the prompt cache at a fraction of
               the price. A run stopped at its budget reports no tokens, so its

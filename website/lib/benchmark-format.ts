@@ -6,8 +6,11 @@ export const MODEL_COLOR: Record<ModelKey, string> = {
   opus: "var(--series-3)",
   "astra-6.2": "var(--series-4)",
   haiku: "var(--series-1)",
-  astra: "var(--series-2)",
   luna: "var(--series-5)",
+  "deepseek-flash": "var(--series-6)",
+  "deepseek-flash-opencode": "var(--series-2)",
+  "qwen-27b": "var(--series-7)",
+  fable: "var(--series-8)",
 };
 
 export const KIND_LABEL: Record<RunKind, string> = {

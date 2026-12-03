@@ -1,6 +1,14 @@
 import matter from "gray-matter";
 
-export type ModelKey = "opus" | "astra-6.2" | "haiku" | "astra" | "luna";
+export type ModelKey =
+  | "fable"
+  | "opus"
+  | "haiku"
+  | "astra-6.2"
+  | "luna"
+  | "deepseek-flash"
+  | "deepseek-flash-opencode"
+  | "qwen-27b";
 
 export type Totals = {
   runs: number;

@@ -5,8 +5,10 @@
 //
 // traceway, traceway-learn and traceway-write are built from the knowledge
 // chunks in pkg/mcpserver/knowledge and the templates here. traceway-setup is
-// written by hand in setup/, plus the two knowledge chunks it shares with the
-// other skills.
+// written by hand in skills/traceway-setup, plus the two knowledge chunks it
+// shares with the other skills. go:embed cannot reach outside this module, so
+// tools/skillgen copies the hand-written files into setup/, and the drift check
+// fails when that copy falls behind. Never edit setup/.
 package skills
 
 import (
@@ -25,7 +27,13 @@ var sources embed.FS
 type File struct {
 	Path    string
 	Content string
+	// HandWritten marks a traceway-setup file whose source is SetupDir, which
+	// tools/skillgen copies rather than generates.
+	HandWritten bool
 }
+
+// SetupDir holds the hand-written traceway-setup skill, relative to the repository root.
+const SetupDir = "skills/traceway-setup"
 
 // Skill is one published skill directory.
 type Skill struct {
@@ -83,14 +91,14 @@ func All() []Skill {
 		learn.Files = append(learn.Files, chunk(topic, "learn/"+topic))
 	}
 
-	setup := Skill{Name: "traceway-setup", Dir: "skills/traceway-setup", Files: []File{{Path: "SKILL.md", Content: setupFile("SKILL.md")}}}
+	setup := Skill{Name: "traceway-setup", Dir: SetupDir, Files: []File{{Path: "SKILL.md", Content: setupFile("SKILL.md"), HandWritten: true}}}
 	names, err := fs.Glob(sources, "setup/*.md")
 	if err != nil {
 		panic(err)
 	}
 	for _, name := range names {
 		if name = strings.TrimPrefix(name, "setup/"); name != "SKILL.md" {
-			setup.Files = append(setup.Files, File{Path: name, Content: setupFile(name)})
+			setup.Files = append(setup.Files, File{Path: name, Content: setupFile(name), HandWritten: true})
 		}
 	}
 	setup.Files = append(setup.Files, rum, embedding)

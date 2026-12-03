@@ -16,18 +16,19 @@ const repoRoot = "../../.."
 var generatedOnlyDirs = []string{
 	"skills/traceway",
 	"skills/traceway-learn",
-	"skills/traceway-setup",
 	"plugins/tw-write/skills/traceway-write",
+	"cli/pkg/skills/setup",
 }
 
-// TestCommittedSkillsMatchTheGenerator fails when a committed skill file differs from what pkg/skills assembles.
+// TestCommittedSkillsMatchTheGenerator fails when a committed skill file differs from what pkg/skills assembles,
+// including the copy of skills/traceway-setup that the MCP server embeds.
 func TestCommittedSkillsMatchTheGenerator(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repoRoot, "skills", "traceway", "SKILL.md")); err != nil {
 		t.Skip("not run inside the traceway repository")
 	}
 
 	tmp := t.TempDir()
-	generate(tmp)
+	generate(tmp, repoRoot)
 
 	var generated []string
 	err := filepath.WalkDir(tmp, func(path string, d fs.DirEntry, err error) error {
@@ -59,7 +60,7 @@ func TestCommittedSkillsMatchTheGenerator(t *testing.T) {
 			continue
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("%s differs from the generator's output; edit its source (cli/pkg/mcpserver/knowledge, or cli/pkg/skills for the templates and traceway-setup) and run just gen-skills in cli/", rel)
+			t.Errorf("%s differs from the generator's output; edit its source (cli/pkg/mcpserver/knowledge, cli/pkg/skills/templates or skills/traceway-setup) and run just gen-skills in cli/", rel)
 		}
 	}
 

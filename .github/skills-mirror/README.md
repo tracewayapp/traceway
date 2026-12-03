@@ -32,7 +32,7 @@ As Claude Code plugins:
 This repository is generated. Each Traceway release publishes it from [tracewayapp/traceway](https://github.com/tracewayapp/traceway), and the next release overwrites anything changed here by hand. Send changes there instead:
 
 - `traceway`, `traceway-learn` and `traceway-write` are generated from `cli/pkg/mcpserver/knowledge`.
-- `traceway-setup` is written in `cli/pkg/skills/setup`.
+- `traceway-setup` lives in `skills/traceway-setup`.
 - The plugin manifests live in `.claude-plugin/` and `plugins/tw-write/.claude-plugin/`.
 
 Plugin versions follow the Traceway release that last changed them.

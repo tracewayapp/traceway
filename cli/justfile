@@ -49,14 +49,16 @@ eval-env case:
     cd test/evals && go run ./cmd/twevals env up {{case}}
 
 # Regenerate the published skills (skills/ and plugins/tw-write/skills/) from
-# pkg/skills: the knowledge chunks in pkg/mcpserver/knowledge, the templates
-# and the hand-written traceway-setup source.
+# the knowledge chunks in pkg/mcpserver/knowledge and the templates in
+# pkg/skills, and copy the hand-written skills/traceway-setup into
+# pkg/skills/setup for the MCP server to embed.
 gen-skills:
     go run ./tools/skillgen
 
-# Fail if the committed skills have drifted from pkg/skills. Generates into a
-# temp dir and diffs, so uncommitted edits in skills/ are never overwritten by
-# the check itself.
+# Fail if the committed skills, or the copy of skills/traceway-setup in
+# pkg/skills/setup, have drifted from their sources. Generates into a temp dir
+# and diffs, so uncommitted edits in skills/ are never overwritten by the check
+# itself.
 gen-skills-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -67,6 +69,7 @@ gen-skills-check:
     diff -ru ../skills/traceway-learn "$tmp/skills/traceway-learn"
     diff -ru ../skills/traceway-setup "$tmp/skills/traceway-setup"
     diff -ru ../plugins/tw-write/skills/traceway-write "$tmp/plugins/tw-write/skills/traceway-write"
+    diff -ru pkg/skills/setup "$tmp/cli/pkg/skills/setup"
 
 # Run everything that should pass before a commit
 check: lint test vulncheck gen-skills-check contract-test

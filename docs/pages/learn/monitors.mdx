@@ -28,7 +28,7 @@ A monitor is one probe that repeats: a request to a URL, a connection to a port,
 
 The first probe runs within about 15 seconds. The monitor is listed as **Pending** until its first result is in, and as **Up** or **Down** after that. **Uptime** and **Avg latency** cover the last 30 days.
 
-<img src="/monitors/monitors-list.png" alt="The Monitors page of the checkout-api project with Monitors selected in the sidebar and a New Monitor button at the top right. The list shows three monitors, Help center, Storefront homepage and Storefront TLS port, each with its target, type, status Up, 100% uptime, average latency and last run" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/monitors-list.png" alt="The Monitors page of the checkout-api project with Monitors selected in the sidebar and a New Monitor button at the top right. The list shows four monitors, Help center, Payments API, Storefront homepage and Storefront TLS port, each with its target, type, status Up, uptime (93.75% for Payments API, 100% for the others), average latency and last run" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 The three settings you left alone decide how fast you hear about an outage:
 
@@ -90,7 +90,7 @@ Run a probe by hand and watch the result arrive.
 
 A few seconds later the run is the first row of **Run history**, with its result, latency and status code. A failed run shows its error in the same row.
 
-<img src="/monitors/monitor-page.png" alt="The page of the Storefront homepage monitor: status Up, buttons Run now, Pause, Edit and Delete, tiles for 100% uptime, average latency, a 1 minute interval and 0 recent incidents, the Availability bar, the Latency chart, and a Run history table with four runs that are all Up with status code 200" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/monitor-page.png" alt="The page of the Storefront homepage monitor: status Up, buttons Run now, Pause, Edit and Delete, tiles for 100% uptime, average latency, a 1 minute interval and 0 recent incidents, the Availability bar, the Latency chart, and a Run history table with three runs that are all Up with status code 200" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 To test the alert from step 2 without touching a real monitor, create a throwaway one that is meant to fail: point it at a path on your site that returns 404 and set **Failures before down** to 1. Its first probe turns it **Down**, and the notification arrives on the rule's channel. Delete the monitor afterwards. Deleting a monitor removes its run history and incidents and resolves any on-call page it opened.
 

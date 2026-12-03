@@ -22,13 +22,13 @@ Agent writes are refused for the whole organization until an owner or admin allo
 2. Scroll to the **Agent Access** card.
 3. Switch on **Allow agent writes**.
 
-<img src="/agent-write-access/agent-access-off.png" alt="The Settings page scrolled to the Agent Access card. The Allow agent writes switch is off, and the Agent activity table below it shows one write that was refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/agent-access-off.png" alt="The Settings page scrolled to the Agent Access card. The Allow agent writes switch is off, and the Agent activity table below it lists writes from the Write CLI that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 The change applies at once, and switching it off again stops every agent write immediately. Reading is not affected either way.
 
 The same card is the audit log. Once the switch is on, **Agent activity** lists every write an agent makes in the organization: when, who, which credential (the write CLI, a named token, or a named MCP client), which project, the action, and the result. Writes that were refused because the switch was off are listed too. The log keeps 90 days.
 
-<img src="/agent-write-access/agent-access-on.png" alt="The Agent Access card with Allow agent writes switched on, an 'Agent writes are on' warning, and an Agent activity table listing writes made by the Write CLI, a token named incident-bot and an MCP client named Claude Code" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/agent-access-on.png" alt="The Agent Access card with Allow agent writes switched on, an 'Agent writes are on' warning, and an Agent activity table whose newest rows are writes by a token named incident-bot (four archive and unarchive calls with status 200 and one rejected request with status 400), above earlier writes that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 <Callout type="info">
   The switch does not give anyone new permissions. An agent acts as the person who logged it in, with that person's role, so the agent of a `readonly` member cannot archive issues or change alerts either. See [Who can do what](#who-can-do-what).

@@ -12,7 +12,9 @@
 # run: the skills, plugins, MCP servers and instructions they have installed
 # would otherwise be loaded next to what the agent provides, and counted in
 # the tokens. Claude Code: --setting-sources project --strict-mcp-config.
-# Codex: --ignore-user-config (skills under ~/.codex/skills still load).
+# Codex: --ignore-user-config, which skips config.toml only: skills under
+# ~/.codex/skills and ~/.agents/skills still load, and Codex lists them to
+# the model.
 # OpenCode: --pure, and the env switches below; the benchmark already points
 # XDG_CONFIG_HOME at a folder of its own, so the user's opencode.json is not
 # read either.
@@ -138,8 +140,8 @@ models:
 
   # OpenCode, through OpenRouter. OpenCode has no output schema: the answer's
   # schema is always in the prompt. DeepSeek's OpenCode variants are none,
-  # low, high and max; "medium" is not one of them, so OpenCode sends the
-  # model's default.
+  # low, high and max, with no medium, so no effort is set and the model's
+  # default applies.
   deepseek-flash-opencode:
     tool: opencode
     model: openrouter/deepseek/deepseek-v4.1-flash
@@ -149,7 +151,6 @@ models:
       OPENCODE_DISABLE_EXTERNAL_SKILLS: "1"
       OPENCODE_DISABLE_PROJECT_CONFIG: "1"
     label: DeepSeek V4.1 Flash (OpenCode)
-    effort: medium
     price:
       input: 0.051
       cached_input: 0.018

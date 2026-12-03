@@ -227,9 +227,12 @@ tokens, so it has no cost.
 
 `extra_args` in `models.yaml` keep the personal setup of whoever runs the
 benchmark out of a run: `--setting-sources project --strict-mcp-config` for
-Claude Code, `--ignore-user-config` for Codex. Without them the tool loads the
-user's own skills, plugins and MCP servers next to the agent's, and their
-tokens are counted.
+Claude Code, `--ignore-user-config` for Codex, `--pure` and the `env` switches
+for OpenCode. Without them the tool loads the user's own skills, plugins and
+MCP servers next to the agent's, and their tokens are counted. Codex's flag
+skips `config.toml` only: skills under `~/.codex/skills` and `~/.agents/skills`
+still load, and Codex lists them to the model. Run Codex models on a machine
+whose user has none there.
 
 A model Codex does not ship with runs through OpenRouter: its `extra_args`
 add a Codex model provider (`-c model_provider=openrouter` and the provider's

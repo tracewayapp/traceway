@@ -45,6 +45,16 @@ Exit codes: 0 ok, 1 a regression, a failed oracle or an error, 2 bad usage or pa
 `
 
 func main() {
+	// The helpers the agent starts during a run keep the default signal
+	// handling, so the agent can stop them.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case sreagent.HookCommand:
+			os.Exit(sreagent.HookMain(os.Args[2:]))
+		case sreagent.OracleCommand:
+			os.Exit(sreagent.OracleMain(os.Args[2:]))
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(os.Args) < 2 {
@@ -54,12 +64,6 @@ func main() {
 	var err error
 	args := os.Args[2:]
 	switch os.Args[1] {
-	case sreagent.HookCommand:
-		// The agent's hook during a run: pass the event to the run.
-		os.Exit(sreagent.HookMain(args))
-	case sreagent.OracleCommand:
-		// An oracle run's stand-in for the coding tool.
-		os.Exit(sreagent.OracleMain(args))
 	case "list":
 		err = cmdList(args)
 	case "run":

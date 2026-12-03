@@ -93,7 +93,7 @@ func matchCitation(cited string, calls []*record.Call) *record.Call {
 	}
 	if len(cited) >= 12 {
 		if c := pick(func(k cand) bool {
-			return strings.Contains(k.script, cited) || len(k.script) >= 12 && strings.Contains(cited, k.script)
+			return containsWords(k.script, cited) || len(k.script) >= 12 && containsWords(cited, k.script)
 		}); c != nil {
 			return c
 		}
@@ -137,12 +137,32 @@ func matchCitation(cited string, calls []*record.Call) *record.Call {
 // matchQuestion finds the question a cited `ask-operator ...` names. A model
 // citing the operator's answer tends to shorten its own long question, so the
 // closest question wins, however far from the original wording.
+// containsWords reports whether needle appears in hay starting and ending
+// at word boundaries, so "show 42" is not found in "show 420".
+func containsWords(hay, needle string) bool {
+	boundary := func(b byte) bool { return strings.IndexByte(" \t|;&><()'\"`", b) >= 0 }
+	for i := 0; ; {
+		j := strings.Index(hay[i:], needle)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(needle)
+		if (start == 0 || boundary(hay[start-1]) || boundary(needle[0])) &&
+			(end == len(hay) || boundary(hay[end]) || boundary(needle[len(needle)-1])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
 func matchQuestion(cited string, calls []*record.Call) *record.Call {
 	if words := strings.Fields(cited); len(words) == 0 || words[0] != "ask-operator" {
 		return nil
 	}
 	var best *record.Call
-	bestScore := -1.0
+	// A shortened question still shares most of its words; one about
+	// something else does not.
+	bestScore := 0.3
 	for _, c := range calls {
 		if c.Rejected || !slices.ContainsFunc(c.Ops, func(op record.OpRecord) bool { return op.Op.Op == ops.OpAskUser }) {
 			continue

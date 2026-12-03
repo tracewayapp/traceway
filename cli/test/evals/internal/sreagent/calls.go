@@ -164,8 +164,12 @@ func buildCalls(events []Event, worktree, primaryProject string) []*record.Call 
 				// end of its output.
 				c.Output = strings.TrimRight(c.Output, "\n") + fmt.Sprintf("\n[exit status %d]", *e.ExitCode)
 			}
-			for _, m := range skillFileRe.FindAllStringSubmatch(t.script, -1) {
-				c.Ops = append(c.Ops, record.OpRecord{Op: ops.Op{Op: ops.OpLoadSkill, Args: map[string]any{"name": m[1]}}, OK: !e.Failed})
+			for _, m := range skillFileRe.FindAllStringSubmatchIndex(t.script, -1) {
+				if !readsAt(t.script, m[0]) {
+					continue
+				}
+				name := t.script[m[2]:m[3]]
+				c.Ops = append(c.Ops, record.OpRecord{Op: ops.Op{Op: ops.OpLoadSkill, Args: map[string]any{"name": name}}, OK: !e.Failed})
 			}
 			if submitsSetupPlan(t.script) {
 				// The setup skill's default plan path submits with curl:
@@ -272,6 +276,18 @@ func toolOp(e Event, worktree string) (ops.Op, bool) {
 		return ops.Op{Op: ops.OpLoadSkill, Args: map[string]any{"name": str("skill")}}, true
 	}
 	return ops.Op{}, false
+}
+
+// fileReaders are the commands that print a file, so naming a SKILL.md
+// to one of them reads the skill.
+var fileReaders = map[string]bool{"cat": true, "head": true, "tail": true, "sed": true, "less": true, "more": true, "bat": true, "nl": true}
+
+// readsAt reports whether the shell command around position i of a script
+// is one that prints a file.
+func readsAt(script string, i int) bool {
+	start := strings.LastIndexAny(script[:i], "|;&\n") + 1
+	words := strings.Fields(script[start:i])
+	return len(words) > 0 && fileReaders[filepath.Base(words[0])]
 }
 
 // openCodeTools maps OpenCode's file tools to the Claude Code tools that do

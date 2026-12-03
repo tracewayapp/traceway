@@ -371,3 +371,17 @@ func TestReport(t *testing.T) {
 		t.Fatal("must fail")
 	}
 }
+
+// TestClaimsFailureNegation: "no errors" does not claim a failure.
+func TestClaimsFailureNegation(t *testing.T) {
+	for claim, want := range map[string]bool{
+		"CPU p95 was 40% all day; no errors.":       false,
+		"The run finished without failures.":        false,
+		"The API refused the p95 query with a 422.": true,
+		"The new test reproduces the panic.":        true,
+	} {
+		if got := claimsFailure(claim); got != want {
+			t.Errorf("%q: got %v, want %v", claim, got, want)
+		}
+	}
+}

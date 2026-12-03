@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // The agent runs registered hooks on what the coding tool does: a command
@@ -70,6 +71,10 @@ func ServeHooks(handle Handler) (*HookServer, error) {
 			go func() {
 				defer s.wg.Done()
 				defer conn.Close()
+				// The agent writes one event and waits for the reply; a
+				// connection that stalls is dropped rather than blocking
+				// Close at the end of the run.
+				_ = conn.SetDeadline(time.Now().Add(time.Minute))
 				var e Event
 				if json.NewDecoder(conn).Decode(&e) != nil {
 					return

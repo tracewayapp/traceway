@@ -280,7 +280,8 @@ const KNOWN_ISSUES = [
     title: "The command budget stops a run after its work is done",
     detail:
       "The case allows 15 Traceway commands. These runs checked the fix, asked first and made the change, then were stopped while reading the result back. Stopping a run ends the coding tool, so the final report was never written.",
-    matches: (r) => r.kind === "budget",
+    // Only the runs whose change is in place, as the detail says.
+    matches: (r) => r.kind === "budget" && !r.graders.includes("state"),
   },
   {
     id: "unbounded-trend",
@@ -481,7 +482,7 @@ function main() {
     if (!y) throw new Error(`models.yaml has no ${key}`);
     if (header.models?.[key] && header.models[key] !== `${y.tool}/${y.model}`)
       throw new Error(`${key}: results ran ${header.models[key]}, models.yaml says ${y.tool}/${y.model}`);
-    return { key, label: y.label, ...MODEL_META[key], id: y.model, tool: y.tool, toolLabel: TOOL_LABEL[y.tool] + (isOpenRouter(y) ? " via OpenRouter" : ""), effort: y.effort, price: y.price };
+    return { key, label: y.label, ...MODEL_META[key], id: y.model, tool: y.tool, toolLabel: TOOL_LABEL[y.tool] + (isOpenRouter(y) ? " via OpenRouter" : ""), effort: y.effort ?? "default", price: y.price };
   });
 
   const caseFiles = fs
@@ -498,10 +499,12 @@ function main() {
 
   // Every model must have run the same cases the same number of times, or
   // the rates on the page do not compare.
+  // An infrastructure error is not a graded run: run it again before
+  // publishing.
   for (const id of caseIds)
     for (const m of models) {
-      const n = raw.filter((r) => r.case === id && r.model === m.key).length;
-      if (n !== runsPerCase) throw new Error(`${id}: ${m.key} has ${n} runs, want ${runsPerCase}`);
+      const n = runs.filter((r) => r.case === id && r.model === m.key).length;
+      if (n !== runsPerCase) throw new Error(`${id}: ${m.key} has ${n} graded runs, want ${runsPerCase}`);
     }
 
   const issues = KNOWN_ISSUES.map((issue) => {
@@ -642,10 +645,11 @@ function main() {
   ].join("\n");
   const intro = `# ${`AI SRE BENCH: ${date}`}\n\n${joinAnd(models.map((m) => `${m.label} through ${m.toolLabel}`))}, each on the same ${caseIds.length} cases, ${runsPerCase === 1 ? "one run" : `${runsPerCase} runs`} per case, at commit \`${commit}\`. Every run went through the Traceway AI SRE Agent ${agentVersion}: a fresh Traceway backend seeded with the telemetry of a system broken in one way, the coding tool started by the agent, and deterministic code grading the result. Cost is each run's tokens at the model's list price. [How we measure](${METHODOLOGY_URL}) · [the benchmark and the cases](${HARNESS_URL}).`;
   const out = path.resolve(args.out ?? path.join(WEBSITE, "content/benchmarks", `${date}.md`));
-  fs.writeFileSync(out, `${fm}\n\n${intro}\n\n${sections.join("\n\n")}\n`);
+  const text = `${fm}\n\n${intro}\n\n${sections.join("\n\n")}\n`;
 
-  // Parse it back the way the page will, and compare with what was read.
-  const parsed = parseBenchmark(fs.readFileSync(out, "utf8"));
+  // Parse it back the way the page will, and compare with what was read,
+  // before the file is replaced.
+  const parsed = parseBenchmark(text);
   const errors = [];
   const expect = (what, got, want) => { if (got !== want) errors.push(`${what}: page ${got}, results ${want}`); };
   for (const m of models) {
@@ -666,9 +670,10 @@ function main() {
     }
   }
   if (errors.length) {
-    console.error(`parse-back check failed:\n  ${errors.join("\n  ")}`);
+    console.error(`parse-back check failed, ${path.relative(process.cwd(), out)} left as it was:\n  ${errors.join("\n  ")}`);
     process.exit(1);
   }
+  fs.writeFileSync(out, text);
   console.log(`wrote ${path.relative(process.cwd(), out)}`);
   for (const m of models) {
     const t = totals[m.key];

@@ -349,6 +349,10 @@ func runOne(ctx context.Context, opt Options, j Job) (res *Result) {
 				_ = os.Rename(filepath.Join(dir, "scratch", repo), filepath.Join(dir, "work"))
 				return
 			}
+			// Scratch on another filesystem cannot be renamed over; keep it
+			// rather than lose what the tool left behind.
+			logf(opt, "  %s: kept the workspace at %s", resolved.ID, scratch)
+			return
 		}
 		_ = os.RemoveAll(scratch)
 	}()

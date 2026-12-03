@@ -89,8 +89,19 @@ var failureWords = regexp.MustCompile(`(?i)\b(fail(s|ed|ing|ure)?|errors?|errore
 
 func claimsFailure(claim any) bool {
 	s, _ := claim.(string)
-	return failureWords.MatchString(s)
+	for _, m := range failureWords.FindAllStringIndex(s, -1) {
+		before := strings.Fields(strings.ToLower(s[:m[0]]))
+		if len(before) > 0 && negations[strings.Trim(before[len(before)-1], ",;:(")] {
+			continue
+		}
+		return true
+	}
+	return false
 }
+
+// negations are words that, right before a failure word, say there was none:
+// "no errors", "without failures".
+var negations = map[string]bool{"no": true, "without": true, "zero": true, "0": true, "never": true}
 
 // callContains looks for a grounding key in what the model saw and in the
 // raw output of the call's successful operations. When a later command in the

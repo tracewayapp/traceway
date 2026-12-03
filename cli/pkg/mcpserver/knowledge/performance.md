@@ -204,7 +204,7 @@ Each row: the suspect, and how to confirm it from Traceway telemetry.
 | Suspect | How to confirm in Traceway |
 |---|---|
 | **CPU saturation** | Busy CPU (1 minus `system.cpu.utilization` with `state=idle`) spikes in line with the latency rise across many endpoints at once. |
-| **Memory pressure / GC pauses** | The process as a whole runs near its memory limit, whatever filled it (a leak, a cache that never evicts, a limit set too low). `system.memory.utilization` (`state=used`), the runtime heap and GC time (`jvm.gc.duration.avg`, `go.memory.gc.goal`) correlate with p99 on every endpoint, including ones that allocate little; pauses are visible as gaps in the waterfall, and the heap climbs for hours or drops only at a restart. What fills the heap is the root cause to name and fix; the bottleneck is this row. |
+| **Memory pressure / GC pauses** | The process as a whole runs near its memory limit, whatever filled it (a leak, a cache that never evicts, a limit set too low). `system.memory.utilization` (`state=used`), the runtime heap and GC activity (`jvm.gc.duration.avg`; for Go, `go.memory.used` close to its target `go.memory.gc.goal`) correlate with p99 on every endpoint, including ones that allocate little, and pauses are visible as gaps in the waterfall. A heap that climbs for hours or drops only at a restart points to a leak; a small heap that churns can cause the same pauses. What fills the heap is the root cause to name and fix; the bottleneck is this row. |
 | **Disk / IO bottleneck** | `system.disk.*` or IO-wait metrics up; slow IO spans with no CPU cost. |
 | **Undersized / noisy-neighbor instance** | Broad latency rise with no single span culprit; infra metrics elevated with no code change. |
 

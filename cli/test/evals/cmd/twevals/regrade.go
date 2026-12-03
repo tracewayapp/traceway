@@ -69,7 +69,9 @@ func cmdRegrade(args []string) error {
 		if r.Arm == catalog.Arm {
 			// An answer an earlier agent failed to read out of the final
 			// message is read with the current rules.
-			sreagent.RecoverAnswer(run, answer.For(c.Suite))
+			if sreagent.RecoverAnswer(run, answer.For(c.Suite)) {
+				r.Error = ""
+			}
 			sreagent.ResolveCitations(run.Submission, run.Calls)
 		}
 		resolved, err := c.Resolve(map[string]any{"seed": seed["exposed"], "env": seed["env"]})

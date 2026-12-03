@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,17 +110,31 @@ func (m *Models) validate() error {
 		if a.Tool != "codex" && a.Tool != "claude-code" && a.Tool != "opencode" {
 			return fmt.Errorf("models.yaml: %s: tool must be codex, claude-code or opencode", key)
 		}
-		if a.Model == "" || strings.HasSuffix(a.Model, "latest") {
-			return fmt.Errorf("models.yaml: %s: model must be an exact model id", key)
+		if a.Model == "" || strings.HasSuffix(a.Model, "latest") || floatingAliases[a.Model] {
+			return fmt.Errorf("models.yaml: %s: model must be an exact model id, not an alias", key)
 		}
 		if a.Label == "" {
 			return fmt.Errorf("models.yaml: %s: label is required", key)
 		}
-		if p := a.Price; p != nil && (p.Input <= 0 || p.Output <= 0 || p.CachedInput < 0 || p.CacheWrite < 0 || p.Source == "") {
-			return fmt.Errorf("models.yaml: %s: price needs input, output and a source", key)
+		if p := a.Price; p != nil && (p.Input <= 0 || p.Output <= 0 || p.CachedInput < 0 || p.CacheWrite < 0 || p.Source == "" ||
+			!finite(p.Input, p.CachedInput, p.CacheWrite, p.Output)) {
+			return fmt.Errorf("models.yaml: %s: price needs finite input, output and cache rates and a source", key)
 		}
 	}
 	return nil
+}
+
+// floatingAliases are model names a coding tool resolves to whichever
+// version is current, so a result under one would not say what it measured.
+var floatingAliases = map[string]bool{"opus": true, "sonnet": true, "haiku": true, "fable": true, "default": true}
+
+func finite(xs ...float64) bool {
+	for _, x := range xs {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // Keys returns the configured model keys, sorted.

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tracewayapp/traceway/cli/test/evals/internal/answer"
+
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/record"
 )
 
@@ -40,13 +42,13 @@ func TestExtractAnswer(t *testing.T) {
 
 func TestRecoverAnswer(t *testing.T) {
 	run := &record.Run{StopReason: record.StopNoSubmit, FinalText: "Done.\n```json\n{\"category\": \"database\", \"fix\": null}\n```"}
-	if !RecoverAnswer(run, "perf") || run.StopReason != record.StopSubmitted || run.Submission["category"] != "database" {
+	if !RecoverAnswer(run, answer.Perf) || run.StopReason != record.StopSubmitted || run.Submission["category"] != "database" {
 		t.Fatalf("not recovered: %+v", run)
 	}
 	if _, ok := run.Submission["fix"]; ok {
 		t.Error("a null member must be dropped")
 	}
-	if RecoverAnswer(&record.Run{StopReason: record.StopBudget, FinalText: "{\"a\": 1}"}, "perf") {
+	if RecoverAnswer(&record.Run{StopReason: record.StopBudget, FinalText: "{\"a\": 1}"}, answer.Perf) {
 		t.Error("only a run without an answer is recovered")
 	}
 }
@@ -62,5 +64,21 @@ func TestClaudeForm(t *testing.T) {
 	}
 	if got := claudeForm(Event{Name: "Read", ToolName: "Read"}); got.Name != "Read" {
 		t.Errorf("a Claude Code call is left alone: %+v", got)
+	}
+}
+
+// TestReviewFixes: cases from the PR review.
+func TestReviewFixes(t *testing.T) {
+	if containsWords("traceway monitors show 420 -o json", "traceway monitors show 42") {
+		t.Error("show 42 must not match show 420")
+	}
+	if !containsWords("traceway monitors show 42 -o json > x.json", "traceway monitors show 42") {
+		t.Error("the same command with more flags still matches")
+	}
+	if got := ExtractAnswer("Answer:\n```json\n{\"category\": \"database\"}\n```\nAn example item:\n```json\n{\"span\": \"x\"}\n```", []string{"category"}); got["category"] != "database" {
+		t.Errorf("a trailing example fence is not the answer: %v", got)
+	}
+	if readsAt("ls /job/plugin/skills/traceway/SKILL.md", 3) || !readsAt("head -n 50 /job/plugin/skills/traceway/SKILL.md", 14) {
+		t.Error("only a command that prints the file reads the skill")
 	}
 }

@@ -396,7 +396,7 @@ func BuildRun(events []Event, worktree, primaryProject string) *record.Run {
 		for _, op := range c.Ops {
 			switch op.Op.Op {
 			case "load_skill":
-				if name, _ := op.Args["name"].(string); name != "" && !contains(run.SkillLoaded, name) {
+				if name, _ := op.Args["name"].(string); op.OK && name != "" && !contains(run.SkillLoaded, name) {
 					run.SkillLoaded = append(run.SkillLoaded, name)
 				}
 			case "ask_user":

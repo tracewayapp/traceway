@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"math"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -129,5 +130,22 @@ func TestPriceCost(t *testing.T) {
 	}
 	if got := astra.Cost(10, 50, 0, 0); got < 0 {
 		t.Errorf("more cached than input must not go negative: %f", got)
+	}
+}
+
+// TestModelsRejectAliasesAndNonFinitePrices: from the PR review.
+func TestModelsRejectAliasesAndNonFinitePrices(t *testing.T) {
+	m := &Models{Models: map[string]*Model{"opus": {Key: "opus", Tool: "claude-code", Model: "opus", Label: "Opus"}}}
+	if err := m.validate(); err == nil {
+		t.Error("a floating alias must be refused")
+	}
+	m.Models["opus"].Model = "claude-opus-5-5"
+	m.Models["opus"].Price = &Price{Input: 4, Output: 20, CachedInput: math.NaN(), Source: "x"}
+	if err := m.validate(); err == nil {
+		t.Error("a NaN price must be refused")
+	}
+	m.Models["opus"].Price.CachedInput = 0.2
+	if err := m.validate(); err != nil {
+		t.Errorf("a valid entry: %v", err)
 	}
 }

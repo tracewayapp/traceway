@@ -20,12 +20,12 @@ import (
 // prose that may hold braces and fences of its own.
 func ExtractAnswer(text string, required []string) map[string]any {
 	text = strings.TrimSpace(text)
-	if m := wholeObject(text); m != nil {
+	if m := wholeObject(text); m != nil && hasAny(m, required) {
 		return m
 	}
 	blocks := fencedBlocks(text)
 	for i := len(blocks) - 1; i >= 0; i-- {
-		if m := wholeObject(strings.TrimSpace(blocks[i])); m != nil {
+		if m := wholeObject(strings.TrimSpace(blocks[i])); m != nil && hasAny(m, required) {
 			return m
 		}
 	}
@@ -111,6 +111,20 @@ func bestObject(texts []string, required []string) map[string]any {
 		}
 	}
 	return best
+}
+
+// hasAny reports whether an object holds one of the required keys; with
+// none required, any object will do.
+func hasAny(m map[string]any, required []string) bool {
+	if len(required) == 0 {
+		return true
+	}
+	for _, k := range required {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // requiredKeys are the top-level keys a schema requires.

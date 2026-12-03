@@ -66,6 +66,19 @@ const shortWithoutTool = (m: Model) => m.short.replace(` (${TOOL_NAME[m.tool] ??
 const ranIn = [...new Set(models.map((m) => m.toolLabel))]
   .map((label) => `${joinList(models.filter((m) => m.toolLabel === label).map(shortWithoutTool))} in ${label}`)
   .join("; ");
+// "each at medium effort", or the most common effort and the exceptions:
+// "at medium effort, and the model's default for DeepSeek Flash (OpenCode)".
+const effortText = (() => {
+  const efforts = [...new Set(models.map((m) => m.reasoningEffort))];
+  const phrase = (e: string) => (e === "default" ? "the model's default" : `${e} effort`);
+  if (efforts.length === 1) return `each at ${phrase(efforts[0])}`;
+  const count = (e: string) => models.filter((m) => m.reasoningEffort === e).length;
+  const main = efforts.reduce((a, b) => (count(b) > count(a) ? b : a));
+  const others = efforts
+    .filter((e) => e !== main)
+    .map((e) => `${phrase(e)} for ${joinList(models.filter((m) => m.reasoningEffort === e).map((m) => m.short))}`);
+  return `at ${phrase(main)}, and ${joinList(others)}`;
+})();
 const totalCases = suites.reduce((n, s) => n + s.cases, 0);
 const runsPerCaseText = run.runsPerCase === 1 ? "one run" : `${run.runsPerCase} runs`;
 const modelCount = numberWord(models.length);
@@ -988,11 +1001,7 @@ How well can AI agents do the work of a site reliability engineer?
               >
                 traceway-sre-agent {run.agentVersion}
               </Link>
-              : {ranIn}, each at{" "}
-              {new Set(models.map((m) => m.reasoningEffort)).size === 1
-                ? `${models[0].reasoningEffort} effort`
-                : joinList(models.map((m) => `${m.reasoningEffort} effort for ${m.short}`))}
-              .{run.commitDirty ? " The benchmark was run from a checkout with changes that are not yet in a commit." : ""}
+              : {ranIn}, {effortText}.{run.commitDirty ? " The benchmark was run from a checkout with changes that are not yet in a commit." : ""}
             </p>
           </div>
         </div>

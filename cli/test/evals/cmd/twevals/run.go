@@ -120,6 +120,10 @@ func cmdRun(ctx context.Context, args []string) error {
 						skip[r.Key()] = true
 					}
 				}
+			} else if _, statErr := os.Stat(filepath.Join(*out, "results.json")); statErr == nil {
+				// Continuing past a results.json that does not parse would
+				// run every case again and then overwrite it.
+				return err
 			}
 		}
 	}

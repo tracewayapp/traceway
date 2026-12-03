@@ -13,10 +13,17 @@ The body embeds everything for a direct, fast lookup. It contains:
 
 So from a notification, go straight to the occurrence (fast), then pivot reusing the same timestamp:
 
+<!-- cli -->
 ```bash
 traceway exceptions occurrence <Exception ID> --recorded-at <Occurred at → RFC3339> --output json
 # the result carries traceId, relatedEntity and sessionId → traces show / endpoints show / sessions show below
 ```
+<!-- mcp -->
+```
+get_exception_occurrence {"id": "<Exception ID>", "recorded_at": "<Occurred at as RFC3339>"}
+# the result carries traceId, relatedEntity and sessionId → get_trace / get_endpoint_request / get_session
+```
+<!-- end -->
 
 ### Performance notification (an endpoint became slow or critical)
 
@@ -33,6 +40,7 @@ What the body gives you: the **endpoint name** (parse it from the subject/body; 
 
 To resolve, hand straight to the **Performance flow** scoped to that endpoint, using the fire time as the time anchor:
 
+<!-- cli -->
 ```bash
 # 1. confirm the alert against current stats for that endpoint
 traceway endpoints list --search "<endpoint>" --since 1h --output json | jq '.data[0] | {p50_ms: (.p50Duration / 1e6), p95_ms: (.p95Duration / 1e6), p99_ms: (.p99Duration / 1e6), count, impact, impactReason}'
@@ -41,5 +49,15 @@ traceway endpoints slow "<endpoint>" --output json    # {offsetMs, reason}; offs
 # 3. find when it crossed the threshold, then a slow trace (see Flow: Performance)
 traceway endpoints chart --metric-type p95 --since 6h --interval-minutes 15 --output json
 ```
+<!-- mcp -->
+```
+# 1. confirm the alert against current stats for that endpoint: data[0] p50Duration, p95Duration, p99Duration (ns), count, impact, impactReason
+list_endpoints {"search": "<endpoint>", "since": "1h"}
+# 2. is this an accepted baseline? check whether an operator marked it slow
+get_slow_endpoint_config {"endpoint": "<endpoint>"}    # {offsetMs, reason}; offsetMs 0 = not marked
+# 3. find when it crossed the threshold, then a slow trace (see traceway://knowledge/performance)
+endpoints_chart {"metric_type": "p95", "since": "6h", "interval_minutes": 15}
+```
+<!-- end -->
 
 Step 2 matters: an `impact_score_*` or `apdex_drop` alert is already offset-aware, but `endpoint_p95_threshold` / `endpoint_p99_threshold` fire on **raw** latency regardless of any slow-marking, so a marked-slow endpoint can alert on latency its operators have already accepted. See "Account for user-marked slow endpoints" in `performance.md`.

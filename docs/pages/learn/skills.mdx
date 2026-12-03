@@ -1,0 +1,63 @@
+# Skills without MCP
+
+import { Tabs } from "nextra/components";
+
+The easiest way to give an agent the Traceway skills is to [connect it to the MCP server](/learn/ai-agents): the skills come with the connection. Not every agent loads skills from an MCP server yet. Claude Code does from version 2.1.331; Cursor and Codex do not at the time of writing. For those agents, install the same skills as files. They work with every agent that reads `SKILL.md`.
+
+The copies installed this way use the [`traceway` CLI](/learn/cli) where the MCP versions use the server's tools. The `traceway` skill installs and logs in the CLI the first time it needs it.
+
+## Install the skills
+
+<Tabs items={['Any agent', 'Claude Code plugin']}>
+<Tabs.Tab>
+
+```bash
+npx skills add tracewayapp/skills --all
+```
+
+This installs all four skills for every agent it finds on your machine. To install one, use `--skill <name>` in place of `--all`.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+```
+/plugin marketplace add tracewayapp/skills
+/plugin install tw@traceway
+/plugin install tw-write@traceway
+```
+
+`tw` holds the three read-only skills and `tw-write` holds the write skill on its own. Plugin skills are named after the plugin: `/tw:traceway-setup`, `/tw:traceway` and `/tw-write:traceway-write`.
+
+</Tabs.Tab>
+</Tabs>
+
+| Skill | What it does | Needs |
+|---|---|---|
+| `traceway-setup` | Instruments a repository. See [Set Up with an Agent](/learn/setup-skill) | `curl` and `jq`, nothing from Traceway |
+| `traceway` | Debugs issues and slow endpoints to the root cause | The [`traceway` CLI](/learn/cli), installed by the skill |
+| `traceway-learn` | Answers how any part of Traceway works | Nothing |
+| `traceway-write` | Configures alerting, SLOs, on-call and dashboards, and acts during incidents | The [write CLI](/learn/agent-write-access#alternative-the-write-cli-and-skill) and an organization that allows agent writes |
+
+Agents name an installed skill differently: Claude Code and Cursor take `/traceway`, Codex `$traceway`, OpenCode `@traceway`.
+
+## Use the debugging skill
+
+Ask in plain language after the skill name:
+
+```
+/traceway what's broken in prod?
+```
+
+```
+/traceway debug https://cloud.tracewayapp.com/issues/3f9a1c2b7d4e5f60
+```
+
+```
+/traceway perf POST /api/checkout got slow this afternoon
+```
+
+The agent runs the CLI's read commands, follows the evidence from the issue to the trace and the logs, and reports what it found. When the CLI is missing or not logged in, the skill's login flow installs it and opens your browser to approve the login. `/traceway login` starts that flow on its own.
+
+## Keep them up to date
+
+The skills change with each Traceway release. Run the install command again to update them. Skills that come from the MCP server are always the version your instance serves.

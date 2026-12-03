@@ -1,15 +1,27 @@
 ---
 name: traceway-write
+<!-- cli -->
 description: 'Configure Traceway alerting, SLOs, on-call routing, personal notifications, dashboards and browser and mobile SDK collection, issue shared dashboard links and embed dashboards in another application, or perform incident actions through the write CLI or MCP server. Use when the user asks to change Traceway configuration or operational state, or to share or embed a dashboard. Requires a write credential and organization Agent Access.'
+<!-- mcp -->
+description: 'Configure Traceway alerting, SLOs, on-call routing, personal notifications, dashboards and browser and mobile SDK collection, issue shared dashboard links and embed dashboards in another application, or perform incident actions through the write MCP server. Use when the user asks to change Traceway configuration or operational state, or to share or embed a dashboard. Requires a write credential and organization Agent Access.'
+<!-- end -->
 ---
 
 # Write to Traceway
 
+<!-- cli -->
 Use the connected write MCP server when available, otherwise `traceway-write`. Every read command also exists in the write CLI. For investigation use the read skill; for product explanations use `traceway-learn`. Load only the reference needed for the requested change.
+<!-- mcp -->
+This is the write MCP server: it has every read tool plus the write tools. Before the first write, read `traceway://knowledge/operations`: the three permission levels and the rules every write follows. For investigation use the `traceway` skill; for product explanations use `traceway-learn`. Read only the resource the requested change needs.
+<!-- end -->
 
 | Area | Read this reference | What can change |
 |---|---|---|
+<!-- cli -->
 | Setup | [write-setup.md](write-setup.md) | Install, authenticate and understand permissions |
+<!-- mcp -->
+| Connection | [write-setup.md](write-setup.md) | The write connection and the permission layers |
+<!-- end -->
 | Alerting | [alert-configuration.md](alert-configuration.md) | Channels, delivery tests and project alert rules |
 | SLOs | [slo-configuration.md](slo-configuration.md) | Service level objectives: create, preview, change, pause and delete, plus their burn-rate alerts |
 | On-call routing | [oncall-configuration.md](oncall-configuration.md) | Teams, ownership, schedules, overrides and escalation policies |
@@ -24,4 +36,6 @@ Use the connected write MCP server when available, otherwise `traceway-write`. E
 
 Instrumentation supplies telemetry. Dashboards visualize it; project alert rules watch it and send to a channel. An SLO measures the share of good events against a target; it alerts only through the burn-rate and budget rules that reference it. An ordinary channel delivers directly. An escalation channel opens a page using an organization escalation policy. Policy steps target schedules (one on-call person), teams (all members), individual users or ordinary channels. A schedule's layers rotate responders; overrides temporarily replace them. Each responder's personal contact methods and urgency chain decide how to reach them. Acknowledging the page stops escalation and queued personal deliveries; resolving it allows a new page for the same condition. Changing a policy affects future pages, not an already-open page's policy snapshot.
 
+<!-- cli -->
 {{include "operations.md"}}
+<!-- end -->

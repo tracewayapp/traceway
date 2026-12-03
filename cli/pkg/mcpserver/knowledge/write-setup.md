@@ -1,6 +1,7 @@
 # Write setup and permissions
 
 
+<!-- cli -->
 ### 1. Install the write CLI
 
 `traceway-write` is a separate binary with its own login, so a read-only `traceway` install can never be upgraded to write in place.
@@ -28,10 +29,21 @@ printf '%s' "$TRACEWAY_WRITE_TOKEN" | traceway-write login --url https://<instan
 
 A read token (`twp_`) stored in `traceway-write` still cannot write: the server refuses every write with "This credential is read-only".
 
+<!-- mcp -->
+### 1. The write connection
+
+Writes go through the write MCP server: `https://<instance>/mcp/write` over HTTP, where the client ran OAuth and the consent page asked for read and write access, or `traceway-write mcp` on stdio, which uses the host's `traceway-write` login. The plain `/mcp` server never exposes write tools, even to a write token. A read credential on the write server still cannot write: the server refuses every write with "This credential is read-only". The fix is to reconnect the server with a write credential (or a **Read and write** personal access token, prefix `tww_`, which expires within 90 days), never to retry.
+
+<!-- end -->
+<!-- cli -->
 ### 3. Organization opt-in
+<!-- mcp -->
+### 2. Organization opt-in
+<!-- end -->
 
 An organization owner or admin must turn on **Settings > Agent Access > Allow agent writes**. Until then writes answer 403 "Agent write access is turned off for this organization". Do not try to work around it: tell the user who can turn it on.
 
+<!-- cli -->
 ### 4. Select a project
 
 ```bash
@@ -45,11 +57,22 @@ traceway-write projects use <project-id>
 - Remote: add `https://<instance>/mcp/write` as an HTTP MCP server. The client runs OAuth and the consent page asks for read and write access. The plain `/mcp` server never exposes write tools, even to a write token.
 
 
+<!-- mcp -->
+### 3. Select a project
+
+Pass `project_id` (from `list_projects`) to every tool. Without it a tool uses the server's default project, when the server has one.
+
+
+<!-- end -->
 ## Operating with write access
 
 Write access lets an agent take the routine actions an on-call engineer takes during and after an incident. It is opt-in at three levels, and every level has to agree before a write goes through:
 
+<!-- cli -->
 1. **The credential.** Only write credentials can write: a `tww_` personal access token, a `traceway-write login`, or an MCP client connected to the `/mcp/write` server. A `twp_` token, a `traceway login` and the `/mcp` server are read only, whatever the person's role.
+<!-- mcp -->
+1. **The credential.** Only write credentials can write: a `tww_` personal access token, a `traceway-write` login, or an MCP client connected to the `/mcp/write` server. A `twp_` token, a read-only `traceway` login and the `/mcp` server are read only, whatever the person's role.
+<!-- end -->
 2. **The organization.** An admin has to turn on Settings > Agent Access. Until then every agent write is refused with a 403 that says so.
 3. **The person.** The write runs with the role of the person who created the credential, under the same rules as the dashboard. A `readonly` member's write token cannot archive issues, change alerts, run monitors, edit post-mortems or change OpAMP rules: the write is refused with a 403 that starts "Your role in this project is read-only". `projects list` (`list_projects`) shows the person's role in each project. Acknowledging and resolving pages needs no write role, so any member's write token can do that.
 

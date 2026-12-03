@@ -92,7 +92,7 @@ type servedFile struct {
 // skillCatalog is built once: the backend builds a server per MCP session.
 var skillCatalog = sync.OnceValue(func() []servedSkill {
 	var catalog []servedSkill
-	for _, skill := range skills.All() {
+	for _, skill := range skills.MCP() {
 		fm := frontmatter(skill)
 		served := servedSkill{entry: &skillEntry{URI: skillURI(skill.Name, "SKILL.md"), Frontmatter: fm}, write: skill.Write}
 		for _, file := range skill.Files {
@@ -111,8 +111,9 @@ var skillCatalog = sync.OnceValue(func() []servedSkill {
 	return catalog
 })
 
-// addSkills serves the published skills. The write skill needs the write
-// tools, so only the write server serves it.
+// addSkills serves the MCP flavor of the published skills (skills.MCP): the
+// same skills npx installs, written for this server's tools and resources.
+// The write skill needs the write tools, so only the write server serves it.
 func addSkills(srv *mcp.Server, allowWrite bool) {
 	var entries []*skillEntry
 	byURI := map[string]*skillEntry{}

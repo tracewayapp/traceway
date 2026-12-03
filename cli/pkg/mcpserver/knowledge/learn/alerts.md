@@ -117,6 +117,10 @@ History opens on the last 7 days.
 | Turn a rule on or off (write) | `traceway-write alerts enable <id>` / `disable <id>` | `set_notification_rule_enabled` |
 | Snooze a rule (write) | `traceway-write alerts snooze <id> --minutes N` (0 clears) | `snooze_notification_rule` |
 
+<!-- cli -->
 The write CLI also supports `channels list/create/update/delete/test`, `alerts create/update/delete` and `notification-history list --file query.json`. Create/update take `--file` JSON; `channels validate create --file F` and `alerts validate create --file F` check request envelopes offline. MCP exposes corresponding notification-channel and notification-rule tools. Detailed payloads and examples live in the write skill's `alert-configuration.md` (MCP: `traceway://knowledge/alert-configuration`). Channels hold credentials and webhook URLs: handle configuration as sensitive. Tests send real notifications; an escalation test opens a real page.
+<!-- mcp -->
+The write server also creates, updates, deletes and tests channels and rules (`create_notification_channel`, `test_notification_channel`, `create_notification_rule` and the rest), with the JSON object as `data`, and reads delivery history with `list_notification_history`. Detailed payloads and examples live in `traceway://knowledge/alert-configuration` on the write server. Channels hold credentials and webhook URLs: handle configuration as sensitive. Tests send real notifications; an escalation test opens a real page.
+<!-- end -->
 
 To resolve an alert someone pasted, the read skill's `notifications` section explains how to go from an exception or performance alert to the data behind it.

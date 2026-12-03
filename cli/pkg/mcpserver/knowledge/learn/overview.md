@@ -2,21 +2,37 @@
 
 Traceway is an observability platform. Applications send telemetry: OpenTelemetry over OTLP/HTTP from backends, and the Traceway SDKs from browser and mobile apps. Traceway turns it into issues, request and task analytics, traces, logs, metrics and dashboards, session replay, AI cost tracking and profiles. On top of that it runs uptime monitors, public status pages, alerting and on-call paging.
 
+<!-- cli -->
 This guide explains every part of the product: what each page shows, the terms it uses, how teams are meant to use it, and how an agent reads or changes it through the `traceway` CLI or the MCP server.
+<!-- mcp -->
+This guide explains every part of the product: what each page shows, the terms it uses, how teams are meant to use it, and how an agent reads or changes it through the MCP server.
+<!-- end -->
 
 ## How to use this guide
 
+<!-- cli -->
 - Answer "how does X work", "where do I find X" and "what does X mean" from the topic files below. Read only the one or two the question needs.
+<!-- mcp -->
+- Answer "how does X work", "where do I find X" and "what does X mean" from the topic resources below. Read only the one or two the question needs.
+<!-- end -->
 - Quote the exact names the dashboard uses (tab names, buttons, rule types), so the user can find them.
 - When the user wants live data, switch to the `traceway` skill (or the MCP tools): it holds the debugging and performance playbooks.
+<!-- cli -->
 - When the user wants something changed, the `traceway-write` skill covers the changes agents are allowed to make. Everything else is done in the dashboard, and the topic files say so.
+<!-- mcp -->
+- When the user wants something changed, the `traceway-write` skill covers the changes agents are allowed to make. Everything else is done in the dashboard, and the topic resources say so.
+<!-- end -->
 - When the user wants an application instrumented, use the `traceway-setup` skill.
 
 ## Core ideas
 
 - **Organization** owns people, projects, dashboards, on-call and status pages. **Project** is one application, and almost every page is scoped to it. A trace can cross several projects of one organization.
 - **Roles**: `owner`, `admin`, `user`, `readonly`, with per-project overrides for `user` and `readonly` members.
+<!-- cli -->
 - **Time windows**: every telemetry page is bounded by a range kept in the URL (`?preset=24h`, or `?from=&to=`). Presets: 5m, 30m, 60m, 3h, 6h, 12h, 24h, 3d, 7d, 1M, 3M. CLI and MCP reads take `--since` or `--from/--to`.
+<!-- mcp -->
+- **Time windows**: every telemetry page is bounded by a range kept in the URL (`?preset=24h`, or `?from=&to=`). Presets: 5m, 30m, 60m, 3h, 6h, 12h, 24h, 3d, 7d, 1M, 3M. Reads take `since`, or `from` and `to`.
+<!-- end -->
 - **Spans are the primitive.** Endpoints, tasks, AI traces and issues are spans promoted at ingest. One **trace id** links a request to its downstream calls, logs and exceptions.
 - **Alert, page, incident** are different things. An **alert** is a rule sending a notification. A **page** is an on-call escalation that keeps going until someone acknowledges it. An **incident** is a period when a monitor was down (or one recorded by hand), with an optional public story on a status page.
 

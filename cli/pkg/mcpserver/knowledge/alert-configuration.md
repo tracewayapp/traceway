@@ -4,7 +4,11 @@ A project **rule** watches a condition and routes to exactly one **channel**. Or
 
 ## Discover, validate, save
 
+<!-- cli -->
 Select the project first (`projects use` or global `--project`). List channels and rules before changing them. Create the destination before a rule that references its returned integer ID. Updates send the complete configuration, not a patch: preserve unrelated fields. Inspect current rule/channel relationships before deleting a channel; deleting it also deletes its attached rules.
+<!-- mcp -->
+Select the project first (pass `project_id`). List channels and rules before changing them. Create the destination before a rule that references its returned integer ID. Updates send the complete configuration, not a patch: preserve unrelated fields. Inspect current rule/channel relationships before deleting a channel; deleting it also deletes its attached rules.
+<!-- end -->
 
 ```bash
 traceway-write channels list
@@ -16,9 +20,13 @@ traceway-write alerts create --file rule.json --yes
 traceway-write alerts list
 ```
 
+<!-- cli -->
 Each resource supports `list`, `create --file F`, `update <id> --file F`, `delete <id>`. Use `channels test <id>` only when asked to send a test; escalation tests open a real page. Existing `alerts enable`, `disable` and `snooze --minutes N` change state separately. Offline `validate <action>` checks the request envelope; the server validates adapter configuration, references, project type and permissions. It is not a delivery test.
 
 MCP equivalents: `list_notification_channels`, `create_notification_channel`, `update_notification_channel`, `delete_notification_channel`, `test_notification_channel`; `list_notification_rules`, `create_notification_rule`, `update_notification_rule`, `delete_notification_rule`. Pass `project_id`, `id` for an existing record, and the JSON object as `data` for creates/updates.
+<!-- mcp -->
+Each resource has list, create, update and delete tools; creates and updates take the JSON object as `data`, and updates and deletes the record's `id`. Use `test_notification_channel` only when asked to send a test; escalation tests open a real page. `set_notification_rule_enabled` and `snooze_notification_rule` change a rule's state separately. The server validates adapter configuration, references, project type and permissions on every write; saving a channel is not a delivery test.
+<!-- end -->
 
 ## Channel documents
 
@@ -75,6 +83,14 @@ Use discovered endpoint/task/metric names; choose thresholds from observed traff
 | `slo_burn_rate` | `sloId`, `longWindowMinutes`, `shortWindowMinutes`, `burnRateThreshold` |
 | `slo_budget_consumed` | `sloId`, `consumedPercent` |
 
+<!-- cli -->
 Metric aggregations are `avg`, `max`, `min`, `sum`, `count`, `last`, `p50`, `p75`, `p90`, `p95`, `p99`, `good_ratio`; operators are `gt`, `gte`, `lt`, `lte`, `eq`. Tags filter observed series and groupBy evaluates groups separately. Without grouping, an average can hide one unhealthy host: use `max`, `min` or grouping as appropriate. No data does not trigger a threshold rule; configure a No Data rule for missing telemetry. Browser/mobile projects also accept `metric_threshold` and `metric_release_regression`. Distribution threshold rules accept `minCount` (default 10 effective observations) and `goodThreshold` (the metric-unit limit counted by `good_ratio`); the comparison `thresholdValue` for good ratio is a percentage, not a fraction. Client evaluation lags by two minutes. See [rum.md](rum.md) for regression comparisons and SLO semantics. The two `slo_*` rule types need the id of an existing SLO: list or create it with the `slos` commands described in [slo-configuration.md](slo-configuration.md). Inspect an existing release-rule configuration before editing and preserve its cohort/sample settings.
+<!-- mcp -->
+Metric aggregations are `avg`, `max`, `min`, `sum`, `count`, `last`, `p50`, `p75`, `p90`, `p95`, `p99`, `good_ratio`; operators are `gt`, `gte`, `lt`, `lte`, `eq`. Tags filter observed series and groupBy evaluates groups separately. Without grouping, an average can hide one unhealthy host: use `max`, `min` or grouping as appropriate. No data does not trigger a threshold rule; configure a No Data rule for missing telemetry. Browser/mobile projects also accept `metric_threshold` and `metric_release_regression`. Distribution threshold rules accept `minCount` (default 10 effective observations) and `goodThreshold` (the metric-unit limit counted by `good_ratio`); the comparison `thresholdValue` for good ratio is a percentage, not a fraction. Client evaluation lags by two minutes. See [rum.md](rum.md) for regression comparisons and SLO semantics. The two `slo_*` rule types need the id of an existing SLO: list or create it with `list_slos` or `create_slo`, described in [slo-configuration.md](slo-configuration.md). Inspect an existing release-rule configuration before editing and preserve its cohort/sample settings.
+<!-- end -->
 
+<!-- cli -->
 Read delivery history with `notification-history list --file query.json`, where the file is `{"pagination":{"page":1,"pageSize":20}}` with optional `search`, `fromDate`, `toDate`. A queued send retains the channel settings at enqueue time; edits do not rewrite pending notifications.
+<!-- mcp -->
+Read delivery history with `list_notification_history`, where `data` is `{"pagination":{"page":1,"pageSize":20}}` with optional `search`, `fromDate`, `toDate`. A queued send retains the channel settings at enqueue time; edits do not rewrite pending notifications.
+<!-- end -->

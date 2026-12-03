@@ -1,6 +1,10 @@
 # Build dashboards from an instrumented codebase
 
+<!-- cli -->
 Use this guide when asked to build or improve observability dashboards. Dashboard authoring is available through the `traceway-write` CLI and the write MCP server (`import_dashboards`). Read commands also work in `traceway`. A write credential, organization agent-write opt-in and write access are required. Do not change instrumentation or create projects merely to fill a chart unless that work was requested.
+<!-- mcp -->
+Use this guide when asked to build or improve observability dashboards. Dashboard authoring is available through the write MCP server (`import_dashboards`). The read tools also work on the read server. A write credential, organization agent-write opt-in and write access are required. Do not change instrumentation or create projects merely to fill a chart unless that work was requested.
+<!-- end -->
 
 ## Find useful signals
 
@@ -88,7 +92,11 @@ This example assumes discovery confirmed a cumulative `jobs.completed` counter w
 }
 ```
 
+<!-- cli -->
 ## MCP equivalents
+<!-- mcp -->
+## Tool arguments
+<!-- end -->
 
 Use `discover_metrics` (optional `name` + `key` for tag values), `query_metrics`, `list_dashboards`, `dashboard_library`, and `export_dashboard`. These are read-only tools on both servers. `import_dashboards` exists only on the write server. Pass `project_id` when the server has no default project, plus `data` containing the document or bundle as a JSON object and optional `mode` (`create` or `upsert`). Example tool arguments:
 
@@ -96,15 +104,26 @@ Use `discover_metrics` (optional `name` + `key` for tag values), `query_metrics`
 {"project_id":"<project-uuid>","mode":"create","data":{"schemaVersion":1,"name":"Worker health","widgets":[{"id":"queue_depth","title":"Queue depth","widgetType":"line_chart","config":{"sources":[{"type":"metric","name":"jobs.queue.depth","aggregation":"max"}]}}]}}
 ```
 
+<!-- cli -->
 Both CLI import and MCP import validate document shape, names, chart types, metric sources, supported aggregations and size limits before sending a write. `dashboards validate --file file.json` runs the same checks offline without login. Validation does not prove a metric exists or that permissions allow saving; query the sources and verify the saved export.
+<!-- mcp -->
+`import_dashboards` validates document shape, names, chart types, metric sources, supported aggregations and size limits before it writes. Validation does not prove a metric exists or that permissions allow saving; query the sources and verify the saved export.
+<!-- end -->
 
 ## Save and verify
 
+<!-- cli -->
 ```bash
 traceway-write dashboards validate --file worker-health.json
 traceway-write dashboards import --file worker-health.json --yes --output json
 traceway-write dashboards export 42 --output json > worker-health.saved.json
 ```
+<!-- mcp -->
+```
+import_dashboards {"data": <the worker-health document>}
+export_dashboard {"id": 42}   # keep the saved export
+```
+<!-- end -->
 
 Import defaults to `--mode create`: it creates copies, suffixing duplicate names with ` (imported)`, and applies them to the selected project. It is not idempotent; after an ambiguous timeout, list dashboards before retrying. The response includes created/updated counts and dashboard IDs. Use the returned ID rather than the illustrative `42`.
 
@@ -114,8 +133,20 @@ Use `dashboards library` to inspect organization-wide names and `appliedProjectI
 traceway-write dashboards import --file worker-health.json --mode upsert --yes --output json
 ```
 
+<!-- cli -->
 Upsert matches names case-insensitively across the selected project's organization and replaces the ENTIRE matching definition and description. Dashboards are shared: all projects using that dashboard see the edit. It also applies the dashboard to the selected project. There is no optimistic-concurrency protection: re-export before saving if someone may have edited it, and reconcile changes. Keep the original export for restoration by upsert; creating a separately named copy is appropriate when the user requested a project-specific variant. Removing an assignment or deleting a dashboard still uses the UI. To hand someone a read-only link to a saved dashboard, or to embed it in the user's own application, read [dashboard-embedding.md](dashboard-embedding.md) (`traceway-write dashboards embed`, `create_dashboard_embed`).
+<!-- mcp -->
+Upsert matches names case-insensitively across the selected project's organization and replaces the ENTIRE matching definition and description. Dashboards are shared: all projects using that dashboard see the edit. It also applies the dashboard to the selected project. There is no optimistic-concurrency protection: re-export before saving if someone may have edited it, and reconcile changes. Keep the original export for restoration by upsert; creating a separately named copy is appropriate when the user requested a project-specific variant. Removing an assignment or deleting a dashboard still uses the UI. To hand someone a read-only link to a saved dashboard, or to embed it in the user's own application, read [dashboard-embedding.md](dashboard-embedding.md) (`create_dashboard_embed`).
+<!-- end -->
 
+<!-- cli -->
 Pass `--yes` only for a user-requested change. State the dashboard name, selected project and shared edit scope before writing. Agent imports cannot override `organizationId` or `applyToProjectIds`; the CLI sends only the document and mode. A 403 is a policy decision, not a reason to try another route.
+<!-- mcp -->
+Import only on a user-requested change. State the dashboard name, selected project and shared edit scope before writing. Agent imports cannot override `organizationId` or `applyToProjectIds`; the tool sends only the document and mode. A 403 is a policy decision, not a reason to try another route.
+<!-- end -->
 
+<!-- cli -->
 After saving, export and compare the saved sources/configuration, and query every source with its exact aggregation, filters and grouping. The CLI query does not apply visual `complement`; account for that when checking values. Check representative traffic and quiet periods, cardinality, units, and whether a chart is empty. Report created/updated IDs, questions the charts answer, any unverified signals, and how to restore the previous export. Successful JSON import alone does not prove that the charts have useful data.
+<!-- mcp -->
+After saving, export and compare the saved sources/configuration, and query every source with its exact aggregation, filters and grouping. `query_metrics` does not apply visual `complement`; account for that when checking values. Check representative traffic and quiet periods, cardinality, units, and whether a chart is empty. Report created/updated IDs, questions the charts answer, any unverified signals, and how to restore the previous export. Successful JSON import alone does not prove that the charts have useful data.
+<!-- end -->

@@ -5,6 +5,11 @@
 // hand-written traceway-setup files into pkg/skills/setup, where the MCP server
 // embeds them. Run via 'just gen-skills' from cli/.
 //
+// With -mcp DIR it instead writes the MCP flavor that the MCP servers serve
+// (the skills and the traceway://knowledge resources) into DIR, for review. That
+// copy is never committed: nothing under skills/ or plugins/ may hold it, since
+// those ship to users and to the agent under evaluation.
+//
 // Note: skills-lock.json pins an installer-computed hash of the skill; after
 // regenerating, reinstall the skill (or rerun the skill installer) to refresh
 // the lock.
@@ -12,10 +17,12 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/tracewayapp/traceway/cli/v2/pkg/mcpserver/knowledge"
 	"github.com/tracewayapp/traceway/cli/v2/pkg/skills"
 )
 
@@ -23,11 +30,36 @@ import (
 // which is how gen-skills-check generates into a temp dir and diffs. The
 // hand-written traceway-setup files are always read from the repository.
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "-mcp" {
+		generateMCP(os.Args[2])
+		return
+	}
 	out := ".."
 	if len(os.Args) > 1 {
 		out = os.Args[1]
 	}
 	generate(out, "..")
+}
+
+// generateMCP writes what an MCP client is served: every skill of skills.MCP
+// under out/skills/<name>/ and every knowledge chunk, rendered as its
+// traceway://knowledge resource, under out/knowledge/.
+func generateMCP(out string) {
+	for _, skill := range skills.MCP() {
+		for _, file := range skill.Files {
+			write(filepath.Join(out, "skills", skill.Name, filepath.FromSlash(file.Path)), file.Content)
+		}
+	}
+	err := fs.WalkDir(knowledge.FS, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		write(filepath.Join(out, "knowledge", filepath.FromSlash(path)), knowledge.Render(path, knowledge.MCP))
+		return nil
+	})
+	if err != nil {
+		fatal(err)
+	}
 }
 
 // generate writes every generated skill file under out, the repository root

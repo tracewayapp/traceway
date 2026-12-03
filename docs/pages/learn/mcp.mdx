@@ -1,76 +1,19 @@
-# MCP Server
+# MCP Reference
 
 import { Tabs } from "nextra/components";
 
-Connect your AI agent to Traceway and it can look into production for you: find what is failing, read the stack trace and the logs around it, see which endpoint got slow and when, and check who is on call. It works with Claude Code, Cursor, Claude Desktop and every other client that speaks [MCP](https://modelcontextprotocol.io).
+Everything the Traceway MCP server offers, and how to run it without a browser login. To connect an agent for the first time, start with [Connect an AI Agent](/learn/ai-agents).
 
-Every Traceway instance serves the MCP server at `/mcp`, so there is nothing to install. The server is read only. To let an agent change things, see [Agent Write Access](/learn/agent-write-access).
+Every Traceway instance serves two servers:
 
-| | What you do | How often |
+| Address | Offers | Who can connect |
 |---|---|---|
-| **1** | [Add the server](#step-1-add-the-server-to-your-mcp-client) to your MCP client | Once per client |
-| **2** | [Approve the connection](#step-2-approve-the-connection) in your browser | Once per client |
-| **or** | [Run the server locally](#alternative-run-the-server-locally-with-the-cli) with the `traceway` CLI, in place of steps 1 and 2 | Once per machine |
+| `/mcp` | The [read tools](#tools), [prompts](#prompts), [resources](#prompts-and-resources) and the `traceway`, `traceway-learn` and `traceway-setup` [skills](#skills) | Any Traceway login: the browser approval or a personal access token |
+| `/mcp/write` | Everything above, plus the [write tools](#the-write-server) and the `traceway-write` skill | A write login, in an organization that allows agent writes |
 
-After that you ask your agent in plain language. The [example prompts](#example-prompts) show what to type.
+## Run the server locally with the CLI
 
-## Step 1: Add the server to your MCP client
-
-The client only needs the address of your instance followed by `/mcp`.
-
-<Tabs items={['Claude Code', 'Cursor', 'Other clients']}>
-<Tabs.Tab>
-
-```bash
-claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp
-```
-
-</Tabs.Tab>
-<Tabs.Tab>
-
-Add the server to `.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "traceway": {
-      "url": "https://cloud.tracewayapp.com/mcp"
-    }
-  }
-}
-```
-
-</Tabs.Tab>
-<Tabs.Tab>
-
-Any client that supports streamable HTTP servers with OAuth takes the same URL:
-
-```
-https://cloud.tracewayapp.com/mcp
-```
-
-A client without OAuth can send a [personal access token](#tokens-for-ci-and-containers) as an `Authorization: Bearer twp_...` header.
-
-</Tabs.Tab>
-</Tabs>
-
-Replace `cloud.tracewayapp.com` with your own host if you self-host.
-
-## Step 2: Approve the connection
-
-The server does not answer until you have logged the client in. On the first connection the client opens your browser on Traceway's **Authorize application** page. In Claude Code you start this yourself: run `/mcp`, select `traceway` and choose **Authenticate**.
-
-1. Log in to Traceway if the page asks you to.
-2. Check that the page names the client you just added.
-3. Click **Approve**.
-
-<img src="/mcp/mcp-consent.png" alt="The Authorize application page: Claude Code is requesting access to your Traceway account. It will be able to read your projects' telemetry but not change anything. Approve and Deny buttons below" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
-
-The browser returns to the client, which now holds a login of its own. It reads what you can read, in every project you are a member of, and it stays logged in for up to 90 days of inactivity.
-
-## Alternative: run the server locally with the CLI
-
-The [`traceway` CLI](/learn/cli) contains the same server and runs it on your machine with `traceway mcp`. This replaces steps 1 and 2. Use it when you already work with the CLI, when your client can only start servers as commands, or when the agent should work in one project without being told which.
+The [`traceway` CLI](/learn/cli) contains the same server and runs it on your machine with `traceway mcp`. It replaces the remote address and the browser approval. Use it when you already work with the CLI, when your client can only start servers as commands, or when the agent should work in one project without being told which.
 
 **Install the CLI, log in and pick the project.** Run this yourself in a terminal:
 
@@ -111,119 +54,9 @@ The command is `traceway` with the single argument `mcp`:
 
 The server uses the CLI's login and keeps it fresh on its own. The project you selected is the default for every tool, and the agent can still name another project in a call.
 
-## Check that it works
+## Prompts
 
-Ask your agent something it can only answer from Traceway:
-
-```
-Which Traceway projects can you see?
-```
-
-The agent calls the `list_projects` tool and answers with your project names. Then ask a real question:
-
-```
-What broke in checkout-api in the last 24 hours?
-```
-
-With the remote server no project is selected, so name the project in your prompt, as above, or let the agent list your projects and ask you.
-
-If the agent says it has no Traceway tools or gets an error, see [When it fails](#when-it-fails).
-
-## What your agent can read
-
-| Area | What the agent can look up |
-|---|---|
-| **Issues** | Grouped exceptions in a time window, one issue with its stack trace and occurrences, a single occurrence |
-| **Logs** | Log search by severity, service, text or trace id |
-| **Endpoints and tasks** | p50, p95 and p99, request counts and impact per endpoint, latency over time, one endpoint's slowest requests, the span waterfall of a request or task run, and whether an endpoint is marked expected-slow |
-| **Traces, sessions and AI** | A distributed trace across services and projects, the sessions of a time window, a session with the exceptions that happened in it, an AI trace with its conversation |
-| **Metrics and dashboards** | Which metrics are recorded and their tags, metric series, the dashboards of a project and their JSON |
-| **Alerts** | Alert rules with their enabled and snoozed state, notification channels, and what was sent |
-| **On-call** | Pages and who was notified, who is on call now, teams, schedules, escalation policies, and your own contact methods and notification chains |
-| **Monitors and SLOs** | Monitors and their incidents, SLO status, error budget and history, and a dry run of an SLO definition |
-| **Post-mortems** | The post-mortem documents of a project |
-| **Remote SDK config** | The [remote SDK config](/learn/remote-config) rules of a browser, Flutter, iOS, Android or React Native project, and the settings a given client would get |
-
-The agent can also explain Traceway itself. The server carries a [product guide](#the-product-guide), so "how does paging escalate?" gets an answer from the guide and not a guess.
-
-### What it cannot do
-
-- **Change anything.** `/mcp` never offers a write tool, whatever credential connects to it. Archiving issues, acknowledging pages, snoozing alerts and the rest need the [write server](#the-write-server).
-- **Play a session replay.** The agent gets the session and its exceptions. The replay stays in the dashboard.
-- **Use the rest of the dashboard API.** A login made for an MCP client, like a personal access token, only reaches the routes the tools need. Everything else refuses it, so it cannot invite or remove members, change settings, or approve another login.
-
-## Example prompts
-
-You type these as normal messages. The agent picks the tools.
-
-### Something is broken
-
-```
-What broke in checkout-api in the last hour?
-```
-
-The agent lists recent exceptions, error logs and the endpoints with the highest impact, and tells you what deserves attention.
-
-```
-Debug this issue and find the root cause:
-https://cloud.tracewayapp.com/issues/3f9a1c2b7d4e5f60
-```
-
-A dashboard URL, an issue hash, an error message or a description of the bug all work. The agent reads the latest occurrence, follows its trace across services and reads the logs of that trace.
-
-```
-I got this alert from Traceway. What is going on?
-
-<paste the email, Slack message or webhook body>
-```
-
-The agent takes the issue or the rule out of the notification and starts the matching investigation.
-
-### Something is slow
-
-```
-POST /api/checkout got slow this afternoon in checkout-api.
-When did it start, and where is the time going?
-```
-
-The agent measures the endpoint, finds the moment the latency changed, and opens the slowest requests to see which span costs the time.
-
-```
-Is p95 of GET /api/reports/export a problem, or is that
-endpoint marked as expected-slow?
-```
-
-### On-call, monitors and SLOs
-
-```
-Who is on call for checkout-api right now, and are there open
-pages?
-```
-
-```
-Are we meeting the checkout availability SLO? How much error
-budget is left, and when did we burn most of it?
-```
-
-```
-Which monitors are down, and since when?
-```
-
-### How Traceway works
-
-```
-How does paging escalate when nobody acknowledges?
-```
-
-```
-Why is an endpoint shown as Critical on the Endpoints page?
-```
-
-The agent answers these from the product guide, without touching your data.
-
-### Ready-made prompts
-
-The server also ships four prompts that hold the full investigation playbook. Clients that support MCP prompts list them as commands. In Claude Code they are `/mcp__traceway__debug_issue` and so on.
+The server ships four prompts that hold the full investigation playbook. Clients that support MCP prompts list them as commands. In Claude Code they are `/mcp__traceway__debug_issue` and so on.
 
 | Prompt | You pass | What it does |
 |---|---|---|
@@ -272,7 +105,7 @@ Three things hold for all of them:
 
 ## Prompts and resources
 
-The debugging knowledge lives in the server, not in the client. Besides the four [prompts](#ready-made-prompts), the server offers documents under `traceway://knowledge/` that the agent reads when it needs them: the debug flow, the performance checklist that maps waterfall shapes to causes, ready-made triage queries, how to resolve a pasted dashboard URL, how to recover a timestamp, how to handle a notification, how to embed a dashboard in your own application, and a map from CLI commands to tools.
+The debugging knowledge lives in the server, not in the client. Besides the four [prompts](#prompts), the server offers documents under `traceway://knowledge/` that the agent reads when it needs them: the debug flow, the performance checklist that maps waterfall shapes to causes, ready-made triage queries, how to resolve a pasted dashboard URL, how to recover a timestamp, how to handle a notification, how to embed a dashboard in your own application, and a map from CLI commands to tools.
 
 These are the same documents the [Traceway skills](https://github.com/tracewayapp/skills) are generated from, so the skills and the MCP server never disagree.
 
@@ -294,11 +127,11 @@ These are the same documents the [Traceway skills](https://github.com/tracewayap
 | `learn/data-collection` | Remote SDK config for browser, Flutter, iOS, Android and React Native projects: signal modes, rules, triggers, recording trigger steps (CSS selectors in a browser, widget or view selectors and route names in the apps), captures, preview |
 | `learn/organization` | Projects, roles, organization views, settings, agent access |
 
-The same guide ships as the `traceway-learn` skill, installed with the other skills (`npx skills add tracewayapp/skills --all`, or the `tw` Claude Code plugin).
+The same guide ships as the `traceway-learn` [skill](#skills).
 
 ### Skills
 
-The server also serves the Traceway skills through the MCP [Skills extension](https://modelcontextprotocol.io/seps/2640-skills-extension), so a client that supports it gets them with the connection and nothing needs installing:
+The server serves the Traceway skills through the MCP [Skills extension](https://modelcontextprotocol.io/seps/2640-skills-extension) (`io.modelcontextprotocol/skills`: `skills/list`, `skills/get`, and every file as a `skill://<name>/<path>` resource):
 
 | Skill | What it does | Served by |
 |---|---|---|
@@ -307,7 +140,7 @@ The server also serves the Traceway skills through the MCP [Skills extension](ht
 | `traceway-setup` | Instruments an application to report to Traceway | both servers |
 | `traceway-write` | Configures alerting, SLOs, on-call, dashboards and SDK collection | the [write server](#the-write-server) |
 
-They are the same files that `npx skills add tracewayapp/skills` installs, published from the same release. Claude Code (2.1.331 or later) lists them under `/skills` as `<server>:<skill>`, for example `/traceway:traceway-setup` when you named the server `traceway`. A client without the extension still has the resources above.
+The skills served here are written for the tools: they call `list_exceptions` where the copies that `npx skills add tracewayapp/skills` installs run `traceway exceptions list`, and they leave out what the server already tells the agent when it connects. Both are generated from the same sources in each release. Claude Code (2.1.331 or later) lists them under `/skills` as `<server>:<skill>`, for example `/traceway:traceway-setup` when you named the server `traceway`. A client without the extension still has the tools, the prompts and the resources above; [Skills without MCP](/learn/skills) covers installing the skills as files.
 
 ## The write server
 
@@ -361,7 +194,7 @@ A tool that fails returns the same stable error codes as the CLI, in the form `e
 
 | What you see | Cause | Fix |
 |---|---|---|
-| The client lists `traceway` as needing authentication, or requests answer `401` | [Step 2](#step-2-approve-the-connection) is not done, or the login ended | Authenticate from the client again |
+| The client lists `traceway` as needing authentication, or requests answer `401` | [The approval](/learn/ai-agents#step-2-approve-the-connection) is not done, or the login ended | Authenticate from the client again |
 | `error=no_project` | The remote server has no selected project, or the CLI has none | Name the project in your prompt. For the local server, run `traceway projects use <project-id>` |
 | `error=token_expired` | The login was revoked or ran out, or the token expired | Remote: authenticate again. Local: run `traceway login` in a terminal and reconnect. Token: create a new one and restart the server |
 | `traceway mcp` exits at once with `not logged in` | The CLI has no login on this machine | Run `traceway login` with your instance's `--url` in a terminal, then reconnect the client |
@@ -374,7 +207,7 @@ A tool that fails returns the same stable error codes as the CLI, in the form `e
 
 You do not need this to use the server. It is here for people who build MCP clients or run Traceway behind their own proxy.
 
-A request to `/mcp` without a login gets a `401` with a `WWW-Authenticate` challenge that points at `/.well-known/oauth-protected-resource/mcp`. A client that follows the MCP specification reads that document, finds the authorization server, and registers itself there (RFC 7591 dynamic client registration). It then sends you to the consent page of [step 2](#step-2-approve-the-connection) and exchanges the result for tokens, using the authorization code flow with PKCE. Nothing is configured on the instance for a new client.
+A request to `/mcp` without a login gets a `401` with a `WWW-Authenticate` challenge that points at `/.well-known/oauth-protected-resource/mcp`. A client that follows the MCP specification reads that document, finds the authorization server, and registers itself there (RFC 7591 dynamic client registration). It then sends you to the consent page of [the approval step](/learn/ai-agents#step-2-approve-the-connection) and exchanges the result for tokens, using the authorization code flow with PKCE. Nothing is configured on the instance for a new client.
 
 The client ends up with a short-lived access token (15 minutes) and a refresh token that changes every time it is used. That is why the login lasts as long as the client keeps using it, up to 90 days without use.
 

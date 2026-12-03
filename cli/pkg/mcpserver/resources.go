@@ -10,7 +10,8 @@ import (
 )
 
 // knowledgeResources maps each embedded chunk to its resource URI and a
-// description that tells the model when to read it.
+// description that tells the model when to read it. The chunks are served in
+// the MCP flavor (knowledge.Render), which names tools instead of commands.
 var knowledgeResources = []struct {
 	uri, file, name, description string
 }{
@@ -100,7 +101,7 @@ var knowledgeResources = []struct {
 	},
 	{
 		uri: "traceway://knowledge/tool-map", file: "tool-map.md", name: "CLI to MCP tool map",
-		description: "The 1:1 mapping between traceway CLI commands (used in the other resources' examples) and this server's MCP tools, plus the few deliberate differences.",
+		description: "The 1:1 mapping between traceway CLI commands and this server's MCP tools, plus the few deliberate differences. Only needed to translate CLI commands a user pastes; the other resources already name the tools.",
 	},
 }
 
@@ -131,7 +132,7 @@ func addResources(srv *mcp.Server, allowWrite bool) {
 		resources = append(slices.Clone(knowledgeResources), writeResources...)
 	}
 	for _, r := range resources {
-		text := knowledge.MustRead(r.file)
+		text := knowledge.Render(r.file, knowledge.MCP)
 		uri := r.uri
 		srv.AddResource(&mcp.Resource{
 			URI:         uri,

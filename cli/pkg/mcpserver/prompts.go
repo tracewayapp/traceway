@@ -23,8 +23,8 @@ func addPrompts(srv *mcp.Server) {
 		}},
 	}, promptHandler(func(args map[string]string) string {
 		return fmt.Sprintf(
-			"Debug this Traceway issue to root cause: %s\n\nFollow this playbook, using the traceway MCP tools (translate CLI commands via traceway://knowledge/tool-map; URLs resolve per traceway://knowledge/url-resolution):\n\n%s",
-			args["reference"], knowledge.MustRead("debug-flow.md"))
+			"Debug this Traceway issue to root cause: %s\n\nFollow this playbook, using the traceway MCP tools (URLs resolve per traceway://knowledge/url-resolution):\n\n%s",
+			args["reference"], knowledge.Render("debug-flow.md", knowledge.MCP))
 	}))
 
 	srv.AddPrompt(&mcp.Prompt{
@@ -37,8 +37,8 @@ func addPrompts(srv *mcp.Server) {
 		}},
 	}, promptHandler(func(args map[string]string) string {
 		return fmt.Sprintf(
-			"Investigate this performance problem: %s\n\nFirst read traceway://knowledge/performance (the authoritative methodology and bottleneck checklist), then run this loop with the traceway MCP tools (translate CLI commands via traceway://knowledge/tool-map):\n\n%s",
-			args["target"], knowledge.MustRead("performance-flow.md"))
+			"Investigate this performance problem: %s\n\nFirst read traceway://knowledge/performance (the authoritative methodology and bottleneck checklist), then run this loop with the traceway MCP tools:\n\n%s",
+			args["target"], knowledge.Render("performance-flow.md", knowledge.MCP))
 	}))
 
 	srv.AddPrompt(&mcp.Prompt{
@@ -55,8 +55,8 @@ func addPrompts(srv *mcp.Server) {
 			window = "1h"
 		}
 		return fmt.Sprintf(
-			"Triage what is broken in the last %s: list recent exceptions ordered by lastSeen, error-severity logs (min_severity 17), and the worst endpoints by impact, then summarize what deserves attention and why. Use the traceway MCP tools with since=%q. These recipes show the shape of each query (CLI syntax; translate via traceway://knowledge/tool-map):\n\n%s",
-			window, window, knowledge.MustRead("query-recipes.md"))
+			"Triage what is broken in the last %s: list recent exceptions ordered by lastSeen, error-severity logs (min_severity 17), and the worst endpoints by impact, then summarize what deserves attention and why. Use the traceway MCP tools with since=%q. These recipes show the shape of each query:\n\n%s",
+			window, window, knowledge.Render("query-recipes.md", knowledge.MCP))
 	}))
 
 	srv.AddPrompt(&mcp.Prompt{
@@ -69,8 +69,8 @@ func addPrompts(srv *mcp.Server) {
 		}},
 	}, promptHandler(func(args map[string]string) string {
 		return fmt.Sprintf(
-			"Resolve this Traceway notification and investigate what it reports:\n\n---\n%s\n---\n\nClassify and resolve it per this guide, using the traceway MCP tools (translate CLI commands via traceway://knowledge/tool-map):\n\n%s",
-			args["notification_text"], knowledge.MustRead("notifications.md"))
+			"Resolve this Traceway notification and investigate what it reports:\n\n---\n%s\n---\n\nClassify and resolve it per this guide, using the traceway MCP tools:\n\n%s",
+			args["notification_text"], knowledge.Render("notifications.md", knowledge.MCP))
 	}))
 }
 

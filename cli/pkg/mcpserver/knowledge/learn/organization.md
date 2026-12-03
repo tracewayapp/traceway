@@ -73,7 +73,11 @@ Per-project settings open from the project switcher (**Edit Project**), not from
 
 ## How agents get access
 
+<!-- cli -->
 - The `traceway` CLI and the `/mcp` server are **read only** for product data. The one exception is `traceway setup apply`, which submits an approved project setup plan with a `tws_` setup token. Logins use a browser device flow, `--password`, or a personal access token.
+<!-- mcp -->
+- The `traceway` CLI and the `/mcp` server are **read only** for product data. The one exception is `traceway setup apply`, which submits an approved project setup plan with a `tws_` setup token. An MCP client connects with OAuth or a personal access token.
+<!-- end -->
 - **Writes are opt in at three levels**, all of which must agree:
   1. A write credential: a `tww_` token, a `traceway-write` login, or the `/mcp/write` server.
   2. An organization owner or admin turns on **Settings > Agent Access**.

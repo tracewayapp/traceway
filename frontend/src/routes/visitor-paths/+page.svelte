@@ -84,7 +84,7 @@
 		const project = projectsState.currentProject;
 		return project && isBrowserFramework(project.framework) ? project.id : null;
 	});
-	let paths = $state<VisitorPaths | null>(null);
+	let paths = $state.raw<VisitorPaths | null>(null);
 	// 'limit' is the API's 422 for a read over its budget, 'range' a period the API would refuse.
 	let error = $state<{ status: number; message: string; kind?: 'limit' | 'range' } | null>(null);
 	let revision = $state(0);

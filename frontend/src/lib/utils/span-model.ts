@@ -60,6 +60,7 @@ export type SpanNode = {
 	// HTTP response status, when the span carries one.
 	status: string;
 	service: string;
+	// -1 for a span that names no service: it takes no service's color.
 	serviceIndex: number;
 	// The first span of a service below a span of another one.
 	serviceHop: boolean;
@@ -285,7 +286,7 @@ export function buildSpanModel(spans: Span[], options: SpanModelOptions = {}): S
 			status:
 				attrs['http.response.status_code'] ?? attrs['http.status_code'] ?? span.httpStatus ?? '',
 			service,
-			serviceIndex: serviceIndex.get(service) ?? 0,
+			serviceIndex: serviceIndex.get(service) ?? -1,
 			serviceHop: !!service && (!parent || parent.service !== service),
 			selfMs: 0,
 			selfSegments: [],

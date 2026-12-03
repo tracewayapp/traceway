@@ -74,7 +74,13 @@ A setup token expires after 6 hours, and **Generate New Token** replaces it. It 
 
 If the project exists, skip the plan. Open the project's **Connection** page in Traceway. Its **AI** tab shows two steps, **Install the Traceway Skill** and **Run the Setup Prompt**, and the prompt already carries the project's token and your server's address:
 
-<SkillPrompt args="with token <project token> and url https://cloud.tracewayapp.com" />
+<SkillPrompt files args="with token <project token> and url https://cloud.tracewayapp.com" />
+
+<ForAgents mcp>
+
+The dashboard installs the skills as files, which is why this prompt has no `traceway:` prefix. If you connected <AgentName /> over MCP in step 1, you can skip the install and run the same prompt as <SkillCommand />.
+
+</ForAgents>
 
 <img src="/setup-skill/connection-ai.png" alt="The AI tab of a project's Connection page, with the skill install command and the setup prompt" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 

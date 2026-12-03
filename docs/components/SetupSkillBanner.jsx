@@ -103,6 +103,14 @@ export default function SetupSkillBanner({ stack, note, args }) {
           {note ?? `It adds OpenTelemetry to your ${stack} service and checks that data arrives.`}{" "}
           <Link href="/learn/setup-skill">How the setup skill works</Link>
         </p>
+        {agent.mcpSkills && (
+          <p className="setup-skill-note">
+            Between the two steps, run <code>/mcp</code> in {agent.name} ({agent.minVersion} or
+            later), select <code>traceway</code> and choose <strong>Authenticate</strong>. On your
+            own server, use its address in place of <code>cloud.tracewayapp.com</code>.{" "}
+            <Link href="/learn/ai-agents">Connect an AI agent</Link>
+          </p>
+        )}
       </div>
     </div>
   );

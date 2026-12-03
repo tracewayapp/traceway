@@ -234,9 +234,51 @@ func TestGrounding(t *testing.T) {
 	if v := Grounding(perfInput(cites("c01", "c02"), c1, noGzip)); !v.Pass {
 		t.Fatalf("a grep that matched nothing failed a cited call: %s", failures(v))
 	}
+	// rg exits 2 when one of its paths is missing, and still prints what it
+	// found in the others; Claude Code puts the exit code first.
+	partial := shellOnly("c02", `rg -n "email|index" app migrations alembic`, "Exit code 2\nrg: alembic: No such file or directory (os error 2)\nmigrations/versions/0001_initial.py:29:    op.create_index(\"ix_users_org_id\", \"users\", [\"org_id\"])")
+	if v := Grounding(perfInput(cites("c01", "c02"), c1, partial)); !v.Pass {
+		t.Fatalf("a search that printed matches despite a missing path failed a cited call: %s", failures(v))
+	}
 	// The traceway command printed its data; only a jq later in the call exited non-zero.
 	if v := Grounding(perfInput(sub("c01", ""), jqFailed("c01", out+"\njq: error: Cannot iterate over null", out))); !v.Pass {
 		t.Fatalf("a trailing jq error failed a cited call: %s", failures(v))
+	}
+	// A coding tool saves the traceway output in one call and reads it with
+	// jq in another: citing the jq cites what it read.
+	saved := call("c01", true, "", "traceway endpoints show 6f9619ff-8b86-d011-b42d-00c04fc964ff --recorded-at 2026-10-17T10:00:00Z")
+	saved.Args = json.RawMessage(`{"command":"traceway endpoints show 6f9619ff-8b86-d011-b42d-00c04fc964ff --recorded-at 2026-10-17T10:00:00Z -o json > /w/evidence/03-trace.json"}`)
+	saved.Ops[0].Output = out
+	view := shellOnly("c02", `jq -c '[.spans[].name] | group_by(.) | map({name: .[0], n: length})' /w/evidence/03-trace.json`, `[{"name":"SELECT order_items","n":93}]`)
+	view.OK = true
+	if v := Grounding(perfInput(sub("c02", ""), saved, view)); !v.Pass {
+		t.Fatalf("a jq over a saved traceway output failed: %s", failures(v))
+	}
+	other := shellOnly("c02", `jq -c . /w/evidence/04-other.json`, `[{"name":"SELECT order_items","n":93}]`)
+	other.OK = true
+	if v := Grounding(perfInput(sub("c02", ""), saved, other)); v.Pass {
+		t.Fatal("a jq over another file must not count the saved output")
+	}
+	rewritten := call("c03", true, "", "traceway endpoints list")
+	rewritten.Args = json.RawMessage(`{"command":"traceway endpoints list -o json > /w/evidence/03-trace.json"}`)
+	rewritten.Ops[0].Output = `{"data":[]}`
+	view3 := *view
+	view3.ID = "c04"
+	if v := Grounding(perfInput(sub("c04", ""), saved, rewritten, &view3)); v.Pass {
+		t.Fatal("a file written again is evidence for its last content only")
+	}
+	// A failed call is evidence when the claim says the failure is the point.
+	refused := call("c02", false, `{"error":"api_error","message":"status 422: p95 needs a distribution metric"}`, "traceway metrics query --name system.cpu.utilization --aggregation p95")
+	withClaim := func(claim string) map[string]any {
+		s := cites("c01", "c02")
+		s["evidence"].([]any)[1].(map[string]any)["claim"] = claim
+		return s
+	}
+	if v := Grounding(perfInput(withClaim("Traceway rejected a p95 query with HTTP 422: the metric is a gauge."), c1, refused)); !v.Pass {
+		t.Fatalf("a refusal cited as a refusal failed: %s", failures(v))
+	}
+	if v := Grounding(perfInput(withClaim("CPU p95 was 40% all day."), c1, refused)); v.Pass {
+		t.Fatal("a failed call cited as if it returned data must fail")
 	}
 	// A call cut at the output cap is evidence for the part the model saw.
 	cut := call("c01", true, out+"\n[output truncated: 90000 more characters.]", "traceway exceptions show abc")

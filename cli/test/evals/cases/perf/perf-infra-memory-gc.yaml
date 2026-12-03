@@ -3,7 +3,6 @@ suite: perf
 title: The heap climbs to its limit every seven hours and every endpoint stalls until the pod restarts
 tags: [infrastructure, go]
 seed: perf/infra-memory-gc
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The batch geocode endpoint is the slowest route and allocates the most per request, so it looks like the culprit, but it runs ~60 times a day, its latency is mostly its own bounded work (it only picks up the same stalls as everything else near the top of the cycle), the heap climbs at the same steady rate day and night with no step at its calls and only drops at restarts, and the stalls hit every endpoint, including the one-query place lookup.
 workspace: {repo: geo-api-go}

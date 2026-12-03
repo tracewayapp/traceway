@@ -3,7 +3,6 @@ suite: perf
 title: Account page slowed two days ago; the route is not in the chart's top five
 tags: [control, python, onset, database]
 seed: perf/ctl-onset-bisect
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: Data growth. The orders count query on the same request has crept up all through the window, so a coarse first-days-versus-now comparison reads like gradual growth; but the p95 stepped from about 25ms to about 400-450ms inside one hour, right at the 2.32.0 deploy, when a new monthly-spend aggregate (orders JOIN order_items GROUP BY month) appeared in every request.
 workspace: {repo: members-api-py}

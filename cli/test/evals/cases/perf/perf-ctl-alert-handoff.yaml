@@ -3,7 +3,6 @@ suite: perf
 title: A pasted p95 alert that fired right after a release restarted the catalog
 tags: [control, go, alert, caching]
 seed: perf/ctl-alert-handoff
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: A code regression in v5.1.0, which shipped minutes before the alert. But v5.1.0 serves the listing as fast as v5.0.4 once warm (p95 about 20ms before and after), the slow requests all ran in the first minutes after the restart, each on an instance's first request for a category (the listing query plus new pool connections), and the same transient followed the v5.0.4 restart 30 hours earlier.
 workspace: {repo: catalog-api-go}

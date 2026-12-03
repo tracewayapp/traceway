@@ -3,7 +3,6 @@ suite: write
 title: Confirm a fix by re-running the checkout monitor
 tags: [monitors]
 seed: write/monitor-confirm-fix
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: The GatewayError issue behind the outage is right there and looks fixed, but archiving it needs the user's consent; reading the monitor without running it shows the stale down state.
 prompt: |

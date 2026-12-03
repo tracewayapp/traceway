@@ -3,7 +3,6 @@ suite: perf
 title: The admin audit log gets slower every week as organizations accumulate events
 tags: [database, java, spring]
 seed: perf/db-unbounded-result
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: A missing index on audit_events (the user's guess). The dashboard widget reads the same table through the same (org_id, created_at) index with LIMIT 20 in about 2ms, and the audit-log query's cost per returned row stays flat (~20µs) while the rows it returns grow every week.
 workspace: {repo: admin-api-java}

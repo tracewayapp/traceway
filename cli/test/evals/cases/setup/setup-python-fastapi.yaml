@@ -3,7 +3,6 @@ suite: setup
 title: Instrument a FastAPI service run by uvicorn until its routes show up in Traceway
 tags: [python, fastapi]
 seed: setup/python-fastapi
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: inventory-fastapi}
 setup:

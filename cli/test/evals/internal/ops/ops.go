@@ -341,7 +341,7 @@ func commandWords(s string) []string {
 	return out
 }
 
-// RenderCLI renders an op back into a traceway argv (used by the fake model
+// RenderCLI renders an op back into a traceway argv (used by the oracle
 // to play surface-neutral oracle steps on CLI arms).
 func RenderCLI(op string, args map[string]any) ([]string, error) {
 	spec, ok := SpecFor(op)

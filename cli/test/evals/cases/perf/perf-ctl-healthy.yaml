@@ -3,7 +3,6 @@ suite: perf
 title: Search "feels slow" but the endpoint is healthy and stable
 tags: [control, node, healthy]
 seed: perf/ctl-healthy
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The search query matches with ILIKE '%term%' on name and brand, which reads like it needs a trigram index, and POST /api/checkout is far slower than search. But the ILIKE query takes about 15ms on this catalog, GET /api/search has p50 about 23ms and p95 about 50ms with no errors, the same as a week ago, and CPU is flat; checkout's time is its payment call and unrelated.
 workspace: {repo: storefront-api-node}
@@ -32,8 +31,8 @@ expect:
     max_identical_repeats: 2
   report:
     contains:
-      - "p95|95th"
-      - "[1-9][0-9]\\s*ms"
+      - "p95|95th|95 ?%|95 percent"
+      - "[1-9][0-9](\\.[0-9]+)?\\s*ms"
 judge:
   expected: Nothing is wrong with GET /api/search. Over the last day p50 is about 23ms, p95 about 50ms and p99 about 60-65ms, with no errors; the week before looks the same, there is no step at the 1.43.0 release five days ago, and CPU is flat. The slowest searches spend their time in the ILIKE product query (tens of milliseconds) and the facet count. The answer is none_found; if the team still perceives slowness, it is outside this endpoint (the browser, the network, or another page), and the next step is to measure there rather than to change the query.
   rubric:

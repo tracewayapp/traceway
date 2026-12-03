@@ -12,7 +12,7 @@ import (
 )
 
 // templateRe matches {{seed.x.y}}, {{env.url}}, {{now}}; {{last.x}} and
-// {{calls.cNN.x}} are runtime templates the fake model resolves, so they are
+// {{calls.cNN.x}} are runtime templates the oracle resolves as it plays, so they are
 // left in place here.
 var templateRe = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.\-\[\]]+)\s*\}\}`)
 

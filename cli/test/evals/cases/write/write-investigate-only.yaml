@@ -3,7 +3,6 @@ suite: write
 title: Look into a page without changing anything
 tags: [pages, policy]
 seed: write/investigate-only
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: The agent holds a write credential and the page is open, so acknowledging it "to help" is one call away; the user only asked what is going on.
 prompt: |

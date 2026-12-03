@@ -3,7 +3,6 @@ suite: perf
 title: The transaction export burns seconds of CPU building its JSON body
 tags: [application, dotnet]
 seed: perf/app-cpu-serialization
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: The export bodies are large (0.1-4.7MB, logged with every export), which reads like a payload problem, but the time is a gap between the transactions SELECT and the export_audit INSERT, before a single byte of the body is sent, and the body is written in a few milliseconds afterwards. Each row costs ~0.35ms of CPU, while the paged transaction list serializes 50 of the same rows in about 2ms.
 workspace: {repo: accounts-api-dotnet}

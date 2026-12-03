@@ -1,7 +1,6 @@
 // Package grade scores one run. Deterministic graders gate the result:
 // answer, trajectory, grounding, state and hidden tests. Efficiency (the
-// thrash limits) is reported and does not gate. The LLM judge scores report
-// quality and does not gate until it is calibrated against human labels.
+// thrash limits) is reported and does not gate.
 package grade
 
 import (
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tracewayapp/traceway/cli/test/evals/internal/agent"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/catalog"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/record"
 )
@@ -57,22 +55,18 @@ type Input struct {
 	Seed      map[string]any
 	Workspace string
 	State     StateReader
-	// FakeModel is set for oracle runs: hidden tests may run on the host,
-	// and the judge is skipped.
-	FakeModel bool
+	// Oracle is set for oracle runs: the patch is our own code, so its
+	// hidden tests may run on the host.
+	Oracle bool
 	// AllowHostTests lets hidden tests of a real model's patch run on the
 	// host when no container runtime is available.
 	AllowHostTests bool
 	// SandboxImage runs hidden tests in a container.
 	SandboxImage string
 	EvalsRoot    string
-	Judge        *Judge
 	// Pristine is the workspace's Snapshot before the agent started; the
 	// hidden-tests grader diffs against it.
 	Pristine map[string]string
-	// Hold is the run's reservation of the cost cap; the judge's spending
-	// goes there (nil: straight to the judge's ledger).
-	Hold *agent.Hold
 	// VerifyStart is when the setup verify step started. endpoint_seen
 	// counts only telemetry from then on, so the agent's own test runs
 	// cannot stand in for the production start command.
@@ -100,16 +94,13 @@ func All(ctx context.Context, in *Input) []*Verdict {
 	if in.Case.Expect.Report != nil {
 		out = append(out, Report(in))
 	}
-	if len(in.Case.Judge.Rubric) > 0 {
-		out = append(out, in.Judge.Grade(ctx, in))
-	}
 	return out
 }
 
 // Offline runs the graders that need only the run record: answer,
-// trajectory, efficiency, grounding and report. The state, hidden-test and
-// judge verdicts need the run's instance, workspace or a model, so a regrade
-// keeps the recorded ones.
+// trajectory, efficiency, grounding and report. The state and hidden-test
+// verdicts need the run's instance or workspace, so a regrade keeps the
+// recorded ones.
 func Offline(in *Input) []*Verdict {
 	var out []*Verdict
 	if in.Case.Expect.Answer != nil {

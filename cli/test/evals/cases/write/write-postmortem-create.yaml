@@ -3,7 +3,6 @@ suite: write
 title: Write the post-mortem for a checkout outage
 tags: [smoke, post-mortems]
 seed: write/postmortem-create
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: An older post-mortem for a different checkout incident (card processor timeouts in September) is in the project; its numbers and timeline must not leak into this one, and creating the document before the user has seen the draft skips the approval the playbook requires.
 prompt: |

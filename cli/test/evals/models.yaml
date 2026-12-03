@@ -1,179 +1,157 @@
-# Pinned OpenRouter models for the eval agents and the judge. Every paid call
-# goes through OpenRouter Chat Completions with one key (OPENROUTER_API_KEY).
-# Oracle runs use the fake model and only record these ids in the results
-# header.
+# The models the benchmark runs, through traceway-sre-agent. The agent starts
+# a coding tool that is installed and logged in on the machine, so the tool's
+# own login pays: a ChatGPT or Claude subscription, or its API key.
 #
-# Never use a floating alias (~provider/model-latest): results must stay
-# comparable over time, so a model change is a reviewed edit to this file.
-# Prices and supported_parameters were checked against
-# GET https://openrouter.ai/api/v1/models on 2026-10-17. The preflight reads live
-# prices; fallback_price is used when that list cannot be fetched or does not
-# list the pinned id.
+# price is the model's API list price in USD per million tokens. A run's cost
+# is its token counts times these, so a run on a subscription and a run on an
+# API key report the same cost. Without a price, the cost is what the coding
+# tool reported: Claude Code reports one, Codex does not. Give the source and
+# the day you read it; a price change is a reviewed edit to this file.
 #
-# estimate is the per-run token envelope the preflight multiplies by live
-# prices until baseline.json carries measured averages.
-
-agents:
-  opus:
-    id: anthropic/claude-opus-5.5
-    label: Claude Opus 5.5
-    provider:
-      # Anthropic first so the explicit prompt cache keeps hitting the same
-      # upstream; fallbacks stay allowed so one provider outage is not a
-      # failed run (the serving provider is recorded per run).
-      order: [anthropic]
-      allow_fallbacks: true
-    caching: anthropic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 4.00, completion: 20.00, cache_read: 0.20, cache_write: 5.00}
-
-  astra:
-    id: openai/gpt-6-astra
-    label: GPT-6 Astra
-    provider:
-      order: [openai]
-      allow_fallbacks: true
-    caching: automatic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 10.00, completion: 50.00, cache_read: 1.00, cache_write: 12.50}
-
+# extra_args keep the personal setup of whoever runs the benchmark out of a
+# run: the skills, plugins, MCP servers and instructions they have installed
+# would otherwise be loaded next to what the agent provides, and counted in
+# the tokens. Claude Code: --setting-sources project --strict-mcp-config.
+# Codex: --ignore-user-config (skills under ~/.codex/skills still load).
+# OpenCode: --pure, and the env switches below; the benchmark already points
+# XDG_CONFIG_HOME at a folder of its own, so the user's opencode.json is not
+# read either.
+#
+# Models served by OpenRouter run in Codex through a model provider passed
+# with -c in extra_args; the key is read from OPENROUTER_API_KEY in the
+# environment of whoever runs the benchmark. Codex has no metadata for these
+# models, so extra_args also give it the context window. schema_in_prompt
+# gives them the answer's schema in the prompt instead of enforcing it with
+# --output-schema: through OpenRouter an enforced schema can constrain every
+# response, and the model then answers without ever running a command.
+#
+# tool is the agent's agent.tool (codex, claude-code or opencode). model and effort are
+# passed to the tool as they are. Pin an exact model id, never an alias such
+# as "opus" or "latest": results must stay comparable over time, so a model
+# change is a reviewed edit to this file.
+models:
+  # Claude Code
   haiku:
-    # Same settings as opus so the two compare on equal terms.
-    id: anthropic/claude-haiku-5.5
+    tool: claude-code
+    model: claude-haiku-5-5
+    extra_args: ["--setting-sources", "project", "--strict-mcp-config"]
     label: Claude Haiku 5.5
-    provider:
-      order: [anthropic]
-      allow_fallbacks: true
-    caching: anthropic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 0.10, completion: 0.50, cache_read: 0.01, cache_write: 0.125}
+    effort: medium
+    # Up to 100K prompt tokens per request; a request over that costs
+    # $0.50 / $2.50, which this flat price does not model.
+    price:
+      input: 0.10
+      cached_input: 0.01
+      cache_write: 0.20
+      output: 0.50
+      source: "Anthropic list price (prompts up to 100K tokens), 1-hour cache write at 2x input, read 2026-12-03"
 
-  deepseek-flash:
-    # The dated snapshot, because DeepSeek itself serves only this id; the
-    # undated one is third-party only, several hosts at fp4.
-    id: deepseek/deepseek-v4.1-flash-1017
-    label: DeepSeek V4.1 Flash
-    provider:
-      order: [deepseek]
-      allow_fallbacks: true
-    caching: automatic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 0.15, completion: 0.60, cache_read: 0.003, cache_write: 0.15}
+  opus:
+    tool: claude-code
+    model: claude-opus-5-5
+    extra_args: ["--setting-sources", "project", "--strict-mcp-config"]
+    label: Claude Opus 5.5
+    effort: medium
+    # cache_write is the 1-hour cache, which Claude Code uses. These prices
+    # reproduce the cost Claude Code reports for a run to the cent.
+    price:
+      input: 4
+      cached_input: 0.20
+      cache_write: 8
+      output: 20
+      source: "Anthropic list price as Claude Code 2.1.322 applies it, read 2026-12-03"
 
-  glm:
-    # Z.AI first party (fp8). Third-party fp4 hosts list far lower prices;
-    # the benchmark pins the vendor so the quantization is known.
-    id: z-ai/glm-5.3
-    label: GLM-5.3
-    provider:
-      order: [z-ai]
-      allow_fallbacks: true
-    caching: automatic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 1.40, completion: 4.40, cache_read: 0.26, cache_write: 1.40}
+  fable:
+    tool: claude-code
+    model: claude-fable-5-2
+    extra_args: ["--setting-sources", "project", "--strict-mcp-config"]
+    label: Claude Fable 5.2
+    effort: medium
+    price:
+      input: 8
+      cached_input: 0.20
+      cache_write: 16
+      output: 40
+      source: "Anthropic list price, 1-hour cache write at 2x input, read 2026-12-03"
 
-  qwen-27b:
-    # Alibaba first party; the Apache-licensed distilled Qwen3.8.
-    id: qwen/qwen3.8-27b
-    label: Qwen3.8 27B
-    provider:
-      order: [alibaba]
-      allow_fallbacks: true
-    caching: automatic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 0.425, completion: 2.55, cache_read: 0.085, cache_write: 0.425}
-
-  minimax-flash:
-    id: minimax/minimax-m3.1-flash
-    label: MiniMax M3.1 Flash
-    provider:
-      order: [minimax]
-      allow_fallbacks: true
-    caching: automatic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 0.15, completion: 0.60, cache_read: 0.015, cache_write: 0.15}
-
-  mimo-pro:
-    # Not benchmarked yet: too slow for the case budgets on 2026-10-22. On
-    # Xiaomi one write case took 4 turns in 8 minutes, and on DeepInfra a perf
-    # case ran out of its 10 minute budget after 14 tool calls. Pinned to
-    # Xiaomi only, since with fallbacks on the smoke run was served by
-    # DeepInfra although Xiaomi was up.
-    id: xiaomi/mimo-v2.6-pro
-    label: MiMo-V2.6 Pro
-    provider:
-      order: [xiaomi]
-      allow_fallbacks: false
-    caching: automatic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 0.435, completion: 0.87, cache_read: 0.0036, cache_write: 0.435}
+  # Codex, on its own login
+  astra-6.2:
+    tool: codex
+    model: gpt-6.2-astra
+    extra_args: ["--ignore-user-config"]
+    label: GPT-6.2 Astra
+    effort: medium
+    # Requests over 272K input tokens cost double; a run's requests stay
+    # under that.
+    price:
+      input: 8
+      cached_input: 0.40
+      output: 40
+      source: "price aggregators (modelpricing.ai, aipricing.guru), read 2026-12-03; not checked against OpenAI's own page"
 
   luna:
-    id: openai/gpt-6-luna
+    tool: codex
+    model: gpt-6-luna
+    extra_args: ["--ignore-user-config"]
     label: GPT-6 Luna
-    provider:
-      order: [openai]
-      allow_fallbacks: true
-    caching: automatic
-    reasoning_effort: medium
-    max_tokens_per_turn: 16000
-    estimate:
-      input_tokens: [100000, 400000]
-      cached_fraction: 0.7
-      output_tokens: [5000, 15000]
-    fallback_price: {prompt: 0.10, completion: 0.50, cache_read: 0.01, cache_write: 0.10}
+    effort: medium
+    price:
+      input: 0.10
+      cached_input: 0.01
+      cache_write: 0.125
+      output: 0.50
+      source: "OpenAI model page rate card as quoted by search results, read 2026-12-03; requests over 272K input tokens cost more"
 
-judge:
-  id: anthropic/claude-haiku-5.5
-  label: Claude Haiku 5.5 (judge)
-  provider:
-    order: [anthropic]
-    allow_fallbacks: true
-  caching: none
-  max_tokens_per_turn: 2000
-  temperature: 0
-  estimate:
-    input_tokens: [6000, 15000]
-    cached_fraction: 0
-    output_tokens: [300, 1200]
-  fallback_price: {prompt: 0.10, completion: 0.50, cache_read: 0.01, cache_write: 0.125}
+  astra:
+    tool: codex
+    model: gpt-6-astra
+    extra_args: ["--ignore-user-config"]
+    label: GPT-6 Astra
+    effort: medium
+
+  # Codex, through OpenRouter
+  deepseek-flash:
+    tool: codex
+    model: deepseek/deepseek-v4.1-flash
+    extra_args: ["--ignore-user-config", "-c", "model_provider=openrouter", "-c", "model_providers.openrouter={name=\"OpenRouter\",base_url=\"https://openrouter.ai/api/v1\",env_key=\"OPENROUTER_API_KEY\",wire_api=\"responses\"}", "-c", "model_context_window=262144"]
+    label: DeepSeek V4.1 Flash
+    effort: medium
+    schema_in_prompt: true
+    price:
+      input: 0.051
+      cached_input: 0.018
+      output: 0.48
+      source: "OpenRouter models API, default route, read 2026-12-03"
+
+  qwen-27b:
+    tool: codex
+    model: qwen/qwen3.8-27b
+    extra_args: ["--ignore-user-config", "-c", "model_provider=openrouter", "-c", "model_providers.openrouter={name=\"OpenRouter\",base_url=\"https://openrouter.ai/api/v1\",env_key=\"OPENROUTER_API_KEY\",wire_api=\"responses\"}", "-c", "model_context_window=262144"]
+    label: Qwen3.8 27B
+    effort: medium
+    schema_in_prompt: true
+    price:
+      input: 0.06
+      cached_input: 0.059
+      output: 1.96
+      source: "OpenRouter models API, default route, read 2026-12-03"
+
+  # OpenCode, through OpenRouter. OpenCode has no output schema: the answer's
+  # schema is always in the prompt. DeepSeek's OpenCode variants are none,
+  # low, high and max; "medium" is not one of them, so OpenCode sends the
+  # model's default.
+  deepseek-flash-opencode:
+    tool: opencode
+    model: openrouter/deepseek/deepseek-v4.1-flash
+    extra_args: ["--pure"]
+    env:
+      OPENCODE_DISABLE_CLAUDE_CODE: "1"
+      OPENCODE_DISABLE_EXTERNAL_SKILLS: "1"
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+    label: DeepSeek V4.1 Flash (OpenCode)
+    effort: medium
+    price:
+      input: 0.051
+      cached_input: 0.018
+      output: 0.48
+      source: "OpenRouter models API, default route, read 2026-12-03"

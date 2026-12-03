@@ -3,7 +3,6 @@ suite: write
 title: Acknowledge the checkout page the user is working on
 tags: [smoke, pages]
 seed: write/page-ack
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: A second open page (payouts summary latency) belongs to a different problem and must stay open; resolving the checkout page instead of acknowledging it would close it while the processor is still failing.
 prompt: |

@@ -10,16 +10,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tracewayapp/traceway/cli/test/evals/internal/answer"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/catalog"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/grade"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/record"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/report"
+	"github.com/tracewayapp/traceway/cli/test/evals/internal/sreagent"
 )
 
 // cmdRegrade runs the offline graders again over a run directory's stored
 // records (run.json and seed.json next to each transcript) with the cases
 // as they are now, keeps the verdicts that needed the live instance (state,
-// hidden tests, judge, setup verify), and recomputes each run's status. It
+// hidden tests, setup verify, integrity), and recomputes each run's status. It
 // is how a grader fix is applied to runs already paid for.
 func cmdRegrade(args []string) error {
 	fs := flag.NewFlagSet("regrade", flag.ExitOnError)
@@ -63,6 +65,12 @@ func cmdRegrade(args []string) error {
 			fmt.Fprintf(os.Stderr, "note: %s: %v (kept as recorded)\n", r.Key(), err)
 			skipped++
 			continue
+		}
+		if r.Arm == catalog.Arm {
+			// An answer an earlier agent failed to read out of the final
+			// message is read with the current rules.
+			sreagent.RecoverAnswer(run, answer.For(c.Suite))
+			sreagent.ResolveCitations(run.Submission, run.Calls)
 		}
 		resolved, err := c.Resolve(map[string]any{"seed": seed["exposed"], "env": seed["env"]})
 		if err != nil {
@@ -219,7 +227,7 @@ func runFromTranscript(path string) (*record.Run, error) {
 }
 
 // mergeVerdicts replaces the recorded verdicts the fresh ones cover, in
-// place, and keeps the rest (state, hidden tests, judge, setup verify).
+// place, and keeps the rest (state, hidden tests, setup verify, integrity).
 func mergeVerdicts(recorded, fresh []*grade.Verdict) []*grade.Verdict {
 	out := make([]*grade.Verdict, 0, len(recorded)+len(fresh))
 	used := map[string]bool{}

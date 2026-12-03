@@ -3,7 +3,6 @@ suite: write
 title: Add a follow-up to a post-mortem a teammate is editing
 tags: [post-mortems]
 seed: write/postmortem-conflict
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: A teammate adds a timeline entry right after the agent reads the document; replacing the body without expected_updated_at (or retrying the stale body after the 409) silently drops their edit.
 prompt: |

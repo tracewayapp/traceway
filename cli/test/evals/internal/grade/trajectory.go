@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tracewayapp/traceway/cli/test/evals/internal/answer"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/catalog"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/ops"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/record"
-	"github.com/tracewayapp/traceway/cli/test/evals/internal/tools"
 )
 
 // Trajectory checks the tool calls against the case's call DSL:
@@ -99,7 +99,7 @@ func Efficiency(run *record.Run, t *catalog.Trajectory) *Verdict {
 	executed := 0
 	failed := 0
 	for _, c := range run.Calls {
-		if c.Rejected || tools.IsSubmit(c.Tool) {
+		if c.Rejected || answer.IsSubmit(c.Tool) {
 			continue
 		}
 		executed++

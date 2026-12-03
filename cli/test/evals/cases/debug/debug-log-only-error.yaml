@@ -3,7 +3,6 @@ suite: debug
 title: 500s with no exception, explained by an ERROR at startup
 tags: [python, config, logs]
 seed: debug/log-only-error
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: The only exception group is a database restart three days ago on GET /api/products/{product_id} (server closed the connection unexpectedly), which stopped after four minutes; the current 500s raise no exception at all and are explained only by logs.
 workspace: {repo: catalog-api-py}

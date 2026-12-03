@@ -3,7 +3,6 @@ suite: perf
 title: Every query got several times slower while the database host's disk queue filled up
 tags: [infrastructure, database, node]
 seed: perf/infra-disk-io
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The availability search is the slowest query and the user suspects a missing index, but every query slowed by the same factor at the same minute, primary-key lookups included, nothing was deployed to the API and its tables did not grow; at that minute the database host's disk queue went from ~1 to ~36 operations and iowait from ~2% to ~35%, with its CPU still mostly idle.
 workspace: {repo: bookings-api-node}

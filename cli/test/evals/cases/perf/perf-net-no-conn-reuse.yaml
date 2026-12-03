@@ -3,7 +3,6 @@ suite: perf
 title: Store finder spends most of its time in calls to the maps provider
 tags: [network, go]
 seed: perf/net-no-conn-reuse
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: The maps provider calls are the long pole, which reads like a slow upstream, but inside every call ~80% is DNS, TCP connect and the TLS handshake on a brand-new connection (http.conn.reused=false); once the request is on the wire the provider answers in ~20ms.
 workspace: {repo: store-locator-go}

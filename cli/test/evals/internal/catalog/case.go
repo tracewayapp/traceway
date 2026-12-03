@@ -19,24 +19,11 @@ import (
 // Suites, in report order.
 var Suites = []string{"perf", "debug", "write", "setup"}
 
-// Arms. An arm fixes the surface the agent works through and what it is given.
-const (
-	ArmCLISkill      = "cli+skill"       // traceway CLI in the shell, traceway skill available
-	ArmCLINoSkill    = "cli-noskill"     // traceway CLI in the shell, no skills (baseline)
-	ArmMCP           = "mcp"             // /mcp tools, server instructions, no traceway CLI
-	ArmCLIWriteSkill = "cli-write+skill" // traceway-write CLI, traceway-write skill
-	ArmMCPWrite      = "mcp-write"       // /mcp/write tools
-	ArmCLISetupSkill = "cli+setup-skill" // container shell, traceway-setup skill
-)
-
-// AllArms lists every arm the runner knows.
-var AllArms = []string{ArmCLISkill, ArmCLINoSkill, ArmMCP, ArmCLIWriteSkill, ArmMCPWrite, ArmCLISetupSkill}
-
-// IsMCPArm reports whether the arm talks to Traceway through MCP tools.
-func IsMCPArm(arm string) bool { return arm == ArmMCP || arm == ArmMCPWrite }
-
-// IsWriteArm reports whether the arm carries a write-capable surface.
-func IsWriteArm(arm string) bool { return arm == ArmCLIWriteSkill || arm == ArmMCPWrite }
+// Arm is the one surface a case runs on: traceway-sre-agent starts a coding
+// tool with the pinned traceway CLI and the Traceway skill. Results carry
+// it, which keeps them apart from runs of the earlier harness, whose arms
+// were cli+skill, cli-noskill, mcp and their write and setup variants.
+const Arm = "sre-agent"
 
 // Case is one eval scenario. Strings in Prompt, Expect, Oracle and Hooks may
 // contain {{seed.x}} / {{env.x}} placeholders, resolved after seeding.
@@ -46,22 +33,20 @@ type Case struct {
 	Title      string   `yaml:"title"`
 	Tags       []string `yaml:"tags"`
 	Seed       string   `yaml:"seed"`
-	Arms       []string `yaml:"arms"`
 	Invoke     string   `yaml:"invoke"` // slash | natural
 	Distractor string   `yaml:"distractor"`
 
-	Workspace   Workspace         `yaml:"workspace"`
-	Prompt      string            `yaml:"prompt"`
-	Budget      Budget            `yaml:"budget"`
-	User        []UserRule        `yaml:"user"`
-	Credential  Credential        `yaml:"credential"`
-	AgentAccess *bool             `yaml:"agent_access"`
-	Setup       *SetupSpec        `yaml:"setup"`
-	Hooks       []Hook            `yaml:"hooks"`
-	Expect      Expect            `yaml:"expect"`
-	Judge       JudgeSpec         `yaml:"judge"`
-	Oracle      []Step            `yaml:"oracle"`
-	OracleByArm map[string][]Step `yaml:"oracle_by_arm"`
+	Workspace   Workspace  `yaml:"workspace"`
+	Prompt      string     `yaml:"prompt"`
+	Budget      Budget     `yaml:"budget"`
+	User        []UserRule `yaml:"user"`
+	Credential  Credential `yaml:"credential"`
+	AgentAccess *bool      `yaml:"agent_access"`
+	Setup       *SetupSpec `yaml:"setup"`
+	Hooks       []Hook     `yaml:"hooks"`
+	Expect      Expect     `yaml:"expect"`
+	Judge       JudgeSpec  `yaml:"judge"`
+	Oracle      []Step     `yaml:"oracle"`
 
 	// Path is the YAML file the case was loaded from.
 	Path string `yaml:"-"`
@@ -365,13 +350,15 @@ type CodeSpec struct {
 	Static bool `yaml:"static"`
 }
 
-// JudgeSpec is the LLM judge's rubric. Expected is shown to the judge only.
+// JudgeSpec says what a good answer holds, for a person reading a run: the
+// expected outcome and a rubric. No grader reads it, and the coding tool
+// never sees it.
 type JudgeSpec struct {
 	Rubric   []string `yaml:"rubric"`
 	Expected string   `yaml:"expected"`
 }
 
-// Step is one oracle action, played by the fake model.
+// Step is one oracle action, played by the stand-in for the coding tool.
 type Step struct {
 	Shell     string         `yaml:"shell"`
 	Op        string         `yaml:"op"`
@@ -427,17 +414,6 @@ func (d Duration) D() time.Duration { return time.Duration(d) }
 
 var idRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)+$`)
 
-// suiteArms are the arms a suite can run: write cases need a write surface,
-// and the setup arm (the container shell) belongs to the setup suite alone.
-// perf and debug take any other arm (a debug case may check that an agent
-// with write access writes nothing).
-var suiteArms = map[string][]string{
-	"perf":  {ArmCLISkill, ArmCLINoSkill, ArmMCP, ArmCLIWriteSkill, ArmMCPWrite},
-	"debug": {ArmCLISkill, ArmCLINoSkill, ArmMCP, ArmCLIWriteSkill, ArmMCPWrite},
-	"write": {ArmCLIWriteSkill, ArmMCPWrite},
-	"setup": {ArmCLISetupSkill},
-}
-
 // Validate checks a case for structural errors that YAML decoding cannot.
 func (c *Case) Validate() error {
 	var errs []string
@@ -456,21 +432,13 @@ func (c *Case) Validate() error {
 	if c.Seed == "" {
 		add("seed is required")
 	}
-	if len(c.Arms) == 0 {
-		add("arms is required")
-	}
-	for _, a := range c.Arms {
-		if !slices.Contains(AllArms, a) {
-			add("unknown arm %q", a)
-		}
-	}
 	switch c.Invoke {
 	case "", "slash", "natural":
 	default:
 		add("invoke must be slash or natural, got %q", c.Invoke)
 	}
-	// The runner preloads the skill for slash cases, and the prompt is what
-	// the agent reads, so the two must agree.
+	// A slash case's prompt invokes the skill by name, the way a user types
+	// it, and only a slash case's does.
 	if slash := strings.HasPrefix(strings.TrimSpace(c.Prompt), "/"); slash != (c.Invoke == "slash") {
 		add("invoke: slash goes with a prompt that starts with /<skill>, and only with one")
 	}
@@ -479,11 +447,6 @@ func (c *Case) Validate() error {
 	}
 	if len(c.Oracle) == 0 {
 		add("oracle is required")
-	}
-	for arm := range c.OracleByArm {
-		if !slices.Contains(c.Arms, arm) {
-			add("oracle_by_arm names arm %q that the case does not run", arm)
-		}
 	}
 	if c.Suite == "perf" || c.Suite == "debug" {
 		if c.Expect.Answer == nil {
@@ -502,11 +465,6 @@ func (c *Case) Validate() error {
 		}
 		if c.Setup.Token != "" && c.Setup.Token != "ingest" && c.Setup.Token != "setup" {
 			add("setup.token must be ingest or setup, got %q", c.Setup.Token)
-		}
-	}
-	for _, a := range c.Arms {
-		if ok := suiteArms[c.Suite]; ok != nil && !slices.Contains(ok, a) {
-			add("arm %q does not run the %s suite (its arms: %v)", a, c.Suite, ok)
 		}
 	}
 	if c.Suite == "debug" && c.Expect.Answer != nil {
@@ -530,14 +488,6 @@ func (c *Case) Validate() error {
 
 // HasTag reports whether the case carries tag.
 func (c *Case) HasTag(tag string) bool { return slices.Contains(c.Tags, tag) }
-
-// OracleFor returns the oracle steps for an arm.
-func (c *Case) OracleFor(arm string) []Step {
-	if s, ok := c.OracleByArm[arm]; ok {
-		return s
-	}
-	return c.Oracle
-}
 
 // LoadCases reads every cases/<suite>/*.yaml under root. TWEVALS_ONLY (a
 // comma-separated list of ids) limits loading to those cases, so work in

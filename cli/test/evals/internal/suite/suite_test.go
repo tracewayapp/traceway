@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tracewayapp/traceway/cli/test/evals/internal/answer"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/catalog"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/checklist"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/env"
@@ -20,7 +21,6 @@ import (
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/scenarios"
 	_ "github.com/tracewayapp/traceway/cli/test/evals/internal/scenarios/all"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/seed"
-	"github.com/tracewayapp/traceway/cli/test/evals/internal/tools"
 )
 
 func loadAll(t *testing.T) []*catalog.Case {
@@ -63,18 +63,14 @@ func TestCaseReferences(t *testing.T) {
 				checkIDs("expect.answer.checklist_item", a.ChecklistItem)
 				checkIDs("expect.answer.any_of", a.AnyOf...)
 				checkIDs("expect.answer.not", a.Not...)
-				if a.Category != "" && !slices.Contains(tools.DebugCategories, a.Category) {
+				if a.Category != "" && !slices.Contains(answer.DebugCategories, a.Category) {
 					t.Errorf("category %q is not a debug category", a.Category)
 				}
 				if c.Suite == "perf" && a.ChecklistItem == "" && len(a.AnyOf) == 0 {
 					t.Error("perf answers need checklist_item or any_of")
 				}
 			}
-			byArm := map[string][]catalog.Step{"oracle": c.Oracle}
-			for arm, steps := range c.OracleByArm {
-				byArm["oracle_by_arm."+arm] = steps
-			}
-			for arm, steps := range byArm {
+			for arm, steps := range map[string][]catalog.Step{"oracle": c.Oracle} {
 				for i, s := range steps {
 					if s.Submit != nil {
 						item, _ := s.Submit["checklist_item"].(string)
@@ -136,15 +132,8 @@ func TestPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name := range presets.Presets {
-		units, err := catalog.Select(cases, presets, catalog.Selection{Preset: name})
-		if err != nil {
+		if _, err := catalog.Select(cases, presets, catalog.Selection{Preset: name}); err != nil {
 			t.Errorf("preset %s: %v", name, err)
-			continue
-		}
-		for _, u := range units {
-			if name != "full" && !slices.Contains(presets.PrimaryArms[u.Case.Suite], u.Arm) && u.Arm != u.Case.Arms[0] {
-				t.Errorf("preset %s picked non-primary arm %s for %s", name, u.Arm, u.Case.ID)
-			}
 		}
 	}
 	if _, err := catalog.LoadModels(env.EvalsRoot()); err != nil {

@@ -25,7 +25,7 @@
 1. `exceptions list` over the incident and the time since, to find every issue the request could mean. Note `lastSeen` and the count of each.
 2. An issue is a leftover only when it has stopped. One that still occurs is a live problem, whatever started it: leave it open and tell the user it is still happening.
 3. When the request describes the issues instead of naming their hashes, and the matches are not all alike (one still occurs, one has another cause, one belongs to another service), show the list with what you would archive and what you would leave, and ask before archiving. See "When to ask before you change something".
-4. `exceptions archive <hash>...` for the agreed hashes only, then one `exceptions list --include-archived` to confirm.
+4. `exceptions archive <hash>...` for the agreed hashes only. To confirm, run `exceptions list` again over the same range: the default list leaves archived issues out, so every agreed hash is gone from it and every issue you left is still there. `--include-archived` shows both kinds together and does not tell them apart.
 
 #### Writing a post-mortem
 

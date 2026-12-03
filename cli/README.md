@@ -216,8 +216,8 @@ tools and the write playbook; `traceway-write mcp` and the backend's
 `knowledge/learn/`, one file per area) and the
 `plugins/tw-write/skills/traceway-write` skill: edit the chunks, then run
 `just gen-skills` (drift is CI-checked). A new `learn/` file also needs an
-entry in `knowledgeResources` and in skillgen's `learnTopics`; tests fail
-otherwise.
+entry in `knowledgeResources` and in `skills.LearnTopics`
+(`pkg/skills/skills.go`); tests fail otherwise.
 
 ## Smoke testing
 

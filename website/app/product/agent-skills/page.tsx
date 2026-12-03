@@ -420,8 +420,9 @@ export default function AgentSkillsPage() {
                         Yes. Traceway also ships a Model Context Protocol server:
                         remote over OAuth at{" "}
                         <code>https://your-instance/mcp</code>, or local on stdio
-                        via <code>traceway mcp</code>. Skills drive the CLI; MCP
-                        gives the agent live tools.
+                        via <code>traceway mcp</code>. Installed skills drive the
+                        CLI; MCP gives the agent live tools, and serves the same
+                        skills to clients that load them from it.
                       </p>
                       <p>
                         <Link href="/product/mcp" className="text-blue-bright hover:underline">

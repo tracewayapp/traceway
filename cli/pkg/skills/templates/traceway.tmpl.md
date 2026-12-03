@@ -119,9 +119,9 @@ Investigate the Traceway instance this MCP server is connected to, with its tool
 
 - A pasted dashboard URL: `traceway://knowledge/url-resolution` maps each route to its tool and time window. By-id tools need the record's timestamp; `traceway://knowledge/timestamps` says where to find it.
 - Browser experience (Web Vitals, frontend release regressions, affected users, slow browser journeys): read `traceway://knowledge/learn/rum` first. Do not route it only through backend endpoint latency.
-- This server only reads. Changes (archive issues, acknowledge or resolve pages, snooze alerts, run monitors, write post-mortems, create or change SLOs, change remote SDK config rules) need the write server (`/mcp/write`) and its `traceway-write` skill.
+- The read server (`/mcp`) only reads. Changes (archive issues, acknowledge or resolve pages, snooze alerts, run monitors, write post-mortems, create or change SLOs, change remote SDK config rules) need the write server (`/mcp/write`) and its `traceway-write` skill.
 - How a part of Traceway works (schedules, escalation, status pages, alert rules, impact score and the rest): the `traceway-learn` skill.
-- A `token_expired` or other authentication error means this connection's credential no longer works: ask the user to reconnect or re-approve the Traceway MCP server in their client (in Claude Code, `/mcp`). Never ask for a password.
+- A `token_expired` or other authentication error means this connection's credential no longer works. The error carries a hint that names the fix for how this server was started: follow it. For a remote server that is re-approving the Traceway MCP server in the client (in Claude Code, `/mcp`). Never ask for a password.
 
 <!-- end -->
 ## Flow: Query

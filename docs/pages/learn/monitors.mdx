@@ -293,7 +293,7 @@ Every monitor of all the organization's projects, with uptime, latency and incid
 
 A scheduler enqueues each due monitor into a durable run queue in the main database, and executors claim runs from it. HTTP and TCP probes run on the Traceway server itself. Results land in the telemetry store, so uptime and latency charts use the same retention and aggregation machinery as everything else.
 
-<img src="/monitors/monitor-run-lifecycle.svg" alt="Monitor run lifecycle: the scheduler enqueues due checks into the run queue, an executor claims and probes, results land in telemetry feeding status pages and alerts, and expired queued runs are recorded as missed" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/monitors/monitor-run-lifecycle.svg" alt="Monitor run lifecycle: the scheduler enqueues due checks into the run queue, an executor claims and probes, results land in telemetry feeding status pages and alerts, and expired queued runs are recorded as missed" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', padding: '16px', boxSizing: 'border-box', borderRadius: '8px', background: '#0b0e14' }} />
 
 Two properties matter operationally:
 

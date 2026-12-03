@@ -280,14 +280,24 @@ export default function McpPage() {
         <section className="wrap py-8">
           <Eyebrow>The tools</Eyebrow>
           <h2 className="mt-4 max-w-[22ch]">
-            Twenty-one read tools. <em>Writes are opt-in.</em>
+            Forty-five read tools. <em>Writes are opt-in.</em>
           </h2>
           <p className="muted mt-4 max-w-[640px] text-pretty">
             Each tool wraps one API call and declares an output schema, so
             results come back as validated structured content.{" "}
-            <code>/mcp</code> only reads. The ten write tools live on a separate
+            <code>/mcp</code> only reads. The write tools live on a separate
             server, <code>/mcp/write</code>, for teams that want an agent to
-            acknowledge pages, snooze alerts or write post-mortems.
+            acknowledge pages, snooze alerts, write post-mortems or set up
+            alerting and on-call. The ones you will reach for first are below;{" "}
+            <Link
+              href="https://docs.tracewayapp.com/learn/mcp#tools"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-bright hover:underline"
+            >
+              the reference
+            </Link>{" "}
+            lists every tool.
           </p>
 
           <dl className="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -405,9 +415,11 @@ export default function McpPage() {
                     <>
                       <p>
                         The MCP server gives an agent live tools and a login to
-                        your instance. The agent skills are Markdown playbooks
-                        that drive the <code>traceway</code> CLI. They share the
-                        same knowledge; pick whichever your client supports.
+                        your instance, and hands the skills to clients that
+                        load them over MCP. Installed as files, the same skills
+                        are Markdown playbooks that drive the{" "}
+                        <code>traceway</code> CLI. They share the same
+                        knowledge; pick whichever your client supports.
                       </p>
                       <p>
                         <Link
@@ -426,7 +438,7 @@ export default function McpPage() {
                 },
                 {
                   q: "Can an agent change my production data?",
-                  a: "Not through /mcp, which only reads. The separate /mcp/write server can archive issues, acknowledge and resolve pages, snooze or toggle alert rules, run monitors, write post-mortems and mark slow endpoints. It needs a write token, an organization admin has to turn on Agent Access, and every write is recorded. Deletes, settings, rules and channels stay in the dashboard.",
+                  a: "Not through /mcp, which only reads. The separate /mcp/write server can archive issues, acknowledge and resolve pages, snooze or toggle alert rules, run monitors, write post-mortems and mark slow endpoints. It can also create and change alert rules, channels, SLOs, on-call schedules and dashboards. It needs a write token, an organization admin has to turn on Agent Access, and every write is recorded. Organization settings and members stay in the dashboard.",
                 },
                 {
                   q: "Does it work with self-hosted Traceway?",

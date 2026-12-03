@@ -206,7 +206,7 @@ require (
 // Local development only. `replace` is ignored by anything that imports this
 // module, so the `require` above must name the cli version released together
 // with this backend or `go get github.com/tracewayapp/traceway/backend/v2`
-// resolves an older cli. scripts/release-traceway.sh and release-backend.sh
-// set it to the release version; release-cli.yml tags that cli version from
-// the same commit.
+// resolves an older cli. scripts/pin-cli-version.sh sets it to the release
+// version, run by release-traceway.yml and the release scripts;
+// release-cli.yml tags that cli version from the same commit.
 replace github.com/tracewayapp/traceway/cli/v2 => ../cli

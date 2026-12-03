@@ -5,7 +5,7 @@
 // does styles/custom.css show the banner, so it never flashes out of season.
 
 const SEASON_SCRIPT =
-  "(function(){var d=new Date(),m=d.getMonth(),n=d.getDate();if(m===11||(m===10&&n>=27)||(m===0&&n<=7))document.documentElement.classList.add('giving-season')})()";
+  "(function(){var t=Date.now();if(t>=Date.UTC(2026,10,27)&&t<Date.UTC(2027,0,8))document.documentElement.classList.add('giving-season')})()";
 
 const GIVING_URL = "https://tracewayapp.com/giving";
 

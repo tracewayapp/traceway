@@ -1,6 +1,8 @@
 import { useState } from "react";
 import Link from "next/link";
-import { AgentSelect, setupCommand, skillPrompt, useSkillAgent } from "./SkillAgent";
+import { AgentSelect, skillPrompt, useSkillAgent } from "./SkillAgent";
+
+const INSTALL_COMMAND = "npx skills add tracewayapp/skills --all";
 
 function Icon({ children, size = 16, className }) {
   return (
@@ -83,13 +85,9 @@ export default function SetupSkillBanner({ stack, note, args }) {
           <div className="setup-skill-step">
             <span className="setup-skill-label">
               <span className="setup-skill-n">1</span>
-              {agent.mcpSkills ? `Connect Traceway to ${agent.name}` : "Install the Traceway skills"}
+              Install the Traceway skills
             </span>
-            <CopyCommand
-              prompt="$"
-              command={setupCommand(agent)}
-              title={agent.mcpSkills ? "Copy the connect command" : "Copy the install command"}
-            />
+            <CopyCommand prompt="$" command={INSTALL_COMMAND} title="Copy the install command" />
           </div>
           <div className="setup-skill-step">
             <span className="setup-skill-label">

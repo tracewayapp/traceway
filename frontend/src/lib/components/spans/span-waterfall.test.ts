@@ -187,6 +187,48 @@ it('reveals a selected span inside a folded subtree beyond the first page', asyn
 	expect(container.querySelector('[aria-current="true"]')?.textContent).toContain('span 699');
 }, 30_000);
 
+it('jumps to a span deep in a large trace without drawing every row above it', async () => {
+	const id = (n: number) => n.toString(16).padStart(16, '0');
+	const spans: Span[] = [
+		makeSpan(id(1), { traceId: 'abc', name: 'span 1' }),
+		...Array.from({ length: 3000 }, (_, i) =>
+			makeSpan(id(i + 100), { traceId: 'abc', name: `span ${i + 100}`, parentSpanId: id(1) })
+		)
+	];
+	const { findAllByText, getByRole, queryByText, container, rerender } = render(SpanWaterfall, {
+		spans,
+		...window5ms
+	});
+	await rerender({ selectedSpanId: id(2900) });
+	expect((await findAllByText('span 2900')).length).toBeGreaterThan(0);
+	expect(container.querySelectorAll('[data-span-key]').length).toBeLessThanOrEqual(500);
+	expect(queryByText('span 100')).toBeNull();
+
+	await fireEvent.click(getByRole('button', { name: /^Show 500 earlier of 2501 spans above$/ }));
+	expect(container.querySelectorAll('[data-span-key]').length).toBe(1000);
+	expect(getByRole('button', { name: /^Show 500 earlier of 2001 spans above$/ })).toBeTruthy();
+}, 60_000);
+
+it('takes a keyboard user to the details beside the chart and back to the row', async () => {
+	const { getByRole, getByLabelText, queryByLabelText } = render(SpanWaterfall, {
+		spans: [makeSpan('01', { name: 'GET /orders', spanKind: 2, ms: 4 })],
+		...window5ms
+	});
+	const row = getByRole('button', { name: 'GET /orders' });
+
+	await fireEvent.click(row, { detail: 1 });
+	expect(document.activeElement).not.toBe(getByLabelText('Span details'));
+	await fireEvent.click(row, { detail: 1 });
+	expect(queryByLabelText('Span details')).toBeNull();
+
+	row.focus();
+	await fireEvent.click(row);
+	await waitFor(() => expect(document.activeElement).toBe(getByLabelText('Span details')));
+	await fireEvent.keyDown(window, { key: 'Escape' });
+	expect(queryByLabelText('Span details')).toBeNull();
+	expect(document.activeElement).toBe(row);
+});
+
 it('opens a span beside the chart with its fields, and closes it again', async () => {
 	const { getByText, getByLabelText, queryByLabelText, getByRole } = render(SpanWaterfall, {
 		spans: [

@@ -38,7 +38,8 @@
 		traceId: string;
 		missingParentLabel: string;
 		ontoggle: (node: SpanNode) => void;
-		onpick: (node: SpanNode) => void;
+		// byKeyboard: the click came from Enter or Space on the row's button, not from a pointer.
+		onpick: (node: SpanNode, byKeyboard?: boolean) => void;
 	};
 	let {
 		model,
@@ -316,14 +317,14 @@
 					selectedKey === node.key && 'selected',
 					pickedKey === node.key && 'picked'
 				]}
-				style="height: {ROW}px; {bands
+				style="height: {ROW}px; {bands && node.service
 					? `background-image: linear-gradient(color-mix(in oklab, ${spanServiceColor(node.serviceIndex)} 8%, transparent) 0 0)`
 					: ''}"
 				aria-current={selectedKey === node.key ? 'true' : undefined}
 				data-span-key={node.key}
-				onclick={() => onpick(node)}
+				onclick={(event) => onpick(node, event.detail === 0)}
 			>
-				{#if bands}
+				{#if bands && node.service}
 					<span
 						class="absolute inset-y-0 left-0 w-[3px]"
 						style="background: {spanServiceColor(node.serviceIndex)}"

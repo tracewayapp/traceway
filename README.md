@@ -62,6 +62,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **RUM**: Core Web Vitals from every visit
 - **Release regressions**: one alert when a release gets slower
 - **Session replay**: web, Flutter, iOS, Android
+- **Visitor paths**: the routes sessions take through your app, step by step
 - **Remote SDK config**: change what clients collect, no new build
 - **AI tracing**: OpenTelemetry GenAI and OpenInference support, with cost, tokens, and latency per model
 - **AI conversations**: chat replay with tool calls, per-user analytics
@@ -82,7 +83,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **SSO**: Google, GitHub, any OIDC provider
 - **Self-hosting**: one container, or ClickHouse at scale
 
-32 products. You were about to buy most of them separately. [See what you stop paying for](#why-traceway).
+33 products. You were about to buy most of them separately. [See what you stop paying for](#why-traceway).
 
 ## Why Traceway
 
@@ -100,7 +101,7 @@ Some of these send an invoice. The rest cost you weekends. One MIT repo replaces
 | ELK Stack, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
 | Grafana Cloud | Dashboards |
 | SpeedCurve | RUM, release regressions |
-| LogRocket, PostHog | Session replay |
+| LogRocket, PostHog | Session replay, visitor paths |
 | Langfuse | AI tracing |
 | Pingdom, Uptime Kuma | Uptime monitors |
 | Statuspage | Status pages |

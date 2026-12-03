@@ -162,6 +162,17 @@ describe('buildSpanModel', () => {
 		expect(model.nodes.map((node) => node.serviceHop)).toEqual([true, false, false, true]);
 	});
 
+	it('gives a span without a service name no service of its own', () => {
+		const model = buildSpanModel([
+			span('01', { at: 0, ms: 100, serviceName: 'web' }),
+			span('02', { parentSpanId: '01', at: 10, ms: 20, serviceName: 'api' }),
+			span('03', { parentSpanId: '01', at: 40, ms: 20 })
+		]);
+		expect(model.services).toEqual(['api', 'web']);
+		expect(model.nodes.map((node) => node.serviceIndex)).toEqual([1, 0, -1]);
+		expect(model.nodes[2].serviceHop).toBe(false);
+	});
+
 	it('reads the response status, flags errors and shortens AI span names', () => {
 		const model = buildSpanModel([
 			span('01', {

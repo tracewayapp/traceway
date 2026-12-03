@@ -5,6 +5,7 @@ import { LearnSidebarTitle } from "./components/LearnSidebar";
 import { useSdk } from "./components/SdkContext";
 import Holiday from "./components/Holiday";
 import ThemeToggle from "./components/ThemeToggle";
+import GivingStrip from "./components/GivingStrip";
 
 // Keyed by the first path segment after /client/. Every OTel-based backend guide
 // now lives under /client/otel/*, so the whole backend story is one `otel` entry.
@@ -59,6 +60,13 @@ export default {
       titleTemplate: "%s - Traceway Docs",
       canonical: `https://docs.tracewayapp.com${cleanPath === "/" ? "" : cleanPath}`,
     };
+  },
+  // The season's review ask. Changing the key shows it again to everyone who
+  // dismissed it, so keep it for the whole season.
+  banner: {
+    key: "traceway-giving-2026",
+    dismissible: true,
+    text: <GivingStrip />,
   },
   head: (
     <>

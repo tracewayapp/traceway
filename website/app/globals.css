@@ -2187,3 +2187,20 @@
 html:not(.holiday-season) .holiday {
   display: none;
 }
+
+/* The season's snowflake garland: snowflakes and stars sway from the string. */
+@media (prefers-reduced-motion: no-preference) {
+  .giving-swing {
+    transform-origin: 50% 0;
+    animation: giving-swing 4s ease-in-out infinite;
+  }
+}
+@keyframes giving-swing {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}

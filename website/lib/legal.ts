@@ -7,6 +7,7 @@ export const LEGAL = {
   venue: "the State of Delaware",
   privacyEmail: "privacy@tracewayapp.com",
   updated: "October 24, 2026",
+  privacyUpdated: "December 3, 2026",
   website: "https://tracewayapp.com",
   cloud: "https://cloud.tracewayapp.com",
   docs: "https://docs.tracewayapp.com",
@@ -70,6 +71,15 @@ export const SUBPROCESSORS: Subprocessor[] = [
       "Hosting and protection of tracewayapp.com and docs.tracewayapp.com, the website form handler, and the Turnstile bot check on the sign-up form",
     customerData: false,
     transfer: "EU-US Data Privacy Framework, Standard Contractual Clauses",
+  },
+  {
+    name: "Tremendous",
+    entity: "Tremendous, LLC",
+    location: "United States",
+    purpose:
+      "Delivery of the gift cards we send people who review Traceway: their name and email address, nothing else",
+    customerData: false,
+    transfer: "Tremendous's Data Processing Addendum",
   },
   {
     name: "Google Analytics",

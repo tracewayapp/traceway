@@ -1,4 +1,6 @@
-> 🎉 **Traceway 2.0 is here.** More reliable traces, better OpenTelemetry compatibility, and a clearer picture of your app. [Read the V2 release post →](https://tracewayapp.com/blog/traceway-2-0)
+<p align="center">
+  <a href="https://tracewayapp.com/giving"><img src="./.github/banners/coffee-on-us.png" alt="Your next coffee is on us. Using Traceway, self-hosted or on Cloud? Tell us how it's going and we'll send you a coffee to say thanks. Until January 7, 2027." width="880" /></a>
+</p>
 
 <p align="center">
   <picture>

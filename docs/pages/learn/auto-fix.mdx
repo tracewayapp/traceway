@@ -204,7 +204,7 @@ What your agent step has to know:
 
 - **The prompt** is in the `prompt` output as a string and in the file `prompt_file`. Its first instruction is to read `<skills_dir>/traceway/SKILL.md`, so an agent without a skills mechanism still gets the debugging flow.
 - **The report.** The agent must write the file named by `report_file`. The prompt tells it the format, which is described under [How it works](#how-it-works).
-- **MCP instead of the CLI.** An agent that prefers MCP can run `traceway mcp` with `TRACEWAY_URL`, `TRACEWAY_TOKEN` and `TRACEWAY_PROJECT` set. The skill's knowledge is exposed there as resources. See [MCP Server](/learn/mcp#tokens-for-ci-and-containers).
+- **MCP instead of the CLI.** An agent that prefers MCP can run `traceway mcp` with `TRACEWAY_URL`, `TRACEWAY_TOKEN` and `TRACEWAY_PROJECT` set. The skill's knowledge is exposed there as resources. See [MCP Reference](/learn/mcp#tokens-for-ci-and-containers).
 - **Extra checkouts.** The publish step judges the run by `git status`. Anything else you check out into the working tree, such as a tools repository or a cache, has to be listed in `.git/info/exclude` first.
 
 Claude Code is the agent the reusable workflow has been run with. Other agents fit between the two actions but have not been run end to end yet, so try yours on a fork before you rely on it.

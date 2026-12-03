@@ -129,6 +129,14 @@ Personal settings under **Account** (tabs **Contact Methods** and **Notification
 | Acknowledge (write) | `traceway-write pages ack <id>` | `acknowledge_page` |
 | Resolve, optionally archiving the issue (write) | `traceway-write pages resolve <id> [--archive-issue]` | `resolve_page` |
 
+<!-- cli -->
 The write CLI and MCP also configure teams, schedules, overrides, escalation policies, own contact methods and personal notification chains. CLI groups are `teams`, `schedules`, `escalation-policies`, `contact-methods`, `notification-chains`. Organization operations take `--organization <id>`; writes use selected-project context for Agent Access and audit. Create/update bodies use `--file`; `validate <action>` checks their envelopes offline. Teams, schedules and policies require owner/admin; override and personal permissions stay as described above. `oncall now --organization <id>` reads organization coverage and `oncall current` reads selected-project coverage; `schedules timeline <id> --organization <id> --from <RFC3339> --to <RFC3339>` renders shifts without sending pages.
+<!-- mcp -->
+The write server also configures teams, schedules, overrides, escalation policies, own contact methods and personal notification chains. Organization operations take `--organization <id>`; writes use selected-project context for Agent Access and audit. Create/update bodies go in `data`. Teams, schedules and policies require owner/admin; override and personal permissions stay as described above. `oncall now --organization <id>` reads organization coverage and `oncall current` reads selected-project coverage; `schedules timeline <id> --organization <id> --from <RFC3339> --to <RFC3339>` renders shifts without sending pages.
+<!-- end -->
 
+<!-- cli -->
 Read the write skill's `oncall-configuration.md` and `personal-notifications.md` for complete examples, replacement semantics and tool names. MCP exposes the same text at `traceway://knowledge/oncall-configuration` and `traceway://knowledge/personal-notifications`. Replacing personal chains replaces both urgency arrays; empty chains fall back to all usable methods, not silence. Delivery tests and verification code requests send real messages.
+<!-- mcp -->
+Read `traceway://knowledge/oncall-configuration` and `traceway://knowledge/personal-notifications` on the write server for complete examples, replacement semantics and tool names. Replacing personal chains replaces both urgency arrays; empty chains fall back to all usable methods, not silence. Delivery tests and verification code requests send real messages.
+<!-- end -->

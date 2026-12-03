@@ -4,14 +4,13 @@ import { Callout, Tabs } from "nextra/components";
 
 Out of the box an AI agent can only read your telemetry. With write access it can also act on it: acknowledge a page, archive an issue once the fix shipped, snooze a noisy alert, write the post-mortem, set up alert rules, SLOs and on-call schedules, build a dashboard, and change what your browser apps collect.
 
-Write access is off until you turn it on. Setting it up takes three steps, or two if you use the MCP server:
+Write access is off until you turn it on. Setting it up takes two steps:
 
 | | What you do | Who | How often |
 |---|---|---|---|
 | **1** | [Turn on Agent Access](#step-1-turn-on-agent-access) in Settings | An organization owner or admin | Once per organization |
-| **2** | [Install the write CLI](#step-2-install-the-write-cli) and log in | Everyone who wants their agent to write | Once per machine |
-| **3** | [Install the `traceway-write` skill](#step-3-install-the-traceway-write-skill) | Same person | Once per machine or repository |
-| **or** | [Connect the write MCP server](#alternative-use-the-mcp-server-instead) in place of steps 2 and 3 | Same person | Once per MCP client |
+| **2** | [Connect the write server](#step-2-connect-the-write-server) to your agent | Everyone who wants their agent to write | Once per MCP client |
+| **or** | [Install the write CLI and skill](#alternative-the-write-cli-and-skill) in place of step 2, for an agent that does not load skills over MCP | Same person | Once per machine |
 
 After that you ask your agent in plain language. The [example prompts](#example-prompts) show what to type.
 
@@ -35,76 +34,9 @@ The same card is the audit log. Once the switch is on, **Agent activity** lists 
   The switch does not give anyone new permissions. An agent acts as the person who logged it in, with that person's role, so the agent of a `readonly` member cannot archive issues or change alerts either. See [Who can do what](#who-can-do-what).
 </Callout>
 
-## Step 2: Install the write CLI
+## Step 2: Connect the write server
 
-`traceway-write` is the command-line tool the agent runs. It is a separate program from the read-only [`traceway` CLI](/learn/cli), with its own login, so installing it is a deliberate choice. It includes every read command of `traceway`, so you do not need both.
-
-**Install it** (macOS and Linux):
-
-```bash
-curl -fsSL https://cli.tracewayapp.com/install.sh | sh -s -- --write
-traceway-write version
-```
-
-On Windows, or to install by hand, download `traceway-write_<version>_<os>_<arch>` from the [releases page](https://github.com/tracewayapp/traceway/releases) and put the binary on your `PATH`.
-
-**Log in.** Run this yourself in a terminal, not through the agent:
-
-```bash
-traceway-write login --url https://cloud.tracewayapp.com
-```
-
-Use your own URL for a self-hosted instance. The command prints a link and a short code. Open the link, check that the code matches, and approve. The page tells you that this login can change data:
-
-<img src="/agent-write-access/write-login-approval.png" alt="The device login page: Traceway Write CLI is requesting read and write access to your Traceway account, with a 'This login can change data' warning, the code to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
-
-**Pick the project** the agent works in:
-
-```bash
-traceway-write projects list
-traceway-write projects use <project-id>
-```
-
-You stay logged in for up to 90 days of inactivity. `traceway-write logout` ends the session on the server.
-
-## Step 3: Install the traceway-write skill
-
-The CLI gives the agent the commands. The skill teaches it how to use them: how alert rules, channels, escalation policies and schedules fit together, which JSON each command takes, and the working rules it follows (look at the current configuration first, change only what you asked for, read the result back).
-
-<Tabs items={['Any agent', 'Claude Code plugin']}>
-<Tabs.Tab>
-
-Works with Claude Code, Cursor, Codex and every other agent that reads `SKILL.md`:
-
-```bash
-npx skills add tracewayapp/skills --all
-```
-
-This installs all four Traceway skills. The write skill relies on two of the others: `traceway` to investigate before it changes anything, and `traceway-learn` to explain how a feature works. To install only the write skill, use `--skill traceway-write` in place of `--all`.
-
-You invoke it as `/traceway-write`.
-
-</Tabs.Tab>
-<Tabs.Tab>
-
-```
-/plugin marketplace add tracewayapp/skills
-/plugin install tw@traceway
-/plugin install tw-write@traceway
-```
-
-`tw` holds the three read-only skills and `tw-write` holds the write skill on its own.
-
-You invoke it as `/tw-write:traceway-write`.
-
-</Tabs.Tab>
-</Tabs>
-
-The skill changes nothing by itself. Without the CLI login from step 2 and the switch from step 1, every write is refused.
-
-## Alternative: use the MCP server instead
-
-If your agent supports [MCP](/learn/mcp), you can skip steps 2 and 3. Every Traceway instance serves a write MCP server at `/mcp/write`. There is nothing to install: the server brings the write tools and the same guides the skill contains, and the client logs in through your browser.
+Every Traceway instance serves a write MCP server at `/mcp/write`. There is nothing to install: the server brings the write tools, the `traceway-write` skill and the guides it relies on, and the client logs in through your browser. It contains every read tool too, so an agent that writes needs only this server. You connect it like the [read server](/learn/ai-agents), under its own name:
 
 <Tabs items={['Claude Code', 'Cursor', 'Other clients']}>
 <Tabs.Tab>
@@ -152,13 +84,82 @@ Three things to know:
 
 - **Step 1 still applies.** The organization switch is checked for every write, whichever way the agent connects.
 - **There is no selected project.** Name the project in your prompt ("in the checkout-api project, ..."), or let the agent list your projects and ask.
-- **`/mcp` is not enough.** The plain [`/mcp` server](/learn/mcp) is read only and never offers a write tool, even to a write credential. Writes need `/mcp/write`.
+- **`/mcp` is not enough.** The plain [`/mcp` server](/learn/ai-agents) is read only and never offers a write tool, even to a write credential. Writes need `/mcp/write`.
 
-If you already installed the CLI in step 2, you can also run the same server locally. It uses the CLI's login and selected project:
+In Claude Code the skill shows up as `/traceway-write:traceway-write`. If your agent does not list it, see [the alternative](#alternative-the-write-cli-and-skill) below.
+
+## Alternative: the write CLI and skill
+
+For an agent that does not load skills over MCP yet, give it the write CLI and the `traceway-write` skill as files. The skill then runs the CLI's commands.
+
+The CLI can also run the write server locally, with its own login and selected project: `claude mcp add traceway-write -- traceway-write mcp`.
+
+### Install the write CLI
+
+`traceway-write` is the command-line tool the agent runs. It is a separate program from the read-only [`traceway` CLI](/learn/cli), with its own login, so installing it is a deliberate choice. It includes every read command of `traceway`, so you do not need both.
+
+**Install it** (macOS and Linux):
 
 ```bash
-claude mcp add traceway-write -- traceway-write mcp
+curl -fsSL https://cli.tracewayapp.com/install.sh | sh -s -- --write
+traceway-write version
 ```
+
+On Windows, or to install by hand, download `traceway-write_<version>_<os>_<arch>` from the [releases page](https://github.com/tracewayapp/traceway/releases) and put the binary on your `PATH`.
+
+**Log in.** Run this yourself in a terminal, not through the agent:
+
+```bash
+traceway-write login --url https://cloud.tracewayapp.com
+```
+
+Use your own URL for a self-hosted instance. The command prints a link and a short code. Open the link, check that the code matches, and approve. The page tells you that this login can change data:
+
+<img src="/agent-write-access/write-login-approval.png" alt="The device login page: Traceway Write CLI is requesting read and write access to your Traceway account, with a 'This login can change data' warning, the code to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+
+**Pick the project** the agent works in:
+
+```bash
+traceway-write projects list
+traceway-write projects use <project-id>
+```
+
+You stay logged in for up to 90 days of inactivity. `traceway-write logout` ends the session on the server.
+
+### Install the traceway-write skill
+
+The CLI gives the agent the commands. The skill teaches it how to use them: how alert rules, channels, escalation policies and schedules fit together, which JSON each command takes, and the working rules it follows (look at the current configuration first, change only what you asked for, read the result back).
+
+<Tabs items={['Any agent', 'Claude Code plugin']}>
+<Tabs.Tab>
+
+Works with Claude Code, Cursor, Codex and every other agent that reads `SKILL.md`:
+
+```bash
+npx skills add tracewayapp/skills --all
+```
+
+This installs all four Traceway skills. The write skill relies on two of the others: `traceway` to investigate before it changes anything, and `traceway-learn` to explain how a feature works. To install only the write skill, use `--skill traceway-write` in place of `--all`.
+
+You invoke it as `/traceway-write`.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+```
+/plugin marketplace add tracewayapp/skills
+/plugin install tw@traceway
+/plugin install tw-write@traceway
+```
+
+`tw` holds the three read-only skills and `tw-write` holds the write skill on its own.
+
+You invoke it as `/tw-write:traceway-write`.
+
+</Tabs.Tab>
+</Tabs>
+
+The skill changes nothing by itself. Without the CLI login above and the switch from step 1, every write is refused.
 
 ## Check that it works
 
@@ -169,7 +170,7 @@ Ask for something small and harmless, such as marking an endpoint as expected-sl
 by design. Mark it as expected-slow at 1500 ms.
 ```
 
-With MCP, type the same request without the slash command. The agent tells you what it is about to change, makes the change, and reads it back. Then open **Settings > Agent Access**: the write is the first row of **Agent activity**.
+Over MCP you can also type the request without the slash command. The agent tells you what it is about to change, makes the change, and reads it back. Then open **Settings > Agent Access**: the write is the first row of **Agent activity**.
 
 If the agent reports that the write was refused, the message says which of the layers stopped it. See [When a write is refused](#when-a-write-is-refused).
 
@@ -195,7 +196,7 @@ Everything not listed above stays in the dashboard. That includes creating monit
 
 ## Example prompts
 
-The examples use `/traceway-write`. With the Claude Code plugin the command is `/tw-write:traceway-write`, and with the MCP server you type the request without a command. The skill also loads on its own when you ask an agent to change something in Traceway.
+The examples use `/traceway-write`, the name of the skill installed as files. Over the write server in Claude Code it is `/traceway-write:traceway-write`, with the Claude Code plugin `/tw-write:traceway-write`, and over MCP you can also type the request without a command. The skill also loads on its own when you ask an agent to change something in Traceway.
 
 For every request the agent looks at the current state, tells you what it will change, applies it, and reads the result back. It changes only what you asked for.
 

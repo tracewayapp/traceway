@@ -51,9 +51,15 @@ eval-env case:
 # Regenerate the published skills (skills/ and plugins/tw-write/skills/) from
 # the knowledge chunks in pkg/mcpserver/knowledge and the templates in
 # pkg/skills, and copy the hand-written skills/traceway-setup into
-# pkg/skills/setup for the MCP server to embed.
+# pkg/skills/setup for the MCP server to embed. These are the CLI flavor; the
+# MCP flavor is built at run time and checked by go test.
 gen-skills:
     go run ./tools/skillgen
+
+# Write the MCP flavor (the skills and traceway://knowledge resources the MCP
+# servers serve) into a directory outside the repository, for review.
+gen-skills-mcp dir:
+    go run ./tools/skillgen -mcp {{dir}}
 
 # Fail if the committed skills, or the copy of skills/traceway-setup in
 # pkg/skills/setup, have drifted from their sources. Generates into a temp dir

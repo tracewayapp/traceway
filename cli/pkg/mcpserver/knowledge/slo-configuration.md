@@ -4,7 +4,11 @@ An SLO holds an indicator (the share of good events) to a target over a rolling 
 
 ## Discover, preview, save
 
+<!-- cli -->
 Select the project first (`projects use` or global `--project`). List existing SLOs so you do not duplicate one. Take names from telemetry, never from guesses: endpoints from `endpoints list`, metrics from `metrics discover`, monitors from `monitors list`. Preview the definition before saving it.
+<!-- mcp -->
+Select the project first (pass `project_id`). List existing SLOs so you do not duplicate one. Take names from telemetry, never from guesses: endpoints from `endpoints list`, metrics from `metrics discover`, monitors from `monitors list`. Preview the definition before saving it.
+<!-- end -->
 
 ```bash
 traceway-write slos list
@@ -14,9 +18,13 @@ traceway-write slos create --file slo.json --yes
 traceway-write slos show <id>
 ```
 
+<!-- cli -->
 `slos list`, `show <id>`, `preview --file F` and `series <id> --file F` only read and also exist in the read-only CLI. `create --file F`, `update <id> --file F` and `delete <id>` need the write CLI. Offline `validate <action>` checks the request envelope and rejects `sliConfig` fields the kind does not have (the server would drop them silently and save a wider SLO); the server validates the indicator's values.
 
 MCP equivalents: `list_slos`, `get_slo`, `preview_slo`, `get_slo_series`; `create_slo`, `update_slo`, `delete_slo`. Pass `project_id`, `id` for an existing SLO, and the JSON object as `data`.
+<!-- mcp -->
+`list_slos`, `get_slo`, `preview_slo` and `get_slo_series` only read and also exist on the read server. `create_slo`, `update_slo` and `delete_slo` need the write server. Pass `project_id`, `id` for an existing SLO, and the JSON object as `data`. Send only the `sliConfig` fields the kind has: the server drops the others silently and saves a wider SLO. It validates the indicator's values.
+<!-- end -->
 
 Preview takes `{"sliKind", "sliConfig"}` (plus `bucketMinutes` for a metric) and returns `good`, `total` and `sli` (a percentage, `null` when nothing matched) over the last 24 hours. A `total` of 0 means the definition matches no telemetry: fix the names or filters before saving. Use the previewed SLI to judge whether the requested target is realistic and tell the user when it is already missed.
 
@@ -61,7 +69,11 @@ Frontend example, the share of interactions at or below 200 ms:
 }
 ```
 
+<!-- cli -->
 The dashboard's **One SLO per** option is a shortcut for creating one SLO per tag value. Through the CLI, create one document per value with that value in `tags`.
+<!-- mcp -->
+The dashboard's **One SLO per** option is a shortcut for creating one SLO per tag value. Through the tools, create one SLO per value with that value in `tags`.
+<!-- end -->
 
 ## Update and delete
 

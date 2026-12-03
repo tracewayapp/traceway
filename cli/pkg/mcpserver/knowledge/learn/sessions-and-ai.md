@@ -14,7 +14,11 @@ Only in the sidebar of browser, Flutter, iOS, Android and React Native projects 
 - **A session**: started, duration, app version, attributes, the replay player (rrweb for web and for the app wireframes, whose header shows the platform icon and "Wireframe replay"; video for Flutter's screen recording, headed "Flutter Screen Recording") with speed and fullscreen, **Logs** and **Actions** tabs synced to the replay (in Flutter, iOS and Android projects a tap row reads like `Tap MaterialButton#pay “Pay now” on /CheckoutActivity`: the recorded selector, the text or label it shows and the screen; their recording-reason tags write click steps as `tap(…)`), and **Exceptions in this session**, each linking to its issue.
 - From an issue, **View full session** opens the session the exception happened in. Distribution widgets can also open **Slow sessions** from retained exemplars. Recording-reason filters find trigger-selected journeys, with historical trigger names/sequences retained after rules change. Captures target a device, user or session and show delivery/application/data status; a saved capture does not prove data arrived.
 
+<!-- cli -->
 Replay itself is dashboard only. Read: `traceway sessions list` (MCP `list_sessions`; `--since`, `--search` by session id, client IP or an attribute value such as a user id or email) lists sessions with their start, duration, version, replay and user; `traceway sessions show <id> --started-at <t>` (MCP `get_session`; the start is looked up among the last 30 days when left out) returns the session and its exceptions.
+<!-- mcp -->
+Replay itself is dashboard only. Read: `traceway sessions list` (`--since`, `--search` by session id, client IP or an attribute value such as a user id or email) lists sessions with their start, duration, version, replay and user; `traceway sessions show <id> --started-at <t>` (the start is looked up among the last 30 days when left out) returns the session and its exceptions.
+<!-- end -->
 
 ## AI traces (`/ai-traces`)
 
@@ -36,7 +40,11 @@ A call's conversation id is `gen_ai.conversation.id`, else `session.id`, else th
 
 Cost alerts: **AI Trace Cost** for one expensive call, **AI Conversation Cost** for a conversation that gets expensive over 24 hours (`alerts.md`).
 
+<!-- cli -->
 Read: `traceway ai-traces show <id> --recorded-at <t>`, MCP `get_ai_trace` (one call with its conversation). Lists, conversations and users are dashboard only.
+<!-- mcp -->
+Read: `traceway ai-traces show <id> --recorded-at <t>` (one call with its conversation). Lists, conversations and users are dashboard only.
+<!-- end -->
 
 ## Profiles (`/profiles`)
 
@@ -48,4 +56,8 @@ Hidden for browser and mobile projects. Continuous profiles per service. Use the
 - **Compare** against a baseline version or server, as a differential flame graph (hotter or cooler) or side by side. This is how to see what a release made slower.
 - **Download .pprof** for local tools.
 
+<!-- cli -->
 Profiles are dashboard only. There is no CLI or MCP tool.
+<!-- mcp -->
+Profiles are dashboard only. There is no tool for them.
+<!-- end -->

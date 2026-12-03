@@ -56,9 +56,17 @@ For collection changes, inspect rules in order, preserve unrelated fields, targe
 
 ## Agent capabilities and query semantics
 
+<!-- cli -->
 Discover before querying: `traceway metrics discover --since 24h`, then `--name browser.web_vital.inp --key service.version` for release values. MCP has `discover_metrics`. List sessions with `sessions list` / `list_sessions` (`--search` by user id or email) and read one with `sessions show <id> --started-at <timestamp>` / `get_session`.
+<!-- mcp -->
+Discover before querying: `traceway metrics discover --since 24h`, then add `name: "browser.web_vital.inp"` and `key: "service.version"` for release values. List sessions with `list_sessions` (`search` by user id or email) and read one with `sessions show <id> --started-at <timestamp>`.
+<!-- end -->
 
+<!-- cli -->
 `traceway metrics query` and MCP `query_metrics` take p50/p75/p90/p95/p99 and `good_ratio` on distributions, with `--threshold`/`threshold` for `good_ratio` and `--whole-range`/`whole_range` for one value over the whole window. A window's percentile cannot be put together from its buckets' percentiles, so read what an alert saw ("INP p75 over 24 hours") with `--whole-range`, not by averaging buckets. A query the server cannot answer (a percentile of a point metric, `last` of a distribution, `good_ratio` without a threshold on an unrated metric) fails the whole request with 422 and its reason; an empty series means no data. For example:
+<!-- mcp -->
+`query_metrics` takes p50/p75/p90/p95/p99 and `good_ratio` on distributions, with `threshold` for `good_ratio` and `whole_range` for one value over the whole window. A window's percentile cannot be put together from its buckets' percentiles, so read what an alert saw ("INP p75 over 24 hours") with `whole_range: true`, not by averaging buckets. A query the server cannot answer (a percentile of a point metric, `last` of a distribution, `good_ratio` without a threshold on an unrated metric) fails the whole request with 422 and its reason; an empty series means no data. For example:
+<!-- end -->
 
 ```bash
 traceway metrics query --name browser.web_vital.inp --aggregation p75 --whole-range --since 24h --group-by service.version
@@ -82,7 +90,11 @@ The current server accepts p50/p75/p90/p95/p99 and `good_ratio` on distributions
 
 Replace the example dates with the requested range. Use `tagFilters` for environment/population. For trends omit `wholeRange` and optionally set `intervalMinutes`. Inspect errors and truncation. `good_ratio` query results are fractions (0..1); alert rule thresholds are percentages (0..100). Percentiles require distributions; point metrics cannot yield them.
 
+<!-- cli -->
 Dashboard import in the write CLI/MCP accepts percentile and `good_ratio` sources and the `rating_bar`/`breakdown_table` widgets, so the Web Performance layout can be exported, edited and imported; preserve existing widget IDs. Exemplars use the dashboard. Read SLOs with `traceway slos list` / `slos show <id>` (`list_slos`, `get_slo`) and try a definition with `slos preview`; creating, changing and deleting them needs `traceway-write slos` (`create_slo`, `update_slo`, `delete_slo`) with its normal permission checks, like alert and OpAMP writes. A distribution SLO is `sliKind: metric` with `aggregation: distribution`.
+<!-- mcp -->
+`import_dashboards` accepts percentile and `good_ratio` sources and the `rating_bar`/`breakdown_table` widgets, so the Web Performance layout can be exported, edited and imported; preserve existing widget IDs. Exemplars use the dashboard. Read SLOs with `list_slos` / `get_slo` and try a definition with `slos preview`; creating, changing and deleting them needs the write server's `create_slo`, `update_slo` and `delete_slo` with its normal permission checks, like alert and OpAMP writes. A distribution SLO is `sliKind: metric` with `aggregation: distribution`.
+<!-- end -->
 
 ## Verify delivery and operate it
 

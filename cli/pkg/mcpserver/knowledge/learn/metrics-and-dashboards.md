@@ -65,7 +65,11 @@ To embed KPIs in a customer admin panel, use the following flow.
 
 The page is dark by default. Add `&theme=light` or `&theme=dark` to the token request to receive a themed iframe URL. You can also set the theme directly in the iframe URL before its `#token=` fragment. Issuance answers 403 for a read-only token, a switched-off **Allow agent writes** or a token owner without write access to the project, 404 when the dashboard is not applied to the project, and 422 with a message for half a range, a reversed range, an expiry over 90 days or an empty filter.
 
+<!-- cli -->
 Use the dashboard menu for interactive sharing and the HTTP endpoint for application integration. The write CLI and write MCP server issue the same link with `traceway-write dashboards embed <id>` and `create_dashboard_embed`; the read-only CLI and server cannot, and their dashboard exports return the widget definition. [Dashboard integration example](https://docs.tracewayapp.com/learn/dashboards#share-and-embed-a-dashboard)
+<!-- mcp -->
+Use the dashboard menu for interactive sharing and the HTTP endpoint for application integration. The write MCP server issues the same link with `create_dashboard_embed`; the read-only server cannot, and their dashboard exports return the widget definition. [Dashboard integration example](https://docs.tracewayapp.com/learn/dashboards#share-and-embed-a-dashboard)
+<!-- end -->
 
 ## Reading it from an agent
 
@@ -76,10 +80,30 @@ Use the dashboard menu for interactive sharing and the HTTP endpoint for applica
 - An unknown metric name returns an empty series, so probing names is safe.
 - A grouped query keeps the first 200 groups and says `truncatedGroups: true` when it cut some.
 - The server widens buckets so no series has more than 2000 points, and returns the bucket size it used as `intervalMinutes`.
+<!-- cli -->
 - Both the CLI and MCP support `avg`, `sum`, `count`, `min`, `max` and `rate`. Point metrics also support `last`. Distributions also support `p50`, `p75`, `p90`, `p95`, `p99` and `good_ratio`. Inversion is a widget display setting.
+<!-- mcp -->
+- `query_metrics` supports `avg`, `sum`, `count`, `min`, `max` and `rate`. Point metrics also support `last`. Distributions also support `p50`, `p75`, `p90`, `p95`, `p99` and `good_ratio`. Inversion is a widget display setting.
+<!-- end -->
+<!-- cli -->
 - Use `--whole-range` in the CLI or `whole_range: true` in MCP for one value per series over the full window. Set the cutoff for `good_ratio` with `--threshold` or the query’s `threshold` field. Rated web vitals have a default cutoff.
+<!-- mcp -->
+- Use `whole_range: true` for one value per series over the full window. Set the cutoff for `good_ratio` with the query’s `threshold` field. Rated web vitals have a default cutoff.
+<!-- end -->
+<!-- cli -->
 - Use `traceway metrics discover --since 24h` for recorded names, types, units and tag keys; add `--name <metric> --key <tag>` for tag values. The MCP equivalent is `discover_metrics` with optional `name` and `key`.
+<!-- mcp -->
+- Use `traceway metrics discover --since 24h` for recorded names, types, units and tag keys; add `name` and `key` for tag values.
+<!-- end -->
 
+<!-- cli -->
 Use `traceway-write dashboards import --file dashboard.json` to create and apply dashboards, or `--mode upsert` to replace by organization-wide name. Read `dashboard-building.md` in the `traceway-write` skill for chart selection from instrumented code, JSON examples and verification. Read-only `dashboards list` and `dashboards export <id>` are available in both CLIs.
+<!-- mcp -->
+Use `import_dashboards` (write server) to create and apply dashboards, or `mode: "upsert"` to replace by organization-wide name. Read `dashboard-building.md` for chart selection from instrumented code, JSON examples and verification.
+<!-- end -->
 
+<!-- cli -->
 MCP supports `list_dashboards`, `dashboard_library`, `export_dashboard` and, on the write server, `import_dashboards`. CLI `dashboards validate --file dashboard.json` validates offline with the same checks used by CLI and MCP imports.
+<!-- mcp -->
+The tools are `list_dashboards`, `dashboard_library`, `export_dashboard` and, on the write server, `import_dashboards`.
+<!-- end -->

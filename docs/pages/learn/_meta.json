@@ -30,13 +30,16 @@
   "slos": "SLOs",
   "monitors": "Monitors",
   "incidents": "Incidents & Post-Mortems",
-  "-- agents": { "type": "separator", "title": "AI Agents & CLI" },
-  "setup-skill": "Setup Skill",
-  "cli": "CLI",
-  "cli-auth": "CLI Authentication",
-  "mcp": "MCP Server",
+  "-- agents": { "type": "separator", "title": "AI Agents" },
+  "ai-agents": "Connect an AI Agent",
+  "setup-skill": "Set Up with an Agent",
   "agent-write-access": "Agent Write Access",
+  "mcp": "MCP Reference",
   "auto-fix": "Auto-Fix",
   "ai-sre-agent": "AI SRE Agent",
-  "agent-benchmarks": "AI SRE BENCH"
+  "agent-benchmarks": "AI SRE BENCH",
+  "skills": { "display": "hidden" },
+  "-- cli": { "type": "separator", "title": "CLI" },
+  "cli": "CLI",
+  "cli-auth": "CLI Authentication"
 }

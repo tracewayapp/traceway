@@ -18,7 +18,11 @@ Traceway stores nothing per link. It verifies the signature and the dashboard's 
 
 - **The dashboard and project.** `traceway dashboards list --output json` gives the numeric dashboard id; `traceway projects list` gives the project UUID. The dashboard must be applied to that project.
 - **A tag that separates viewers.** To show each customer their own numbers, every metric on the dashboard must carry a tag that names the customer, such as `account_id`. Confirm it with `traceway metrics discover --name <metric> --key account_id --since 24h --output json`. A widget whose metric lacks the tag shows nothing under the filter. Without any such tag an embed shows every customer's data: say so and do not embed it for customers.
+<!-- cli -->
 - **The credential.** A **Read only** personal access token (`twp_`), created by the user in **Account > Personal Access Tokens**. A link only reads a dashboard that already exists, so it needs no write token and no **Allow agent writes**, and a read token can be created without an expiry. Its owner needs write access to the project (a `readonly` member cannot share). A project ingest token cannot issue links. If the user sets an expiry, tell them the date it must be rotated by. With the write CLI or MCP server you can create it yourself: `traceway-write tokens create --name "<app> dashboard embed" --yes --output json` (`create_read_token`), signed in as a member who can write to the project. Creating a token, unlike issuing a link, is an agent write: it needs **Allow agent writes** and appears in the agent activity log.
+<!-- mcp -->
+- **The credential.** A **Read only** personal access token (`twp_`), created by the user in **Account > Personal Access Tokens**. A link only reads a dashboard that already exists, so it needs no write token and no **Allow agent writes**, and a read token can be created without an expiry. Its owner needs write access to the project (a `readonly` member cannot share). A project ingest token cannot issue links. If the user sets an expiry, tell them the date it must be rotated by. With the write MCP server you can create it yourself: `traceway-write tokens create --name "<app> dashboard embed" --yes --output json` (`create_read_token`), signed in as a member who can write to the project. Creating a token, unlike issuing a link, is an agent write: it needs **Allow agent writes** and appears in the agent activity log.
+<!-- end -->
 - **Where the credential lives.** In the host backend's secret store, read from an environment variable such as `TRACEWAY_EMBED_TOKEN`. Never in frontend code, never committed, never printed. A token you created goes straight from the command's output into that store, without echoing it or repeating it in chat. A token the user created they put there themselves; do not ask them to paste it into chat.
 - **Two addresses.** The URL the host backend calls Traceway at, and the origin the viewer's browser reaches Traceway at. They differ when the backend uses an internal address. The iframe needs the second.
 
@@ -103,16 +107,31 @@ Rules that keep it safe:
 
 Assigning a new `src` for the same dashboard replaces what is on screen without a blank frame. If the host page sends a Content-Security-Policy, add the Traceway origin to `frame-src`. To switch theme without a new link, change `theme` in the query before the `#token=` fragment.
 
+<!-- cli -->
 ## A one-off link from the CLI or MCP
+<!-- mcp -->
+## A one-off link from MCP
+<!-- end -->
 
 For a link to hand to a person, or to check a dashboard and filter before writing the integration:
 
+<!-- cli -->
 ```bash
 traceway-write dashboards embed 42 --timeframe 7d --expires-in-days 3 --tag account_id=acme --yes --output json
 traceway-write dashboards embed 42 --from 2026-11-01T00:00:00Z --to 2026-11-08T00:00:00Z --theme light --yes --output json
 ```
+<!-- mcp -->
+```
+create_dashboard_embed {"id": 42, "timeframe": "7d", "expires_in_days": 3, "tag_filters": {"account_id": "acme"}}   # write server
+create_dashboard_embed {"id": 42, "from": "2026-11-01T00:00:00Z", "to": "2026-11-08T00:00:00Z", "theme": "light"}   # write server
+```
+<!-- end -->
 
+<!-- cli -->
 The MCP equivalent is `create_dashboard_embed` on the write server (`id`, optional `timeframe`, `from`, `to`, `tag_filters`, `expires_in_days`, `expires_at`, `theme`, `project_id`). Both add `url`, the link resolved against the instance. The output holds the signed token: give it to the user who asked and do not repeat it elsewhere. The command is a convenience for people and agents; an application calls the HTTP endpoint itself.
+<!-- mcp -->
+On the write server `create_dashboard_embed` takes `id` and optional `timeframe`, `from`, `to`, `tag_filters`, `expires_in_days`, `expires_at`, `theme`, `project_id`; it adds `url`, the link resolved against the instance. The output holds the signed token: give it to the user who asked and do not repeat it elsewhere. The tool is a convenience for people and agents; an application calls the HTTP endpoint itself.
+<!-- end -->
 
 ## Verify
 

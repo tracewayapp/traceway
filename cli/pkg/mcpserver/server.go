@@ -64,9 +64,9 @@ func New(cfg Config) *mcp.Server {
 	if version == "" {
 		version = "dev"
 	}
-	instructions := knowledge.MustRead("instructions.md")
+	instructions := knowledge.Render("instructions.md", knowledge.MCP)
 	if cfg.AllowWrite {
-		instructions += "\n\n" + knowledge.MustRead("write-instructions.md")
+		instructions += "\n\n" + knowledge.Render("write-instructions.md", knowledge.MCP)
 	}
 	if cfg.InstanceURL != "" {
 		instructions += "\n\nThe connected Traceway instance is " + cfg.InstanceURL + ". Dashboard URLs the user pastes should match this origin, and when citing a record for the user, link it there (e.g. " + cfg.InstanceURL + "/issues/<hash>)."

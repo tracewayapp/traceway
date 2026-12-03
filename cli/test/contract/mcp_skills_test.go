@@ -4,13 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/tracewayapp/traceway/cli/v2/pkg/skills"
 )
 
 type skillsListParams struct {
@@ -32,15 +33,18 @@ type skillsListResult struct {
 	} `json:"skills"`
 }
 
-// TestContract_mcpServesThePublishedSkills reads every skill over the
-// mounted servers and compares each file with the copy published in the
-// repository, which is what the skills mirror ships.
-func TestContract_mcpServesThePublishedSkills(t *testing.T) {
-	published := map[string]string{
-		"traceway":       "../../../skills/traceway/",
-		"traceway-learn": "../../../skills/traceway-learn/",
-		"traceway-setup": "../../../skills/traceway-setup/",
-		"traceway-write": "../../../plugins/tw-write/skills/traceway-write/",
+// TestContract_mcpServesTheMCPFlavorOfTheSkills reads every skill over the
+// mounted servers and compares its files with skills.MCP(), the flavor
+// written for the server's tools. The published CLI flavor in skills/ and
+// plugins/ is held to its sources by just gen-skills-check.
+func TestContract_mcpServesTheMCPFlavorOfTheSkills(t *testing.T) {
+	expected := map[string]map[string]string{}
+	for _, skill := range skills.MCP() {
+		files := map[string]string{}
+		for _, file := range skill.Files {
+			files[file.Path] = file.Content
+		}
+		expected[skill.Name] = files
 	}
 	for _, tc := range []struct {
 		path, scope string
@@ -81,10 +85,14 @@ func TestContract_mcpServesThePublishedSkills(t *testing.T) {
 					if len(served) != file.Size || "sha256:"+hex.EncodeToString(sum[:]) != file.Digest {
 						t.Errorf("%s does not match its manifest entry", file.URI)
 					}
-					want, err := os.ReadFile(published[name] + strings.TrimPrefix(file.URI, "skill://"+name+"/"))
-					if err != nil || string(want) != served {
-						t.Errorf("%s differs from the published file (%v)", file.URI, err)
+					path := strings.TrimPrefix(file.URI, "skill://"+name+"/")
+					want, ok := expected[name][path]
+					if !ok || want != served {
+						t.Errorf("%s differs from the MCP flavor of the skill (known file: %v)", file.URI, ok)
 					}
+				}
+				if len(skill.Resources) != len(expected[name]) {
+					t.Errorf("%s serves %d files, the MCP flavor has %d", name, len(skill.Resources), len(expected[name]))
 				}
 			}
 			if !slices.Equal(names, tc.want) {

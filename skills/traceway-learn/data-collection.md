@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/data-collection.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Remote SDK config (Data Collection)
 
 Remote SDK config decides, per group of clients (browsers or app installs), what the SDK sends right away, what it keeps on the device in case it is needed, and what it drops, without shipping a new build.

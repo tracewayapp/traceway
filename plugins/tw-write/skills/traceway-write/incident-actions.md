@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/incident-actions.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Incident actions
 
 

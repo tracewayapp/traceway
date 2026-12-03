@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/endpoints-and-tasks.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Endpoints and tasks
 
 Both pages are hidden for browser and mobile projects. Both are built from spans promoted at ingest (`traces-and-logs.md`), so a request or a task run always opens its own span waterfall.

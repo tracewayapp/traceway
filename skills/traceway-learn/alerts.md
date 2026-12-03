@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/alerts.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Alerts
 
 Alerts are how Traceway tells people that something happened. They live under **Alerts** in the project sidebar (`/notifications`), in three tabs kept in `?tab=`:

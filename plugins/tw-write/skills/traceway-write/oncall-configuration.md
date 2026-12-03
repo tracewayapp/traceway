@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/oncall-configuration.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Teams, schedules and escalation policies
 
 Teams own projects and group responders. Schedules choose one responder for a time. Escalation policies decide who is notified next while a page remains unacknowledged. Teams, schedules and policies belong to the organization; alert channels and pages belong to projects. Read the learn on-call guide for runtime behavior.

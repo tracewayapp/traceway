@@ -1,9 +1,9 @@
-// skillgen assembles the published Claude Code skills from the canonical
-// knowledge chunks embedded in pkg/mcpserver/knowledge, so the skills and the
-// MCP server cannot drift. It writes the read-only skill to skills/traceway/,
-// the product guide to skills/traceway-learn/, and the write skill to
-// plugins/tw-write/skills/traceway-write/, a separate Claude Code plugin from
-// the read-only tw one. Run via 'just gen-skills' from cli/.
+// skillgen writes the published agent skills assembled by pkg/skills into the
+// repository: skills/traceway, skills/traceway-learn, the generated files of
+// skills/traceway-setup and plugins/tw-write/skills/traceway-write, the last a
+// separate Claude Code plugin from the read-only tw one. It also copies the
+// hand-written traceway-setup files into pkg/skills/setup, where the MCP server
+// embeds them. Run via 'just gen-skills' from cli/.
 //
 // Note: skills-lock.json pins an installer-computed hash of the skill; after
 // regenerating, reinstall the skill (or rerun the skill installer) to refresh
@@ -11,95 +11,71 @@
 package main
 
 import (
-	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"text/template"
 
-	"github.com/tracewayapp/traceway/cli/v2/pkg/mcpserver/knowledge"
+	"github.com/tracewayapp/traceway/cli/v2/pkg/skills"
 )
 
-//go:embed skill.tmpl.md
-var skillTemplate string
-
-//go:embed skill-write.tmpl.md
-var writeSkillTemplate string
-
-//go:embed skill-learn.tmpl.md
-var learnSkillTemplate string
-
-var learnTopics = []string{
-	"rum.md",
-	"issues.md",
-	"endpoints-and-tasks.md",
-	"traces-and-logs.md",
-	"metrics-and-dashboards.md",
-	"sessions-and-ai.md",
-	"monitors.md",
-	"alerts.md",
-	"on-call.md",
-	"data-collection.md",
-	"organization.md",
-}
-
-func copiedHeader(file string) string {
-	return "<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/" + file + " by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->\n"
-}
-
 // main takes an optional root to write into instead of the repository root,
-// which is how gen-skills-check generates into a temp dir and diffs.
+// which is how gen-skills-check generates into a temp dir and diffs. The
+// hand-written traceway-setup files are always read from the repository.
 func main() {
-	root := ".."
+	out := ".."
 	if len(os.Args) > 1 {
-		root = os.Args[1]
+		out = os.Args[1]
 	}
-	generate(root)
+	generate(out, "..")
 }
 
-// generate writes every generated skill file under root, the repository root
-// or a stand-in for it.
-func generate(root string) {
-	readDir := filepath.Join(root, "skills", "traceway")
-	write(filepath.Join(readDir, "SKILL.md"), render(skillTemplate))
-	write(filepath.Join(readDir, "performance.md"), copiedHeader("performance.md")+knowledge.MustRead("performance.md"))
-
-	learnDir := filepath.Join(root, "skills", "traceway-learn")
-	write(filepath.Join(learnDir, "SKILL.md"), render(learnSkillTemplate))
-	for _, topic := range learnTopics {
-		write(filepath.Join(learnDir, topic), copiedHeader("learn/"+topic)+knowledge.MustRead("learn/"+topic))
-	}
-
-	writeDir := filepath.Join(root, "plugins", "tw-write", "skills", "traceway-write")
-	for _, dir := range []string{readDir, writeDir, filepath.Join(root, "skills", "traceway-setup")} {
-		write(filepath.Join(dir, "rum.md"), copiedHeader("learn/rum.md")+knowledge.MustRead("learn/rum.md"))
-	}
-	for _, dir := range []string{writeDir, filepath.Join(root, "skills", "traceway-setup")} {
-		write(filepath.Join(dir, "dashboard-embedding.md"), copiedHeader("dashboard-embedding.md")+knowledge.MustRead("dashboard-embedding.md"))
-	}
-	write(filepath.Join(writeDir, "SKILL.md"), render(writeSkillTemplate))
-	for _, topic := range []string{"dashboard-building.md", "write-setup.md", "alert-configuration.md", "slo-configuration.md", "oncall-configuration.md", "personal-notifications.md", "incident-actions.md", "sdk-configuration.md"} {
-		write(filepath.Join(writeDir, topic), copiedHeader(topic)+knowledge.MustRead(topic))
-	}
-}
-
-func render(text string) string {
-	tmpl := template.Must(template.New("skill").Funcs(template.FuncMap{
-		"include": func(name string) (string, error) {
-			b, err := knowledge.FS.ReadFile(name)
-			if err != nil {
-				return "", err
+// generate writes every generated skill file under out, the repository root
+// or a stand-in for it, and copies the hand-written traceway-setup files of
+// the repository at src.
+func generate(out, src string) {
+	generatedSetup := map[string]bool{}
+	for _, skill := range skills.All() {
+		for _, file := range skill.Files {
+			if file.HandWritten {
+				continue
 			}
-			return strings.TrimRight(string(b), "\n"), nil
-		},
-	}).Parse(text))
+			if skill.Dir == skills.SetupDir {
+				generatedSetup[file.Path] = true
+			}
+			write(filepath.Join(out, filepath.FromSlash(skill.Dir), filepath.FromSlash(file.Path)), file.Content)
+		}
+	}
 
-	var sb strings.Builder
-	if err := tmpl.Execute(&sb, nil); err != nil {
+	sourceDir := filepath.Join(src, filepath.FromSlash(skills.SetupDir))
+	copyDir := filepath.Join(out, "cli", "pkg", "skills", "setup")
+	entries, err := os.ReadDir(sourceDir)
+	if err != nil {
 		fatal(err)
 	}
-	return sb.String()
+	copied := map[string]bool{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".md") || generatedSetup[name] {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(sourceDir, name))
+		if err != nil {
+			fatal(err)
+		}
+		write(filepath.Join(out, filepath.FromSlash(skills.SetupDir), name), string(content))
+		write(filepath.Join(copyDir, name), string(content))
+		copied[name] = true
+	}
+	stale, _ := os.ReadDir(copyDir)
+	for _, entry := range stale {
+		if !copied[entry.Name()] {
+			if err := os.Remove(filepath.Join(copyDir, entry.Name())); err != nil {
+				fatal(err)
+			}
+			fmt.Println("removed", filepath.Join(copyDir, entry.Name()))
+		}
+	}
 }
 
 func write(path, content string) {

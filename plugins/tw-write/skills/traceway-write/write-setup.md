@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/write-setup.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Write setup and permissions
 
 

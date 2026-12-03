@@ -1,8 +1,8 @@
 // Package knowledge holds the canonical Traceway operator playbooks. The
 // chunks are embedded into the MCP server (as instructions, resources, and
-// prompt bodies) and assembled into the published Claude Code skill by
-// tools/skillgen, so both surfaces share one source of truth. Edit the
-// markdown here, then run 'just gen-skills'.
+// prompt bodies) and assembled into the published skills by pkg/skills, so
+// both surfaces share one source of truth. Edit the markdown here, then run
+// 'just gen-skills'.
 package knowledge
 
 import "embed"

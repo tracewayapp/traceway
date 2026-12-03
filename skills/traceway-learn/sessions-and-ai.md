@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/sessions-and-ai.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Sessions, AI traces and profiles
 
 ## Sessions (`/sessions`)

@@ -221,7 +221,14 @@ func toolCaller(t *testing.T, cs *mcp.ClientSession) func(name string, args map[
 		if wantSubstr != "" && !strings.Contains(text.String(), wantSubstr) {
 			t.Errorf("%s: result missing %q: %s", name, wantSubstr, clip([]byte(text.String())))
 		}
-		structured, _ := res.StructuredContent.(map[string]any)
+		// The SDK decodes structured content with json.Number; the callers
+		// compare numbers as float64.
+		raw, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatalf("%s: structured content: %v", name, err)
+		}
+		var structured map[string]any
+		_ = json.Unmarshal(raw, &structured)
 		return structured
 	}
 }

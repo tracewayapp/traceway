@@ -73,13 +73,23 @@ func New(cfg Config) *mcp.Server {
 	}
 	srv := mcp.NewServer(
 		&mcp.Implementation{Name: "traceway", Title: "Traceway", Version: version},
-		&mcp.ServerOptions{Instructions: instructions, SchemaCache: sharedSchemaCache()},
+		&mcp.ServerOptions{Instructions: instructions, SchemaCache: sharedSchemaCache(), Capabilities: capabilities()},
 	)
 	s := &server{cfg: cfg}
 	s.addTools(srv)
 	addPrompts(srv)
 	addResources(srv, cfg.AllowWrite)
+	addSkills(srv, cfg.AllowWrite)
 	return srv
+}
+
+// capabilities declares the Skills extension. The SDK adds tools, prompts and
+// resources from what is registered. It also drops the SDK's default logging
+// capability, deprecated in 2026-07-28 and never used by this server.
+func capabilities() *mcp.ServerCapabilities {
+	caps := &mcp.ServerCapabilities{}
+	caps.AddExtension(skillsExtension, nil)
+	return caps
 }
 
 type server struct {

@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/organization.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Organization, projects, access and settings
 
 ## Organizations and projects

@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/sdk-configuration.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Browser, Flutter, iOS, Android and React Native SDK collection over OpAMP
 
 

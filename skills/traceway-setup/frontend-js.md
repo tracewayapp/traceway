@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/skills/setup/frontend-js.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Browser SDK Reference
 
 Browser apps use the Traceway browser SDK, `@tracewayapp/frontend`, directly or through a thin wrapper: `@tracewayapp/react`, `@tracewayapp/vue`, `@tracewayapp/svelte` or `@tracewayapp/jquery`. This file describes 2.1.0. It is built on OpenTelemetry and follows the project's **Data Collection** rules. Read [rum.md](rum.md) for performance measurement and verification. Docs: https://docs.tracewayapp.com/client/js-sdk (and `/client/react`, `/vue`, `/svelte`, `/jquery`).

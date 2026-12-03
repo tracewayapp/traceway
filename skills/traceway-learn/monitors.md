@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/monitors.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Monitors, incidents, status pages and post-mortems
 
 Monitors answer the question telemetry cannot: is the service reachable from the outside? Traces and logs only exist while requests arrive. A monitor keeps probing on a schedule, so the team learns the site is down before a user tells them.

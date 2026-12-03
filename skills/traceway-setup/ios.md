@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/skills/setup/ios.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # iOS SDK Reference
 
 Swift apps (SwiftUI or UIKit) use the Traceway iOS SDK, `github.com/tracewayapp/traceway-ios`, distributed with Swift Package Manager and built on the official OpenTelemetry Swift SDK. It reports errors and crashes with their breadcrumbs, app hangs, log lines, sessions, a wireframe session replay and app performance metrics, and follows the iOS project's **Data Collection** rules.

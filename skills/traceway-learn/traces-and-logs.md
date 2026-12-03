@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/learn/traces-and-logs.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Spans, traces and logs
 
 ## Spans are the primitive

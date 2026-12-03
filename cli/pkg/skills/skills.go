@@ -108,29 +108,15 @@ func All() []Skill {
 }
 
 func chunk(path, source string) File {
-	header := "<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/" + source + " by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->\n"
-	return File{Path: path, Content: header + knowledge.MustRead(source)}
+	return File{Path: path, Content: knowledge.MustRead(source)}
 }
 
-// setupFile returns a hand-written traceway-setup file with the generated-file
-// header, placed after the frontmatter in SKILL.md so the frontmatter stays first.
 func setupFile(name string) string {
 	b, err := sources.ReadFile("setup/" + name)
 	if err != nil {
 		panic(err)
 	}
-	header := "<!-- GENERATED FILE: copied from cli/pkg/skills/setup/" + name + " by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->\n"
-	text := string(b)
-	if name != "SKILL.md" {
-		return header + text
-	}
-	rest, ok := strings.CutPrefix(text, "---\n")
-	end := strings.Index(rest, "\n---\n")
-	if !ok || end < 0 {
-		panic("skills: setup/SKILL.md does not start with YAML frontmatter")
-	}
-	split := len("---\n") + end + len("\n---\n")
-	return text[:split] + header + text[split:]
+	return string(b)
 }
 
 func render(name string) string {

@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/mcpserver/knowledge/dashboard-building.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Build dashboards from an instrumented codebase
 
 Use this guide when asked to build or improve observability dashboards. Dashboard authoring is available through the `traceway-write` CLI and the write MCP server (`import_dashboards`). Read commands also work in `traceway`. A write credential, organization agent-write opt-in and write access are required. Do not change instrumentation or create projects merely to fill a chart unless that work was requested.

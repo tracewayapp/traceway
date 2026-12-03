@@ -1,4 +1,3 @@
-<!-- GENERATED FILE: copied from cli/pkg/skills/setup/flutter.md by cli/tools/skillgen. Edit there and run just gen-skills in cli/. -->
 # Flutter SDK Reference
 
 The Traceway Flutter SDK is the [`traceway`](https://pub.dev/packages/traceway) package on pub.dev, version 2.1.0. It is built on the OpenTelemetry SDK for Dart and sends Dart errors, logs, request spans, sessions, `app.*` performance metrics and session replay to the project. It runs on iOS, Android, macOS, Linux and Windows, not on Flutter web (see the end of this file). The package has no native code; video replay is the separate `traceway_video` add-on. Docs: https://docs.tracewayapp.com/client/flutter

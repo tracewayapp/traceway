@@ -28,7 +28,7 @@ curl -i -X POST https://cloud.tracewayapp.com/api/otel/v1/traces \
 | Endpoint is named after the span, not the route | No `http.request.method` or `http.method` on the span. Without a method the route is ignored entirely | Set the method attribute alongside `http.route` |
 | One endpoint row per URL, thousands of them | Only `url.path` is set, so the concrete URL becomes the name | Set `http.route` to the low-cardinality template, `/users/:id` |
 | Requests appear as `UNMATCHED` | They are 404s with no matched route, collapsed on purpose | Expected. A matched route returning 404 keeps its name |
-| The same route is listed twice with a **Mixed** chip | A batch processor split the parent and child spans across two exports, so the child was promoted to its own endpoint | Raise `maxExportBatchSize` / `scheduledDelayMillis`, or stop emitting the redundant sub-handler span |
+| The same route is listed twice | A batch processor split the parent and child spans across two exports, so the child was promoted to its own endpoint | Raise `maxExportBatchSize` / `scheduledDelayMillis`, or stop emitting the redundant sub-handler span |
 | Nothing at all from an ESM Node app | The `@opentelemetry/instrumentation/hook.mjs` loader hook is missing, so nothing was patched | Register the loader hook. See [Node.js](/client/otel/nodejs#esm-register-the-loader-hook) |
 | Logs page is empty | No log exporter is wired (a trace exporter does not send logs), or there is no bridge from your logging library into the OTel logs API | See [Logs](/client/otel/logs) |
 | Logs exist but the trace’s Logs panel is empty | The records may lack the active trace context | Compare the log’s trace ID with the request’s trace ID and check that logging runs inside the active span |

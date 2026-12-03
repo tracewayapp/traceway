@@ -15,7 +15,6 @@
 	import { TableEmptyState } from '$lib/components/ui/table-empty-state';
 	import { PaginationFooter } from '$lib/components/ui/pagination-footer';
 	import { TimeRangePicker } from '$lib/components/ui/time-range-picker';
-	import { NonRootChip } from '$lib/components/ui/non-root-chip';
 	import { browser } from '$app/environment';
 	import { CalendarDate } from '@internationalized/date';
 	import { projectsState } from '$lib/state/projects.svelte';
@@ -62,8 +61,6 @@
 		avgInputTokens: number;
 		avgOutputTokens: number;
 		lastSeen: string;
-		hasRoot: boolean;
-		hasNonRoot: boolean;
 	};
 
 	type SortField =
@@ -406,9 +403,6 @@
 							>
 								<Table.Cell class="font-mono text-sm">
 									{trace.traceName}
-									{#if trace.hasNonRoot}
-										<NonRootChip mixed={trace.hasRoot && trace.hasNonRoot} />
-									{/if}
 								</Table.Cell>
 								<Table.Cell class="tabular-nums">
 									{formatCount(trace.count)}

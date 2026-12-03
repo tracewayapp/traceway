@@ -10,7 +10,7 @@ Every HTTP request a backend serves, grouped by method and route template (`GET 
 
 | Column | Meaning |
 |---|---|
-| Endpoint | Method and route. Badges: **Stream** (SSE or WebSocket: left out of latency and Apdex, scored on errors only), **Healthcheck** (the project drops healthy healthcheck requests, so only those with status 400 or more are kept), **Non Root** or **Mixed** (all or some requests have a parent span, usually an upstream service in the same trace) |
+| Endpoint | Method and route. Badges: **Stream** (SSE or WebSocket: left out of latency and Apdex, scored on errors only), **Healthcheck** (the project drops healthy healthcheck requests, so only those with status 400 or more are kept) |
 | Calls | Request count |
 | Typical | P50 |
 | Slow | P95 |

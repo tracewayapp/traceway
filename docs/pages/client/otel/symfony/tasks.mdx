@@ -6,7 +6,7 @@ Traceway's **Tasks** page is where background work shows up, as opposed to HTTP 
 
 Nothing extra to configure. Every consumed message is traced as soon as the bundle is installed.
 
-By default the consumer span is parented to the trace that dispatched it, so the request that dispatched the message and the worker that processed it read as one continuous distributed trace. Traceway captures the message as a Task either way, and marks it with a **Non-root** chip when it was triggered from another trace.
+By default the consumer span is parented to the trace that dispatched it, so the request that dispatched the message and the worker that processed it read as one continuous distributed trace. Traceway captures the message as a Task either way.
 
 If you would rather have each consumed message start its own independent trace, opt in:
 
@@ -18,7 +18,7 @@ open_telemetry:
             root_spans: true
 ```
 
-This is mostly a presentation choice. With `root_spans: true` the consumer is a root Task with no chip, and the cross-trace link back to the dispatcher is gone. Without it, the consumer is a non-root Task and the dispatcher to consumer relationship stays visible in the distributed-trace view.
+This is mostly a presentation choice. With `root_spans: true` the consumer is a root Task, and the cross-trace link back to the dispatcher is gone. Without it, the consumer is a non-root Task and the dispatcher to consumer relationship stays visible in the distributed-trace view.
 
 ### What Gets Captured
 

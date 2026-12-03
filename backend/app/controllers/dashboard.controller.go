@@ -2,11 +2,13 @@ package controllers
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
-	"github.com/tracewayapp/traceway/backend/v2/app/cache"
+	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 	"net/http"
 	"sort"
@@ -57,7 +59,7 @@ func (d dashboardController) GetDashboardOverview(c *gin.Context) {
 
 	hasData := true
 	if len(worstEndpoints) == 0 && len(recentIssues) == 0 {
-		// A count past the deadline finishes after the request, so it must
+		// A read past the deadline finishes after the request, so it must
 		// not hold the gin context, which gin reuses for the next request.
 		spanCtx, span = traceway.StartSpan(context.WithoutCancel(c.Request.Context()), "checking project data")
 		hasData = projectHasData(spanCtx, projectId, now)
@@ -72,25 +74,44 @@ func (d dashboardController) GetDashboardOverview(c *gin.Context) {
 }
 
 var (
-	hasDataTimeout   = 10 * time.Second
-	countProjectData = endpointsOrExceptionsExist
-
-	// Only a counted yes is remembered, for the life of the process: the
-	// answer turns back into no only when retention removes a project's last
-	// row, and showing that project an empty dashboard until the next restart
-	// costs less than repeating the count on every visit.
-	projectsWithData sync.Map
+	hasDataTimeout       = 10 * time.Second
+	countProjectData     = endpointsOrExceptionsExist
+	projectRegisteredAt  = organizationCreatedAt
+	projectsPastSetup    sync.Map
+	setupGuideWindow     = 72 * time.Hour
+	setupGuideClockSlack = 24 * time.Hour
 )
 
-// A false answer swaps the dashboard for the setup guide, so a count that
-// fails or times out must not be read as "this project never sent data".
-// The SQLite and DuckDB reads cannot be cancelled (lit has no context), so
-// the deadline is kept here: a count past it finishes in the background and
+// A false answer swaps the dashboard for the setup guide, which belongs to an
+// organization's first 72 hours only. Past them a quiet project gets its empty
+// dashboard without any read of its history: that read was the one query of
+// this page with no useful time bound, and on ClickHouse it opened every daily
+// partition since the project was created. Inside the window the read covers
+// four days at most.
+//
+// Both ways out of the guide are remembered for the life of the process: an
+// organization does not get younger, and data turns back into none only when
+// retention removes a project's last row.
+//
+// A read that fails or times out must not be taken as "this project never sent
+// data". The SQLite and DuckDB reads cannot be cancelled (lit has no context),
+// so the deadline is kept here: a read past it finishes in the background and
 // its answer is dropped.
 func projectHasData(ctx context.Context, projectId uuid.UUID, now time.Time) bool {
-	if _, known := projectsWithData.Load(projectId); known {
+	if _, known := projectsPastSetup.Load(projectId); known {
 		return true
 	}
+	registeredAt, err := projectRegisteredAt(ctx, projectId)
+	if err != nil {
+		traceway.CaptureExceptionContext(ctx, fmt.Errorf("dashboard overview: reading when the organization of project %s was created: %w", projectId, err))
+		return true
+	}
+	if now.Sub(registeredAt) > setupGuideWindow {
+		projectsPastSetup.Store(projectId, struct{}{})
+		return true
+	}
+	since := registeredAt.Add(-setupGuideClockSlack)
+
 	ctx, cancel := context.WithTimeout(ctx, hasDataTimeout)
 	defer cancel()
 
@@ -103,9 +124,9 @@ func projectHasData(ctx context.Context, projectId uuid.UUID, now time.Time) boo
 		a := answer{hasData: true}
 		defer func() { result <- a }()
 		defer traceway.Recover()
-		a.hasData, a.err = countProjectData(ctx, projectId, now)
+		a.hasData, a.err = countProjectData(ctx, projectId, since, now)
 		if a.err == nil && a.hasData {
-			projectsWithData.Store(projectId, struct{}{})
+			projectsPastSetup.Store(projectId, struct{}{})
 		}
 	}()
 
@@ -122,71 +143,54 @@ func projectHasData(ctx context.Context, projectId uuid.UUID, now time.Time) boo
 	}
 }
 
-// Newest first, and never before the project existed: the count over all time
-// is the one read of this page with no time bound, and on ClickHouse it has to
-// open every daily partition of the table even for a project with no rows in
-// it (10s and a timeout on a project with zero endpoints, while the same table
-// answered a 24h read in the same request). A project that is quiet today
-// almost always has rows in the last 30 days, and a new project has nothing
-// older than itself, so the unbounded read is left to old projects that have
-// been silent for a month.
-func hasDataWindows(projectId uuid.UUID, now time.Time) []hasDataWindow {
-	var oldest time.Time
-	if project := cache.ProjectCache.GetById(projectId); project != nil {
-		oldest = project.CreatedAt.Add(-hasDataClockSlack)
-	}
-	recentStart := now.Add(-hasDataRecentWindow)
-	if !oldest.Before(recentStart) {
-		return []hasDataWindow{{"recent", oldest, now}}
-	}
-	return []hasDataWindow{{"recent", recentStart, now}, {"older", oldest, recentStart}}
+func organizationCreatedAt(ctx context.Context, projectId uuid.UUID) (time.Time, error) {
+	return db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (time.Time, error) {
+		project, err := transactional.ProjectRepository.FindById(tx, projectId)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if project == nil {
+			return time.Time{}, fmt.Errorf("project %s not found", projectId)
+		}
+		if project.OrganizationId == nil {
+			return project.CreatedAt, nil
+		}
+		organization, err := transactional.OrganizationRepository.FindById(tx, *project.OrganizationId)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if organization == nil {
+			return project.CreatedAt, nil
+		}
+		return organization.CreatedAt, nil
+	})
 }
-
-type hasDataWindow struct {
-	name       string
-	start, end time.Time
-}
-
-const (
-	hasDataRecentWindow = 30 * 24 * time.Hour
-	hasDataClockSlack   = 24 * time.Hour
-)
 
 // Asks whether a row exists, never how many: a count reads every row of the
-// project in the window, and a project that sent a large volume before going
-// quiet for a month kept its "older" count on ClickHouse past the deadline on
-// every visit, so the answer was never remembered and the page waited 10s each
-// time.
-func endpointsOrExceptionsExist(ctx context.Context, projectId uuid.UUID, now time.Time) (bool, error) {
-	for _, window := range hasDataWindows(projectId, now) {
-		countCtx, countSpan := traceway.StartSpan(ctx, "dashboard.count_endpoints")
-		traceway.SetAttribute(countCtx, "dashboard.window", window.name)
-		endpointsExist, err := telemetry.EndpointRepository.ExistsBetween(countCtx, projectId, window.start, window.end)
-		if err == nil {
-			traceway.SetAttribute(countCtx, "dashboard.found", fmt.Sprint(endpointsExist))
-		}
-		countSpan.End()
-		if err != nil {
-			return true, fmt.Errorf("looking for endpoints (%s): %w", window.name, err)
-		}
-		if endpointsExist {
-			return true, nil
-		}
-		countCtx, countSpan = traceway.StartSpan(ctx, "dashboard.count_exceptions")
-		traceway.SetAttribute(countCtx, "dashboard.window", window.name)
-		exceptionsExist, err := telemetry.ExceptionStackTraceRepository.ExistsBetween(countCtx, projectId, window.start, window.end)
-		if err == nil {
-			traceway.SetAttribute(countCtx, "dashboard.found", fmt.Sprint(exceptionsExist))
-		}
-		countSpan.End()
-		if err != nil {
-			return true, fmt.Errorf("looking for exceptions (%s): %w", window.name, err)
-		}
-		if exceptionsExist {
-			return true, nil
-		}
+// project in the range.
+func endpointsOrExceptionsExist(ctx context.Context, projectId uuid.UUID, start, end time.Time) (bool, error) {
+	countCtx, countSpan := traceway.StartSpan(ctx, "dashboard.count_endpoints")
+	endpointsExist, err := telemetry.EndpointRepository.ExistsBetween(countCtx, projectId, start, end)
+	if err == nil {
+		traceway.SetAttribute(countCtx, "dashboard.found", fmt.Sprint(endpointsExist))
 	}
-	return false, nil
+	countSpan.End()
+	if err != nil {
+		return true, fmt.Errorf("looking for endpoints: %w", err)
+	}
+	if endpointsExist {
+		return true, nil
+	}
+	countCtx, countSpan = traceway.StartSpan(ctx, "dashboard.count_exceptions")
+	exceptionsExist, err := telemetry.ExceptionStackTraceRepository.ExistsBetween(countCtx, projectId, start, end)
+	if err == nil {
+		traceway.SetAttribute(countCtx, "dashboard.found", fmt.Sprint(exceptionsExist))
+	}
+	countSpan.End()
+	if err != nil {
+		return true, fmt.Errorf("looking for exceptions: %w", err)
+	}
+	return exceptionsExist, nil
 }
 
 func (d dashboardController) GetDashboard(c *gin.Context) {

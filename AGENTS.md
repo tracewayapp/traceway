@@ -632,7 +632,7 @@ User preferences (`user_preference.controller.go`, `user_preferences` in the mai
 | Method | Endpoint | Auth | Purpose |
 |--------|----------|------|---------|
 | GET | `/api/dashboard` | App | Dashboard metrics |
-| GET | `/api/dashboard/overview` | App | Recent issues + top endpoints |
+| GET | `/api/dashboard/overview` | App | Recent issues + top endpoints of the last 24h, plus `hasData`. `false` swaps the home page for the setup guide, and is only possible while the project's organization is under 72h old (`setupGuideWindow`): when the 24h reads are empty, a younger organization gets one existence check from its creation to now, an older one gets `true` with no read of the project's history |
 | POST | `/api/stats` | App | Homepage stats |
 
 **Metrics**

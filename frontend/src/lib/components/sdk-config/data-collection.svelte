@@ -1,5 +1,4 @@
 <script lang="ts">
-	import SdkVersionWarning from './sdk-version-warning.svelte';
 	import { onMount } from 'svelte';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -138,7 +137,6 @@
 </script>
 
 <div class="space-y-6">
-	<SdkVersionWarning />
 	<ErrorAlert {error} />
 
 	{#if loading}

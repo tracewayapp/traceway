@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import SdkVersionWarning from './sdk-version-warning.svelte';
 	import * as Sheet from '$lib/components/ui/sheet';
 	import * as Select from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
@@ -577,7 +576,6 @@
 			<Sheet.Description>
 				Pick what devices record, when they upload what they kept, and which devices this is for.
 			</Sheet.Description>
-			<SdkVersionWarning />
 		</Sheet.Header>
 
 		<form

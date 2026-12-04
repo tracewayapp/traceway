@@ -187,7 +187,7 @@ export default function RumPage() {
               src="/images/rum-capture-dialog.png"
               alt="New Capture dialog targeting one device for an hour, including the last 10 minutes and session replay"
               width={896}
-              height={1176}
+              height={864}
             />
           </FeatureRow>
         </section>

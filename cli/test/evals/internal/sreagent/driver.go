@@ -311,6 +311,14 @@ func Run(ctx context.Context, cfg Config) (*record.Run, *Outcome, error) {
 	}
 	cmd := exec.CommandContext(runCtx, cfg.AgentBin, args...)
 	cmd.Env = agentEnv(cfg)
+	if cfg.Tool.Kind == "codex" && cfg.Tool.Binary == "" {
+		home, done, err := cleanCodexHome()
+		if err != nil {
+			return nil, oc, fmt.Errorf("a clean CODEX_HOME: %w", err)
+		}
+		defer done()
+		cmd.Env = append(cmd.Env, "CODEX_HOME="+home)
+	}
 	cmd.Dir = root
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	// Its own process group, so an interrupt reaches the coding tool too and

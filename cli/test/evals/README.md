@@ -230,9 +230,12 @@ benchmark out of a run: `--setting-sources project --strict-mcp-config` for
 Claude Code, `--ignore-user-config` for Codex, `--pure` and the `env` switches
 for OpenCode. Without them the tool loads the user's own skills, plugins and
 MCP servers next to the agent's, and their tokens are counted. Codex's flag
-skips `config.toml` only: skills under `~/.codex/skills` and `~/.agents/skills`
-still load, and Codex lists them to the model. Run Codex models on a machine
-whose user has none there.
+skips `config.toml` only, so the driver also gives every Codex run an empty
+`CODEX_HOME` holding only `auth.json` (`internal/sreagent/codexhome.go`; a login
+Codex refreshes during the run is written back), and the Codex entries pass
+`-c skills.include_instructions=false`, which keeps the skills under
+`~/.agents/skills` out of the model's instructions. The agent hands its skill
+over as files the prompt names, so it is not affected.
 
 A model Codex does not ship with runs through OpenRouter: its `extra_args`
 add a Codex model provider (`-c model_provider=openrouter` and the provider's

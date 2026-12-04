@@ -12,9 +12,12 @@
 # run: the skills, plugins, MCP servers and instructions they have installed
 # would otherwise be loaded next to what the agent provides, and counted in
 # the tokens. Claude Code: --setting-sources project --strict-mcp-config.
-# Codex: --ignore-user-config, which skips config.toml only: skills under
-# ~/.codex/skills and ~/.agents/skills still load, and Codex lists them to
-# the model.
+# Codex: --ignore-user-config skips config.toml only, so the benchmark also
+# gives every Codex run an empty CODEX_HOME holding only the login (no
+# AGENTS.md, memories, plugins or ~/.codex/skills), and
+# skills.include_instructions=false keeps the skills Codex finds under
+# ~/.agents/skills out of the model's instructions. The agent hands the
+# Traceway skill over as files the prompt names, so it is not affected.
 # OpenCode: --pure, and the env switches below; the benchmark already points
 # XDG_CONFIG_HOME at a folder of its own, so the user's opencode.json is not
 # read either.
@@ -80,7 +83,7 @@ models:
   astra-6.2:
     tool: codex
     model: gpt-6.2-astra
-    extra_args: ["--ignore-user-config"]
+    extra_args: ["--ignore-user-config", "-c", "skills.include_instructions=false"]
     label: GPT-6.2 Astra
     effort: medium
     # Requests over 272K input tokens cost double; a run's requests stay
@@ -94,7 +97,7 @@ models:
   luna:
     tool: codex
     model: gpt-6-luna
-    extra_args: ["--ignore-user-config"]
+    extra_args: ["--ignore-user-config", "-c", "skills.include_instructions=false"]
     label: GPT-6 Luna
     effort: medium
     price:
@@ -107,7 +110,7 @@ models:
   astra:
     tool: codex
     model: gpt-6-astra
-    extra_args: ["--ignore-user-config"]
+    extra_args: ["--ignore-user-config", "-c", "skills.include_instructions=false"]
     label: GPT-6 Astra
     effort: medium
 
@@ -115,7 +118,7 @@ models:
   deepseek-flash:
     tool: codex
     model: deepseek/deepseek-v4.1-flash
-    extra_args: ["--ignore-user-config", "-c", "model_provider=openrouter", "-c", "model_providers.openrouter={name=\"OpenRouter\",base_url=\"https://openrouter.ai/api/v1\",env_key=\"OPENROUTER_API_KEY\",wire_api=\"responses\"}", "-c", "model_context_window=262144"]
+    extra_args: ["--ignore-user-config", "-c", "skills.include_instructions=false", "-c", "model_provider=openrouter", "-c", "model_providers.openrouter={name=\"OpenRouter\",base_url=\"https://openrouter.ai/api/v1\",env_key=\"OPENROUTER_API_KEY\",wire_api=\"responses\"}", "-c", "model_context_window=262144"]
     label: DeepSeek V4.1 Flash
     effort: medium
     schema_in_prompt: true
@@ -128,7 +131,7 @@ models:
   qwen-27b:
     tool: codex
     model: qwen/qwen3.8-27b
-    extra_args: ["--ignore-user-config", "-c", "model_provider=openrouter", "-c", "model_providers.openrouter={name=\"OpenRouter\",base_url=\"https://openrouter.ai/api/v1\",env_key=\"OPENROUTER_API_KEY\",wire_api=\"responses\"}", "-c", "model_context_window=262144"]
+    extra_args: ["--ignore-user-config", "-c", "skills.include_instructions=false", "-c", "model_provider=openrouter", "-c", "model_providers.openrouter={name=\"OpenRouter\",base_url=\"https://openrouter.ai/api/v1\",env_key=\"OPENROUTER_API_KEY\",wire_api=\"responses\"}", "-c", "model_context_window=262144"]
     label: Qwen3.8 27B
     effort: medium
     schema_in_prompt: true

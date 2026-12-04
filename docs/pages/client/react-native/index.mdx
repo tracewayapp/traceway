@@ -329,7 +329,7 @@ The recorder is on by default (`sessionRecording`). It captures the screen at mo
 - **Streaming.** With `recordAllSessions`, a rule, a trigger or a capture from the dashboard, the session is uploaded as consecutive segments of about 10 seconds.
 - **Background.** When the app goes to the background a streaming session uploads what it has, and the replay shows "App in the background" until the app returns.
 - **A fatal JavaScript error.** The SDK asks for the clip, sends the exception and only then hands the error to React Native, which ends the app; after two seconds the error is handed on whatever was sent. On Android the clip is written to disk first and uploaded at the next start if the process died before it left.
-- **One recorder per process.** An app must not also start the native Traceway Android or iOS SDK with `screenCapture` on: the first recorder to start keeps the screen.
+- **One recorder per process.** An app that also starts the native Traceway Android or iOS SDK must pass `screenCapture: false` there (`screenCapture = false` on Android), since it is on by default after 2.1.0: the first recorder to start keeps the screen.
 
 ### Wireframe
 
@@ -559,7 +559,7 @@ An app built with React Native's legacy-module interop compiled out has no nativ
 The API has the names of the [browser](/client/js-sdk), [Android](/client/android) and [iOS](/client/ios) SDKs. Where React Native differs from the native SDKs, it is for these reasons:
 
 - **Start**: `<TracewayProvider token="…">` or `init({ token })`, as in the [React SDK](/client/react).
-- **Replay switch**: `sessionRecording` is on by default, as in the browser SDK. The native SDKs' `screenCapture` is off by default.
+- **Replay switch**: `sessionRecording` is on by default, as in the browser SDK. The native SDKs' `screenCapture` is on by default too (off up to 2.1.0).
 - **Screens** are reported by the app with `recordNavigation`. The native SDKs record activities, fragments and view controllers without code.
 - **Selectors** of click steps are compared with the selector recorded for the tap, not evaluated against the view tree (see [Naming views](#naming-views)).
 - **Masks** are a component, `TracewayMask`, or a `testID` (`traceway-mask`, `traceway-blank`).

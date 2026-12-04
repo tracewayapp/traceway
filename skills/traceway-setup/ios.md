@@ -141,7 +141,7 @@ func application(
 - `initialize` never crashes the app. With settings it cannot use (no token, a `baseUrl` that is not an HTTP(S) URL) it logs one `[Traceway] not started: …` line, returns `nil` and the SDK stays off. A second call does not start a second client. A `baseUrl` without a scheme gets `https://`, and a blank one is Traceway Cloud.
 - Without debug the console still says once when the token is rejected (HTTP 401), when the server does not take iOS 2.x telemetry (HTTP 404) and when a call came before `initialize`. With `debug: true` it logs `[Traceway] started (2.1.0) for https://…` and why an issue was dropped.
 - A SwiftUI app records no screens by itself (its window, `NavigationStack` and sheets use SwiftUI's own controllers): add `.tracewayScreen("/path")` to each screen's root view (see "Manual capture"). UIKit view controllers need no code.
-- `screenCapture: true` turns on the wireframe replay. Leave the other defaults; do not add `recordAllSessions: true` to prove that setup works.
+- `screenCapture: true` turns on the wireframe replay. Later SDKs default to it, but 2.1.0 and earlier default to `false` and a Data Collection rule cannot raise it, so keep it in the start code. Leave the other defaults; do not add `recordAllSessions: true` to prove that setup works.
 
 ### Where the token comes from
 
@@ -275,7 +275,7 @@ Spans from `Traceway.tracer` carry the session id and nest under a running inter
 | `serviceName` | bundle identifier | `service.name` |
 | `environment` | none | `deployment.environment.name` |
 | `attributes` | `[:]` | Attributes on every record |
-| `screenCapture` | `false` | Record a wireframe replay |
+| `screenCapture` | `true` (`false` up to 2.1.0) | Record a wireframe replay |
 | `replayImages` | `.always` | Most the replay may do with pictures: `.off`, `.wifi`, `.always` |
 | `fps` | `5` | Most wireframe captures per second (1 to 5; more is taken as 5), and only when the screen changed |
 | `maxBufferFrames` | `150` | Frames in the replay ring; the upper bound of every clip |

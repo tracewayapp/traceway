@@ -199,7 +199,7 @@ await Traceway.refreshConfig(); // ask for remote settings now, e.g. after sign-
 | `serviceName` | `flutter-app` | `service.name` |
 | `environment` | none | `deployment.environment.name` |
 | `attributes` | `{}` | On every record; also used for rule targeting |
-| `screenCapture` | `false` | Record session replay (see "Session replay") |
+| `screenCapture` | `true` (`false` up to 2.1.0) | Record session replay (see "Session replay") |
 | `replayImages` | `TracewayImagePolicy.always` | The most a wireframe may show of images; ceiling of the remote `replay.images` |
 | `fps` | `5` | Most wireframe captures per second (1 to 5; more is taken as 5), and only when the screen changed |
 | `maxBufferFrames` | `150` | Frames kept on the device; the upper bound of every clip |
@@ -232,7 +232,7 @@ To link app requests to backend traces, set `propagateTraceHeaderUrls` to the ap
 
 ## Session replay
 
-`screenCapture: true` turns replay on. Nothing is uploaded until an exception is captured (it gets a clip of up to the last 30 seconds, cut to the frames held) or a capture or rule streams replay (consecutive segments of 10 seconds). Replay uploads count against a per-session budget of 50 MiB and 10,000 events.
+`screenCapture: true` turns replay on. Later SDKs default to it, but 2.1.0 and earlier default to `false` and a Data Collection rule cannot raise it, so keep it in the start code. Nothing is uploaded until an exception is captured (it gets a clip of up to the last 30 seconds, cut to the frames held) or a capture or rule streams replay (consecutive segments of 10 seconds). Replay uploads count against a per-session budget of 50 MiB and 10,000 events.
 
 - **Wireframe** (default, every platform including Linux and Windows): the widget tree recorded as HTML and rrweb mutations, a few kilobytes per segment, with no screenshots and no native code. It is not pixel-exact: custom painting is a dashed outline, platform views (web views, maps) and video textures are labeled placeholders. While the soft keyboard is up, a neutral "Keyboard" box is drawn at the bottom, as on Android and iOS.
 - **Video** (Android, iOS, macOS): the app's pixels as MP4, from the separate add-on. Add it only when the user asks for video:

@@ -237,7 +237,7 @@ Exceptions, messages and logs carry the screen: `app.screen.name`, `app.screen.r
 | `serviceName` | the application id | `service.name` |
 | `environment` | none | `deployment.environment.name` |
 | `attributes` | `{}` | Attributes on every record; rules can target them |
-| `screenCapture` | `false` | Record a wireframe replay. A ceiling |
+| `screenCapture` | `true` (`false` up to 2.1.0) | Record a wireframe replay. A ceiling |
 | `replayImages` | `ALWAYS` | The most `replay.images` may allow: `TracewayImagePolicy.OFF`, `WIFI` or `ALWAYS` |
 | `fps` | `5` | Most wireframe captures per second (1 to 5; more is taken as 5), and only when the screen changed |
 | `maxBufferFrames` | `150` | Wireframe frames held on the device; the upper bound of a clip |
@@ -266,7 +266,7 @@ Exceptions, messages and logs carry the screen: `app.screen.name`, `app.screen.r
 | `reportHangsInDebug` | `false` | Report hangs while a debugger is attached |
 | `allProcesses` | `false` | Run in every process of the app, not only the main one |
 
-The `capture*` options, `screenCapture`, `replayImages` and `sessions` are ceilings: a Data Collection rule can lower what is collected, never raise it. Keep the production defaults; do not set `recordAllSessions = true` just to prove setup works.
+The `capture*` options, `screenCapture`, `replayImages` and `sessions` are ceilings: a Data Collection rule can lower what is collected, never raise it. Later SDKs turn `screenCapture` on by default, but 2.1.0 and earlier default it to `false`, so keep `screenCapture = true` in the start code. Keep the production defaults; do not set `recordAllSessions = true` just to prove setup works.
 
 What is sent, buffered or dropped is changed on the project's **Data Collection** page. The SDK polls at start, every 5 minutes (60 seconds while a capture targets the device), when the app returns to the foreground, and about 2 seconds after `setAttribute` or a new session.
 

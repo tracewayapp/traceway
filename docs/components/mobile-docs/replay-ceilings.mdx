@@ -1,4 +1,4 @@
-The options you set in the app are the most replay can ever do. A Data Collection rule can record less or stop recording, but never more: without `screenCapture` turned on, nothing is recorded, whatever a rule says. The other ceilings that matter for replay:
+The options you set in the app are the most replay can ever do. A Data Collection rule can record less or stop recording, but never more: with `screenCapture` off, nothing is recorded, whatever a rule says. `screenCapture` is on by default, but SDK 2.1.0 and earlier default it to `false`: an app on those versions that leaves it out records no replay, even under a rule that streams every session, and the rule saves and previews as if it worked. The other ceilings that matter for replay:
 
 - `replayImages`: the most a replay may show of images (see [Step 3](#step-3-choose-whether-replays-show-images)).
 - `captureUserActions` and `captureNavigation`: the taps and screens shown next to the replay, and the steps recording triggers match.

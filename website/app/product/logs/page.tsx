@@ -6,7 +6,7 @@ import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { BentoGrid, BentoCell } from "@/components/bento-grid";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
 
 function Shot({
@@ -127,8 +127,8 @@ export default function LogsPage() {
                 <Shot
                   src="/images/logs-filter-dialog-negative.png"
                   alt="Attribute filter dialog with the Not equals operator selected"
-                  width={1024}
-                  height={744}
+                  width={1020}
+                  height={740}
                 />
               </div>
             </div>
@@ -162,7 +162,7 @@ export default function LogsPage() {
               src="/images/logs-attribute-chart.png"
               alt="The distribution of payment latency from the payments logs, with P50, P95 and P99 marked"
               width={2620}
-              height={502}
+              height={500}
               className="w-full h-auto block"
             />
           </div>
@@ -319,15 +319,8 @@ export default function LogsPage() {
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Connect your OpenTelemetry SDK <em>and start reading logs today.</em>
-          </>
-        }
-        description="Logs are included on every plan, from Starter to Enterprise."
-        primary={{ label: "Read the Logs docs", href: "https://docs.tracewayapp.com/learn/logs" }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/learn/logs" />
+
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

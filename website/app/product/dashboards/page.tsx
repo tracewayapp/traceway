@@ -1,11 +1,18 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight} from "lucide-react";
 
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
+
+export const metadata: Metadata = {
+  title: "Dashboards as Code · Traceway",
+  description:
+    "Every Traceway dashboard is one JSON document: edit it in the UI, keep it in your repository, sync it from CI, apply it to every project and import Grafana dashboards.",
+};
 
 export default function DashboardsPage() {
   return (
@@ -19,7 +26,8 @@ export default function DashboardsPage() {
           <p className="hero-sub">
             Every Traceway dashboard is a plain JSON document underneath. Build
             it in the UI, export it to your repo, sync it from CI, and apply it
-            across every project in your organization. No click-ops, no drift.
+            across every project in your organization, so every environment shows
+            the same thing.
           </p>
           <div className="hero-cta-row">
             <Link
@@ -35,6 +43,7 @@ export default function DashboardsPage() {
               Try Traceway Cloud
             </Link>
           </div>
+          <p className="mt-6 font-mono text-[12px] text-fg-3">Replaces Grafana Cloud</p>
         </div>
       </section>
 
@@ -102,7 +111,7 @@ export default function DashboardsPage() {
             eyebrow="Shared across projects"
             title={
               <>
-                Build once, <em>apply everywhere</em>
+                Build a dashboard once <em>and apply it to every project.</em>
               </>
             }
             description="Dashboards belong to your organization, not to a single project. Apply the same dashboard to any set of projects; a fix made in one is instantly live in all of them. Each project still curates its own homepage by starring the widgets it cares about."
@@ -146,7 +155,7 @@ export default function DashboardsPage() {
             eyebrow="Templates & ⌘K"
             title={
               <>
-                Start from a template, <em>find anything fast</em>
+                Start from a template <em>or find any metric with ⌘K.</em>
               </>
             }
             description="One command palette covers your organization's dashboards, the built-in template marketplace, and every metric name seen across your projects. Install the OTelemetry Server Agent template for host metrics, Go Application for runtime metrics, or ClickHouse and DuckDB health dashboards for a monitored Traceway instance."
@@ -162,54 +171,27 @@ export default function DashboardsPage() {
           />
         </section>
 
-        <section className="wrap" id="embedded-dashboards">
-          <FeatureRow
-            reverse
-            eyebrow="Embedded dashboards"
-            title={<>Show customers <em>their own metrics</em></>}
-            description={
-              <>
-                Put a read-only Traceway dashboard in your customer portal. When
-                a customer signs in, your backend requests a link scoped to
-                their account. Choose how many days the link works and how much
-                history each viewer sees when they open it. For example, <code>timeframe=7d</code>{" "}
-                shows the past week. The default is the last 42 hours.
-              </>
-            }
-            image={{
-              src: "/images/dashboards-customer-embed.webp",
-              alt: "Northstar’s admin panel showing its shipment volume and on-time dispatch rate in an embedded Traceway dashboard",
-              width: 1450,
-              height: 1050,
-            }}
-            cta={
+        <section className="wrap border-t border-hair py-16" id="embedded-dashboards">
+          <div className="grid items-start gap-8 md:grid-cols-2 md:gap-16">
+            <h2>
+              The same dashboards can run <em>inside your customer portal.</em>
+            </h2>
+            <div>
+              <p className="leading-relaxed text-fg-2">
+                Your backend asks for a link scoped to one customer, and your page shows the dashboard in an iframe.
+              </p>
               <Link
-                href="https://docs.tracewayapp.com/learn/dashboards#share-and-embed-a-dashboard"
-                className="btn btn-ghost"
+                href="/product/embedded-dashboards"
+                className="mt-6 inline-flex items-center gap-2 text-sm font-medium text-a2 underline-offset-4 hover:underline"
               >
-                Read the embedding guide
+                Embedded dashboards <ArrowRight className="h-4 w-4" />
               </Link>
-            }
-          />
+            </div>
+          </div>
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Observability dashboards <em>without the click-ops</em>
-          </>
-        }
-        description="Plain JSON, org-wide sharing, CI sync, Grafana import. Included on every plan."
-        primary={{
-          label: "Read the Dashboards docs",
-          href: "https://docs.tracewayapp.com/learn/dashboards",
-        }}
-        secondary={{
-          label: "Start Free",
-          href: "https://cloud.tracewayapp.com/register",
-        }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/learn/dashboards" />
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

@@ -5,7 +5,7 @@ import { ArrowRight} from "lucide-react";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
 
 export const metadata: Metadata = {
@@ -207,22 +207,7 @@ export default function MonitorsPage() {
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Stop paying for <em>a separate uptime tool</em>
-          </>
-        }
-        description="Monitors, status pages, incident timelines, post-mortems, alerting, and on-call in the same tool that holds your traces, logs, and errors. Open source if you self-host."
-        primary={{
-          label: "Read the Monitors docs",
-          href: "https://docs.tracewayapp.com/learn/monitors",
-        }}
-        secondary={{
-          label: "Start Free",
-          href: "https://cloud.tracewayapp.com/register",
-        }}
-      />
+      <CobaltCall title="Cancel your uptime tool this month." docsHref="https://docs.tracewayapp.com/learn/monitors" />
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

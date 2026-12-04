@@ -5,7 +5,7 @@ import { ArrowRight} from "lucide-react";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
 
 export const metadata: Metadata = {
@@ -202,22 +202,7 @@ export default function SlosPage() {
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Objectives in the same tool <em>as the traces that explain them</em>
-          </>
-        }
-        description="SLOs, error budgets, burn-rate alerts, on-call and the spans behind every bad event, in one place. Open source if you self-host."
-        primary={{
-          label: "Read the SLO docs",
-          href: "https://docs.tracewayapp.com/learn/slos",
-        }}
-        secondary={{
-          label: "Start Free",
-          href: "https://cloud.tracewayapp.com/register",
-        }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/learn/slos" />
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

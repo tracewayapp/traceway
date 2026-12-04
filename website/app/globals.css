@@ -30,10 +30,10 @@
   --fg-2: #8a93a6;
   --fg-3: #5a6374;
 
-  /* Accent: Electric Indigo palette, with the docs' cobalt as the blue.
-     --cobalt fills (bars, underlines, borders); --a2 is cobalt text, lighter
-     on dark surfaces because #1f4fe0 is only 3.3:1 on black (as in the docs). */
-  --a1: #7c5cff;
+  /* Accent: the docs' cobalt. --cobalt fills (bars, underlines, borders);
+     --a1 and --a2 are cobalt as text, lighter on dark surfaces because #1f4fe0
+     is only 3.3:1 on black (as in the docs). */
+  --a1: #7b98ff;
   --cobalt: #1f4fe0;
   --a2: #7b98ff;
   --a3: #ff4d8d;
@@ -305,6 +305,7 @@
     --fg-2: #5d6678;
     --fg-3: #8a93a6;
     --a2: #1f4fe0;
+    --a1: #1f4fe0;
     --blue: #1f4fe0;
     --blue-bright: #1f4fe0;
     --a4: #9a7b1a;
@@ -441,6 +442,7 @@
     --fg-2: #8a93a6;
     --fg-3: #5a6374;
     --a2: #7b98ff;
+    --a1: #7b98ff;
     --blue: #7b98ff;
     --blue-bright: #7b98ff;
     --ok: #22e0a8;
@@ -461,6 +463,7 @@
     --fg-2: #8a93a6;
     --fg-3: #5a6374;
     --a2: #7b98ff;
+    --a1: #7b98ff;
     --blue: #7b98ff;
     --blue-bright: #7b98ff;
     --ok: #22e0a8;
@@ -999,10 +1002,10 @@
     justify-content: space-between;
     align-items: center;
     gap: 20px;
-    font-family: var(--font-display);
+    font-family: var(--font-body);
     font-size: 18px;
     color: var(--fg-0);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
     font-weight: 600;
   }
   .faq-q summary::-webkit-details-marker {

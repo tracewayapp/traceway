@@ -54,7 +54,7 @@ const STYLES = `
   padding: 0;
   border-radius: 9999px;
   cursor: pointer;
-  background: linear-gradient(135deg, #7c5cff, #1f4fe0);
+  background: linear-gradient(135deg, #4a72ff, #1f4fe0);
   box-shadow:
     0 12px 34px -8px rgba(124, 92, 255, 0.65),
     0 0 0 10px rgba(255, 255, 255, 0.06);
@@ -157,7 +157,7 @@ const STYLES = `
   inset: 0 auto 0 0;
   height: 100%;
   border-radius: 9999px;
-  background: linear-gradient(90deg, #7c5cff, #1f4fe0);
+  background: linear-gradient(90deg, #4a72ff, #1f4fe0);
 }
 .vp-progress-thumb {
   position: absolute;

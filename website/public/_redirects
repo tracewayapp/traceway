@@ -50,3 +50,8 @@
 
 /product/session-replay /product/rum 301
 /product/session-replay/ /product/rum 301
+
+/product/performance /product/traces 301
+/product/performance/ /product/traces 301
+/product/flutter-session-replay /product/rum#mobile-replay 301
+/product/flutter-session-replay/ /product/rum#mobile-replay 301

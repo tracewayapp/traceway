@@ -18,22 +18,20 @@ type NavItem = {
 };
 
 const SECONDARY: (NavItem & { external?: boolean })[] = [
-  { title: "Cloud", href: "/cloud" },
+  { title: "Pricing", href: "/cloud" },
   { title: "Services", href: "/services" },
   { title: "Blog", href: "/blog" },
   { title: "Releases", href: "/releases" },
-  { title: "Benchmarks", href: "/benchmarks" },
+  { title: "AI SRE Bench", href: "/benchmarks" },
   { title: "Docs", href: "https://docs.tracewayapp.com", external: true },
   { title: "GitHub", href: GITHUB_URL, external: true },
   { title: "Discord", href: DISCORD_URL, external: true },
 ];
 
 export function MobileNav({
-  pillars,
-  specialized,
+  sections,
 }: {
-  pillars: NavItem[];
-  specialized: NavItem[];
+  sections: { eyebrow: string; items: NavItem[] }[];
 }) {
   const [open, setOpen] = useState(false);
 
@@ -56,17 +54,15 @@ export function MobileNav({
           <SheetDescription className="sr-only">Traceway product navigation</SheetDescription>
 
           <div className="px-6 pt-16 pb-6 phone-landscape:pt-12 overflow-y-auto overscroll-contain flex-1">
-            <NavSection
-              eyebrow="Platform"
-              items={pillars}
-              onNavigate={() => setOpen(false)}
-            />
-            <div className="mt-8">
-              <NavSection
-                eyebrow="Specialized"
-                items={specialized}
-                onNavigate={() => setOpen(false)}
-              />
+            <div className="flex flex-col gap-8">
+              {sections.map((section) => (
+                <NavSection
+                  key={section.eyebrow}
+                  eyebrow={section.eyebrow}
+                  items={section.items}
+                  onNavigate={() => setOpen(false)}
+                />
+              ))}
             </div>
 
             <div

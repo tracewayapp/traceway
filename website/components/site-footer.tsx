@@ -13,64 +13,63 @@ type Column = {
 
 const COLUMNS: Column[] = [
   {
-    heading: "Pillars",
+    heading: "Observe",
     links: [
+      { label: "Logs, traces & metrics", href: "/product/observability" },
       { label: "Logs", href: "/product/logs" },
       { label: "Traces", href: "/product/traces" },
       { label: "Metrics", href: "/product/metrics" },
-      { label: "Real User Monitoring", href: "/product/rum" },
-      { label: "Exceptions / Stack Traces", href: "/product/stack-traces" },
-      { label: "Monitors", href: "/product/monitors" },
-      { label: "SLOs", href: "/product/slos" },
-      { label: "On-Call", href: "/product/on-call" },
-      { label: "Fleet Overview", href: "/product/fleet" },
+      { label: "Errors", href: "/product/stack-traces" },
+      { label: "Symbolicator", href: "/product/symbolication" },
+      { label: "Real user monitoring", href: "/product/rum" },
+      { label: "AI tracing", href: "/product/ai-tracing" },
     ],
   },
   {
-    heading: "Specialized",
+    heading: "Respond",
     links: [
-      { label: "Agent Skills", href: "/product/agent-skills" },
-      { label: "MCP Server", href: "/product/mcp" },
-      { label: "AI Tracing", href: "/product/ai-tracing" },
-      { label: "Dashboards as Code", href: "/product/dashboards" },
-      { label: "Performance", href: "/product/performance" },
-      {
-        label: "Flutter Session Replay",
-        href: "/product/flutter-session-replay",
-      },
-      { label: "Symbolicator", href: "/product/symbolication" },
+      { label: "Monitors & status pages", href: "/product/monitors" },
+      { label: "SLOs", href: "/product/slos" },
+      { label: "On-call", href: "/product/on-call" },
+      { label: "Fleet overview", href: "/product/fleet" },
+    ],
+  },
+  {
+    heading: "Share & automate",
+    links: [
+      { label: "Embedded dashboards", href: "/product/embedded-dashboards" },
+      { label: "Dashboards as code", href: "/product/dashboards" },
+      { label: "AI agents", href: "/product/agents" },
+      { label: "MCP server", href: "/product/mcp" },
+      { label: "Agent skills", href: "/product/agent-skills" },
+      { label: "CLI", href: "/product/cli" },
     ],
   },
   {
     heading: "Resources",
     links: [
       { label: "Blog", href: "/blog" },
-      { label: "Release Notes", href: "/releases" },
-      { label: "AI SRE BENCH", href: "/benchmarks" },
+      { label: "Releases", href: "/releases" },
+      { label: "AI SRE Bench", href: "/benchmarks" },
       { label: "Docs", href: "https://docs.tracewayapp.com", external: true },
       { label: "GitHub", href: GITHUB_URL, external: true },
       { label: "Discord", href: DISCORD_URL, external: true },
     ],
   },
   {
-    heading: "Hosting",
+    heading: "Company",
     links: [
-      { label: "Cloud", href: "/cloud" },
+      { label: "Pricing", href: "/cloud" },
       { label: "Services", href: "/services" },
       {
         label: "Self-host",
-        href: "https://docs.tracewayapp.com",
+        href: "https://docs.tracewayapp.com/server",
         external: true,
       },
-    ],
-  },
-  {
-    heading: "Legal",
-    links: [
+      { label: "Contact", href: "/contact" },
       { label: "Privacy Policy", href: "/privacy-policy" },
       { label: "Terms of Use", href: "/terms-of-use" },
       { label: "Data Processing Addendum", href: "/dpa" },
-      { label: "Contact", href: "/contact" },
     ],
   },
 ];

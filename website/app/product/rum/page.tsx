@@ -8,6 +8,7 @@ import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
+import { FlutterReplayShowcase } from "@/components/flutter-replay-showcase";
 
 export const metadata: Metadata = {
   title: "Real User Monitoring · Traceway",
@@ -196,8 +197,8 @@ export default function RumPage() {
             <Partial
               src="/images/rum-session-reason.png"
               alt="Recording triggers card of a session: Pay clicked, then back to the cart, with its steps click(#pay) then navigation(/cart)"
-              width={1216}
-              height={248}
+              width={1212}
+              height={244}
               max={600}
             />
           </FeatureRow>
@@ -217,15 +218,15 @@ export default function RumPage() {
             <Shot
               src="/images/rum-session-replay.png"
               alt="Session replay of the Northwind checkout at the moment Pay was clicked, the typed email and card number masked"
-              width={2128}
-              height={1228}
+              width={2124}
+              height={1224}
             />
             <div className="mt-6 overflow-hidden rounded-[10px]" style={{ border: "1px solid var(--hair)" }}>
               <Image
                 src="/images/rum-session-context.png"
                 alt="Session context of the same visit: the ERROR log payment failed: card_declined (order 10482) at 7.5 seconds, and 10 actions"
-                width={2128}
-                height={470}
+                width={2124}
+                height={466}
                 className="w-full h-auto block"
               />
             </div>
@@ -246,8 +247,8 @@ export default function RumPage() {
             <Partial
               src="/images/rum-capture-dialog.png"
               alt="New Capture dialog targeting one device for an hour, including the last 10 minutes and session replay"
-              width={896}
-              height={864}
+              width={892}
+              height={860}
             />
           </FeatureRow>
         </section>
@@ -272,6 +273,19 @@ export default function RumPage() {
           </div>
         </section>
 
+        <section id="mobile-replay" className="wrap pb-10 scroll-mt-24">
+          <SectionHead
+            eyebrow="Mobile replay"
+            title={
+              <>
+                A Flutter crash comes with <em>the seconds of screen before it.</em>
+              </>
+            }
+            description="Press play to watch a recording from the Flutter SDK next to the stack trace it belongs to."
+          />
+        </section>
+        <FlutterReplayShowcase />
+
         <section id="symbolication" className="wrap scroll-mt-24">
           <FeatureRow
             reverse
@@ -292,8 +306,8 @@ export default function RumPage() {
             <Partial
               src="/images/rum-android-deobfuscated.png"
               alt="Android stack trace deobfuscated with an R8 mapping: CardTokenizer.kt line 33, PaymentSheet.kt line 93, CheckoutActivity.kt line 149"
-              width={1568}
-              height={688}
+              width={1564}
+              height={684}
               max={640}
             />
           </FeatureRow>
@@ -334,8 +348,8 @@ export default function RumPage() {
             <Shot
               src="/images/rum-web-vitals.png"
               alt="Web Performance dashboard: LCP, INP and CLS at p75 and p95, and the share of good, needs improvement and poor visits for each"
-              width={2288}
-              height={1240}
+              width={2284}
+              height={1236}
             />
             <div className="mt-6 flex flex-wrap gap-x-8 gap-y-3 text-[15px]">
               <Link href="https://docs.tracewayapp.com/learn/client-metrics" className="text-[color:var(--a2)] hover:underline">

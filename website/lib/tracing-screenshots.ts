@@ -23,7 +23,7 @@ export const tracingScreenshots = [
     width: 2528,
     height: 1640,
     alt: "A checkout trace with 14 spans across four services and two projects, including PostgreSQL, Redis, a failed payment call and a Kafka worker",
-    title: "One checkout. Four services. The full sequence.",
+    title: "One checkout crosses four services, and the waterfall shows each step.",
     description: "The gateway, checkout API, inventory service and worker share one trace ID. The waterfall shows their parent-child relationships and the payment call that took 950 ms.",
   },
   {
@@ -41,7 +41,7 @@ export const tracingScreenshots = [
     width: 2464,
     height: 712,
     alt: "Seven logs for the checkout trace: order loaded, inventory reserved, payment timeout, failure published and the final 502, each with its severity and emitting span",
-    title: "The request failed. Here is what it logged.",
+    title: "When the request fails, its logs are right there.",
     description: "The same checkout: a 950 ms payment timeout, followed by a failed-order event and the gateway’s 502 response. Each log carries the trace ID and its emitting span. Demo data.",
   },
 ] as const;

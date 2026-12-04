@@ -5,7 +5,7 @@ import { ArrowRight, DollarSign, MessageSquareText, BarChart3} from "lucide-reac
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
 import { Eyebrow } from "@/components/eyebrow";
 
@@ -160,18 +160,8 @@ export default function AiTracingPage() {
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Trace AI <em>like any other service</em>
-          </>
-        }
-        description="Costs, tokens, latency, and conversations, all in one place."
-        primary={{
-          label: "Read the AI Tracing docs",
-          href: "https://docs.tracewayapp.com/client/openrouter",
-        }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/client/openrouter" />
+
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

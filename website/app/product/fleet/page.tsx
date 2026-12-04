@@ -6,7 +6,7 @@ import { Eyebrow } from "@/components/eyebrow";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { Terminal } from "@/components/terminal";
 import { AuroraBackground } from "@/components/aurora-background";
 
@@ -211,22 +211,7 @@ export default function FleetPage() {
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Stop opening <em>ten dashboards</em>
-          </>
-        }
-        description="Fleet health, cross-project triage, Kubernetes, and on-call in the same tool that already holds your traces, logs, and errors. Open source if you self-host."
-        primary={{
-          label: "Read the Kubernetes docs",
-          href: "https://docs.tracewayapp.com/client/otel/kubernetes",
-        }}
-        secondary={{
-          label: "Start Free",
-          href: "https://cloud.tracewayapp.com/register",
-        }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/client/otel/kubernetes" />
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

@@ -6,22 +6,17 @@ import Image from "next/image";
 import {
   Github,
   ChevronDown,
-  ScrollText,
   Network,
-  BarChart3,
   Video,
   Bug,
   Workflow,
-  Activity,
-  Smartphone,
   Bot,
-  Braces,
-  Plug,
   LayoutDashboard,
   PhoneCall,
   Radar,
   Boxes,
   Goal,
+  AppWindow,
 } from "lucide-react";
 import { MobileNav } from "@/components/mobile-nav";
 import { Holiday } from "@/components/holiday";
@@ -33,43 +28,39 @@ type NavItem = {
   title: string;
   description: string;
   href: string;
-  icon: typeof ScrollText;
+  icon: typeof Network;
 };
 
-const PILLARS: NavItem[] = [
+export const OBSERVE: NavItem[] = [
   {
-    title: "Logs",
-    description: "Search every log, linked to its trace.",
-    href: "/product/logs",
-    icon: ScrollText,
-  },
-  {
-    title: "Traces",
-    description: "Search OTel spans. Follow the whole trace.",
-    href: "/product/traces",
+    title: "Logs, traces & metrics",
+    description: "One OpenTelemetry endpoint, with the span explorer on top.",
+    href: "/product/observability",
     icon: Network,
   },
   {
-    title: "Metrics",
-    description: "Application and server metrics with dashboards.",
-    href: "/product/metrics",
-    icon: BarChart3,
-  },
-  {
-    title: "Real User Monitoring",
-    description: "Page speed, errors and replay from your real users.",
-    href: "/product/rum",
-    icon: Video,
-  },
-  {
-    title: "Exceptions / Stack Traces",
-    description:
-      "Grouped, normalized, and paired with the replay that caused them.",
+    title: "Errors",
+    description: "Grouped stack traces from every backend, browser and app.",
     href: "/product/stack-traces",
     icon: Bug,
   },
   {
-    title: "Monitors",
+    title: "Real user monitoring",
+    description: "Web and mobile speed, crashes and replay.",
+    href: "/product/rum",
+    icon: Video,
+  },
+  {
+    title: "AI tracing",
+    description: "LLM cost, tokens, latency, conversations.",
+    href: "/product/ai-tracing",
+    icon: Workflow,
+  },
+];
+
+export const RESPOND: NavItem[] = [
+  {
+    title: "Monitors & status pages",
     description: "Uptime checks, status pages, incidents, and post-mortems.",
     href: "/product/monitors",
     icon: Radar,
@@ -81,75 +72,72 @@ const PILLARS: NavItem[] = [
     icon: Goal,
   },
   {
-    title: "On-Call",
+    title: "On-call",
     description: "Rotating schedules, escalation policies, real paging.",
     href: "/product/on-call",
     icon: PhoneCall,
   },
   {
-    title: "Fleet Overview",
+    title: "Fleet overview",
     description: "Every server, cluster, and project on one page.",
     href: "/product/fleet",
     icon: Boxes,
   },
 ];
 
-const SPECIALIZED: NavItem[] = [
+export const SHARE: NavItem[] = [
   {
-    title: "Agent Skills",
-    description: "Your AI agent debugs with Traceway.",
-    href: "/product/agent-skills",
-    icon: Bot,
+    title: "Embedded dashboards",
+    description: "Your customers see their own metrics in your app.",
+    href: "/product/embedded-dashboards",
+    icon: AppWindow,
   },
   {
-    title: "MCP Server",
-    description: "Connect any MCP client to your instance.",
-    href: "/product/mcp",
-    icon: Plug,
-  },
-  {
-    title: "AI Tracing",
-    description: "LLM cost, tokens, latency, conversations.",
-    href: "/product/ai-tracing",
-    icon: Workflow,
-  },
-  {
-    title: "Dashboards as Code",
+    title: "Dashboards as code",
     description: "JSON dashboards you version, sync, and share.",
     href: "/product/dashboards",
     icon: LayoutDashboard,
   },
   {
-    title: "Performance",
-    description: "P50/P95/P99 percentiles, waterfall traces.",
-    href: "/product/performance",
-    icon: Activity,
-  },
-  {
-    title: "Flutter Session Replay",
-    description: "Open-source mobile replay, 10s before every exception.",
-    href: "/product/flutter-session-replay",
-    icon: Smartphone,
-  },
-  {
-    title: "Symbolicator",
-    description: "Minified JS and Dart stack traces, resolved to your source.",
-    href: "/product/symbolication",
-    icon: Braces,
+    title: "AI agents",
+    description: "MCP server, agent skills and CLI for your coding agent.",
+    href: "/product/agents",
+    icon: Bot,
   },
 ];
 
-export function SiteHeader() {
+export const RESOURCES: Omit<NavItem, "icon">[] = [
+  {
+    title: "Blog",
+    description: "How we build Traceway and what we learn running it.",
+    href: "/blog",
+  },
+  {
+    title: "Releases",
+    description: "Every release and what changed in it.",
+    href: "/releases",
+  },
+  {
+    title: "AI SRE Bench",
+    description: "AI models ranked on real production incidents.",
+    href: "/benchmarks",
+  },
+];
+
+const TOP_LINK =
+  "h-9 px-3 rounded-md inline-flex items-center text-[14px] font-medium transition-colors text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]";
+
+function useHoverMenu() {
   const [open, setOpen] = useState(false);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
 
-  const handleEnter = useCallback(() => {
+  const onEnter = useCallback(() => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     setOpen(true);
   }, []);
 
-  const handleLeave = useCallback(() => {
+  const onLeave = useCallback(() => {
     timeoutRef.current = setTimeout(() => setOpen(false), 150);
   }, []);
 
@@ -158,8 +146,8 @@ export function SiteHeader() {
       if (e.key === "Escape") setOpen(false);
     };
     const onClick = (e: MouseEvent) => {
-      if (!dropdownRef.current) return;
-      if (!dropdownRef.current.contains(e.target as Node)) setOpen(false);
+      if (!ref.current) return;
+      if (!ref.current.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onClick);
@@ -169,6 +157,77 @@ export function SiteHeader() {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
     };
   }, []);
+
+  return { open, setOpen, ref, onEnter, onLeave };
+}
+
+function MenuButton({ open, children }: { open: boolean; children: React.ReactNode }) {
+  return (
+    <button
+      className={cn(
+        "inline-flex items-center gap-1.5 h-9 px-3 rounded-md text-[14px] font-medium transition-colors",
+        "text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]",
+        open && "text-[color:var(--fg-0)] bg-[color:var(--ink-2)]",
+      )}
+      style={{ fontFamily: "var(--font-display)" }}
+      aria-expanded={open}
+      aria-haspopup="menu"
+    >
+      {children}
+      <ChevronDown
+        className={cn("size-3 transition-transform opacity-60", open && "rotate-180")}
+      />
+    </button>
+  );
+}
+
+function MenuPanel({
+  open,
+  className,
+  children,
+}: {
+  open: boolean;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "absolute top-full left-0 mt-2 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-4.5rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[14px]",
+        "transition-all duration-150",
+        open
+          ? "opacity-100 translate-y-0 pointer-events-auto"
+          : "opacity-0 -translate-y-1 pointer-events-none",
+        className,
+      )}
+      style={{
+        background: "var(--ink-2)",
+        border: "1px solid var(--hair-2)",
+        boxShadow: "0 24px 50px -28px rgba(0,0,0,0.8)",
+      }}
+      role="menu"
+    >
+      {children}
+    </div>
+  );
+}
+
+export function SiteHeader() {
+  const {
+    open: productOpen,
+    setOpen: setProductOpen,
+    ref: productRef,
+    onEnter: onProductEnter,
+    onLeave: onProductLeave,
+  } = useHoverMenu();
+  const {
+    open: resourcesOpen,
+    setOpen: setResourcesOpen,
+    ref: resourcesRef,
+    onEnter: onResourcesEnter,
+    onLeave: onResourcesLeave,
+  } = useHoverMenu();
+  const closeProduct = () => setProductOpen(false);
 
   return (
     <nav
@@ -197,59 +256,21 @@ export function SiteHeader() {
 
           <div className="hidden md:flex phone-landscape:hidden items-center gap-1">
             <div
-              ref={dropdownRef}
+              ref={productRef}
               className="relative"
-              onMouseEnter={handleEnter}
-              onMouseLeave={handleLeave}
+              onMouseEnter={onProductEnter}
+              onMouseLeave={onProductLeave}
             >
-              <button
-                className={cn(
-                  "inline-flex items-center gap-1.5 h-9 px-3 rounded-md text-[14px] font-medium transition-colors",
-                  "text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]",
-                  open && "text-[color:var(--fg-0)] bg-[color:var(--ink-2)]",
-                )}
-                style={{ fontFamily: "var(--font-display)" }}
-                aria-expanded={open}
-                aria-haspopup="menu"
-              >
-                Solutions
-                <ChevronDown
-                  className={cn(
-                    "size-3 transition-transform opacity-60",
-                    open && "rotate-180",
-                  )}
-                />
-              </button>
+              <MenuButton open={productOpen}>Product</MenuButton>
 
-              <div
-                className={cn(
-                  "absolute top-full left-0 mt-2 w-[560px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-4.5rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[14px] lg:w-[860px]",
-                  "transition-all duration-150",
-                  open
-                    ? "opacity-100 translate-y-0 pointer-events-auto"
-                    : "opacity-0 -translate-y-1 pointer-events-none",
-                )}
-                style={{
-                  background: "var(--ink-2)",
-                  border: "1px solid var(--hair-2)",
-                  boxShadow: "0 24px 50px -28px rgba(0,0,0,0.8)",
-                }}
-                role="menu"
-              >
-                <div className="grid grid-cols-2 gap-9 p-6 lg:grid-cols-[1fr_1fr_300px]">
-                  <NavColumn
-                    eyebrow="Platform"
-                    items={PILLARS}
-                    onNavigate={() => setOpen(false)}
-                  />
-                  <NavColumn
-                    eyebrow="Specialized"
-                    items={SPECIALIZED}
-                    onNavigate={() => setOpen(false)}
-                  />
+              <MenuPanel open={productOpen} className="w-[600px] lg:w-[1000px]">
+                <div className="grid grid-cols-2 gap-x-9 gap-y-7 p-6 lg:grid-cols-[1fr_1fr_1fr_260px]">
+                  <NavColumn eyebrow="Observe" items={OBSERVE} onNavigate={closeProduct} />
+                  <NavColumn eyebrow="Respond" items={RESPOND} onNavigate={closeProduct} />
+                  <NavColumn eyebrow="Share & automate" items={SHARE} onNavigate={closeProduct} />
                   <Link
-                    href="/product/agent-skills"
-                    onClick={() => setOpen(false)}
+                    href="/product/embedded-dashboards"
+                    onClick={closeProduct}
                     role="menuitem"
                     className="group hidden overflow-hidden rounded-xl transition-colors lg:block"
                     style={{
@@ -259,13 +280,13 @@ export function SiteHeader() {
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src="/images/agent-skills-feature.jpg"
+                      src="/images/dashboards-customer-embed.webp"
                       alt=""
                       className="block w-full"
                       style={{
-                        height: 150,
+                        height: 140,
                         objectFit: "cover",
-                        objectPosition: "center top",
+                        objectPosition: "left top",
                       }}
                     />
                     <div className="p-4">
@@ -278,7 +299,7 @@ export function SiteHeader() {
                           letterSpacing: "-0.01em",
                         }}
                       >
-                        Agent Skills
+                        Embedded dashboards
                       </div>
                       <p
                         className="mt-1 text-[13px] leading-snug"
@@ -287,8 +308,7 @@ export function SiteHeader() {
                           color: "var(--fg-2)",
                         }}
                       >
-                        Your coding agent sets up Traceway and debugs production
-                        for you.
+                        Put a live Traceway dashboard inside your own admin panel.
                       </p>
                     </div>
                   </Link>
@@ -318,53 +338,72 @@ export function SiteHeader() {
                     href={GITHUB_URL}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => setOpen(false)}
+                    onClick={closeProduct}
                     className="btn btn-accent btn-sm shrink-0"
                   >
                     <Github className="h-4 w-4" />
                     Star on GitHub
                   </Link>
                 </div>
-              </div>
+              </MenuPanel>
             </div>
 
-            <Link
-              href="/cloud"
-              className="h-9 px-3 rounded-md inline-flex items-center text-[14px] font-medium transition-colors text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]"
-              style={{ fontFamily: "var(--font-display)" }}
-            >
-              Cloud
+            <Link href="/cloud" className={TOP_LINK} style={{ fontFamily: "var(--font-display)" }}>
+              Pricing
             </Link>
             <Link
               href="/services"
-              className="h-9 px-3 rounded-md hidden lg:inline-flex items-center text-[14px] font-medium transition-colors text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]"
+              className={cn(TOP_LINK, "hidden lg:inline-flex")}
               style={{ fontFamily: "var(--font-display)" }}
             >
               Services
             </Link>
             <Link
-              href="/blog"
-              className="h-9 px-3 rounded-md inline-flex items-center text-[14px] font-medium transition-colors text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]"
-              style={{ fontFamily: "var(--font-display)" }}
-            >
-              Blog
-            </Link>
-            <Link
-              href="/benchmarks"
-              className="h-9 px-3 rounded-md hidden lg:inline-flex items-center text-[14px] font-medium transition-colors text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]"
-              style={{ fontFamily: "var(--font-display)" }}
-            >
-              Benchmarks
-            </Link>
-            <Link
               href="https://docs.tracewayapp.com"
               target="_blank"
               rel="noopener noreferrer"
-              className="h-9 px-3 rounded-md inline-flex items-center text-[14px] font-medium transition-colors text-[color:var(--fg-1)] hover:text-[color:var(--fg-0)] hover:bg-[color:var(--ink-2)]"
+              className={TOP_LINK}
               style={{ fontFamily: "var(--font-display)" }}
             >
               Docs
             </Link>
+
+            <div
+              ref={resourcesRef}
+              className="relative"
+              onMouseEnter={onResourcesEnter}
+              onMouseLeave={onResourcesLeave}
+            >
+              <MenuButton open={resourcesOpen}>Resources</MenuButton>
+              <MenuPanel open={resourcesOpen} className="w-[340px]">
+                <div className="flex flex-col p-3">
+                  {RESOURCES.map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setResourcesOpen(false)}
+                      role="menuitem"
+                      className="block rounded-md px-3 py-2.5 transition-colors hover:bg-[color:rgba(255,255,255,0.04)]"
+                    >
+                      <span>
+                        <span
+                          className="block text-[15px] font-medium text-[color:var(--fg-0)]"
+                          style={{ fontFamily: "var(--font-body)", letterSpacing: "-0.01em" }}
+                        >
+                          {item.title}
+                        </span>
+                        <span
+                          className="mt-0.5 block text-[13px] leading-snug text-[color:var(--fg-2)]"
+                          style={{ fontFamily: "var(--font-body)" }}
+                        >
+                          {item.description}
+                        </span>
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </MenuPanel>
+            </div>
           </div>
         </div>
 
@@ -415,7 +454,13 @@ export function SiteHeader() {
           </Link>
         </div>
 
-        <MobileNav pillars={PILLARS} specialized={SPECIALIZED} />
+        <MobileNav
+          sections={[
+            { eyebrow: "Observe", items: OBSERVE },
+            { eyebrow: "Respond", items: RESPOND },
+            { eyebrow: "Share & automate", items: SHARE },
+          ]}
+        />
       </div>
     </nav>
   );

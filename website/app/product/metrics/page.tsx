@@ -4,7 +4,7 @@ import { ArrowRight} from "lucide-react";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
 
 export default function MetricsPage() {
@@ -107,18 +107,8 @@ export default function MetricsPage() {
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Ship metrics <em>in 5 minutes</em>
-          </>
-        }
-        description="Application + server metrics. Included on every plan. No per-metric billing."
-        primary={{
-          label: "Read the Metrics docs",
-          href: "https://docs.tracewayapp.com",
-        }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/learn/metrics" />
+
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

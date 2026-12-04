@@ -5,7 +5,7 @@ import { ArrowRight} from "lucide-react";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
 
 export const metadata: Metadata = {
@@ -188,8 +188,8 @@ export default function OnCallPage() {
             image={{
               src: "/images/oncall-channel-dialog.png",
               alt: "Creating an escalation channel from an alert rule",
-              width: 896,
-              height: 840,
+              width: 892,
+              height: 834,
             }}
           />
         </section>
@@ -236,29 +236,14 @@ export default function OnCallPage() {
             image={{
               src: "/images/oncall-page-detail.png",
               alt: "An acknowledged page: its rule and event count, the escalation chain stopped at the primary schedule, and the delivery log with the email to Grace Kim and Grace Kim's acknowledgement",
-              width: 1120,
-              height: 1304,
+              width: 1118,
+              height: 1302,
             }}
           />
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Stop paging <em>the whole team</em>
-          </>
-        }
-        description="Schedules, escalation policies, and per-responder rules, in the same tool that already holds your traces. Included on every plan, and open source if you self-host."
-        primary={{
-          label: "Read the On-Call docs",
-          href: "https://docs.tracewayapp.com/learn/on-call",
-        }}
-        secondary={{
-          label: "Start Free",
-          href: "https://cloud.tracewayapp.com/register",
-        }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/learn/on-call" />
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">

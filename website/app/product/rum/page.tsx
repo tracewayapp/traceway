@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
+import type { CSSProperties } from "react";
 import type { Metadata } from "next";
 import { ArrowRight} from "lucide-react";
 import { SectionHead } from "@/components/section-head";
@@ -15,6 +16,44 @@ export const metadata: Metadata = {
   alternates: { canonical: "https://tracewayapp.com/product/rum" },
 };
 
+const RULE_STEPS = [
+  {
+    name: "What to record",
+    line: "Errors are sent at once, and everything else waits on the device.",
+    src: "/images/rum-rule-record.png",
+    alt: "Errors with context picked: errors as they happen, the rest waits on the device and is uploaded with an error",
+    width: 1166,
+    height: 220,
+    phone: { src: "/images/rum-rule-record-phone.png", width: 906, height: 220 },
+  },
+  {
+    name: "When to upload",
+    line: "Pick the moments that make the device upload what it kept.",
+    src: "/images/rum-rule-upload.png",
+    alt: "Upload moments: 3 failed requests within a minute, payment failed is logged, the page froze for a second or more",
+    width: 1166,
+    height: 384,
+    phone: { src: "/images/rum-rule-upload-phone.png", width: 906, height: 384 },
+  },
+  {
+    name: "Who",
+    line: "Limit the rule to app versions, users or any other attribute.",
+    src: "/images/rum-rule-who.png",
+    alt: "Condition: service.version matches >=3.14",
+    width: 1166,
+    height: 468,
+  },
+  {
+    name: "Review",
+    line: "Read the whole rule back before you save it.",
+    src: "/images/rum-rule-review.png",
+    alt: "Review of the rule: what it records, the moments that upload it, and the app versions it runs on",
+    width: 1166,
+    height: 576,
+    phone: { src: "/images/rum-rule-review-phone.png", width: 906, height: 736 },
+  },
+];
+
 function Shot({ src, alt, width, height }: { src: string; alt: string; width: number; height: number }) {
   return (
     <div
@@ -22,6 +61,33 @@ function Shot({ src, alt, width, height }: { src: string; alt: string; width: nu
       style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
     >
       <Image src={src} alt={alt} width={width} height={height} className="w-full h-auto block" />
+    </div>
+  );
+}
+
+// Narrower crops at phone width, so the product's text stays readable in a 400px column.
+function StairShot({
+  src,
+  alt,
+  width,
+  height,
+  phone,
+}: {
+  src: string;
+  alt: string;
+  width: number;
+  height: number;
+  phone?: { src: string; width: number; height: number };
+}) {
+  return (
+    <div
+      className="rounded-[12px] overflow-hidden bg-white"
+      style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
+    >
+      <picture>
+        {phone && <source media="(max-width: 640px)" srcSet={phone.src} width={phone.width} height={phone.height} />}
+        <Image src={src} alt={alt} width={width} height={height} className="w-full h-auto block" />
+      </picture>
     </div>
   );
 }
@@ -91,33 +157,27 @@ export default function RumPage() {
             }
             description="A trigger can match clicks, page changes, log lines, failed requests or a frozen page, and it runs on the device."
           />
-          <div className="max-w-5xl mx-auto">
-            <div className="md:flex md:items-start">
-              <div className="relative z-0 md:mt-24 md:w-[52%]">
-                <Shot
-                  src="/images/rum-trigger-sequence.png"
-                  alt="Recording trigger with two steps: a click on #pay, then a navigation to /cart within 30 seconds"
-                  width={1354}
-                  height={1180}
-                />
-              </div>
-              <div className="relative z-10 mt-6 md:-ml-[10%] md:mt-0 md:w-[58%]">
-                <Shot
-                  src="/images/rum-trigger-log.png"
-                  alt="Log line trigger: capture for 30 minutes when payment failed is logged at error level"
-                  width={1422}
-                  height={556}
-                />
-              </div>
-            </div>
-            <div className="relative z-20 mt-6 md:mx-auto md:-mt-16 md:w-[72%]">
-              <Shot
-                src="/images/rum-trigger-templates.png"
-                alt="Add a moment: a log line appears, 3 failed requests within a minute, 5 error logs within a minute, the page froze for a second or more, a route change took 3 seconds or more, the app tracks checkout_failed"
-                width={1422}
-                height={280}
-              />
-            </div>
+          <div className="stair">
+            {RULE_STEPS.map(({ name, line, ...shot }, i) => (
+              <figure key={shot.src} className="stair-step" style={{ "--i": i } as CSSProperties}>
+                <figcaption className="stair-cap">
+                  {i > 0 && (
+                    <>
+                      <svg className="stair-arrow stair-arrow-curve" viewBox="0 0 80 59" aria-hidden="true">
+                        <path d="M2 1C2 42 26 58 77 58" />
+                        <path d="M70 51.5 77.5 58 70 64.5" />
+                      </svg>
+                      <svg className="stair-arrow stair-arrow-down" viewBox="0 0 16 30" aria-hidden="true">
+                        <path d="M8 1v27" />
+                        <path d="M2.5 22.5 8 28.5l5.5-6" />
+                      </svg>
+                    </>
+                  )}
+                  <b>{name}</b> {line}
+                </figcaption>
+                <StairShot {...shot} />
+              </figure>
+            ))}
           </div>
         </section>
 

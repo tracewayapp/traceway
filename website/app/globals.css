@@ -323,6 +323,39 @@
     color-scheme: light;
   }
 
+  /* Cobalt band: the "book a call" close, in the sales deck's cobalt. White on
+     #1f4fe0 is 6.5:1; 80% white (--fg-2) is the faintest text that still
+     clears 4.5:1, so nothing inside goes below it. */
+  .band-cobalt {
+    --ink-0: var(--cobalt);
+    --fg-0: #ffffff;
+    --fg-1: rgba(255, 255, 255, 0.9);
+    --fg-2: rgba(255, 255, 255, 0.8);
+    --hair: rgba(255, 255, 255, 0.18);
+    --hair-2: rgba(255, 255, 255, 0.3);
+    background: var(--cobalt);
+    color: var(--fg-0);
+  }
+  .band-cobalt p {
+    color: var(--fg-1);
+  }
+  .band-cobalt .cobalt-title {
+    font-size: clamp(44px, 6.4vw, 96px);
+    line-height: 1;
+    letter-spacing: -0.04em;
+    font-weight: 700;
+    max-width: 14ch;
+  }
+  .cobalt-btn {
+    background: #ffffff;
+    color: var(--cobalt);
+    font-size: 16px;
+    padding: 16px 24px;
+  }
+  .cobalt-btn:hover {
+    background: color-mix(in oklab, #ffffff 90%, var(--cobalt));
+  }
+
   /* A pinned-dark tile inside the light band (cards that should stay dark). */
   .band-light .dark-tile {
     --ink-1: #0a0d14;

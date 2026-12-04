@@ -2,17 +2,19 @@ import type { Metadata } from "next";
 import { ArrowRight, Check } from "lucide-react";
 
 import { AuroraBackground } from "@/components/aurora-background";
+import { CobaltCall } from "@/components/cobalt-call";
 import { FaqList } from "@/components/faq-list";
 import { FeatureRow } from "@/components/feature-row";
-import { FinalCTA } from "@/components/final-cta";
 import { SectionHead } from "@/components/section-head";
+import { Terminal } from "@/components/terminal";
+import { GITHUB_URL } from "@/lib/links";
 import { money, servicesPricing as pricing } from "@/lib/services-pricing";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
 import { cn } from "@/lib/utils";
 
 const title = "Services · Traceway";
 const description =
-  "Three ways to get Traceway running: we host it, we roll it out with your team, or we manage it inside your own cloud.";
+  "Self-host Traceway for free, or let us run it: Traceway Cloud, a consulting rollout, or dedicated DevOps inside your own cloud.";
 
 export const metadata: Metadata = {
   title,
@@ -27,7 +29,6 @@ const DOCS_URL = "https://docs.tracewayapp.com";
 type Offer = {
   name: string;
   headline: string;
-  who: string;
   items: string[];
   price: string;
   unit?: string;
@@ -40,12 +41,7 @@ const OFFERS: Offer[] = [
   {
     name: "Traceway Cloud",
     headline: "We host it.",
-    who: "For smaller teams that want it running today.",
-    items: [
-      "Nothing to install or maintain",
-      "Set up by your coding agent with our AI skills",
-      "Complete with everything you need",
-    ],
+    items: ["Nothing to install or run", "Set up by your coding agent", "No per-host or per-seat fees"],
     price: money(pricing.cloud.premium.monthly),
     unit: "/mo",
     priceNote: "Premium plan. Starter is free.",
@@ -54,13 +50,7 @@ const OFFERS: Offer[] = [
   {
     name: "Consulting",
     headline: "We roll it out with you.",
-    who: "For teams that want it done right, with experts.",
-    items: [
-      "Detailed analysis of your architecture and processes",
-      "A proposed plan for rolling out Traceway",
-      "Help for your team to carry it out",
-      "Self-hosted or on our Cloud, under NDA",
-    ],
+    items: ["Architecture and process review", "A rollout plan", "Hands-on help, under NDA"],
     price: "Scoped to you",
     priceNote: "One project, 30 to 60 days.",
     cta: { label: "Schedule a call", href: pricing.bookingUrl },
@@ -69,12 +59,7 @@ const OFFERS: Offer[] = [
   {
     name: "Dedicated DevOps",
     headline: "We run it in your cloud.",
-    who: "For teams that self-host and want it looked after.",
-    items: [
-      "We monitor and manage your Traceway instance",
-      "It stays inside your own cloud, which you pay for",
-      "We join your Slack and sign an NDA",
-    ],
+    items: ["We run your instance", "In your cloud, on your bill", "In your Slack, under NDA"],
     price: money(pricing.support.monthly),
     unit: "/mo",
     priceNote: `Optional. ${pricing.support.termMonths}-month contract.`,
@@ -82,27 +67,65 @@ const OFFERS: Offer[] = [
   },
 ];
 
+// Each row is a job a self-hosting team takes on. The self-hosted line links to
+// the page of our docs it comes from; keep the two in step.
+type Chore = { job: string; selfHosted: string; href: string; cloud: string };
+
+const CHORES: Chore[] = [
+  {
+    job: "Sizing",
+    selfHosted: "Set memory limits or it gets OOM-killed.",
+    href: `${DOCS_URL}/server/hardware-requirements`,
+    cloud: "We do it.",
+  },
+  {
+    job: "Scaling out",
+    selfHosted: "SQLite and DuckDB run on one server only.",
+    href: `${DOCS_URL}/server/minimal#running-more-than-one-instance`,
+    cloud: "Already on ClickHouse.",
+  },
+  {
+    job: "Upgrades",
+    selfHosted: "Releases every week. Back up, migrate, keep a rollback.",
+    href: `${DOCS_URL}/server/upgrade-v2-tables`,
+    cloud: "We upgrade.",
+  },
+  {
+    job: "Disk",
+    selfHosted: "Trace tables never expire until you add a TTL.",
+    href: `${DOCS_URL}/server/upgrade-v2-tables#retention-and-cleanup`,
+    cloud: "Our problem.",
+  },
+  {
+    job: "Downtime",
+    selfHosted: "When Traceway is down, it can’t page you.",
+    href: `${DOCS_URL}/server/capacity-monitoring`,
+    cloud: "We watch it.",
+  },
+  {
+    job: "Alerts",
+    selfHosted: "Bring your own SMTP server and Twilio account.",
+    href: `${DOCS_URL}/learn/on-call`,
+    cloud: "Email included.",
+  },
+  {
+    job: "Traffic spikes",
+    selfHosted: "Scale ClickHouse, scale the backend, or add Kafka.",
+    href: `${DOCS_URL}/server/capacity-monitoring`,
+    cloud: "Our call.",
+  },
+];
+
+const SELF_HOST_REASONS = [
+  "Your data can’t leave your network.",
+  "You want no ingest limits.",
+];
+
 const STEPS = [
-  {
-    title: "Intro call",
-    what: "30 minutes on your team, your stack and what keeps breaking.",
-    get: "A clear answer on whether we can help, and a quote.",
-  },
-  {
-    title: "Analysis",
-    what: "We go through your architecture and how your team finds and handles incidents.",
-    get: "A clear picture of what you’re missing today.",
-  },
-  {
-    title: "Plan",
-    what: "We propose the rollout: what to cover first, who gets paged, self-hosted or Cloud.",
-    get: "A rollout plan your team can review and own.",
-  },
-  {
-    title: "Rollout",
-    what: "We work alongside your team while they carry out the plan.",
-    get: "Traceway running, and a team that knows how to use it.",
-  },
+  { title: "Intro call", what: "30 minutes on your stack. You leave with a quote." },
+  { title: "Analysis", what: "We map your architecture and how you handle incidents." },
+  { title: "Plan", what: "What to cover first, who gets paged, where it runs." },
+  { title: "Rollout", what: "We work alongside your team until it’s running." },
 ];
 
 function isExternal(href: string) {
@@ -123,7 +146,6 @@ function OfferCard({ offer }: { offer: Offer }) {
       <h3 className="mt-2 text-[28px] font-semibold leading-tight tracking-tight text-[color:var(--fg-0)]">
         {offer.headline}
       </h3>
-      <p className="mt-3 text-[17px] text-[color:var(--fg-1)]">{offer.who}</p>
 
       <ul className="mt-6 grid gap-3 border-t border-[color:var(--hair-2)] pt-6">
         {offer.items.map((item) => (
@@ -153,20 +175,59 @@ function OfferCard({ offer }: { offer: Offer }) {
   );
 }
 
+function ChoreTable() {
+  return (
+    <div>
+      <div className="hidden grid-cols-[180px_1fr_200px] gap-8 pb-3 text-[14px] font-semibold text-[color:var(--fg-2)] md:grid">
+        <span />
+        <span>Self-hosted</span>
+        <span>Cloud</span>
+      </div>
+      <ol className="border-t border-[color:var(--hair-2)]">
+        {CHORES.map((chore) => (
+          <li
+            key={chore.job}
+            className="grid grid-cols-[1fr_auto] items-baseline gap-x-6 gap-y-1 border-b border-[color:var(--hair-2)] py-5 md:grid-cols-[180px_1fr_240px] md:gap-8"
+          >
+            <h3 className="text-[18px] font-semibold text-[color:var(--fg-0)]">{chore.job}</h3>
+            <a
+              href={chore.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="order-3 col-span-2 text-[17px] text-[color:var(--fg-1)] underline decoration-[color:var(--hair-2)] underline-offset-4 hover:decoration-[color:var(--fg-2)] md:order-none md:col-span-1"
+            >
+              {chore.selfHosted}
+            </a>
+            <p className="flex items-center gap-2 text-[17px] font-semibold text-[color:var(--fg-0)]">
+              <Check className="h-[18px] w-[18px] shrink-0 text-[color:var(--ok)]" strokeWidth={2.5} aria-hidden />
+              {chore.cloud}
+            </p>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 export default function ServicesPage() {
   const support = money(pricing.support.monthly);
   const term = pricing.support.termMonths;
+  const premium = pricing.cloud.premium;
+  const starter = pricing.cloud.starter;
 
   return (
     <main className="relative">
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <h1>Services</h1>
+          <h1 className="max-w-4xl">
+            Run it yourself, <em>or let us.</em>
+          </h1>
+          <p className="hero-sub">Traceway is open source. Self-hosting costs nothing but your time.</p>
         </div>
       </section>
 
-      <section id="offers" className="wrap pb-16">
+      <section id="offers" className="wrap pb-20">
         <div className="grid items-stretch gap-5 lg:grid-cols-3">
           {OFFERS.map((offer) => (
             <OfferCard key={offer.name} offer={offer} />
@@ -174,107 +235,131 @@ export default function ServicesPage() {
         </div>
       </section>
 
-      <section className="wrap pt-4 pb-20 text-center">
-        <h2 className="mx-auto max-w-3xl">
-          Get Traceway running, <em>with as much help as you want.</em>
-        </h2>
-        <p className="mx-auto mt-5 max-w-2xl text-[18px] text-[color:var(--fg-1)]">
-          Self-hosting is free. If you’d rather have help, we can host it, roll it out with your
-          team, or manage it inside your own cloud.
-        </p>
-        <p className="mt-4 text-[16px] text-[color:var(--fg-2)]">
-          Prefer to do it all yourself? Traceway is open source, and your coding agent can set it up.{" "}
-          <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" className="underline">
-            Read the docs
-          </a>
-          .
-        </p>
-      </section>
-
       <div className="band-light">
-        <section className="wrap py-8 md:py-12">
-          <FeatureRow
-            title={<>Hear about it <em>before your customers do.</em></>}
-            description="Most teams find out about an outage from a support email. With checks, alert rules and on-call in place, the right person gets paged first."
-            bullets={[
-              "Checks on your critical flows, down to every 30 seconds",
-              "One alert per issue, not one per error",
-              "Pages escalate until someone acknowledges",
-            ]}
-            image={{ src: "/images/monitors-detail.png", alt: "A Traceway monitor showing the checkout flow as down", width: 3200, height: 2000 }}
+        <section id="self-hosted-vs-cloud" className="wrap pt-20 pb-10">
+          <SectionHead
+            title={
+              <>
+                Self-hosting is free. <em>Running it is a job.</em>
+              </>
+            }
           />
+          <ChoreTable />
+        </section>
+
+        <section className="wrap">
           <FeatureRow
-            reverse
-            title={<>From the alert to <em>the line of code.</em></>}
-            description="Errors, traces, logs and replays are linked, so nobody spends the night copying timestamps between tools."
-            bullets={[
-              "Stack traces that point at the real file and line",
-              "A replay of what the customer did before the error",
-              "AI agents that investigate through a read-only CLI and MCP",
-            ]}
-            image={{ src: "/images/exceptions-grouped-ranked.png", alt: "Traceway issues list with errors grouped and ranked", width: 2620, height: 1496 }}
-          />
+            title={
+              <>
+                Your .env file, <em>or our sign-up page.</em>
+              </>
+            }
+            description="Self-hosted, you set all of this first. On Cloud, you sign up."
+            cta={
+              <a href={REGISTER_URL} target="_blank" rel="noopener noreferrer" className="btn btn-primary">
+                Start on Cloud <ArrowRight className="h-4 w-4" />
+              </a>
+            }
+          >
+            <Terminal
+              title=".env · self-hosted"
+              lines={[
+                { content: "JWT_SECRET=…" },
+                { content: "DUCKDB_MEMORY_LIMIT=2GB" },
+                { content: "DUCKDB_RETENTION_DAYS=30" },
+                { content: "STORAGE_TYPE=s3" },
+                { content: "S3_BUCKET=…  S3_REGION=…" },
+                { content: "S3_ACCESS_KEY=…  S3_SECRET_KEY=…" },
+                { content: "SMTP_ENABLED=true" },
+                { content: "SMTP_HOST=…  SMTP_PORT=…  SMTP_FROM=…" },
+                { content: "SMTP_USERNAME=…  SMTP_PASSWORD=…" },
+                { content: "TWILIO_ACCOUNT_SID=…  TWILIO_AUTH_TOKEN=…" },
+                { content: "MONITORING_TRACEWAY_URL=<token>@https://…" },
+              ]}
+            />
+          </FeatureRow>
+        </section>
+
+        <section className="wrap pb-20">
+          <SectionHead title="Self-host when:" className="mb-8" />
+          <div className="grid gap-x-12 gap-y-4 md:grid-cols-3">
+            {SELF_HOST_REASONS.map((reason) => (
+              <p
+                key={reason}
+                className="border-t border-[color:var(--hair-2)] pt-5 text-[20px] font-semibold leading-snug text-[color:var(--fg-0)]"
+              >
+                {reason}
+              </p>
+            ))}
+          </div>
+          <p className="mt-10 text-[18px] text-[color:var(--fg-1)]">
+            Still don’t want the pager?{" "}
+            <a href="#offers" className="font-semibold text-[color:var(--a2)] hover:underline">
+              Dedicated DevOps
+            </a>{" "}
+            runs it in your cloud for {support}/mo.
+          </p>
+        </section>
+
+        <section className="wrap border-t border-[color:var(--hair)] py-16 md:py-24">
+          <SectionHead title="Consulting: four steps, 30 to 60 days." className="mb-8" />
+          <ol className="border-t border-[color:var(--hair-2)]">
+            {STEPS.map((step, index) => (
+              <li
+                key={step.title}
+                className="grid grid-cols-[40px_1fr] gap-x-3 gap-y-1 border-b border-[color:var(--hair-2)] py-5 md:grid-cols-[48px_180px_1fr] md:gap-6"
+              >
+                <span className="text-[20px] font-semibold text-[color:var(--fg-2)]">{index + 1}</span>
+                <h3 className="text-[18px] font-semibold text-[color:var(--fg-0)]">{step.title}</h3>
+                <p className="col-start-2 text-[17px] text-[color:var(--fg-1)] md:col-start-auto">{step.what}</p>
+              </li>
+            ))}
+          </ol>
         </section>
       </div>
 
-      <section className="wrap py-16 md:py-24">
-        <SectionHead
-          title="How consulting works: four steps, 30 to 60 days."
-          description="Everything after the intro call is covered by an NDA."
-        />
-        <div className="hidden grid-cols-[48px_170px_1.25fr_1fr] gap-6 pb-3 text-[14px] font-semibold text-[color:var(--fg-2)] md:grid">
-          <span />
-          <span>Step</span>
-          <span>What happens</span>
-          <span>What you get</span>
-        </div>
-        <ol className="border-t border-[color:var(--hair-2)]">
-          {STEPS.map((step, index) => (
-            <li
-              key={step.title}
-              className="grid grid-cols-[40px_1fr] gap-x-3 gap-y-2 border-b border-[color:var(--hair-2)] py-6 md:grid-cols-[48px_170px_1.25fr_1fr] md:gap-6"
-            >
-              <span className="text-[24px] font-semibold leading-tight text-[color:var(--fg-2)]">{index + 1}</span>
-              <h3 className="text-[20px] font-semibold leading-snug text-[color:var(--fg-0)]">{step.title}</h3>
-              <p className="col-start-2 text-[17px] text-[color:var(--fg-1)] md:col-start-auto">{step.what}</p>
-              <p className="col-start-2 text-[17px] font-medium text-[color:var(--fg-0)] md:col-start-auto">{step.get}</p>
-            </li>
-          ))}
-        </ol>
-      </section>
+      <CobaltCall
+        description="30 minutes. Bring your architecture, leave knowing what fits."
+        links={[
+          { label: "Start on Cloud", text: "cloud.tracewayapp.com", href: REGISTER_URL },
+          { label: "Run it yourself", text: "github.com/tracewayapp/traceway", href: GITHUB_URL },
+          { label: "Take the overview", text: "Traceway overview (PDF)", href: "/downloads/traceway-detect-and-fix.pdf" },
+        ]}
+      />
 
-      <section className="wrap pb-8">
+      <section className="wrap py-20">
         <div className="mx-auto max-w-3xl">
           <SectionHead align="center" title="Quick Q&A" />
           <FaqList
             items={[
               {
+                q: "What does Cloud cost?",
+                a: `Starter is free: ${starter.exceptions} exceptions and ${starter.ingestGb} GB a month. Premium is ${money(premium.monthly)} a month for ${premium.exceptions} exceptions and ${premium.ingestGb} GB, plus optional overage at ${money(premium.overagePerGb)} per GB. No per-host or per-seat fees.`,
+              },
+              {
+                q: "Is self-hosted Traceway missing anything?",
+                a: "No. Same product, MIT-licensed.",
+              },
+              {
                 q: "How much does consulting cost?",
-                a: "It depends on your team and your architecture. Schedule a call and we’ll scope it with you.",
+                a: "It depends on your team and your architecture. Book a call and we’ll scope it.",
               },
               {
                 q: "Do I need consulting to use Traceway?",
-                a: "No. You can set it up with your coding agent and our AI skills. Self-hosting is free and open source, and Cloud has a free Starter plan.",
+                a: "No. Your coding agent can set it up with our AI skills.",
               },
               {
-                q: "Can I get a Dedicated DevOps engineer on Cloud?",
-                a: `There’s no need. On Cloud we already run the infrastructure. Dedicated DevOps is an optional ${support} a month on a ${term}-month contract for teams that self-host.`,
+                q: "Can I get Dedicated DevOps on Cloud?",
+                a: `No need: on Cloud we run the infrastructure. Dedicated DevOps is ${support} a month on a ${term}-month contract, for teams that self-host.`,
               },
               {
                 q: "Can I start on Cloud and get consulting later?",
-                a: "Yes. Consulting works for teams on Cloud and teams that self-host.",
+                a: "Yes. Consulting works on Cloud and self-hosted.",
               },
             ]}
           />
         </div>
       </section>
-
-      <FinalCTA
-        title={<>Not sure which one fits? <em>Let’s talk.</em></>}
-        description="30 minutes. Tell us about your team and your stack, and we’ll tell you what we’d do."
-        primary={{ label: "Schedule a call", href: pricing.bookingUrl, external: true }}
-        secondary={{ label: "Download the overview (PDF)", href: "/downloads/traceway-detect-and-fix.pdf" }}
-      />
     </main>
   );
 }

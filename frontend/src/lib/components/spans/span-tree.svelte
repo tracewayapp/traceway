@@ -10,7 +10,7 @@
 		spanBarColor,
 		spanBarFill,
 		spanBarInk,
-		spanBarInkHalo,
+		spanBarLabelChip,
 		spanHatch,
 		spanIconColor,
 		spanServiceColor
@@ -217,10 +217,13 @@
 			class="absolute top-1/2 flex -translate-y-1/2 items-center justify-end overflow-hidden"
 			style="left: {left}%; width: {width}%; min-width: 2px; height: {BAR}px; background: {spanBarFill(
 				node
-			)}; color: {spanBarInk(node)}; text-shadow: {spanBarInkHalo(node)}"
+			)}; color: {spanBarInk(node)}"
 		>
 			{#if labelled && width > 62}
-				<span class="pr-1.5 text-[11px] font-medium">{formatSpanMs(node.durMs)}</span>
+				<span
+					class={['text-[11px] font-medium', node.error ? 'mr-0.5' : 'pr-1.5']}
+					style={spanBarLabelChip(node)}>{formatSpanMs(node.durMs)}</span
+				>
 			{/if}
 		</div>
 	{/if}

@@ -7,8 +7,8 @@ You build the sequence in a form. There is no query language to learn.
 | | What you do | Where |
 |---|---|---|
 | **1** | [Create a rule](#step-1-create-a-rule) for the clients that should get the trigger | **Data Collection** |
-| **2** | [Describe the journey](#step-2-describe-the-journey) as up to five steps | The rule's **Triggers** tab |
-| **3** | [Choose how much to record](#step-3-choose-how-much-to-record) and save | The same tab |
+| **2** | [Describe the journey](#step-2-describe-the-journey) as up to five steps | **When to upload**, step 2 of the rule |
+| **3** | [Choose how much to record](#step-3-choose-how-much-to-record) and save | The same step, then **Who** and **Review** |
 
 Then [check that it works](#check-that-it-works) and [find the sessions](#find-the-sessions-a-trigger-recorded) it recorded.
 
@@ -19,13 +19,12 @@ Then [check that it works](#check-that-it-works) and [find the sessions](#find-t
 A trigger lives inside a Data Collection rule. The rule decides which clients receive it.
 
 1. Select the browser, Flutter, iOS, Android or React Native project and open **Data Collection** in its sidebar.
-2. Click **New Rule** and type a **Name**, such as `Record the open-user journey`.
-3. On the **Applies to** tab, add conditions if only one release, environment or group of users should get the trigger. Without a condition the rule applies to every client. The conditions and the rollout percentage are described in [Create a rule](/learn/remote-config/setup#create-a-rule).
-4. Open the **Triggers** tab.
+2. Click **New Rule**. On **What to record**, pick **No change**, unless the rule should also change what the clients record, and click **Next**.
+3. You are on **When to upload**. The **Recording triggers** card is at its bottom.
 
-<img src="/remote-config/trigger-rule-sheet.png" alt="The New Rule panel with the name 'Record the open-user journey' and the tabs Applies to, Triggers, Signals and JSON. The Triggers tab is open and shows the Recording triggers card with an Add recording trigger button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/trigger-rule-upload.png" alt="The rule editor on its second step, When to upload: An error happens is checked, the Add a moment buttons follow, and the Recording triggers card holds the trigger Open user journey with its first steps" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
-To add a trigger to a rule you already have, click the pencil on its row and open the same tab. Creating and changing rules needs write access to the project.
+To add a trigger to a rule you already have, click the pencil on its row and then **When to upload** at the top of the editor. Creating and changing rules needs write access to the project.
 
 ## Step 2: Describe the journey
 
@@ -59,7 +58,7 @@ The four fields under the steps set what is uploaded when the last step happens.
 
 Together with the replay, the capture uploads the console lines, navigations, clicks and network requests of the same period.
 
-Click **New Rule** to save (**Update Rule** on a rule that already existed). The rule's row shows who it applies to and how many triggers it holds.
+Click **Next**. On **Who**, keep **Every device**, or pick **Only some devices** and add conditions if only one release, environment or group of users should get the trigger; the conditions and the rollout percentage are described in [Create a rule](/learn/remote-config/setup#create-a-rule). Click **Next** again. On **Review**, type a **Name**, such as `Record the open-user journey`, and click **New Rule** (**Update Rule** on a rule that already existed). The rule's row shows who it applies to and how many triggers it holds.
 
 <img src="/remote-config/trigger-rule-row.png" alt="The rule 'Record the open-user journey' in the Data Collection list: it is enabled, applies to all clients and holds 2 triggers, with a Sessions button and reorder, edit and delete buttons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
@@ -230,7 +229,7 @@ A route pattern has to start with `/` and cannot contain `?`, `#` or `*`.
 
 | What you see | What to check |
 |---|---|
-| No tag on a session that followed the journey | The tab was open before you saved: reload it, or wait for the next poll. The rule's **Applies to** conditions do not match this client: **Preview** on the Data Collection page [shows what a client gets](/learn/remote-config/setup#check-what-a-client-will-get). The app still runs a 1.x SDK: a session's overview shows its SDK version |
+| No tag on a session that followed the journey | The tab was open before you saved: reload it, or wait for the next poll. The rule's **Who** conditions do not match this client: **Preview** on the Data Collection page [shows what a client gets](/learn/remote-config/setup#check-what-a-client-will-get). The app still runs a 1.x SDK: a session's overview shows its SDK version |
 | The journey is slow and never tagged | A step came later than **Within seconds of previous step** allows. Raise it |
 | A Log step never matches | **Exactly matches** needs the whole line. Switch to **Contains**, and check upper and lower case |
 | The first visits are tagged and later ones in the same session are not | **Captures per session** is used up, or the trigger fired again within its **Cooldown** |

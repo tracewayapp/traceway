@@ -26,6 +26,13 @@ import {
 	summarizeSettings,
 	TRIGGER_TEMPLATES,
 	uniqueTriggerId,
+	errorClipEnabled,
+	isRecordingSequence,
+	presetModes,
+	presetOf,
+	PRESET_SIGNALS,
+	triggerLabel,
+	withErrorClip,
 	type Condition,
 	type ConditionRow
 } from './sdk-config';
@@ -54,13 +61,13 @@ describe('sdk-config helpers', () => {
 				replay: { mode: 'stream' },
 				triggers: [{}, {}]
 			})
-		).toBe('network: off, replay: stream, 2 triggers');
+		).toBe('network: off, replay: sent, 2 triggers');
 	});
 
 	it('names a minimum severity in the summary', () => {
 		expect(
 			summarizeSettings({ signals: { console: { mode: 'buffer', minSeverity: 'warn' } } })
-		).toBe('console: buffer (warn or worse)');
+		).toBe('console: kept (warn or worse)');
 		expect(summarizeSettings({ signals: { console: { minSeverity: 'error' } } })).toBe(
 			'console: error or worse'
 		);
@@ -68,13 +75,13 @@ describe('sdk-config helpers', () => {
 			summarizeSettings({
 				signals: { console: { mode: 'stream' }, messages: { mode: 'off', minSeverity: 'info' } }
 			})
-		).toBe('messages: off (info or worse), console: stream');
+		).toBe('messages: off (info or worse), console: sent');
 	});
 
 	it('names the replay type in the summary', () => {
 		expect(summarizeSettings({ replay: { captureMode: 'wireframe' } })).toBe('replay as wireframe');
 		expect(summarizeSettings({ replay: { mode: 'stream', captureMode: 'video' } })).toBe(
-			'replay: stream, replay as video'
+			'replay: sent, replay as video'
 		);
 	});
 
@@ -156,7 +163,7 @@ describe('sdk-config helpers', () => {
 	it('names the replay image policy in the summary', () => {
 		expect(summarizeSettings({ replay: { images: 'off' } })).toBe('replay images off');
 		expect(summarizeSettings({ replay: { mode: 'buffer', images: 'wifi' } })).toBe(
-			'replay: buffer, replay images on Wi‑Fi only'
+			'replay: kept, replay images on Wi‑Fi only'
 		);
 		expect(summarizeSettings({ replay: { captureMode: 'wireframe', images: 'always' } })).toBe(
 			'replay as wireframe, replay images always'
@@ -486,5 +493,89 @@ describe('optionalNumber', () => {
 		expect(summarizeSettings({ metrics: { sampleRate: 0.25 } })).toBe(
 			'metrics from 25% of sessions'
 		);
+	});
+});
+
+describe('record presets', () => {
+	it('records every session the way recordAllSessions does', () => {
+		const modes = presetModes('everything');
+		expect(Object.keys(modes).sort()).toEqual([...PRESET_SIGNALS, 'replay'].sort());
+		expect(Object.values(modes).every((mode) => mode === 'stream')).toBe(true);
+		expect(presetModes('context')).toMatchObject({
+			errors: 'stream',
+			messages: 'stream',
+			network: 'buffer',
+			replay: 'buffer'
+		});
+		expect(presetModes('errors')).toMatchObject({
+			errors: 'stream',
+			console: 'off',
+			replay: 'off'
+		});
+	});
+
+	it('recognises a preset from the modes a rule sets, and nothing else', () => {
+		const settings = (modes: Record<string, string>) => {
+			const { replay, ...signals } = modes;
+			return {
+				signals: Object.fromEntries(
+					Object.entries(signals).map(([key, mode]) => [key, { mode: mode as 'stream' }])
+				),
+				...(replay ? { replay: { mode: replay as 'stream' } } : {})
+			};
+		};
+		expect(presetOf({ schemaVersion: 1 })).toBe('unchanged');
+		expect(presetOf({ signals: { console: { sampleRate: 0.5 } }, triggers: [{}] })).toBe(
+			'unchanged'
+		);
+		expect(presetOf(settings(presetModes('everything')))).toBe('everything');
+		expect(presetOf(settings(presetModes('context')))).toBe('context');
+		expect(presetOf(settings(presetModes('errors')))).toBe('errors');
+		expect(presetOf(settings({ ...presetModes('everything'), webVitals: 'stream' }))).toBe(
+			'custom'
+		);
+		expect(presetOf(settings({ ...presetModes('everything'), replay: 'buffer' }))).toBe('custom');
+		expect(presetOf({ signals: { console: { mode: 'buffer' } } })).toBe('custom');
+	});
+
+	it('names a preset rule by its preset in the summary', () => {
+		const everything = presetModes('everything');
+		const { replay, ...signals } = everything;
+		const settings = {
+			signals: Object.fromEntries(Object.entries(signals).map(([k, mode]) => [k, { mode }])),
+			replay: { mode: replay, images: 'off' as const }
+		};
+		expect(summarizeSettings(settings)).toBe('every session in full, replay images off');
+	});
+});
+
+describe('built-in error clip', () => {
+	it('switches off with the patch the SDK reads, and back on without a trace', () => {
+		expect(errorClipEnabled([])).toBe(true);
+		const off = withErrorClip([{ id: 'checkout' }], false);
+		expect(off).toEqual([{ id: 'checkout' }, { id: BUILT_IN_ERROR_TRIGGER, enabled: false }]);
+		expect(errorClipEnabled(off)).toBe(false);
+		expect(withErrorClip(off, true)).toEqual([{ id: 'checkout' }]);
+		expect(withErrorClip([], true)).toEqual([]);
+	});
+
+	it('keeps a changed built-in trigger when switching it', () => {
+		const changed = { id: BUILT_IN_ERROR_TRIGGER, cooldownSeconds: 60, steps: [] };
+		const off = withErrorClip([changed], false);
+		expect(off).toEqual([{ ...changed, enabled: false }]);
+		expect(withErrorClip(off, true)).toEqual([changed]);
+	});
+});
+
+describe('trigger lists', () => {
+	it('tells recording sequences from other triggers and names them', () => {
+		const sequence = {
+			steps: [{ match: { event: { type: 'click', value: '#pay' } } }],
+			actions: [{ type: 'capture', replay: true }]
+		};
+		expect(isRecordingSequence(sequence)).toBe(true);
+		expect(isRecordingSequence(TRIGGER_TEMPLATES[1].trigger)).toBe(false);
+		expect(triggerLabel({ id: 'a', name: 'Checkout failed' })).toBe('Checkout failed');
+		expect(triggerLabel({ id: 'a', name: ' ' })).toBe('a');
 	});
 });

@@ -1,4 +1,4 @@
-When one user reports a problem, record that user's next sessions without a release. A capture uploads what the device holds from its lookback, then streams breadcrumbs and replay until it expires.
+When one user reports a problem, record that user's next sessions without a release. A capture uploads what the device holds from its lookback, then streams breadcrumbs and replay until it expires. Rules and captures need the 2.x SDK (React Native 2.1 or later). An app on an older SDK keeps sending data but never applies them; the **SDK** row of a session's overview shows which version recorded it.
 
 1. Make the user findable: set the `user.id` attribute once they sign in (code above). A capture can also target one installation by its instance id, or one session.
 2. Start the capture in one of three places:

@@ -10,10 +10,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader
-		title="Data Collection"
-		description="Decide remotely what the SDK sends, per group of clients."
-	/>
+	<PageHeader title="Data Collection" description="Choose what each device sends." />
 
 	{#if supported}
 		{#key project?.id}

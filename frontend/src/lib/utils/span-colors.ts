@@ -50,9 +50,11 @@ export function spanBarInk(node: SpanNode): string {
 	return node.error ? 'var(--foreground)' : '#10131f';
 }
 
-// So on the hatch the text carries a halo of the card under it, or it is lost against the solid stripes.
-export function spanBarInkHalo(node: SpanNode): string {
-	return node.error ? '0 0 2px var(--card), 0 0 2px var(--card), 0 0 3px var(--card)' : 'none';
+// The hatch is no ground for text, a halo included: text set on a failed bar sits on a chip of the card.
+export function spanBarLabelChip(node: SpanNode): string {
+	return node.error
+		? `background: var(--card); color: ${SPAN_ERROR_COLOR}; padding: 0 4px; border-radius: 3px; line-height: 13px`
+		: '';
 }
 
 export function spanServiceColor(index: number): string {

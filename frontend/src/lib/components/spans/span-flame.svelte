@@ -4,7 +4,7 @@
 		SPAN_ERROR_COLOR,
 		spanBarFill,
 		spanBarInk,
-		spanBarInkHalo,
+		spanBarLabelChip,
 		spanIconColor
 	} from '$lib/utils/span-colors';
 	import {
@@ -117,7 +117,7 @@
 					node.startMs
 				)}%; width: calc({share}% - 1px); min-width: 2px; background: {spanBarFill(
 					node
-				)}; color: {spanBarInk(node)}; text-shadow: {spanBarInkHalo(node)}"
+				)}; color: {spanBarInk(node)}"
 				aria-label="{node.error ? 'Error: ' : ''}{node.label}, {formatSpanMs(node.durMs)}"
 				aria-current={selectedKey === node.key ? 'true' : undefined}
 				data-span-key={node.key}
@@ -129,11 +129,14 @@
 					<SpanTypeIcon type={node.type} kind={node.span.spanKind} class="h-3 w-3 shrink-0" />
 				{/if}
 				{#if px > 56}
-					<span class="truncate text-[11px] font-medium">{node.label}</span>
+					<span class="truncate text-[11px] font-medium" style={spanBarLabelChip(node)}
+						>{node.label}</span
+					>
 				{/if}
 				{#if px > 170}
-					<span class="ml-auto shrink-0 pl-2 text-[10px] opacity-70"
-						>{formatSpanMs(node.durMs)}</span
+					<span
+						class={['ml-auto shrink-0 text-[10px]', node.error ? 'ml-2' : 'pl-2 opacity-70']}
+						style={spanBarLabelChip(node)}>{formatSpanMs(node.durMs)}</span
 					>
 				{/if}
 			</button>

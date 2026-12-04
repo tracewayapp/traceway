@@ -577,7 +577,7 @@
 			<Sheet.Description>
 				Pick what devices record, when they upload what they kept, and which devices this is for.
 			</Sheet.Description>
-			<SdkVersionWarning compact />
+			<SdkVersionWarning />
 		</Sheet.Header>
 
 		<form

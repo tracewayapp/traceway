@@ -83,7 +83,7 @@ export default function LogsPage() {
             eyebrow="Log volume"
             title={
               <>
-                See the spike <em>before you read a line.</em>
+                See which level spiked <em>before you read a single line.</em>
               </>
             }
             description="Every search opens with a bar chart of how many logs matched, stacked by severity. Hover a bar for its counts, click it or drag across a few to zoom in, and watch the chart follow every filter you add."
@@ -108,7 +108,7 @@ export default function LogsPage() {
             eyebrow="Filters"
             title={
               <>
-                Include what matters. <em>Exclude the noise.</em>
+                Quiet down a chatty logger <em>with a single filter.</em>
               </>
             }
             description="Every filter is a pill you can see, edit, and remove. Match a value exactly or by substring, flip either to its negation to mute a chatty logger, check whether a key exists at all, and set a severity threshold to keep a level and everything above it."
@@ -149,7 +149,7 @@ export default function LogsPage() {
             eyebrow="Attribute charts"
             title={
               <>
-                Chart any number <em>your logs already carry.</em>
+                Turn the numbers in your logs <em>into charts.</em>
               </>
             }
             description="Open an attribute's menu and choose Chart values. Traceway draws its average, P50, P95, P99, minimum, maximum, sum or count over time for exactly the logs your filters match, or switches to a distribution with the percentiles marked. Drag across the chart to zoom into a spike."
@@ -174,7 +174,7 @@ export default function LogsPage() {
             eyebrow="Saved filters"
             title={
               <>
-                Name a search once, <em>share it with the team.</em>
+                Save a search once <em>and your whole team can use it.</em>
               </>
             }
             description="Save the filters, search and chart you keep rebuilding under a name. Saved filters belong to the project, so everyone on it gets them, and applying one restores the whole search in a click."
@@ -208,7 +208,7 @@ export default function LogsPage() {
             eyebrow="Live tail"
             title={
               <>
-                Watch logs arrive <em>in realtime</em>
+                Watch new logs come in <em>while you test your app.</em>
               </>
             }
             description="Hit Live and the Logs page becomes a live tail. New records stream in at the top every few seconds, with every active filter still applied, so you can follow one service or one severity while you exercise your system."
@@ -241,7 +241,7 @@ export default function LogsPage() {
             eyebrow="Message templates"
             title={
               <>
-                Structured logs, <em>rendered like structured logs</em>
+                Hover a highlighted value <em>to see where it came from.</em>
               </>
             }
             description="Serilog-style message templates are resolved against each record's attributes. Parameter values are highlighted inline, and hovering one shows the parameter it came from. Placeholders without a matching attribute stay literal, so nothing is hidden."
@@ -266,7 +266,7 @@ export default function LogsPage() {
             eyebrow="Detail"
             title={
               <>
-                Expand any line, <em>pivot on anything</em>
+                Open a log line <em>and filter by what you find in it.</em>
               </>
             }
             description="Click a log to see its raw body, the trace and span that produced it, and every attribute across the resource, scope, and log layers. Each attribute doubles as a filter toggle, so one interesting value becomes a search in a single click."
@@ -285,7 +285,7 @@ export default function LogsPage() {
             eyebrow="Built for correlation"
             title={
               <>
-                Linked to traces. <em>Native to OpenTelemetry.</em>
+                Click a log line <em>to see the request that wrote it.</em>
               </>
             }
           />
@@ -322,7 +322,7 @@ export default function LogsPage() {
       <FinalCTA
         title={
           <>
-            One log. <em>One click to its trace.</em>
+            Connect your OpenTelemetry SDK <em>and start reading logs today.</em>
           </>
         }
         description="Logs are included on every plan, from Starter to Enterprise."

@@ -10,6 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+)
+
+const (
+	pushoverMaxMessageLength = 1024
+	pushoverMaxTitleLength   = 250
 )
 
 type PushoverAdapter struct {
@@ -52,10 +58,10 @@ func (a *PushoverAdapter) form(msg Message) url.Values {
 	form := url.Values{
 		"token":   {a.AppToken},
 		"user":    {a.UserKey},
-		"message": {msg.Body},
+		"message": {pushoverLimit(msg.Body, pushoverMaxMessageLength)},
 	}
 	if msg.Subject != "" {
-		form.Set("title", msg.Subject)
+		form.Set("title", pushoverLimit(msg.Subject, pushoverMaxTitleLength))
 	}
 	if a.Device != "" {
 		form.Set("device", a.Device)
@@ -100,6 +106,15 @@ func (a *PushoverAdapter) form(msg Message) url.Values {
 	}
 
 	return form
+}
+
+// pushoverLimit cuts s to Pushover's limit, which it counts in characters and
+// enforces by rejecting the whole message rather than cutting it.
+func pushoverLimit(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return truncateRunes(s, limit-1) + "…"
 }
 
 func (a *PushoverAdapter) Send(ctx context.Context, msg Message) error {

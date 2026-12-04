@@ -566,34 +566,6 @@
     color: var(--fg-0);
   }
 
-  /* Chips */
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    border-radius: 999px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    color: var(--fg-1);
-    background: var(--ink-3);
-    border: 1px solid var(--hair);
-  }
-  .chip .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--a2);
-    flex-shrink: 0;
-  }
-  .chip.ok .dot {
-    background: var(--ok);
-  }
-  .chip.crit .dot {
-    background: var(--crit);
-  }
-
   /* Cards */
   .surface-card {
     background: var(--ink-1);

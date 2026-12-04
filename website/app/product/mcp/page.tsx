@@ -1,8 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Plug, ShieldCheck, Boxes, Lock } from "lucide-react";
+import { ShieldCheck, Boxes, Lock } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 import { FinalCTA } from "@/components/final-cta";
@@ -91,11 +90,7 @@ export default function McpPage() {
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
           <div className="flex flex-col items-center text-center">
-            <Chip>
-              <Plug className="h-3 w-3 inline mr-1" />
-              MCP Server
-            </Chip>
-            <h1 className="mt-6 max-w-[26ch]">
+            <h1 className="max-w-[26ch]">
               Production context, <em>over MCP.</em>
             </h1>
             <p className="hero-sub text-pretty">

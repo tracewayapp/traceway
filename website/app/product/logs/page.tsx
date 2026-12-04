@@ -1,8 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, ScrollText, Network, Boxes } from "lucide-react";
+import { ArrowRight, Network, Boxes } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { BentoGrid, BentoCell } from "@/components/bento-grid";
@@ -39,11 +38,7 @@ export default function LogsPage() {
         <div className="wrap relative z-10">
           <div className="lg:flex lg:items-center lg:gap-14">
             <div className="shrink-0 lg:w-[44%]">
-              <Chip>
-                <ScrollText className="h-3 w-3 inline mr-1" />
-                Logs
-              </Chip>
-              <h1 className="mt-6">
+              <h1>
                 Every log, <em>with its full trace attached.</em>
               </h1>
               <p className="hero-sub">

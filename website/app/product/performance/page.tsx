@@ -1,8 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, Activity, ChartGantt } from "lucide-react";
+import { ArrowRight, ChartGantt } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -15,11 +14,7 @@ export default function PerformancePage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip>
-            <Activity className="h-3 w-3 inline mr-1" />
-            Performance
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Understand exactly <em>where time is spent.</em>
           </h1>
           <p className="hero-sub">

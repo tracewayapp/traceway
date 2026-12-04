@@ -1,8 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import type { Metadata } from "next";
-import { ArrowRight, Monitor } from "lucide-react";
-import { Chip } from "@/components/chip";
+import { ArrowRight} from "lucide-react";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -50,11 +49,7 @@ export default function RumPage() {
         <div className="wrap relative z-10">
           <div className="lg:flex lg:items-center lg:gap-14">
             <div className="shrink-0 lg:w-[42%]">
-              <Chip>
-                <Monitor className="h-3 w-3 inline mr-1" />
-                Real User Monitoring
-              </Chip>
-              <h1 className="mt-6">
+              <h1>
                 Measure every visit <em>and record only the broken ones.</em>
               </h1>
               <p className="hero-sub">

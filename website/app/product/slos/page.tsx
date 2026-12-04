@@ -1,8 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ArrowRight, Goal } from "lucide-react";
+import { ArrowRight} from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -21,11 +20,7 @@ export default function SlosPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip variant="ok">
-            <Goal className="h-3 w-3 inline mr-1" />
-            SLOs, Error Budgets &amp; Burn-Rate Alerts
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             A threshold says it broke.{" "}
             <em>An objective says how much you can afford.</em>
           </h1>

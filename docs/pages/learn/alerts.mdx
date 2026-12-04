@@ -21,7 +21,7 @@ A rule has nowhere to send its notification until a channel exists, so the chann
 
 The channel is now in the list. The three icons at the end of its row are **Test**, **Edit** and **Delete**. Deleting a channel also deletes every rule attached to it.
 
-<img src="/alerts/channels-list.png" alt="The Channels tab listing two channels, #checkout-alerts of type Slack and Operations email of type Email, both enabled, each with Test, Edit and Delete icons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/channels-list.png" alt="The Channels tab listing three channels, Platform pager of type Escalation policy, #checkout-alerts of type Slack and Operations email of type Email, all enabled, each with Test, Edit and Delete icons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 ## Step 2: Create a rule
 
@@ -39,7 +39,7 @@ A rule watches one condition in this project and notifies its channel when the c
 
 The rule is on as soon as you save it. The icons at the end of its row are **Snooze**, **Disable**, **Edit** and **Delete**.
 
-<img src="/alerts/rules-list.png" alt="The Rules tab listing three rules that all send to Operations email and have status On: checkout-api stopped reporting of type No Data, Checkout p95 above 1 second of type Endpoint P95, and New issue in checkout-api of type New Issue" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/alerts/rules-list.png" alt="The Rules tab listing five rules: Checkout availability is burning fast of type SLO Burn Rate, sending to Platform pager; Checkout availability used 80% of its budget of type SLO Budget Consumed, sending to #checkout-alerts; and three that send to Operations email: checkout-api stopped reporting of type No Data, switched Off, Checkout p95 above 1 second of type Endpoint P95, and New issue in checkout-api of type New Issue. The others have status On, and each row ends with Snooze, Disable or Enable, Edit and Delete icons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 ## Check that it works
 

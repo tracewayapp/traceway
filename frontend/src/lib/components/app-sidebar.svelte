@@ -269,7 +269,7 @@
 	}
 </script>
 
-<Sidebar.Sidebar collapsible="icon" class="dark:border-white/12">
+<Sidebar.Sidebar collapsible="icon" variant="inset" class="dark:border-white/12">
 	<Sidebar.SidebarHeader
 		class="flex items-start overflow-hidden p-4 transition-[padding] duration-200 ease-linear group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-2.5"
 	>

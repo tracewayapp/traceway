@@ -1,4 +1,6 @@
-> 🎉 **Traceway 2.0 is here.** More reliable traces, better OpenTelemetry compatibility, and a clearer picture of your app. [Read the V2 release post →](https://tracewayapp.com/blog/traceway-2-0)
+<p align="center">
+  <a href="https://tracewayapp.com/giving"><img src="./.github/banners/coffee-on-us.png" alt="Your next coffee is on us. Using Traceway, self-hosted or on Cloud? Tell us how it's going and we'll send you a coffee to say thanks. Until January 7, 2027." width="880" /></a>
+</p>
 
 <p align="center">
   <picture>
@@ -60,6 +62,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **RUM**: Core Web Vitals from every visit
 - **Release regressions**: one alert when a release gets slower
 - **Session replay**: web, Flutter, iOS, Android
+- **Visitor paths**: the routes sessions take through your app, step by step
 - **Remote SDK config**: change what clients collect, no new build
 - **AI tracing**: OpenTelemetry GenAI and OpenInference support, with cost, tokens, and latency per model
 - **AI conversations**: chat replay with tool calls, per-user analytics
@@ -80,7 +83,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **SSO**: Google, GitHub, any OIDC provider
 - **Self-hosting**: one container, or ClickHouse at scale
 
-32 products. You were about to buy most of them separately. [See what you stop paying for](#why-traceway).
+33 products. You were about to buy most of them separately. [See what you stop paying for](#why-traceway).
 
 ## Why Traceway
 
@@ -98,7 +101,7 @@ Some of these send an invoice. The rest cost you weekends. One MIT repo replaces
 | ELK Stack, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
 | Grafana Cloud | Dashboards |
 | SpeedCurve | RUM, release regressions |
-| LogRocket, PostHog | Session replay |
+| LogRocket, PostHog | Session replay, visitor paths |
 | Langfuse | AI tracing |
 | Pingdom, Uptime Kuma | Uptime monitors |
 | Statuspage | Status pages |
@@ -234,6 +237,7 @@ Traceway supports both OpenTelemetry GenAI and OpenInference over OTLP/HTTP. Mod
 <tbody>
 <tr>
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/learn/ai-tracing"><img src="./docs/public/otel.png" height="28" alt="OpenTelemetry GenAI" /><br/><b>OTel GenAI</b></a></td>
+<td align="center" width="150"><a href="https://openinf.dev/"><img src="./docs/public/openinference.png" height="28" alt="OpenInference" /><br/><b>OpenInference</b></a></td>
 <td align="center" width="150"><a href="https://docs.tracewayapp.com/client/openrouter"><img src="./docs/public/openrouter.png" height="28" alt="OpenRouter" style="filter: contrast(0.5);" /><br/><b>OpenRouter</b></a></td>
 </tr>
 </tbody>

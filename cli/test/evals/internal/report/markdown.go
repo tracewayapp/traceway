@@ -16,7 +16,7 @@ func Markdown(r *Results) string {
 	h := r.Header
 	title := "Traceway evals"
 	if h.Oracle {
-		title += " (oracle, fake model, $0)"
+		title += " (oracle, no model, $0)"
 	}
 	fmt.Fprintf(&b, "# %s\n\n", title)
 	fmt.Fprintf(&b, "- **Run:** `%s`, started by %s\n", h.RunID, orDash(h.StartedBy))
@@ -35,13 +35,24 @@ func Markdown(r *Results) string {
 	}
 	sort.Strings(models)
 	fmt.Fprintf(&b, "- **Models:** %s\n", strings.Join(models, ", "))
-	// An oracle run costs nothing, so its summary leaves money out.
+	if h.Agent != "" {
+		fmt.Fprintf(&b, "- **Through:** %s and the coding tool each model names\n", h.Agent)
+	}
+	// An oracle run calls no model, so its summary leaves money out.
 	paid := !h.Oracle
-	if paid {
+	switch {
+	case h.Oracle:
+	case h.MaxCostUSD > 0:
+		// A run of the earlier harness, paid through OpenRouter under a cap.
 		fmt.Fprintf(&b, "- **Spend:** $%.2f (judge $%.2f) of a $%.2f cap\n", a.SpendUSD+h.ReplacedSpendUSD, a.JudgeUSD, h.MaxCostUSD)
 		if h.ReplacedSpendUSD > 0 {
 			fmt.Fprintf(&b, "  (including $%.2f spent on runs that a resume ran again)\n", h.ReplacedSpendUSD)
 		}
+	default:
+		// The coding tool's own login paid. The cost is each run's tokens at
+		// the list price in models.yaml, or what the tool reported for a model
+		// without one.
+		fmt.Fprintf(&b, "- **Cost at list price:** $%.2f\n", a.SpendUSD)
 	}
 	var st []string
 	for k, v := range a.Statuses {

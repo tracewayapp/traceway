@@ -1,13 +1,14 @@
 import matter from "gray-matter";
 
 export type ModelKey =
-  | "haiku"
-  | "deepseek-flash"
+  | "fable"
   | "opus"
+  | "haiku"
+  | "astra-6.2"
   | "luna"
-  | "minimax-flash"
-  | "qwen-27b"
-  | "glm";
+  | "deepseek-flash"
+  | "deepseek-flash-opencode"
+  | "qwen-27b";
 
 export type Totals = {
   runs: number;
@@ -16,12 +17,20 @@ export type Totals = {
   notGraded: number;
   costUsd: number;
   costPerRunUsd: number;
-  judgeCostUsd: number;
   avgToolCalls: number;
   avgWallS: number;
+  avgInputTokens: number;
+  avgOutputTokens: number;
   cacheHitRate: number;
-  avgJudge: number | null;
-  judged: number;
+};
+
+// A model's list price in USD per million tokens, which is what turns a run's
+// token counts into its cost.
+export type Price = {
+  input: number;
+  cachedInput: number;
+  cacheWrite: number | null;
+  output: number;
 };
 
 export type Model = {
@@ -31,11 +40,15 @@ export type Model = {
   vendor: string;
   weights: "open" | "proprietary";
   id: string;
-  provider: string;
-  providers: { name: string; runs: number }[];
+  // The coding tool the agent started the model in.
+  tool: string;
+  toolLabel: string;
   reasoningEffort: string;
-  maxTokensPerTurn: number;
+  price: Price | null;
   totals: Totals;
+  // Runs per case. A model run more than once has the pass count of each run.
+  runsPerCase: number;
+  runPasses?: number[];
 };
 
 export type SetupResult = {
@@ -63,7 +76,6 @@ export type CaseRun = {
   firstFailure: string;
   toolCalls: number;
   costUsd: number;
-  judge: number | null;
   wallS: number;
   knownIssue: string | null;
 };
@@ -113,6 +125,10 @@ export type BenchmarkData = {
     title: string;
     date: string;
     commit: string;
+    // The run was made from a checkout with changes that are not in a commit.
+    commitDirty: boolean;
+    agentVersion: string;
+    agentUrl: string;
     parts: RunPart[];
     // The date the stored transcripts were last re-scored, when the page's
     // runs were graded after a grader fix rather than at their own run time.
@@ -124,30 +140,13 @@ export type BenchmarkData = {
     runsPerCase: number;
     totalRuns: number;
     runsPerModel: number;
+    // The cases every model ran.
+    cases: number;
     allGraded: boolean;
-    judge: { id: string; label: string };
   };
   models: Model[];
   suites: { id: string; label: string; cases: number; setups: string[] }[];
   setups: Setup[];
-  comparisons: {
-    skillUplift: {
-      suite: string;
-      model: ModelKey;
-      with: number;
-      without: number;
-      pp: number;
-    }[];
-    cliVsMcp: {
-      suite: string;
-      cliArm: string;
-      mcpArm: string;
-      model: ModelKey;
-      cli: number;
-      mcp: number;
-      pp: number;
-    }[];
-  };
   groups: Group[];
   knownIssues: KnownIssue[];
   cases: BenchmarkCase[];
@@ -157,7 +156,6 @@ export const SECTIONS = {
   summary: "Summary per model",
   passRate: "Pass rate by suite and setup",
   rightAnswer: "Right answer and evidence by suite and setup",
-  comparisons: "Skill uplift and CLI vs MCP",
   groups: "By case group",
   cost: "Cost and efficiency",
   costBySetup: "Cost by suite and setup",
@@ -178,10 +176,9 @@ export const COST_METRICS = {
   perPass: "Cost per passing run",
   toolCalls: "Average tool calls per run",
   wall: "Average wall time per run",
+  inputTokens: "Average input tokens per run",
+  outputTokens: "Average output tokens per run",
   cacheHit: "Cache hit rate (input tokens)",
-  judge: "Average judge score (0-1)",
-  judged: "Runs scored by the judge",
-  judgeSpend: "Judge spend",
 } as const;
 
 type Row = Record<string, string>;
@@ -250,12 +247,6 @@ function fraction(text: string) {
   return { pass: Number(m[1]), runs: Number(m[2]) };
 }
 
-function delta(text: string) {
-  const m = text.match(/^([+-]?\d+)pp \((\d+)% vs (\d+)%\)$/);
-  if (!m) throw new Error(`benchmark markdown: not a difference: "${text}"`);
-  return { pp: Number(m[1]), a: Number(m[2]), b: Number(m[3]) };
-}
-
 function matrixCell(text: string) {
   if (text === "pass") return { kind: "pass" as RunKind, firstFailure: "" };
   const m = text.match(/^fail \(([^)]+)\): ([\s\S]*)$/);
@@ -269,7 +260,13 @@ function matrixCell(text: string) {
 export function parseBenchmark(source: string): BenchmarkData {
   const { data: fm, content } = matter(source);
   const tables = parseTables(content);
-  const fmModels = fm.models as Omit<Model, "totals">[];
+  type FmModel = Omit<Model, "totals" | "price"> & {
+    priceInput?: number;
+    priceCachedInput?: number;
+    priceCacheWrite?: number;
+    priceOutput?: number;
+  };
+  const fmModels = fm.models as FmModel[];
   const keys = fmModels.map((m) => m.key);
   const keyByLabel = Object.fromEntries(fmModels.map((m) => [m.label, m.key]));
   const perModel = <T,>(f: (label: string, key: ModelKey) => T) =>
@@ -286,9 +283,14 @@ export function parseBenchmark(source: string): BenchmarkData {
   const models: Model[] = fmModels.map((m) => {
     const row = summary.find((r) => r.Model === m.label);
     if (!row) throw new Error(`benchmark markdown: no summary row for ${m.label}`);
-    const judge = metric(COST_METRICS.judge, m.label);
+    const { priceInput, priceCachedInput, priceCacheWrite, priceOutput, ...rest } = m;
     return {
-      ...m,
+      ...rest,
+      runsPerCase: Number(m.runsPerCase ?? fm.runsPerCase ?? 1),
+      price:
+        priceInput !== undefined && priceOutput !== undefined
+          ? { input: priceInput, cachedInput: priceCachedInput ?? priceInput, cacheWrite: priceCacheWrite ?? null, output: priceOutput }
+          : null,
       totals: {
         runs: num(cell(row, "Runs")),
         pass: num(cell(row, "Passed")),
@@ -296,12 +298,11 @@ export function parseBenchmark(source: string): BenchmarkData {
         notGraded: num(cell(row, "Not graded")),
         costUsd: num(cell(row, "Agent cost")),
         costPerRunUsd: num(cell(row, "Cost per run")),
-        judgeCostUsd: num(metric(COST_METRICS.judgeSpend, m.label)),
         avgToolCalls: num(metric(COST_METRICS.toolCalls, m.label)),
         avgWallS: num(metric(COST_METRICS.wall, m.label)),
+        avgInputTokens: num(metric(COST_METRICS.inputTokens, m.label)),
+        avgOutputTokens: num(metric(COST_METRICS.outputTokens, m.label)),
         cacheHitRate: num(metric(COST_METRICS.cacheHit, m.label)) / 100,
-        avgJudge: judge === "" ? null : num(judge),
-        judged: num(metric(COST_METRICS.judged, m.label)),
       },
     };
   });
@@ -331,19 +332,6 @@ export function parseBenchmark(source: string): BenchmarkData {
       }),
     };
   });
-
-  const comparisonRows = table(tables, SECTIONS.comparisons).rows;
-  const comparisons: BenchmarkData["comparisons"] = { skillUplift: [], cliVsMcp: [] };
-  for (const r of comparisonRows) {
-    for (const m of fmModels) {
-      const d = delta(cell(r, m.label));
-      if (r.Comparison === "Skill uplift")
-        comparisons.skillUplift.push({ suite: r.Suite, model: m.key, with: d.a, without: d.b, pp: d.pp });
-      else if (r.Comparison === "CLI vs MCP")
-        comparisons.cliVsMcp.push({ suite: r.Suite, cliArm: cell(r, "Setup A"), mcpArm: cell(r, "Setup B"), model: m.key, cli: d.a, mcp: d.b, pp: d.pp });
-      else throw new Error(`benchmark markdown: unknown comparison "${r.Comparison}"`);
-    }
-  }
 
   const groups: Group[] = table(tables, SECTIONS.groups).rows.map((r) => ({
     id: cell(r, "Group"),
@@ -394,7 +382,6 @@ export function parseBenchmark(source: string): BenchmarkData {
       const { kind, firstFailure } = matrixCell(text);
       const d = details.get(`${id}|${arm}|${m.key}`);
       if (!d) throw new Error(`benchmark markdown: no run details for ${id} ${arm} ${m.label}`);
-      const judge = cell(d, "Judge");
       const graders = cell(d, "Failed graders");
       c.runs[m.key][arm] = {
         status: kind === "pass" ? "pass" : "fail",
@@ -403,7 +390,6 @@ export function parseBenchmark(source: string): BenchmarkData {
         firstFailure,
         toolCalls: num(cell(d, "Tool calls")),
         costUsd: num(cell(d, "Agent cost")),
-        judge: judge === "" ? null : num(judge),
         wallS: num(cell(d, "Wall time (s)")),
         knownIssue: cell(d, "Known issue") || null,
       };
@@ -413,7 +399,15 @@ export function parseBenchmark(source: string): BenchmarkData {
   const suites = (fm.suites as { id: string; label: string }[]).map((s) => ({
     ...s,
     cases: cases.filter((c) => c.suite === s.id).length,
-    setups: setups.filter((x) => x.suite === s.id).map((x) => x.arm),
+    // The run columns the matrix has: one per attempt when a model ran a
+    // case more than once ("sre-agent#2"), else the setup itself.
+    setups: [
+      ...new Set(
+        cases
+          .filter((c) => c.suite === s.id)
+          .flatMap((c) => Object.values(c.runs).flatMap((r) => Object.keys(r))),
+      ),
+    ].sort(),
   }));
 
   const totalRuns = models.reduce((n, m) => n + m.totals.runs, 0);
@@ -432,6 +426,9 @@ export function parseBenchmark(source: string): BenchmarkData {
       title: String(fm.title),
       date: String(fm.date),
       commit: String(fm.commit),
+      commitDirty: Boolean(fm.commitDirty),
+      agentVersion: String(fm.agentVersion ?? ""),
+      agentUrl: String(fm.agentUrl ?? ""),
       parts,
       ...(fm.regraded ? { regraded: String(fm.regraded) } : {}),
       cliVersion: String(fm.cliVersion),
@@ -441,15 +438,14 @@ export function parseBenchmark(source: string): BenchmarkData {
       runsPerCase: Number(fm.runsPerCase),
       totalRuns,
       runsPerModel: totalRuns / models.length,
+      cases: cases.length,
       allGraded:
         models.every((m) => m.totals.notGraded === 0) &&
         cases.every((c) => keys.every((k) => Object.values(c.runs[k]).every((x) => x.kind !== "budget"))),
-      judge: fm.judge as { id: string; label: string },
     },
     models,
     suites,
     setups,
-    comparisons,
     groups,
     knownIssues,
     cases,

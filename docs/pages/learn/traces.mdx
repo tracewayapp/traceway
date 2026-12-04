@@ -54,7 +54,7 @@ Each Endpoint / Task / AI Trace row carries an `is_root` flag.
   - A child gen_ai span made inside a request handler.
   - A cross-service inbound HTTP hop where the upstream service propagated `traceparent`.
 
-Non-root rows surface a **Non-root** chip in the dashboard list. On the row's detail page, a **View distributed trace** link jumps to the full picture across all the entities sharing that trace id.
+The Endpoints, Tasks and AI Traces lists show both kinds; their **Root** filter narrows a list to root or non-root rows. On the row's detail page, a **View distributed trace** link jumps to the full picture across all the entities sharing that trace id.
 
 Every OTLP projection keeps the ids of the span it was made from: `trace_id`, `span_id` and `parent_span_id`. Its own row id is derived from the project, the trace and the span, so a retried export produces the same id. Native `/api/report` occurrences keep their SDK UUIDs instead; the API exposes UUID-width span IDs and OTLP export maps them to eight bytes.
 

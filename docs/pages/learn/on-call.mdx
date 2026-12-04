@@ -23,9 +23,9 @@ A team is the group of people who answer for a set of projects. Schedules belong
 3. Enter a **Name** and a **Description**, tick the **Members**, and under **Owned projects** tick the projects this team answers for.
 4. Click **New Team**.
 
-<img src="/on-call/oncall-teams.png" alt="The On-Call page in the sidebar with the Teams tab selected. Two teams are listed with their members, owned projects and number of schedules, and a New Team button sits on the right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-teams.png" alt="The On-Call page with the Teams tab selected. The team Shoply Engineering is listed with its six members, its owned projects Shoply API and Shoply Storefront, and two schedules, and a New Team button sits on the right" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
-<img src="/on-call/oncall-team-dialog.png" alt="The team dialog with a name, a description, four ticked members, their order, and the owned project checkout-api" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-team-dialog.png" alt="The team dialog with a name, a description, the ticked members, their order, and the owned projects Shoply API and Shoply Storefront" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
 A project has at most one owning team. The issue detail page uses that link to show who is on call for the project you are looking at.
 
@@ -55,7 +55,7 @@ A schedule answers one question: who is on call right now. It belongs to a team,
 5. Add more layers if different people cover different hours. A layer further down the list wins where two overlap.
 6. Click **Update Schedule**.
 
-<img src="/on-call/oncall-layer-editor.png" alt="The Schedules tab with the schedule Payments Primary open. The layer editor shows a Business hours layer restricted to Monday 09:00 through Friday 18:00 and a Nights and weekends layer below it, and the timeline underneath shows one row per layer and a combined Schedule row" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-layer-editor.png" alt="The Schedules tab with the schedule Shoply Primary On-Call open. The layer editor shows a Daytime layer handing off daily at 9:00 AM across five members and an Overnight layer restricted to 6:00 PM through 9:00 AM, and the timeline underneath shows one row per layer and a combined Schedule row" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
 The timeline under the editor shows the result. There is one row per layer, and the bottom **Schedule** row is who actually gets paged. Read it for gaps before you move on: where no layer covers a moment, nobody is on call, and an escalation step that targets the schedule reaches nobody.
 
@@ -72,7 +72,7 @@ A policy is the ordered list of who to wake, and how long to wait before moving 
 5. Click **Add Step** for each further level, for example a second schedule and then the whole team.
 6. Set **Repeat** and **Urgency** if you need them (see below), check the **Preview**, and click **New Policy**.
 
-<img src="/on-call/oncall-policy-dialog.png" alt="The policy dialog with three levels: the schedule Payments Primary with 5 minutes, the schedule Payments Secondary with 10 minutes, and the team Payments with 15 minutes. Repeat is 1, Urgency is Auto, and the Preview shows the chain" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-policy-dialog.png" alt="The policy dialog with three levels: the schedule Shoply Primary On-Call with 5 minutes, the schedule Shoply Secondary On-Call with 10 minutes, and the user Maya Torres with 15 minutes. Repeat is 2, Urgency is Auto, and the Preview shows the chain" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
 A target is one of:
 
@@ -173,7 +173,7 @@ To check the rotation without paging anyone, read the timeline of the schedule o
 
 The **Pages** tab is the queue of the current project, and the badge on **On-Call** in the sidebar counts its open pages. For the pages of every project at once, use the organization's [On-Call page](/learn/organization-overview#on-call).
 
-<img src="/on-call/oncall-pages.png" alt="The On-Call page with the Pages tab selected and two pages in the queue, one open and one acknowledged. The On-Call item in the sidebar carries a badge with the number of open pages" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+<img src="/on-call/oncall-pages.png" alt="The On-Call page with the Pages tab selected and one page in the queue: Check “Payments Provider” is down, critical and high urgency, at level 1 of 3 and acknowledged" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
 | Status | Meaning |
 |--------|---------|
@@ -250,7 +250,7 @@ Add an [override](#cover-a-shift-with-an-override) for the dates. It beats the r
 
 An alert rule fires, and instead of sending a message it opens a **page**. The page walks an **escalation policy**. Each step of the policy names targets, and a target resolves to people through a **schedule**, a **team**, or a direct user. Each of those people is then reached through their own **contact methods**, in the order their **notification rules** define.
 
-<img src="/on-call/how-the-pieces-fit-together.svg" alt="An alert rule opens a page, which walks an escalation policy level by level until somebody acknowledges" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/on-call/how-the-pieces-fit-together.svg" alt="An alert rule opens a page, which walks an escalation policy level by level until somebody acknowledges" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', padding: '16px', boxSizing: 'border-box', borderRadius: '8px', background: '#0b0e14' }} />
 
 Two ideas are worth holding onto:
 

@@ -1,8 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, Activity, ChartGantt, Gauge } from "lucide-react";
+import { ArrowRight, ChartGantt } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -15,11 +14,7 @@ export default function PerformancePage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip>
-            <Activity className="h-3 w-3 inline mr-1" />
-            Performance
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Understand exactly <em>where time is spent.</em>
           </h1>
           <p className="hero-sub">
@@ -115,76 +110,30 @@ export default function PerformancePage() {
           />
         </section>
 
-        {/* Apdex + slow threshold */}
-        <section className="wrap py-10">
-          <SectionHead
+        {/* Apdex + expected performance */}
+        <section className="wrap">
+          <FeatureRow
+            reverse
             eyebrow="Apdex-aware"
             title={
               <>
                 Know what counts as <em>slow</em>
               </>
             }
-            description="Set a slow-endpoint threshold globally or per route. Traceway uses it as the apdex anchor, a deliberate knob so /api/health and /api/checkout can be judged on their own terms."
-          />
-          <div
-            className="mt-8 max-w-3xl mx-auto rounded-[12px] p-8"
-            style={{
-              background: "linear-gradient(180deg, var(--ink-3), var(--ink-2))",
-              border: "1px solid var(--hair)",
+            description="Every request is judged against 750ms: faster is satisfied, up to 1.5s is tolerated, and anything slower or a 5xx counts against the endpoint. A route that is slow by design gets an offset and a written reason, so a two second LLM answer is not ranked next to a two second cart."
+            bullets={[
+              "750ms satisfied, 1.5s tolerated, slower or 5xx frustrated",
+              "A per-endpoint offset raises both thresholds",
+              "The reason sits on the endpoint page for the next person",
+              "Offsets feed the Impact Score, so the ranking stays honest",
+            ]}
+            image={{
+              src: "/images/performance-expected-performance.png",
+              alt: "Setting a 2500ms expected performance offset on POST /api/support/chat, with the reason that it streams an LLM answer",
+              width: 1024,
+              height: 820,
             }}
-          >
-            <div className="grid grid-cols-3 gap-6 text-center">
-              <div>
-                <div
-                  className="text-[32px] font-semibold"
-                  style={{ color: "var(--ok)", fontFamily: "var(--font-display)" }}
-                >
-                  ≤ 750ms
-                </div>
-                <div
-                  className="mt-2 text-[11px] uppercase tracking-[0.1em]"
-                  style={{ color: "var(--fg-2)", fontFamily: "var(--font-mono)" }}
-                >
-                  Good
-                </div>
-              </div>
-              <div>
-                <div
-                  className="text-[32px] font-semibold"
-                  style={{ color: "var(--a4)", fontFamily: "var(--font-display)" }}
-                >
-                  ≤ 1500ms
-                </div>
-                <div
-                  className="mt-2 text-[11px] uppercase tracking-[0.1em]"
-                  style={{ color: "var(--fg-2)", fontFamily: "var(--font-mono)" }}
-                >
-                  Tolerable
-                </div>
-              </div>
-              <div>
-                <div
-                  className="text-[32px] font-semibold"
-                  style={{ color: "var(--crit)", fontFamily: "var(--font-display)" }}
-                >
-                  &gt; 1500ms
-                </div>
-                <div
-                  className="mt-2 text-[11px] uppercase tracking-[0.1em]"
-                  style={{ color: "var(--fg-2)", fontFamily: "var(--font-mono)" }}
-                >
-                  Bad or 5xx
-                </div>
-              </div>
-            </div>
-            <div
-              className="mt-6 pt-6 text-center text-sm flex items-center justify-center gap-3"
-              style={{ borderTop: "1px solid var(--hair)", color: "var(--fg-2)" }}
-            >
-              <Gauge className="h-4 w-4" style={{ color: "var(--a2)" }} />
-              Override per endpoint via the slow threshold UI
-            </div>
-          </div>
+          />
         </section>
       </div>
 

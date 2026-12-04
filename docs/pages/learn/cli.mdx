@@ -420,49 +420,9 @@ The URL and username of each profile are in `~/.config/traceway/config.json`, wh
 
 The CLI is built to be run by an agent through its shell tool: output is JSON when piped, errors have stable identifiers and exit codes, and no command ever waits for input.
 
-**Install the skill** that teaches the agent the commands and how to investigate with them:
+To connect a coding agent, the MCP server is the easier path: one address, no install, and the skills come with it. See [Connect an AI Agent](/learn/ai-agents). For an agent that does not load skills over MCP, [Skills without MCP](/learn/skills) installs the `traceway` skill, which teaches the agent these commands.
 
-<Tabs items={['Any agent', 'Claude Code plugin']}>
-<Tabs.Tab>
-
-```bash
-npx skills add tracewayapp/skills --skill traceway
-```
-
-Works with Claude Code, Cursor, Codex and every other agent that reads `SKILL.md`. `--all` in place of `--skill traceway` installs all four Traceway skills.
-
-You invoke it as `/traceway`.
-
-</Tabs.Tab>
-<Tabs.Tab>
-
-```
-/plugin marketplace add tracewayapp/skills
-/plugin install tw@traceway
-```
-
-You invoke it as `/tw:traceway`.
-
-</Tabs.Tab>
-</Tabs>
-
-Then ask in plain language:
-
-```
-/traceway what's broken in prod?
-```
-
-```
-/traceway debug https://cloud.tracewayapp.com/issues/3f9a1c2b7d4e5f60
-```
-
-```
-/traceway perf POST /api/checkout got slow this afternoon
-```
-
-The agent runs the read commands, follows the evidence from the issue to the trace and the logs, and reports what it found. It uses your login from step 2, so log in yourself first.
-
-**MCP server.** `traceway mcp` serves the same reads as an MCP server on stdio for clients like Claude Code, Claude Desktop and Cursor, with the CLI's login and selected project. Every Traceway instance also hosts the server at `/mcp`, which needs no install. See [MCP Server](/learn/mcp) for both, and for running `traceway mcp` without a login, with `TRACEWAY_URL` and `TRACEWAY_TOKEN`.
+**MCP server on stdio.** `traceway mcp` runs the same server locally, with the CLI's login and selected project. See [Run the server locally](/learn/mcp#run-the-server-locally-with-the-cli), also for running it without a login, with `TRACEWAY_URL` and `TRACEWAY_TOKEN`.
 
 ## Scripts and CI
 

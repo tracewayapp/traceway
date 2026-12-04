@@ -65,15 +65,19 @@ The pages are grouped the same way as the sidebar, and within a group each page 
 - [Monitors](/learn/monitors): checks that probe your service from outside, and public status pages.
 - [Incidents & Post-Mortems](/learn/incidents): status updates while an outage lasts and the post-mortem after it.
 
-**AI Agents & CLI**: let a coding agent or a script work with Traceway.
+**AI Agents**: let a coding agent work with Traceway.
 
-- [Setup Skill](/learn/setup-skill): have your coding agent instrument a repository.
-- [CLI](/learn/cli): read production data from a terminal or a script.
-- [CLI Authentication](/learn/cli-auth): every way to log in, and tokens for jobs without a browser.
-- [MCP Server](/learn/mcp): connect Claude Code, Cursor and other MCP clients.
+- [Connect an AI Agent](/learn/ai-agents): add one URL to Claude Code, Cursor or any MCP client, and it reads production and gets the Traceway skills.
+- [Set Up with an Agent](/learn/setup-skill): have your coding agent instrument a repository.
 - [Agent Write Access](/learn/agent-write-access): let an agent acknowledge pages, archive issues and change configuration.
+- [MCP Reference](/learn/mcp): every tool, prompt and resource, local servers and tokens for CI.
 - [Auto-Fix](/learn/auto-fix): turn a new error into a pull request from your repository's GitHub Actions.
 - [AI SRE Agent](/learn/ai-sre-agent): answer new errors with pull requests from a machine you control.
 - [AI SRE BENCH](/learn/agent-benchmarks): the open benchmark of how well models diagnose incidents, fix code and carry out operational tasks.
+
+**CLI**: work with Traceway from a terminal or a script.
+
+- [CLI](/learn/cli): read production data from a terminal or a script.
+- [CLI Authentication](/learn/cli-auth): every way to log in, and tokens for jobs without a browser.
 
 Sending data is covered in the **Docs** tab: [OpenTelemetry](/client/otel) for backends, including the [OTel Agent](/client/otel/host-agent) for host metrics and the [Kubernetes](/client/otel/kubernetes) collectors, and the browser and mobile SDK guides. Running your own instance, with [SSO](/server/sso), [pre-configuration](/server/preconfigure), [embedded mode](/server/embedded-mode) and [hardware requirements](/server/hardware-requirements), is covered in [Self Host](/server).

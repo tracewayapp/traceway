@@ -1,8 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ArrowRight, Radar } from "lucide-react";
+import { ArrowRight} from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -21,11 +20,7 @@ export default function MonitorsPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip variant="ok">
-            <Radar className="h-3 w-3 inline mr-1" />
-            Uptime Monitors, Status Pages &amp; Incident Management
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Telemetry sees inside. <em>Monitors check from outside.</em>
           </h1>
           <p className="hero-sub">

@@ -23,25 +23,24 @@ lint:
 vulncheck:
     govulncheck ./...
 
-# Skill and MCP evals (test/evals). Manual only: none of these recipes is part
-# of check, test or default, and paid runs belong in the CLI Evals workflow.
-# See test/evals/README.md.
+# The agent benchmark (test/evals). Every case runs through traceway-sre-agent
+# (../traceway-ai-sre-agent), which the recipes find through --agent-bin,
+# TWEVALS_SRE_AGENT or PATH. Manual only: none of these recipes is part of
+# check, test or default. See test/evals/README.md.
 
-# Free: harness tests plus every case's oracle trajectory, with the fake model.
-eval-harness:
-    cd test/evals && go test ./... && go run ./cmd/twevals oracle --all
+# Free: harness tests plus every case's oracle, played through the agent with
+# a scripted stand-in for the coding tool. No model is called.
+eval-harness *args:
+    cd test/evals && go test ./... && go run ./cmd/twevals oracle --all {{args}}
 
-# Free: the dispatch matrix and a live-price cost estimate.
+# Free: what a run would start.
 eval-plan *args:
-    cd test/evals && go run ./cmd/twevals plan {{args}}
+    cd test/evals && go run ./cmd/twevals run --plan {{args}}
 
-# Start a paid run in GitHub (you still approve the evals environment gate).
-eval-dispatch *args:
-    gh workflow run cli-evals.yml {{args}}
-
-# Paid, local, for harness development only: asks you to type yes on a
-# terminal, and refuses to run without one.
-eval-local *args:
+# Starts a coding tool (Codex or Claude Code) on its own login for every
+# selected case. Local only: asks you to type yes on a terminal, and refuses
+# to run without one or in CI.
+eval-run *args:
     cd test/evals && go run ./cmd/twevals run {{args}}
 
 # Boot and seed one case and keep it running for review in the dashboard.
@@ -51,9 +50,15 @@ eval-env case:
 # Regenerate the published skills (skills/ and plugins/tw-write/skills/) from
 # the knowledge chunks in pkg/mcpserver/knowledge and the templates in
 # pkg/skills, and copy the hand-written skills/traceway-setup into
-# pkg/skills/setup for the MCP server to embed.
+# pkg/skills/setup for the MCP server to embed. These are the CLI flavor; the
+# MCP flavor is built at run time and checked by go test.
 gen-skills:
     go run ./tools/skillgen
+
+# Write the MCP flavor (the skills and traceway://knowledge resources the MCP
+# servers serve) into a directory outside the repository, for review.
+gen-skills-mcp dir:
+    go run ./tools/skillgen -mcp {{dir}}
 
 # Fail if the committed skills, or the copy of skills/traceway-setup in
 # pkg/skills/setup, have drifted from their sources. Generates into a temp dir

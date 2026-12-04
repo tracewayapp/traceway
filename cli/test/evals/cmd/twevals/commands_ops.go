@@ -21,16 +21,14 @@ import (
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/seed"
 )
 
-func mergeResume(prev, now []*runner.Result) ([]*runner.Result, float64) {
+// mergeRuns adds the runs of a second invocation into the same folder: a
+// run that ran again replaces its earlier result.
+func mergeRuns(prev, now []*runner.Result) []*runner.Result {
 	byKey := map[string]*runner.Result{}
 	for _, r := range prev {
 		byKey[r.Key()] = r
 	}
-	replaced := 0.0
 	for _, r := range now {
-		if old, ok := byKey[r.Key()]; ok {
-			replaced += old.Metrics.CostUSD + old.Metrics.JudgeCostUSD
-		}
 		byKey[r.Key()] = r
 	}
 	out := make([]*runner.Result, 0, len(byKey))
@@ -38,7 +36,7 @@ func mergeResume(prev, now []*runner.Result) ([]*runner.Result, float64) {
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
-	return out, replaced
+	return out
 }
 
 // sandboxImage builds the container image when the selection needs it (the

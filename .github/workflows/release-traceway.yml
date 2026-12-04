@@ -127,10 +127,21 @@ jobs:
           echo "Generated $POST:"
           cat "$POST"
 
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+
+      # Without this, importers of the backend module resolve whatever cli
+      # version backend/go.mod last named, however old.
+      - name: Pin the cli module to this release
+        run: ./scripts/pin-cli-version.sh "${{ inputs.version }}"
+
       - name: Commit release
         run: |
           git add backend/static/frontend/ website/content/blog/
           git add -A backend/
+          git add cli/test/contract/go.mod examples/devtesting-embedded/go.mod examples/embedded-backend-otel/go.mod
           git commit -m "release: backend v${{ inputs.version }}"
 
       - name: Tag release
@@ -162,11 +173,6 @@ jobs:
           gh release create "backend/v${{ inputs.version }}" \
             --title "Backend v${{ inputs.version }}" \
             --notes "$NOTES"
-
-      - name: Set up Go for runner binaries
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: backend/go.mod
 
       # traceway-runner executes browser synthetic checks on user
       # infrastructure (SYNTHETICS_BROWSER_MODE=remote); distributed as plain

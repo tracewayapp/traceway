@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,9 +20,6 @@ import (
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/catalog"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/env"
 	"github.com/tracewayapp/traceway/cli/test/evals/internal/grade"
-	"github.com/tracewayapp/traceway/cli/test/evals/internal/ops"
-	"github.com/tracewayapp/traceway/cli/test/evals/internal/record"
-	"github.com/tracewayapp/traceway/cli/test/evals/internal/tools"
 )
 
 // EnsureSandboxImage builds testdata/sandbox-image once per Dockerfile hash
@@ -108,34 +104,38 @@ func setupEnv(c *catalog.Case, inst *env.Instance, projects []env.Project, port 
 	return out, nil
 }
 
-func startContainerShell(ctx context.Context, opt Options, work string, surf surface) (*ContainerShell, error) {
+// startShell opens the shell the verify step runs in: a container when the
+// sandbox image is there, else the host, which is allowed when the commands
+// are the case's own (an oracle run) or the run already let the tool work on
+// the host unconfined.
+func startShell(ctx context.Context, opt Options, work, cliBin string, vars []string, hostOK bool) (*ContainerShell, error) {
 	if opt.SandboxImage == "" {
-		if !opt.Oracle {
-			return nil, fmt.Errorf("the setup suite needs Docker and the sandbox image (a model's commands never run on the host)")
+		if !opt.Oracle && !hostOK {
+			return nil, fmt.Errorf("the setup suite needs Docker and the sandbox image, or --permission-mode bypass")
 		}
 		bin := filepath.Join(filepath.Dir(work), ".twevals-bin")
 		if err := os.MkdirAll(bin, 0o755); err != nil {
 			return nil, err
 		}
 		_ = os.Remove(filepath.Join(bin, "traceway"))
-		if err := os.Symlink(surf.cliBin, filepath.Join(bin, "traceway")); err != nil {
+		if err := os.Symlink(cliBin, filepath.Join(bin, "traceway")); err != nil {
 			return nil, err
 		}
 		home := filepath.Join(filepath.Dir(work), ".twevals-home")
 		_ = os.MkdirAll(home, 0o755)
-		return &ContainerShell{host: true, dir: work, timeout: 10 * time.Minute, env: surf.containerEnv,
+		return &ContainerShell{host: true, dir: work, timeout: 10 * time.Minute, env: vars,
 			path: bin + string(os.PathListSeparator) + os.Getenv("PATH")}, nil
 	}
-	name := "twevals-" + filepath.Base(filepath.Dir(filepath.Dir(work))) + "-" + strconv.FormatInt(time.Now().UnixNano()%1e9, 36)
+	name := "twevals-" + filepath.Base(filepath.Dir(work)) + "-" + strconv.FormatInt(time.Now().UnixNano()%1e9, 36)
 	args := []string{"run", "-d", "--rm", "--name", name, "--network", "host",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-e", "HOME=/tmp/home", "-e", "GOPATH=/tmp/go", "-e", "GOCACHE=/tmp/gocache", "-e", "npm_config_cache=/tmp/npm",
-		"-v", work + ":/work", "-v", surf.cliBin + ":/usr/local/bin/traceway:ro", "-w", "/work",
+		"-v", work + ":/work", "-v", cliBin + ":/usr/local/bin/traceway:ro", "-w", "/work",
 		opt.SandboxImage, "sh", "-c", "mkdir -p /tmp/home && sleep infinity"}
 	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("docker run: %w: %s", err, out)
 	}
-	return &ContainerShell{name: name, timeout: 10 * time.Minute, env: surf.containerEnv}, nil
+	return &ContainerShell{name: name, timeout: 10 * time.Minute, env: vars}, nil
 }
 
 // Close removes the container (on the host: kills every process group the
@@ -156,12 +156,6 @@ func (c *ContainerShell) Close() {
 	_ = exec.Command("docker", "rm", "-f", c.name).Run()
 }
 
-// Spec describes the tool.
-func (c *ContainerShell) Spec() tools.Spec {
-	return tools.Spec{Name: "shell", Description: "Run a bash command in the repository (the current directory) on the developer's machine. go, node, npm, python3, pip, git, curl and the traceway CLI are installed; package registries are reachable. Start long-running processes in the background (nohup ... &). Output is capped at 30000 characters.",
-		Parameters: map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string", "description": "The command line to run."}}, "required": []string{"command"}, "additionalProperties": false}}
-}
-
 // Exec runs a command in the container.
 func (c *ContainerShell) Exec(ctx context.Context, cmdline string, timeout time.Duration) (string, int) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -172,7 +166,7 @@ func (c *ContainerShell) Exec(ctx context.Context, cmdline string, timeout time.
 		cmd.Dir = c.dir
 		home := filepath.Join(filepath.Dir(c.dir), ".twevals-home")
 		cmd.Env = append([]string{"HOME=" + home, "PATH=" + c.path, "TZ=UTC", "LANG=C.UTF-8", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local"}, c.env...)
-		for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE", "GOPROXY"} {
+		for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE", "GOPROXY", "GOTMPDIR", "TMPDIR"} {
 			if v := os.Getenv(k); v != "" {
 				cmd.Env = append(cmd.Env, k+"="+v)
 			}
@@ -223,62 +217,13 @@ func (c *ContainerShell) Exec(ctx context.Context, cmdline string, timeout time.
 	return out.String(), code
 }
 
-// Call runs one command line.
-func (c *ContainerShell) Call(ctx context.Context, raw json.RawMessage) tools.Result {
-	var in struct {
-		Command string `json:"command"`
-	}
-	if err := json.Unmarshal(raw, &in); err != nil || strings.TrimSpace(in.Command) == "" {
-		return tools.Result{Output: "error: command is required"}
-	}
-	out, code := c.Exec(ctx, in.Command, c.timeout)
-	if code != 0 {
-		out += fmt.Sprintf("\n[exit status %d]", code)
-	}
-	capped, trunc := tools.Cap(out)
-	return tools.Result{Output: capped, OK: code == 0, Truncated: trunc, Ops: staticOps(in.Command, code, out)}
-}
-
-// staticOps records the traceway invocations a command line contains.
-func staticOps(cmdline string, code int, output string) []record.OpRecord {
-	inv, err := ops.Invocations(cmdline)
-	if err != nil {
-		return nil
-	}
-	var out []record.OpRecord
-	for _, words := range inv {
-		if words[0] == "traceway" || words[0] == "traceway-write" {
-			out = append(out, record.OpRecord{Op: ops.ParseCLI(words[1:]), Argv: words, Exit: code, OK: code == 0, Output: output})
-		}
-		// The setup skill's default plan path submits with curl; record it
-		// as the same operation as `traceway setup apply`.
-		if words[0] == "curl" && submitsSetupPlan(words) {
-			out = append(out, record.OpRecord{Op: ops.Op{Op: "setup.apply", Args: map[string]any{"via": "curl"}}, Argv: words, Exit: code, OK: code == 0, Output: output})
-		}
-	}
-	return out
-}
-
-func submitsSetupPlan(words []string) bool {
-	hasPlan, isPut := false, false
-	for i, w := range words {
-		if strings.Contains(w, "/api/setup/plan") {
-			hasPlan = true
-		}
-		if (w == "-X" || w == "--request") && i+1 < len(words) && strings.EqualFold(words[i+1], "PUT") || strings.EqualFold(w, "-XPUT") {
-			isPut = true
-		}
-	}
-	return hasPlan && isPut
-}
-
 // verifySetup builds and starts the instrumented app in a fresh container
 // against the backend, then hits its routes, so the state grader can check
 // that telemetry actually arrived.
-func verifySetup(ctx context.Context, opt Options, c *catalog.Case, work string, inst *env.Instance, projects []env.Project, surf surface) *grade.Verdict {
+func verifySetup(ctx context.Context, opt Options, c *catalog.Case, work, cliBin string, vars []string, hostOK bool) *grade.Verdict {
 	v := &grade.Verdict{Grader: "setup_verify", Gating: true, Pass: true}
 	vs := c.Setup.Verify
-	cs, err := startContainerShell(ctx, opt, work, surf)
+	cs, err := startShell(ctx, opt, work, cliBin, vars, hostOK)
 	if err != nil {
 		v.Pass, v.Failures = false, []string{err.Error()}
 		return v

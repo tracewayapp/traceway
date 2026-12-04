@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,56 +14,68 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Model is one OpenRouter model as configured in models.yaml.
+// Model is one model as traceway-sre-agent runs it: through a coding tool
+// that is installed and logged in on the machine (models.yaml).
 type Model struct {
-	// Key is the short name used on the command line (opus, astra, judge).
+	// Key is the short name used on the command line (astra-6.2, opus).
 	Key string `yaml:"-"`
-	// ID is the pinned OpenRouter model id. Never a floating alias.
-	ID       string   `yaml:"id"`
-	Label    string   `yaml:"label"`
-	Provider Provider `yaml:"provider"`
-	// Caching is "anthropic" (explicit cache_control breakpoints) or
-	// "automatic" (provider-side prefix caching, keep the prefix stable).
-	Caching string `yaml:"caching"`
-	// ReasoningEffort is sent as reasoning.effort when the model lists
-	// "reasoning" in its supported_parameters. Empty disables it.
-	ReasoningEffort string `yaml:"reasoning_effort"`
-	// MaxTokensPerTurn caps one completion.
-	MaxTokensPerTurn int      `yaml:"max_tokens_per_turn"`
-	Temperature      *float64 `yaml:"temperature"`
-	// Estimate is the per-run token envelope used by the preflight until
-	// baseline.json carries measured averages.
-	Estimate Estimate `yaml:"estimate"`
-	// FallbackPrice (USD per million tokens) is used when the live price
-	// list cannot be fetched. The preflight says when it fell back.
-	FallbackPrice Price `yaml:"fallback_price"`
+	// Tool is the agent's agent.tool: codex, claude-code or opencode.
+	Tool string `yaml:"tool"`
+	// Model is passed to the tool as is. Never a floating alias.
+	Model string `yaml:"model"`
+	Label string `yaml:"label"`
+	// Effort is the tool's reasoning effort. Empty uses the tool's default.
+	Effort string `yaml:"effort"`
+	// ExtraArgs are appended to the tool's command line (agent.extra_args).
+	ExtraArgs []string `yaml:"extra_args"`
+	// SchemaInPrompt runs a Codex model without --output-schema and gives it
+	// the answer's schema in the prompt (agent.structured_output: false).
+	// Some providers behind a custom model provider constrain every response
+	// to the schema, so the model could never call a tool.
+	SchemaInPrompt bool `yaml:"schema_in_prompt"`
+	// Env is added to the environment the agent and the tool run in, for
+	// settings a tool takes only from there (OpenCode's switches that keep
+	// the user's own skills and config out).
+	Env map[string]string `yaml:"env"`
+	// Price is the model's list price. A run's cost is its token counts
+	// times these, whatever login paid for it. Without a price, the cost is
+	// what the coding tool reported, which for Codex is nothing.
+	Price *Price `yaml:"price"`
 }
 
-// Provider is OpenRouter's provider routing block.
-type Provider struct {
-	Order          []string `yaml:"order" json:"order,omitempty"`
-	AllowFallbacks *bool    `yaml:"allow_fallbacks" json:"allow_fallbacks,omitempty"`
-}
-
-// Estimate is a per-run token envelope.
-type Estimate struct {
-	InputTokens    [2]int  `yaml:"input_tokens"`
-	CachedFraction float64 `yaml:"cached_fraction"`
-	OutputTokens   [2]int  `yaml:"output_tokens"`
-}
-
-// Price is USD per million tokens.
+// Price is a model's API list price in USD per million tokens.
 type Price struct {
-	Prompt     float64 `yaml:"prompt" json:"prompt"`
-	Completion float64 `yaml:"completion" json:"completion"`
-	CacheRead  float64 `yaml:"cache_read" json:"cacheRead"`
-	CacheWrite float64 `yaml:"cache_write" json:"cacheWrite"`
+	Input       float64 `yaml:"input"`
+	CachedInput float64 `yaml:"cached_input"`
+	// CacheWrite is the price of input tokens written to the prompt cache.
+	// Zero means they cost the same as other input tokens.
+	CacheWrite float64 `yaml:"cache_write"`
+	Output     float64 `yaml:"output"`
+	// Source says where the numbers come from and when they were read.
+	Source string `yaml:"source"`
 }
+
+// Cost prices a run's tokens. input counts every input token, of which cached
+// were read from the prompt cache and cacheWrite were written to it. Reasoning
+// tokens are output tokens and are already in output.
+func (p *Price) Cost(input, cached, cacheWrite, output int) float64 {
+	fresh := input - cached - cacheWrite
+	if fresh < 0 {
+		fresh = 0
+	}
+	write := p.CacheWrite
+	if write == 0 {
+		write = p.Input
+	}
+	return (float64(fresh)*p.Input + float64(cached)*p.CachedInput + float64(cacheWrite)*write + float64(output)*p.Output) / 1e6
+}
+
+// ID names the tool and the model, the way results record them.
+func (m *Model) ID() string { return m.Tool + "/" + m.Model }
 
 // Models is models.yaml.
 type Models struct {
-	Agents map[string]*Model `yaml:"agents"`
-	Judge  *Model            `yaml:"judge"`
+	Models map[string]*Model `yaml:"models"`
 	// Digest is the SHA-256 of the file, recorded in every results header.
 	Digest string `yaml:"-"`
 }
@@ -82,73 +95,69 @@ func LoadModels(root string) (*Models, error) {
 	}
 	sum := sha256.Sum256(raw)
 	m.Digest = hex.EncodeToString(sum[:])
-	for k, a := range m.Agents {
+	for k, a := range m.Models {
 		a.Key = k
-	}
-	if m.Judge != nil {
-		m.Judge.Key = "judge"
 	}
 	return &m, m.validate()
 }
 
 func (m *Models) validate() error {
-	all := []*Model{}
-	for _, a := range m.Agents {
-		all = append(all, a)
+	if len(m.Models) == 0 {
+		return fmt.Errorf("models.yaml: models is empty")
 	}
-	if m.Judge == nil {
-		return fmt.Errorf("models.yaml: judge is required")
-	}
-	all = append(all, m.Judge)
-	for _, a := range all {
-		if a.ID == "" || !strings.Contains(a.ID, "/") {
-			return fmt.Errorf("models.yaml: %s: id must be a provider/model OpenRouter id", a.Key)
+	for _, key := range m.Keys() {
+		a := m.Models[key]
+		if a.Tool != "codex" && a.Tool != "claude-code" && a.Tool != "opencode" {
+			return fmt.Errorf("models.yaml: %s: tool must be codex, claude-code or opencode", key)
 		}
-		if strings.HasPrefix(a.ID, "~") || strings.HasSuffix(a.ID, "latest") || strings.Contains(a.ID, ":") {
-			return fmt.Errorf("models.yaml: %s: %q is a floating alias or variant; pin an exact id", a.Key, a.ID)
+		if a.Model == "" || strings.HasSuffix(a.Model, "latest") || floatingAliases[a.Model] {
+			return fmt.Errorf("models.yaml: %s: model must be an exact model id, not an alias", key)
 		}
-		switch a.Caching {
-		case "anthropic", "automatic", "none":
-		default:
-			return fmt.Errorf("models.yaml: %s: caching must be anthropic, automatic or none", a.Key)
+		if a.Label == "" {
+			return fmt.Errorf("models.yaml: %s: label is required", key)
+		}
+		if p := a.Price; p != nil && (p.Input <= 0 || p.Output <= 0 || p.CachedInput < 0 || p.CacheWrite < 0 || p.Source == "" ||
+			!finite(p.Input, p.CachedInput, p.CacheWrite, p.Output)) {
+			return fmt.Errorf("models.yaml: %s: price needs finite input, output and cache rates and a source", key)
 		}
 	}
 	return nil
 }
 
-// Agent returns the agent model by key.
-func (m *Models) Agent(key string) (*Model, error) {
-	a, ok := m.Agents[key]
-	if !ok {
-		return nil, fmt.Errorf("unknown model %q (models.yaml has %s)", key, strings.Join(m.AgentKeys(), ", "))
+// floatingAliases are model names a coding tool resolves to whichever
+// version is current, so a result under one would not say what it measured.
+var floatingAliases = map[string]bool{"opus": true, "sonnet": true, "haiku": true, "fable": true, "default": true}
+
+func finite(xs ...float64) bool {
+	for _, x := range xs {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return false
+		}
 	}
-	return a, nil
+	return true
 }
 
-// AgentKeys returns the configured agent keys, sorted.
-func (m *Models) AgentKeys() []string {
-	keys := make([]string, 0, len(m.Agents))
-	for k := range m.Agents {
+// Keys returns the configured model keys, sorted.
+func (m *Models) Keys() []string {
+	keys := make([]string, 0, len(m.Models))
+	for k := range m.Models {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	return keys
 }
 
-// ParseModelList splits "opus,astra" and checks every key exists.
+// ParseModelList splits "astra-6.2,opus" and checks every key exists.
 func (m *Models) ParseModelList(s string) ([]*Model, error) {
 	var out []*Model
 	for _, k := range strings.Split(s, ",") {
 		k = strings.TrimSpace(k)
-		if k == "" {
+		if k == "" || slices.ContainsFunc(out, func(x *Model) bool { return x.Key == k }) {
 			continue
 		}
-		a, err := m.Agent(k)
-		if err != nil {
-			return nil, err
-		}
-		if slices.ContainsFunc(out, func(x *Model) bool { return x.Key == k }) {
-			continue
+		a, ok := m.Models[k]
+		if !ok {
+			return nil, fmt.Errorf("unknown model %q (models.yaml has %s)", k, strings.Join(m.Keys(), ", "))
 		}
 		out = append(out, a)
 	}

@@ -3,7 +3,6 @@ suite: debug
 title: iOS app traps when customers open live chat in Help
 tags: [mobile, ios, swift]
 seed: debug/ios-force-unwrap
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: An NSInternalInconsistencyException from the cart's collection-view batch updates (CartViewController.apply) is older, rare and on every version; the Help crash is a SIGTRAP that starts with 3.12.0.
 workspace: {repo: shop-ios}

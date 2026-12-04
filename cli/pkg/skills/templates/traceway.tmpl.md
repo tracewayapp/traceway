@@ -1,10 +1,15 @@
 ---
 name: traceway
+<!-- cli -->
 description: 'Operate a Traceway observability instance through the traceway CLI: log in, query exceptions, logs, endpoints, and metrics, investigate browser RUM and release regressions, and debug production issues down to root cause. Use when the user invokes /traceway with a subcommand, e.g. "/traceway login", "/traceway debug issue HASH", "/traceway what''s broken in prod", or whenever they want to investigate errors, crashes, slowness, or logs from an app monitored by Traceway.'
+<!-- mcp -->
+description: 'Investigate a Traceway observability instance through the tools of its MCP server: query exceptions, logs, endpoints, sessions, traces and metrics, investigate browser RUM and release regressions, and debug production issues down to root cause. Use when the user invokes the traceway skill with a request such as "debug issue HASH", "perf GET /api/checkout" or "what''s broken in prod", or whenever they want to investigate errors, crashes, slowness, or logs from an app monitored by Traceway.'
+<!-- end -->
 ---
 
 # Traceway
 
+<!-- cli -->
 Drive a Traceway instance from the terminal with the `traceway` CLI. The first word of the argument decides the flow:
 
 | Invocation | Flow |
@@ -101,8 +106,27 @@ The selected project is used implicitly by all subsequent commands.
 
 For Web Vitals, frontend release regressions, affected users or slow browser journeys, read [rum.md](rum.md) first. It covers distributions, segments, SLOs, session exemplars and the current CLI/MCP limitations. Do not route a browser experience question solely through backend endpoint latency.
 
+<!-- mcp -->
+Investigate the Traceway instance this MCP server is connected to, with its tools. The connection is already authenticated, so there is nothing to install or log in to. The first word of the argument decides the flow:
+
+| Argument | Flow |
+|---|---|
+| `debug <issue ref or bug description>` | **Debug**: read `traceway://knowledge/debug-flow` and follow it to root cause |
+| `perf <endpoint or symptom>` | **Performance**: read `traceway://knowledge/performance`, the investigation loop and the bottleneck checklist, and follow it |
+| A pasted alert notification | Read `traceway://knowledge/notifications`, then debug or investigate what it reports |
+| Anything else | **Query**: answer the observability question with the read tools (below) |
+| No argument | Ask what they want: debug an issue, investigate slowness, or run a query |
+
+- A pasted dashboard URL: `traceway://knowledge/url-resolution` maps each route to its tool and time window. By-id tools need the record's timestamp; `traceway://knowledge/timestamps` says where to find it.
+- Browser experience (Web Vitals, frontend release regressions, affected users, slow browser journeys): read `traceway://knowledge/learn/rum` first. Do not route it only through backend endpoint latency.
+- The read server (`/mcp`) only reads. Changes (archive issues, acknowledge or resolve pages, snooze alerts, run monitors, write post-mortems, create or change SLOs, change remote SDK config rules) need the write server (`/mcp/write`) and its `traceway-write` skill.
+- How a part of Traceway works (schedules, escalation, status pages, alert rules, impact score and the rest): the `traceway-learn` skill.
+- A `token_expired` or other authentication error means this connection's credential no longer works. The error carries a hint that names the fix for how this server was started: follow it. For a remote server that is re-approving the Traceway MCP server in the client (in Claude Code, `/mcp`). Never ask for a password.
+
+<!-- end -->
 ## Flow: Query
 
+<!-- cli -->
 For free-form requests ("what's broken in prod?", "is /api/checkout slow?", "show errors for service X"), use the read commands directly. Backend latency or slowness routes to the Performance flow above; browser experience routes to the RUM reference.
 
 ### Command reference
@@ -139,4 +163,10 @@ The by-id `show`/`occurrence` commands take their id from a dashboard URL, a not
 
 Not implemented yet (do not fabricate flags; point the user at the web UI): `list` verbs for `tasks` / `ai-traces` / `traces` (only by-id `show` exists for those), and `metrics list`. Metric discovery is available as `metrics discover`.
 
+<!-- mcp -->
+For free-form requests ("what's broken in prod?", "is /api/checkout slow?", "show errors for service X"), call the read tools directly. Backend latency or slowness routes to the Performance flow; browser experience routes to `traceway://knowledge/learn/rum`.
+
+Tasks, AI traces and distributed traces have by-id tools only (`get_task`, `get_ai_trace`, `get_trace`); their lists are dashboard pages, so point the user there. Discover metric names with `discover_metrics`.
+
+<!-- end -->
 {{include "query-recipes.md"}}

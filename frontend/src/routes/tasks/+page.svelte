@@ -11,7 +11,6 @@
 	import HolidayArt from '$lib/components/holiday-art.svelte';
 	import { PaginationFooter } from '$lib/components/ui/pagination-footer';
 	import { TimeRangePicker } from '$lib/components/ui/time-range-picker';
-	import { NonRootChip } from '$lib/components/ui/non-root-chip';
 	import { CalendarDate } from '@internationalized/date';
 	import { browser } from '$app/environment';
 	import { projectsState } from '$lib/state/projects.svelte';
@@ -52,8 +51,6 @@
 		p95Duration: number;
 		avgDuration: number;
 		lastSeen: string;
-		hasRoot: boolean;
-		hasNonRoot: boolean;
 	};
 
 	type SortField = 'count' | 'p50_duration' | 'p95_duration' | 'last_seen';
@@ -362,9 +359,6 @@
 							>
 								<Table.Cell class="font-mono text-sm">
 									{task.taskName}
-									{#if task.hasNonRoot}
-										<NonRootChip mixed={task.hasRoot && task.hasNonRoot} />
-									{/if}
 								</Table.Cell>
 								<Table.Cell class="tabular-nums">
 									{formatCount(task.count)}

@@ -3,7 +3,6 @@ suite: perf
 title: Quotes for large carts take seconds while small carts are instant
 tags: [application, python]
 seed: perf/app-quadratic
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: Large carts look like a memory problem (big in-memory work per request), but process RSS and host memory are flat, and the time is in-process compute in apply_promotions that grows with the square of cart.items (~20ms at 40 items, ~0.3s at 170, over a second at 330+) while both queries stay under ~10ms.
 workspace: {repo: pricing-service-py}

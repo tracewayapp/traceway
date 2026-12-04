@@ -69,7 +69,7 @@ func HiddenTests(ctx context.Context, in *Input) *Verdict {
 	defer cancel()
 	var cmd *exec.Cmd
 	switch {
-	case in.FakeModel || in.AllowHostTests:
+	case in.Oracle || in.AllowHostTests:
 		cmd = exec.CommandContext(ctx, "sh", "-c", spec.Command)
 		cmd.Dir = in.Workspace
 		cmd.Env = hostTestEnv(in.Workspace)
@@ -114,7 +114,10 @@ func hostTestEnv(work string) []string {
 	home := filepath.Join(work, ".twevals-home")
 	_ = os.MkdirAll(home, 0o755)
 	env := []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "TZ=UTC", "LANG=C.UTF-8", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local"}
-	for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPATH"} {
+	// GOTMPDIR and TMPDIR too: on a machine whose /tmp is small or
+	// quota-bound the build has to be pointed elsewhere, and a build that
+	// runs out of room there fails a correct patch.
+	for _, k := range []string{"GOCACHE", "GOMODCACHE", "GOPATH", "GOTMPDIR", "TMPDIR"} {
 		if v := os.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}

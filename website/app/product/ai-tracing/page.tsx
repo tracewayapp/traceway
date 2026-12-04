@@ -1,8 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, DollarSign, MessageSquareText, BarChart3, Workflow } from "lucide-react";
+import { ArrowRight, DollarSign, MessageSquareText, BarChart3} from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -16,11 +15,7 @@ export default function AiTracingPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip>
-            <Workflow className="h-3 w-3 inline mr-1" />
-            AI Tracing
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             See every AI call, <em>its cost, and its conversation.</em>
           </h1>
           <p className="hero-sub">

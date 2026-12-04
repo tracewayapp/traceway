@@ -3,7 +3,6 @@ suite: perf
 title: The retention report loads every event of the range into the JVM heap
 tags: [application, java]
 seed: perf/app-large-alloc
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The JVM looks like the culprit (old generation jumping from ~0.6GB to 3GB+ and young collections jumping from ~3 to 20-30 a minute with ~40ms average pauses), but that only happens while a retention request runs, the collections add up to about a second of a request that takes several, the heap falls back to ~0.6GB after each one (no leak), and every other endpoint on the same JVM keeps its normal p99. The allocation is the endpoint's own work.
 workspace: {repo: insights-api-java}

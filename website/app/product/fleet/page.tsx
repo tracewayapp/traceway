@@ -1,8 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ArrowRight, Boxes } from "lucide-react";
+import { ArrowRight} from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { Eyebrow } from "@/components/eyebrow";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
@@ -23,11 +22,7 @@ export default function FleetPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip variant="ok">
-            <Boxes className="h-3 w-3 inline mr-1" />
-            Organization Overview &amp; Kubernetes
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Ten projects. Sixty machines. <em>One page.</em>
           </h1>
           <p className="hero-sub">

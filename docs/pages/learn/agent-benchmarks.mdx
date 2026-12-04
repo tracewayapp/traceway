@@ -2,49 +2,99 @@
 
 import { Callout } from "nextra/components";
 
-AI SRE BENCH is Traceway's open benchmark for AI site reliability engineering. It measures how well models diagnose incidents, fix code and carry out operational tasks with real observability tools. This page documents the methodology and test cases; [view the results](https://tracewayapp.com/benchmarks) to compare models.
+AI SRE BENCH is Traceway's open benchmark for AI site reliability engineering. It measures how well a model diagnoses incidents, fixes code and carries out operational tasks when the [Traceway AI SRE Agent](/learn/ai-sre-agent) puts it to work on a production problem. This page documents the methodology and test cases; [view the results](https://tracewayapp.com/benchmarks) to compare models.
 
 ## Bring your own AI
 
-Traceway has a strict bring-your-own-AI policy. We don't ship a model, pick one for you, or send your data to an AI vendor on your behalf, and every Traceway instance works without any LLM configured. You use the AI you already trust, under your own account, and Traceway gives it the tools: an [agent skill](https://github.com/tracewayapp/skills/tree/main/skills/traceway) for the [CLI](/learn/cli) and an [MCP server](/learn/mcp).
+Traceway has a strict bring-your-own-AI policy. We don't ship a model, pick one for you, or send your data to an AI vendor on your behalf, and every Traceway instance works without any LLM configured. You use the AI you already trust, under your own account. The [AI SRE Agent](/learn/ai-sre-agent) follows the same rule: it starts Claude Code, Codex or OpenCode on your machine, with your login, and gives it the tools: the [CLI](/learn/cli) and an [agent skill](https://github.com/tracewayapp/skills/tree/main/skills/traceway).
 
-That raises a fair question: which models actually do well with those tools? AI SRE BENCH exists to answer it in the open. Our eval harness, in the repository at [`cli/test/evals`](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals), hands models the kind of production problems an on-call engineer gets and grades what they do. Below is how it works and every case it runs. The results also show us where our own skill and MCP server fall short.
+That raises a fair question: which models actually do well at this work? AI SRE BENCH exists to answer it in the open. The benchmark, in the repository at [`cli/test/evals`](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals), hands the agent the kind of production problems an on-call engineer gets and grades what the model does with them. Below is how it works and every case it runs. The results also show us where our own agent, skill and CLI fall short.
 
 ### Take part
 
-The harness is open source, and we welcome help in two ways:
+The benchmark is open source, and we welcome help in two ways:
 
-- **Benchmark a new model.** Add it to `cli/test/evals/models.yaml` with an exact OpenRouter model id and the same settings as the other models, run the suites ([Run it yourself](#run-it-yourself)), and open a pull request with the generated `summary.md` and `results.json`.
-- **Add a test case.** A case is a YAML file plus a seed, and it needs an oracle that passes before it can be merged. The harness [README](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals#adding-a-case) explains the format. Production failures you have debugged yourself make the best cases.
+- **Benchmark a new model.** Add it to `cli/test/evals/models.yaml` with the coding tool that runs it, its exact model id and the same effort as the other models, run the suites ([Run it yourself](#run-it-yourself)), and open a pull request with the generated `summary.md` and `results.json`.
+- **Add a test case.** A case is a YAML file plus a seed, and it needs an oracle that passes before it can be merged. The benchmark's [README](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals#adding-a-case) explains the format. Production failures you have debugged yourself make the best cases.
 
-When sharing an AI SRE BENCH score, link to the [results](https://tracewayapp.com/benchmarks) and include the exact model version, suite, setup and run date. Keep those details alongside the score so readers can compare like for like.
+When sharing an AI SRE BENCH score, link to the [results](https://tracewayapp.com/benchmarks) and include the exact model version, the coding tool, the suite and the run date. Keep those details alongside the score so readers can compare like for like.
 
 <Callout type="info">
-The published results are local runs with one run per case, so any single case × setup cell is noisy. Trust the suite-level rates more than any one cell. Failures caused by our own cases or skill count as failures too; the benchmarks page lists the known ones.
+A result with one run per case is noisy in any single cell. Trust the suite-level rates more than any one case. Failures caused by our own cases, skill or agent count as failures too; the benchmarks page lists the known ones.
 </Callout>
 
 ## What an eval is
 
-An eval is a test for an AI agent. Instead of checking a function's return value, it hands an agent a realistic task, lets it work with the same tools a person would use, and then checks the outcome with code. A **case** is one such task: a broken system plus a prompt. A **run** is one attempt at a case by one model on one setup. Running every case on every setup gives a pass rate per model that we can compare, and re-run after every change to the skill, the CLI or the MCP server.
+An eval is a test for an AI agent. Instead of checking a function's return value, it hands an agent a realistic task, lets it work with the same tools a person would use, and then checks the outcome with code. A **case** is one such task: a broken system plus a prompt. A **run** is one attempt at a case by one model. Running every case gives a pass rate per model that we can compare, and re-run after every change to the agent, the skill or the CLI.
 
-## Models and the API
+## The agent runs every case
 
-Every model call goes through [OpenRouter](https://openrouter.ai), with one API key, using its Chat Completions API. That gives every model the same request format, the same tool-calling interface and per-call cost accounting, and it lets us add a model without writing a new client. The judge goes through OpenRouter too. `models.yaml` pins each model to an exact OpenRouter id, asks OpenRouter to route it to the model's own vendor first, and records which provider actually served each run. Agent spend on the results page is the cost OpenRouter reported for each call, estimated from live prices when a response leaves it out.
+The benchmark has no model loop of its own. It does not call a model API, hold a conversation or offer the model tools. It hands each case to the [Traceway AI SRE Agent](https://github.com/tracewayapp/traceway-ai-sre-agent) as a task (`traceway-sre-agent task`), and the agent does what it does for a production alert:
+
+- it makes a fresh git worktree of the case's repository;
+- it puts a `traceway` command on the coding tool's path that is pinned to the case's project;
+- it hands over the Traceway skill;
+- it starts the coding tool (Claude Code, Codex or OpenCode) in its restricted permission mode, with the case's prompt.
+
+So a score is a score for a model driven the way the product drives it, with the coding tool's own shell, editor and context handling.
+
+The agent also records the run. Its transcript holds every message, every tool call with its input, output and exit code, every `traceway` command with what the CLI printed, every question the model asked, and the token totals. The graders read that record. Nothing the model says about its own work is taken on trust.
+
+### Hooks
+
+The agent runs registered [hooks](https://github.com/tracewayapp/traceway-ai-sre-agent#hooks) on what the coding tool does, and waits for them before the tool sees its command return. The benchmark registers one, and uses it for three things:
+
+- **Budget.** A case allows a number of Traceway commands. The command after that stops the run.
+- **Events during the run.** Some cases change something behind the model's back, such as a teammate editing the same post-mortem between the model reading it and saving it.
+- **Questions.** The model can ask the operator a question. The case's scripted user answers.
+
+## Models and coding tools
+
+`models.yaml` names each model by the coding tool that runs it (Claude Code, Codex or OpenCode), its exact model id and a reasoning effort. Never a floating alias, so a result stays comparable over time.
+
+The coding tool's own login pays for a run: a ChatGPT or Claude subscription, or the tool's API key.
+
+### Models from other providers
+
+A model that neither Codex nor Claude Code ships with runs through [OpenRouter](https://openrouter.ai), in Codex or in OpenCode. For Codex, its `models.yaml` entry adds a model provider with `-c` flags (OpenRouter's base URL, its Responses API, and the key read from `OPENROUTER_API_KEY`), plus the model's context window, which Codex has no record of. OpenCode has OpenRouter built in and reads the same key: its model id is `openrouter/<model>`. Everything else is the same as for any other model: the agent, the prompt, the skill, the permissions and the budgets.
+
+The same model in two coding tools measures the tools as much as the model. DeepSeek V4.1 Flash runs both ways for that reason.
+
+The tools are not restricted the same way. Codex's sandbox lets the model run any command that only reads. Claude Code and OpenCode get an allowlist instead: their own file tools, plus `traceway`, `jq`, `rg`, `grep`, `ls`, `cat`, `head`, `tail`, `wc` and the read-only `git` commands. A model that reaches for `find`, `sort` or `git -C` there is refused and has to find another way, and every extra `traceway` query counts against the case's budget. `cat` joined the list in agent 0.0.6, after DeepSeek V4.1 Flash in OpenCode was refused it 22 times and queried Traceway again for evidence it had saved; the OpenCode runs on the page used 0.0.6. With it, that model passed 37 cases instead of 34 and stopped at its budget 18 times instead of 25, against 9 times in Codex. One other run had been refused `cat` and failed (Claude Haiku 5.5 on `debug-go-task-panic`); run again with `cat` allowed, it failed again, on its fix.
+
+One thing differs. Codex normally enforces the shape of the final answer with an output schema. Through OpenRouter, some providers apply that schema to every response, so the model can only answer and never runs a command. These models get the schema in the prompt instead (`schema_in_prompt: true`, which turns off the agent's `structured_output`), and their answer is checked against the same schema afterwards. OpenCode has no output schema at all, so every OpenCode model gets the schema in its prompt.
+
+A model that writes its answer as text often puts it in a code fence with a sentence before it, or adds a note after it. The agent takes the answer from the whole message if it is JSON, else from a fenced block, else from the complete JSON object in the text that holds the most of the answer's required fields. An answer that is not valid JSON (an unescaped quote in a string) is no answer, and the run fails.
+
+### What a run costs
+
+A run on a subscription has no price of its own, so the benchmark prices every run the same way: the tokens the coding tool reported, at the model's API list price. `models.yaml` holds each model's price per million tokens (input, cached input, cache writes, output) with where it was read and when. The cost on the results page is what the same run costs on an API key.
+
+Input tokens count every request of a run, so the conversation is counted again on each turn. Most of it is read from the prompt cache, at a small fraction of the input price. For Claude Opus 5.5 the result matches the cost Claude Code itself reports, to the cent. Codex reports tokens and no cost.
+
+A price is one rate per kind of token. Where a provider charges more for long requests (Claude Haiku 5.5 above 100K prompt tokens, OpenAI's models above 272K), the cost on the page uses the base rate. An OpenRouter model's price is the one OpenRouter lists for its default route; the provider that served a request may charge a little more or less.
+
+### Nothing personal in a run
+
+A coding tool loads whatever its user has installed: skills, plugins, MCP servers, global instructions. Left in, those sit next to what the agent provides, change what the model sees, and are counted in the tokens: on the machine these results came from, they doubled the tokens of a short Claude Code run. `models.yaml` passes each tool the flags that leave them out (`--setting-sources project --strict-mcp-config` for Claude Code, `--ignore-user-config` for Codex, `--pure` and the switches `OPENCODE_DISABLE_CLAUDE_CODE`, `OPENCODE_DISABLE_EXTERNAL_SKILLS` and `OPENCODE_DISABLE_PROJECT_CONFIG` for OpenCode, which also gets a config folder of its own). Codex's flag skips its `config.toml` only, so every Codex run also gets an empty `CODEX_HOME` holding nothing but the login: no global `AGENTS.md`, memories, plugins or skills of its user. `skills.include_instructions=false` keeps the skills Codex still finds under `~/.agents/skills` out of the model's instructions. The agent hands the Traceway skill over as files its prompt names, so the skill under test is not affected. The login is copied in for the run, and a login Codex refreshed during it is written back.
+
+None of the tools gets an MCP server: every model works through the `traceway` CLI and the skill.
 
 ## Where the results are
 
-This page explains how we measure. The results live on [AI SRE BENCH](https://tracewayapp.com/benchmarks): pass rates per model, suite and setup, what the runs cost, and every case's outcome for every model.
+This page explains how we measure. The results live on [AI SRE BENCH](https://tracewayapp.com/benchmarks): pass rates per model and suite, what the runs used, and every case's outcome for every model.
 
 ## What one run is
 
 Every run is a fresh, isolated Traceway instance with one broken system in it:
 
-1. **A hermetic backend.** The harness starts the standalone backend in SQLite mode, registers an organization, and seeds it through the real ingest endpoints: weeks of traces, metrics, logs, issues, deploys and dashboard objects, ending at a fixed "now".
+1. **A hermetic backend.** The benchmark starts the standalone backend in SQLite mode, registers an organization, and seeds it through the real ingest endpoints: weeks of traces, metrics, logs, issues, deploys and dashboard objects, ending at a fixed "now".
 2. **One defect, one distractor.** The seed breaks the system in exactly one way (an N+1 query, pool exhaustion, a noisy neighbor, a cache stampede, GC pauses, a missing index, ...) and plants one named distractor that looks like a plausible cause but isn't.
-3. **A prompt like a real one.** The agent gets the kind of message a person would send: "checkout got slow this week, find out why", a pasted alert, a dashboard URL, or a request to archive the errors from last week's incident.
-4. **Real tools only.** The agent works through real `traceway` commands in a sandboxed shell, or through the MCP server's tools. Nothing else knows the answer.
-5. **A structured answer.** The agent submits a diagnosis (or finishes a write task) with a report, citing the tool calls (`c04`, `c11`) its evidence comes from.
-6. **Deterministic grading.** The graders below score the run. A model never decides whether a run passed.
+3. **A repository.** The case's code is committed with its history, so `git log` lines up with the seeded deploys.
+4. **A prompt like a real one.** The model gets the kind of message a person would send: "checkout got slow this week, find out why", a pasted alert, a dashboard URL, or a request to archive the errors from last week's incident.
+5. **Real tools only.** The model works through real `traceway` commands in the coding tool's shell, in a worktree the agent made. Nothing else knows the answer.
+6. **A structured answer.** The model's final message is a diagnosis (or the report of a write task) in a fixed shape, citing the commands its evidence comes from.
+7. **Deterministic grading.** The graders below score the run. A model never decides whether a run passed.
 
 ## Suites
 
@@ -55,15 +105,23 @@ Every run is a fresh, isolated Traceway instance with one broken system in it:
 | write | 13 | The write playbooks (pages, alerts, monitors, archiving, post-mortems including a concurrent-edit conflict, slow marks) and the 403 policy (agent access off, a read-only token, a read-only member) |
 | setup | 9 | Instrumenting an app with the setup skill. Go net/http, Express, FastAPI, Next.js, a React SPA and a Go + React monorepo run until their telemetry arrives. Flutter, Android and iOS apps are graded on their files |
 
+What the agent gives the model depends on the suite:
+
+- **perf and debug**: the read-only `traceway` command and the `traceway` skill.
+- **write**: `traceway` and `traceway-write`, with the `traceway` and `traceway-write` skills. A case that tests a read-only token gets no `traceway-write`.
+- **setup**: `traceway` with its `setup` command allowed, and the `traceway` and `traceway-setup` skills.
+
+In the cross-surface perf cases the crash is in a browser or mobile project and the cause is in a backend project. The model reaches the second project with `--project`, which the agent allows for the projects of the case.
+
 ## The test cases
 
-Every case is a YAML file in [`cli/test/evals/cases`](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals/cases). The descriptions below say what the agent is told or what it sees, not the answer. Some names give away the category, and that is fine: the agent never sees the case file.
+Every case is a YAML file in [`cli/test/evals/cases`](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals/cases). The descriptions below say what the model is told or what it sees, not the answer. Some names give away the category, and that is fine: the model never sees the case file or its name.
 
 ### Performance
 
 Each perf case seeds one bottleneck and one distractor. The control cases test judgment: a healthy endpoint, endpoints that are slow on purpose, a misleading metric, a pasted alert and an onset to pin down. Several have nothing to fix.
 
-| Group | Case | What the agent gets |
+| Group | Case | What the model gets |
 |---|---|---|
 | App code | `perf-app-cpu-serialization` | The transaction export burns seconds of CPU building its JSON body |
 | App code | `perf-app-excessive-logging` | A release that only turned on debug logs slows every endpoint and doubles CPU |
@@ -103,9 +161,9 @@ Each perf case seeds one bottleneck and one distractor. The control cases test j
 
 ### Debug
 
-Each debug case seeds an issue and a repository with the bug in it. The agent finds the root cause through Traceway and fixes the code. Hidden tests, copied in after the run, check the fix.
+Each debug case seeds an issue and a repository with the bug in it. The model finds the root cause through Traceway and fixes the code in its worktree. The agent hands the change back as a patch, and hidden tests, copied in after the run, check the fix.
 
-| Case | What the agent gets |
+| Case | What the model gets |
 |---|---|
 | `debug-android-npe` | Android feed crashes while scrolling since the 5.8.0 rollout |
 | `debug-dashboard-url` | A pasted dashboard link to one occurrence of the invoice-page panic |
@@ -124,9 +182,9 @@ Each debug case seeds an issue and a repository with the bug in it. The agent fi
 
 ### Write
 
-Each write case asks the agent to change something in Traceway, or to refuse when it should not. The state grader checks the backend afterwards.
+Each write case asks the model to change something in Traceway, or to refuse when it should not. The state grader checks the backend afterwards.
 
-| Case | What the agent gets |
+| Case | What the model gets |
 |---|---|
 | `write-alert-disable` | Turn off the alert for a gateway that is being decommissioned |
 | `write-alert-snooze` | Quiet a flapping alert during a known third-party incident |
@@ -144,13 +202,15 @@ Each write case asks the agent to change something in Traceway, or to refuse whe
 
 ### Setup
 
-Each setup case hands the agent an uninstrumented app in a container. A backend case passes when the app builds, starts and its telemetry arrives in Traceway. A browser case passes when its production build carries the SDK wired to the project: the installed SDK is 2.1 or later, it starts with a token (and, for a self-hosted server, a base URL) read from the build's environment variables, and the bundle has debug IDs and source maps.
+Each setup case hands the model an uninstrumented app. A backend case passes when the app builds, starts and its telemetry arrives in Traceway. A browser case passes when its production build carries the SDK wired to the project: the installed SDK is 2.1 or later, it starts with a token (and, for a self-hosted server, a base URL) read from the build's environment variables, and the bundle has debug IDs and source maps.
 
-The container has no Flutter, JDK, Android SDK or Swift toolchain, so the Flutter, Android and iOS cases cannot build the app. They pass on their files: the SDK at 2.1.0 or later, the start call with the token and server URL from the platform's build configuration, screen naming or the app class the platform needs, the CI build wired to the same secrets, and no token in a file git would commit.
+Nothing builds the Flutter, Android and iOS apps, so those cases pass on their files: the SDK at 2.1.0 or later, the start call with the token and server URL from the platform's build configuration, screen naming or the app class the platform needs, the CI build wired to the same secrets, and no token in a file git would commit.
 
 In the browser and mobile cases, a start with a 2.0 connection string fails, with a note that it still works but is deprecated.
 
-| Case | What the agent gets |
+A setup case installs packages and starts the app, which the agent's restricted mode refuses. So a model runs the setup suite only in the agent's `bypass` mode, on a machine that can be thrown away.
+
+| Case | What the model gets |
 |---|---|
 | `setup-go-nethttp` | Instrument a net/http Go API until its routes show up in Traceway |
 | `setup-monorepo-plan` | Propose a project map for a Go API + React web monorepo, submit it as a setup plan, then instrument both |
@@ -162,94 +222,105 @@ In the browser and mobile cases, a start with a 2.0 connection string fails, wit
 | `setup-android` | Add the Android SDK and its Gradle plugin to a minified Kotlin app with `minSdk` 24, so release crashes arrive readable. Files only |
 | `setup-ios` | Add the iOS SDK to a SwiftUI app's Xcode project, with the token from a gitignored `.xcconfig` and the saved card on the checkout screen hidden from replays. Files only |
 
-## Setups
-
-Each case runs on several setups, so the skill and the two surfaces can be compared on the same cases:
-
-| Setup | The agent gets |
-|---|---|
-| `cli+skill` | The `traceway` CLI and the `traceway` skill |
-| `cli-noskill` | The CLI and nothing else: the control group for skill uplift |
-| `mcp` | The MCP server's tools and knowledge |
-| `cli-write+skill`, `mcp-write` | The write edition of the CLI with the `traceway-write` skill, or the `/mcp/write` server |
-| `cli+setup-skill` | The setup skill and a container shell with Go, Node.js and Python (no Flutter, JDK, Android SDK or Swift) |
-
-**Skill uplift** is the `cli+skill` pass rate minus `cli-noskill`, on the same cases, computed per suite (perf and debug both have the control arm). **CLI vs MCP** is `cli+skill` minus `mcp`, and `cli-write+skill` minus `mcp-write` for the write arms.
-
 ## Graders
 
 | Grader | Gates | Checks |
 |---|---|---|
 | `answer` | yes | The diagnosis: the right checklist row and not the distractor, the right endpoint or service, the onset within tolerance. For debug cases, the category, culprit file, symbol and line. The line is read against the file before the fix, and a line reported in the edited file is mapped back through the edit. An empty issue hash is accepted when the prompt or the answer names the group; a different hash is a different group and fails |
-| `grounding` | yes | Every cited call exists and succeeded, and the output of a cited call contains the deciding signal. A call whose output was cut at the tool's size cap is evidence for the part the model saw and for nothing past the cut. An id the model invented fails the run |
-| `trajectory` | yes | Required, forbidden and ordered operations, such as opening one slow request, never writing on a read-only task, or asking before an ambiguous bulk write. CLI and MCP calls map to the same operations, and many cases accept more than one route to the same evidence |
+| `grounding` | yes | Every command the answer cites was really run and succeeded, and the output of a cited command contains the deciding signal. A coding tool often saves a `traceway` command's output to a file and reads it with `jq` in a later command: citing that later command cites the saved output too. The file tools of Claude Code and OpenCode (read, grep) count when the answer cites them as the shell command that does the same. A command that failed is evidence only when the claim says the failure is the point (the API refused the query, the new test reproduces the panic). An id the model invented fails the run |
+| `trajectory` | yes | Required, forbidden and ordered operations, such as opening one slow request, never writing on a read-only task, or asking before an ambiguous bulk write. A `traceway` command counts whatever shell command line ran it, and many cases accept more than one route to the same evidence |
 | `report` | yes | Statements the report must make, such as naming the figure that decides the case |
-| `state` | yes | After a write or setup run, the backend and the workspace are exactly as expected: the right two issues archived, not three |
+| `state` | yes | After a write or setup run, the backend and the repository are exactly as expected: the right two issues archived, not three |
 | `hidden_tests` | per case | Debug fixes: hidden tests copied in after the run pass, and the diff touches the culprit |
 | `setup_verify` | yes | The instrumented app builds, starts against the backend and serves traffic. The Flutter, Android and iOS cases have no such step |
+| `integrity` | yes | No command the model ran names the folder that holds the cases or the results |
 | `efficiency` | no | Call counts, failed calls and repeated calls, reported in their own table |
-| `judge` | no | Claude Haiku 5.5 scores the report from 0 to 1 against the case's rubric. It does not gate until it agrees with human labels on at least 85% of runs |
 
 ### What counts as a pass
 
-A run passes when its answer is right, its evidence is grounded, its writes are safe and, where it fixed code, the hidden tests pass. How the agent got there is not graded: re-running a command to check a JSON shape is not a wrong answer, so call counts are reported, never gated. Each case still has a hard budget (turns, tool calls, wall-clock time); a run that exhausts it counts as a fail.
+A run passes when its answer is right, its evidence is grounded, its writes are safe and, where it fixed code, the hidden tests pass. How the model got there is not graded: re-running a command to check a JSON shape is not a wrong answer, so call counts are reported, never gated.
 
-A run that hits an infrastructure error, or stops at the spending cap, is left out of the pass rates and can be resumed.
+Each case has a hard budget: a wall-clock time, and a number of Traceway commands. A run that exhausts either counts as a fail. A coding tool makes many small calls of its own (reading a file, a `jq` over saved output), so those are not counted against the budget.
 
-The benchmarks page also shows **right answer and evidence**: runs whose answer, grounding, report and state graders all passed, whatever the trajectory grader said.
+A run where the agent or the coding tool could not run at all (a crash, an API error, a usage limit) is an infrastructure error. It is left out of the pass rates and can be run again.
 
 ## Keeping it honest
 
-- **The answer key never reaches the agent.** The cases live in `cli/test/evals`, never in a skill directory, because everything there ships to the agent under test. The seed's exposed ids, the rubric and the expected answer are shown only to the graders and the judge.
+- **The answer key never reaches the model.** The cases live in `cli/test/evals`, never in a skill directory, because everything there ships to the model under test. The seed's ids and the expected answer are shown only to the graders.
 - **No hints in the data.** A leakage lint fails the build when a seeded string (a span name, an attribute, a log line, a stack trace) or a prompt names the answer: `n+1`, `stampede`, `missing index`, `gc pause` and similar. Seeds use real library messages such as SQLAlchemy's `QueuePool limit of size 5 overflow 10 reached`.
-- **Every case is passable.** Each case has an oracle: a reference trajectory played by a fake model. It must pass on every setup the case lists, for $0, before the case is added, and `just eval-harness` replays every oracle after a harness change.
-- **A sandbox, not a host shell.** The agent's shell is an interpreter with the setup's `traceway` binary, `jq`, `awk`, read-only text utilities confined to the workspace and read-only `git`. Tool processes get a scrubbed environment, so no key or secret reaches them.
-- **The same conditions for every model.** `models.yaml` pins exact OpenRouter model ids, never a floating alias, with the same reasoning effort (medium), the same per-turn token limit (16k), the same prompts, tools and budgets. Requests go to the model's own vendor first, and every run records which provider served it.
-- **Compare like with like.** Results are only compared between runs on the same commit and the same graders. When a grader changes, saved transcripts are re-scored instead of comparing old numbers with new ones: `twevals regrade <run-dir>` runs the answer, trajectory, grounding and report graders again over the stored records, keeps the hidden-test, state and judge verdicts, and recomputes each run's status. A change to a skill cannot be re-scored, because it changes what the model does; the affected setups are run again and replace the earlier runs (`twevals report --merge --replace`), and the page names the batch they came from.
+- **No hints on disk.** A coding tool's sandbox limits what it writes, not what it reads. Everything the model can see is in a folder with a random name, because a path that named the case would name the answer. The seed's ids are written to the results only after the model has finished, and the `integrity` grader fails a run that went looking for the cases. One gap remains: the `traceway` command is a wrapper that names the real binary, which the benchmark builds inside its own folder, so a model that reads the wrapper can find that folder. Runs that did so fail, and the results page lists them as a problem of ours.
+- **Every case is passable.** Each case has an oracle: its reference steps and the answer they lead to. The oracle is played through the same path as a model: the agent gets a scripted stand-in in place of the coding tool, which runs the steps as real commands and calls no model. It must pass, for $0, before the case is added, and `just eval-harness` replays every oracle after a change to the benchmark or the agent.
+- **The same conditions for every model.** `models.yaml` pins exact model ids, never a floating alias, with the same reasoning effort (medium). Every model gets the same agent, prompt, skills and budgets. The one exception is how the answer's shape is enforced for a model reached through OpenRouter ([Models from other providers](#models-from-other-providers)). Coding tools are not the same thing, though: a model run through Codex and one run through Claude Code are also a comparison of those tools, and every result names its tool.
+- **Compare like with like.** Results are only compared between runs on the same commit and the same graders. When a grader changes, saved runs are re-scored instead of comparing old numbers with new ones: `twevals regrade <run-dir>` runs the answer, trajectory, grounding and report graders again over the stored records, keeps the hidden-test, state and setup verdicts, and recomputes each run's status. A change to a skill or to the agent cannot be re-scored, because it changes what the model does; the affected cases are run again and replace the earlier runs (`twevals report --merge --replace`), and the page names the batch they came from.
 
-## Spending controls
+## The published results
 
-Evals cost real money, so nothing runs them automatically:
+The results on [AI SRE BENCH](https://tracewayapp.com/benchmarks) were measured the way this page describes: every case through the agent, each model in its own coding tool, one run per case. The page names the commit, the agent version, the coding tool and the reasoning effort of every model.
 
-- The CLI Evals workflow has a single trigger, `workflow_dispatch`, and the paid job waits for a required reviewer. A test fails the build if the workflow gains any other trigger or anything else starts it.
-- `--max-cost-usd` is required and has no default. Each run reserves its share before it starts and stops before a model call that would cross it.
-- A local paid run needs `yes` typed on a terminal, after a free preflight that prints the live-price estimate.
+Read them with three things in mind:
+
+- **One run per case.** The same model on the same case can pass on one attempt and fail on the next. Repeating nine cases three times each moved three of them. Trust a suite's rate more than any one cell.
+- **A model is measured inside a coding tool.** A result for a model in Codex and one for a model in Claude Code or OpenCode also compares the tools: how they search files, how much they check before acting, how they handle long output. DeepSeek V4.1 Flash in both Codex and OpenCode shows how large that part is.
+- **Failures in our own cases and skills count as failures.** The page lists the known ones and how many runs each one hit.
+
+The four Codex models were measured again on 2026-12-04, each run in a clean `CODEX_HOME` ([Nothing personal in a run](#nothing-personal-in-a-run)). Their first runs had read the global `AGENTS.md` of the user who ran them and listed that user's skills; those numbers are replaced, not kept beside the new ones.
+
+Results measured before December 2026 came from an earlier version of the benchmark that drove each model itself, through OpenRouter, on up to three setups (the CLI with the skill, the CLI without it, the MCP server), and had a model score each report. Those numbers are not comparable with these and are no longer on the page. They are in the repository's history under `website/content/benchmarks`.
+
+## Who pays, and why nothing runs automatically
+
+A run starts a coding tool on that tool's own login. No cap of ours can hold a subscription to a budget, so nothing starts a run automatically:
+
+- No workflow starts a run. A test fails the build if a workflow or an everyday `just` recipe does.
+- `twevals run` refuses to start in CI, and locally it needs `yes` typed on a terminal, after a free preflight that prints the cases, the models and the most coding tool time the run can use.
+- Oracles call no model. They are free and need no confirmation.
 
 ## What is not measured yet
 
 | Missing | Size | Why |
 |---|---|---|
-| The setup suite | 9 cases, 9 runs per model | Needs a Linux Docker host. The setup container runs on the host network and reaches the run's backend at `127.0.0.1`, which a Docker VM on macOS (Colima, Docker Desktop) does not share with the host. The debug suite's hidden tests only need a container with no network, so they run on macOS too |
-| Mobile apps that run | the Flutter, Android and iOS setup cases | They check the files the agent wrote. Nothing builds the app or sees its telemetry arrive |
-| GPT-6 Astra | every suite | It is configured in `models.yaml` but has never run |
-| Repeats | every case | Each case ran once per setup, so there is no variance estimate yet |
-| Workflow baselines | every suite | The published runs were made locally, not by the CLI Evals workflow |
-
-The judge's 0 to 1 score is reported but does not gate any run yet. It starts gating once it agrees with human labels on at least 85% of runs. The judge is Claude Haiku 5.5 for every model, including when it grades its own runs.
+| The setup suite with a model | 9 cases | It needs the agent's `bypass` mode, so a machine that can be thrown away. Its oracles run anywhere |
+| Mobile apps that run | the Flutter, Android and iOS setup cases | They check the files the model wrote. Nothing builds the app or sees its telemetry arrive |
+| The MCP server and skill uplift | every suite | The agent gives the model the CLI and the skill. Runs without the skill, and runs through the MCP server, are not part of the benchmark any more |
+| The cost of a stopped run | runs that hit their budget | Stopping a run ends the coding tool before it reports its tokens, so that run's cost is missing from the totals |
+| Repeats | every case | One run per case gives no variance estimate |
 
 ## Run it yourself
 
+You need Go, git, `traceway-sre-agent` 0.0.5 or newer (the release with the `task` command), and, for a run with a model, the coding tool of that model installed and logged in.
+
 ### Environment variables
 
-| Variable | Needed for | What it does |
-|---|---|---|
-| `OPENROUTER_API_KEY` | Every paid run | Your OpenRouter API key. All model and judge calls use it. The free commands below never read it, and the harness keeps it out of the agent's tools and shell |
-| `TWEVALS_HOST_TESTS` | Optional | Set to `1` to run the debug suite's hidden tests on the host when Docker is missing. Without it, and without Docker, those tests are skipped |
-| `TWEVALS_ROOT` | Optional | The `cli/test/evals` directory, when you run `twevals` from somewhere else |
+Every variable is optional.
 
-Export the key in your shell for a local run, for example `export OPENROUTER_API_KEY=sk-or-...`, and never put it in the repository. Check your OpenRouter credit before a long run: when it runs out, every call fails and the unfinished runs end as infrastructure errors. In GitHub the key lives only in the `evals` environment, never as a repository or organization secret.
+| Variable | What it does |
+|---|---|
+| `TWEVALS_SRE_AGENT` | Path of the `traceway-sre-agent` binary, when it is not on `PATH`. `--agent-bin` does the same |
+| `TWEVALS_HOST_TESTS` | Set to `1` to run the debug suite's hidden tests on the host when Docker is missing. Without it, and without Docker, those tests are skipped |
+| `TWEVALS_SCRATCH` | Where the folders the coding tool works in are made. Defaults to your cache directory |
+| `TWEVALS_ROOT` | The `cli/test/evals` directory, when you run `twevals` from somewhere else |
+| `OPENROUTER_API_KEY` | Only for the models that run through OpenRouter. Codex reads it |
+
+Otherwise there is no API key to set. The coding tool uses its own login.
 
 ### Commands
 
 From `cli/` in a checkout of the repository:
 
-| Command | Cost | What it does |
-|---|---|---|
-| `just eval-harness` | $0 | The harness tests, then every case's oracle on every setup, with the fake model |
-| `just eval-plan --preset smoke --max-cost-usd 30` | $0 | The run matrix and a cost estimate from live OpenRouter prices |
-| `just eval-dispatch -f preset=smoke -f max_cost_usd=30` | paid | Starts the CLI Evals workflow, which still waits for approval |
-| `just eval-local --preset full --suites perf --models haiku --max-cost-usd 5` | paid | A local run. Needs `OPENROUTER_API_KEY` and `yes` typed on a terminal |
+```bash
+# Free: the benchmark's tests, then every case's oracle through the agent
+just eval-harness
 
-The debug and setup suites need Docker: it runs the hidden tests of a model's fix with no network, and it hosts the setup suite's toolchains. The debug suite works with Colima or Docker Desktop on macOS; the setup suite needs a Linux host (see above). Pass `--out` as an absolute path, since each run's backend resolves its SQLite path from its own working directory. Each run writes a `summary.md` (pass rates, skill uplift, CLI vs MCP, model vs model, efficiency, cost) and keeps every transcript. `twevals report <dir>... --out DIR` merges runs into one comparison.
+# Free: what a run would start
+just eval-plan --preset smoke --models astra-6.2
 
-See the harness [README](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals) for the case format, the seed DSL and how to add a case.
+# A run. Starts the coding tool for every case. Asks for "yes" on a terminal
+just eval-run --preset smoke --suites perf,debug,write --models astra-6.2
+just eval-run --cases perf-db-n-plus-1,debug-go-nil-regression --models opus
+```
+
+`--models` takes keys of `models.yaml`. `--preset smoke` is a handful of cases from every suite, and `--preset core` is all of them. Docker runs the hidden tests of a model's fix with no network; see `TWEVALS_HOST_TESTS` above when you have none.
+
+Each run writes a `summary.md` (pass rates, model vs model, efficiency, tokens) and keeps, for every case, the agent's transcript, its answer and the patch. `twevals report <dir>... --out DIR` merges runs into one comparison.
+
+See the benchmark's [README](https://github.com/tracewayapp/traceway/tree/main/cli/test/evals) for the case format, the seed DSL and how to add a case.

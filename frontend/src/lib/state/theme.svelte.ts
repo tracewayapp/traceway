@@ -2,7 +2,7 @@ export const themeState = $state({
 	isDark: true
 });
 
-// app.html ships <html> with an anti-FOUC inline `background: #05070c` so the
+// app.html ships <html> with an anti-FOUC inline `background: #0f1013` so the
 // first paint is dark. That inline value overrides the CSS `--background`, so
 // it must be cleared when switching to light (matching app.html's bootstrap
 // script) or a stale dark backdrop bleeds through wherever content does not
@@ -10,7 +10,7 @@ export const themeState = $state({
 function applyTheme(isDark: boolean) {
 	document.documentElement.classList.toggle('dark', isDark);
 	document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
-	document.documentElement.style.background = isDark ? '#05070c' : '';
+	document.documentElement.style.background = isDark ? '#0f1013' : '';
 }
 
 export function initTheme() {

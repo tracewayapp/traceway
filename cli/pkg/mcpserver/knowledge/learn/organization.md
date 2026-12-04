@@ -27,7 +27,7 @@ The project's landing page, for backend projects. It answers "is anything wrong 
 - **Starred** widgets from dashboards, always over the last 24 hours. They can be reordered, resized and unstarred.
 - **Endpoints**: the worst endpoints by impact over 24 hours (Good ones hidden), with Calls, Typical (P50), Slow (P95) and Impact.
 - **Issues**: the 10 latest issues in 24 hours, messages excluded.
-- A project with no data yet shows **Connect Your Application** with setup steps and **Check Again**. An account with no projects shows **Create Your First Project** with **Set Up Projects**, which opens the guided setup at `/setup`. An organization that already has projects adds more at `/setup?mode=add` (titled **Add Projects**, with the AI and Manual tabs): the organization's **Projects** page has an **Add Projects with Your Agent** button for it, and `traceway setup apply` links `/setup?mode=add&organizationId=<id>` to review and approve a plan.
+- During an organization's first 72 hours, a project with no data yet shows **Connect Your Application** with setup steps and **Check Again**. After that an empty project shows its empty dashboard, and the setup steps stay on the **Connection** page. An account with no projects shows **Create Your First Project** with **Set Up Projects**, which opens the guided setup at `/setup`. An organization that already has projects adds more at `/setup?mode=add` (titled **Add Projects**, with the AI and Manual tabs): the organization's **Projects** page has an **Add Projects with Your Agent** button for it, and `traceway setup apply` links `/setup?mode=add&organizationId=<id>` to review and approve a plan.
 
 From an agent, the same question is the `whats_broken` recipe: recent exceptions, error logs and the worst endpoints by impact.
 
@@ -73,7 +73,11 @@ Per-project settings open from the project switcher (**Edit Project**), not from
 
 ## How agents get access
 
+<!-- cli -->
 - The `traceway` CLI and the `/mcp` server are **read only** for product data. The one exception is `traceway setup apply`, which submits an approved project setup plan with a `tws_` setup token. Logins use a browser device flow, `--password`, or a personal access token.
+<!-- mcp -->
+- The `traceway` CLI and the `/mcp` server are **read only** for product data. The one exception is `traceway setup apply`, which submits an approved project setup plan with a `tws_` setup token. An MCP client connects with OAuth or a personal access token.
+<!-- end -->
 - **Writes are opt in at three levels**, all of which must agree:
   1. A write credential: a `tww_` token, a `traceway-write` login, or the `/mcp/write` server.
   2. An organization owner or admin turns on **Settings > Agent Access**.

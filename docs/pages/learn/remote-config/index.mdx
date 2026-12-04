@@ -134,7 +134,7 @@ Console lines, navigation, clicks and app events are stored as [log records](/le
 
 The session page reads back the whole session; the issue page reads the 10 minutes before the exception. Each request row links to its trace, where the browser's request sits above the backend work it caused.
 
-<img src="/remote-config/session-actions.png" alt="Session Context on the session page: navigation, clicks with their CSS selector, app events and two POST /api/checkout requests that returned 500, each with a Trace link" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/session-actions.png" alt="Session Context on the session page: navigation, clicks with their CSS selector, page_view app events, and requests to /api/products, /api/cart and POST /api/checkout, each with a Trace link" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 Sessions recorded by older SDKs (1.x browser, mobile) still carry their logs and actions inside the replay, and those pages show them as before.
 

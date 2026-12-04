@@ -14,7 +14,6 @@
 	import HolidayArt from '$lib/components/holiday-art.svelte';
 	import { PaginationFooter } from '$lib/components/ui/pagination-footer';
 	import { TimeRangePicker } from '$lib/components/ui/time-range-picker';
-	import { NonRootChip } from '$lib/components/ui/non-root-chip';
 	import EndpointName from '$lib/components/endpoint-name.svelte';
 	import { browser } from '$app/environment';
 	import { CalendarDate } from '@internationalized/date';
@@ -71,8 +70,6 @@
 		impact: number;
 		impactReason: string;
 		isStream?: boolean;
-		hasRoot: boolean;
-		hasNonRoot: boolean;
 	};
 
 	type SortField =
@@ -632,9 +629,6 @@
 												title="Healthcheck endpoint. Only failed requests (status 400+) are stored, so counts and error rates reflect failures only. Configure in project settings."
 												>Healthcheck</Badge
 											>
-										{/if}
-										{#if endpoint.hasNonRoot}
-											<NonRootChip mixed={endpoint.hasRoot && endpoint.hasNonRoot} />
 										{/if}
 									</div>
 								</Table.Cell>

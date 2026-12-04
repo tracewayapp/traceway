@@ -23,7 +23,7 @@ export function TracingShowcase() {
               aria-pressed={active === index}
               aria-controls="tracing-screenshot"
               onClick={() => setActive(index)}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-2 border-b-2 px-2 py-4 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-a2 sm:flex-row sm:gap-3 sm:px-5 sm:text-sm ${active === index ? "border-a2 bg-ink-3 text-fg-0" : "border-transparent text-fg-2 hover:bg-ink-2 hover:text-fg-0"}`}
+              className={`flex cursor-pointer flex-col items-center justify-center gap-2 border-b-2 px-2 py-4 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-a2 sm:flex-row sm:gap-3 sm:px-5 sm:text-sm ${active === index ? "border-cobalt bg-ink-3 text-fg-0" : "border-transparent text-fg-2 hover:bg-ink-2 hover:text-fg-0"}`}
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               {label}

@@ -15,7 +15,11 @@ traceway-write escalation-policies create --organization 1 --file policy.json --
 traceway-write oncall now --organization 1
 ```
 
+<!-- cli -->
 All three resources support `list`, `create`, `update <id>` and `delete <id>`. Create/update use `--file`. `teams set-members <id> --file F` takes `{"userIds":[1,2]}`; `teams set-projects <id> --file F` takes `{"projectIds":["<project-UUID>"]}`. Both replace the whole set. Each project can belong to only one team. Read the current state before replacements.
+<!-- mcp -->
+All three resources support `list`, `create`, `update <id>` and `delete <id>`. Create/update use `--file`. `teams set-members <id>` takes as `data` `{"userIds":[1,2]}`; `teams set-projects <id>` takes `{"projectIds":["<project-UUID>"]}`. Both replace the whole set. Each project can belong to only one team. Read the current state before replacements.
+<!-- end -->
 
 MCP uses `list_teams`, `create_team`, `update_team`, `delete_team`, `set_team_members`, `set_team_projects`; `list_oncall_schedules`, `get_oncall_schedule`, `create_oncall_schedule`, `update_oncall_schedule`, `delete_oncall_schedule`, `get_oncall_timeline`, `create_oncall_override`, `delete_oncall_override`; `list_escalation_policies`, `create_escalation_policy`, `update_escalation_policy`, `delete_escalation_policy`. Inputs are `organization_id`, `id` when needed, and `data` for JSON bodies. Override deletion also needs `child_id`.
 

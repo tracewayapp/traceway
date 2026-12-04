@@ -9,10 +9,10 @@ type Motif = (typeof MOTIFS)[number];
 type Palette = { a: string; b: string; c: string; hot: string };
 
 const PALETTES: Palette[] = [
-  { a: "#4f8cff", b: "#22d3ee", c: "#8b7bff", hot: "#ff4d8d" },
-  { a: "#8b7bff", b: "#4f8cff", c: "#22d3ee", hot: "#ffd166" },
-  { a: "#22d3ee", b: "#22e0a8", c: "#4f8cff", hot: "#ff4d8d" },
-  { a: "#4f8cff", b: "#8b7bff", c: "#22e0a8", hot: "#ffd166" },
+  { a: "#7b98ff", b: "#1f4fe0", c: "#8b7bff", hot: "#ff4d8d" },
+  { a: "#8b7bff", b: "#7b98ff", c: "#1f4fe0", hot: "#ffd166" },
+  { a: "#1f4fe0", b: "#22e0a8", c: "#7b98ff", hot: "#ff4d8d" },
+  { a: "#7b98ff", b: "#8b7bff", c: "#22e0a8", hot: "#ffd166" },
 ];
 
 function hash(text: string): number {

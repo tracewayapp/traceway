@@ -1,5 +1,7 @@
 # AI Tracing
 
+import { SkillPrompt } from "../../components/SkillAgent";
+
 **AI Tracing** shows model calls from OpenTelemetry GenAI and OpenInference instrumentation. Each call includes its duration and the model, token usage, cost, and conversation content the application reports.
 
 ## Why AI Observability Matters
@@ -175,8 +177,6 @@ See the [OpenRouter integration guide](/client/openrouter) for a step-by-step se
 
 An AI coding agent can do the instrumentation for you. With the Traceway skills installed (`npx skills add tracewayapp/skills --all`), run this in your repository:
 
-```
-/traceway-setup track ai use
-```
+<SkillPrompt args="track ai use" />
 
 The skill looks for backend model calls, including calls made through shared wrappers or HTTP clients. It shows you the inventory before editing the application. Each instrumented call reports its feature name, available token usage, estimated cost, and any conversation or user IDs the application supplies. Prompt and completion capture is opt-in.

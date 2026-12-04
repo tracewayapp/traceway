@@ -26,6 +26,7 @@
 	import { Toaster, toast } from 'svelte-sonner';
 	import { page } from '$app/state';
 	import { defaultAuthenticatedPath, gotoHref } from '$lib/utils/navigation';
+	import { panelScroll } from '$lib/utils/panel-scroll';
 	import { DEFAULT_IGNORE_PATTERNS, captureException, init, setRoute } from '@tracewayapp/frontend';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import type { Component } from 'svelte';
@@ -207,6 +208,9 @@
 			gotoHref(destination, { replaceState: true });
 		}
 	});
+
+	let panelScrollEl = $state<HTMLElement | null>(null);
+	panelScroll(() => panelScrollEl);
 
 	// Track navigation depth for smart back buttons
 	let lastPathname = '';
@@ -402,8 +406,9 @@
 			onOpenChange={(open) => dashboardStorage()?.setItem(SIDEBAR_OPEN_KEY, String(open))}
 		>
 			<AppSidebar />
-			<Sidebar.SidebarInset>
+			<Sidebar.SidebarInset class="md:h-[calc(100svh-1rem)] md:overflow-hidden">
 				<header
+					data-app-header
 					class="flex h-12 shrink-0 items-center gap-2 border-b bg-white px-2 dark:bg-transparent"
 				>
 					<Sidebar.SidebarTrigger />
@@ -414,7 +419,11 @@
 					/>
 					{@render accountActions()}
 				</header>
-				<main class="min-w-0 flex-1 p-4">
+				<main
+					bind:this={panelScrollEl}
+					data-app-scroll
+					class="min-w-0 flex-1 p-4 md:min-h-0 md:overflow-y-auto"
+				>
 					{@render contextNotices()}
 					{#if projectViewAvailable}
 						{@render children()}

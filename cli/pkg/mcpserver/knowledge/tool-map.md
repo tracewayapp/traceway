@@ -1,6 +1,6 @@
 # CLI command to MCP tool map
 
-The knowledge resources show `traceway` CLI commands in their examples. Every command maps 1:1 to an MCP tool with the same parameters (flags become snake_case params). Use this table to translate.
+The knowledge resources on this server already name the MCP tools. The `traceway` CLI and the skills installed for it use commands instead: every command maps 1:1 to an MCP tool with the same parameters (flags become snake_case params). Use this table to translate a command the user pastes or a CLI skill shows.
 
 | CLI command | MCP tool |
 |---|---|
@@ -48,7 +48,7 @@ Differences from the CLI:
 - `metrics query` takes one metric per call. `query_metrics` takes a `queries` array. For a distribution percentile over the full window, use `--whole-range` in the CLI or `whole_range: true` in MCP.
 - No confirmation gate: write tools execute immediately, so only call them on an explicit user request. The MCP client's own tool-approval flow is the confirmation. `--content-file` on the post-mortem commands becomes the `content_md` string param.
 - Login, logout, and profile management are CLI-only (`traceway login` in a terminal); the MCP server uses the credentials stored by the CLI.
-- Shell-piping recipes (`jq` filters) in the knowledge files describe CLI usage; with MCP tools, read the same fields from the structured tool result instead.
+- Shell-piping recipes (`jq` filters) in the CLI skills describe CLI usage; with MCP tools, read the same fields from the structured tool result instead.
 
 OpAMP collection (browser, Flutter, iOS, Android and React Native projects): `opamp rules list` maps to `list_sdk_config_rules`; `opamp preview --file client.json` maps to `preview_sdk_config`. These read saved rules and effective settings. Rule mutations require the separate write CLI/server and its write skill.
 

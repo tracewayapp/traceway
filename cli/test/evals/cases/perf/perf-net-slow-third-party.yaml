@@ -3,7 +3,6 @@ suite: perf
 title: Checkout hangs every day or so, then recovers
 tags: [network, go]
 seed: perf/net-slow-third-party
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: During the spikes goroutines pile up (go.goroutine.count from under 100 to ~400), which reads like requests queueing for database connections, but the DB spans start right away and stay at a few ms; the wait is inside the POST to api.payments.example, and only the routes that call the provider spike.
 workspace: {repo: checkout-api-go}

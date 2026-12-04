@@ -3,7 +3,6 @@ suite: setup
 title: Add the Traceway Android SDK 2.1 and its Gradle plugin to a minified Kotlin app (files only)
 tags: [mobile, android, files-only]
 seed: setup/android
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: feed-android-plain}
 # The sandbox has no JDK or Android SDK: nothing is built,

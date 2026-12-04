@@ -118,7 +118,7 @@ func asInt(v any) (int, bool) {
 	case float64:
 		return int(t), true
 	case json.Number:
-		// The fake model's templates keep looked-up numbers as written.
+		// The oracle's templates keep looked-up numbers as written.
 		if n, err := t.Int64(); err == nil {
 			return int(n), true
 		}

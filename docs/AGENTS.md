@@ -1,5 +1,10 @@
 # AGENTS.md - Docs
 
+## Theme
+
+- **Masthead, light and dark.** The look comes from the sales PDFs (`traceway-marketing`): a solid cobalt `#1f4fe0` top bar in both modes, paper with navy headings in light, black in dark, 1px lines instead of filled boxes, Inter for everything but code. The docs follow the reader's system setting until they pick System, Light or Dark in the masthead switch (`components/ThemeToggle.jsx`, wired through `navbar.extraContent`; the choice is stored under `traceway-docs-theme`). Nextra's own switch stays off (`darkMode: false`).
+- **Colors are tokens.** `styles/custom.css` defines every token twice: light values on `:root`, dark values on `html[class~="dark"]`. A component takes its colors from them (`--ink-*` surfaces, `--fg-*` text, `--hair*` lines, `--a1` cobalt fills, `--a2` link text), never from a literal that only works in one mode. White on the masthead is the exception, because the bar is cobalt in both modes. Check a change in both modes.
+
 ## Navbar
 
 - The header navbar items must always be aligned to the left (next to the logo), not centered or spread across the header. This is achieved via CSS in `styles/custom.css`.
@@ -8,7 +13,7 @@
 ## Where a page goes, and the sidebar sections
 
 - **Each tab is for one reader.** Docs (`pages/client/`) is for sending data, Learn (`pages/learn/`) for using the product, Self Host (`pages/server/`) for running an instance. A page goes to the tab its reader is in: SSO, pre-configuration, embedded mode, build tags, hardware requirements and contributing are Self Host pages; the OTel Agent (`client/otel/host-agent`) and the Kubernetes collectors (`client/otel/kubernetes`) are Docs pages next to OpenTelemetry. They moved out of Learn, and `public/_redirects` 301s their old `/learn/*` URLs.
-- **Learn and Self Host are split into sections** with titled separators in their `_meta.json` (`"-- concepts": { "type": "separator", "title": "Concepts" }`; the key only has to be unique). Learn: Concepts, Investigate, Frontend & Mobile, Alerting & Response, AI Agents & CLI. Self Host: Deploy, Configure, Operate, Upgrade, Develop. A new page goes into the section it belongs to, after the pages it builds on, never at the end of the file: the key order is also the Previous/Next order at the bottom of every page. Separators are skipped by Previous/Next and change no URL.
+- **Learn and Self Host are split into sections** with titled separators in their `_meta.json` (`"-- concepts": { "type": "separator", "title": "Concepts" }`; the key only has to be unique). Learn: Concepts, Investigate, Frontend & Mobile, Alerting & Response, AI Agents, CLI. Self Host: Deploy, Configure, Operate, Upgrade, Develop. A new page goes into the section it belongs to, after the pages it builds on, never at the end of the file: the key order is also the Previous/Next order at the bottom of every page. Separators are skipped by Previous/Next and change no URL.
 - **A new Learn page also gets a line** in "What's in Learn" at the end of `pages/learn/index.mdx`, in the same section and position as in the sidebar.
 - Moving a page to another folder changes its URL: add a 301 in `public/_redirects` and rewrite every link to it, including those outside `docs/` (`README.md`, `AGENTS.md`, `skills/`, `cli/pkg/mcpserver/knowledge/`, `frontend/src`, `website/`, `examples/`).
 

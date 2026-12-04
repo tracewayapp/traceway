@@ -201,22 +201,34 @@ func Aggregate(runs []*runner.Result) Aggregates {
 		modelList = append(modelList, m)
 	}
 	sort.Strings(modelList)
+	arms := map[string]bool{}
+	for _, r := range runs {
+		arms[r.Arm] = true
+	}
+	var armList []string
+	for arm := range arms {
+		armList = append(armList, arm)
+	}
+	sort.Strings(armList)
 	for _, s := range catalog.Suites {
+		// Results of the earlier harness ran each case on several arms, and
+		// these two comparisons are between those. A run through the agent
+		// has one arm, so they stay empty for it.
 		for _, m := range modelList {
-			if d, ok := pair(s, m, catalog.ArmCLISkill, catalog.ArmCLINoSkill); ok {
+			if d, ok := pair(s, m, "cli+skill", "cli-noskill"); ok {
 				a.SkillUplift = append(a.SkillUplift, d)
 			}
-			if d, ok := pair(s, m, catalog.ArmCLISkill, catalog.ArmMCP); ok {
+			if d, ok := pair(s, m, "cli+skill", "mcp"); ok {
 				a.CLIvsMCP = append(a.CLIvsMCP, d)
 			}
-			if d, ok := pair(s, m, catalog.ArmCLIWriteSkill, catalog.ArmMCPWrite); ok {
+			if d, ok := pair(s, m, "cli-write+skill", "mcp-write"); ok {
 				a.CLIvsMCP = append(a.CLIvsMCP, d)
 			}
 		}
 		// Model vs model on each arm, over the cases both ran.
 		for i := 0; i < len(modelList); i++ {
 			for j := i + 1; j < len(modelList); j++ {
-				for _, arm := range catalog.AllArms {
+				for _, arm := range armList {
 					var ra, rb Rate
 					for key, r := range a.Cases {
 						cs, m, ar := split3(key)

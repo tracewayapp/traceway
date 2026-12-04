@@ -1,221 +1,313 @@
-# Traceway skill and MCP evals
+# Traceway agent benchmark
 
-**Manual only.** Evals run from the CLI Evals workflow, which you start by hand
-(`workflow_dispatch`) and approve at the `evals` environment gate. Nothing
-triggers it automatically.
+**Manual only.** A run starts a coding tool on that tool's own login. You
+start it by hand, on your machine, and nothing triggers it automatically.
 
-This module measures how well AI agents use Traceway through the skills
-(`traceway`, `traceway-write`, `traceway-setup`) and the MCP servers (`/mcp`,
-`/mcp/write`), for read and write work. Every run gets its own hermetic
-Traceway instance, the standalone backend in SQLite mode, seeded through the
-real ingest endpoints. The agent works through real `traceway` commands or MCP
-tools, and deterministic graders score the result.
+This module measures how well a model does site reliability work on Traceway
+when it is driven by [`traceway-sre-agent`](https://github.com/tracewayapp/traceway-ai-sre-agent),
+the agent that answers production alerts with pull requests. Every case gets
+its own hermetic Traceway instance, the standalone backend in SQLite mode,
+seeded through the real ingest endpoints. The case is handed to the agent as
+a task, the agent starts a real coding tool (Codex or Claude Code) on it, and
+deterministic graders score what came back.
 
-| Suite | Measures | Arms |
-|---|---|---|
-| perf | Diagnosing latency against every bottleneck row in `performance.md` | `cli+skill`, `cli-noskill`, `mcp` |
-| debug | Debugging an issue to root cause and fixing the code | `cli+skill`, `cli-noskill`, `mcp` |
-| write | The write playbooks (pages, alerts, monitors, archive, post-mortems, slow marks) and the 403 policy | `cli-write+skill`, `mcp-write` |
-| setup | Instrumenting an app with the setup skill until its telemetry arrives; Flutter, Android and iOS apps are graded on their files | `cli+setup-skill` |
+There is no model loop in this module. It does not call a model API, hold a
+conversation or offer the model tools. The agent and the coding tool do all
+of that, and the module reads the agent's record of it.
 
-The agents are the entries of `models.yaml` (`opus`, `astra`, `haiku`,
-`deepseek-flash`, `luna`, `minimax-flash`, `mimo-pro`, `qwen-27b`, `glm`), and
-the judge is `anthropic/claude-haiku-5.5`. All of them run on OpenRouter, in
-the same harness, with the same tools, prompts and budgets, each pinned to
-its vendor's own endpoint. A model that cannot finish the cases inside their
-wall-clock budgets (MiMo-V2.6 Pro, as of 2026-10-22) stays in the catalog
-with a note and off the benchmarks page.
+| Suite | Measures |
+|---|---|
+| perf | Diagnosing latency against every bottleneck row in `performance.md`, including crashes on a browser or a phone whose cause is in the backend project |
+| debug | Debugging an issue to root cause and fixing the code |
+| write | The write playbooks (pages, alerts, monitors, archive, post-mortems, slow marks) and the 403 policy |
+| setup | Instrumenting an app with the setup skill until its telemetry arrives; Flutter, Android and iOS apps are graded on their files |
+
+The models are the entries of `models.yaml`. Each names a coding tool, a
+model id and an effort.
+
+## What a run does
+
+```mermaid
+flowchart TD
+    I[Boot a Traceway instance<br/>standalone backend, SQLite mode] --> S[Seed the case through the ingest endpoints]
+    S --> R[Fixture repository with its history<br/>and a bare remote]
+    R --> A["traceway-sre-agent task<br/>worktree, pinned traceway CLI, skills, hooks"]
+    A --> T[Codex or Claude Code<br/>the model under test]
+    T --> O[answer.json, transcript.jsonl, changes/*.patch]
+    O --> G[Graders: answer, trajectory, grounding,<br/>state, hidden tests, setup verify, integrity]
+```
+
+1. **Instance and data.** `internal/env` boots the backend and registers an
+   owner. The case's seed (`internal/scenarios`) sends its telemetry through
+   OTLP and `/api/report` and creates its dashboard objects through the API.
+2. **Repository.** The fixture is committed with its history into a scratch
+   folder, with a bare clone as its remote.
+3. **The agent.** `internal/sreagent` writes the agent a config and runs
+   `traceway-sre-agent task`. The agent makes a worktree, puts the pinned
+   `traceway` command on the tool's PATH, hands it the Traceway skill, and
+   starts the coding tool with the case's prompt and the answer's JSON
+   Schema.
+4. **What the model did.** The agent writes a transcript: every message,
+   every tool call with its input, output and exit code, every `traceway`
+   command with what the CLI printed, every question, and the token totals.
+   `internal/sreagent` turns it into the `run.json` the graders read.
+5. **Grading.** The answer, the calls, the evidence, the state of the
+   backend, the patch (applied to the repository) and, for setup, the
+   instrumented app.
+
+### What a case gets from the agent
+
+| Suite | CLI | Skills | Extras |
+|---|---|---|---|
+| perf, debug | `traceway`, read-only, pinned to the case's project | `traceway` | Other projects of the case can be read with `--project`: a mobile crash is followed into the backend project that way |
+| write | `traceway` and `traceway-write` (`task --write`) | `traceway`, `traceway-write` | A case with a read-only token gets no `traceway-write` |
+| setup | `traceway`, with `setup` let through (`task --allow-cli setup`) | `traceway`, `traceway-setup` | The project tokens, the URL and `PORT` in the environment |
+
+### Hooks
+
+The agent runs registered hooks on what the coding tool does. A run registers
+one, `twevals __hook <socket>`, for `traceway_call` and `question` events.
+The agent waits for it before the tool sees its command return, so the run
+can act between two of the tool's commands:
+
+- **Budget.** A case's `budget.max_tool_calls` is the number of Traceway
+  commands the tool may run. The command after that stops the run, which is
+  then `budget_exhausted`.
+- **Case hooks.** A case's `hooks:` fire after a matching command: a
+  post-mortem edited behind the tool's back, a monitor's target switched to
+  healthy.
+- **Questions.** The tool asks with `ask-operator "<question>"`, and the
+  case's `user:` rules answer.
+
+### Oracles
+
+Every case has an oracle: the reference steps and the answer they lead to.
+`twevals oracle` plays it through the same path. The agent is given
+`twevals __oracle-tool` in place of Codex, a stand-in that runs the oracle's
+steps as real commands in the worktree and reports them in Codex's event
+format. So an oracle run goes through the instance, the agent, its shims and
+hooks, the transcript and the graders, and calls no model. It is how a case,
+a grader or a change to the agent is checked for free.
 
 ## The manual-only policy
 
-1. **Paid runs happen in GitHub, started by a person.** Actions → CLI Evals →
-   Run workflow (or `gh workflow run cli-evals.yml`). The free preflight job
-   writes the matrix and a live-price estimate into the job summary. The
-   paid job waits for a required reviewer on the `evals` environment, which
-   is the only place `OPENROUTER_API_KEY` exists. Store the key there only,
-   never as a repository or organization secret: GitHub creates a missing
-   environment on first use with no reviewer, so the preflight refuses a paid
-   run unless `evals` exists with a required reviewer.
-2. **Nothing runs automatically.** `cli-evals.yml` has exactly one trigger,
-   `workflow_dispatch`. There is no push, pull request, label, schedule,
-   `workflow_run`, `workflow_call` or `repository_dispatch` trigger. No other
-   workflow calls it, and no `just` recipe in `check`/`test`/`default` runs it.
+1. **A run is started by a person, on a developer machine.** It starts a
+   coding tool on that tool's own login: a ChatGPT or Claude subscription, or
+   its API key. No cap of ours can hold that to a budget.
+2. **Nothing runs automatically.** No workflow starts a run, and no `just`
+   recipe in `check`/`test`/`default` reaches the one that does.
 3. **Enforced in code:**
-   - `internal/guard/triggers_test.go` fails if the workflow gains a trigger, a
-     paid job loses `environment: evals`, the approval flag moves out of that
-     job, another workflow or composite action references it (by file, by
-     name, through `just eval-dispatch` or the key's name), uses the `evals`
-     environment or starts `twevals run`, or a recipe reachable from `just
-     check`/`test`/`default` runs or dispatches the evals. Because this module
-     is its own Go module, the CLI workflow never runs it; `eval-guard.yml`
-     does, on every change to a workflow, an action, the justfile or this
-     module (label-gated like the other workflows).
-   - `twevals run` and `twevals resume` start in CI only inside a dispatched
-     `cli-evals.yml` job that set `TWEVALS_APPROVED=1` (the gated job does).
-     They refuse any other GitHub event, any other workflow, and any other CI
-     system.
-   - `--max-cost-usd` is required, with no default, and must be a finite
-     number above 0. The workflow splits it into per-shard caps. Each run
-     reserves its share when it starts, so the runs in flight are never
-     promised more than is left, and a run stops before a model call that
-     would likely cross its share. The cap can still be passed by the error in
-     that estimate (about one turn's growth per run in flight) and the judge's
-     few cents.
-   - `go test ./...` can never call OpenRouter: the real client requires
-     `guard.Live()`, which is false under `go test`.
-4. **Local paid runs are for harness development only.** You must type `yes`
-   on a terminal after reading the preflight. Without a terminal (a script, or
-   an agent's shell) a local paid run is refused, and `--yes` does not stand in
-   for the typed confirmation; it only serves the dispatched workflow. Recorded
-   results (checkpoints, baselines) come from the workflow.
+   - `twevals run` refuses to start when a CI variable is set, and needs
+     `yes` typed on a terminal after the preflight. Without a terminal (a
+     script, or an agent's shell) it is refused (`guard.AuthorizeLocal`).
+   - `internal/guard/triggers_test.go` fails if a workflow or a composite
+     action starts a run, or a recipe reachable from `just
+     check`/`test`/`default` does. Because this module is its own Go module,
+     the CLI workflow never runs it; `eval-guard.yml` does, on every change
+     to a workflow, an action, the justfile or this module (label-gated like
+     the other workflows).
+4. **Oracles are free** and need no confirmation: they call no model.
 
 ## Running it
 
-### In GitHub (the normal path)
-
-```
-gh workflow run cli-evals.yml --ref <branch> -f preset=smoke -f models=opus,astra -f max_cost_usd=30
-```
-
-Then open the run, read the preflight estimate in the summary, and approve
-the `evals` gate. `just eval-dispatch -f preset=smoke -f max_cost_usd=30` from
-`cli/` does the same.
-
-| Input | Meaning |
-|---|---|
-| `preset` | `smoke`: the cases tagged `smoke`, primary arm. `core`: every case, primary arm. `full`: every arm the case lists |
-| `cases` | Comma-separated ids or globs (`perf-db-*`). Overrides the preset's case filter |
-| `suites`, `arms` | Narrow the selection |
-| `models` | Comma-separated agent keys from `models.yaml` (`opus,astra` by default) |
-| `runs` | Repeats per case, 1-3 |
-| `max_cost_usd` | Cap for the whole dispatch, split per shard (see the policy above). Required |
-| `dry_run` | Preflight, harness tests and every oracle only. Costs $0. Use it to validate workflow edits and Dependabot bumps |
-| `judge` | Score reports with the (non-gating) LLM judge |
-| `compare_baseline` | Compare against `baseline.json`; a regression turns the report job red |
-
-The workflow never commits. It uploads `results.json`, `summary.md` and every
-transcript, with tokens redacted, for 30 days.
-
-### Locally (free)
+It needs Go (the `go`/`toolchain` lines of `go.mod`), git, a
+`traceway-sre-agent` 0.0.5 or newer, the release with the `task` command
+(`--agent-bin`, else
+`TWEVALS_SRE_AGENT`, else `PATH`), and, for a run, the coding tool of each
+model installed and logged in: Claude Code, Codex or OpenCode.
 
 From `cli/` (each recipe runs only when you type it):
 
 | Command | What it does |
 |---|---|
-| `just eval-harness` | `go test ./...` plus every oracle trajectory, with the fake model. Free |
-| `just eval-plan --preset core --max-cost-usd 200` | The preflight table and cost estimate. Free |
+| `just eval-harness` | `go test ./...` plus every oracle, played through the agent. Free |
+| `just eval-plan --preset core --models astra-6.2` | The preflight: the cases, the models and the worst case in coding tool time. Free |
+| `just eval-run --cases perf-db-n-plus-1 --models astra-6.2` | A run. It asks you to type `yes` on a terminal |
 | `just eval-env perf-db-n-plus-1` | Boots and seeds one case, then prints the dashboard URL, a login and a read PAT so you can look at the data by eye |
-| `just eval-local --cases perf-db-n-plus-1 --models opus --max-cost-usd 5` | A paid local run, for harness development only. It asks you to type `yes` on a terminal |
-| `just eval-dispatch ...` | `gh workflow run cli-evals.yml ...` |
 
 Directly from `cli/test/evals`, `go run ./cmd/twevals help` lists every
-command. `twevals oracle <id>...` (or `--all`, or `--suites S`) plays a case's
-oracle on every arm it lists and writes `results.json` and `summary.md` to
-`--out` (default `.cache/oracle/<timestamp>/`).
-`twevals report <dir>... --out DIR` merges shard results (`--out` is
-required for more than one directory, and a run that appears twice is an
-error unless `--replace` says the later directory is a rerun that replaces
-it). `twevals regrade <dir>` runs the offline graders (answer, trajectory,
-efficiency, grounding, report) again over a run directory's stored records
-with the cases and graders as they are now, keeps the verdicts that needed
-the live instance (state, hidden tests, judge, setup verify), recomputes each
+command.
+
+| `twevals run` flag | Default | |
+|---|---|---|
+| `--models` | required | Keys of `models.yaml` |
+| selection | `--preset smoke` | `--preset smoke\|core`, `--cases` (ids or globs, overrides the preset), `--suites`, `--tags` |
+| `--runs` | 1 | Repeats per case, 1-3 |
+| `-j` | 1 | Runs at a time. Each one boots a backend and a coding tool |
+| `--permission-mode` | `restricted` | The agent's `agent.permission_mode`. Setup cases install packages and start the app, so they run only with `bypass`, on a machine you can throw away |
+| `--timeout-scale` | 1 | Multiplies every case's time budget |
+| `--out` | `results/<time>` | Naming a folder that holds a run continues it: finished runs are kept, `infra_error` runs are run again |
+| `--keep` | off | Keep every run's repository as the tool left it (`work/`) and the agent's files (`scratch/`). A run that did not pass keeps them anyway |
+| `--plan` | off | Print the preflight and stop. Free |
+
+`twevals oracle <id>...` (or `--all`, or `--suites S`) writes `results.json`
+and `summary.md` to `--out` (default `.cache/oracle/<timestamp>/`).
+`twevals report <dir>... --out DIR` merges results (`--out` is required for
+more than one directory, and a run that appears twice is an error unless
+`--replace` says the later directory is a rerun that replaces it). `twevals
+regrade <dir>` runs the offline graders (answer, trajectory, efficiency,
+grounding, report) again over a run directory's stored records with the
+cases and graders as they are now, keeps the verdicts that needed the live
+instance (state, hidden tests, setup verify, integrity), recomputes each
 status and rewrites `results.json`, `summary.md` and every `result.json`
 (`--out DIR` writes the first two elsewhere instead). It is how a grader fix
-is applied to runs already paid for. `twevals compare <dir>`
-applies the regression rule. `twevals baseline update <dir>` rewrites
-`baseline.json` for you to commit.
+is applied to runs already made. `twevals compare <dir>` applies the
+regression rule. `twevals baseline update <dir>` rewrites `baseline.json`
+for you to commit.
 
-Requirements: Go (the `go`/`toolchain` lines of `go.mod`), git, and Docker for
-the setup suite. Docker also runs the hidden tests of a model's patch with no
-network and an empty module cache, so a fixture with hidden tests must not
-need module dependencies. Without Docker, setup runs of a real model fail, and hidden tests of
-a real model's patch are skipped unless `TWEVALS_HOST_TESTS=1` (the diff
-checks, such as touching the culprit, still gate). Oracle runs (our own code)
-use the host when Docker is missing. The setup oracles install pinned
-packages (Go modules, npm and PyPI), so `oracle --all` needs those registries
-or warm caches, and `node`/`npm` and `python3` with `venv` on the host. The
-browser oracles (`setup-react-browser`, `setup-monorepo-plan`) install
-`@tracewayapp/*` 2.1.0 from npm, so they fail until that version is
+Docker runs the hidden tests of a model's patch with no network and an empty
+module cache, so a fixture with hidden tests must not need module
+dependencies. Without Docker they are skipped unless `TWEVALS_HOST_TESTS=1`
+(the diff checks, such as touching the culprit, still gate). Oracle runs
+(our own code) use the host when Docker is missing. The setup oracles install
+pinned packages (Go modules, npm and PyPI), so `oracle --all` needs those
+registries or warm caches, and `node`/`npm` and `python3` with `venv` on the
+host. The browser oracles (`setup-react-browser`, `setup-monorepo-plan`)
+install `@tracewayapp/*` 2.1.0 from npm, so they fail until that version is
 published. The Flutter, Android and iOS oracles only write files.
 
 ### Exit codes
 
 `0` ok, `1` regression (compare), a failed oracle or an error, `2` bad usage
-or partial: the cost ceiling stopped the run (continue with `twevals resume
-<dir> --max-cost-usd X`) or more than 10% of runs hit infra errors.
+or partial: more than 10% of runs hit infra errors.
+
+## What the model is given, and what it is not
+
+- **The prompt** is the case's, as a user would type it, inside the agent's
+  task prompt: the worktree, the commands it may run, the skills, the pinned
+  CLI.
+- **The answer** is the tool's structured final message. Its schema comes
+  from `internal/answer` (the same shape for every model) and is made strict
+  for Codex in `internal/sreagent/schema.go`.
+- **Evidence** names the command that showed it. A coding tool does not
+  number its tool calls for the model, so `internal/sreagent/cite.go` finds
+  the call a cited command names: the same command line, one holding the
+  other, the same `traceway` invocation, or nearly the same words.
+- **No turn, tool-call or output-token limit.** A coding tool makes many
+  small calls (a `head`, an `rg`, a `jq`), so `budget.max_turns` and
+  `budget.max_output_tokens` do not apply, and `budget.max_tool_calls`
+  counts Traceway commands. `budget.timeout` is the agent's
+  `timeout_minutes`.
+- **Output caps.** A coding tool applies its own limits to what it shows the
+  model and does not say when, so grounding reads the whole recorded output.
+- **File edits.** A tool that edits through its patch tool leaves `edit_file`
+  and `write_file` operations. One that edits through the shell leaves only
+  the diff, which the hidden tests and the diff checks grade either way.
+
+### Keeping the answers out of reach
+
+A coding tool's sandbox limits what it writes, not what it reads, and the
+cases with their expected answers are on the same disk. So:
+
+- Everything the tool can see lives in a scratch folder with a random name
+  under `TWEVALS_SCRATCH` (default: the user cache directory,
+  `twevals/runs/`): the repository, the agent's job folder, the CLI login.
+  The tool sees the path of its worktree, and a path under
+  `runs/perf-db-n-plus-1/` would name the answer.
+- `seed.json` is written after the tool has finished.
+- The `integrity` grader gates: a run whose tool call names the evals folder
+  or the results folder fails.
+
+A model that went looking could still find the agent's config. Nothing in a
+task points there, and the transcript shows every command it ran.
 
 ## Cost
 
-Estimates per run, from `models.yaml` until `baseline.json` has measured
-averages: 100-400k cumulative input tokens (about 70% cached), 5-15k output.
+There is no cap: the coding tool's login pays, and the preflight states the
+worst case as time (every run may use its case's whole time budget).
 
-| Model | Per run (typical) | Per run (no cache) |
-|---|---|---|
-| Opus 5.5 | ~$0.26-0.96 | up to ~$1.90 |
-| GPT-6 Astra | ~$0.62-2.23 | up to ~$4.75 |
-| Judge (Haiku 5.5) | under $0.01 | |
+A run's cost is its tokens at the model's API list price, so a run on a
+subscription and a run on an API key report the same number. `models.yaml`
+holds the price per million tokens of each model (`price:` with `input`,
+`cached_input`, `cache_write`, `output` and a `source`); a model without one
+shows the cost the coding tool reported, which for Codex is nothing. Each
+run's `metrics.costSource` says which it was (`tokens` or `tool`). For Claude
+Opus 5.5 the two agree to the cent. A run stopped by its budget reports no
+tokens, so it has no cost.
 
-| Preset, 1 repeat | Runs per model | Both models (live prices, 2026-11-27) |
-|---|---|---|
-| `smoke` | 13 | ~$12-41 |
-| `core` | 71 | ~$63-227 |
-| `full` | 181 | ~$160-577 |
+`extra_args` in `models.yaml` keep the personal setup of whoever runs the
+benchmark out of a run: `--setting-sources project --strict-mcp-config` for
+Claude Code, `--ignore-user-config` for Codex, `--pure` and the `env` switches
+for OpenCode. Without them the tool loads the user's own skills, plugins and
+MCP servers next to the agent's, and their tokens are counted. Codex's flag
+skips `config.toml` only, so the driver also gives every Codex run an empty
+`CODEX_HOME` holding only `auth.json` (`internal/sreagent/codexhome.go`; a login
+Codex refreshes during the run is written back), and the Codex entries pass
+`-c skills.include_instructions=false`, which keeps the skills under
+`~/.agents/skills` out of the model's instructions. The agent hands its skill
+over as files the prompt names, so it is not affected.
 
-`twevals plan` prints the real numbers from live OpenRouter prices, including
-the cache-write price and long-prompt tiers. Controls: the required cap, the
-preflight, the gate, per-shard caps, a reservation per run and a check before
-every model call, and `dry_run`.
+A model Codex does not ship with runs through OpenRouter: its `extra_args`
+add a Codex model provider (`-c model_provider=openrouter` and the provider's
+base URL, Responses API and `env_key = "OPENROUTER_API_KEY"`) and the
+context window. Export `OPENROUTER_API_KEY` before the run. Those entries
+also set `schema_in_prompt: true`, which gives the model the answer's schema
+in its prompt instead of `--output-schema` (agent `structured_output: false`):
+through OpenRouter an enforced schema can constrain every response, and the
+model then answers without running a command. Such a model writes its answer
+as text, often fenced and with prose around it; the agent and `regrade`
+(`sreagent.ExtractAnswer`, the same rules as the agent's) take the object
+that holds the most of the answer's required keys. `regrade` also reads the
+answer of a run an older agent recorded as having none.
+
+A perf or debug case takes 1 to 2 minutes and 20 to 45 tool calls on both
+GPT-6.2 Astra and Claude Opus 5.5 at medium effort (2026-12-03).
 
 ## Reading the report
 
 `summary.md` has these sections:
 
-- pass rates by suite × model × arm;
-- skill uplift (`cli+skill` minus `cli-noskill`, on the same cases);
-- CLI vs MCP;
-- model vs model;
-- cost and cache hit rate per model;
+- pass rates by suite and model;
+- model vs model, over the cases both ran;
+- tokens, cache hit rate and reported cost per model;
 - the top failing graders and the worst cases;
 - one line per run, with its first failure.
 
-A run is `pass`, `fail`, `budget_exhausted` (the case's own turn, call,
-token or time budget ran out; counted as a fail), `infra_error` or
-`cost_ceiling` (not started, or stopped at its share of `--max-cost-usd`);
-the last two are excluded from pass rates, and `twevals resume` runs them
-again.
+A run is `pass`, `fail`, `budget_exhausted` (the case's time budget or its
+budget of Traceway commands ran out; counted as a fail) or `infra_error`
+(the agent or the coding tool could not run: a crash, an API error, a usage
+limit). An `infra_error` is left out of pass rates, and running again into
+the same `--out` retries it.
 
-Each run directory, `runs/<case>/<arm>/<model>/r<N>/` (with `+` in the arm
-written as `_`, so `cli_skill`), holds:
+Each run directory, `runs/<case>/sre-agent/<model>/r<N>/`, holds:
 
-- `transcript.jsonl`: every model response with usage and provider, every
-  tool call with its id, op, argv or args, exit code and output;
-- `run.json` and `result.json`;
-- `seed.json`: the ids the seed exposed. The agent never sees it;
-- the workspace, when the run failed or `--keep` was set.
+- `transcript.jsonl`: the agent's record of the run, one event per line
+  (`start`, `message`, `reasoning`, `tool_call`, `traceway_call`, `question`,
+  `error`, `end`). Its format is described in the agent's README;
+- `run.json`: the same run as the graders read it, with every call's
+  operations;
+- `result.json`, and `seed.json` (the ids the seed exposed);
+- `agent/`: the agent's `answer.json`, `result.json`, patches, evidence,
+  its log, and the config, task and answer schema it ran with;
+- `work/` and `scratch/`, when the run did not pass or `--keep` was set.
+
+Results of the earlier harness, whose runs went through its own model loop
+on the arms `cli+skill`, `cli-noskill`, `mcp`, `cli-write+skill`,
+`mcp-write` and `cli+setup-skill`, can still be read by `report`, `regrade`
+and `compare`. A run through the agent is recorded on the arm `sre-agent`,
+so the two never mix in one rate.
 
 Graders:
 
 | Grader | Gates | Checks |
 |---|---|---|
 | `answer` | yes | The structured answer: checklist row (and not the distractor), locus (text after the endpoint's route, such as "(and every route behind the guard)", is ignored), onset; or the debug category, culprit file, symbol and line (±3) |
-| `trajectory` | yes | Required, alternative, forbidden and ordered operations. CLI and MCP calls map to the same operations (`internal/ops`) |
-| `efficiency` | no | The thrash limits in `expect.calls`: `max_calls`, `max_failed_calls` and `max_identical_repeats`. An operation counts once per tool call, so one shell loop is one call, and a `git` op is keyed by its argv. Re-running a call to check a JSON shape is not a wrong answer, so these are counted in the summary's Efficiency table instead of failing the run. The case `budget` still stops a run that spins |
-| `grounding` | yes | Cited calls exist, succeeded and were not truncated. A shell call succeeded when one of its operations (a `traceway` or `git` command) did, even if a later command in it (a `jq`) failed; then only what the model saw counts. Their output contains the deciding signal. No id in the answer was invented |
+| `trajectory` | yes | Required, alternative, forbidden and ordered operations (`internal/ops`). A `traceway` command is an operation whatever shell command line ran it |
+| `efficiency` | no | The thrash limits in `expect.calls`: `max_calls`, `max_failed_calls` and `max_identical_repeats`. An operation counts once per tool call, so one shell loop is one call. Re-running a call to check a JSON shape is not a wrong answer, so these are counted in the summary's Efficiency table instead of failing the run |
+| `grounding` | yes | Cited calls exist and succeeded. A shell call succeeded when one of its `traceway` commands did, even if a later command in it (a `jq`) failed. Their output contains the deciding signal. No id in the answer was invented |
 | `state` | yes | After write and setup runs: the backend and the workspace are in the expected state. A failed assertion carries its `note` (the 2.0 connection-string start, say) |
 | `hidden_tests` | per case | Hidden tests copied in after the run, and whether the diff (against the workspace before the run) touches the culprit |
-| `setup_verify` | yes | The instrumented app builds, starts against the backend, and serves traffic. The Flutter, Android and iOS cases have no verify step: the sandbox has no toolchain for them (no Flutter, JDK, Android SDK or Swift), so they are graded on their files only |
-| `judge` | no | The rubric, scored by Haiku. It does not gate until it agrees with human labels on at least 85% of runs |
+| `setup_verify` | yes | The instrumented app builds, starts against the backend, and serves traffic. The Flutter, Android and iOS cases have no verify step: there is no toolchain for them (no Flutter, JDK, Android SDK or Swift), so they are graded on their files only |
+| `integrity` | yes | No tool call names the evals folder or the results folder |
 
 ## Baseline
 
 `baseline.json` holds pass rates per suite and case and the measured per-run
-usage per model, which the preflight uses instead of the `models.yaml`
-envelope. To update it, download the `eval-report` artifact, run
-`go run ./cmd/twevals baseline update merged`, review the diff, and commit it
-in a normal PR.
+usage per model. To update it, run `go run ./cmd/twevals baseline update
+<run-dir>`, review the diff, and commit it in a normal PR.
 
 The regression rule: a suite's pass rate drops more than 10 percentage points
-for a model × arm, or a case that passed at least 2 runs, at 2 of 3 or better,
+for a model, or a case that passed at least 2 runs, at 2 of 3 or better,
 in the baseline now passes 0 of N. With one run per case the suite rule is the
 only one that can fire, and a suite of few cases moves in large steps (one
 failure of 4 runs is 25 points).
@@ -233,7 +325,7 @@ are valid, and the leakage lint is clean. Done means:
 
 1. The seed builds data with exactly one correct answer and one named
    distractor (`distractor:` in the YAML).
-2. `twevals oracle <id>` passes on every arm the case lists.
+2. `twevals oracle <id>` passes.
 3. `go test ./internal/suite/` passes.
 
 The exemplars show every part: `perf-db-n-plus-1`, `debug-go-nil-regression`,
@@ -325,8 +417,6 @@ Backend facts that bite (each one cost a case author an afternoon):
   400 or more) is kept.
 - A log body search over more than 24 hours answers 422 unless another filter
   (service, severity, trace) narrows it.
-- MCP results are JSON and escape `&`, `<` and `>`; grounding compares them
-  unescaped, but a jq-free MCP agent sees the escaped form.
 - A new monitor runs once on its own within a scheduler tick (5s here), so
   switch the stub only after that first run (see `wr_monitor.go`).
 - Pages, monitors and incidents are stamped with real wall-clock time; seeds
@@ -354,16 +444,18 @@ Backend facts that bite (each one cost a case author an afternoon):
 
 See `perf-db-n-plus-1.yaml` for the full shape. The keys:
 
-- `arms` and `invoke`: `slash` preloads SKILL.md the way a `/traceway`
-  command does, and `natural` makes the agent load the skill itself. A slash
-  case's prompt starts with `/<skill>`, and only a slash case's does.
+- `invoke`: a `slash` case's prompt starts with `/<skill>`, the way a user
+  invokes a skill by name, and only a slash case's does. A `natural` case
+  leaves finding the skill to the model.
 - `workspace.repo`: a fixture under `testdata/repos` or
   `testdata/setup-templates`. Fixtures can carry history: a `history.yaml`
   whose commits are overlays under `.history/` (only the files that differ
   from the fixture, plus an `absent:` list of files the commit lacks),
   committed with ages relative to the run so `git log` lines up with the
   seeded deploys.
-- `prompt`, `budget`, `user`: scripted `ask_user` answers, first match wins.
+- `prompt`, `budget` (`timeout`, and `max_tool_calls` as the number of
+  Traceway commands), `user`: scripted answers to `ask-operator` questions,
+  first match wins.
 - `credential` (`scope: read`, `member: readonly`) and `agent_access: false`
   for the policy cases.
 - `expect.answer`, `expect.grounding`, `expect.calls`, `expect.state` (kinds
@@ -374,12 +466,14 @@ See `perf-db-n-plus-1.yaml` for the full shape. The keys:
   equivalent shape of the code (a prop or an object spread in, a named or a
   positional argument), and add those shapes, the oracle's result and the
   mistakes the case is about to `internal/grade/setup_files_test.go`.
-- `judge.rubric` and `judge.expected`. Both are shown only to the judge.
-- `hooks`: harness actions after a matching call, such as editing a
-  post-mortem behind the agent's back (`edit_post_mortem`, `stub_healthy`,
+- `judge.rubric` and `judge.expected`: what a good answer says, for a
+  person reading a run. No grader reads them.
+- `hooks`: actions after a matching Traceway command, run through the
+  agent's hook before the tool sees the command return, such as editing a
+  post-mortem behind the tool's back (`edit_post_mortem`, `stub_healthy`,
   `stub_unhealthy`, `sleep`, `approve_setup_draft`). A hook that fails makes
   the run an `infra_error`, since the case did not happen as written.
-- `setup`: the env given to the agent's container shell (`@token:<project>`,
+- `setup`: the environment the coding tool runs in (`@token:<project>`,
   `@url`, `@port`), and the verify step.
 
 Templates are resolved after seeding:
@@ -396,22 +490,24 @@ Templates are resolved after seeding:
 
 A scalar that is exactly one template keeps its type.
 
-The `oracle` is the reference trajectory the fake model plays:
+The `oracle` is the reference trajectory. The stand-in for the coding tool
+plays it through the agent:
 
 - **One step is one tool call**, so steps are cited as `c01`, `c02`, ... in
   the submitted evidence.
-- **`shell:` steps** run CLI commands. On MCP arms a step's first `traceway`
-  call becomes the matching MCP tool call. Use `jq` on CLI arms to keep cited
-  outputs under the 30k-character cap: a truncated citation fails grounding.
-  MCP results are capped at 100k.
-- **`op:` + `args:` steps** are surface-neutral, with MCP parameter names. On
-  CLI arms they render as a CLI command, adding `--yes` for writes.
+- **`shell:` steps** run in the worktree with the job's commands on PATH
+  (`traceway`, `traceway-write` for a write case, `ask-operator`), under
+  `bash`. Use `jq` to keep outputs readable.
+- **`op:` + `args:` steps** name an operation and its arguments
+  (`internal/ops`). They render as a CLI command, with `--yes` for writes.
+- **`read_file`, `list_files`, `search`** run `cat`, `ls -a` and `grep -rnE`.
 - **`write_file: {from: oracle/<case>/<file>}`** writes whole files for code
   fixes, because YAML block scalars cannot start a line with a tab.
-- **`{{last.<json.path>}}` and `{{calls.c03.<path>}}`** read earlier tool
-  results at play time.
-- **`load_skill:` steps** play as a harmless `list_files .` on arms without
-  skills (`cli-noskill`, `mcp`), so call ids stay the same on every arm.
+  `edit_file` replaces one piece of text.
+- **`load_skill:` steps** read the skill's file from the job folder.
+- **`ask_user:` steps** ask with `ask-operator`.
+- **`{{last.<json.path>}}` and `{{calls.c03.<path>}}`** read earlier
+  outputs at play time.
 - **The oracle ends** with `submit:` (perf, debug) or `finish:` (write,
   setup).
 
@@ -429,7 +525,7 @@ reached` or Postgres's `deadlock detected`, and neutral names.
 
 ## The catalog
 
-71 cases, 181 case × arm combinations:
+71 cases:
 
 | Suite | Cases | What they cover |
 |---|---|---|
@@ -438,41 +534,36 @@ reached` or Postgres's `deadlock detected`, and neutral names.
 | write | 13 | Pages, alerts, monitors, archiving, post-mortems (incl. a concurrent-edit conflict), slow marks, and the 403 policy (opt-in off, read token, readonly member) |
 | setup | 9 | Go net/http, Express, FastAPI, the server side of Next.js, a React SPA with the browser SDK 2.1 (token start, debug IDs, source maps from CI), a Go + React monorepo through the setup-token plan flow, and three apps graded on their files: Flutter with the `traceway_video` add-on, Android with the Gradle plugin and desugaring, and a SwiftUI app whose Xcode project gets the Swift package and a masked checkout screen |
 
-`twevals list --preset full` prints every combination.
+`twevals list` prints every case.
 
 ## Layout
 
 ```
 models.yaml presets.yaml baseline.json
-cmd/twevals/           list | plan | run | resume | oracle | env up | report | compare | baseline update
+cmd/twevals/           list | run | oracle | env up | report | regrade | compare | baseline update
 internal/catalog/      the case schema, presets, models.yaml
 internal/checklist/    the bottleneck rows of performance.md, the perf answer enum
 internal/env/          backend subprocess, registration, members, PATs, CLI logins, the monitor stub
 internal/seed/         the DSL, OTLP and /api/report writers, dashboard objects, read-back verification
 internal/scenarios/    one seed function per case
-internal/agent/        OpenRouter client, the loop, the cost ledger, prompt caching, transcripts, the fake model
-internal/tools/        the sandboxed shell (mvdan.cc/sh, in-process coreutils, gojq, goawk), files, skills, MCP bridge, ask_user, submit
-internal/ops/          CLI/MCP → operation mapping, cross-checked against tool-map.md
-internal/grade/        answer, trajectory, grounding, state, hidden tests, judge, leakage
+internal/sreagent/     a case through traceway-sre-agent: its config, the hook socket, the answer schema,
+                       the transcript to run record, citation matching, the oracle's stand-in for the coding tool
+internal/answer/       the shape of a final answer, and the scripted user
+internal/ops/          traceway command → operation mapping, cross-checked against tool-map.md
+internal/grade/        answer, trajectory, grounding, state, hidden tests, leakage
 internal/record/       the run record: calls, operations, usage
-internal/runner/       one run end to end; the setup container shell
-internal/report/       results.json, summary.md, compare, cost estimates
+internal/runner/       one run end to end; the setup verify step
+internal/report/       results.json, summary.md, compare
 internal/guard/        the manual-only policy and the workflow trigger test
 internal/suite/        catalog-wide tests
 cases/ testdata/       cases; fixture repos, hidden tests, oracle files, setup templates, the sandbox image
 ```
 
-The agent's shell is an interpreter, never the host shell. It has the arm's
-`traceway` binary (logged in with a PAT whose config lives outside the
-workspace), `jq`, `awk`, read-only text utilities confined to the workspace,
-and read-only `git`. No tool writes under a `.git` directory, git always
-uses the workspace's repository, and git refuses arguments that name a file
-outside the workspace or options that write files or run programs. Tool
-subprocesses get a scrubbed environment (`HOME`, `XDG_*`, `PATH`, `TZ`,
-`LANG`), so `OPENROUTER_API_KEY`, `GITHUB_TOKEN` and `JWT_SECRET` never reach
-them. MCP arms connect to the backend's `/mcp` or `/mcp/write` with a PAT.
-`project_id` defaults to the case's project, the way `traceway mcp` defaults
-to the CLI's current project.
+The coding tool works in a worktree the agent made, in the agent's
+permission mode: `restricted` lets it edit files in the worktree and run
+read-only commands, `traceway` and the case's test command. The agent's
+`traceway` shim pins the profile and the project and refuses `login`,
+`logout` and their kind. The CLI's login lives outside the worktree.
 
 ## Credits
 

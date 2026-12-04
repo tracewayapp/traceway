@@ -3,7 +3,6 @@ suite: perf
 title: A release that only turned on debug logs slows every endpoint and doubles CPU
 tags: [application, go, deploy]
 seed: perf/app-excessive-logging
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: Host CPU on both pods stepped from ~35% to ~78%, which reads like saturation and invites scaling out, but traffic at the same time of day is unchanged, the CPU step comes five minutes after release 5.3.1 rolled out, and from that release on every request writes ~15-20x as many log lines (one per decoded row or image), which is where the extra time per request goes.
 workspace: {repo: listings-api-go}

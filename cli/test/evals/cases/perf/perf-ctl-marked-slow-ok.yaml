@@ -3,7 +3,6 @@ suite: perf
 title: Ledger export is the slowest endpoint but sits inside its marked-slow allowance
 tags: [smoke, control, go, marked-slow]
 seed: perf/ctl-marked-slow-ok
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The export is the slowest endpoint by far (p95 about 1.7-1.8s) and its waterfall is one large range query that streams the CSV, which reads like an expensive query or an unbounded result set; but an operator marked it slow with a 2000ms allowance, p95 and even p99 stay under it, and it has held that level all month.
 workspace: {repo: ledger-api-go}

@@ -1,5 +1,5 @@
 const REFERRAL_PARAM = "ref";
-const CLOUD_ORIGIN = "https://cloud.tracewayapp.com";
+export const CLOUD_ORIGIN = "https://cloud.tracewayapp.com";
 
 // Must match the code pattern Traceway Cloud accepts (its
 // cloud/models/affiliate.model.go).

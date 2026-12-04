@@ -56,6 +56,14 @@ func (u *Usage) Add(u2 Usage) {
 	u.CostUSD += u2.CostUSD
 }
 
+// Why a run ended.
+const (
+	StopSubmitted = "submitted"
+	StopBudget    = "budget_exhausted"
+	StopNoSubmit  = "no_submit"
+	StopInfra     = "infra_error"
+)
+
 // Question is one ask_user exchange.
 type Question struct {
 	CallID   string `json:"callId"`
@@ -73,7 +81,7 @@ type Run struct {
 	Questions   []Question     `json:"questions,omitempty"`
 	Usage       Usage          `json:"usage"`
 	Turns       int            `json:"turns"`
-	StopReason  string         `json:"stopReason"` // submitted | budget_exhausted | no_submit | infra_error | cost_ceiling
+	StopReason  string         `json:"stopReason"` // submitted | budget_exhausted | no_submit | infra_error
 	StopDetail  string         `json:"stopDetail,omitempty"`
 	SkillLoaded []string       `json:"skillLoaded,omitempty"`
 	Providers   []string       `json:"providers,omitempty"`

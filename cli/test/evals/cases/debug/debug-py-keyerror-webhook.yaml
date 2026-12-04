@@ -3,7 +3,6 @@ suite: debug
 title: Payment webhooks fail for guest payments since the account-linking release
 tags: [python, fastapi, regression]
 seed: debug/py-keyerror-webhook
-arms: [cli+skill, cli-noskill, mcp]
 invoke: natural
 distractor: A sender with a stale signing secret has been getting 401s (WARN "webhook signature verification failed") on every event type for three days; the 500s are only invoice.paid, start with v2.6.0 and come from a KeyError.
 workspace: {repo: payments-webhooks-py}

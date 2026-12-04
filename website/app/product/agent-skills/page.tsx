@@ -1,8 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Bot, Plug, ArrowRight } from "lucide-react";
+import { Plug, ArrowRight } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -68,11 +67,7 @@ export default function AgentSkillsPage() {
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
           <div className="flex flex-col items-center text-center">
-            <Chip>
-              <Bot className="h-3 w-3 inline mr-1" />
-              Agent Skills
-            </Chip>
-            <h1 className="mt-6 max-w-[30ch]">
+            <h1 className="max-w-[30ch]">
               AI-first observability. <em>Your agent does the debugging.</em>
             </h1>
             <p className="hero-sub text-pretty">
@@ -420,8 +415,9 @@ export default function AgentSkillsPage() {
                         Yes. Traceway also ships a Model Context Protocol server:
                         remote over OAuth at{" "}
                         <code>https://your-instance/mcp</code>, or local on stdio
-                        via <code>traceway mcp</code>. Skills drive the CLI; MCP
-                        gives the agent live tools.
+                        via <code>traceway mcp</code>. Installed skills drive the
+                        CLI; MCP gives the agent live tools, and serves the same
+                        skills to clients that load them from it.
                       </p>
                       <p>
                         <Link href="/product/mcp" className="text-blue-bright hover:underline">

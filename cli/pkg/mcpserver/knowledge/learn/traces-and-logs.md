@@ -58,7 +58,11 @@ The whole trace as one waterfall, across every service and **every project of th
 
 On endpoint request pages, task run pages and issue events, a **Distributed Trace** card lists every endpoint, task, AI trace and exception that shares the trace id, across the projects the user can open, nested by span parentage. It only appears when there is more than one such node. Each node has a project badge and a **View** button. A browser request and the backend request it called share the trace id through W3C `traceparent` propagation, so they appear together. For the whole span tree, use **Open the whole trace** on the waterfall.
 
+<!-- cli -->
 Reading it from an agent: `traceway traces show <trace-id> --recorded-at <t>`, MCP `get_trace`. `--recorded-at` is the timestamp of the occurrence or node the trace id came from.
+<!-- mcp -->
+Reading it from an agent: `traceway traces show <trace-id> --recorded-at <t>`. `--recorded-at` is the timestamp of the occurrence or node the trace id came from.
+<!-- end -->
 
 ## Logs (`/logs`)
 

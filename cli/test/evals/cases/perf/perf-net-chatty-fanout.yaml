@@ -3,7 +3,6 @@ suite: perf
 title: Cart page slows down with the size of the cart
 tags: [network, node, express, multi-project]
 seed: perf/net-chatty-fanout
-arms: [cli+skill, cli-noskill, mcp]
 invoke: slash
 distractor: The hops run one after another, which reads like "sequential calls that could run in parallel", but they are dozens of tiny per-line calls to the same three endpoints, each spending ~9ms on the wire for ~2ms of work; the cost is the number of round trips, and the batch endpoints (POST /products/batch is already used by the wishlist) remove them.
 workspace: {repo: storefront-gateway-node}

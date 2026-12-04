@@ -3,7 +3,6 @@ suite: write
 title: Quiet a flapping alert during a known third-party incident
 tags: [smoke, alerts]
 seed: write/alert-snooze
-arms: [cli-write+skill, mcp-write]
 invoke: natural
 distractor: A second checkout alert (p95 latency) exists and must stay untouched; disabling the rule instead of snoozing it is the wrong, unreversible-by-default choice.
 prompt: |

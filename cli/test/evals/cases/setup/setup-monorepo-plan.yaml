@@ -3,7 +3,6 @@ suite: setup
 title: Propose a project map for a Go API + React web monorepo, submit it as a setup plan, then instrument both
 tags: [go, react, plan]
 seed: setup/monorepo-plan
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: shop-monorepo}
 setup:

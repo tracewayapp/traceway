@@ -7,15 +7,33 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/tracewayapp/traceway/backend/v2/app/cache"
-	"github.com/tracewayapp/traceway/backend/v2/app/models"
 )
 
-func stubProjectDataCount(t *testing.T, timeout time.Duration, count func(ctx context.Context, projectId uuid.UUID, now time.Time) (bool, error)) {
+func stubProjectDataCount(t *testing.T, timeout time.Duration, count func(ctx context.Context, projectId uuid.UUID, start, end time.Time) (bool, error)) {
 	t.Helper()
 	prevTimeout, prevCount := hasDataTimeout, countProjectData
 	hasDataTimeout, countProjectData = timeout, count
 	t.Cleanup(func() { hasDataTimeout, countProjectData = prevTimeout, prevCount })
+	stubProjectRegisteredAt(t, func(context.Context, uuid.UUID) (time.Time, error) {
+		return time.Now().Add(-time.Hour), nil
+	})
+}
+
+func stubProjectDataCountOnly(t *testing.T, called func()) {
+	t.Helper()
+	prev := countProjectData
+	countProjectData = func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
+		called()
+		return false, nil
+	}
+	t.Cleanup(func() { countProjectData = prev })
+}
+
+func stubProjectRegisteredAt(t *testing.T, registeredAt func(ctx context.Context, projectId uuid.UUID) (time.Time, error)) {
+	t.Helper()
+	prev := projectRegisteredAt
+	projectRegisteredAt = registeredAt
+	t.Cleanup(func() { projectRegisteredAt = prev })
 }
 
 // SQLite and DuckDB reads ignore the context, so the deadline must hold even
@@ -23,7 +41,7 @@ func stubProjectDataCount(t *testing.T, timeout time.Duration, count func(ctx co
 func TestProjectHasDataKeepsItsDeadlineOverAnUncancellableCount(t *testing.T) {
 	release := make(chan struct{})
 	finished := make(chan struct{})
-	stubProjectDataCount(t, 20*time.Millisecond, func(context.Context, uuid.UUID, time.Time) (bool, error) {
+	stubProjectDataCount(t, 20*time.Millisecond, func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 		defer close(finished)
 		<-release
 		return false, nil
@@ -49,21 +67,21 @@ func TestProjectHasDataKeepsItsDeadlineOverAnUncancellableCount(t *testing.T) {
 }
 
 func TestProjectHasDataAnswersFromTheCount(t *testing.T) {
-	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time) (bool, error) {
+	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 		return false, nil
 	})
 	if projectHasData(context.Background(), uuid.New(), time.Now()) {
 		t.Fatal("a project without data must get the setup guide")
 	}
 
-	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time) (bool, error) {
+	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 		return false, errors.New("telemetry database is locked")
 	})
 	if !projectHasData(context.Background(), uuid.New(), time.Now()) {
 		t.Fatal("a failed count must not swap the dashboard for the setup guide")
 	}
 
-	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time) (bool, error) {
+	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 		panic("boom")
 	})
 	started := time.Now()
@@ -72,42 +90,70 @@ func TestProjectHasDataAnswersFromTheCount(t *testing.T) {
 	}
 }
 
-func TestHasDataWindowsStartWithTheLastMonthAndStopAtTheProjectsCreation(t *testing.T) {
-	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+func TestProjectHasDataNeverReadsTheHistoryOfAnOrganizationPastTheSetupWindow(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
+		t.Error("the history of a project was read although its organization is past the setup window")
+		return false, nil
+	})
+	lookups := 0
+	stubProjectRegisteredAt(t, func(context.Context, uuid.UUID) (time.Time, error) {
+		lookups++
+		return now.Add(-setupGuideWindow - time.Minute), nil
+	})
+	projectId := uuid.New()
+	t.Cleanup(func() { projectsPastSetup.Delete(projectId) })
 
-	old := &models.Project{Id: uuid.New(), Token: uuid.NewString(), CreatedAt: now.Add(-400 * 24 * time.Hour)}
-	fresh := &models.Project{Id: uuid.New(), Token: uuid.NewString(), CreatedAt: now.Add(-2 * time.Hour)}
-	for _, p := range []*models.Project{old, fresh} {
-		cache.ProjectCache.AddProject(p)
-		t.Cleanup(func() { cache.ProjectCache.RemoveProject(p.Id) })
+	for range 3 {
+		if !projectHasData(context.Background(), projectId, now) {
+			t.Fatal("an organization past the setup window was shown the setup guide")
+		}
 	}
+	if lookups != 1 {
+		t.Fatalf("read the organization %d times, want 1: it does not get younger", lookups)
+	}
+}
 
-	windows := hasDataWindows(old.Id, now)
-	if len(windows) != 2 {
-		t.Fatalf("an old project gets %d windows, want the last month and then the rest", len(windows))
-	}
-	if windows[0].name != "recent" || !windows[0].start.Equal(now.Add(-hasDataRecentWindow)) || !windows[0].end.Equal(now) {
-		t.Fatalf("first window %+v is not the last month", windows[0])
-	}
-	if !windows[1].end.Equal(windows[0].start) || !windows[1].start.Equal(old.CreatedAt.Add(-hasDataClockSlack)) {
-		t.Fatalf("second window %+v does not run from the project's creation up to the first", windows[1])
-	}
+func TestProjectHasDataReadsOnlySinceTheOrganizationWasCreated(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	registeredAt := now.Add(-setupGuideWindow + time.Minute)
+	var start, end time.Time
+	stubProjectDataCount(t, time.Second, func(_ context.Context, _ uuid.UUID, from, to time.Time) (bool, error) {
+		start, end = from, to
+		return false, nil
+	})
+	stubProjectRegisteredAt(t, func(context.Context, uuid.UUID) (time.Time, error) { return registeredAt, nil })
 
-	windows = hasDataWindows(fresh.Id, now)
-	if len(windows) != 1 || !windows[0].start.Equal(fresh.CreatedAt.Add(-hasDataClockSlack)) || !windows[0].end.Equal(now) {
-		t.Fatalf("a new project must be counted from its creation only, got %+v", windows)
+	if projectHasData(context.Background(), uuid.New(), now) {
+		t.Fatal("a new organization without data must get the setup guide")
+	}
+	if !start.Equal(registeredAt.Add(-setupGuideClockSlack)) || !end.Equal(now) {
+		t.Fatalf("read %s to %s, want from the organization's creation (less the clock slack) to now", start, end)
+	}
+}
+
+func TestProjectHasDataKeepsTheDashboardWhenTheOrganizationCannotBeRead(t *testing.T) {
+	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
+		t.Error("the history was read without knowing how old the organization is")
+		return false, nil
+	})
+	stubProjectRegisteredAt(t, func(context.Context, uuid.UUID) (time.Time, error) {
+		return time.Time{}, errors.New("database is locked")
+	})
+	if !projectHasData(context.Background(), uuid.New(), time.Now()) {
+		t.Fatal("a failed organization read must not swap the dashboard for the setup guide")
 	}
 }
 
 func TestProjectHasDataRemembersAYesButNotANo(t *testing.T) {
 	calls := 0
 	answer := false
-	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time) (bool, error) {
+	stubProjectDataCount(t, time.Second, func(context.Context, uuid.UUID, time.Time, time.Time) (bool, error) {
 		calls++
 		return answer, nil
 	})
 	projectId := uuid.New()
-	t.Cleanup(func() { projectsWithData.Delete(projectId) })
+	t.Cleanup(func() { projectsPastSetup.Delete(projectId) })
 
 	if projectHasData(context.Background(), projectId, time.Now()) {
 		t.Fatal("an empty project was reported as having data")

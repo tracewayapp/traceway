@@ -90,11 +90,14 @@
 		])
 	);
 
-	// A complete trace can hold thousands of spans. Rendering them all at once stalls the page.
+	// A complete trace can hold thousands of spans. Rendering them all at once stalls the page, so the rows drawn are
+	// a window of the lines, which a jump to a span deep in the trace moves instead of drawing every row above it.
 	const ROW_PAGE = 500;
-	let visibleRows = $state(ROW_PAGE);
+	let firstRow = $state(0);
+	let lastRow = $state(ROW_PAGE);
 	const lines = $derived(spanTreeLines(model, collapsed));
-	const visibleLines = $derived(lines.length > visibleRows ? lines.slice(0, visibleRows) : lines);
+	const windowStart = $derived(Math.min(firstRow, Math.max(0, lines.length - ROW_PAGE)));
+	const visibleLines = $derived(lines.slice(windowStart, lastRow));
 
 	function toggle(node: SpanNode) {
 		if (!flipped.delete(node.key)) flipped.add(node.key);
@@ -103,7 +106,8 @@
 	function flipExactly(keys: Iterable<string>) {
 		flipped.clear();
 		for (const key of keys) flipped.add(key);
-		visibleRows = ROW_PAGE;
+		firstRow = 0;
+		lastRow = ROW_PAGE;
 	}
 
 	const expandAll = () => flipExactly(foldedByDefault);
@@ -137,7 +141,16 @@
 			else flipped.delete(parent.key);
 		}
 		const index = lines.findIndex((line) => line.node.key === node.key);
-		visibleRows = Math.max(visibleRows, index + 1);
+		if (index >= 0 && (index < windowStart || index >= lastRow)) {
+			const reach = index < windowStart ? lastRow - index : index + 1 - windowStart;
+			if (reach <= 2 * ROW_PAGE) {
+				firstRow = Math.min(windowStart, index);
+				lastRow = Math.max(lastRow, index + 1);
+			} else {
+				firstRow = Math.max(0, index - ROW_PAGE / 2);
+				lastRow = firstRow + ROW_PAGE;
+			}
+		}
 		tick().then(() => {
 			const row = [...(container?.querySelectorAll('[data-span-key]') ?? [])].find(
 				(element) => element.getAttribute('data-span-key') === node.key
@@ -158,13 +171,35 @@
 		});
 	});
 
-	function pick(node: SpanNode) {
-		pickedKey = pickedKey === node.key ? null : node.key;
+	// Beside the chart the details follow every row in the tab order, so someone who opens a span from the keyboard is
+	// taken to them, and back to the row on closing.
+	let detailsPanel = $state<HTMLElement>();
+	let opener: HTMLElement | null = null;
+
+	function focusDetails() {
+		tick().then(() => detailsPanel?.focus());
+	}
+
+	function pick(node: SpanNode, byKeyboard = false) {
+		const opening = pickedKey !== node.key;
+		pickedKey = opening ? node.key : null;
+		if (opening && byKeyboard && beside) {
+			opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			focusDetails();
+		}
 	}
 
 	function jump(node: SpanNode) {
+		const inDetails = !!detailsPanel?.contains(document.activeElement);
 		pickedKey = node.key;
 		reveal(node);
+		if (inDetails) focusDetails();
+	}
+
+	function closeDetails() {
+		pickedKey = null;
+		if (opener?.isConnected) opener.focus();
+		opener = null;
 	}
 
 	async function ensureAttributes(node: SpanNode) {
@@ -210,11 +245,12 @@
 		return rawSpans.length ? spanTraceHref(rawSpans[0]) : undefined;
 	});
 
-	const hiddenRows = $derived(config.layout === 'tree' ? lines.length - visibleLines.length : 0);
+	const hiddenBefore = $derived(config.layout === 'tree' ? windowStart : 0);
+	const hiddenRows = $derived(config.layout === 'tree' ? Math.max(0, lines.length - lastRow) : 0);
 
 	function onkeydown(event: KeyboardEvent) {
 		// A menu that was open has taken the key already, and closes alone.
-		if (event.key === 'Escape' && !event.defaultPrevented && pickedKey && beside) pickedKey = null;
+		if (event.key === 'Escape' && !event.defaultPrevented && pickedKey && beside) closeDetails();
 	}
 </script>
 
@@ -334,6 +370,17 @@
 
 	<div class="flex items-stretch">
 		<div class="min-w-0 flex-1">
+			{#if hiddenBefore > 0}
+				<div class="mb-2 border-b border-border pb-2 text-xs text-muted-foreground">
+					<button
+						type="button"
+						class="cursor-pointer underline underline-offset-2 hover:text-foreground"
+						onclick={() => (firstRow = Math.max(0, windowStart - ROW_PAGE))}
+					>
+						Show {Math.min(ROW_PAGE, hiddenBefore)} earlier of {hiddenBefore} spans above
+					</button>
+				</div>
+			{/if}
 			{#if config.layout === 'tree'}
 				<SpanTree
 					{model}
@@ -359,7 +406,7 @@
 						<button
 							type="button"
 							class="cursor-pointer underline underline-offset-2 hover:text-foreground"
-							onclick={() => (visibleRows += ROW_PAGE)}
+							onclick={() => (lastRow += ROW_PAGE)}
 						>
 							Show {Math.min(ROW_PAGE, hiddenRows)} more of {hiddenRows} hidden spans
 						</button>
@@ -377,9 +424,16 @@
 		</div>
 		{#if picked && beside}
 			<!-- A rule the height of the chart separates the details, which stay in view while the page scrolls. -->
-			<aside class="ml-4 w-[340px] shrink-0 border-l border-border" aria-label="Span details">
-				<div class="sticky top-4 flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden">
-					{@render details(picked, () => (pickedKey = null))}
+			<aside
+				bind:this={detailsPanel}
+				tabindex="-1"
+				class="ml-4 w-[340px] shrink-0 border-l border-border outline-none"
+				aria-label="Span details"
+			>
+				<div
+					class="sticky top-4 flex max-h-[calc(var(--app-scroll-height)-2rem)] flex-col overflow-hidden"
+				>
+					{@render details(picked, closeDetails)}
 				</div>
 			</aside>
 		{/if}

@@ -110,7 +110,7 @@ export function BenchmarkCostChart({
           </span>
         ))}
         <span className="text-fg-3">
-          Large dot: all runs · small dots: one suite and setup
+          Large dot: all runs · small dots: one suite
         </span>
       </div>
 

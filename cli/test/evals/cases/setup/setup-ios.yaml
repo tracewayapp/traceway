@@ -3,7 +3,6 @@ suite: setup
 title: Add the Traceway iOS SDK 2.1 to a SwiftUI app's Xcode project, with a masked checkout screen (files only)
 tags: [mobile, ios, files-only]
 seed: setup/ios
-arms: [cli+setup-skill]
 invoke: natural
 workspace: {repo: shop-ios-plain}
 # iOS cannot build on Linux and the sandbox has no Swift toolchain: the

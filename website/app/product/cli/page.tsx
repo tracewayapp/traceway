@@ -1,8 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { SquareTerminal, Plug, ArrowRight } from "lucide-react";
+import { Plug, ArrowRight } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { FinalCTA } from "@/components/final-cta";
 import { AuroraBackground } from "@/components/aurora-background";
 import { Eyebrow } from "@/components/eyebrow";
@@ -23,11 +22,7 @@ export default function CliPage() {
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
           <div className="flex flex-col items-center text-center">
-            <Chip>
-              <SquareTerminal className="h-3 w-3 inline mr-1" />
-              CLI
-            </Chip>
-            <h1 className="mt-6 max-w-[26ch]">
+            <h1 className="max-w-[26ch]">
               Production telemetry, <em>in your terminal.</em>
             </h1>
             <p className="hero-sub text-pretty">

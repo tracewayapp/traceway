@@ -1,6 +1,4 @@
-import { Cloud as CloudIcon } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 import { AuroraBackground } from "@/components/aurora-background";
@@ -13,11 +11,7 @@ export default function CloudPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip>
-            <CloudIcon className="h-3 w-3 inline mr-1" />
-            Traceway Cloud
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Simple pricing <em>for teams.</em>
           </h1>
           <p className="hero-sub">

@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, Braces, GitBranch, Network, Radio } from "lucide-react";
+import { ArrowRight, Braces, GitBranch, Radio } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 import { FinalCTA } from "@/components/final-cta";
@@ -24,8 +23,7 @@ export default function TracesPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip><Network className="mr-1 inline h-3 w-3" />OpenTelemetry tracing</Chip>
-          <h1 className="mt-6 max-w-5xl">
+          <h1 className="max-w-5xl">
             Search any span.<br /><em>Follow the whole trace.</em>
           </h1>
           <p className="hero-sub">

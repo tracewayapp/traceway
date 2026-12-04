@@ -1,6 +1,5 @@
 import Link from "next/link";
 import {
-  Smartphone,
   Github,
   ShieldCheck,
   Terminal as TerminalIcon,
@@ -12,7 +11,6 @@ import {
   Newspaper,
 } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { Eyebrow } from "@/components/eyebrow";
 import { SectionHead } from "@/components/section-head";
 import { StatsStrip } from "@/components/stats-strip";
@@ -31,11 +29,7 @@ export default function FlutterSessionReplayPage() {
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
           <div className="text-center max-w-3xl mx-auto flex flex-col items-center">
-            <Chip>
-              <Smartphone className="h-3 w-3 inline mr-1" />
-              Flutter Session Replay
-            </Chip>
-            <h1 className="mt-6">
+            <h1>
               See the crash.
               <br />
               <em>Not just the Stack Trace.</em>

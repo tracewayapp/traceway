@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { ArrowRight, Bug } from "lucide-react";
+import { ArrowRight} from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -15,11 +14,7 @@ export default function StackTracesPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip variant="crit">
-            <Bug className="h-3 w-3 inline mr-1" />
-            Exceptions / Stack Traces
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Find and fix issues <em>before your users notice.</em>
           </h1>
           <p className="hero-sub">

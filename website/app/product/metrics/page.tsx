@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { ArrowRight, BarChart3 } from "lucide-react";
+import { ArrowRight} from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -14,11 +13,7 @@ export default function MetricsPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip variant="ok">
-            <BarChart3 className="h-3 w-3 inline mr-1" />
-            Metrics
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Measure what matters, <em>without the bill shock.</em>
           </h1>
           <p className="hero-sub">

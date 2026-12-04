@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { ArrowRight, LayoutDashboard } from "lucide-react";
+import { ArrowRight} from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -14,11 +13,7 @@ export default function DashboardsPage() {
       <section className="hero hero-product relative">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <Chip variant="ok">
-            <LayoutDashboard className="h-3 w-3 inline mr-1" />
-            Dashboards as Code
-          </Chip>
-          <h1 className="mt-6">
+          <h1>
             Dashboards you can <em>diff, review, and ship.</em>
           </h1>
           <p className="hero-sub">

@@ -1,8 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Bot, Plug, ArrowRight } from "lucide-react";
+import { Plug, ArrowRight } from "lucide-react";
 
-import { Chip } from "@/components/chip";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -68,11 +67,7 @@ export default function AgentSkillsPage() {
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
           <div className="flex flex-col items-center text-center">
-            <Chip>
-              <Bot className="h-3 w-3 inline mr-1" />
-              Agent Skills
-            </Chip>
-            <h1 className="mt-6 max-w-[30ch]">
+            <h1 className="max-w-[30ch]">
               AI-first observability. <em>Your agent does the debugging.</em>
             </h1>
             <p className="hero-sub text-pretty">

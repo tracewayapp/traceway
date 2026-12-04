@@ -106,7 +106,7 @@
 	const SIDEBAR_OPEN_KEY = 'traceway_sidebar_open';
 	let sidebarOpen = $state(dashboardStorage()?.getItem(SIDEBAR_OPEN_KEY) !== 'false');
 	let CrossSiteNotificationBanner = $state<Component<{ organizationId: number }> | null>(null);
-	let OverlaySlot = $state<Component | null>(null);
+	let HeaderSlot = $state<Component | null>(null);
 	let GlobalSlot = $state<Component | null>(null);
 
 	const contextOrganizationId = $derived(
@@ -273,9 +273,9 @@
 				// Billing extension not available - expected for open source builds
 			});
 
-		import('$billing/overlay-slot.svelte')
+		import('$billing/header-slot.svelte')
 			.then((module) => {
-				OverlaySlot = module.default;
+				HeaderSlot = module.default;
 			})
 			.catch(() => {
 				// Billing extension not available - expected for open source builds
@@ -319,6 +319,9 @@
 
 {#snippet accountActions()}
 	<div class="ml-auto flex items-center gap-2">
+		{#if HeaderSlot}
+			<HeaderSlot />
+		{/if}
 		<Button
 			variant="ghost"
 			size="icon"
@@ -369,9 +372,6 @@
 	{#if dashboardsAvailable}
 		<DashboardCommand bind:open={showCommandPalette} />
 	{/if}
-	{#if OverlaySlot}
-		<OverlaySlot />
-	{/if}
 	<Toaster position="top-center" />
 {/snippet}
 
@@ -396,9 +396,6 @@
 				{@render children()}
 			</main>
 		</div>
-		{#if OverlaySlot}
-			<OverlaySlot />
-		{/if}
 		<Toaster position="top-center" />
 	{:else if authState.isAuthenticated && !isPublicPath(page.url.pathname)}
 		<Sidebar.SidebarProvider

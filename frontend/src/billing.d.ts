@@ -4,9 +4,9 @@ declare module '$billing/cross-site-notification-baner.svelte' {
 	export default component;
 }
 
-// Mounted once in the signed-in app shell (and in the setup flow), outside the sidebar, for UI that
-// floats over every signed-in page.
-declare module '$billing/overlay-slot.svelte' {
+// Mounted at the start of the account actions in the signed-in header (the app shell's and the
+// setup flow's), for an extension's own header buttons.
+declare module '$billing/header-slot.svelte' {
 	import type { Component } from 'svelte';
 	const component: Component;
 	export default component;

@@ -113,9 +113,9 @@ export default function RumPage() {
             <div className="relative z-20 mt-6 md:mx-auto md:-mt-16 md:w-[72%]">
               <Shot
                 src="/images/rum-trigger-templates.png"
-                alt="Trigger templates: error clip, failed requests, log line, error log burst, frozen page, slow route change, custom event"
+                alt="Add a moment: a log line appears, 3 failed requests within a minute, 5 error logs within a minute, the page froze for a second or more, a route change took 3 seconds or more, the app tracks checkout_failed"
                 width={1422}
-                height={224}
+                height={280}
               />
             </div>
           </div>
@@ -307,9 +307,9 @@ export default function RumPage() {
           >
             <Partial
               src="/images/rum-signals.png"
-              alt="Rule Release 3.14.0: stream everything, its Signals tab set to stream errors, network, console, clicks and replay, buffer long tasks and turn resource timing off"
+              alt="Rule Release 3.14.0 on Signal by signal: errors, network, console, navigation, clicks, web vitals and replay sent, long tasks kept, resource timing off"
               width={1520}
-              height={1330}
+              height={1846}
               max={600}
             />
           </FeatureRow>

@@ -8,12 +8,12 @@ A rule changes what the SDK collects on the devices it applies to, without a rel
   style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
 />
 
-2. Click **New Rule** and give it a **Name**.
-3. On **Applies to**, choose the devices: **Add condition** for an attribute such as `service.version`, `user.id` or `os.name`, and **Roll out to** a share of them. Every condition has to match. A rule with no conditions applies to every device.
+2. Click **New Rule**. The rule editor has four steps: **What to record**, **When to upload**, **Who** and **Review**.
+3. On **What to record**, pick **Every session, in full** to record every session of the devices, replay included: what `recordAllSessions` does in the app. The other choices are **Errors with context** (the SDK defaults), **Errors only**, **Signal by signal** and **No change**. **Signal by signal** sets each signal and **Replay** to **Off**, **Kept** (on the device until an upload moment), **Sent** (as it happens) or **Unchanged**, which leaves it as the SDK defaults and the earlier rules have it. **More settings** holds **Replay images** (**Off**, **Wi‑Fi only** or **Always**) and **Healthy session sample (%)**.
 
 <img
-  src="/session-capture/rule-dialog-applies.png"
-  alt="The rule dialog's Applies to tab: a condition on the app version and a rollout percentage"
+  src="/session-capture/app-rule-record.png"
+  alt="What to record on a new rule of an Android project: Every session, in full is picked, above Errors with context, Errors only, Signal by signal and No change"
   style={{
     maxWidth: "560px",
     width: "100%",
@@ -22,11 +22,12 @@ A rule changes what the SDK collects on the devices it applies to, without a rel
   }}
 />
 
-4. On **Signals**, set what to change. For replay: **Session replay** (**Off**, **Buffer** or **Stream**), **Replay images** (**Off**, **Wi‑Fi only** or **Always**) and **Healthy session sample (%)**. **Inherit** leaves a setting as the SDK defaults and the earlier rules have it.
+4. On **When to upload**, add recording triggers ([Step 4](#record-a-journey-with-a-trigger)). With every signal **Sent**, nothing waits on the device and **Next** skips this step.
+5. On **Who**, keep **Every device**, or pick **Only some devices**: **Match by** adds a condition for the **App version**, the **User**, the **Operating system** or any attribute, and **Only … % of the matching devices** limits the rule to a share of them. Every condition has to match.
 
 <img
-  src="/session-capture/rule-dialog-signals.png"
-  alt="The rule dialog's Signals tab: a mode for each signal, then Session replay, Replay images, Sessions, Performance metrics and the healthy session sample"
+  src="/session-capture/app-rule-who.png"
+  alt="Who: Only some devices, with the condition service.version version matches >=2.4 <2.5 and 25% of the matching devices"
   style={{
     maxWidth: "560px",
     width: "100%",
@@ -35,7 +36,7 @@ A rule changes what the SDK collects on the devices it applies to, without a rel
   }}
 />
 
-5. On **Triggers**, add recording triggers ([Step 4](#record-a-journey-with-a-trigger)). The **JSON** tab shows the rule as the settings document it sends, for the fields the form does not have, such as `replay.sessionSampleRate` and `replay.maskAllInputs`.
-6. Click **New Rule**. Devices pick it up at their next poll.
+6. On **Review**, check the **Name** and the summary. **Edit as JSON** shows the rule as the settings document it sends, for the fields the steps do not have, such as `replay.sessionSampleRate` and `replay.maskAllInputs`.
+7. Click **New Rule**. Devices pick it up at their next poll.
 
 Rules apply in their order on the page: a later rule replaces the fields an earlier one set. **Preview** shows which rules a device matches and the settings it receives. The document a rule holds is the same one the app's `collection` option takes, so a policy can move between the app and the dashboard unchanged. See the [settings reference](/learn/remote-config/reference) for every field.

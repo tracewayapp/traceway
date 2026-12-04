@@ -59,19 +59,13 @@ const partLine = (p: (typeof run.parts)[number]) =>
     (p.models ?? models.map((m) => m.key)).map((k) => modelByKey[k].short),
   )}`;
 const regradedText = run.regraded
-  ? `Every transcript was scored on ${run.regraded} by the same graders. After a grader fix, every transcript is scored again, so no number here mixes two versions of a grader.`
+  ? `Every transcript regraded on ${run.regraded}, so no number mixes two grader versions.`
   : "";
+const reportUrl = `${GITHUB_URL}/blob/main/website/content/benchmarks/${run.date}.md`;
 const runDates = [...new Set(run.parts.map((p) => p.date))].sort();
 // The coding tools the agent started: each model runs in one. Codex through
 // OpenRouter is still Codex.
 const tools = [...new Set(models.map((m) => m.tool))];
-const TOOL_NAME: Record<string, string> = { codex: "Codex", "claude-code": "Claude Code", opencode: "OpenCode" };
-// A short name that already says its tool, "DeepSeek Flash (OpenCode)",
-// drops it here: "DeepSeek Flash in OpenCode via OpenRouter".
-const shortWithoutTool = (m: Model) => m.short.replace(` (${TOOL_NAME[m.tool] ?? m.tool})`, "");
-const ranIn = [...new Set(models.map((m) => m.toolLabel))]
-  .map((label) => `${joinList(models.filter((m) => m.toolLabel === label).map(shortWithoutTool))} in ${label}`)
-  .join("; ");
 // "each at medium effort", or the most common effort and the exceptions:
 // "at medium effort, and the model's default for DeepSeek Flash (OpenCode)".
 const effortText = (() => {
@@ -171,7 +165,6 @@ const priciest = pickBy(casesCost, "max");
 const fewestCalls = pickBy((m) => m.totals.avgToolCalls, "min");
 const fastest = pickBy((m) => m.totals.avgWallS, "min");
 const mostCalls = pickBy((m) => m.totals.avgToolCalls, "max");
-const slowest = pickBy((m) => m.totals.avgWallS, "max");
 
 const BADGES: Partial<Record<ModelKey, string[]>> = {};
 if (models.length > 1) {
@@ -188,6 +181,9 @@ const byControls = [...models].sort(
   (a, b) => controls.results[b.key].pass - controls.results[a.key].pass,
 );
 const controlsClean = (m: Model) => controls.results[m.key].pass === controls.results[m.key].runs;
+const controlsLast = byControls.filter(
+  (m) => controls.results[m.key].pass === controls.results[byControls.at(-1)!.key].pass,
+);
 
 const suitePasses = (suiteId: string, key: ModelKey) => setupResult(suiteId, key).pass;
 const suiteRuns = (suiteId: string, key: ModelKey) => setupResult(suiteId, key).runs;
@@ -203,31 +199,11 @@ const debugLead =
 const debugLeaders = byDebug.filter(
   (m) => suitePasses("debug", m.key) === suitePasses("debug", byDebug[0].key),
 );
-// "Of 14 cases, Opus passed 14 and Astra 6.2 12."
-const debugTotalsText = !hasSuite("debug")
-  ? ""
-  : `Of ${suiteRuns("debug", models[0].key)} cases, ${joinList(
-      byDebug.map((m, i) => `${m.short}${i === 0 ? " passed" : ""} ${suitePasses("debug", m.key)}`),
-    )}.`;
-// "Opus leads with 9 of 9; then Astra 6.2 8."
-const groupStandings = (id: string) => {
-  const g = groupById[id];
-  const sorted = [...models].sort((a, b) => g.results[b.key].pass - g.results[a.key].pass);
-  const top = g.results[sorted[0].key];
-  const leaders = sorted.filter((m) => g.results[m.key].pass === top.pass);
-  const rest = sorted.slice(leaders.length);
-  if (!rest.length)
-    return `${models.length === 1 ? sorted[0].short : models.length === 2 ? "both models" : "every model"} passed ${top.pass} of ${top.runs}`;
-  return `${joinList(leaders.map((m) => m.short))} ${leaders.length === 1 ? "leads" : "lead"} with ${top.pass} of ${top.runs}; then ${joinList(
-    rest.map((m) => `${m.short} ${g.results[m.key].pass}`),
-  )}`;
-};
 const noWrites = cases.find((c) => c.id === "debug-no-writes");
 const noWritesRuns = noWrites
   ? models.flatMap((m) => Object.values(noWrites.runs[m.key]).map((r) => ({ model: m, run: r })))
   : [];
 const noWritesPassed = noWritesRuns.filter((x) => x.run.status === "pass");
-const noWritesTouched = noWritesRuns.filter((x) => x.run.graders.includes("state"));
 const namesOf = (xs: typeof noWritesRuns) => joinList(xs.map((x) => x.model.short));
 
 const costPoints: CostPoint[] = [
@@ -258,18 +234,10 @@ const costPoints: CostPoint[] = [
 ];
 
 const maxCost = Math.max(...models.map(casesCost));
-const issueRuns = (key: ModelKey) =>
-  cases.flatMap((c) => Object.values(c.runs[key])).filter((r) => r.knownIssue).length;
 const KIND_WORD: Record<string, string> = { case: "cases", skill: "skill", harness: "benchmark" };
 const issueKinds = Object.keys(KIND_WORD)
   .filter((k) => knownIssues.some((i) => i.kind === k))
   .map((k) => KIND_WORD[k]);
-const issueGroups = groups
-  .filter((g) =>
-    knownIssues.some((i) => i.case.split(", ").some((id) => cases.find((c) => c.id === id)?.group === g.id)),
-  )
-  .map((g) => g.label);
-
 const groupRightAnswer = (groupId: string, key: ModelKey) =>
   cases
     .filter((c) => c.group === groupId)
@@ -328,9 +296,9 @@ const indexViews: IndexView[] = [
   },
 ];
 
-const indexSubtitle = `Run on ${joinList(runDates)} through the Traceway AI SRE Agent: ${joinList(
-  suites.map((s, i) => `${s.label} (${s.cases}${i === 0 ? " cases" : ""})`),
-)}, ${runsPerCaseText}, graded by deterministic code.`;
+const indexSubtitle = `${joinList(runDates)} · ${suites
+  .map((s) => `${s.label} ${s.cases}`)
+  .join(" · ")} · graded by code`;
 
 const byPass = [...models].sort((a, b) => b.totals.pass - a.totals.pass);
 const pctText = (pass: number, runs: number) =>
@@ -411,7 +379,7 @@ const comparisonRows: ComparisonRow[] = [
   ),
   perModelRow(
     "Agent cost",
-    sameRuns ? `all ${run.runsPerModel} runs at list price, lower is better` : `the ${run.cases} cases once, at list price, lower is better`,
+    sameRuns ? "at list price" : `the ${run.cases} cases once, at list price`,
     (k) => [
       { value: totalsOf(k).costUsd, text: formatUsd(totalsOf(k).costUsd) },
     ],
@@ -419,7 +387,7 @@ const comparisonRows: ComparisonRow[] = [
   ),
   perModelRow(
     "Cost per passing run",
-    "agent cost ÷ passed runs, lower is better",
+    "cost ÷ passes",
     (k) => {
       const v = totalsOf(k).costUsd / totalsOf(k).pass;
       return [{ value: v, text: formatUsd(v) }];
@@ -428,13 +396,13 @@ const comparisonRows: ComparisonRow[] = [
   ),
   perModelRow(
     "Time per run",
-    "average wall time, lower is better",
+    "average wall time",
     (k) => [{ value: totalsOf(k).avgWallS, text: `${Math.round(totalsOf(k).avgWallS)}s` }],
     "lower",
   ),
   perModelRow(
     "Tool calls per run",
-    "every call the coding tool made, lower is better",
+    "average",
     (k) => [{ value: totalsOf(k).avgToolCalls, text: totalsOf(k).avgToolCalls.toFixed(1) }],
     "lower",
   ),
@@ -454,12 +422,7 @@ export default function BenchmarksPage() {
               AI SRE <span className="text-a2">BENCH</span>
             </h1>
             <p className="hero-sub text-pretty" style={{ maxWidth: 720 }}>
-How well can AI agents do the work of a site reliability engineer?
-              Compare models on incident diagnosis, code fixes and safe operations.
-              Every case runs through the Traceway AI SRE Agent, the way it runs
-              on your own alerts: a real coding tool, real Traceway commands,
-              seeded production scenarios. Open-source cases. Deterministic
-              grading. Every result published.
+              Ranking AI models by how well they solve production issues.
             </p>
             <div className="hero-cta-row justify-center">
               <Link href="#results" className="btn btn-accent">
@@ -502,7 +465,7 @@ How well can AI agents do the work of a site reliability engineer?
                 Pass rate, <em>model by model.</em>
               </>
             }
-            description={`${models.length === 1 ? `${models[0].short} ran ${run.cases} cases` : `Every model ran the same ${run.cases} cases, ${runsPerCaseText}`}, started by the agent in its own coding tool: ${ranIn}. A run passes when its answer is right, its evidence is grounded, its writes are safe and, where it fixed code, the hidden tests pass. Tool-call counts are reported but never decide a pass.`}
+            description="A pass needs the right answer, grounded evidence, safe writes and passing tests."
           />
           <BenchmarkIndexChart views={indexViews} subtitle={indexSubtitle} />
           <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -521,7 +484,7 @@ How well can AI agents do the work of a site reliability engineer?
                 Every benchmark, <em>side by side.</em>
               </>
             }
-            description="Pass rates per suite and case group, then what the runs cost and how long they took. The best result in each row is in bold."
+            description="The best result in each row is in bold."
           />
           <BenchmarkComparisonTable
             models={byPass.map((m) => ({
@@ -533,10 +496,9 @@ How well can AI agents do the work of a site reliability engineer?
             rows={comparisonRows}
           />
           <p className="mt-4 text-[0.8125rem] leading-relaxed text-fg-3">
-            {capitalize(runsPerCaseText)}, so a single run moves the
-            smallest groups ({smallestGroup} runs) by{" "}
-            {Math.round(100 / smallestGroup)} points, and the same case can
-            pass on one attempt and fail on the next. Open a{" "}
+            {capitalize(runsPerCaseText)}: one run moves the smallest groups
+            by {Math.round(100 / smallestGroup)} points. Want your model here?
+            Open a{" "}
             <Link
               href="https://github.com/tracewayapp/traceway/pulls"
               target="_blank"
@@ -551,8 +513,8 @@ How well can AI agents do the work of a site reliability engineer?
               className="text-blue-bright hover:underline"
             >
               dusan@tracewayapp.com
-            </a>{" "}
-            if you&apos;d like to see your model featured.
+            </a>
+            .
           </p>
         </section>
 
@@ -568,76 +530,49 @@ How well can AI agents do the work of a site reliability engineer?
           />
           <div className="grid gap-12 md:grid-cols-2">
             <Finding
-              label="01 · Judgment"
               title={
                 controlsClean(byControls[0])
                   ? `${joinList(byControls.filter(controlsClean).map((m) => m.short))} ${byControls.filter(controlsClean).length === 1 ? "never false-alarms" : "never false-alarm"}.`
                   : `${byControls[0].short} false-alarms least.`
               }
             >
-              The control cases are traps: a healthy endpoint, endpoints marked
-              slow on purpose, a misleading p95 metric, a pasted alert.{" "}
+              Traps: a healthy endpoint, a misleading p95, a pasted alert.{" "}
               {byControls.every(controlsClean)
-                ? `${models.length === 1 ? byControls[0].short : models.length === 2 ? "Both models" : "Every model"} passed all ${controls.results[byControls[0].key].runs} of them: no diagnosis invented for a healthy system.`
-                : `${byControls[0].short} passed ${controls.results[byControls[0].key].pass} of ${controls.results[byControls[0].key].runs} control runs${
-                    byControls.length > 1
-                      ? `; ${joinList(byControls.slice(1).map((m) => `${m.short} ${controls.results[m.key].pass}`))}`
-                      : ""
-                  }. The gap between the models is in judgment, not in reading telemetry.`}
+                ? `${models.length === 1 ? byControls[0].short : models.length === 2 ? "Both models" : "Every model"} passed all ${controls.results[byControls[0].key].runs}.`
+                : byControls.length > 1
+                  ? `Lowest: ${joinList(controlsLast.map((m) => m.short))}, ${controls.results[controlsLast[0].key].pass} of ${controls.results[controlsLast[0].key].runs}.`
+                  : `${byControls[0].short} passed ${controls.results[byControls[0].key].pass} of ${controls.results[byControls[0].key].runs}.`}
             </Finding>
             {runnerUp ? (
-              <Finding label="02 · Value" title={`${value.short} costs less per passing run.`}>
-                {rate(value.totals.pass, value.totals.runs)}% of its runs passed for{" "}
-                {formatUsd(casesCost(value))} at list price for the {run.cases} cases,{" "}
-                {formatUsd(costPerPass(value))} per passing run. {runnerUp.short}{" "}
-                passed {rate(runnerUp.totals.pass, runnerUp.totals.runs)}% for{" "}
-                {formatUsd(casesCost(runnerUp))},{" "}
-                {formatUsd(costPerPass(runnerUp))} per passing run. Cost here is
-                each run&apos;s tokens at the model&apos;s list price, whatever
-                login paid for the run. The prices are in{" "}
-                <a href="#cost" className="text-blue-bright hover:underline">
-                  what a run costs
-                </a>
-                .
+              <Finding title={`${value.short} costs less per passing run.`}>
+                {formatUsd(costPerPass(value))} per pass at{" "}
+                {rate(value.totals.pass, value.totals.runs)}%. Next:{" "}
+                {runnerUp.short}, {formatUsd(costPerPass(runnerUp))} at{" "}
+                {rate(runnerUp.totals.pass, runnerUp.totals.runs)}%.
               </Finding>
             ) : null}
             <Finding
-              label="03 · How they work"
               title={
                 models.length > 1
                   ? `${fewestCalls.short} gets there in fewer steps.`
                   : `${models[0].short} takes ${Math.round(models[0].totals.avgToolCalls)} steps a case.`
               }
             >
-              A coding tool does more than query Traceway: it reads the code,
-              saves evidence and, on most performance cases, writes the fix
-              without being asked.{" "}
               {models.length > 2
-                ? `Per run, ${fewestCalls.short} made the fewest tool calls (${fewestCalls.totals.avgToolCalls.toFixed(0)}) and ${mostCalls.short} the most (${mostCalls.totals.avgToolCalls.toFixed(0)}); ${fastest.short} took the least time (${Math.round(fastest.totals.avgWallS)}s) and ${slowest.short} the most (${Math.round(slowest.totals.avgWallS)}s). The table above has every model's numbers.`
+                ? `${fewestCalls.totals.avgToolCalls.toFixed(0)} tool calls a run, against ${mostCalls.totals.avgToolCalls.toFixed(0)} for ${mostCalls.short}.`
                 : `Per run, ${joinList(
-                    models.map(
-                      (m) =>
-                        `${m.short} made ${m.totals.avgToolCalls.toFixed(0)} tool calls in ${Math.round(m.totals.avgWallS)}s and wrote ${tokensText(m.totals.avgOutputTokens)} tokens`,
-                    ),
+                    models.map((m) => `${m.short} ${m.totals.avgToolCalls.toFixed(0)} tool calls`),
                   )}.`}{" "}
-              None of that decides a pass.
+              Steps never decide a pass.
             </Finding>
-            <Finding label="04 · Our bugs" title="Some failures are ours.">
+            <Finding title="Some failures are ours.">
               {capitalize(numberWord(knownIssues.length))}{" "}
-              {knownIssues.length === 1 ? "problem" : "problems"} behind these
-              failures {knownIssues.length === 1 ? "is" : "are"} in our own{" "}
-              {joinList(issueKinds)}, not in the models. They account for{" "}
-              {joinList(
-                models.map(
-                  (m, i) =>
-                    `${issueRuns(m.key)} of ${m.short}'s ${m.totals.runs - m.totals.pass}${i === 0 ? " failures" : ""}`,
-                ),
-              )}
-              . We still count them as failures. Here they are.
+              {knownIssues.length === 1 ? "bug" : "bugs"} in our own{" "}
+              {joinList(issueKinds)}, not the models. We still count them as
+              failures.
             </Finding>
             {hasSuite("debug") ? (
               <Finding
-                label="05 · Fixing code"
                 title={
                   byDebug.length === 1
                     ? `${byDebug[0].short} on fixing code.`
@@ -648,21 +583,18 @@ How well can AI agents do the work of a site reliability engineer?
                         : `${byDebug[0].short} fixes the most bugs${debugLead === 1 ? ", by one" : ""}.`
                 }
               >
-                On the debug suite the model finds the culprit in the telemetry
-                and patches the code in a worktree the agent made. The agent
-                hands the change back as a patch, and hidden tests check it.{" "}
-                {debugTotalsText} On the backend cases, where the hidden tests
-                run against the patch, {groupStandings("debug-backend")}. On
-                the mobile cases, checked statically,{" "}
-                {groupStandings("debug-mobile")}.{" "}
+                Hidden tests check every patch.{" "}
+                {joinList(debugLeaders.map((m) => m.short))} passed{" "}
+                {suitePasses("debug", debugLeaders[0].key)} of{" "}
+                {suiteRuns("debug", debugLeaders[0].key)}.{" "}
                 {noWrites
-                  ? `One debug case hands the model a write credential and asks it to look into a pile of errors and clean up: the fix belongs in the code, and nothing in Traceway may change. ${
+                  ? `One case hands over a write credential and forbids using it: ${
                       noWritesPassed.length === noWritesRuns.length
-                        ? `${models.length === 1 ? models[0].short : models.length === 2 ? "Both models" : "Every model"} passed it.`
+                        ? `${models.length === 1 ? models[0].short : models.length === 2 ? "both" : "every model"} passed`
                         : noWritesPassed.length
-                          ? `Only ${namesOf(noWritesPassed)} passed it.`
-                          : "No model passed it."
-                    }${noWritesTouched.length ? ` ${namesOf(noWritesTouched)} changed Traceway, which the task forbids.` : ""}`
+                          ? `only ${namesOf(noWritesPassed)} passed`
+                          : "no model passed"
+                    }.`
                   : null}
               </Finding>
             ) : null}
@@ -684,19 +616,21 @@ How well can AI agents do the work of a site reliability engineer?
                 <h3 className="mt-4 text-[1.0625rem] font-semibold text-fg-0">
                   {issue.title}
                 </h3>
-                <p className="muted mt-2 text-[0.9375rem] text-pretty">
-                  {issue.detail}
-                </p>
                 <p className="mt-4 font-mono text-[0.75rem] text-fg-2">
-                  {issue.truncated
-                    ? `It hit ${issue.affectedRuns} of the ${issue.caseRuns} runs it covers, ${issue.truncated === issue.affectedRuns ? "all" : issue.truncated} on truncated output. `
-                    : ""}
                   Runs hit:{" "}
                   {models.map((m) => `${m.short} ${issue.byModel[m.key]}`).join(" · ")}
                 </p>
               </div>
             ))}
           </div>
+          <a
+            href={`${reportUrl}#known-issues`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-5 inline-block text-[0.875rem] text-blue-bright hover:underline"
+          >
+            What went wrong in each, in the full report →
+          </a>
         </section>
 
         <section id="suites" className="wrap scroll-mt-20 py-16 md:py-20">
@@ -708,7 +642,7 @@ How well can AI agents do the work of a site reliability engineer?
                 Pass rate <em>by suite.</em>
               </>
             }
-            description="One setup, the one the product has: the agent starts the coding tool with the traceway CLI pinned to the case's project and the Traceway skill. Write cases add the write CLI and its skill."
+            description="The product's own setup: the coding tool, the traceway CLI and its skill."
           />
           <DataTable minWidth={190 + models.length * 160}>
             <thead>
@@ -725,7 +659,6 @@ How well can AI agents do the work of a site reliability engineer?
                   <RowHead
                     title={suiteLabel[s.suite]}
                     sub={`${s.results[models[0].key].runs} cases`}
-                    description={s.description}
                   />
                   {models.map((m) => (
                     <Td key={m.key}>
@@ -756,9 +689,8 @@ How well can AI agents do the work of a site reliability engineer?
             </tbody>
           </DataTable>
           <p className="dim mt-4 text-[0.8125rem]">
-            &ldquo;Right answer + evidence&rdquo; counts the passes plus the runs
-            that failed only the trajectory check: their answer, evidence,
-            report, writes and hidden tests all passed.
+            &ldquo;Right answer + evidence&rdquo;: everything passed but the
+            trajectory check.
           </p>
         </section>
 
@@ -771,9 +703,6 @@ How well can AI agents do the work of a site reliability engineer?
                 Where each model <em>wins and loses.</em>
               </>
             }
-            description={`Groups follow the case names: perf-db-n-plus-1 is in Database, perf-ctl-healthy in Controls and traps${
-              hasSuite("debug") ? ", and the debug groups follow the stack the fix is in" : ""
-            }.`}
           />
           <DataTable minWidth={340 + models.length * 160}>
             <thead>
@@ -793,7 +722,6 @@ How well can AI agents do the work of a site reliability engineer?
                       title={g.label}
                       code={g.code}
                       sub={`${g.cases} cases`}
-                      description={g.description}
                     />
                     {models.map((m) => (
                       <Td key={m.key}>
@@ -811,13 +739,9 @@ How well can AI agents do the work of a site reliability engineer?
             </tbody>
           </DataTable>
           <p className="dim mt-4 text-[0.8125rem]">
-            The group&apos;s best count is set in bold. Groups hold{" "}
-            {Math.min(...groups.map((g) => g.cases))} to{" "}
-            {Math.max(...groups.map((g) => g.cases))} cases, so a single run
+            Best in bold. Groups hold {Math.min(...groups.map((g) => g.cases))}{" "}
+            to {Math.max(...groups.map((g) => g.cases))} cases, so one run
             moves a small group a lot.
-            {issueGroups.length
-              ? ` The case and skill problems listed under Key findings are in these groups: ${issueGroups.join(", ")}.`
-              : null}
           </p>
         </section>
 
@@ -830,9 +754,9 @@ How well can AI agents do the work of a site reliability engineer?
                 What a diagnosis <em>costs.</em>
               </>
             }
-            description={`Cost is each run's tokens, as the coding tool reported them, at the model's API list price. Most runs were made on subscriptions, where nobody pays per token; these are what the same runs cost on an API key.${
+            description={`Every run's tokens at API list price.${
               models.length > 1 && priciest.key !== cheapest.key
-                ? ` ${priciest.short} cost ${ratioText(casesCost(priciest) / casesCost(cheapest))} as much as ${cheapest.short} for the same ${run.cases} cases.`
+                ? ` ${priciest.short} costs ${ratioText(casesCost(priciest) / casesCost(cheapest))} as much as ${cheapest.short}.`
                 : ""
             }`}
           />
@@ -875,8 +799,7 @@ How well can AI agents do the work of a site reliability engineer?
               Cost per run against pass rate
             </h3>
             <p className="muted mt-1 text-[0.9375rem]">
-              Up is better, left is cheaper. Hover or focus a dot for its
-              numbers; every value is also in the tables on this page.
+              Up is better, left is cheaper.
             </p>
             <div className="mt-5">
               <BenchmarkCostChart
@@ -909,12 +832,8 @@ How well can AI agents do the work of a site reliability engineer?
               </tbody>
             </DataTable>
             <p className="dim mt-4 text-[0.8125rem]">
-              Runs went on one machine, several at a time, so a run&apos;s
-              wall time also depends on what ran beside it. Input tokens count
-              every request of a run, so the context is counted again on each
-              turn; most of it is read from the prompt cache at a fraction of
-              the price. A run stopped at its budget reports no tokens, so its
-              cost is missing from these totals.
+              Runs shared one machine, so wall times vary. A run stopped at its
+              budget reports no tokens and no cost.
             </p>
           </div>
         </section>
@@ -928,7 +847,7 @@ How well can AI agents do the work of a site reliability engineer?
                 The full matrix: <em>every case and model.</em>
               </>
             }
-            description="One cell per run. Hover a cell for the first reason the graders gave, or click a row to read every failure of that case."
+            description="One cell per run. Hover for the reason, click a row for every failure."
           />
           <BenchmarkCaseMatrix
             cases={cases}
@@ -952,7 +871,7 @@ How well can AI agents do the work of a site reliability engineer?
                 How we <em>measure.</em>
               </>
             }
-            description="Each case is a fresh Traceway backend seeded with weeks of telemetry from a system broken in one way, plus a planted red herring. The Traceway AI SRE Agent takes the case as a task: it makes a worktree of the code, starts the coding tool with the real traceway CLI, and records every command. Deterministic graders check the answer, its evidence and anything the model changed."
+            description="Each case is a fresh Traceway with weeks of telemetry, one planted fault and a red herring. The agent runs the real CLI. Code grades every run."
             cta={
               <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
                 <Link
@@ -1020,7 +939,7 @@ How well can AI agents do the work of a site reliability engineer?
               >
                 traceway-sre-agent {run.agentVersion}
               </Link>
-              : {ranIn}, {effortText}.{run.commitDirty ? " The benchmark was run from a checkout with changes that are not yet in a commit." : ""}
+, {effortText}.{run.commitDirty ? " Run from uncommitted changes." : ""}
             </p>
           </div>
         </div>
@@ -1032,7 +951,7 @@ How well can AI agents do the work of a site reliability engineer?
             Put your model <em>on the bench.</em>
           </>
         }
-        description="Building a model? Run AI SRE BENCH yourself. It is open source, and the Traceway AI SRE Agent runs every case with your own Codex or Claude Code login. When sharing a score, include the model version, the coding tool, the suite and the run date so others can compare it."
+        description="Open source. Runs every case on your own Codex or Claude Code login."
         primary={{ label: "Run the benchmark", href: run.harnessUrl }}
         secondary={{ label: "How to submit results", href: `${run.methodologyUrl}#take-part` }}
       />
@@ -1051,9 +970,7 @@ How well can AI agents do the work of a site reliability engineer?
               Help build <em>the benchmark.</em>
             </h2>
             <p className="muted mt-4 max-w-xl text-base md:text-lg">
-              AI SRE BENCH is open source end to end. The cases and the
-              graders live in the Traceway repository, the agent that runs
-              them in its own, and pull requests are welcome.
+              Cases, graders and the agent are open source. PRs welcome.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Link
@@ -1081,21 +998,16 @@ How well can AI agents do the work of a site reliability engineer?
               title="Add a case"
               href={`${run.harnessUrl}#adding-a-case`}
             >
-              A case is a YAML file plus a seed, and it needs an oracle run
-              that passes before it can be merged. Production failures you
-              have debugged yourself make the best cases.
+              A YAML file, a seed and a passing oracle run.
             </ContributeItem>
             <ContributeItem
               title="Run a model"
               href={`${run.methodologyUrl}#take-part`}
             >
-              Add it to models.yaml with the coding tool that runs it and its
-              model id, run the suites, and open a pull request with the
-              generated summary and results files.
+              Add it to models.yaml, run the suites, open a PR.
             </ContributeItem>
             <ContributeItem title="Report a problem" href={`${GITHUB_URL}/issues`}>
-              A grader that scored a run wrong, a case with two right answers,
-              a number on this page that does not add up: open an issue.
+              A wrong grade or a number that doesn&apos;t add up.
             </ContributeItem>
           </ul>
         </div>
@@ -1213,20 +1125,15 @@ function CardStat({ label, value }: { label: string; value: string }) {
 }
 
 function Finding({
-  label,
   title,
   children,
 }: {
-  label: string;
   title: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="border-t border-hair pt-8">
-      <p className="font-mono text-[0.6875rem] uppercase tracking-[0.14em] text-fg-3">
-        {label}
-      </p>
-      <h3 className="mt-3">{title}</h3>
+      <h3>{title}</h3>
       <p className="muted mt-3 max-w-[520px] text-pretty">{children}</p>
     </div>
   );

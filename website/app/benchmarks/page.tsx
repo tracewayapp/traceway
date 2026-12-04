@@ -38,7 +38,13 @@ const modelByKey = Object.fromEntries(models.map((m) => [m.key, m])) as Record<
   ModelKey,
   Model
 >;
-const setupLabels = Object.fromEntries(setups.map((s) => [s.arm, s.label]));
+// A case run more than once has one matrix column per run: "sre-agent#2".
+const setupLabels: Record<string, string> = Object.fromEntries(
+  setups.flatMap((s) => [
+    [s.arm, s.label],
+    ...[...Array(run.runsPerCase)].map((_, i) => [`${s.arm}#${i + 1}`, `Run ${i + 1}`]),
+  ]),
+);
 const suiteLabel = Object.fromEntries(suites.map((s) => [s.id, s.label]));
 const groupById = Object.fromEntries(groups.map((g) => [g.id, g]));
 const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -80,7 +86,17 @@ const effortText = (() => {
   return `at ${phrase(main)}, and ${joinList(others)}`;
 })();
 const totalCases = suites.reduce((n, s) => n + s.cases, 0);
-const runsPerCaseText = run.runsPerCase === 1 ? "one run" : `${run.runsPerCase} runs`;
+// "one run per case", or "three runs per case for Haiku and Luna, one for the rest".
+const RUN_WORDS = ["", "one run", "two runs", "three runs"];
+const runWord = (n: number) => RUN_WORDS[n] ?? `${n} runs`;
+const runCounts = [...new Set(models.map((m) => m.runsPerCase))].sort((a, b) => b - a);
+const runsPerCaseText =
+  runCounts.length === 1
+    ? `${runWord(runCounts[0])} per case`
+    : `${runWord(runCounts[0])} per case for ${joinList(
+        models.filter((m) => m.runsPerCase === runCounts[0]).map((m) => m.short),
+      )}, ${runCounts.slice(1).map(runWord).join(", ")} for the rest`;
+const sameRuns = runCounts.length === 1;
 const modelCount = numberWord(models.length);
 const title = "AI SRE BENCH · An open benchmark by Traceway";
 const description = `An open benchmark for AI site reliability engineering: ${totalCases} cases, ${modelCount} ${models.length === 1 ? "model" : "models"}, every run through the Traceway AI SRE Agent. Compare incident diagnosis, code fixes and safe operations, graded by deterministic code.`;
@@ -140,6 +156,9 @@ function pickBy(score: (m: Model) => number, best: "max" | "min") {
 
 const best = pickBy((m) => m.totals.pass, "max");
 const costPerPass = (m: Model) => m.totals.costUsd / m.totals.pass;
+// What one run of every case costs. A model run three times per case paid
+// three times that; comparing totals would count its repeats against it.
+const casesCost = (m: Model) => m.totals.costPerRunUsd * run.cases;
 const value = pickBy(costPerPass, "min");
 // The next cheapest model per passing run, which is what the value pick is
 // measured against. There is none on a page with one model.
@@ -147,8 +166,8 @@ const runnerUp: Model | undefined = models
   .filter((m) => m.key !== value.key)
   .sort((a, b) => costPerPass(a) - costPerPass(b))[0];
 const hasSuite = (id: string) => suites.some((s) => s.id === id);
-const cheapest = pickBy((m) => m.totals.costUsd, "min");
-const priciest = pickBy((m) => m.totals.costUsd, "max");
+const cheapest = pickBy(casesCost, "min");
+const priciest = pickBy(casesCost, "max");
 const fewestCalls = pickBy((m) => m.totals.avgToolCalls, "min");
 const fastest = pickBy((m) => m.totals.avgWallS, "min");
 const mostCalls = pickBy((m) => m.totals.avgToolCalls, "max");
@@ -238,7 +257,7 @@ const costPoints: CostPoint[] = [
   })),
 ];
 
-const maxCost = Math.max(...models.map((m) => m.totals.costUsd));
+const maxCost = Math.max(...models.map(casesCost));
 const issueRuns = (key: ModelKey) =>
   cases.flatMap((c) => Object.values(c.runs[key])).filter((r) => r.knownIssue).length;
 const KIND_WORD: Record<string, string> = { case: "cases", skill: "skill", harness: "benchmark" };
@@ -261,7 +280,7 @@ const indexViews: IndexView[] = [
   {
     id: "overall",
     tab: "All runs",
-    title: `by model, all ${run.runsPerModel} runs`,
+    title: sameRuns ? `by model, all ${run.runsPerModel} runs` : "by model, every run",
     bars: models.map((m) => ({
       id: m.key,
       model: m.key,
@@ -311,7 +330,7 @@ const indexViews: IndexView[] = [
 
 const indexSubtitle = `Run on ${joinList(runDates)} through the Traceway AI SRE Agent: ${joinList(
   suites.map((s, i) => `${s.label} (${s.cases}${i === 0 ? " cases" : ""})`),
-)}, ${runsPerCaseText} per case, graded by deterministic code.`;
+)}, ${runsPerCaseText}, graded by deterministic code.`;
 
 const byPass = [...models].sort((a, b) => b.totals.pass - a.totals.pass);
 const pctText = (pass: number, runs: number) =>
@@ -377,7 +396,7 @@ const comparisonRows: ComparisonRow[] = [
     const g = groupById[id];
     return perModelRow(g.label, `${g.code} · ${g.cases} cases`, (k) => [passValue(g.results[k])]);
   }),
-  perModelRow("Overall pass rate", `all ${run.runsPerModel} runs`, (k) => [
+  perModelRow("Overall pass rate", sameRuns ? `all ${run.runsPerModel} runs` : "every run", (k) => [
     passValue(totalsOf(k)),
   ]),
   perModelRow(
@@ -392,7 +411,7 @@ const comparisonRows: ComparisonRow[] = [
   ),
   perModelRow(
     "Agent cost",
-    `all ${run.runsPerModel} runs at list price, lower is better`,
+    sameRuns ? `all ${run.runsPerModel} runs at list price, lower is better` : `the ${run.cases} cases once, at list price, lower is better`,
     (k) => [
       { value: totalsOf(k).costUsd, text: formatUsd(totalsOf(k).costUsd) },
     ],
@@ -483,7 +502,7 @@ How well can AI agents do the work of a site reliability engineer?
                 Pass rate, <em>model by model.</em>
               </>
             }
-            description={`${models.length === 1 ? `${models[0].short} ran ${run.runsPerModel} cases` : `Every model ran the same ${run.runsPerModel} cases`}, started by the agent in its own coding tool: ${ranIn}. A run passes when its answer is right, its evidence is grounded, its writes are safe and, where it fixed code, the hidden tests pass. Tool-call counts are reported but never decide a pass.`}
+            description={`${models.length === 1 ? `${models[0].short} ran ${run.cases} cases` : `Every model ran the same ${run.cases} cases, ${runsPerCaseText}`}, started by the agent in its own coding tool: ${ranIn}. A run passes when its answer is right, its evidence is grounded, its writes are safe and, where it fixed code, the hidden tests pass. Tool-call counts are reported but never decide a pass.`}
           />
           <BenchmarkIndexChart views={indexViews} subtitle={indexSubtitle} />
           <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -514,7 +533,7 @@ How well can AI agents do the work of a site reliability engineer?
             rows={comparisonRows}
           />
           <p className="mt-4 text-[0.8125rem] leading-relaxed text-fg-3">
-            {capitalize(runsPerCaseText)} per case, so a single run moves the
+            {capitalize(runsPerCaseText)}, so a single run moves the
             smallest groups ({smallestGroup} runs) by{" "}
             {Math.round(100 / smallestGroup)} points, and the same case can
             pass on one attempt and fail on the next. Open a{" "}
@@ -569,10 +588,10 @@ How well can AI agents do the work of a site reliability engineer?
             {runnerUp ? (
               <Finding label="02 · Value" title={`${value.short} costs less per passing run.`}>
                 {rate(value.totals.pass, value.totals.runs)}% of its runs passed for{" "}
-                {formatUsd(value.totals.costUsd)} at list price,{" "}
+                {formatUsd(casesCost(value))} at list price for the {run.cases} cases,{" "}
                 {formatUsd(costPerPass(value))} per passing run. {runnerUp.short}{" "}
                 passed {rate(runnerUp.totals.pass, runnerUp.totals.runs)}% for{" "}
-                {formatUsd(runnerUp.totals.costUsd)},{" "}
+                {formatUsd(casesCost(runnerUp))},{" "}
                 {formatUsd(costPerPass(runnerUp))} per passing run. Cost here is
                 each run&apos;s tokens at the model&apos;s list price, whatever
                 login paid for the run. The prices are in{" "}
@@ -721,7 +740,7 @@ How well can AI agents do the work of a site reliability engineer?
                 </tr>
               ))}
               <tr style={{ borderTop: "1px solid var(--hair-2)" }}>
-                <RowHead title="All runs" sub={`${run.runsPerModel} per model`} />
+                <RowHead title="All runs" sub={sameRuns ? `${run.runsPerModel} per model` : "every run of each model"} />
                 {models.map((m) => (
                   <Td key={m.key}>
                     <PassCell
@@ -813,7 +832,7 @@ How well can AI agents do the work of a site reliability engineer?
             }
             description={`Cost is each run's tokens, as the coding tool reported them, at the model's API list price. Most runs were made on subscriptions, where nobody pays per token; these are what the same runs cost on an API key.${
               models.length > 1 && priciest.key !== cheapest.key
-                ? ` ${priciest.short} cost ${ratioText(priciest.totals.costUsd / cheapest.totals.costUsd)} as much as ${cheapest.short} for the same ${run.runsPerModel} cases.`
+                ? ` ${priciest.short} cost ${ratioText(casesCost(priciest) / casesCost(cheapest))} as much as ${cheapest.short} for the same ${run.cases} cases.`
                 : ""
             }`}
           />
@@ -832,9 +851,9 @@ How well can AI agents do the work of a site reliability engineer?
                 <div className="cost-bar h-6">
                   <div
                     className="fill"
-                    data-w={((100 * m.totals.costUsd) / maxCost).toFixed(2)}
+                    data-w={((100 * casesCost(m)) / maxCost).toFixed(2)}
                     style={{
-                      width: `${((100 * m.totals.costUsd) / maxCost).toFixed(2)}%`,
+                      width: `${((100 * casesCost(m)) / maxCost).toFixed(2)}%`,
                       minWidth: 3,
                       background: MODEL_COLOR[m.key],
                       borderRadius: "0 4px 4px 0",
@@ -842,7 +861,7 @@ How well can AI agents do the work of a site reliability engineer?
                   />
                 </div>
                 <div className="cost-total">
-                  <em>{formatUsd(m.totals.costUsd)}</em>
+                  <em>{formatUsd(casesCost(m))}</em>
                   <span className="block text-[0.75rem] text-fg-3">
                     {formatUsd(m.totals.costPerRunUsd)} per run
                   </span>
@@ -871,14 +890,14 @@ How well can AI agents do the work of a site reliability engineer?
             <DataTable minWidth={190 + models.length * 130}>
               <thead>
                 <tr>
-                  <Th>All {run.runsPerModel} runs</Th>
+                  <Th>{sameRuns ? `All ${run.runsPerModel} runs` : "Every run"}</Th>
                   {models.map((m) => (
                     <ModelTh key={m.key} model={m} />
                   ))}
                 </tr>
               </thead>
               <tbody>
-                <MetricRow label="Agent cost" values={models.map((m) => formatUsd(m.totals.costUsd))} />
+                <MetricRow label={sameRuns ? "Agent cost" : `Agent cost, the ${run.cases} cases once`} values={models.map((m) => formatUsd(casesCost(m)))} />
                 <MetricRow label="Average cost per run" values={models.map((m) => formatUsd(m.totals.costPerRunUsd))} />
                 <MetricRow label="Cost per passing run" values={models.map((m) => formatUsd(m.totals.costUsd / m.totals.pass))} />
                 <MetricRow label="List price per million tokens" values={models.map((m) => priceText(m))} />
@@ -961,7 +980,7 @@ How well can AI agents do the work of a site reliability engineer?
             style={{ background: "var(--ink-1)", border: "1px solid var(--hair)" }}
           >
             <p className="font-mono text-[0.6875rem] font-medium tracking-[0.14em] uppercase text-fg-3">
-              The runs · {runsPerCaseText} per case
+              The runs · {runsPerCaseText}
             </p>
             <ul className="m-0 mt-3 list-none p-0">
               {run.parts.map((p, i) => (
@@ -1159,7 +1178,13 @@ function ModelCard({ model, badges }: { model: Model; badges: string[] }) {
       </div>
       <dl className="mt-6 grid gap-3 text-[0.875rem]">
         <CardStat label="Right answer and evidence" value={`${t.rightAnswerEvidence}/${t.runs}`} />
-        <CardStat label="Agent cost" value={formatUsd(t.costUsd)} />
+        {model.runPasses ? (
+          <CardStat
+            label={`Passed per run (${model.runPasses.length} runs)`}
+            value={model.runPasses.join(" · ")}
+          />
+        ) : null}
+        <CardStat label="Agent cost" value={formatUsd(t.costPerRunUsd * (t.runs / model.runsPerCase))} />
         <CardStat label="Cost per run" value={formatUsd(t.costPerRunUsd)} />
       </dl>
       {badges.length ? (

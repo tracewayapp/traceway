@@ -183,9 +183,12 @@ export function BenchmarkCaseMatrix({
         const suiteGroups = groups.filter((g) =>
           rows.some((c) => c.group === g.id),
         );
-        const columns = suite.setups.flatMap((arm) =>
-          models.map((m) => ({ arm, model: m })),
-        );
+        // One column per model. A model that ran a case more than once
+        // (the arms "sre-agent#1", "#2", ...) shows one mark per run.
+        const columns = models.map((m) => ({ model: m }));
+        const base = (suite.setups[0] ?? "").split("#")[0];
+        const runsIn = (c: BenchmarkCase, m: MatrixModel) =>
+          suite.setups.flatMap((arm) => (c.runs[m.key][arm] ? [{ arm, run: c.runs[m.key][arm] }] : []));
         // Not every case runs on every setup, so the run count is counted,
         // not multiplied out.
         const runCount = rows.reduce(
@@ -226,30 +229,24 @@ export function BenchmarkCaseMatrix({
                     >
                       Case
                     </th>
-                    {suite.setups.map((arm) => (
-                      <th
-                        key={arm}
-                        colSpan={models.length}
-                        scope="colgroup"
-                        className="px-2 pt-3 pb-1 text-center font-mono text-[0.6875rem] font-medium uppercase tracking-[0.1em] whitespace-nowrap text-fg-2"
-                        style={{ borderLeft: "1px solid var(--hair)" }}
-                      >
-                        {setupLabels[arm] ?? arm}
-                      </th>
-                    ))}
+                    <th
+                      colSpan={models.length}
+                      scope="colgroup"
+                      className="px-2 pt-3 pb-1 text-center font-mono text-[0.6875rem] font-medium uppercase tracking-[0.1em] whitespace-nowrap text-fg-2"
+                      style={{ borderLeft: "1px solid var(--hair)" }}
+                    >
+                      {setupLabels[base] ?? base}
+                    </th>
                   </tr>
                   <tr>
-                    {columns.map(({ arm, model }, i) => (
+                    {columns.map(({ model }, i) => (
                       <th
-                        key={`${arm}-${model.key}`}
+                        key={model.key}
                         scope="col"
                         className="px-1 pb-2 text-center font-mono text-[0.6875rem] font-medium whitespace-nowrap text-fg-2"
                         style={{
                           borderBottom: "1px solid var(--hair-2)",
-                          borderLeft:
-                            i % models.length === 0
-                              ? "1px solid var(--hair)"
-                              : undefined,
+                          borderLeft: i === 0 ? "1px solid var(--hair)" : undefined,
                         }}
                       >
                         <span className="inline-flex items-center gap-1">
@@ -321,23 +318,19 @@ export function BenchmarkCaseMatrix({
                                     </span>
                                   </button>
                                 </th>
-                                {columns.map(({ arm, model }, i) => {
-                                  const run = c.runs[model.key][arm];
+                                {columns.map(({ model }, i) => {
+                                  const cellRuns = runsIn(c, model);
                                   return (
                                     <td
-                                      key={`${arm}-${model.key}`}
-                                      className="px-1 py-2.5 text-center align-top"
-                                      style={{
-                                        borderLeft:
-                                          i % models.length === 0
-                                            ? "1px solid var(--hair)"
-                                            : undefined,
-                                      }}
+                                      key={model.key}
+                                      className="px-1 py-2.5 text-center align-top whitespace-nowrap"
+                                      style={{ borderLeft: i === 0 ? "1px solid var(--hair)" : undefined }}
                                     >
-                                      {run ? (
+                                      {cellRuns.map(({ arm, run }) => (
                                         <RunCell
+                                          key={arm}
                                           run={run}
-                                          label={`${model.label}, ${setupLabels[arm] ?? arm}: ${KIND_LABEL[run.kind]}`}
+                                          label={`${model.label}${cellRuns.length > 1 ? `, ${setupLabels[arm] ?? arm}` : ""}: ${KIND_LABEL[run.kind]}`}
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             toggle(c.id);
@@ -347,7 +340,7 @@ export function BenchmarkCaseMatrix({
                                           }
                                           onHide={() => setHover(null)}
                                         />
-                                      ) : null}
+                                      ))}
                                     </td>
                                   );
                                 })}
@@ -380,21 +373,14 @@ export function BenchmarkCaseMatrix({
                     >
                       Passed{rows.length !== cases.filter((c) => c.suite === suite.id).length ? " (shown)" : ""}
                     </th>
-                    {columns.map(({ arm, model }, i) => {
-                      const ran = rows.filter((c) => c.runs[model.key][arm]);
-                      const passed = ran.filter(
-                        (c) => c.runs[model.key][arm].status === "pass",
-                      ).length;
+                    {columns.map(({ model }, i) => {
+                      const ran = rows.flatMap((c) => runsIn(c, model));
+                      const passed = ran.filter((x) => x.run.status === "pass").length;
                       return (
                         <td
-                          key={`${arm}-${model.key}`}
+                          key={model.key}
                           className="px-1 py-3 text-center font-mono text-[0.75rem] whitespace-nowrap text-fg-1 tabular-nums"
-                          style={{
-                            borderLeft:
-                              i % models.length === 0
-                                ? "1px solid var(--hair)"
-                                : undefined,
-                          }}
+                          style={{ borderLeft: i === 0 ? "1px solid var(--hair)" : undefined }}
                         >
                           {passed}/{ran.length}
                         </td>

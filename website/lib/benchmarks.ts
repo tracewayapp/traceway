@@ -46,6 +46,9 @@ export type Model = {
   reasoningEffort: string;
   price: Price | null;
   totals: Totals;
+  // Runs per case. A model run more than once has the pass count of each run.
+  runsPerCase: number;
+  runPasses?: number[];
 };
 
 export type SetupResult = {
@@ -137,6 +140,8 @@ export type BenchmarkData = {
     runsPerCase: number;
     totalRuns: number;
     runsPerModel: number;
+    // The cases every model ran.
+    cases: number;
     allGraded: boolean;
   };
   models: Model[];
@@ -281,6 +286,7 @@ export function parseBenchmark(source: string): BenchmarkData {
     const { priceInput, priceCachedInput, priceCacheWrite, priceOutput, ...rest } = m;
     return {
       ...rest,
+      runsPerCase: Number(m.runsPerCase ?? fm.runsPerCase ?? 1),
       price:
         priceInput !== undefined && priceOutput !== undefined
           ? { input: priceInput, cachedInput: priceCachedInput ?? priceInput, cacheWrite: priceCacheWrite ?? null, output: priceOutput }
@@ -393,7 +399,15 @@ export function parseBenchmark(source: string): BenchmarkData {
   const suites = (fm.suites as { id: string; label: string }[]).map((s) => ({
     ...s,
     cases: cases.filter((c) => c.suite === s.id).length,
-    setups: setups.filter((x) => x.suite === s.id).map((x) => x.arm),
+    // The run columns the matrix has: one per attempt when a model ran a
+    // case more than once ("sre-agent#2"), else the setup itself.
+    setups: [
+      ...new Set(
+        cases
+          .filter((c) => c.suite === s.id)
+          .flatMap((c) => Object.values(c.runs).flatMap((r) => Object.keys(r))),
+      ),
+    ].sort(),
   }));
 
   const totalRuns = models.reduce((n, m) => n + m.totals.runs, 0);
@@ -424,6 +438,7 @@ export function parseBenchmark(source: string): BenchmarkData {
       runsPerCase: Number(fm.runsPerCase),
       totalRuns,
       runsPerModel: totalRuns / models.length,
+      cases: cases.length,
       allGraded:
         models.every((m) => m.totals.notGraded === 0) &&
         cases.every((c) => keys.every((k) => Object.values(c.runs[k]).every((x) => x.kind !== "budget"))),

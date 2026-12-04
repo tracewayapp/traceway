@@ -58,6 +58,15 @@ const TOOL_LABEL = { codex: "Codex", "claude-code": "Claude Code", opencode: "Op
 // A model Codex reaches through OpenRouter names that provider in its
 // extra_args (models.yaml).
 const isOpenRouter = (y) => (y.extra_args ?? "").includes("model_provider=openrouter");
+// "one run per case", or "three runs per case for Haiku and Luna, one for the rest".
+const RUN_WORDS = ["", "one run", "two runs", "three runs"];
+function runsText(models, modelRuns) {
+  const counts = [...new Set(models.map((m) => modelRuns[m.key]))].sort((a, b) => b - a);
+  if (counts.length === 1) return `${RUN_WORDS[counts[0]] ?? `${counts[0]} runs`} per case`;
+  const [most, ...rest] = counts;
+  const many = models.filter((m) => modelRuns[m.key] === most).map((m) => m.short);
+  return `${RUN_WORDS[most] ?? `${most} runs`} per case for ${joinAnd(many)}, ${rest.map((n) => RUN_WORDS[n] ?? `${n} runs`).join(", ")} for the rest`;
+}
 const joinAnd = (xs) => (xs.length < 3 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 // Every suite the benchmark has, in display order. Only the suites with runs in
@@ -495,7 +504,12 @@ function main() {
     return sa - sb || a.localeCompare(b);
   });
   const suites = SUITES.filter((s) => runs.some((r) => r.suite === s.id));
-  const runsPerCase = Math.max(...[...byKey.values()].map((r) => r.runIdx));
+  // A model can be run more than once per case (the ones whose rank one run
+  // cannot settle); each model has the same number of runs on every case.
+  const modelRuns = Object.fromEntries(
+    models.map((m) => [m.key, Math.max(...runs.filter((r) => r.model === m.key).map((r) => r.runIdx))]),
+  );
+  const runsPerCase = Math.max(...Object.values(modelRuns));
 
   // Every model must have run the same cases the same number of times, or
   // the rates on the page do not compare.
@@ -504,7 +518,7 @@ function main() {
   for (const id of caseIds)
     for (const m of models) {
       const n = runs.filter((r) => r.case === id && r.model === m.key).length;
-      if (n !== runsPerCase) throw new Error(`${id}: ${m.key} has ${n} graded runs, want ${runsPerCase}`);
+      if (n !== modelRuns[m.key]) throw new Error(`${id}: ${m.key} has ${n} graded runs, want ${modelRuns[m.key]}`);
     }
 
   const issues = KNOWN_ISSUES.map((issue) => {
@@ -638,12 +652,17 @@ function main() {
     "models:",
     yamlList(models.map((m) => ({
       key: m.key, label: m.label, short: m.short, vendor: m.vendor, weights: m.weights, id: m.id,
+      runsPerCase: modelRuns[m.key],
+      // How many cases each run passed, when a model ran more than once.
+      runPasses: modelRuns[m.key] > 1
+        ? [...Array(modelRuns[m.key])].map((_, i) => runs.filter((r) => r.model === m.key && r.runIdx === i + 1 && r.status === "pass").length)
+        : undefined,
       tool: m.tool, toolLabel: m.toolLabel, reasoningEffort: m.effort,
       priceInput: m.price?.input, priceCachedInput: m.price?.cached_input, priceCacheWrite: m.price?.cache_write, priceOutput: m.price?.output,
     }))),
     "---",
   ].join("\n");
-  const intro = `# ${`AI SRE BENCH: ${date}`}\n\n${joinAnd(models.map((m) => `${m.label} through ${m.toolLabel}`))}, each on the same ${caseIds.length} cases, ${runsPerCase === 1 ? "one run" : `${runsPerCase} runs`} per case, at commit \`${commit}\`. Every run went through the Traceway AI SRE Agent ${agentVersion}: a fresh Traceway backend seeded with the telemetry of a system broken in one way, the coding tool started by the agent, and deterministic code grading the result. Cost is each run's tokens at the model's list price. [How we measure](${METHODOLOGY_URL}) · [the benchmark and the cases](${HARNESS_URL}).`;
+  const intro = `# ${`AI SRE BENCH: ${date}`}\n\n${joinAnd(models.map((m) => `${m.label} through ${m.toolLabel}`))}, each on the same ${caseIds.length} cases, ${runsText(models, modelRuns)}, at commit \`${commit}\`. Every run went through the Traceway AI SRE Agent ${agentVersion}: a fresh Traceway backend seeded with the telemetry of a system broken in one way, the coding tool started by the agent, and deterministic code grading the result. Cost is each run's tokens at the model's list price. [How we measure](${METHODOLOGY_URL}) · [the benchmark and the cases](${HARNESS_URL}).`;
   const out = path.resolve(args.out ?? path.join(WEBSITE, "content/benchmarks", `${date}.md`));
   const text = `${fm}\n\n${intro}\n\n${sections.join("\n\n")}\n`;
 

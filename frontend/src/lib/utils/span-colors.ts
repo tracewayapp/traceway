@@ -53,7 +53,7 @@ export function spanBarInk(node: SpanNode): string {
 // The hatch is no ground for text, a halo included: text set on a failed bar sits on a chip of the card.
 export function spanBarLabelChip(node: SpanNode): string {
 	return node.error
-		? `background: var(--card); color: ${SPAN_ERROR_COLOR}; padding: 0 4px; border-radius: 3px; line-height: 13px`
+		? `background: var(--card); color: ${SPAN_ERROR_COLOR}; padding: 0 4px; border-radius: 3px; height: 12px; line-height: 12px`
 		: '';
 }
 

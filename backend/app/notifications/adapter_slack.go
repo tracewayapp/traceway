@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 type SlackAdapter struct {
@@ -79,11 +82,29 @@ func (a *SlackAdapter) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("Slack request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("Slack returned status %d", resp.StatusCode)
+		err := fmt.Errorf("Slack returned status %d%s", resp.StatusCode, slackErrorDetail(detail))
+		switch resp.StatusCode {
+		// Slack answers a revoked webhook, an archived channel or a refused
+		// payload the same way on every retry. 429 and 5xx stay retryable.
+		case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+			return &outbox.PermanentError{Err: err}
+		}
+		return err
 	}
 
 	return nil
+}
+
+// slackErrorDetail renders the plain-text reason Slack gives for a refusal,
+// e.g. ": no_service", so a failed delivery says why.
+func slackErrorDetail(body []byte) string {
+	reason := strings.TrimSpace(string(body))
+	if reason == "" {
+		return ""
+	}
+	return truncateRunes(": "+reason, 200)
 }

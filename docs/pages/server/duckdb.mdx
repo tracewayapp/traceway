@@ -1,10 +1,14 @@
+---
+description: "Self-host Traceway in one container with DuckDB for telemetry and SQLite for project settings. Size memory, configure storage and compare benchmark results."
+---
+
 # DuckDB
 
 import { Callout } from "nextra/components";
 
 The same single-container shape as the [SQLite deployment](/server/sqlite), but with the telemetry store swapped for DuckDB's columnar engine. The main database (users, organizations, projects, notification rules) stays SQLite; endpoints, spans, exceptions, metrics, and logs go into a DuckDB file next to it. No external Postgres or ClickHouse required.
 
-This is the single-container deployment we recommend. On the same box, DuckDB keeps the dashboard responsive at 10 to 100 times more stored telemetry rows than the plain SQLite image, and columnar compression makes the telemetry file several times smaller for the same data. See [Hardware Requirements](/server/hardware-requirements#duckdb-mode-the-small-one-that-reads-big) for sizing guidance and benchmark numbers.
+This is the single-container deployment we recommend. On the same box, DuckDB keeps the dashboard responsive at 10 to 100 times more stored telemetry rows than the plain SQLite image, and columnar compression makes the telemetry file several times smaller for the same data. See [Hardware Requirements](/server/hardware-requirements#duckdb-mode-the-small-one-that-reads-big) for sizing guidance. The [SQLite and DuckDB benchmark](https://tracewayapp.com/blog/sqlite-vs-duckdb) compares ingestion throughput, query latency and disk usage on the same machine and includes the raw results.
 
 <Callout type="info">
   Like the SQLite image, this one runs as a single instance: both database files live under `/data`, and a second container cannot share them or learn about the first one's writes. Running more than one backend instance needs the PostgreSQL + ClickHouse build; see [Running more than one instance](/server/minimal#running-more-than-one-instance).

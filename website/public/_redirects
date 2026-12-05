@@ -53,5 +53,5 @@
 
 /product/performance /product/traces 301
 /product/performance/ /product/traces 301
-/product/flutter-session-replay /product/rum#mobile-replay 301
-/product/flutter-session-replay/ /product/rum#mobile-replay 301
+/docs/install  https://docs.tracewayapp.com/server  301
+/docs/install/ https://docs.tracewayapp.com/server  301

@@ -1,3 +1,8 @@
+---
+title: "Record Laravel Metrics with OpenTelemetry"
+description: "Collect automatic Laravel request and database metrics and add custom application measurements with OpenTelemetry."
+---
+
 # Metrics
 
 The OTel auto-instrumentation captures default request, DB, Redis, and outbound-HTTP metrics automatically (`http.server.request.duration`, `http.client.request.duration`, `db.client.operation.duration`). Queued jobs are traced as spans but emit no metrics, so build your own queue counters with the `Meter` facade if you want them. The same facade covers any other custom application metric.

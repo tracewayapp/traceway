@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight} from "lucide-react";
 
@@ -6,6 +7,12 @@ import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
+
+export const metadata: Metadata = {
+  title: "OpenTelemetry Metrics and Dashboards | Traceway",
+  description:
+    "Chart application and host metrics in Traceway. Filter OpenTelemetry series by tags, compare instances and build dashboards for your services.",
+};
 
 export default function MetricsPage() {
   return (

@@ -1,3 +1,8 @@
+---
+title: "Export Symfony Monolog Logs with OpenTelemetry"
+description: "Configure the OpenTelemetry bundle’s Monolog handler to export Symfony application logs to Traceway."
+---
+
 # Logs
 
 Forward your Symfony application logs to Traceway over the OpenTelemetry logs endpoint. The bundle ships its own Monolog handler, so all of your existing `$logger->info(...)` / `$logger->error(...)` calls keep working, and every record is linked to the trace and span that was active when you logged it.

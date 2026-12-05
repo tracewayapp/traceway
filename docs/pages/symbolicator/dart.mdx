@@ -1,3 +1,8 @@
+---
+title: "Symbolicate Obfuscated Flutter and Dart Stack Traces"
+description: "Upload Flutter .symbols files and match them to release builds to recover Dart source locations in obfuscated stack traces."
+---
+
 # Dart
 
 For Dart, the debug info is the build's `.symbols` file. Obfuscated Flutter release builds strip names and line tables out of the binary, so a crash reports against raw machine code. The frames carry nothing but an offset into a snapshot section:

@@ -1,3 +1,8 @@
+---
+title: "Capture Laravel Exceptions with OpenTelemetry"
+description: "Capture unhandled Laravel exceptions automatically and record handled exceptions on the active OpenTelemetry span."
+---
+
 # Exceptions
 
 `keepsuit/laravel-opentelemetry` records unhandled exceptions automatically. The package's service provider registers a global `reportable()` callback on Laravel's exception handler that calls `$span->recordException($e)` and `$span->setStatus(STATUS_ERROR)` on the currently-active span. So:

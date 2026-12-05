@@ -1,3 +1,8 @@
+---
+title: "How Stack Trace Symbolication Works"
+description: "Follow a production stack frame from its debug artifact to an original source location and see how Traceway compiles and uses symbol resolvers."
+---
+
 # Architecture
 
 Symbolication turns a minified or stripped production stack trace back into the source locations your team wrote. The runtime only ever reports positions into compiled output: a column in a shipped bundle, a program counter in stripped machine code. The debug info your build emitted is what maps those positions back to a file, line, and function. The symbolicator is the engine that does that mapping, and this page is how it fits together, independent of which language produced the trace.

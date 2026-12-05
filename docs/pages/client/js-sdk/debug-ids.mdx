@@ -1,3 +1,7 @@
+---
+description: "Match each deployed JavaScript bundle to its source map using debug IDs. Configure the bundler plugin and verify the IDs in your build."
+---
+
 # Debug IDs
 
 Debug IDs tie a deployed bundle to the exact source map produced by the same build. At build time, `@tracewayapp/bundler-plugin` embeds a unique 128-bit ID (UUID format) into both the bundle and its `.map` file. At runtime the SDK reports the IDs of the bundles involved in each exception, and the backend uses them to pick the matching map: content-addressed, with no dependence on filenames, URLs, versions, or deploy timing.

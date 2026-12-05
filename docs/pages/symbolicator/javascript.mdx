@@ -1,3 +1,8 @@
+---
+title: "Symbolicate JavaScript Stack Traces with Source Maps"
+description: "Match a minified JavaScript bundle to its source map and restore source files, function names and line numbers in production errors."
+---
+
 # JavaScript
 
 For JavaScript, the debug info is a source map plus the minified bundle it was built from. Browsers report errors against the shipped bundle, so without symbolication an exception looks like this:

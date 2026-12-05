@@ -5,7 +5,7 @@ import { ArrowRight, Github } from "lucide-react";
 import { AuroraBackground } from "@/components/aurora-background";
 import { SnowGarland } from "@/components/giving-garland";
 import { GITHUB_URL } from "@/lib/links";
-import { CLOUD_REGISTER_URL, REPLACED_COUNT } from "@/lib/home-facts";
+import { CLOUD_REGISTER_URL } from "@/lib/home-facts";
 
 export function HomeHero() {
   return (
@@ -23,11 +23,11 @@ export function HomeHero() {
             className="mt-6"
           />
           <h1 className="mt-8">
-            The only OpenTelemetry tool <em>your team needs.</em>
+            Open-source observability <em>for OpenTelemetry.</em>
           </h1>
           <p className="hero-sub text-pretty">
-            Replace over {REPLACED_COUNT} tools with a single MIT-licensed one. No vendor lock-in.
-            OpenTelemetry native.
+            Self-host logs, traces, metrics and session replay in one container,
+            or run them on Traceway Cloud.
           </p>
           <div className="hero-cta-row justify-center">
             <Link href={CLOUD_REGISTER_URL} className="btn btn-accent">

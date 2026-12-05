@@ -1,3 +1,7 @@
+---
+description: "Choose Go build tags for the Traceway backend to select transactional and telemetry databases and optionally embed the frontend."
+---
+
 # Build Tags
 
 The Traceway backend uses Go build tags to switch between storage backends and to embed the frontend. Storage is selected on two independent axes: the **telemetry** store (high-volume, append-only data) and the **transactional** store (relational/config data).

@@ -1,3 +1,7 @@
+---
+description: "Move existing trace history into V2 telemetry tables on ClickHouse, SQLite or DuckDB and monitor the migration while Traceway runs."
+---
+
 # Migrating to V2 telemetry tables
 
 The V2 move-over supports **ClickHouse, SQLite and DuckDB**. It copies existing trace history into the new tables in the background while the backend accepts new telemetry. The same conversion and recovery logic runs on all three storage backends.

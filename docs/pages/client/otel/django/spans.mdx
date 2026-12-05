@@ -1,3 +1,8 @@
+---
+title: "Create Custom Django Spans"
+description: "Add manual spans to Django views and services so application work appears alongside database, cache and HTTP operations."
+---
+
 # Spans
 
 The instrumentation creates spans for HTTP requests, DB queries, Celery tasks, cache calls, and outbound HTTP automatically. To measure sub-operations like business logic, third-party API calls, or batched work, create spans using the OTel `Tracer` API.

@@ -1,9 +1,15 @@
-
+import type { Metadata } from "next";
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
 import { AuroraBackground } from "@/components/aurora-background";
 import { PricingPlans } from "@/components/pricing-plans";
 import { ComplianceStrip } from "@/components/compliance-strip";
+
+export const metadata: Metadata = {
+  title: "Traceway Cloud Pricing and Plan Limits",
+  description:
+    "Compare Starter, Premium and Enterprise plans for hosted Traceway, including monthly data ingest, exceptions, team members, monitors and overage pricing.",
+};
 
 export default function CloudPage() {
   return (

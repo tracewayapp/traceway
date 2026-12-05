@@ -1,3 +1,7 @@
+---
+description: "Run browser monitors locally using the Traceway DuckDB image with Node.js, Playwright and headless Chromium included."
+---
+
 # Browser (Monitors)
 
 The [DuckDB deployment](/server/duckdb) plus Node, `@playwright/test`, and headless Chromium baked in, so [browser monitors](/learn/monitors) run inside the container with zero extra moving parts (`SYNTHETICS_BROWSER_MODE=embedded` is set by default). HTTP and TCP checks work in every image; this image exists only for the browser ones.

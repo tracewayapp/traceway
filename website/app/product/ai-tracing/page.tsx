@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -7,6 +8,12 @@ import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
+
+export const metadata: Metadata = {
+  title: "LLM Tracing for OpenTelemetry | Traceway",
+  description:
+    "Track LLM costs, tokens and latency by model, conversation and user. Inspect prompts, responses and tool calls from OpenRouter or OpenTelemetry instrumentation.",
+};
 
 export default function AiTracingPage() {
   return (

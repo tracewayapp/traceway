@@ -51,7 +51,6 @@ export default function MonitorsPage() {
       <div className="band-light">
         <section className="wrap">
           <FeatureRow
-            eyebrow="Three kinds of probe"
             title={
               <>
                 An HTTP request, a TCP connect, <em>or a real browser</em>
@@ -74,7 +73,6 @@ export default function MonitorsPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Browser checks"
             title={
               <>
                 Your uptime probe is <em>a Playwright test</em>
@@ -96,7 +94,6 @@ export default function MonitorsPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="When it breaks"
             title={
               <>
                 Down comes with <em>evidence</em>
@@ -119,7 +116,6 @@ export default function MonitorsPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Status pages"
             title={
               <>
                 Tell your users <em>before they ask</em>
@@ -141,7 +137,6 @@ export default function MonitorsPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Incident management"
             title={
               <>
                 Every outage gets <em>a timeline</em>
@@ -164,7 +159,6 @@ export default function MonitorsPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Post-mortems"
             title={
               <>
                 The write-up lives <em>next to the incident</em>
@@ -186,7 +180,6 @@ export default function MonitorsPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Wired into alerting"
             title={
               <>
                 Down pages a human, recovery <em>cleans up after itself</em>
@@ -213,7 +206,6 @@ export default function MonitorsPage() {
         <div className="max-w-3xl mx-auto">
           <SectionHead
             align="center"
-            eyebrow="FAQ"
             title="Questions about monitors"
           />
           <div className="mt-4">

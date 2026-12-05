@@ -85,7 +85,6 @@ export default function EmbeddedDashboardsPage() {
       <div className="band-light">
         <section id="share" className="wrap scroll-mt-24">
           <FeatureRow
-            eyebrow="Share"
             title={
               <>
                 Pick how long the link works <em>and how much history it shows.</em>
@@ -142,7 +141,6 @@ export default function EmbeddedDashboardsPage() {
 
         <section id="limits" className="wrap py-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Safe to hand to a customer"
             title={
               <>
                 A link shows one dashboard <em>and nothing else in your account.</em>
@@ -190,7 +188,7 @@ export default function EmbeddedDashboardsPage() {
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about embedded dashboards" />
+          <SectionHead align="center" title="Questions about embedded dashboards" />
           <div className="mt-4">
             <FaqList
               items={[

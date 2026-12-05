@@ -46,7 +46,6 @@ export default function StackTracesPage() {
       <div className="band-light">
         <section className="wrap py-20">
           <SectionHead
-            eyebrow="Grouping"
             title={
               <>
                 Backend, browser and app errors <em>share one issue list.</em>
@@ -74,7 +73,6 @@ export default function StackTracesPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Fingerprinting"
             title={
               <>
                 The same bug lands in <em>the same group every time.</em>
@@ -93,7 +91,6 @@ export default function StackTracesPage() {
         {/* Visual context: pair stack traces with session replay */}
         <section className="wrap">
           <FeatureRow
-            eyebrow="Visual context"
             title={
               <>
                 Every stack trace comes with <em>the replay that led to it.</em>
@@ -141,7 +138,7 @@ export default function StackTracesPage() {
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about stack traces" />
+          <SectionHead align="center" title="Questions about stack traces" />
           <div className="mt-4">
             <FaqList
               items={[

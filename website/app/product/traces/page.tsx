@@ -51,7 +51,6 @@ export default function TracesPage() {
       <div className="band-light">
         <section className="wrap py-16 sm:py-20" aria-label="OpenTelemetry features">
           <SectionHead
-            eyebrow="OpenTelemetry throughout"
             title={<>Keep the context <em>your tools already send.</em></>}
             description="Send traces from your existing OpenTelemetry SDK or Collector over OTLP/HTTP. Your services keep their trace IDs, span IDs and parent relationships."
           />
@@ -84,7 +83,6 @@ export default function TracesPage() {
 
         <section className="wrap pb-16 sm:pb-20" aria-label="Correlated logs">
           <SectionHead
-            eyebrow="Correlated logs"
             title={<>When a request fails, <em>its logs sit right under the trace.</em></>}
             description="Read logs carrying the same trace ID alongside the waterfall. See the emitting service and span, then expand a record for its attributes. Logs stay scoped to the selected project."
           />
@@ -106,7 +104,6 @@ export default function TracesPage() {
 
         <section id="impact" className="wrap py-16 sm:py-20 scroll-mt-24" aria-label="Endpoint ranking">
           <SectionHead
-            eyebrow="Impact score"
             title={<>Every endpoint is ranked <em>by how much it hurts your users.</em></>}
             description="The score takes the worst of five signals, so one bad error rate or tail latency is enough to put an endpoint first."
           />
@@ -129,7 +126,6 @@ export default function TracesPage() {
         <section id="expected-performance" className="wrap scroll-mt-24" aria-label="Expected performance">
           <FeatureRow
             reverse
-            eyebrow="Expected performance"
             title={<>Tell Traceway which routes are slow on purpose <em>and why.</em></>}
             description="Requests count as slow after 750 ms. A route that waits on a payment provider or an LLM gets an offset and a written reason."
             bullets={["Offset raises both thresholds", "Reason shown on the endpoint", "Ranking stays honest"]}
@@ -170,7 +166,7 @@ export default function TracesPage() {
 
       <section className="wrap py-16 sm:py-20" aria-label="Tracing questions">
         <div className="mx-auto max-w-3xl">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about tracing" />
+          <SectionHead align="center" title="Questions about tracing" />
           <FaqList items={[
             {
               q: "Can I use my existing OpenTelemetry instrumentation?",

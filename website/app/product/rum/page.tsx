@@ -8,7 +8,6 @@ import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
-import { FlutterReplayShowcase } from "@/components/flutter-replay-showcase";
 
 export const metadata: Metadata = {
   title: "Real User Monitoring · Traceway",
@@ -150,7 +149,6 @@ export default function RumPage() {
       <div className="band-light">
         <section id="triggers" className="wrap py-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Recording triggers"
             title={
               <>
                 Describe a bad session once, <em>and the app records it every time it happens.</em>
@@ -185,7 +183,6 @@ export default function RumPage() {
         <section id="sessions" className="wrap scroll-mt-24">
           <FeatureRow
             reverse
-            eyebrow="Sessions"
             title={
               <>
                 Each recording shows <em>which trigger started it.</em>
@@ -206,7 +203,6 @@ export default function RumPage() {
 
         <section id="replay" className="wrap py-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Replay"
             title={
               <>
                 See what the user did <em>in the minutes before it went wrong.</em>
@@ -235,7 +231,6 @@ export default function RumPage() {
 
         <section id="capture" className="wrap scroll-mt-24">
           <FeatureRow
-            eyebrow="Support cases"
             title={
               <>
                 Record only the customer <em>who is stuck.</em>
@@ -255,7 +250,6 @@ export default function RumPage() {
 
         <section id="mobile" className="wrap py-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Mobile"
             title={
               <>
                 Crashes from web, iOS and Android <em>land in the same issue list.</em>
@@ -273,23 +267,10 @@ export default function RumPage() {
           </div>
         </section>
 
-        <section id="mobile-replay" className="wrap pb-10 scroll-mt-24">
-          <SectionHead
-            eyebrow="Mobile replay"
-            title={
-              <>
-                A Flutter crash comes with <em>the seconds of screen before it.</em>
-              </>
-            }
-            description="Press play to watch a recording from the Flutter SDK next to the stack trace it belongs to."
-          />
-        </section>
-        <FlutterReplayShowcase />
 
         <section id="symbolication" className="wrap scroll-mt-24">
           <FeatureRow
             reverse
-            eyebrow="Symbolication"
             title={
               <>
                 Upload your mapping files <em>and crashes point at your own code.</em>
@@ -315,7 +296,6 @@ export default function RumPage() {
 
         <section id="app-hangs" className="wrap scroll-mt-24">
           <FeatureRow
-            eyebrow="App hangs"
             title={
               <>
                 An app hang shows <em>how long the app froze and on which screen.</em>
@@ -336,7 +316,6 @@ export default function RumPage() {
 
         <section id="speed" className="wrap py-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Web Vitals"
             title={
               <>
                 Web Vitals are measured <em>on every single visit.</em>
@@ -365,7 +344,6 @@ export default function RumPage() {
         <section id="remote-config" className="wrap pb-20 scroll-mt-24">
           <FeatureRow
             reverse
-            eyebrow="Data collection"
             title={
               <>
                 Change what the SDK collects <em>without shipping a new release.</em>
@@ -397,7 +375,7 @@ export default function RumPage() {
 
       <section className="wrap pt-20 pb-24">
         <div className="max-w-3xl mx-auto">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about real user monitoring" />
+          <SectionHead align="center" title="Questions about real user monitoring" />
           <FaqList
             items={[
               {

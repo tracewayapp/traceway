@@ -71,7 +71,6 @@ export default function ObservabilityPage() {
       <div className="band-light">
         <section id="span-explorer" className="wrap pt-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Span explorer"
             title={
               <>
                 A slow product page and a failed email <em>show up in the same trace.</em>
@@ -90,7 +89,6 @@ export default function ObservabilityPage() {
 
         <section id="volume" className="wrap pt-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Log volume"
             title={
               <>
                 A volume chart stacked by severity <em>shows the spike before you read a line.</em>
@@ -109,7 +107,6 @@ export default function ObservabilityPage() {
 
         <section id="filters" className="wrap py-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Filters"
             title={
               <>
                 Filter by any attribute <em>and every chart follows.</em>
@@ -144,7 +141,6 @@ export default function ObservabilityPage() {
 
         <section id="charts" className="wrap pb-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Attribute charts"
             title={
               <>
                 Any number in a log or span <em>becomes a chart with its percentiles.</em>
@@ -163,7 +159,6 @@ export default function ObservabilityPage() {
 
         <section id="dashboards" className="wrap pb-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Dashboards"
             title={
               <>
                 Failed orders and payment latency rise together <em>on the same dashboard.</em>
@@ -182,7 +177,6 @@ export default function ObservabilityPage() {
 
         <section id="saved" className="wrap scroll-mt-24">
           <FeatureRow
-            eyebrow="Saved filters"
             title={
               <>
                 Save a search once <em>and the whole team gets the same chart.</em>
@@ -207,7 +201,6 @@ export default function ObservabilityPage() {
         <section id="live" className="wrap scroll-mt-24">
           <FeatureRow
             reverse
-            eyebrow="Live tail"
             title={
               <>
                 Watch new logs come in <em>while you test your app.</em>
@@ -231,7 +224,6 @@ export default function ObservabilityPage() {
 
         <section id="templates" className="wrap py-20 scroll-mt-24">
           <SectionHead
-            eyebrow="Message templates"
             title={
               <>
                 Hover a highlighted value <em>to see the attribute it came from.</em>
@@ -260,7 +252,7 @@ export default function ObservabilityPage() {
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about logs, traces and metrics" />
+          <SectionHead align="center" title="Questions about logs, traces and metrics" />
           <div className="mt-4">
             <FaqList
               items={[

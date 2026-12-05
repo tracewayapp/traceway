@@ -1,3 +1,8 @@
+---
+title: "Trace Laravel Queue Jobs with OpenTelemetry"
+description: "Follow Laravel queue jobs from dispatch to execution with OpenTelemetry producer and consumer spans."
+---
+
 # Tasks
 
 The `QueueInstrumentation` automatically traces Laravel queue jobs. When a job is dispatched, a `PRODUCER` span is created; when the worker picks it up, a `CONSUMER` span runs the handler. W3C trace context is propagated through the job payload so the consumer span links back to the dispatch trace. The full lifecycle is visible as one continuous trace in Traceway, and each consumed job appears as a **task** with duration, status, and any child spans.

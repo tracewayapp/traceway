@@ -1,3 +1,8 @@
+---
+title: "Export Django Logs with OpenTelemetry"
+description: "Export Python and Django logs over OTLP. Set the root logger level and correlate each log record with its active request span."
+---
+
 # Logs
 
 `opentelemetry-instrumentation-logging` (auto-installed by `opentelemetry-bootstrap`) bridges Python's standard `logging` module to the OpenTelemetry Logs SDK and OTLP exporter. Once enabled, every `logger.info(...)` / `logger.error(...)` is forwarded to Traceway and linked to the active trace and span. That includes records emitted by Django itself, your views, your Celery tasks, and any third-party library that uses `logging`.

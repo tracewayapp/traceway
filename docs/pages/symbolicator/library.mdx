@@ -1,3 +1,8 @@
+---
+title: "Use the JavaScript Symbolicator in Go"
+description: "Use Traceway’s JavaScript symbolicator as a Go library to resolve production stack frames in your own process."
+---
+
 # Library
 
 Traceway's JS symbolicator is an importable Go library. Everything the ingest pipeline uses to turn minified stack traces back into source locations (source map parsing, bundle scope analysis for function names, the [`.tw` resolver format](/symbolicator#the-tw-resolver-format), and the mmap-backed disk cache) lives in public packages of the backend module, so you can use the engine in your own tooling without running Traceway at all.

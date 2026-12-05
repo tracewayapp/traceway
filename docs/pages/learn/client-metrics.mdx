@@ -1,3 +1,7 @@
+---
+description: "Read browser and mobile performance distributions in Traceway, including Web Vitals, app startup and screen timings."
+---
+
 # Client Metrics
 
 Client metrics are the performance numbers of browsers and mobile apps: web vitals, route changes, main-thread blocking, app start, screen display times, requests. Nobody charts one phone. The question is always about a population, such as "p75 LCP of release 4.2 on Android", so Traceway stores them as **distributions**: one mergeable histogram per metric, set of dimensions and minute. Storage grows with the number of dimension combinations, not with the number of users.

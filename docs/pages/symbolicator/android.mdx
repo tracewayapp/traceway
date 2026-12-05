@@ -1,3 +1,8 @@
+---
+title: "Symbolicate Android Stack Traces with R8 Mappings"
+description: "Upload R8 or ProGuard mappings so Traceway can resolve obfuscated Java and Kotlin frames from Android release builds."
+---
+
 # Android
 
 A release build of an Android app runs R8, which minifies and obfuscates the bytecode. When a Kotlin or Java exception is thrown out of that code, every class and method has been renamed and the line tables rewritten, so the trace arrives obfuscated:

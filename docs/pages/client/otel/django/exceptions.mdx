@@ -1,3 +1,8 @@
+---
+title: "Capture Django Exceptions with OpenTelemetry"
+description: "See how Django auto-instrumentation records unhandled view exceptions and how to report handled exceptions on a span."
+---
+
 # Exceptions
 
 `opentelemetry-instrumentation-django` records unhandled exceptions automatically. When a view raises and Django doesn't catch it before the response is sent, the middleware calls `span.record_exception(exc)` and `span.set_status(StatusCode.ERROR)` on the request span. So:

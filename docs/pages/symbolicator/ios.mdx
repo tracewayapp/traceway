@@ -1,3 +1,8 @@
+---
+title: "Symbolicate iOS Crash Frames with dSYMs"
+description: "Upload dSYMs so Traceway can turn addresses from stripped Swift and Objective-C release builds into readable iOS crash frames."
+---
+
 # iOS
 
 For iOS, the debug info is the build's `.dSYM` (a Mach-O wrapper around DWARF). A stripped Swift or Objective-C release build keeps no function names or line tables in the shipped binary, so a crash reports against raw machine code. Each frame carries the image's Mach-O UUID, an offset into that image, and the image name:

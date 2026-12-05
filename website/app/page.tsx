@@ -13,9 +13,9 @@ import { DISCORD_URL, GITHUB_URL } from "@/lib/links";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
 
 const SITE_URL = "https://tracewayapp.com";
-const TITLE = "Traceway · The only OpenTelemetry tool your team needs";
+const TITLE = "Traceway | Open-source OpenTelemetry Observability Platform";
 const DESCRIPTION =
-  "Open-source, MIT-licensed observability on OpenTelemetry: logs, traces, metrics, errors, session replay and on-call in one product. Self-host it or start free on Traceway Cloud.";
+  "Self-host OpenTelemetry logs, traces, metrics and session replay in one container, or use Traceway Cloud. Traceway is an MIT-licensed observability platform.";
 
 export const metadata: Metadata = {
   title: TITLE,

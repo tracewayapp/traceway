@@ -1,3 +1,8 @@
+---
+title: "Export Laravel Logs with OpenTelemetry"
+description: "Add the OTLP channel to Laravel logging and forward application logs to Traceway with trace and span context."
+---
+
 # Logs
 
 `keepsuit/laravel-opentelemetry` auto-injects an `otlp` log channel that bridges Laravel's standard logger to the OpenTelemetry Logs SDK and OTLP exporter. Once configured, every `Log::info(...)` / `Log::error(...)` routed through that channel is forwarded to Traceway and linked to the active trace and span.

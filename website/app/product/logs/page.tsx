@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, Network, Boxes } from "lucide-react";
@@ -8,6 +9,12 @@ import { BentoGrid, BentoCell } from "@/components/bento-grid";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
+
+export const metadata: Metadata = {
+  title: "OpenTelemetry Log Search and Trace Correlation | Traceway",
+  description:
+    "Search OpenTelemetry logs by severity, service and attributes. Follow a log to its request trace or chart numeric attributes to investigate changes over time.",
+};
 
 function Shot({
   src,

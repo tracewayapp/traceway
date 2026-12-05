@@ -1,3 +1,8 @@
+---
+title: "Trace Django Celery Tasks with OpenTelemetry"
+description: "Instrument Celery workers and connect a background task to the Django request that scheduled it using OpenTelemetry."
+---
+
 # Tasks
 
 Django itself doesn't ship a built-in task queue, so most Django apps use **Celery**. The official [`opentelemetry-instrumentation-celery`](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-celery) package auto-traces Celery: when a task is dispatched, a `PRODUCER` span is created; when the worker picks it up, a `CONSUMER` span runs the handler. W3C trace context is propagated through the task headers so the consumer span links back to the dispatch trace. The full lifecycle is visible as one continuous trace in Traceway, and each consumed task appears as a **task** with duration, status, and any child spans.

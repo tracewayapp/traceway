@@ -1,3 +1,7 @@
+---
+description: "Configure healthcheck handling so frequent Kubernetes probes and load balancer requests do not dominate endpoint telemetry."
+---
+
 # Healthchecks
 
 Healthcheck endpoints get hit constantly: Kubernetes probes every few seconds, load balancer target checks, uptime monitors. Storing every successful probe wastes events on traffic that carries no information. Traceway detects healthcheck endpoints at ingestion and **only stores requests that fail**.

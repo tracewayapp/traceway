@@ -1,3 +1,8 @@
+---
+title: "Capture Symfony Exceptions with OpenTelemetry"
+description: "Find unhandled Symfony exceptions recorded on request spans and capture errors handled inside your controller."
+---
+
 # Exceptions
 
 The bundle automatically captures unhandled exceptions and records them on the request span. Anything that escapes your controller becomes an Issue with a full PHP stack trace, and the response is a 500. You do not have to do anything for that case.

@@ -1,203 +1,56 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { ArrowRight} from "lucide-react";
-
 import { SectionHead } from "@/components/section-head";
-import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
+
 import { CobaltCall } from "@/components/cobalt-call";
-import { AuroraBackground } from "@/components/aurora-background";
+import { BandOrnaments } from "@/components/band-decor";
+import { DashboardsHero } from "@/components/dashboards/dashboards-hero";
+import { PrDiff } from "@/components/dashboards/pr-diff";
+import { ApplyToProjects } from "@/components/dashboards/apply-to-projects";
+import { StackDefaults } from "@/components/dashboards/stack-defaults";
+import { SITE_OPEN_GRAPH } from "@/lib/share";
+
+const TITLE = "Dashboards as Code · Traceway";
+const DESCRIPTION =
+  "Every Traceway dashboard is one JSON document: edit it in the UI, keep it in your repository, sync it from CI, apply it to every project and import Grafana dashboards.";
 
 export const metadata: Metadata = {
-  title: "Dashboards as Code · Traceway",
-  description:
-    "Every Traceway dashboard is one JSON document: edit it in the UI, keep it in your repository, sync it from CI, apply it to every project and import Grafana dashboards.",
+  title: TITLE,
+  description: DESCRIPTION,
+  alternates: { canonical: "/product/dashboards" },
+  openGraph: { ...SITE_OPEN_GRAPH, url: "/product/dashboards", title: TITLE, description: DESCRIPTION },
+  twitter: {
+    card: "summary_large_image",
+    title: TITLE,
+    description: DESCRIPTION,
+    images: SITE_OPEN_GRAPH.images.map((image) => image.url),
+  },
 };
 
 export default function DashboardsPage() {
   return (
     <main className="relative">
-      <section className="hero hero-product relative">
-        <AuroraBackground variant="hero" />
-        <div className="wrap relative z-10">
-          <h1>
-            Dashboards you can <em>diff, review, and ship.</em>
-          </h1>
-          <p className="hero-sub">
-            Every Traceway dashboard is a plain JSON document underneath. Build
-            it in the UI, export it to your repo, sync it from CI, and apply it
-            across every project in your organization, so every environment shows
-            the same thing.
-          </p>
-          <div className="hero-cta-row">
-            <Link
-              href="https://docs.tracewayapp.com/learn/dashboards"
-              className="btn btn-accent"
-            >
-              Read the Docs <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link
-              href="https://cloud.tracewayapp.com/register"
-              className="btn btn-ghost"
-            >
-              Try Traceway Cloud
-            </Link>
-          </div>
-          <p className="mt-6 font-mono text-[12px] text-fg-3">Replaces Grafana Cloud</p>
-        </div>
-      </section>
+      <DashboardsHero />
 
-      {/* WHITE BAND: feature sections render on white */}
       <div className="band-light">
-        <section className="wrap">
-          <FeatureRow
-            eyebrow="Plain JSON"
-            title={
-              <>
-                Every dashboard is <em>one JSON document</em>
-              </>
-            }
-            description="Widgets, sources, aggregations, and layout live in a single versioned document with a schemaVersion. Edit it in place from the dashboard menu, validated on save, or round-trip it through export and import. Widget ids are stable, so homepage stars survive edits."
-            bullets={[
-              "Edit as JSON directly in the UI, validated on save",
-              "Export a dashboard, or your whole organization, as JSON",
-              "Widget order in the array is the display order",
-              "Stable widget ids keep starred widgets intact",
-            ]}
-            image={{
-              src: "/images/dashboards-edit-json.png",
-              alt: "Editing a Traceway dashboard as JSON",
-            }}
-          />
-        </section>
-
-        <section className="wrap">
-          <FeatureRow
-            reverse
-            eyebrow="GitOps"
-            title={
-              <>
-                Keep dashboards <em>in your repository</em>
-              </>
-            }
-            description={
-              <>
-                The import API has an upsert mode that matches dashboards by
-                name, so a CI job is one curl:{" "}
-                <code>
-                  POST /api/dashboards/import{" "}
-                  {`{"mode": "upsert", "data": ...}`}
-                </code>{" "}
-                with a personal access token. Review dashboard changes in pull
-                requests like any other code, and let the pipeline keep every
-                environment in sync.
-              </>
-            }
-            bullets={[
-              "Upsert mode matches dashboards by name, so re-runs are safe",
-              "Import a single dashboard or a whole-organization bundle",
-              "Authenticate with a personal access token from CI",
-              "The UI and the API edit the same document, so nothing drifts",
-            ]}
-            image={{
-              src: "/images/dashboards-page.png",
-              alt: "The Traceway dashboards page",
-            }}
-          />
-        </section>
-
-        <section className="wrap">
-          <FeatureRow
-            eyebrow="Shared across projects"
-            title={
-              <>
-                Build a dashboard once <em>and apply it to every project.</em>
-              </>
-            }
-            description="Dashboards belong to your organization, not to a single project. Apply the same dashboard to any set of projects; a fix made in one is instantly live in all of them. Each project still curates its own homepage by starring the widgets it cares about."
-            bullets={[
-              "One shared definition, per-project tabs",
-              "Nothing is copied, and edits propagate everywhere",
-              "Per-project starred widgets for the homepage",
-              "Unapplying only removes it from that project's tabs",
-            ]}
-            image={{
-              src: "/images/dashboards-apply.png",
-              alt: "Applying a dashboard to projects",
-            }}
-          />
-        </section>
-
-        <section className="wrap">
-          <FeatureRow
-            reverse
-            eyebrow="Grafana import"
-            title={
-              <>
-                Bring the Grafana dashboards <em>you already have</em>
-              </>
-            }
-            description="Paste any Grafana dashboard JSON export. Timeseries and graph panels become line charts, stat becomes a single value, gauges stay gauges, and Prometheus queries are unwrapped into metric sources with their label matchers and group-bys. Anything that cannot be converted faithfully is reported, not silently dropped."
-            bullets={[
-              "Panels and Prometheus queries converted automatically",
-              "rate() approximations and skipped panels are called out",
-              "Imported dashboards are normal dashboards you can edit freely",
-            ]}
-            image={{
-              src: "/images/dashboards-grafana-warnings.png",
-              alt: "Grafana import with conversion warnings",
-            }}
-          />
-        </section>
-
-        <section className="wrap">
-          <FeatureRow
-            eyebrow="Templates & ⌘K"
-            title={
-              <>
-                Start from a template <em>or find any metric with ⌘K.</em>
-              </>
-            }
-            description="One command palette covers your organization's dashboards, the built-in template marketplace, and every metric name seen across your projects. Install the OTelemetry Server Agent template for host metrics, Go Application for runtime metrics, or ClickHouse and DuckDB health dashboards for a monitored Traceway instance."
-            bullets={[
-              "⌘K searches dashboards, templates, and metrics together",
-              "Templates install as normal dashboards you customize freely",
-              "Selecting a metric opens the widget editor prefilled",
-            ]}
-            image={{
-              src: "/images/dashboards-palette-templates.png",
-              alt: "Dashboard templates in the command palette",
-            }}
-          />
-        </section>
-
-        <section className="wrap border-t border-hair py-16" id="embedded-dashboards">
-          <div className="grid items-start gap-8 md:grid-cols-2 md:gap-16">
-            <h2>
-              The same dashboards can run <em>inside your customer portal.</em>
-            </h2>
-            <div>
-              <p className="leading-relaxed text-fg-2">
-                Your backend asks for a link scoped to one customer, and your page shows the dashboard in an iframe.
-              </p>
-              <Link
-                href="/product/embedded-dashboards"
-                className="mt-6 inline-flex items-center gap-2 text-sm font-medium text-a2 underline-offset-4 hover:underline"
-              >
-                Embedded dashboards <ArrowRight className="h-4 w-4" />
-              </Link>
-            </div>
-          </div>
-        </section>
+        <div className="relative">
+          <BandOrnaments />
+          <PrDiff />
+        </div>
+        <ApplyToProjects />
+        <StackDefaults />
       </div>
 
-      <CobaltCall docsHref="https://docs.tracewayapp.com/learn/dashboards" />
+      <CobaltCall
+        title="Fix it once for every project."
+        description="Bring your projects to a 30-minute call and we will build the dashboard they share."
+        docsHref="https://docs.tracewayapp.com/learn/dashboards"
+      />
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">
           <SectionHead
             align="center"
-            eyebrow="FAQ"
             title="Questions about dashboards as code"
           />
           <div className="mt-4">

@@ -1,13 +1,12 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, DollarSign, MessageSquareText, BarChart3} from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
 import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
-import { Eyebrow } from "@/components/eyebrow";
 
 export default function AiTracingPage() {
   return (
@@ -16,14 +15,11 @@ export default function AiTracingPage() {
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
           <h1>
-            See every AI call, <em>its cost, and its conversation.</em>
+            See what every AI call costs <em>and read the conversation behind it.</em>
           </h1>
           <p className="hero-sub">
-            Monitor LLM costs, token usage, latency, conversations, and tool
-            calls across every provider. Group calls into conversations, break
-            them down per user, and flag the ones that need attention. Works
-            with OpenRouter, OpenAI, Anthropic, and any OpenTelemetry-compatible
-            provider.
+            Every LLM call arrives with its cost, tokens, latency and full conversation, grouped per
+            conversation and per user, from OpenRouter or any OpenTelemetry SDK.
           </p>
           <div className="hero-cta-row">
             <Link href="https://docs.tracewayapp.com/client/openrouter" className="btn btn-accent">
@@ -33,6 +29,18 @@ export default function AiTracingPage() {
               Try Traceway Cloud
             </Link>
           </div>
+          <p className="mt-6 font-mono text-[12px] text-fg-3">Replaces Langfuse</p>
+          <div className="mt-14">
+            <Image
+              src="/images/ai-tracing/agent-trace.webp"
+              alt="The trace of one support_agent run: input and output guardrails, three claude-sonnet-5-5 calls, the load_skill, search_help_center and execute_code tools with an embedding, a vector search and a rerank under them, and a failed GET 500 inside get_invoice"
+              width={1600}
+              height={800}
+              priority
+              className="h-auto w-full rounded-[12px]"
+              style={{ border: "1px solid var(--hair-2)", boxShadow: "0 24px 80px rgba(0, 0, 0, 0.45)" }}
+            />
+          </div>
         </div>
       </section>
 
@@ -41,18 +49,17 @@ export default function AiTracingPage() {
       <div className="band-light">
         <section className="wrap">
           <FeatureRow
-            eyebrow="Cost"
             title={
               <>
-                Know exactly <em>what AI costs you</em>
+                Every call carries its own price, <em>split into input and output.</em>
               </>
             }
-            description="Every AI call tracked with input cost, output cost, and total cost. See breakdowns per agent, per model, and per time period. Spot cost spikes before they hit your invoice."
+            description="Add it up per agent and over time, and catch a spike before the invoice does."
             bullets={[
-              "Per-call cost tracking with input / output breakdown",
-              "Aggregated cost per agent and model",
-              "Token usage with cached and reasoning token tracking",
-              "Anomaly detection on cost per call",
+              "Input and output cost per call",
+              "Totals per agent",
+              "Cached and reasoning tokens counted",
+              "Alert when one call costs too much",
             ]}
             image={{ src: "/images/ai-traces-cost.png", alt: "AI cost dashboard" }}
           />
@@ -62,15 +69,17 @@ export default function AiTracingPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Conversation"
-            title="Replay every conversation, tool calls included"
-            description="See the exact prompt sent to the model and the full response it generated. Multi-turn conversations render as one chat timeline, with tool calls shown inline: function name, arguments, and results. Debug unexpected model behavior, catch hallucinations, and understand what your AI agents are actually doing."
+            title={
+              <>
+                Read any conversation as a chat, <em>with every tool call inline.</em>
+              </>
+            }
+            description="You see the exact prompt, the full response and each tool call's arguments and result."
             bullets={[
-              "Full prompt + completion stored and rendered as chat",
-              "Tool calls rendered with arguments and paired results",
-              "Sub-agents traced under their own name in the same conversation",
-              "Raw JSON view for debugging edge cases",
-              "Privacy mode available to exclude conversation content",
+              "Prompt and completion as a chat",
+              "Tool calls with their results",
+              "Each agent under its own name",
+              "Raw JSON one click away",
             ]}
             image={{ src: "/images/ai-conversation-detail.png", alt: "Conversation replay with tool calls" }}
           />
@@ -79,18 +88,17 @@ export default function AiTracingPage() {
         {/* Conversations & users */}
         <section className="wrap">
           <FeatureRow
-            eyebrow="Conversations"
             title={
               <>
-                Find the outliers, <em>per conversation and per user</em>
+                Calls group into conversations, <em>and conversations roll up per user.</em>
               </>
             }
-            description="Calls group into conversations automatically. See turns, cost, tokens, and tool usage per conversation, and roll it all up per user: how long conversations run, what they cost, and who your heaviest users are. Anything above the 95th percentile is highlighted."
+            description="Anything above the 95th percentile in cost or length is highlighted for you."
             bullets={[
-              "Turns, cost, tokens, and tool calls per conversation",
-              "Per-user analytics: median conversation length, cost per conversation",
-              "Filter by user, model, or specific tool with removable filter pills",
-              "P95 outlier highlighting on cost and conversation length",
+              "Turns, cost and tools per conversation",
+              "Median length and cost per user",
+              "Filter by user, model or tool",
+              "Outliers above P95 highlighted",
             ]}
             image={{ src: "/images/ai-conversations.png", alt: "AI conversations analytics" }}
           />
@@ -100,14 +108,17 @@ export default function AiTracingPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Guardrails"
-            title="Flag conversations that need attention"
-            description="Every prompt and completion is scanned at ingest against built-in profanity lists in seven languages plus your own custom terms: competitor names, refund phrases, compliance keywords. Flagged conversations get a badge, a filter, and can trigger alerts."
+            title={
+              <>
+                Traceway flags a conversation <em>the moment a listed word shows up.</em>
+              </>
+            }
+            description="Prompts and completions are checked on arrival against profanity in seven languages and your own terms."
             bullets={[
-              "Built-in profanity packs: English, German, Spanish, French, Italian, Portuguese, Serbian",
-              "Custom per-project terms for anything beyond profanity",
-              "Indexed once at ingestion, searchable and filterable instantly",
-              "Alert rules for flagged content and runaway conversation cost",
+              "English, German, Spanish, French, Italian, Portuguese, Serbian",
+              "Your own terms per project",
+              "Filter to flagged conversations",
+              "Alerts on flagged content and cost",
             ]}
             image={{ src: "/images/ai-flagged-terms.png", alt: "Flagged term configuration" }}
           />
@@ -116,14 +127,16 @@ export default function AiTracingPage() {
         {/* Performance */}
         <section className="wrap">
           <FeatureRow
-            eyebrow="Latency"
-            title="Understand AI latency at every percentile"
-            description="AI calls have wildly variable latency. See P50 and P95 duration breakdowns per agent, identify which models or providers are causing slowdowns, and track performance over time."
+            title={
+              <>
+                Find the slow agent <em>from its median and its 95th percentile.</em>
+              </>
+            }
+            description="Open an agent to see every call it made, with its model, provider, tokens and duration."
             bullets={[
-              "P50 / P95 latency per agent and model",
-              "Drill down from agent to individual calls",
-              "Throughput and token usage trends",
-              "Compare providers side-by-side",
+              "Median and P95 per agent",
+              "Every call behind the numbers",
+              "Model and provider per call",
             ]}
             image={{ src: "/images/ai-traces-latency.png", alt: "AI latency dashboard" }}
           />
@@ -132,13 +145,12 @@ export default function AiTracingPage() {
         {/* Zero code */}
         <section className="wrap py-16 text-center">
           <div className="max-w-3xl mx-auto flex flex-col items-center gap-5">
-            <Eyebrow>Instrument-free</Eyebrow>
-            <h2>Zero code changes required</h2>
+            <h2>
+              On OpenRouter, you turn it on <em>without changing a line of code.</em>
+            </h2>
             <p style={{ color: "var(--fg-1)", fontSize: 17 }}>
-              If you&apos;re using OpenRouter, enable Observability in your
-              settings and point it at Traceway. That&apos;s it. For other
-              providers, any OpenTelemetry-instrumented AI call with{" "}
-              <code>gen_ai.*</code> attributes is automatically captured.
+              Point OpenRouter&apos;s Observability at Traceway, or send OpenTelemetry spans with{" "}
+              <code>gen_ai.*</code> or OpenInference attributes.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-10 pt-5 opacity-80">
               <Image
@@ -146,6 +158,13 @@ export default function AiTracingPage() {
                 alt="OpenRouter"
                 width={40}
                 height={40}
+                className="h-8 w-auto opacity-80 hover:opacity-100 transition-all"
+              />
+              <Image
+                src="/images/frameworks/openinference.png"
+                alt="OpenInference"
+                width={256}
+                height={256}
                 className="h-8 w-auto opacity-80 hover:opacity-100 transition-all"
               />
               <Image
@@ -165,13 +184,13 @@ export default function AiTracingPage() {
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about AI tracing" />
+          <SectionHead align="center" title="Questions about AI tracing" />
           <div className="mt-4">
             <FaqList
               items={[
                 {
                   q: "Why do I need AI observability?",
-                  a: "AI API calls are expensive and unpredictable. A single prompt with a large context window can cost 100x more than average. Without observability, cost spikes go unnoticed until the invoice arrives. AI tracing gives you per-call visibility into costs, token usage, latency, and the actual conversations happening between your app and AI models.",
+                  a: "AI API calls are expensive and unpredictable. One prompt with a large context can cost far more than the average call, and without tracing you only find out from the invoice. AI tracing shows the cost, tokens, latency and conversation of every call.",
                 },
                 {
                   q: "Which AI providers are supported?",
@@ -182,10 +201,10 @@ export default function AiTracingPage() {
                         <code>gen_ai.*</code> semantic convention attributes.
                       </p>
                       <p>
-                        OpenRouter has built-in support. Just enable
-                        Observability in your settings. For other providers, use
-                        any OpenTelemetry SDK to instrument your AI calls and
-                        send them to Traceway.
+                        OpenRouter sends them for you once you turn on
+                        Observability in its settings. For any other provider,
+                        instrument the calls with an OpenTelemetry SDK and send
+                        them to Traceway.
                       </p>
                     </>
                   ),
@@ -196,7 +215,7 @@ export default function AiTracingPage() {
                 },
                 {
                   q: "How does this work with OpenRouter?",
-                  a: "OpenRouter has a built-in Observability feature that broadcasts OTLP traces for every LLM call. You add Traceway as an 'OpenTelemetry Collector' destination in your OpenRouter settings with your Traceway endpoint and project token. No code changes needed.",
+                  a: "OpenRouter has a built-in Observability feature that broadcasts OTLP traces for every LLM call. You add Traceway as an 'OpenTelemetry Collector' destination in your OpenRouter settings with your Traceway endpoint and project token. You change no code.",
                 },
                 {
                   q: "How does per-user cost and conversation tracking work?",
@@ -212,8 +231,8 @@ export default function AiTracingPage() {
                         all their conversations.
                       </p>
                       <p>
-                        Never put session ids or random values there — that is
-                        what the conversation id is for. With a stable id, the
+                        Never put session ids or random values there, because
+                        that is what the conversation id is for. With a stable id, the
                         Users view shows conversation count, median conversation
                         length, and cost per conversation for every customer.
                         If PII must stay out of telemetry, use an internal id or
@@ -224,7 +243,7 @@ export default function AiTracingPage() {
                 },
                 {
                   q: "Can I find conversations containing specific words, like profanity?",
-                  a: "Yes. Traceway scans every prompt and completion at ingestion against built-in profanity lists (seven languages) plus custom terms you configure per project. Matches are stored on the call, so flagged conversations are instantly filterable and searchable, and an alert rule can notify you the moment flagged content appears. Because scanning happens at ingest, there is no expensive query-time content search.",
+                  a: "Yes. Traceway scans every prompt and completion at ingestion against built-in profanity lists (seven languages) plus custom terms you configure per project. Matches are stored on the call, so you can filter and search flagged conversations, and an alert rule can tell you the moment one appears.",
                 },
                 {
                   q: "Can I track costs across multiple models?",
@@ -236,9 +255,8 @@ export default function AiTracingPage() {
                         <code>anthropic/claude-3-opus</code>).
                       </p>
                       <p>
-                        You can see cost breakdowns per model, compare token
-                        efficiency across providers, and identify which models
-                        give you the best value.
+                        Filter conversations by model to compare what each one
+                        costs you.
                       </p>
                     </>
                   ),

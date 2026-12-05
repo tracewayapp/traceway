@@ -52,7 +52,6 @@ export default function SlosPage() {
       <div className="band-light">
         <section className="wrap">
           <FeatureRow
-            eyebrow="Real User Monitoring"
             title={<>Speed targets <em>for your frontend</em></>}
             description="Decide what a good interaction is, for example a page that reacts to a click within 200 ms, and what share of interactions should meet it. Every measured interaction counts toward the objective. Give each release its own objective to spot a slow release that the overall number hides. A page nobody interacted with counts as no data, not as a success."
             bullets={["Objectives on load time, click response and other page timings", "A separate objective per release, device or country", "Burn-rate alerts for a sustained slowdown, not one bad minute"]}
@@ -64,7 +63,6 @@ export default function SlosPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Six kinds of indicator"
             title={
               <>
                 Endpoints, spans, tasks, monitors, metrics{" "}
@@ -89,7 +87,6 @@ export default function SlosPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Browser apps"
             title={
               <>
                 Crash-free sessions, <em>per release</em>
@@ -111,7 +108,6 @@ export default function SlosPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Any span can carry an objective"
             title={
               <>
                 Filter spans the way the explorer does,{" "}
@@ -135,7 +131,6 @@ export default function SlosPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Error budget and burn rate"
             title={
               <>
                 Stop arguing about <em>whether 99.5% is bad</em>
@@ -157,7 +152,6 @@ export default function SlosPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Alert on the burn, not the blip"
             title={
               <>
                 Page on fast burns, chat about slow ones,{" "}
@@ -181,7 +175,6 @@ export default function SlosPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Computed once, read a thousand times"
             title={
               <>
                 Buckets, not scans, <em>on SQLite as well as ClickHouse</em>
@@ -208,7 +201,6 @@ export default function SlosPage() {
         <div className="max-w-3xl mx-auto">
           <SectionHead
             align="center"
-            eyebrow="FAQ"
             title="Questions about SLOs"
           />
           <div className="mt-4">

@@ -51,7 +51,6 @@ export default function OnCallPage() {
       <div className="band-light">
         <section className="wrap">
           <FeatureRow
-            eyebrow="One incident, not a storm"
             title={
               <>
                 A flapping error is <em>one page</em>
@@ -76,7 +75,6 @@ export default function OnCallPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Schedules"
             title={
               <>
                 Rotations that survive <em>real life</em>
@@ -100,7 +98,6 @@ export default function OnCallPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Escalation policies"
             title={
               <>
                 Escalation stops on <em>acknowledge, not on send</em>
@@ -125,7 +122,6 @@ export default function OnCallPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Notification rules"
             title={
               <>
                 Nudge first, <em>then get loud</em>
@@ -149,7 +145,6 @@ export default function OnCallPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="3am ergonomics"
             title={
               <>
                 Acknowledge <em>without logging in</em>
@@ -172,7 +167,6 @@ export default function OnCallPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Wired into your alerts"
             title={
               <>
                 The rules you already have, <em>pointed at a human</em>
@@ -196,7 +190,6 @@ export default function OnCallPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Who has the pager"
             title={
               <>
                 Never ask <em>&ldquo;who is on call?&rdquo;</em> in Slack again
@@ -220,7 +213,6 @@ export default function OnCallPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Delivery you can audit"
             title={
               <>
                 Every attempt, <em>on the record</em>
@@ -249,7 +241,6 @@ export default function OnCallPage() {
         <div className="max-w-3xl mx-auto">
           <SectionHead
             align="center"
-            eyebrow="FAQ"
             title="Questions about on-call and paging"
           />
           <div className="mt-4">

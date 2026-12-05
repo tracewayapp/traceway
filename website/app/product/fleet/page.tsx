@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight} from "lucide-react";
 
-import { Eyebrow } from "@/components/eyebrow";
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
@@ -53,7 +52,6 @@ export default function FleetPage() {
       <div className="band-light">
         <section className="wrap">
           <FeatureRow
-            eyebrow="Operational pulse"
             title={
               <>
                 The fleet, <em>as one heartbeat</em>
@@ -76,7 +74,6 @@ export default function FleetPage() {
         <section className="wrap">
           <div className="feature-row reverse">
             <div className="feat-copy">
-              <Eyebrow>Kubernetes</Eyebrow>
               <h2>
                 A whole cluster, <em>in one apply</em>
               </h2>
@@ -145,7 +142,6 @@ export default function FleetPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Across every project"
             title={
               <>
                 Uptime and incidents, <em>without the project hop</em>
@@ -168,7 +164,6 @@ export default function FleetPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Organizations and projects"
             title={
               <>
                 One switcher for <em>everything you can see</em>
@@ -190,7 +185,6 @@ export default function FleetPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="From fleet to one box"
             title={
               <>
                 Click a row, <em>land on the answer</em>
@@ -217,7 +211,6 @@ export default function FleetPage() {
         <div className="max-w-3xl mx-auto">
           <SectionHead
             align="center"
-            eyebrow="FAQ"
             title="Questions about fleets and clusters"
           />
           <div className="mt-4">

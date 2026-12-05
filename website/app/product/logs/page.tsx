@@ -80,7 +80,6 @@ export default function LogsPage() {
         {/* Volume chart */}
         <section className="wrap pt-20">
           <SectionHead
-            eyebrow="Log volume"
             title={
               <>
                 See which level spiked <em>before you read a single line.</em>
@@ -105,7 +104,6 @@ export default function LogsPage() {
         {/* Filtering close-ups */}
         <section className="wrap py-20">
           <SectionHead
-            eyebrow="Filters"
             title={
               <>
                 Quiet down a chatty logger <em>with a single filter.</em>
@@ -146,7 +144,6 @@ export default function LogsPage() {
         {/* Attribute charts */}
         <section className="wrap pb-20">
           <SectionHead
-            eyebrow="Attribute charts"
             title={
               <>
                 Turn the numbers in your logs <em>into charts.</em>
@@ -171,7 +168,6 @@ export default function LogsPage() {
         {/* Saved filters */}
         <section className="wrap pb-20">
           <FeatureRow
-            eyebrow="Saved filters"
             title={
               <>
                 Save a search once <em>and your whole team can use it.</em>
@@ -205,7 +201,6 @@ export default function LogsPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Live tail"
             title={
               <>
                 Watch new logs come in <em>while you test your app.</em>
@@ -238,7 +233,6 @@ export default function LogsPage() {
         {/* Message templates */}
         <section className="wrap py-20">
           <SectionHead
-            eyebrow="Message templates"
             title={
               <>
                 Hover a highlighted value <em>to see where it came from.</em>
@@ -263,7 +257,6 @@ export default function LogsPage() {
         {/* Expanded row / detail */}
         <section className="wrap">
           <FeatureRow
-            eyebrow="Detail"
             title={
               <>
                 Open a log line <em>and filter by what you find in it.</em>
@@ -282,7 +275,6 @@ export default function LogsPage() {
         {/* 2-card bento */}
         <section className="wrap py-10">
           <SectionHead
-            eyebrow="Built for correlation"
             title={
               <>
                 Click a log line <em>to see the request that wrote it.</em>
@@ -324,7 +316,7 @@ export default function LogsPage() {
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about logs" />
+          <SectionHead align="center" title="Questions about logs" />
           <div className="mt-4">
             <FaqList
               items={[

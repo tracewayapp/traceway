@@ -264,11 +264,6 @@ export default function RumPage() {
               width={2764}
               height={908}
             />
-            <p id="mobile-replay" className="mt-6 scroll-mt-24">
-              <Link href="/product/flutter-session-replay" className="text-a2 hover:underline">
-                Explore Flutter session replay and supported capture modes →
-              </Link>
-            </p>
           </div>
         </section>
 

@@ -1,18 +1,17 @@
 import Image from "next/image";
-import { ArrowDown } from "lucide-react";
 
 import { SkillInstallCommand } from "@/components/skill-install-command";
 
 // Agent names from /product/agent-skills: "Works with Claude Code, Cursor, Codex, and any agent that reads SKILL.md."
 // Cursor and Codex use the same icons as the docs' coding-agent dropdown (docs/components/SkillAgent.jsx).
 // Traceway AI is the agent in Traceway Cloud's chat tab, drawn with its own mark (traceway-cloud ai-icon.svelte).
-type Agent = { name: string; tone: string; mark: "claude" | "cursor" | "openai" | "traceway" | "terminal"; open?: boolean };
+type Agent = { name: string; mark: "claude" | "cursor" | "openai" | "traceway" | "terminal"; open?: boolean };
 const AGENTS: Agent[] = [
-  { name: "Claude Code", tone: "#eb6834", mark: "claude" },
-  { name: "Cursor", tone: "#2a78d6", mark: "cursor" },
-  { name: "Codex", tone: "#1baf7a", mark: "openai" },
-  { name: "Traceway AI", tone: "#1f4fe0", mark: "traceway" },
-  { name: "agent that supports SKILL.md or MCP", tone: "#eda100", mark: "terminal", open: true },
+  { name: "Claude Code", mark: "claude" },
+  { name: "Cursor", mark: "cursor" },
+  { name: "Codex", mark: "openai" },
+  { name: "Traceway AI", mark: "traceway" },
+  { name: "agent that supports SKILL.md or MCP", mark: "terminal", open: true },
 ];
 
 // The Traceway AI mark: a broken ring around a prompt.
@@ -70,7 +69,7 @@ const TILE_SHADOW = "0 1px 2px rgba(10,14,24,0.04), 0 14px 30px -20px rgba(10,14
 function AgentTile({ a }: { a: Agent }) {
   return (
     <div
-      className={`flex h-full min-h-[68px] items-center gap-3 rounded-2xl bg-ink-0 px-4 py-3 ${
+      className={`flex h-full min-h-[68px] items-center gap-3 rounded-[8px] bg-ink-0 px-4 py-3 ${
         a.open ? "border border-dashed border-hair-2" : "border border-hair-2"
       }`}
       style={a.open ? undefined : { boxShadow: TILE_SHADOW }}
@@ -107,35 +106,50 @@ export function AgentTiles() {
             ))}
           </ul>
 
-          <svg
-            aria-hidden
-            className="hidden h-full w-full md:block"
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            fill="none"
-          >
-            {AGENTS.map((a, i) => {
-              const y = 10 + i * 20;
-              return (
-                <path
-                  key={a.name}
-                  d={`M0 ${y} C 55 ${y}, 45 50, 100 50`}
-                  stroke={a.tone}
-                  strokeWidth={1.75}
-                  strokeDasharray="5 5"
-                  vectorEffect="non-scaling-stroke"
-                />
-              );
-            })}
-          </svg>
+          {/* The RUM page's arrows (.stair-arrow): solid cobalt, round caps, one chevron where the lines meet. */}
+          <div aria-hidden className="relative hidden md:block">
+            <svg
+              className="absolute inset-0 h-full w-full stroke-blue-deep"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              fill="none"
+              strokeWidth={2}
+              strokeLinecap="round"
+            >
+              {AGENTS.map((a, i) => {
+                const y = 10 + i * 20;
+                return <path key={a.name} d={`M0 ${y} C 55 ${y}, 45 50, 99 50`} vectorEffect="non-scaling-stroke" />;
+              })}
+            </svg>
+            <svg
+              className="absolute top-1/2 right-px h-[14px] w-[9px] -translate-y-1/2 overflow-visible stroke-blue-deep"
+              viewBox="0 0 9 14"
+              fill="none"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M1 1 8 7 1 13" />
+            </svg>
+          </div>
 
           <div className="flex justify-center md:hidden" aria-hidden>
-            <ArrowDown className="size-5 text-fg-3" />
+            <svg
+              viewBox="0 0 16 30"
+              className="h-[30px] w-4 overflow-visible stroke-blue-deep"
+              fill="none"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M8 1v27" />
+              <path d="M2.5 22.5 8 28.5l5.5-6" />
+            </svg>
           </div>
 
           <div className="flex items-center">
             <div
-              className="w-full rounded-3xl border border-hair-2 bg-ink-0 p-6 sm:p-7"
+              className="w-full rounded-[12px] border border-hair-2 bg-ink-0 p-6 sm:p-7"
               style={{ boxShadow: "0 1px 2px rgba(10,14,24,0.05), 0 28px 60px -30px rgba(10,14,24,0.35)" }}
             >
               <Image src="/images/logo.png" alt="Traceway" width={249} height={62} className="h-8 w-auto" />
@@ -143,7 +157,7 @@ export function AgentTiles() {
                 {SIGNALS.map((s) => (
                   <li
                     key={s.name}
-                    className="rounded-xl px-3 py-2 font-mono text-[12.5px] text-fg-0"
+                    className="rounded-[4px] px-3 py-2 font-mono text-[12.5px] text-fg-0"
                     style={{ background: `color-mix(in oklab, ${s.tone} 10%, white)` }}
                   >
                     {s.name}

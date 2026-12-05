@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -99,12 +100,14 @@ func (a *SlackAdapter) Send(ctx context.Context, msg Message) error {
 	return nil
 }
 
-// slackErrorDetail renders the plain-text reason Slack gives for a refusal,
-// e.g. ": no_service", so a failed delivery says why.
+var slackErrorCodeRe = regexp.MustCompile(`^[a-z_]{1,100}$`)
+
+// slackErrorDetail renders the error code Slack gives for a refusal, e.g.
+// ": no_service", so a failed delivery says why. Anything else is left out.
 func slackErrorDetail(body []byte) string {
 	reason := strings.TrimSpace(string(body))
-	if reason == "" {
+	if !slackErrorCodeRe.MatchString(reason) {
 		return ""
 	}
-	return truncateRunes(": "+reason, 200)
+	return ": " + reason
 }

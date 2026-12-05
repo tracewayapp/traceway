@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { AuroraBackground } from "@/components/aurora-background";
 import { BandOrnaments, TopShade } from "@/components/band-decor";
 import { FinalCTA } from "@/components/final-cta";
@@ -35,7 +35,7 @@ const modes = [
     detail:
       "The default Flutter recorder rebuilds the screen from the widget tree as it changes. Embedded maps and web views appear as placeholders.",
     link: "Set up wireframe replay",
-    href: CAPTURE,
+    href: CAPTURE + "#step-1-turn-on-replay-and-set-the-limits-in-the-app",
   },
   {
     name: "MP4 video",
@@ -52,10 +52,14 @@ const modes = [
   {
     name: "Flutter web",
     platforms: "Browsers",
-    detail:
-      "Use the browser SDK for a Flutter web build. It records the surrounding DOM and has limited visibility inside a Flutter canvas.",
+    detail: (
+      <>
+        Add the browser SDK to <code>web/index.html</code> with a browser project token. It records the
+        surrounding DOM and has limited visibility inside a Flutter canvas.
+      </>
+    ),
     link: "Set up the browser SDK",
-    href: SDK + "#flutter-web",
+    href: "https://docs.tracewayapp.com/client/js-sdk#via-cdn",
   },
 ];
 
@@ -74,9 +78,14 @@ export default function FlutterSessionReplayPage() {
               alongside its Dart stack trace.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-4">
-              <Link href={SDK} className="btn btn-primary">
-                Set up Flutter replay <ArrowRight size={16} aria-hidden />
-              </Link>
+              <a
+                href={SDK + "#installation"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary"
+              >
+                Set up Flutter replay <ArrowUpRight size={16} aria-hidden />
+              </a>
               <a
                 href="#capture-modes"
                 className="font-mono text-[13px] text-fg-1 underline decoration-[var(--hair-2)] underline-offset-4"
@@ -113,7 +122,7 @@ export default function FlutterSessionReplayPage() {
               <figcaption className="mt-4 text-sm text-fg-2">
                 From the original{" "}
                 <Link href="/blog/flutter-session-replay" className="text-a2 hover:underline">
-                  Flutter 1.x video experiment ↗
+                  Flutter 1.x video experiment
                 </Link>
               </figcaption>
             </figure>
@@ -131,12 +140,14 @@ export default function FlutterSessionReplayPage() {
                   blank it out.
                 </p>
               </div>
-              <Link
+              <a
                 href={CAPTURE + "#mark-widgets-with-a-mask"}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 text-sm font-medium text-a2 hover:underline"
               >
-                Configure masks <ArrowRight size={15} aria-hidden />
-              </Link>
+                Configure masks <ArrowUpRight size={15} aria-hidden />
+              </a>
             </div>
           </div>
         </section>
@@ -159,12 +170,14 @@ export default function FlutterSessionReplayPage() {
                   <span className="mt-2 block max-w-[65ch] text-sm leading-relaxed text-fg-2">{detail}</span>
                 </dd>
                 <dd className="md:pt-2 md:text-right">
-                  <Link
+                  <a
                     href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-sm text-a2 hover:underline"
                   >
                     {link} <ArrowUpRight size={14} aria-hidden />
-                  </Link>
+                  </a>
                 </dd>
               </div>
             ))}
@@ -179,8 +192,12 @@ export default function FlutterSessionReplayPage() {
           </>
         }
         description="Use a Flutter project on Traceway Cloud or point the SDK at your own Traceway server."
-        primary={{ label: "Flutter quick start", href: SDK }}
-        secondary={{ label: "Self-host Traceway", href: "https://docs.tracewayapp.com/server" }}
+        primary={{ label: "Flutter quick start", href: SDK, external: true }}
+        secondary={{
+          label: "Self-host Traceway",
+          href: "https://docs.tracewayapp.com/server/all-in-one#quick-start",
+          external: true,
+        }}
       />
     </main>
   );

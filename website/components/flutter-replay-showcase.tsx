@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Code2, Maximize, Pause, Play, RotateCcw, Smartphone } from "lucide-react";
+import { Code2, Maximize, Pause, Play, RotateCcw, Smartphone } from "lucide-react";
 import type RrwebPlayer from "rrweb-player";
 import type { RRwebPlayerOptions } from "rrweb-player";
 import "rrweb-player/dist/style.css";
@@ -105,9 +105,8 @@ export function FlutterReplayShowcase() {
     >
       <div className="overflow-hidden rounded-xl border border-hair-2 bg-[var(--ink-1)] shadow-2xl">
         <div className="flex items-center gap-2 border-b border-hair-2 px-4 py-3 text-xs text-fg-2 sm:px-6">
-          <Smartphone size={15} aria-hidden /> Flutter <ChevronRight size={12} aria-hidden /> Issues{" "}
-          <ChevronRight size={12} aria-hidden />
-          <span className="text-fg-0">Example issue</span>
+          <Smartphone size={15} aria-hidden />
+          <span className="text-fg-0">Example Flutter issue</span>
         </div>
         <div className="grid md:grid-cols-[1fr_1.08fr]">
           <div

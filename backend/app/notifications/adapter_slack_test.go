@@ -119,6 +119,11 @@ func TestSlackRejectionSaysWhyAndIsNotRetried(t *testing.T) {
 		t.Errorf("error = %v, want %q", err, want)
 	}
 
+	err = respond(http.StatusBadRequest, "<html>bad\x00request</html>")
+	if want := "Slack returned status 400"; err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
 		err := respond(status, "rollup_error")
 		if err == nil || errors.As(err, &permanent) {

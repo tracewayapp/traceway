@@ -1,100 +1,187 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, Layers2, Video } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { AuroraBackground } from "@/components/aurora-background";
-import { TopShade } from "@/components/band-decor";
-import { Eyebrow } from "@/components/eyebrow";
-import { SectionHead } from "@/components/section-head";
+import { BandOrnaments, TopShade } from "@/components/band-decor";
+import { FinalCTA } from "@/components/final-cta";
+import { FlutterReplayShowcase } from "@/components/flutter-replay-showcase";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
-import { ExampleReplay } from "./example-replay";
 
 const PATH = "/product/flutter-session-replay";
 const SDK = "https://docs.tracewayapp.com/client/flutter";
 const CAPTURE = SDK + "/session-capture";
 const TITLE = "Flutter Session Replay for Mobile and Desktop · Traceway";
 const DESCRIPTION =
-  "Replay the 30 seconds before a Flutter exception. Compare wireframe and MP4 capture, check platform support and mask sensitive widgets before recordings leave the device.";
+  "Watch the mobile session beside a Flutter stack trace. Compare wireframe and MP4 capture, check supported platforms and see how to mask private widgets on the device.";
 
 export const metadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
   alternates: { canonical: PATH },
   openGraph: { ...SITE_OPEN_GRAPH, url: PATH, title: TITLE, description: DESCRIPTION },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: SITE_OPEN_GRAPH.images.map((image) => image.url) },
+  twitter: {
+    card: "summary_large_image",
+    title: TITLE,
+    description: DESCRIPTION,
+    images: SITE_OPEN_GRAPH.images.map((image) => image.url),
+  },
 };
+
+const modes = [
+  {
+    name: "Wireframe",
+    platforms: "Android, iOS, macOS, Linux and Windows",
+    detail:
+      "The default Flutter recorder rebuilds the screen from the widget tree as it changes. Embedded maps and web views appear as placeholders.",
+    link: "Set up wireframe replay",
+    href: CAPTURE,
+  },
+  {
+    name: "MP4 video",
+    platforms: "Android, iOS and macOS",
+    detail: (
+      <>
+        Capture the app’s pixels with the device’s hardware encoder. Add <code>traceway_video</code> and
+        register it before starting Traceway.
+      </>
+    ),
+    link: "Install the video encoder",
+    href: SDK + "#video-flutter-only",
+  },
+  {
+    name: "Flutter web",
+    platforms: "Browsers",
+    detail:
+      "Use the browser SDK for a Flutter web build. It records the surrounding DOM and has limited visibility inside a Flutter canvas.",
+    link: "Set up the browser SDK",
+    href: SDK + "#flutter-web",
+  },
+];
 
 export default function FlutterSessionReplayPage() {
   return (
-    <main className="relative">
-      <section className="hero hero-product relative isolate">
+    <main>
+      <section className="hero relative isolate">
         <AuroraBackground variant="hero" />
-        <div className="wrap relative z-10 grid items-center gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-14">
-          <div>
-            <Eyebrow>Flutter session replay</Eyebrow>
-            <h1 className="mt-4">See the last 30 seconds <em>before a Flutter error.</em></h1>
-            <p className="hero-sub">
-              Recent frames stay on the device. By default, an exception uploads up to 30 seconds of replay.
-              Open its Dart stack trace to see what the user tapped and how the screen changed.
+        <div className="wrap relative z-10 grid items-end gap-7 md:grid-cols-[1.65fr_1fr] md:gap-16">
+          <h1 className="text-[clamp(38px,4.5vw,64px)] leading-[1.04]">
+            Flutter session replay. <em className="block">Press play on the crash.</em>
+          </h1>
+          <div className="md:pb-1">
+            <p className="max-w-md text-pretty text-[17px] leading-relaxed">
+              Recent frames stay on the device. By default, an exception uploads up to 30 seconds of replay
+              alongside its Dart stack trace.
             </p>
-            <div className="hero-cta-row">
-              <Link href={SDK} className="btn btn-accent">
+            <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-4">
+              <Link href={SDK} className="btn btn-primary">
                 Set up Flutter replay <ArrowRight size={16} aria-hidden />
               </Link>
-              <a href="#capture-modes" className="btn btn-ghost">Compare capture modes</a>
+              <a
+                href="#capture-modes"
+                className="font-mono text-[13px] text-fg-1 underline decoration-[var(--hair-2)] underline-offset-4"
+              >
+                Compare capture modes
+              </a>
             </div>
           </div>
-          <ExampleReplay />
         </div>
       </section>
+
+      <FlutterReplayShowcase />
 
       <div className="band-light relative">
         <TopShade />
-        <section id="capture-modes" className="wrap scroll-mt-20 py-16 md:py-24">
-          <SectionHead title={<>Capture the widget tree <em>or record the screen.</em></>} />
-          <div className="grid gap-10 border-y border-[color:var(--hair-2)] py-8 md:grid-cols-2 md:gap-12">
-            <div>
-              <h3 className="flex items-center gap-3"><Layers2 className="text-a2" size={23} aria-hidden /> Wireframe</h3>
-              <p className="mt-3 max-w-lg">The default recorder rebuilds the screen from Flutter widgets when they change. Embedded views such as maps appear as placeholders.</p>
-              <p className="mt-4 text-sm font-semibold">Android · iOS · macOS · Linux · Windows</p>
+        <BandOrnaments />
+        <section className="wrap py-16 md:py-24">
+          <h2 className="max-w-[22ch]">
+            Keep the interaction. <em>Mask the private fields.</em>
+          </h2>
+          <div className="mt-10 grid items-center gap-8 lg:grid-cols-[7fr_3fr] lg:gap-14">
+            <figure className="min-w-0">
+              <div className="grid grid-cols-2 gap-3 pb-3 font-mono text-xs text-fg-2">
+                <span>App screen</span>
+                <span>Video replay</span>
+              </div>
+              <Image
+                src="/blog/flutter-session-replay/img3.webp"
+                alt="The same Flutter screen twice. The buttons stay visible in the replay while the event log below them is pixelated."
+                width={1400}
+                height={544}
+                className="block h-auto w-full rounded-[10px] border border-hair shadow-lg"
+              />
+              <figcaption className="mt-4 text-sm text-fg-2">
+                From the original{" "}
+                <Link href="/blog/flutter-session-replay" className="text-a2 hover:underline">
+                  Flutter 1.x video experiment ↗
+                </Link>
+              </figcaption>
+            </figure>
+            <div className="space-y-6">
+              <div>
+                <h3 className="text-base">Typed input</h3>
+                <p className="mt-1 text-fg-2">
+                  Both modes mask what users type by default. Password fields always stay hidden.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-base">Private widgets</h3>
+                <p className="mt-1 text-fg-2">
+                  Wrap an account number, an image or a whole panel in <code>TracewayMask</code> to blur it or
+                  blank it out.
+                </p>
+              </div>
+              <Link
+                href={CAPTURE + "#mark-widgets-with-a-mask"}
+                className="inline-flex items-center gap-2 text-sm font-medium text-a2 hover:underline"
+              >
+                Configure masks <ArrowRight size={15} aria-hidden />
+              </Link>
             </div>
-            <div className="md:border-l md:border-[color:var(--hair-2)] md:pl-12">
-              <h3 className="flex items-center gap-3"><Video className="text-a2" size={23} aria-hidden /> MP4 video</h3>
-              <p className="mt-3 max-w-lg">Record the app’s pixels with the device’s hardware encoder. Install the <code>traceway_video</code> add-on and register it before starting Traceway.</p>
-              <p className="mt-4 text-sm font-semibold">Android · iOS · macOS</p>
-            </div>
-          </div>
-          <div className="mt-5 flex flex-wrap gap-x-8 gap-y-3 text-sm font-medium text-a2">
-            <Link href={SDK + "#video-flutter-only"} className="hover:underline">Set up video replay →</Link>
-            <Link href={SDK + "#flutter-web"} className="hover:underline">Building for Flutter web? Use the browser SDK →</Link>
           </div>
         </section>
 
-        <section className="wrap grid items-center gap-8 pb-20 md:grid-cols-2 md:gap-12 md:pb-24">
-          <div>
-            <h2>Choose what <em>stays private.</em></h2>
-            <p className="mt-5 max-w-lg">Both modes mask typed input by default. Password fields always stay hidden.
-              Wrap a sensitive widget in <code>TracewayMask</code> to hide it in the replay and omit its text from tap records.</p>
-            <Link href={CAPTURE} className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-a2 hover:underline">
-              Configure capture and masking <ArrowRight size={15} aria-hidden />
-            </Link>
-          </div>
-          <div className="term">
-            <div className="border-b border-white/10 px-5 py-3 font-mono text-xs text-fg-2">Dart</div>
-            <pre className="overflow-x-auto px-5 py-7 text-sm leading-7 text-fg-0"><code><span className="text-[#a8baff]">TracewayMask</span>{"(\n  mode: TracewayMaskMode.blank(),\n  child: const AccountDetails(),\n)"}</code></pre>
-          </div>
+        <section id="capture-modes" className="wrap scroll-mt-24 pb-16 md:pb-24">
+          <h2 className="max-w-[24ch]">
+            Choose a recorder <em>for the platforms you ship.</em>
+          </h2>
+          <dl className="mt-8 border-b border-hair md:mt-12">
+            {modes.map(({ name, platforms, detail, href, link }) => (
+              <div
+                key={name}
+                className="grid gap-x-8 gap-y-2 border-t border-hair py-6 md:grid-cols-[8rem_minmax(0,1fr)_12rem] md:py-7 lg:grid-cols-[12rem_minmax(0,1fr)_12rem]"
+              >
+                <dt className="pt-1 font-mono text-[13px] uppercase tracking-wide text-fg-2">{name}</dt>
+                <dd>
+                  <span className="block text-[22px] font-semibold leading-tight tracking-tight text-fg-0 md:text-[28px]">
+                    {platforms}
+                  </span>
+                  <span className="mt-2 block max-w-[65ch] text-sm leading-relaxed text-fg-2">{detail}</span>
+                </dd>
+                <dd className="md:pt-2 md:text-right">
+                  <Link
+                    href={href}
+                    className="inline-flex items-center gap-1 text-sm text-a2 hover:underline"
+                  >
+                    {link} <ArrowUpRight size={14} aria-hidden />
+                  </Link>
+                </dd>
+              </div>
+            ))}
+          </dl>
         </section>
       </div>
 
-      <section className="band-cobalt">
-        <div className="wrap py-16 md:py-24">
-          <h2 className="cobalt-title">Replay an error in your own app.</h2>
-          <p className="mt-4 max-w-xl text-lg">Connect a Flutter project on Traceway Cloud or point the SDK at your own Traceway server to keep recordings on your infrastructure.</p>
-          <div className="mt-7 flex flex-wrap items-center gap-6">
-            <Link href={SDK} className="btn cobalt-btn">Flutter quick start <ArrowRight size={16} aria-hidden /></Link>
-            <Link href="https://docs.tracewayapp.com/server" className="font-medium underline underline-offset-4">Self-host Traceway</Link>
-          </div>
-        </div>
-      </section>
+      <FinalCTA
+        title={
+          <>
+            Open your next Flutter exception <em>with the replay attached.</em>
+          </>
+        }
+        description="Use a Flutter project on Traceway Cloud or point the SDK at your own Traceway server."
+        primary={{ label: "Flutter quick start", href: SDK }}
+        secondary={{ label: "Self-host Traceway", href: "https://docs.tracewayapp.com/server" }}
+      />
     </main>
   );
 }

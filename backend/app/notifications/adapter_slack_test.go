@@ -3,11 +3,13 @@ package notifications
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 func sentSlackColor(t *testing.T, msg Message) string {
@@ -92,5 +94,40 @@ func TestSlackTitleLink(t *testing.T) {
 
 	if link, ok := sentSlackTitleLink(t, down); ok {
 		t.Errorf("title_link = %q for the relative %q, want it unset", link, down.URL)
+	}
+}
+
+func TestSlackRejectionSaysWhyAndIsNotRetried(t *testing.T) {
+	respond := func(status int, body string) error {
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			w.Write([]byte(body))
+		}))
+		defer receiver.Close()
+		return (&SlackAdapter{WebhookURL: receiver.URL}).Send(context.Background(), Message{Subject: "s", Body: "b"})
+	}
+
+	var permanent *outbox.PermanentError
+	for _, status := range []int{http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusGone} {
+		if err := respond(status, "no_service"); !errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a permanent error", status, err)
+		}
+	}
+
+	err := respond(http.StatusNotFound, "no_service\n")
+	if want := "Slack returned status 404: no_service"; err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+
+	err = respond(http.StatusBadRequest, "<html>bad\x00request</html>")
+	if want := "Slack returned status 400"; err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
+		err := respond(status, "rollup_error")
+		if err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a retryable error", status, err)
+		}
 	}
 }

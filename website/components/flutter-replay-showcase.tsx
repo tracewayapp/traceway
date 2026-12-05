@@ -157,6 +157,19 @@ export function FlutterReplayShowcase() {
                   aria-label="Seek recording"
                   aria-valuetext={timestamp(elapsed)}
                   onChange={(e) => player.current?.goto(Number(e.target.value), playing)}
+                  onKeyDown={(e) => {
+                    const offsets: Record<string, number> = {
+                      ArrowLeft: -1000,
+                      ArrowDown: -1000,
+                      ArrowRight: 1000,
+                      ArrowUp: 1000,
+                    };
+                    const offset = offsets[e.key];
+                    if (offset === undefined) return;
+                    e.preventDefault();
+                    const position = Number(e.currentTarget.value) + offset;
+                    player.current?.goto(Math.max(0, Math.min(duration, position)), playing);
+                  }}
                   className="min-w-0 flex-1 cursor-pointer accent-[#7798ff]"
                 />
                 <span className="whitespace-nowrap font-mono text-xs tabular-nums text-fg-1">

@@ -1,6 +1,9 @@
 package notifications
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -62,5 +65,25 @@ func TestTelegramTextWithoutURLStillTruncates(t *testing.T) {
 	}
 	if !strings.Contains(text, "[truncated]") {
 		t.Error("oversized body should be marked as truncated")
+	}
+}
+
+func TestTelegramFailedRequestKeepsTheBotTokenOutOfTheError(t *testing.T) {
+	transport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("dial tcp: i/o timeout")
+	})
+	defer func() { http.DefaultTransport = transport }()
+
+	token := "123456:AAHsecret-token_value"
+	err := (&TelegramAdapter{BotToken: token, ChatId: "42"}).Send(context.Background(), Message{Subject: "s", Body: "b"})
+	if err == nil {
+		t.Fatal("Send succeeded, want the transport error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error leaks the bot token: %q", err)
+	}
+	if want := "Telegram request failed: dial tcp: i/o timeout"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
 	}
 }

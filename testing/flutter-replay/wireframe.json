@@ -1,0 +1,296 @@
+[
+  {
+    "type": 4,
+    "data": { "href": "/", "width": 390, "height": 700 },
+    "timestamp": 1767225600000
+  },
+  {
+    "type": 2,
+    "data": {
+      "node": {
+        "type": 0,
+        "id": 1,
+        "childNodes": [
+          {
+            "type": 1,
+            "name": "html",
+            "publicId": "",
+            "systemId": "",
+            "id": 2
+          },
+          {
+            "type": 2,
+            "tagName": "html",
+            "attributes": {},
+            "id": 3,
+            "childNodes": [
+              {
+                "type": 2,
+                "tagName": "head",
+                "attributes": {},
+                "id": 4,
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "tagName": "meta",
+                    "attributes": { "charset": "utf-8" },
+                    "childNodes": [],
+                    "id": 5
+                  },
+                  {
+                    "type": 2,
+                    "tagName": "style",
+                    "attributes": {
+                      "_cssText": "html,body{margin:0;padding:0;overflow:hidden;background:#000}\nbody{font-family:Roboto,\"Segoe UI\",\"Helvetica Neue\",Arial,sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none;text-size-adjust:none}\n#tw{position:relative;overflow:hidden}\n#tw div,#tw img{position:absolute;left:0;top:0;box-sizing:border-box;margin:0}\n.t{white-space:pre-wrap;overflow-wrap:break-word;line-height:1.17}\n.n{white-space:pre;display:flex}\n.e{display:block;overflow:hidden;text-overflow:ellipsis}\n.k{display:block;overflow:hidden}\n.im{background-color:rgba(158,158,158,.22);background-image:linear-gradient(to top right,transparent calc(50% - .5px),rgba(128,128,128,.45) 50%,transparent calc(50% + .5px)),linear-gradient(to bottom right,transparent calc(50% - .5px),rgba(128,128,128,.45) 50%,transparent calc(50% + .5px))}\n.ic::before{content:\"\";position:absolute;inset:14%;border-radius:30%;background:currentColor;opacity:.62}\n.cp{border:1px dashed rgba(128,128,128,.5)}\n.mk{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.08) 0 6px,transparent 6px 12px)}\n.sk{color:#8e8e93}\n.sk::before{content:\"\";position:absolute;left:0;right:0;top:22%;bottom:22%;border-radius:4px;background:currentColor;opacity:.35}\n.sk.sm::before{top:6%;bottom:6%;border-radius:0;background:repeating-linear-gradient(to bottom,currentColor 0 13px,transparent 13px 20px)}\n.pv{display:flex;align-items:center;justify-content:center;overflow:hidden;background-color:#eceff1;background-image:repeating-linear-gradient(135deg,rgba(96,125,139,.16) 0 10px,transparent 10px 20px);box-shadow:inset 0 0 0 1px rgba(96,125,139,.45);color:#455a64;font-size:13px;font-weight:500;text-align:center}\n"
+                    },
+                    "childNodes": [],
+                    "id": 6
+                  }
+                ]
+              },
+              {
+                "type": 2,
+                "tagName": "body",
+                "attributes": {},
+                "id": 7,
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "tagName": "div",
+                    "attributes": {
+                      "id": "tw",
+                      "style": "width:390px;height:700px;font-family:Roboto,\"Segoe UI\",\"Helvetica Neue\",Arial,sans-serif"
+                    },
+                    "childNodes": [
+                      {
+                        "type": 2,
+                        "tagName": "div",
+                        "attributes": {
+                          "class": "t n",
+                          "style": "left:155px;top:340px;width:80px;height:20px;font-size:20px;line-height:20px;color:#ffffff;"
+                        },
+                        "childNodes": [
+                          { "type": 3, "textContent": "Home", "id": 16 }
+                        ],
+                        "id": 17
+                      }
+                    ],
+                    "id": 8
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "initialOffset": { "left": 0, "top": 0 }
+    },
+    "timestamp": 1767225600000
+  },
+  {
+    "type": 3,
+    "data": {
+      "source": 0,
+      "texts": [{ "id": 16, "value": "Home updated" }],
+      "attributes": [
+        {
+          "id": 17,
+          "attributes": {
+            "style": "left:75px;top:340px;width:240px;height:20px;font-size:20px;line-height:20px;color:#ffffff;"
+          }
+        }
+      ],
+      "removes": [],
+      "adds": []
+    },
+    "timestamp": 1767225600700
+  },
+  {
+    "type": 4,
+    "data": { "href": "/", "width": 700, "height": 390 },
+    "timestamp": 1767225603200
+  },
+  {
+    "type": 2,
+    "data": {
+      "node": {
+        "type": 0,
+        "id": 1,
+        "childNodes": [
+          {
+            "type": 1,
+            "name": "html",
+            "publicId": "",
+            "systemId": "",
+            "id": 2
+          },
+          {
+            "type": 2,
+            "tagName": "html",
+            "attributes": {},
+            "id": 3,
+            "childNodes": [
+              {
+                "type": 2,
+                "tagName": "head",
+                "attributes": {},
+                "id": 4,
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "tagName": "meta",
+                    "attributes": { "charset": "utf-8" },
+                    "childNodes": [],
+                    "id": 5
+                  },
+                  {
+                    "type": 2,
+                    "tagName": "style",
+                    "attributes": {
+                      "_cssText": "html,body{margin:0;padding:0;overflow:hidden;background:#000}\nbody{font-family:Roboto,\"Segoe UI\",\"Helvetica Neue\",Arial,sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none;text-size-adjust:none}\n#tw{position:relative;overflow:hidden}\n#tw div,#tw img{position:absolute;left:0;top:0;box-sizing:border-box;margin:0}\n.t{white-space:pre-wrap;overflow-wrap:break-word;line-height:1.17}\n.n{white-space:pre;display:flex}\n.e{display:block;overflow:hidden;text-overflow:ellipsis}\n.k{display:block;overflow:hidden}\n.im{background-color:rgba(158,158,158,.22);background-image:linear-gradient(to top right,transparent calc(50% - .5px),rgba(128,128,128,.45) 50%,transparent calc(50% + .5px)),linear-gradient(to bottom right,transparent calc(50% - .5px),rgba(128,128,128,.45) 50%,transparent calc(50% + .5px))}\n.ic::before{content:\"\";position:absolute;inset:14%;border-radius:30%;background:currentColor;opacity:.62}\n.cp{border:1px dashed rgba(128,128,128,.5)}\n.mk{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.08) 0 6px,transparent 6px 12px)}\n.sk{color:#8e8e93}\n.sk::before{content:\"\";position:absolute;left:0;right:0;top:22%;bottom:22%;border-radius:4px;background:currentColor;opacity:.35}\n.sk.sm::before{top:6%;bottom:6%;border-radius:0;background:repeating-linear-gradient(to bottom,currentColor 0 13px,transparent 13px 20px)}\n.pv{display:flex;align-items:center;justify-content:center;overflow:hidden;background-color:#eceff1;background-image:repeating-linear-gradient(135deg,rgba(96,125,139,.16) 0 10px,transparent 10px 20px);box-shadow:inset 0 0 0 1px rgba(96,125,139,.45);color:#455a64;font-size:13px;font-weight:500;text-align:center}\n"
+                    },
+                    "childNodes": [],
+                    "id": 6
+                  }
+                ]
+              },
+              {
+                "type": 2,
+                "tagName": "body",
+                "attributes": {},
+                "id": 7,
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "tagName": "div",
+                    "attributes": {
+                      "id": "tw",
+                      "style": "width:700px;height:390px;font-family:Roboto,\"Segoe UI\",\"Helvetica Neue\",Arial,sans-serif"
+                    },
+                    "childNodes": [
+                      {
+                        "type": 2,
+                        "tagName": "div",
+                        "attributes": {
+                          "class": "t n",
+                          "style": "left:210px;top:185px;width:280px;height:20px;font-size:20px;line-height:20px;color:#ffffff;"
+                        },
+                        "childNodes": [
+                          {
+                            "type": 3,
+                            "textContent": "Second capture",
+                            "id": 16
+                          }
+                        ],
+                        "id": 17
+                      }
+                    ],
+                    "id": 8
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "initialOffset": { "left": 0, "top": 0 }
+    },
+    "timestamp": 1767225603200
+  },
+  {
+    "type": 4,
+    "data": { "href": "/", "width": 700, "height": 390 },
+    "timestamp": 1767225605000
+  },
+  {
+    "type": 2,
+    "data": {
+      "node": {
+        "type": 0,
+        "id": 1,
+        "childNodes": [
+          {
+            "type": 1,
+            "name": "html",
+            "publicId": "",
+            "systemId": "",
+            "id": 2
+          },
+          {
+            "type": 2,
+            "tagName": "html",
+            "attributes": {},
+            "id": 3,
+            "childNodes": [
+              {
+                "type": 2,
+                "tagName": "head",
+                "attributes": {},
+                "id": 4,
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "tagName": "meta",
+                    "attributes": { "charset": "utf-8" },
+                    "childNodes": [],
+                    "id": 5
+                  },
+                  {
+                    "type": 2,
+                    "tagName": "style",
+                    "attributes": {
+                      "_cssText": "html,body{margin:0;padding:0;overflow:hidden;background:#000}\nbody{font-family:Roboto,\"Segoe UI\",\"Helvetica Neue\",Arial,sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none;text-size-adjust:none}\n#tw{position:relative;overflow:hidden}\n#tw div,#tw img{position:absolute;left:0;top:0;box-sizing:border-box;margin:0}\n.t{white-space:pre-wrap;overflow-wrap:break-word;line-height:1.17}\n.n{white-space:pre;display:flex}\n.e{display:block;overflow:hidden;text-overflow:ellipsis}\n.k{display:block;overflow:hidden}\n.im{background-color:rgba(158,158,158,.22);background-image:linear-gradient(to top right,transparent calc(50% - .5px),rgba(128,128,128,.45) 50%,transparent calc(50% + .5px)),linear-gradient(to bottom right,transparent calc(50% - .5px),rgba(128,128,128,.45) 50%,transparent calc(50% + .5px))}\n.ic::before{content:\"\";position:absolute;inset:14%;border-radius:30%;background:currentColor;opacity:.62}\n.cp{border:1px dashed rgba(128,128,128,.5)}\n.mk{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.08) 0 6px,transparent 6px 12px)}\n.sk{color:#8e8e93}\n.sk::before{content:\"\";position:absolute;left:0;right:0;top:22%;bottom:22%;border-radius:4px;background:currentColor;opacity:.35}\n.sk.sm::before{top:6%;bottom:6%;border-radius:0;background:repeating-linear-gradient(to bottom,currentColor 0 13px,transparent 13px 20px)}\n.pv{display:flex;align-items:center;justify-content:center;overflow:hidden;background-color:#eceff1;background-image:repeating-linear-gradient(135deg,rgba(96,125,139,.16) 0 10px,transparent 10px 20px);box-shadow:inset 0 0 0 1px rgba(96,125,139,.45);color:#455a64;font-size:13px;font-weight:500;text-align:center}\n"
+                    },
+                    "childNodes": [],
+                    "id": 6
+                  }
+                ]
+              },
+              {
+                "type": 2,
+                "tagName": "body",
+                "attributes": {},
+                "id": 7,
+                "childNodes": [
+                  {
+                    "type": 2,
+                    "tagName": "div",
+                    "attributes": {
+                      "id": "tw",
+                      "style": "width:700px;height:390px;font-family:Roboto, sans-serif;background:#1e1e1e"
+                    },
+                    "childNodes": [
+                      {
+                        "type": 2,
+                        "tagName": "div",
+                        "attributes": {
+                          "style": "left:0;top:45%;width:100%;text-align:center;color:#9e9e9e;font-size:14px"
+                        },
+                        "childNodes": [
+                          {
+                            "type": 3,
+                            "textContent": "App in the background",
+                            "id": 10
+                          }
+                        ],
+                        "id": 9
+                      }
+                    ],
+                    "id": 8
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "initialOffset": { "left": 0, "top": 0 }
+    },
+    "timestamp": 1767225605000
+  },
+  {
+    "type": 5,
+    "data": { "tag": "traceway.end", "payload": {} },
+    "timestamp": 1767225606000
+  }
+]

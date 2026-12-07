@@ -17,11 +17,11 @@ An HTTP monitor for a health endpoint can use this document.
   "intervalSeconds": 60,
   "timeoutSeconds": 5,
   "failureThreshold": 2,
-  "config": {"url": "https://example.com/health", "method": "GET", "assertions": {"statusCodes": [200]}}
+  "config": {"url": "https://example.com/health", "method": "GET", "followRedirects": true, "assertions": {"statusCodes": [200]}}
 }
 ```
 
-The interval is 30–86400 seconds, timeout is 1–120 seconds, and failure threshold is 1–10. The dashboard defaults are 60 seconds, 30 seconds and 2 consecutive failures. Traceway Cloud supports HTTP and TCP monitors against public targets.
+The interval is 30–86400 seconds, timeout is 1–120 seconds, and failure threshold is 1–10. The dashboard defaults are 60 seconds, 30 seconds and 2 consecutive failures. The dashboard also enables HTTP redirects. In an API or tool request, omitting `followRedirects` stops the probe at the first redirect. Traceway Cloud supports HTTP and TCP monitors against public targets.
 
 | Type | Probe configuration |
 |---|---|
@@ -35,4 +35,4 @@ Treat credentials in headers, auth, scripts and environment values as secrets.
 
 For updates, read the current check and resend its name, interval, timeout and failure threshold. Omit `config` to keep the stored probe settings, including credentials. Supply a complete config only to replace those settings. Its type is fixed. Set `enabled` to false to pause or true to resume. Omitting it preserves the current setting on update and enables a new monitor on creation. Read back the saved monitor to verify. Use `monitors run <id>` when the user requests an immediate run.
 
-Deletion also removes the monitor's queued runs and incidents and resolves its open check-down pages.
+Before confirming deletion, identify any status pages that display the monitor and name them to the user. If you cannot inspect the status pages, ask the user to check their assignments in the dashboard. Deletion removes the monitor from those pages, deletes its queued and claimed run records and incidents, and resolves its open check-down pages.

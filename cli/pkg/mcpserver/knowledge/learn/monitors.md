@@ -16,7 +16,7 @@ The sidebar badge counts the project's monitors that are down right now. The org
 
 | Type | What it does | Configuration |
 |---|---|---|
-| **HTTP** | Requests a URL, like Postman would | URL (http or https), method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), headers, auth (none, basic, bearer, or a custom header), a body for POST, PUT, PATCH and DELETE (Content-Type defaults to `application/json`), follow redirects (on by default), skip TLS verification (off by default) |
+| **HTTP** | Requests a URL, like Postman would | URL (http or https), method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), headers, auth (none, basic, bearer, or a custom header), a body for POST, PUT, PATCH and DELETE (Content-Type defaults to `application/json`), follow redirects (on by default in the dashboard, off when omitted from an API request), skip TLS verification (off by default) |
 | **TCP** | Opens a connection to a host and port | Host, port, optional TLS, an optional payload to send, and an optional "expect response containing" string (up to 64 KB is read) |
 | **Browser** | Runs a real `@playwright/test` spec in headless Chromium | The script (up to 100 KB, edited on the check) and optional environment variables. Only runs where the operator turned browser checks on. Never available on Traceway Cloud. |
 

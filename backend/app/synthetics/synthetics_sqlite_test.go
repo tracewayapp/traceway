@@ -448,6 +448,86 @@ func TestStaleClaimedRunIsReclaimed(t *testing.T) {
 	}
 }
 
+// A deploy stops the process while its probes are in flight. Their runs stayed
+// claimed by the dead process until the stale-claim reclaim, which only finds
+// them expired and records them missed. Stop must hand them to the next
+// instance instead, and leave the claims of remote runners alone.
+func TestStopHandsInFlightRunsToTheNextInstance(t *testing.T) {
+	projectId := setupSyntheticsDB(t)
+	t.Cleanup(func() { stopping.Store(false) })
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		w.WriteHeader(200)
+	}))
+	defer server.Close()
+
+	now := time.Now().UTC()
+	check := createTestCheck(t, projectId, models.CheckTypeHttp, httpConfig(server.URL, ""), 60, 1, now.Add(-time.Minute))
+	browser := createTestCheck(t, projectId, models.CheckTypeBrowser, `{"script":"import {} from '@playwright/test';"}`, 60, 1, now.Add(time.Hour))
+
+	ScheduleOnce(context.Background(), now)
+	runs := allRuns(t)
+	if len(runs) != 1 {
+		t.Fatalf("expected 1 queued run, got %d", len(runs))
+	}
+	inFlightId := runs[0].Id
+	remoteId, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
+		// This instance claimed the http run and is probing when SIGTERM arrives.
+		if _, err := transactional.CheckRunRepository.Claim(tx, inFlightId, instanceName, now); err != nil {
+			return 0, err
+		}
+		id, err := transactional.CheckRunRepository.Enqueue(tx, &models.CheckRun{
+			CheckId: browser.Id, ProjectId: projectId, CheckType: browser.CheckType, Status: models.CheckRunQueued,
+			ScheduledFor: now, ExpiresAt: now.Add(time.Minute), CreatedAt: now,
+		})
+		if err != nil {
+			return 0, err
+		}
+		_, err = transactional.CheckRunRepository.Claim(tx, id, "remote-runner", now)
+		return id, err
+	})
+	if err != nil {
+		t.Fatalf("claim runs: %v", err)
+	}
+
+	Stop(context.Background())
+
+	for _, run := range allRuns(t) {
+		switch run.Id {
+		case inFlightId:
+			if run.Status != models.CheckRunQueued || run.ClaimedBy != "" || run.ClaimedAt != nil {
+				t.Errorf("in-flight run after Stop = %s by %q, want queued and unclaimed", run.Status, run.ClaimedBy)
+			}
+		case remoteId:
+			if run.Status != models.CheckRunClaimed || run.ClaimedBy != "remote-runner" {
+				t.Errorf("remote runner's run after Stop = %s by %q, want still claimed by remote-runner", run.Status, run.ClaimedBy)
+			}
+		}
+	}
+
+	// The stopping instance claims nothing more.
+	ExecuteOnce(context.Background(), now.Add(time.Second))
+	if got := probes.Load(); got != 0 {
+		t.Errorf("a stopped instance probed %d times, want 0", got)
+	}
+
+	// The next instance starts before the run expires and executes it; the
+	// tick five minutes later is where the deploy's runs were recorded missed.
+	stopping.Store(false)
+	ExecuteOnce(context.Background(), now.Add(10*time.Second))
+	ScheduleOnce(context.Background(), now.Add(staleClaimAge+time.Minute))
+
+	results := checkResults(t, projectId, check.Id)
+	statuses := make([]string, 0, len(results))
+	for _, result := range results {
+		statuses = append(statuses, result.Status)
+	}
+	if len(results) != 1 || results[0].Status != models.CheckResultUp {
+		t.Fatalf("results of the run in flight during the deploy = %v, want [up]", statuses)
+	}
+}
+
 func TestProcessOutcomeDiscardsLostClaim(t *testing.T) {
 	projectId := setupSyntheticsDB(t)
 	now := time.Now().UTC()

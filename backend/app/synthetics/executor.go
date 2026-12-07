@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
@@ -16,6 +17,42 @@ import (
 // browserExecWakeCh nudges the embedded browser executor loop separately from
 // the http/tcp loop, so a 2-minute browser run never delays fast probes.
 var browserExecWakeCh = make(chan struct{}, 1)
+
+var (
+	// claimMu orders a claim against Stop, so a batch that is claiming while
+	// the process stops cannot leave a claim behind after Stop released them.
+	claimMu  sync.RWMutex
+	stopping atomic.Bool
+)
+
+// Stop hands the runs this instance claimed back to the queue before the
+// process exits. A claim left behind is only reclaimed after staleClaimAge,
+// when the run has already expired (expiry is at most maxRunExpiry), so every
+// probe in flight during a deploy was recorded as missed. The next instance
+// executes a released run; a probe that still finishes here has lost its
+// claim and ProcessOutcome discards it. Every later batch claims nothing.
+// Runs claimed by remote runners are theirs to finish and are left alone.
+func Stop(ctx context.Context) {
+	stopping.Store(true)
+	released := make(chan struct{})
+	go func() {
+		defer traceway.Recover()
+		defer close(released)
+		claimMu.Lock()
+		defer claimMu.Unlock()
+		if _, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, transactional.CheckRunRepository.ReleaseClaimedBy(tx, instanceName)
+		}); err != nil {
+			traceway.CaptureException(fmt.Errorf("failed to release claimed synthetic runs on shutdown: %w", err))
+		}
+	}()
+	// The transaction ignores ctx, so a hung database must not hold the
+	// process past its shutdown budget.
+	select {
+	case <-released:
+	case <-ctx.Done():
+	}
+}
 
 func startExecutor(ctx context.Context) {
 	go executorLoop(ctx, wakeCh, func(now time.Time) {
@@ -58,6 +95,11 @@ func executeBatch(ctx context.Context, now time.Time, types [3]string, concurren
 		run   *models.CheckRun
 		check *models.SyntheticCheck
 	}
+	claimMu.RLock()
+	if stopping.Load() {
+		claimMu.RUnlock()
+		return
+	}
 	claimedCount := 0
 	claimed, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) ([]claimedRun, error) {
 		due, err := transactional.CheckRunRepository.FindClaimable(tx, types[0], types[1], types[2], now, claimBatchSize)
@@ -88,6 +130,7 @@ func executeBatch(ctx context.Context, now time.Time, types [3]string, concurren
 		}
 		return claimed, nil
 	})
+	claimMu.RUnlock()
 	if err != nil {
 		traceway.CaptureException(fmt.Errorf("synthetics executor claim failed: %w", err))
 		return

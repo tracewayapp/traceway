@@ -23,7 +23,7 @@ export const SELF_MONITORING_IGNORE_ERRORS: RegExp[] = [
 	/Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+/
 ];
 
-const UNMONITORED_PREFIXES = ['/status/', '/ack/'];
+const UNMONITORED_PREFIXES = ['/status/', '/ack/', '/accept-invitation/'];
 const UNMONITORED_PATHS = new Set([
 	'/status',
 	embedPage,
@@ -31,7 +31,7 @@ const UNMONITORED_PATHS = new Set([
 	'/accept-invitation',
 	'/auth/callback'
 ]);
-const CREDENTIAL_IN_URL = /(^|[?&#])token=|tw[kpw]_/i;
+const CREDENTIAL_IN_URL = /(^|[?&#])token=|\/accept-invitation\/|tw[kpw]_/i;
 
 function carriesCredential(url: URL): boolean {
 	let text = url.search + url.hash;

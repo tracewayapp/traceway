@@ -10,20 +10,27 @@ export interface LandingProject {
 export function accessibleReturnPath(raw: string | null, projects: LandingProject[]): string {
 	if (!raw) return '/';
 	try {
-		const decoded = decodeURIComponent(raw);
-		if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.startsWith('/\\')) {
-			return '/';
-		}
 		const base = 'http://localhost';
-		const url = new URL(decoded, base);
-		const projectId = url.searchParams.get('projectId');
+		const url = new URL(raw, base);
+		// URLSearchParams already decoded returnTo. Inspect the decoded path for
+		// unsafe separators, but keep escaped query delimiters in the destination.
+		const path = decodeURIComponent(raw.split(/[?#]/, 1)[0]).replace(/[\t\n\r]/g, '');
 		if (
+			!raw.startsWith('/') ||
 			url.origin !== base ||
-			(projectId && !projects.some((project) => project.id === projectId))
+			path.startsWith('//') ||
+			path.startsWith('/\\') ||
+			url.pathname.startsWith('//')
 		) {
 			return '/';
 		}
-		return decoded;
+		const projectId = url.searchParams.get('projectId');
+		if (!projectId) return raw;
+		const project = projects.find((project) => project.id === projectId.toLowerCase());
+		if (!project) return '/';
+		if (project.id === projectId) return raw;
+		url.searchParams.set('projectId', project.id);
+		return url.pathname + url.search + url.hash;
 	} catch {
 		return '/';
 	}

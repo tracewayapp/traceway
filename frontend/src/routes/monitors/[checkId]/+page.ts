@@ -1,5 +1,4 @@
 import { redirect } from '@sveltejs/kit';
-import { authState } from '$lib/state/auth.svelte';
 import type { PageLoad } from './$types';
 
 export const prerender = false;
@@ -16,7 +15,6 @@ export const load: PageLoad = ({ params, url }) => {
 	if (params.checkId === 'post-mortems') {
 		throw redirect(301, '/monitors?tab=post-mortems');
 	}
-	if (!authState.isAuthenticated) throw redirect(302, '/login');
 	return {
 		checkId: params.checkId,
 		preset: url.searchParams.get('preset'),

@@ -159,6 +159,19 @@ describe('session replay of an app recording', () => {
 			expect(screen.queryByText('/orders/42')).toBeNull();
 		}
 	);
+	it.each([false, true])(
+		'previews the last Flutter snapshot only for an issue clip (issueClip=%s)',
+		async (issueClip) => {
+			state.framework = 'flutter';
+			render(SessionReplay, {
+				props: { issueClip, events: [meta(1000), full(1000), meta(3000), full(3000)] as never }
+			});
+			await waitFor(() => expect(state.players).toHaveLength(1));
+			await settle();
+			if (issueClip) expect(state.players[0].goto).toHaveBeenCalledWith(2000, true);
+			else expect(state.players[0].goto).not.toHaveBeenCalled();
+		}
+	);
 });
 
 describe('session replay time origin (TW-4)', () => {

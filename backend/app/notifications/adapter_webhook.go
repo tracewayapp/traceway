@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -111,6 +112,12 @@ func (a *WebhookAdapter) deliver(ctx context.Context, method, target string, bod
 
 	resp, err := webhookClient.Do(req)
 	if err != nil {
+		// Webhook URLs often carry a token in the path or query, and a
+		// *url.Error repeats the whole URL.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return nil, fmt.Errorf("webhook request failed: %w", err)
 	}
 	defer resp.Body.Close()

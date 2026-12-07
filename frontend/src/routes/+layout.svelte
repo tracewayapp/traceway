@@ -24,7 +24,7 @@
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { onMount } from 'svelte';
 	import { Toaster, toast } from 'svelte-sonner';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { defaultAuthenticatedPath, gotoHref } from '$lib/utils/navigation';
 	import { panelScroll } from '$lib/utils/panel-scroll';
 	import { DEFAULT_IGNORE_PATTERNS, captureException, init, setRoute } from '@tracewayapp/frontend';
@@ -207,6 +207,33 @@
 		if (destination !== '/') {
 			gotoHref(destination, { replaceState: true });
 		}
+	});
+
+	// A successful list refresh can select a fallback without any request returning 403.
+	// Commit that selection to the current URL so the keyed page remounts exactly once.
+	$effect(() => {
+		const url = page.url;
+		const requested = url.searchParams.get('projectId');
+		const selected = projectsState.currentProjectId;
+		if (
+			!authState.isAuthenticated ||
+			navigating.to ||
+			isPublicPath(url.pathname) ||
+			isOrganizationPath(url.pathname) ||
+			inSetupFlow ||
+			!projectsState.loaded ||
+			projectsState.error ||
+			!requested ||
+			!selected ||
+			requested === selected ||
+			projectsState.findProject(requested) ||
+			!projectsState.findProject(selected)
+		)
+			return;
+
+		const next = new URL(url);
+		next.searchParams.set('projectId', selected);
+		gotoHref(next.pathname + next.search + next.hash, { replaceState: true, noScroll: true });
 	});
 
 	let panelScrollEl = $state<HTMLElement | null>(null);

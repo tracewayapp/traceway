@@ -271,6 +271,7 @@ class ProjectsState {
 
 	setProjects(projects: Project[]) {
 		this.projects = projects;
+		this.error = null;
 		this.loaded = true;
 
 		// If no current project selected or current project not in list, select first one

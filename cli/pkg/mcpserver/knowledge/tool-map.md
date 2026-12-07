@@ -35,6 +35,7 @@ Write server only (`traceway-write mcp`, or `/mcp/write` on the instance):
 | `traceway-write pages ack <id>` / `pages resolve <id>` | `acknowledge_page` / `resolve_page` |
 | `traceway-write alerts enable <id>` / `alerts disable <id>` | `set_notification_rule_enabled` |
 | `traceway-write alerts snooze <id> --minutes N` | `snooze_notification_rule` |
+| `traceway-write monitors create --file F` / `update <id> --file F` / `delete <id>` | `create_check` / `update_check` / `delete_check` |
 | `traceway-write monitors run <id>` | `run_check` |
 | `traceway-write post-mortems create` / `update <id>` | `create_post_mortem` / `update_post_mortem` |
 | `traceway-write endpoints mark-slow <endpoint>` | `set_slow_endpoint` |

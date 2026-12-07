@@ -1,0 +1,32 @@
+# Configure uptime monitors
+
+List the project's monitors with `monitors list` and inspect a specific monitor with `monitors show <id>`. A monitor runs on a schedule. Its consecutive failure threshold controls when a failed check opens an incident.
+
+Use `traceway-write monitors create --file monitor.json --yes`, `traceway-write monitors update <id> --file monitor.json --yes`, or `traceway-write monitors delete <id> --yes`. Validate the request envelope offline with `traceway-write monitors validate create --file monitor.json`.
+
+An HTTP monitor for a health endpoint can use this document.
+
+```json
+{
+  "name": "Service health",
+  "checkType": "http",
+  "intervalSeconds": 60,
+  "timeoutSeconds": 5,
+  "failureThreshold": 2,
+  "config": {"url": "https://example.com/health", "method": "GET", "assertions": {"statusCodes": [200]}}
+}
+```
+
+The interval is 30–86400 seconds, timeout is 1–120 seconds, and failure threshold is 1–10. The dashboard defaults are 60 seconds, 30 seconds and 2 consecutive failures. Traceway Cloud supports HTTP and TCP monitors against public targets.
+
+| Type | Probe configuration |
+|---|---|
+| HTTP | Required `url`. Optional `method`, `headers`, `auth`, `body`, `bodyContentType`, `followRedirects` and `skipTlsVerify`. Under `assertions`, use `statusCodes`, `bodyContains`, `bodyRegex`, `maxResponseTimeMs` or `tlsMinDaysRemaining`. |
+| TCP | Required `host` and numeric `port`. Optional `useTls`, `tlsMinDaysRemaining`, `sendPayload` and `expectContains`. |
+| Browser | Required Playwright test in `script`. Optional string environment variables in `env`. Browser creation requires a self-hosted instance with browser checks enabled. |
+
+Treat credentials in headers, auth, scripts and environment values as secrets.
+
+For updates, read the current check and resend its name, interval, timeout and failure threshold. Omit `config` to keep the stored probe settings, including credentials. Supply a complete config only to replace those settings. Its type is fixed. Set `enabled` to false to pause or true to resume. Omitting it preserves the current setting on update and enables a new monitor on creation. Read back the saved monitor to verify. Use `monitors run <id>` when the user requests an immediate run.
+
+Deletion also removes the monitor's queued runs and incidents and resolves its open check-down pages.

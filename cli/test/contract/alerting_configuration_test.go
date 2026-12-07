@@ -67,6 +67,13 @@ func TestContractAlertingConfigurationMCP(t *testing.T) {
 	ruleData["name"] = "MCP config rule updated"
 	call("update_notification_rule", rule, ruleData, "updated")
 	callTool("list_notification_rules", map[string]any{"project_id": projectID}, "MCP config rule updated")
+	monitorData := map[string]any{"name": "Contract monitor", "checkType": "tcp", "config": map[string]any{"host": "example.com", "port": 443}, "intervalSeconds": 60, "timeoutSeconds": 5, "failureThreshold": 2, "enabled": false}
+	monitor := number(call("create_check", 0, monitorData, "id"))
+	monitorData["name"] = "Updated contract monitor"
+	delete(monitorData, "config")
+	call("update_check", monitor, monitorData, "Updated contract monitor")
+	callTool("get_check", map[string]any{"project_id": projectID, "id": monitor}, "example.com")
+	call("delete_check", monitor, nil, "deleted")
 	sloData := map[string]any{"name": "MCP config objective", "sliKind": "endpoint", "sliConfig": map[string]any{"endpoint": "", "good": "availability"}, "targetPercent": 99.5, "windowDays": 30}
 	call("preview_slo", 0, map[string]any{"sliKind": sloData["sliKind"], "sliConfig": sloData["sliConfig"]}, "total")
 	objective := number(call("create_slo", 0, sloData, "id"))

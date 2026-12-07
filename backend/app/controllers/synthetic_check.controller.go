@@ -333,18 +333,21 @@ func (ctrl *syntheticCheckController) Update(ctx *gin.Context) {
 	}
 
 	tx := db.GetTx(ctx)
-	check, err := transactional.SyntheticCheckRepository.FindByIdForProject(tx, checkId, projectId)
+	check, err := transactional.SyntheticCheckRepository.FindByIdForUpdate(tx, checkId)
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to load synthetic check: %w", err))
 		return
 	}
-	if check == nil {
+	if check == nil || check.ProjectId != projectId {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "Check not found"})
 		return
 	}
 	// The type shapes the config, the queue rows, and the telemetry history;
 	// changing it would corrupt all three.
 	req.CheckType = check.CheckType
+	if req.Config == nil {
+		req.Config = json.RawMessage(check.Config)
+	}
 	if message := validateCheckRequest(&req); message != "" {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": message})
 		return

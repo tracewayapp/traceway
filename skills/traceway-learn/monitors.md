@@ -141,7 +141,8 @@ Internal write-ups of an incident: what happened, the impact, the timeline, the 
 | One monitor with its incidents | `traceway monitors show <id>` | `get_check` |
 | List post-mortems | `traceway post-mortems list [--search S] [--tag T]` | `list_post_mortems` |
 | Read a post-mortem | `traceway post-mortems show <id>` | `get_post_mortem` |
+| Create, edit or delete a monitor (write) | `traceway-write monitors create --file F` / `update <id> --file F` / `delete <id>` | `create_check` / `update_check` / `delete_check` |
 | Run a monitor now (write) | `traceway-write monitors run <id>` | `run_check` |
 | Create or edit a post-mortem (write) | `traceway-write post-mortems create\|update` | `create_post_mortem` / `update_post_mortem` |
 
-Creating or editing monitors, status pages, incidents and public timeline updates stays in the dashboard. Status pages and updates are public, so a person should decide what the world reads.
+Creating or editing status pages, incidents and public timeline updates stays in the dashboard. Status pages and updates are public, so a person should decide what the world reads.

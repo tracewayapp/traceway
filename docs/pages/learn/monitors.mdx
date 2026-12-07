@@ -276,7 +276,7 @@ Monitors feed a full incident-management workflow, covered in depth in [Incident
 
 ## Monitors in the CLI and for AI agents
 
-The [CLI](/learn/cli) and the [MCP server](/learn/mcp) read monitors and can queue a run. Creating and changing monitors and status pages stays in the dashboard.
+The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create, update, pause, resume, delete and run monitors. Manage status pages in the dashboard.
 
 ```bash
 # Every monitor of the project with its current status
@@ -285,11 +285,18 @@ traceway monitors list
 # One monitor with its recent incidents
 traceway monitors show <id>
 
-# Queue a run now (the write CLI)
+# Create a monitor or update an existing monitor from a JSON document
+traceway-write monitors create --file monitor.json
+traceway-write monitors update <id> --file monitor.json
+
+# Delete a monitor
+traceway-write monitors delete <id>
+
+# Queue a run now
 traceway-write monitors run <id>
 ```
 
-`monitors run` changes something, so it needs the write CLI and [Agent Write Access](/learn/agent-write-access) turned on for the organization. The MCP tools are `list_checks`, `get_check` and, on the write server, `run_check`.
+The MCP read tools are `list_checks` and `get_check`. The write server adds `create_check`, `update_check`, `delete_check` and `run_check`.
 
 Every monitor of all the organization's projects, with uptime, latency and incident history, is on the [Organization Overview](/learn/organization-overview#monitors).
 

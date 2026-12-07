@@ -144,6 +144,9 @@ var agentRoutes = map[string]agentAccess{
 	"POST /api/slos":                          agentWrite,
 	"PUT /api/slos/:id":                       agentWrite,
 	"DELETE /api/slos/:id":                    agentWrite,
+	"POST /api/synthetics/checks":             agentWrite,
+	"PUT /api/synthetics/checks/:id":          agentWrite,
+	"DELETE /api/synthetics/checks/:id":       agentWrite,
 	"POST /api/synthetics/checks/:id/run":     agentWrite,
 
 	"GET /api/organizations/:organizationId/overview/servers":    agentRead,

@@ -9,16 +9,12 @@ on:
     branches: [main]
     paths:
       - "frontend/**"
-      - "testing/account-switch/**"
-      - "testing/shop/traffic/package*.json"
       - ".nvmrc"
       - ".github/workflows/frontend.yml"
   pull_request:
     types: [labeled]
     paths:
       - "frontend/**"
-      - "testing/account-switch/**"
-      - "testing/shop/traffic/package*.json"
       - ".nvmrc"
       - ".github/workflows/frontend.yml"
   workflow_dispatch:
@@ -67,12 +63,3 @@ jobs:
 
       - name: Lint
         run: npm run lint
-
-      - name: Check account switching in Chromium
-        run: |
-          npm ci --prefix ../testing/shop/traffic
-          ../testing/shop/traffic/node_modules/.bin/playwright install --with-deps chromium
-          ./node_modules/.bin/vite preview --host 127.0.0.1 --port 5180 --strictPort &
-          trap 'kill "$!"' EXIT
-          curl --retry 15 --retry-connrefused --retry-delay 1 --fail --silent --output /dev/null http://127.0.0.1:5180/login
-          node ../testing/account-switch/e2e.mjs

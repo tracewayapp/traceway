@@ -138,6 +138,9 @@ func newAlertingConfigurationCommand(op client.AlertingOperation) *cobra.Command
 		if op.Resource == "slos" && op.Action == "delete" {
 			summary += "; the alert rules that reference it are permanently deleted too"
 		}
+		if op.Resource == "monitors" && op.Action == "delete" {
+			summary += "; it disappears from status pages, its queued and claimed run records and incidents are deleted, and its open monitor-down pages are resolved"
+		}
 		if op.Resource == "channels" && op.Action == "delete" {
 			summary += "; ALL attached notification rules are permanently deleted too"
 		}

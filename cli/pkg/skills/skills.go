@@ -79,6 +79,7 @@ var writeTopics = []string{
 	"dashboard-building.md",
 	"write-setup.md",
 	"alert-configuration.md",
+	"monitor-configuration.md",
 	"slo-configuration.md",
 	"oncall-configuration.md",
 	"personal-notifications.md",

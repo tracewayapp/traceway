@@ -185,6 +185,7 @@ If the agent reports that the write was refused, the message says which of the l
 | **Incident response** | Acknowledge and resolve pages, archive and unarchive issues, snooze an alert rule or turn it off and on, run a monitor now, mark an endpoint as expected-slow |
 | **Post-mortems** | Create a post-mortem and edit its title, body, tags and incident link |
 | **Alerts** | Create, change, delete and test notification channels (email, Slack, webhook, GitHub, Pushover, Telegram, on-call escalation), and create, change and delete alert rules of every type |
+| **Monitors** | Create and manage HTTP and TCP monitors. Manage existing browser monitors, including their schedule and state. A person writes, manually tests and reviews Playwright probes and creates or edits them by hand in the dashboard. |
 | **SLOs** | Create, change, pause and delete service level objectives, and add their burn-rate and budget alerts |
 | **On-call routing** | Create and change teams and their members and projects, schedules and overrides, and escalation policies |
 | **Your own notifications** | Add and change your contact methods and your high and low urgency notification chains |
@@ -196,7 +197,7 @@ Every read command and read tool is available too, so the same agent investigate
 
 ### What an agent cannot change
 
-Everything not listed above stays in the dashboard. That includes creating monitors and status pages, posting public incident updates, inviting, removing or changing members, project settings, revoking tokens, creating write tokens, and starting a targeted SDK capture. A new feature is never reachable by an agent until it is added to the agent allowlist on purpose.
+Everything not listed above stays in the dashboard. That includes creating status pages, posting public incident updates, inviting, removing or changing members, project settings, revoking tokens, creating write tokens, and starting a targeted SDK capture. A new feature is never reachable by an agent until it is added to the agent allowlist on purpose.
 
 ## Example prompts
 

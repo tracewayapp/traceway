@@ -16,7 +16,7 @@ The sidebar badge counts the project's monitors that are down right now. The org
 
 | Type | What it does | Configuration |
 |---|---|---|
-| **HTTP** | Requests a URL, like Postman would | URL (http or https), method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), headers, auth (none, basic, bearer, or a custom header), a body for POST, PUT, PATCH and DELETE (Content-Type defaults to `application/json`), follow redirects (on by default), skip TLS verification (off by default) |
+| **HTTP** | Requests a URL, like Postman would | URL (http or https), method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), headers, auth (none, basic, bearer, or a custom header), a body for POST, PUT, PATCH and DELETE (Content-Type defaults to `application/json`), follow redirects (on by default in the dashboard, off when omitted from an API request), skip TLS verification (off by default) |
 | **TCP** | Opens a connection to a host and port | Host, port, optional TLS, an optional payload to send, and an optional "expect response containing" string (up to 64 KB is read) |
 | **Browser** | Runs a real `@playwright/test` spec in headless Chromium | The script (up to 100 KB, edited on the check) and optional environment variables. Only runs where the operator turned browser checks on. Never available on Traceway Cloud. |
 
@@ -141,7 +141,8 @@ Internal write-ups of an incident: what happened, the impact, the timeline, the 
 | One monitor with its incidents | `traceway monitors show <id>` | `get_check` |
 | List post-mortems | `traceway post-mortems list [--search S] [--tag T]` | `list_post_mortems` |
 | Read a post-mortem | `traceway post-mortems show <id>` | `get_post_mortem` |
+| Create, edit or delete a monitor (write) | `traceway-write monitors create --file F` / `update <id> --file F` / `delete <id>` | `create_check` / `update_check` / `delete_check` |
 | Run a monitor now (write) | `traceway-write monitors run <id>` | `run_check` |
 | Create or edit a post-mortem (write) | `traceway-write post-mortems create\|update` | `create_post_mortem` / `update_post_mortem` |
 
-Creating or editing monitors, status pages, incidents and public timeline updates stays in the dashboard. Status pages and updates are public, so a person should decide what the world reads.
+Playwright tests run code on the runner. A person writes, manually tests and reviews the test and creates the browser monitor by hand in the dashboard. An agent can manage an existing browser monitor with its saved probe. Creating or editing status pages, incidents and public timeline updates stays in the dashboard. Status pages and updates are public, so a person should decide what the world reads.

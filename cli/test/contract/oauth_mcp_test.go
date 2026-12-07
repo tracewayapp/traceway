@@ -554,8 +554,8 @@ func TestContract_mcpWriteMount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 93 {
-		t.Errorf("/mcp/write tools = %d, want 93", len(tools.Tools))
+	if len(tools.Tools) != 96 {
+		t.Errorf("/mcp/write tools = %d, want 96", len(tools.Tools))
 	}
 
 	archive := func() (*mcp.CallToolResult, string) {

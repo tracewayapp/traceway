@@ -55,6 +55,7 @@ func alertingTestBody(resource, action string) json.RawMessage {
 		return json.RawMessage(`{"fromDate":"2026-01-01T00:00:00Z","toDate":"2026-01-02T00:00:00Z"}`)
 	}
 	return json.RawMessage(map[string]string{
+		"monitors": `{"name":"Health","checkType":"http","intervalSeconds":60,"timeoutSeconds":5,"failureThreshold":2,"config":{"url":"https://example.com/health"}}`,
 		"channels": `{"name":"Ops","channelType":"email","config":{}}`,
 		"alerts":   `{"name":"Errors","channelId":1,"ruleType":"new_exception","config":{}}`,
 		"teams":    `{"name":"Ops"}`, "schedules": `{"teamId":1,"name":"Primary","timezone":"UTC","definition":{}}`,

@@ -161,6 +161,7 @@ with a `write_required` error.
 | `traceway-write exceptions archive\|unarchive <hash>...` | Archive or unarchive issues |
 | `traceway-write pages ack\|resolve <id>` | Acknowledge or resolve an on-call page (`--archive-issue`) |
 | `traceway-write alerts enable\|disable\|snooze <id>` | Toggle an alert rule (idempotent) or snooze it (`--minutes`, 0 clears) |
+| `traceway-write monitors create --file F` / `update <id> --file F` / `delete <id>` | Configure project uptime monitors |
 | `traceway-write monitors run <id>` | Queue an immediate monitor run |
 | `traceway-write post-mortems create\|update` | Write post-mortems (`--title`, `--content-file`, `--tag`, `--incident`; update only changes the flags passed) |
 | `traceway-write endpoints mark-slow <endpoint>` | Accepted latency for an endpoint (`--offset-ms`, `--reason`) |

@@ -65,23 +65,25 @@ func probeBrowser(ctx context.Context, check *models.SyntheticCheck) Outcome {
 	return outcome
 }
 
-// Only the attempt that committed the run writes its browser artifacts.
-func (outcome *Outcome) storeBrowserArtifacts(ctx context.Context, run *models.CheckRun) {
-	artifactStamp := time.Now().UTC().UnixNano()
+func (outcome *Outcome) setBrowserArtifactKeys(run *models.CheckRun) {
+	prefix := fmt.Sprintf("synthetics/%s/%d/%d", run.ProjectId, run.CheckId, run.Id)
 	if len(outcome.screenshot) > 0 {
-		key := fmt.Sprintf("synthetics/%s/%d/%d.png", run.ProjectId, run.CheckId, artifactStamp)
-		if err := storage.Store.Write(ctx, key, outcome.screenshot); err != nil {
+		outcome.ScreenshotKey = prefix + ".png"
+	}
+	if outcome.output != "" {
+		outcome.OutputKey = prefix + ".log"
+	}
+}
+
+func (outcome *Outcome) storeBrowserArtifacts(ctx context.Context, run *models.CheckRun) {
+	if len(outcome.screenshot) > 0 {
+		if err := storage.Store.Write(ctx, outcome.ScreenshotKey, outcome.screenshot); err != nil {
 			traceway.CaptureException(fmt.Errorf("failed to store check failure screenshot (check=%d): %w", run.CheckId, err))
-		} else {
-			outcome.ScreenshotKey = key
 		}
 	}
 	if outcome.output != "" {
-		key := fmt.Sprintf("synthetics/%s/%d/%d.log", run.ProjectId, run.CheckId, artifactStamp)
-		if err := storage.Store.Write(ctx, key, []byte(outcome.output)); err != nil {
+		if err := storage.Store.Write(ctx, outcome.OutputKey, []byte(outcome.output)); err != nil {
 			traceway.CaptureException(fmt.Errorf("failed to store check failure output (check=%d): %w", run.CheckId, err))
-		} else {
-			outcome.OutputKey = key
 		}
 	}
 }

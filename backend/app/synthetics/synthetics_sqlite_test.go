@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -567,7 +568,14 @@ func TestProcessOutcomeDiscardsLostClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	prev := storage.Store
-	storage.Store = store
+	storage.Store = historyCheckingStore{Storage: store, beforeWrite: func(ctx context.Context) {
+		if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+			t.Fatal("missing live artifact deadline")
+		}
+		if rows := checkResults(t, projectId, check.Id); len(rows) != 1 {
+			t.Fatalf("artifact write before history: %d rows", len(rows))
+		}
+	}}
 	t.Cleanup(func() { storage.Store = prev })
 	outcome := Outcome{Status: models.CheckResultDown, ErrorMsg: "boom", ExecutedAt: now, TlsDaysRemaining: -1,
 		screenshot: []byte("screenshot"), output: "output"}
@@ -587,16 +595,18 @@ func TestProcessOutcomeDiscardsLostClaim(t *testing.T) {
 	if runs := allRuns(t); len(runs) != 1 {
 		t.Fatalf("run row must survive a lost finalize, got %d", len(runs))
 	}
-	if won, err := ProcessOutcome(t.Context(), run, "owner-a", outcome); err != nil || !won {
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if won, err := ProcessOutcome(ended, run, "owner-a", outcome); err != nil || !won {
 		t.Fatalf("winning finalize = %v, %v", won, err)
 	}
 	rows := checkResults(t, projectId, check.Id)
 	if len(rows) != 1 {
 		t.Fatalf("winning results = %d, want 1", len(rows))
 	}
-	for key, want := range map[string]string{rows[0].ScreenshotKey: "screenshot", rows[0].OutputKey: "output"} {
-		if got, err := store.Read(t.Context(), key); err != nil || string(got) != want {
-			t.Fatalf("stored artifact = %q, %v; want %q", got, err, want)
+	for _, artifact := range []struct{ key, want string }{{rows[0].ScreenshotKey, "screenshot"}, {rows[0].OutputKey, "output"}} {
+		if got, err := store.Read(t.Context(), artifact.key); err != nil || string(got) != artifact.want {
+			t.Fatalf("stored artifact = %q, %v; want %q", got, err, artifact.want)
 		}
 	}
 }
@@ -702,6 +712,10 @@ func TestStopDrainsRunningProbeAndHandsOffWaitingProbe(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	unblock := sync.OnceFunc(func() { close(finish) })
+	defer unblock()
+	deadline, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	now := time.Now().UTC()
 	checks := []*models.SyntheticCheck{
 		createTestCheck(t, project, models.CheckTypeHttp, httpConfig(server.URL, ""), 30, 1, now),
@@ -710,13 +724,31 @@ func TestStopDrainsRunningProbeAndHandsOffWaitingProbe(t *testing.T) {
 	ScheduleOnce(t.Context(), now)
 	batchDone := make(chan struct{})
 	go func() { defer close(batchDone); old.executeBatch(t.Context(), now, types, 1) }()
-	<-started
+	select {
+	case <-started:
+	case <-batchDone:
+		t.Fatal("batch ended without sending a probe")
+	case <-deadline.Done():
+		t.Fatal("first probe never arrived")
+	}
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); old.stop(t.Context()) }()
-	<-old.claimCtx.Done()
-	close(finish)
-	<-stopped
-	<-batchDone
+	select {
+	case <-old.claimCtx.Done():
+	case <-deadline.Done():
+		t.Fatal("shutdown never started")
+	}
+	unblock()
+	select {
+	case <-stopped:
+	case <-deadline.Done():
+		t.Fatal("shutdown did not finish")
+	}
+	select {
+	case <-batchDone:
+	case <-deadline.Done():
+		t.Fatal("batch did not finish")
+	}
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("departing executor sent %d probes, want 1", got)
 	}
@@ -733,7 +765,7 @@ func TestStopDrainsRunningProbeAndHandsOffWaitingProbe(t *testing.T) {
 }
 
 func TestHandoffFinalization(t *testing.T) {
-	for _, scenario := range []string{"still queued", "reclaimed", "already expired", "paused then resumed"} {
+	for _, scenario := range []string{"still queued", "reclaimed", "already expired", "paused then resumed", "paused after release"} {
 		t.Run(scenario, func(t *testing.T) {
 			project := setupSyntheticsDB(t)
 			old, next := newLocalExecutor(), newLocalExecutor()
@@ -762,8 +794,16 @@ func TestHandoffFinalization(t *testing.T) {
 			old.stop(ctx)
 			defer old.batches.Done()
 			run := claimed[0].run
+			if scenario == "paused after release" {
+				_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
+					return struct{}{}, transactional.CheckRunRepository.PauseCheck(tx, check.Id)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			switch scenario {
-			case "already expired", "paused then resumed":
+			case "already expired", "paused then resumed", "paused after release":
 				rows := allRuns(t)
 				if len(rows) != 1 || rows[0].Status != models.CheckRunClaimed {
 					t.Fatal("unexecutable run was requeued")
@@ -845,5 +885,64 @@ func TestExecutorChecksQueueAtStartup(t *testing.T) {
 	case <-started:
 	case <-time.After(time.Second):
 		t.Fatal("startup waited for the polling interval")
+	}
+}
+
+type historyCheckingStore struct {
+	storage.Storage
+	beforeWrite func(context.Context)
+}
+
+func (s historyCheckingStore) Write(ctx context.Context, key string, data []byte) error {
+	s.beforeWrite(ctx)
+	return s.Storage.Write(ctx, key, data)
+}
+
+func TestShutdownDoesNotReplayDispatchedPost(t *testing.T) {
+	project := setupSyntheticsDB(t)
+	old, next := newLocalExecutor(), newLocalExecutor()
+	types := [3]string{models.CheckTypeHttp}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(finish) })
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPost {
+			t.Errorf("method = %s", req.Method)
+		}
+		if hits.Add(1) == 1 {
+			close(started)
+			<-finish
+		}
+	}))
+	defer server.Close()
+	defer unblock()
+	now := time.Now().UTC()
+	check := createTestCheck(t, project, models.CheckTypeHttp, fmt.Sprintf(`{"url":%q,"method":"POST"}`, server.URL), 60, 1, now)
+	ScheduleOnce(ctx, now)
+	done := make(chan struct{})
+	go func() { defer close(done); old.executeBatch(ctx, now, types, 1) }()
+	select {
+	case <-started:
+	case <-done:
+		t.Fatal("batch ended without sending POST")
+	case <-ctx.Done():
+		t.Fatal("POST did not start")
+	}
+	drain, stop := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer stop()
+	old.stop(drain)
+	next.executeBatch(ctx, now.Add(time.Second), types, 1)
+	unblock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("POST did not finish")
+	}
+	rows := checkResults(t, project, check.Id)
+	if hits.Load() != 1 || len(rows) != 1 || rows[0].Status != models.CheckResultUp {
+		t.Fatalf("POST requests = %d, results = %+v", hits.Load(), rows)
 	}
 }

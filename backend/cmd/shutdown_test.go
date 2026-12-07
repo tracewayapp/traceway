@@ -50,22 +50,32 @@ func TestShutdownWorkersFlushLast(t *testing.T) {
 }
 
 func TestShutdownFlushesOnCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	quit := make(chan struct{})
-	defer close(quit)
-	called := false
-	runShutdownWorkers(ctx, func(context.Context) {}, func(context.Context) {}, func(ctx context.Context) error {
-		called = true
-		if _, bounded := ctx.Deadline(); ctx.Err() != nil || !bounded {
-			t.Fatal("final export needs a live, bounded context")
+	for _, bounded := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		if bounded {
+			cancel()
+			ctx, cancel = context.WithTimeout(t.Context(), 500*time.Millisecond)
 		}
-		return nil
-	}, func(context.Context) {
-		cancel()
-		<-quit
-	})
-	if !called {
-		t.Fatal("cancellation skipped final export")
+		defer cancel()
+		original, _ := ctx.Deadline()
+		quit := make(chan struct{})
+		defer close(quit)
+		called := false
+		runShutdownWorkers(ctx, func(context.Context) {}, func(context.Context) {}, func(ctx context.Context) error {
+			called = true
+			if _, bounded := ctx.Deadline(); ctx.Err() != nil || !bounded {
+				t.Fatal("final export needs a live, bounded context")
+			}
+			if final, _ := ctx.Deadline(); bounded && final.After(original) {
+				t.Fatalf("final deadline %v exceeds original %v", final, original)
+			}
+			return nil
+		}, func(context.Context) {
+			cancel()
+			<-quit
+		})
+		if !called {
+			t.Fatal("cancellation skipped final export")
+		}
 	}
 }

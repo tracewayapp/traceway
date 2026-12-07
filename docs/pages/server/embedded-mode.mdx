@@ -324,7 +324,7 @@ Seeding is idempotent: if the user from `WithDefaultUser` already exists, it's s
 
 ### Stopping your app
 
-Call `tracewaybackend.Shutdown(ctx)` before your app exits. It saves browser and mobile metric cells buffered since the last write, releases SLO leases, and gives active uptime probes time to finish. It hands eligible unfinished runs to the next executor and flushes self-monitoring. Pass a context with a deadline to bound the shutdown. If your app has no shutdown handler, start `go tracewaybackend.ShutdownOnSignal()` next to `Run`. On SIGTERM or Ctrl+C it runs shutdown with a five-second budget and then exits.
+Call `tracewaybackend.Shutdown(ctx)` before your app exits. It saves browser and mobile metric cells buffered since the last write, releases SLO leases, and gives active uptime probes time to finish. It hands eligible unfinished runs to the next executor and flushes self-monitoring. Once a browser script or an HTTP method other than GET, HEAD or OPTIONS has started, shutdown leaves that run with its original executor to avoid repeating side effects. If the process exits before the result is saved, the run can be recorded as missed. Pass a context with a deadline to bound the shutdown. If your app has no shutdown handler, start `go tracewaybackend.ShutdownOnSignal()` next to `Run`. On SIGTERM or Ctrl+C it runs shutdown with a five-second budget and then exits.
 
 ## Builds without the tag
 

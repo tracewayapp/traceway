@@ -33,7 +33,7 @@ func (r *checkRunRepository) FindById(tx *sql.Tx, id int) (*models.CheckRun, err
 // FindClaimable returns queued, unexpired runs of the given types, oldest
 // first. Types are matched positionally because lit has no IN-list expansion
 // for named params; callers pass 1-3 types, padding is harmless.
-func (r *checkRunRepository) FindClaimable(tx *sql.Tx, typeA string, typeB string, typeC string, now time.Time, limit int) ([]*models.CheckRun, error) {
+func (r *checkRunRepository) FindClaimable(tx lit.Executor, typeA string, typeB string, typeC string, now time.Time, limit int) ([]*models.CheckRun, error) {
 	return lit.SelectNamed[models.CheckRun](
 		tx,
 		"SELECT "+checkRunColumns+" FROM check_runs WHERE status = 'queued' AND expires_at > :now AND check_type IN (:type_a, :type_b, :type_c) ORDER BY scheduled_for ASC, id ASC LIMIT :limit",
@@ -55,10 +55,16 @@ func (r *checkRunRepository) FindClaimableBrowser(tx *sql.Tx, now time.Time, lim
 // Claim transitions one run queued -> claimed. The status guard makes the
 // claim lose against a concurrent claimer; returns whether the claim won,
 // and callers must not execute when it lost.
-func (r *checkRunRepository) Claim(tx *sql.Tx, id int, claimedBy string, now time.Time) (bool, error) {
+func (r *checkRunRepository) Claim(tx lit.Executor, id int, claimedBy string, now time.Time) (bool, error) {
+	check := "SELECT 1 FROM synthetic_checks WHERE id = check_runs.check_id AND enabled"
+	if db.Driver == lit.PostgreSQL {
+		// Pause and finalization also take the check lock before the run.
+		// Skip a busy check so a batch cannot deadlock across multiple checks.
+		check += " FOR SHARE SKIP LOCKED"
+	}
 	return guardedStatusUpdate(
 		tx,
-		"UPDATE check_runs SET status = 'claimed', claimed_at = :now, claimed_by = :claimed_by WHERE id = :id AND status = 'queued'",
+		"UPDATE check_runs SET status = 'claimed', claimed_at = :now, claimed_by = :claimed_by WHERE id = :id AND status = 'queued' AND expires_at > :now AND EXISTS ("+check+")",
 		lit.P{"now": now.UTC(), "claimed_by": claimedBy, "id": id},
 	)
 }
@@ -92,15 +98,32 @@ func (r *checkRunRepository) DeleteClaimedBy(tx *sql.Tx, id int, claimedBy strin
 	return affected > 0, nil
 }
 
-// PauseCheck lets claimed probes finish but closes their pickup window.
-// Touch their rows before deleting queued work to serialize with a concurrent
-// release, including a release that read the check before the pause committed.
+// Delete untouched queue entries first. A concurrent claim that wins this
+// delete is visible to the following update under PostgreSQL READ COMMITTED.
+// A handed-off row retains a finishing owner, so restore its claim on pause.
 func (r *checkRunRepository) PauseCheck(tx *sql.Tx, checkId int) error {
 	params := lit.P{"check_id": checkId}
-	if err := lit.DeleteNamed(db.Driver, tx, "UPDATE check_runs SET expires_at = created_at WHERE check_id = :check_id AND status = 'claimed'", params); err != nil {
+	if err := lit.DeleteNamed(db.Driver, tx, "DELETE FROM check_runs WHERE check_id = :check_id AND status = 'queued' AND claimed_by = ''", params); err != nil {
 		return err
 	}
-	return lit.DeleteNamed(db.Driver, tx, "DELETE FROM check_runs WHERE check_id = :check_id AND status = 'queued'", params)
+	params["paused_at"] = time.Now().UTC()
+	return lit.DeleteNamed(db.Driver, tx, `UPDATE check_runs SET expires_at = created_at, status = 'claimed',
+		claimed_at = COALESCE(claimed_at, :paused_at) WHERE check_id = :check_id AND claimed_by <> ''`, params)
+}
+
+// Once a side-effecting probe may have reached its target, it may finish but
+// must never be handed to a replacement. Fence dispatch against release.
+func (r *checkRunRepository) ClosePickupWindow(ctx context.Context, id int, owner string) (bool, error) {
+	query, args, err := lit.ParseNamedQuery(db.Driver, "UPDATE check_runs SET expires_at = created_at WHERE id = :id AND status = 'claimed' AND claimed_by = :owner AND expires_at > created_at", lit.P{"id": id, "owner": owner})
+	if err != nil {
+		return false, err
+	}
+	result, err := db.DB.ExecContext(ctx, query, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n != 0, err
 }
 
 // ReclaimStaleClaimed returns runs claimed before the cutoff (the claimer
@@ -123,7 +146,7 @@ func (r *checkRunRepository) ReclaimStaleClaimed(tx *sql.Tx, cutoff time.Time) e
 // cannot be picked up and can still finish under their original claim.
 func (r *checkRunRepository) ReleaseClaimedBy(ctx context.Context, claimedBy string, now time.Time) error {
 	query, args, err := lit.ParseNamedQuery(db.Driver, `UPDATE check_runs SET status = 'queued', claimed_at = NULL
-		WHERE status = 'claimed' AND claimed_by = :claimed_by AND expires_at > :now
+		WHERE status = 'claimed' AND claimed_by = :claimed_by AND expires_at > :now AND expires_at > created_at
 		AND EXISTS (SELECT 1 FROM synthetic_checks WHERE id = check_runs.check_id AND enabled)`,
 		lit.P{"claimed_by": claimedBy, "now": now.UTC()})
 	if err != nil {

@@ -16,5 +16,10 @@ var asyncInsertEnabled = os.Getenv("CH_ASYNC_INSERT") == "1"
 // to measure the realistic production ceiling. The caller's context only
 // lends its trace: an insert is never cancelled with the request.
 func BatchCtx(ctx context.Context) context.Context {
-	return clickhouse.Context(context.WithoutCancel(ctx), clickhouse.WithAsync(asyncInsertEnabled))
+	return CancellableBatchCtx(context.WithoutCancel(ctx))
+}
+
+// CancellableBatchCtx preserves the deadline of an independently budgeted write.
+func CancellableBatchCtx(ctx context.Context) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithAsync(asyncInsertEnabled))
 }

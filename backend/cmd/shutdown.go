@@ -27,10 +27,13 @@ func Shutdown(ctx context.Context) {
 func runShutdownWorkers(ctx context.Context, drain, flush func(context.Context), shutdown func(context.Context) error, workers ...func(context.Context)) {
 	defer func() {
 		flushCtx := ctx
-		if _, bounded := ctx.Deadline(); !bounded && ctx.Err() != nil {
-			// A cancel-only embedding caller gave no final-export deadline.
+		if ctx.Err() != nil {
+			deadline := time.Now().Add(time.Second)
+			if original, bounded := ctx.Deadline(); bounded && original.Before(deadline) {
+				deadline = original
+			}
 			var cancel context.CancelFunc
-			flushCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			flushCtx, cancel = context.WithDeadline(context.WithoutCancel(ctx), deadline)
 			defer cancel()
 		}
 		_ = shutdown(flushCtx)

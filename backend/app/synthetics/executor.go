@@ -40,14 +40,14 @@ func Stop(ctx context.Context) {
 		defer close(released)
 		claimMu.Lock()
 		defer claimMu.Unlock()
-		if _, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (struct{}, error) {
-			return struct{}{}, transactional.CheckRunRepository.ReleaseClaimedBy(tx, instanceName)
-		}); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := transactional.CheckRunRepository.ReleaseClaimedBy(ctx, instanceName); err != nil {
 			traceway.CaptureException(fmt.Errorf("failed to release claimed synthetic runs on shutdown: %w", err))
 		}
 	}()
-	// The transaction ignores ctx, so a hung database must not hold the
-	// process past its shutdown budget.
+	// A claim already in progress may hold claimMu past the deadline.
 	select {
 	case <-released:
 	case <-ctx.Done():

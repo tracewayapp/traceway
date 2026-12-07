@@ -3,6 +3,7 @@
 package pg
 
 import (
+	"context"
 	"database/sql"
 	"time"
 
@@ -115,7 +116,7 @@ func (r *checkRunRepository) ReclaimStaleClaimed(tx *sql.Tx, cutoff time.Time) e
 // ReleaseClaimedBy returns every run one claimer still holds to queued. A
 // stopping instance hands its in-flight runs to the next executor this way,
 // while they can still run: the stale-claim reclaim only finds them expired.
-func (r *checkRunRepository) ReleaseClaimedBy(tx *sql.Tx, claimedBy string) error {
+func (r *checkRunRepository) ReleaseClaimedBy(ctx context.Context, claimedBy string) error {
 	query, args, err := lit.ParseNamedQuery(
 		db.Driver,
 		"UPDATE check_runs SET status = 'queued', claimed_at = NULL, claimed_by = '' WHERE status = 'claimed' AND claimed_by = :claimed_by",
@@ -124,7 +125,8 @@ func (r *checkRunRepository) ReleaseClaimedBy(tx *sql.Tx, claimedBy string) erro
 	if err != nil {
 		return err
 	}
-	return lit.UpdateNative(tx, query, args...)
+	_, err = db.DB.ExecContext(ctx, query, args...)
+	return err
 }
 
 // FindExpiredQueued returns queued runs past their expiry, to be recorded as

@@ -19,12 +19,35 @@ import (
 // metric cells that live only in memory, and flushes self-monitoring last so
 // the telemetry of the rest is exported too.
 func Shutdown(ctx context.Context) {
-	slo.Stop(ctx)
-	// A run left claimed is reclaimed only once it expired, and recorded missed.
-	synthetics.Stop(ctx)
-	// The cells collected since the last flush live only in memory.
-	_ = services.ClientMetrics().Flush(ctx)
+	runShutdownWorkers(ctx, slo.Stop, synthetics.Stop, func(ctx context.Context) {
+		_ = services.ClientMetrics().Flush(ctx)
+	})
 	_ = traceway.Shutdown(ctx)
+}
+
+// Start independent handoffs together. With a caller deadline, leave half the
+// remaining time for self-monitoring, even if a worker is stuck on a mutex.
+func runShutdownWorkers(ctx context.Context, workers ...func(context.Context)) {
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+		defer cancel()
+	}
+	done := make(chan struct{}, len(workers))
+	for _, worker := range workers {
+		go func() {
+			defer traceway.Recover()
+			defer func() { done <- struct{}{} }()
+			worker(ctx)
+		}()
+	}
+	for range workers {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // ShutdownOnSignal waits for SIGTERM or an interrupt, runs Shutdown with a

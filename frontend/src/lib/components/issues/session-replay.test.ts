@@ -1,46 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
-
-type FakePlayer = {
-	events: unknown[];
-	goto: ReturnType<typeof vi.fn>;
-	getReplayer: () => {
-		getCurrentTime: () => number;
-		on: EventTarget['addEventListener'];
-		off: EventTarget['removeEventListener'];
-	};
-	$set: ReturnType<typeof vi.fn>;
-	triggerResize: ReturnType<typeof vi.fn>;
-	$destroy: ReturnType<typeof vi.fn>;
-};
+import { createReplayPlayer } from '../../../test/mocks/rrweb-player';
 
 const state = vi.hoisted(() => ({
 	framework: 'react',
 	throwOnCreate: false,
-	players: [] as FakePlayer[]
+	players: [] as ReturnType<typeof createReplayPlayer>[]
 }));
 
 vi.mock('rrweb-player', () => ({
 	default: class {
 		constructor(options: { props: { events: { type: number }[] } }) {
 			if (state.throwOnCreate) throw new Error('Replayer need at least 2 events.');
-			const emitter = new EventTarget();
-			const replayer = {
-				getCurrentTime: () => 0,
-				on: emitter.addEventListener.bind(emitter),
-				off: emitter.removeEventListener.bind(emitter)
-			};
-			if (options.props.events.some((event) => event.type === 4)) {
-				queueMicrotask(() => emitter.dispatchEvent(new Event('resize')));
-			}
-			const player: FakePlayer = {
-				events: options.props.events,
-				goto: vi.fn(),
-				getReplayer: () => replayer,
-				$set: vi.fn(),
-				triggerResize: vi.fn(),
-				$destroy: vi.fn()
-			};
+			const player = createReplayPlayer(options.props.events);
 			state.players.push(player);
 			return player;
 		}

@@ -66,6 +66,7 @@ type state struct {
 	gauges         sync.Map
 	maxGauges      sync.Map
 	counters       sync.Map
+	forceFlush     func(context.Context) error
 	shutdown       func(context.Context) error
 }
 
@@ -93,10 +94,10 @@ func newState(p Providers, enabled bool) *state {
 }
 
 func Install(p Providers) (restore func()) {
-	return install(p, nil)
+	return install(p, nil, nil)
 }
 
-func install(p Providers, shutdown func(context.Context) error) (restore func()) {
+func install(p Providers, forceFlush, shutdown func(context.Context) error) (restore func()) {
 	if p.TracerProvider == nil {
 		p.TracerProvider = tracenoop.NewTracerProvider()
 	}
@@ -107,6 +108,7 @@ func install(p Providers, shutdown func(context.Context) error) (restore func())
 		p.LoggerProvider = lognoop.NewLoggerProvider()
 	}
 	s := newState(p, true)
+	s.forceFlush = forceFlush
 	s.shutdown = shutdown
 	previous := current.Swap(s)
 	return func() { current.Store(previous) }
@@ -114,6 +116,14 @@ func install(p Providers, shutdown func(context.Context) error) (restore func())
 
 func Enabled() bool {
 	return current.Load().enabled
+}
+
+// ForceFlush exports buffered signals while the providers continue accepting
+// telemetry, including errors from shutdown work still in progress.
+func ForceFlush(ctx context.Context) {
+	if flush := current.Load().forceFlush; flush != nil {
+		_ = flush(ctx)
+	}
 }
 
 // Shutdown flushes what is still buffered and stops self-monitoring. It does
@@ -230,7 +240,10 @@ func Setup(ctx context.Context, opts Options) (shutdown func(context.Context) er
 		return nil, fmt.Errorf("self-monitoring runtime metrics: %w", err)
 	}
 
-	install(Providers{TracerProvider: tp, MeterProvider: mp, LoggerProvider: lp, ServiceName: serviceName}, shutdown)
+	forceFlush := func(ctx context.Context) error {
+		return errors.Join(tp.ForceFlush(ctx), mp.ForceFlush(ctx), lp.ForceFlush(ctx))
+	}
+	install(Providers{TracerProvider: tp, MeterProvider: mp, LoggerProvider: lp, ServiceName: serviceName}, forceFlush, shutdown)
 	return shutdown, nil
 }
 

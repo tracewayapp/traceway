@@ -51,7 +51,7 @@ func (r *syntheticCheckRepository) Delete(tx *sql.Tx, id int, projectId uuid.UUI
 	return lit.DeleteNamed(db.Driver, tx, "DELETE FROM synthetic_checks WHERE id = :id AND project_id = :project_id", lit.P{"id": id, "project_id": projectId})
 }
 
-func (r *syntheticCheckRepository) FindById(tx *sql.Tx, id int) (*models.SyntheticCheck, error) {
+func (r *syntheticCheckRepository) FindById(tx lit.Executor, id int) (*models.SyntheticCheck, error) {
 	return r.findById(tx, id, "")
 }
 
@@ -67,7 +67,7 @@ func (r *syntheticCheckRepository) FindByIdForUpdate(tx *sql.Tx, id int) (*model
 	return r.findById(tx, id, lock)
 }
 
-func (r *syntheticCheckRepository) findById(tx *sql.Tx, id int, lock string) (*models.SyntheticCheck, error) {
+func (r *syntheticCheckRepository) findById(tx lit.Executor, id int, lock string) (*models.SyntheticCheck, error) {
 	return lit.SelectSingleNamed[models.SyntheticCheck](
 		tx,
 		"SELECT "+syntheticCheckColumns+" FROM synthetic_checks WHERE id = :id"+lock,

@@ -28,6 +28,8 @@ type Outcome struct {
 	TlsDaysRemaining int
 	ExecutedBy       string
 	ExecutedAt       time.Time
+	screenshot       []byte
+	output           string
 }
 
 // ProcessOutcome commits the monitor, incident, alert scheduling and claim
@@ -43,6 +45,14 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 	}
 	result, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (finalization, error) {
 		var res finalization
+		check, err := transactional.SyntheticCheckRepository.FindByIdForUpdate(tx, run.CheckId)
+		if err != nil {
+			return res, err
+		}
+		if check == nil {
+			return res, nil
+		}
+
 		won, err := transactional.CheckRunRepository.DeleteClaimedBy(tx, run.Id, claimedBy)
 		if err != nil {
 			return res, err
@@ -52,14 +62,6 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 			// check (and its runs, via cascade) was deleted mid-flight.
 			return res, nil
 		}
-		check, err := transactional.SyntheticCheckRepository.FindByIdForUpdate(tx, run.CheckId)
-		if err != nil {
-			return res, err
-		}
-		if check == nil {
-			return res, nil
-		}
-
 		fromStatus := check.CurrentStatus
 		toStatus := fromStatus
 		consecutiveFailures := 0
@@ -160,7 +162,12 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 	}
 	atomic.AddUint64(&executedTotal, 1)
 
-	insertErr := telemetry.CheckResultRepository.Insert(ctx, telemetry.CheckResult{
+	if len(outcome.screenshot) > 0 || outcome.output != "" {
+		outcome.setBrowserArtifactKeys(run)
+	}
+	historyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	insertErr := telemetry.CheckResultRepository.Insert(historyCtx, telemetry.CheckResult{
 		ProjectId:        run.ProjectId,
 		CheckId:          run.CheckId,
 		RunId:            run.Id,
@@ -178,6 +185,12 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 	})
 	if insertErr != nil {
 		traceway.CaptureException(fmt.Errorf("failed to record check result (check=%d run=%d): %w", run.CheckId, run.Id, insertErr))
+		return true, nil
+	}
+	if len(outcome.screenshot) > 0 || outcome.output != "" {
+		uploadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		outcome.storeBrowserArtifacts(uploadCtx, run)
 	}
 	return true, nil
 }

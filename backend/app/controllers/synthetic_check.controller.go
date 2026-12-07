@@ -394,7 +394,7 @@ func (ctrl *syntheticCheckController) Update(ctx *gin.Context) {
 		return
 	}
 	if wasEnabled && !enabled {
-		if err := transactional.CheckRunRepository.DeleteQueuedByCheck(tx, check.Id); err != nil {
+		if err := transactional.CheckRunRepository.PauseCheck(tx, check.Id); err != nil {
 			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to drop queued runs for paused check: %w", err))
 			return
 		}

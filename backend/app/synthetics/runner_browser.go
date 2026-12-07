@@ -60,25 +60,30 @@ func probeBrowser(ctx context.Context, check *models.SyntheticCheck) Outcome {
 	}
 
 	outcome.ErrorMsg = result.ErrorMsg
-	// On a timed-out run ctx is already expired; the artifacts (especially the
-	// output tail explaining the timeout) must still be storable.
-	storeCtx := context.WithoutCancel(ctx)
-	artifactStamp := time.Now().UTC().UnixNano()
-	if len(result.Screenshot) > 0 {
-		key := fmt.Sprintf("synthetics/%s/%d/%d.png", check.ProjectId, check.Id, artifactStamp)
-		if err := storage.Store.Write(storeCtx, key, result.Screenshot); err != nil {
-			traceway.CaptureException(fmt.Errorf("failed to store check failure screenshot (check=%d): %w", check.Id, err))
-		} else {
-			outcome.ScreenshotKey = key
-		}
-	}
-	if output := strings.TrimSpace(result.Output); output != "" {
-		key := fmt.Sprintf("synthetics/%s/%d/%d.log", check.ProjectId, check.Id, artifactStamp)
-		if err := storage.Store.Write(storeCtx, key, []byte(output)); err != nil {
-			traceway.CaptureException(fmt.Errorf("failed to store check failure output (check=%d): %w", check.Id, err))
-		} else {
-			outcome.OutputKey = key
-		}
-	}
+	outcome.screenshot = result.Screenshot
+	outcome.output = strings.TrimSpace(result.Output)
 	return outcome
+}
+
+func (outcome *Outcome) setBrowserArtifactKeys(run *models.CheckRun) {
+	prefix := fmt.Sprintf("synthetics/%s/%d/%d", run.ProjectId, run.CheckId, run.Id)
+	if len(outcome.screenshot) > 0 {
+		outcome.ScreenshotKey = prefix + ".png"
+	}
+	if outcome.output != "" {
+		outcome.OutputKey = prefix + ".log"
+	}
+}
+
+func (outcome *Outcome) storeBrowserArtifacts(ctx context.Context, run *models.CheckRun) {
+	if len(outcome.screenshot) > 0 {
+		if err := storage.Store.Write(ctx, outcome.ScreenshotKey, outcome.screenshot); err != nil {
+			traceway.CaptureException(fmt.Errorf("failed to store check failure screenshot (check=%d): %w", run.CheckId, err))
+		}
+	}
+	if outcome.output != "" {
+		if err := storage.Store.Write(ctx, outcome.OutputKey, []byte(outcome.output)); err != nil {
+			traceway.CaptureException(fmt.Errorf("failed to store check failure output (check=%d): %w", run.CheckId, err))
+		}
+	}
 }

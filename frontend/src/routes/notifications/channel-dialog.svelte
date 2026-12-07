@@ -23,6 +23,8 @@
 		createdAt: string;
 	}
 
+	const projectId = projectsState.currentProjectId ?? undefined;
+
 	interface Props {
 		open: boolean;
 		channel: NotificationChannel | null;
@@ -79,7 +81,7 @@
 	async function loadEscalationPolicies() {
 		try {
 			const res = await api.get('/escalation-policies', {
-				projectId: projectsState.currentProjectId ?? undefined
+				projectId
 			});
 			escalationPolicies = res.policies || [];
 		} catch {
@@ -259,12 +261,12 @@
 
 			if (isEditing) {
 				await api.put(`/notification-channels/${channel!.id}`, body, {
-					projectId: projectsState.currentProjectId ?? undefined
+					projectId
 				});
 				toast.success('Successfully updated the Channel', { position: 'top-center' });
 			} else {
 				await api.post('/notification-channels', body, {
-					projectId: projectsState.currentProjectId ?? undefined
+					projectId
 				});
 				toast.success('Successfully created the Channel', { position: 'top-center' });
 			}

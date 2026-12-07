@@ -29,8 +29,10 @@
 	let { data } = $props();
 
 	const postMortemId = $derived(data.id);
-	const projectId = $derived(projectsState.currentProjectId);
-	const organizationId = $derived(projectsState.currentProject?.organizationId ?? null);
+	const projectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(projectId));
+
+	const organizationId = $derived(pageProject?.organizationId ?? null);
 	const canWrite = $derived(projectsState.canWriteCurrentProject);
 
 	let loading = $state(true);
@@ -105,7 +107,6 @@
 
 	$effect(() => {
 		void postMortemId;
-		void projectId;
 		void organizationId;
 		untrack(() => loadAll());
 	});

@@ -40,6 +40,9 @@
 		timezone?: string;
 	}
 
+	const pageProjectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(pageProjectId));
+
 	let {
 		occurrence,
 		linkedTrace,
@@ -60,13 +63,11 @@
 	// Every SDK stamps where the app or page was; shown whenever the occurrence carries it.
 	const screen = $derived(screenContext(occurrence.attributes));
 	const screenNoun = $derived(
-		sdkPlatform(projectsState.currentProject?.framework) === 'browser' ? 'Page' : 'Screen'
+		sdkPlatform(pageProject?.framework) === 'browser' ? 'Page' : 'Screen'
 	);
 	const hang = $derived(hangDetails(occurrence.stackTrace, occurrence.attributes));
 	const isFrontend = $derived(
-		projectsState.currentProject?.framework
-			? isFrontendFramework(projectsState.currentProject.framework)
-			: false
+		pageProject?.framework ? isFrontendFramework(pageProject.framework) : false
 	);
 
 	// The clip holds what the SDK uploaded.
@@ -101,15 +102,11 @@
 		timeline = null;
 		if (!id || !isFrontend || !Number.isFinite(at)) return;
 		let cancelled = false;
-		loadSessionTimeline(
-			id,
-			at - 600_000,
-			at + 1_000,
-			projectsState.currentProjectId ?? undefined,
-			'end'
-		).then((result) => {
-			if (!cancelled) timeline = result;
-		});
+		loadSessionTimeline(id, at - 600_000, at + 1_000, pageProjectId ?? undefined, 'end').then(
+			(result) => {
+				if (!cancelled) timeline = result;
+			}
+		);
 		return () => {
 			cancelled = true;
 		};
@@ -146,14 +143,14 @@
 	// The OpenTelemetry SDKs (browser, Flutter, iOS, Android, React Native) report whole sessions, so an occurrence
 	// links to its session page.
 	const hasFullSessions = $derived(
-		!!projectsState.currentProject &&
-			(isBrowserFramework(projectsState.currentProject.framework) ||
-				SDK_CONFIG_FRAMEWORKS.includes(projectsState.currentProject.framework))
+		!!pageProject &&
+			(isBrowserFramework(pageProject.framework) ||
+				SDK_CONFIG_FRAMEWORKS.includes(pageProject.framework))
 	);
 	let captureOpen = $state(false);
 	const canCapture = $derived(
-		!!projectsState.currentProject &&
-			SDK_CONFIG_FRAMEWORKS.includes(projectsState.currentProject.framework) &&
+		!!pageProject &&
+			SDK_CONFIG_FRAMEWORKS.includes(pageProject.framework) &&
 			projectsState.canWriteCurrentProject
 	);
 	const captureTarget = $derived.by(() => {

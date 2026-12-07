@@ -25,6 +25,8 @@
 	import DistributedTraceCard from '$lib/components/distributed-trace/distributed-trace-card.svelte';
 	import TraceLogsPanel from '$lib/components/trace-logs/trace-logs-panel.svelte';
 
+	const pageProjectId = projectsState.currentProjectId;
+
 	let { data } = $props();
 
 	const timezone = $derived(getTimezone());
@@ -293,7 +295,7 @@
 		</Card.Root>
 
 		<TraceLogsPanel
-			projectId={projectsState.currentProjectId ?? ''}
+			projectId={pageProjectId ?? ''}
 			traceId={response.endpoint.traceId}
 			spans={response.spans ?? []}
 			rootSpan={{ spanId: response.endpoint.spanId, name: response.endpoint.endpoint }}

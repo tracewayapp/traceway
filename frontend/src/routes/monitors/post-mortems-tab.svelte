@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import * as Table from '$lib/components/ui/table';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
@@ -32,7 +32,7 @@
 	let total = $state(0);
 	let totalPages = $state(0);
 
-	const projectId = $derived(projectsState.currentProjectId);
+	const projectId = projectsState.currentProjectId;
 	const canWrite = $derived(projectsState.canWriteCurrentProject);
 
 	let createOpen = $state(false);
@@ -67,15 +67,7 @@
 		}
 	}
 
-	$effect(() => {
-		void projectId;
-		untrack(() => {
-			searchQuery = '';
-			tagFilters = [];
-			currentPage = 1;
-			load();
-		});
-	});
+	onMount(load);
 
 	// Tags never contain a comma (the backend strips it on save), so a comma list round-trips.
 	const filterFields: FilterField[] = [

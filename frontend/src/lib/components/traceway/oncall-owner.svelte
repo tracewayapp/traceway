@@ -31,18 +31,17 @@
 </script>
 
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { PhoneCall } from '@lucide/svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
 
 	let oncall = $state<ProjectOncall | null>(null);
 
-	$effect(() => {
+	onMount(() => {
 		const projectId = projectsState.currentProjectId;
 		if (!projectId) return;
 		fetchOncall(projectId).then((res) => {
-			if (projectId === projectsState.currentProjectId) {
-				oncall = res;
-			}
+			oncall = res;
 		});
 	});
 

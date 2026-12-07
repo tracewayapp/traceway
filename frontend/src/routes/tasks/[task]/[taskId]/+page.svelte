@@ -25,6 +25,8 @@
 	import TraceLogsPanel from '$lib/components/trace-logs/trace-logs-panel.svelte';
 	import type { Span, SpanGraphStatus, TraceIdentity } from '$lib/types/spans';
 
+	const pageProjectId = projectsState.currentProjectId;
+
 	type TaskDetailResponse = {
 		spanGraphStatus?: SpanGraphStatus;
 		task: TraceIdentity & {
@@ -292,7 +294,7 @@
 		</Card.Root>
 
 		<TraceLogsPanel
-			projectId={projectsState.currentProjectId ?? ''}
+			projectId={pageProjectId ?? ''}
 			traceId={response.task.traceId}
 			spans={response.spans ?? []}
 			rootSpan={{ spanId: response.task.spanId, name: response.task.taskName }}

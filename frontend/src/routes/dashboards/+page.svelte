@@ -175,6 +175,9 @@
 	let lastUpdated = $state<Date | null>(null);
 
 	let tabsListEl = $state<HTMLElement | null>(null);
+	const pageProjectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(pageProjectId));
+
 	let tabsRowEl = $state<HTMLElement | null>(null);
 	let plusBtnEl = $state<HTMLElement | null>(null);
 	let updatedEl = $state<HTMLElement | null>(null);
@@ -190,8 +193,7 @@
 	let toTime = $state(dateToTimeString(initialRange.to, initialTimezone));
 	const visitorPathsHref = $derived.by(() => {
 		const params = new SvelteURLSearchParams();
-		const projectId = projectsState.currentProjectId;
-		if (projectId) params.set('projectId', projectId);
+		if (pageProjectId) params.set('projectId', pageProjectId);
 		if (selectedPreset) {
 			params.set('preset', selectedPreset);
 		} else {
@@ -217,10 +219,8 @@
 	let releaseScope = $state(page.url.searchParams.get('release')?.trim() ?? '');
 	let osScope = $state(page.url.searchParams.get('os')?.trim() ?? '');
 	let countryScope = $state(page.url.searchParams.get('country')?.trim() ?? '');
-	const isClientProject = $derived(
-		!!projectsState.currentProject && isFrontendFramework(projectsState.currentProject.framework)
-	);
-	const scopeMetrics = $derived(clientScopeMetrics(projectsState.currentProject?.framework));
+	const isClientProject = $derived(!!pageProject && isFrontendFramework(pageProject.framework));
+	const scopeMetrics = $derived(clientScopeMetrics(pageProject?.framework));
 	const scopeTagFilters = $derived.by((): Record<string, string> => {
 		const filters: Record<string, string> = {};
 		if (serverScope) filters.server_name = serverScope;
@@ -247,11 +247,10 @@
 	// Countries only show up where the deployment resolves them, so the field waits for one.
 	let countriesSeen = $state(false);
 	$effect(() => {
-		const projectId = projectsState.currentProjectId;
 		countriesSeen = false;
-		if (!projectId || !isClientProject) return;
-		void loadDimensionValues(projectId, scopeMetrics, 'country').then((options) => {
-			if (projectsState.currentProjectId === projectId) countriesSeen = options.length > 0;
+		if (!pageProjectId || !isClientProject) return;
+		void loadDimensionValues(pageProjectId, scopeMetrics, 'country').then((options) => {
+			countriesSeen = options.length > 0;
 		});
 	});
 
@@ -262,8 +261,7 @@
 			label,
 			options: [],
 			searchable: true,
-			loadOptions: () =>
-				loadDimensionValues(projectsState.currentProjectId ?? '', scopeMetrics, dimension)
+			loadOptions: () => loadDimensionValues(pageProjectId ?? '', scopeMetrics, dimension)
 		};
 	}
 
@@ -286,11 +284,7 @@
 						mono: true,
 						hint: 'Instances that reported in the time range.',
 						loadOptions: () =>
-							loadInstances(
-								projectsState.currentProjectId ?? '',
-								getFromDateTimeUTC(),
-								getToDateTimeUTC()
-							)
+							loadInstances(pageProjectId ?? '', getFromDateTimeUTC(), getToDateTimeUTC())
 					}
 				]
 	);
@@ -377,7 +371,7 @@
 		listError = '';
 		try {
 			const response = await api.get('/dashboards', {
-				projectId: projectsState.currentProjectId ?? undefined
+				projectId: pageProjectId ?? undefined
 			});
 			dashboards = response.dashboards || [];
 			if (dashboards.length > 0 && !dashboards.some((d) => String(d.id) === activeTabId)) {
@@ -399,7 +393,7 @@
 		loadError = '';
 		try {
 			const result = await api.get(`/dashboards/${dashboardId}`, {
-				projectId: projectsState.currentProjectId ?? undefined
+				projectId: pageProjectId ?? undefined
 			});
 			if (seq !== loadSeq) return;
 			activeDashboard = {
@@ -476,9 +470,7 @@
 	const canInstallDefaultDashboard = $derived(
 		isClientProject && projectsState.canWriteCurrentProject
 	);
-	const defaultDashboard = $derived(
-		defaultClientDashboard(projectsState.currentProject?.framework)
-	);
+	const defaultDashboard = $derived(defaultClientDashboard(pageProject?.framework));
 	let installingDefaults = $state(false);
 
 	async function installDefaultDashboards() {
@@ -487,7 +479,7 @@
 			await api.post(
 				'/dashboards/populate-defaults',
 				{},
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			toast.success('Successfully created the Dashboard', { position: 'top-center' });
 			await loadDashboards();
@@ -510,7 +502,7 @@
 			await api.put(
 				'/dashboards/reorder',
 				{ dashboardIds },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 		} catch (e) {
 			dashboards = previous;
@@ -528,7 +520,7 @@
 			const dashboard = await api.post(
 				'/dashboards',
 				{ name: newName },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			toast.success('Successfully created the Dashboard', { position: 'top-center' });
 			showCreateDialog = false;
@@ -560,7 +552,7 @@
 			await api.put(
 				`/dashboards/${activeDashboard.id}`,
 				{ name: renameName },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			toast.success('Successfully updated the Dashboard', { position: 'top-center' });
 			showRenameDialog = false;
@@ -583,7 +575,7 @@
 		deleteError = '';
 		try {
 			await api.delete(`/dashboards/${activeDashboard.id}`, {
-				projectId: projectsState.currentProjectId ?? undefined
+				projectId: pageProjectId ?? undefined
 			});
 			showDeleteDialog = false;
 			activeTabId = '';
@@ -601,16 +593,13 @@
 	}
 
 	async function removeFromProject() {
-		if (!activeDashboard || !projectsState.currentProjectId) return;
+		if (!activeDashboard || !pageProjectId) return;
 		removing = true;
 		removeError = '';
 		try {
-			await api.delete(
-				`/dashboards/${activeDashboard.id}/apply/${projectsState.currentProjectId}`,
-				{
-					projectId: projectsState.currentProjectId ?? undefined
-				}
-			);
+			await api.delete(`/dashboards/${activeDashboard.id}/apply/${pageProjectId}`, {
+				projectId: pageProjectId ?? undefined
+			});
 			showRemoveDialog = false;
 			activeTabId = '';
 			activeDashboard = null;
@@ -671,7 +660,7 @@
 					description: document.description ?? '',
 					definition: { schemaVersion: 1, widgets: document.widgets ?? [] }
 				},
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			toast.success('Successfully updated the Dashboard', { position: 'top-center' });
 			showJsonDialog = false;
@@ -702,7 +691,7 @@
 		if (!activeDashboard) return;
 		try {
 			const doc = await api.get(`/dashboards/${activeDashboard.id}/export`, {
-				projectId: projectsState.currentProjectId ?? undefined
+				projectId: pageProjectId ?? undefined
 			});
 			const slug = activeDashboard.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 			downloadJson(`${slug || 'dashboard'}.dashboard.json`, doc);
@@ -731,7 +720,7 @@
 			await api.put(
 				`/dashboards/${activeDashboard.id}/apply`,
 				{ projectIds },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			toast.success('Successfully updated the Dashboard', { position: 'top-center' });
 			showApplyDialog = false;
@@ -778,7 +767,7 @@
 			const result = await api.post(
 				'/dashboards/import',
 				{ data: parsed },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			const count = (result.dashboards ?? []).length;
 			toast.success(`Successfully imported ${count} Dashboard${count === 1 ? '' : 's'}`);
@@ -813,7 +802,7 @@
 			const result = await api.post(
 				'/dashboards/import/grafana',
 				{ grafana: parsed },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			toast.success('Successfully imported the Dashboard');
 			grafanaWarnings = result.warnings ?? [];
@@ -877,7 +866,7 @@
 		try {
 			const discoverResponse = await api.get(
 				`/metrics/discover?from=${getFromDateTimeUTC()}&to=${getToDateTimeUTC()}`,
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			availableMetrics = discoverResponse.metrics || [];
 		} catch {
@@ -935,7 +924,7 @@
 		deleteWidgetError = '';
 		try {
 			await api.delete(`/dashboards/${activeDashboard.id}/widgets/${deletingWidget.id}`, {
-				projectId: projectsState.currentProjectId ?? undefined
+				projectId: pageProjectId ?? undefined
 			});
 			showDeleteWidgetDialog = false;
 			deletingWidget = null;
@@ -961,7 +950,7 @@
 			await api.put(
 				`/dashboards/${activeDashboard.id}/widgets/${target.id}/star`,
 				{},
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 		} catch (e) {
 			target.isStarred = previous;
@@ -982,7 +971,7 @@
 			await api.put(
 				`/dashboards/${activeDashboard.id}/widgets/reorder`,
 				{ widgetIds },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 		} catch (e) {
 			for (const w of activeDashboard.widgets) {
@@ -1005,7 +994,7 @@
 					widgetType: widget.widgetType,
 					config: widget.config
 				},
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 			toast.success('Successfully duplicated the Widget');
 			await loadDashboardWidgets(activeTabId);
@@ -1026,7 +1015,7 @@
 			await api.put(
 				`/dashboards/${activeDashboard.id}/widgets/${widget.id}`,
 				{ title: target.title, widgetType: target.widgetType, config: target.config },
-				{ projectId: projectsState.currentProjectId ?? undefined }
+				{ projectId: pageProjectId ?? undefined }
 			);
 		} catch (e) {
 			target.config = previousConfig;
@@ -1047,12 +1036,12 @@
 		try {
 			if (editingWidget?.id) {
 				await api.put(`/dashboards/${activeDashboard.id}/widgets/${editingWidget.id}`, data, {
-					projectId: projectsState.currentProjectId ?? undefined
+					projectId: pageProjectId ?? undefined
 				});
 				toast.success('Successfully updated the Widget', { position: 'top-center' });
 			} else {
 				await api.post(`/dashboards/${activeDashboard.id}/widgets`, data, {
-					projectId: projectsState.currentProjectId ?? undefined
+					projectId: pageProjectId ?? undefined
 				});
 				toast.success('Successfully created the Widget', { position: 'top-center' });
 			}
@@ -1159,7 +1148,7 @@
 <div class="space-y-4">
 	<PageHeader title="Dashboards">
 		{#snippet actions()}
-			{#if projectsState.currentProject && isBrowserFramework(projectsState.currentProject.framework)}
+			{#if pageProject && isBrowserFramework(pageProject.framework)}
 				<Button variant="outline" href={visitorPathsHref}>
 					<Route class="size-4" />
 					Visitor Paths
@@ -1566,10 +1555,10 @@
 	</AlertDialog.Content>
 </AlertDialog.Root>
 
-{#if showShareDialog && projectsState.currentProjectId && projectsState.canWriteCurrentProject}
+{#if showShareDialog && pageProjectId && projectsState.canWriteCurrentProject}
 	<ShareDashboardDialog
 		dashboardId={activeTabId}
-		projectId={projectsState.currentProjectId}
+		projectId={pageProjectId}
 		tagFilters={scopeTagFilters}
 		onClose={() => (showShareDialog = false)}
 	/>
@@ -1605,7 +1594,7 @@
 						}}
 					/>
 					<span class="text-sm">{project.name}</span>
-					{#if project.id === projectsState.currentProjectId}
+					{#if project.id === pageProjectId}
 						<span class="text-xs text-muted-foreground">(current)</span>
 					{/if}
 				</label>

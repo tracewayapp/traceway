@@ -27,6 +27,9 @@ vi.mock('$lib/state/projects.svelte', async (importOriginal) => ({
 	projectsState: {
 		currentProjectId: 'project-1',
 		currentProject: { id: 'project-1', framework: 'react' },
+		findProject(id: string) {
+			return this.currentProject.id === id ? this.currentProject : undefined;
+		},
 		canWriteCurrentProject: false
 	}
 }));

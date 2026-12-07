@@ -21,6 +21,8 @@
 	import ResolvePageDialog from './resolve-page-dialog.svelte';
 	import EscalationChain from '$lib/components/traceway/escalation-chain.svelte';
 
+	const projectId = projectsState.currentProjectId ?? undefined;
+
 	interface Props {
 		open: boolean;
 		pageId: number | null;
@@ -79,7 +81,7 @@
 		loading = true;
 		try {
 			const res = await api.get(`/pages/${id}`, {
-				projectId: projectsState.currentProjectId ?? undefined
+				projectId
 			});
 			if (seq !== loadSeq) return;
 			detail = res;

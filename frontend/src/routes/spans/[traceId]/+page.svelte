@@ -18,6 +18,8 @@
 	import TraceLogsPanel from '$lib/components/trace-logs/trace-logs-panel.svelte';
 	import type { Span, SpanAttributes, SpanGraphStatus } from '$lib/types/spans';
 
+	const pageProjectId = projectsState.currentProjectId;
+
 	let { data } = $props();
 
 	type SpanTraceResponse = {
@@ -169,7 +171,7 @@
 		{#if spans.length > 0}
 			<TraceLogsPanel
 				wholeTrace
-				projectId={projectsState.currentProjectId ?? ''}
+				projectId={pageProjectId ?? ''}
 				traceId={data.traceId}
 				{spans}
 				traceRecordedAt={data.at ?? spans[0]?.recordedAt ?? summary.startTime}

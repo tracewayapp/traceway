@@ -2,8 +2,8 @@ apiVersion: v2
 name: traceway
 description: Error tracking and monitoring for Go applications
 type: application
-version: 2.1.4
-appVersion: "2.1.4"
+version: 2.1.5
+appVersion: "2.1.5"
 keywords:
   - monitoring
   - error-tracking

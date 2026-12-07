@@ -216,6 +216,7 @@
 		<Card.Content class="p-0">
 			{#key recordingEvents}
 				<SessionReplay
+					issueClip
 					bind:this={replayRef}
 					events={recordingEvents}
 					startedAt={timelineOrigin}

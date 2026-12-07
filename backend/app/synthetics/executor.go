@@ -36,8 +36,8 @@ func Stop(ctx context.Context) {
 	stopping.Store(true)
 	released := make(chan struct{})
 	go func() {
-		defer traceway.Recover()
 		defer close(released)
+		defer traceway.Recover()
 		claimMu.Lock()
 		defer claimMu.Unlock()
 		if ctx.Err() != nil {

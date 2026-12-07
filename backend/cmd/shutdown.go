@@ -16,32 +16,48 @@ import (
 // Shutdown is the work a stopping process must not skip. The server has no
 // graceful shutdown of its own: it hands its SLO shards to the instances that
 // remain and its claimed synthetic runs back to the queue, writes the client
-// metric cells that live only in memory, and flushes self-monitoring last so
-// the telemetry of the rest is exported too.
+// metric cells that live only in memory, and flushes self-monitoring.
 func Shutdown(ctx context.Context) {
-	runShutdownWorkers(ctx, slo.Stop, synthetics.Stop, func(ctx context.Context) {
+	runShutdownWorkers(ctx, traceway.Shutdown, slo.Stop, synthetics.Stop, func(ctx context.Context) {
 		_ = services.ClientMetrics().Flush(ctx)
 	})
-	_ = traceway.Shutdown(ctx)
 }
 
-// Start independent handoffs together. With a caller deadline, leave half the
-// remaining time for self-monitoring, even if a worker is stuck on a mutex.
-func runShutdownWorkers(ctx context.Context, workers ...func(context.Context)) {
-	if deadline, ok := ctx.Deadline(); ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
-		defer cancel()
-	}
-	done := make(chan struct{}, len(workers))
-	for _, worker := range workers {
+// Flush after the handoffs when possible. Halfway to the caller's deadline,
+// start the flush alongside any remaining work so each can still finish.
+func runShutdownWorkers(ctx context.Context, flush func(context.Context) error, workers ...func(context.Context)) {
+	done := make(chan struct{}, len(workers)+1)
+	start := func(work func(context.Context)) {
 		go func() {
-			defer traceway.Recover()
 			defer func() { done <- struct{}{} }()
-			worker(ctx)
+			defer traceway.Recover()
+			work(ctx)
 		}()
 	}
-	for range workers {
+	for _, worker := range workers {
+		start(worker)
+	}
+	var flushAt <-chan time.Time
+	if deadline, ok := ctx.Deadline(); ok {
+		timer := time.NewTimer(time.Until(deadline) / 2)
+		defer timer.Stop()
+		flushAt = timer.C
+	}
+	pending := len(workers)
+handoffs:
+	for pending > 0 {
+		select {
+		case <-done:
+			pending--
+		case <-flushAt:
+			break handoffs
+		case <-ctx.Done():
+			return
+		}
+	}
+
+	start(func(ctx context.Context) { _ = flush(ctx) })
+	for range pending + 1 {
 		select {
 		case <-done:
 		case <-ctx.Done():

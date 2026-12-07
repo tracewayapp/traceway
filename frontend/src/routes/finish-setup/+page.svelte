@@ -18,7 +18,7 @@
 	import { authState } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
-	import { consumeSsoReturnTo, gotoHref, safeLocalPath } from '$lib/utils/navigation';
+	import { consumeSsoReturnTo, gotoHref, accessibleReturnPath } from '$lib/utils/navigation';
 	import SetupProjectsStep from '$lib/components/setup/setup-projects-step.svelte';
 	import SignupExtensionSlot from '$lib/components/signup-extension-slot.svelte';
 
@@ -61,7 +61,7 @@
 			authState.setOrganizations(data.organizations || []);
 			projectsState.setProjects(data.projects ?? []);
 			newOrgId = data.organizations?.[0]?.id ?? null;
-			returnTo = safeLocalPath(consumeSsoReturnTo());
+			returnTo = accessibleReturnPath(consumeSsoReturnTo(), data.projects ?? []);
 
 			if (newOrgId === null) {
 				gotoHref(returnTo);

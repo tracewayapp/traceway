@@ -38,7 +38,10 @@
 
 	let { data } = $props();
 
-	const organizationId = $derived(projectsState.currentProject?.organizationId ?? null);
+	const pageProjectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(pageProjectId));
+
+	const organizationId = $derived(pageProject?.organizationId ?? null);
 	const canManage = $derived(projectsState.canManageCurrentProject);
 
 	let statusPageName = $state('');

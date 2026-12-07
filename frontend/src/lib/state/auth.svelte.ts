@@ -20,6 +20,7 @@ function readStoredToken(): string | null {
 }
 
 class AuthState {
+	explicitlyLoggedOut = false;
 	token = $state<string | null>(readStoredToken());
 	organizations = $state<UserOrganizationResponse[]>(
 		JSON.parse(dashboardStorage()?.getItem('USER_ORGANIZATIONS') || '[]')
@@ -47,6 +48,7 @@ class AuthState {
 	}
 
 	setToken(token: string) {
+		this.explicitlyLoggedOut = false;
 		this.token = token;
 	}
 
@@ -81,7 +83,8 @@ class AuthState {
 		}
 	}
 
-	logout() {
+	logout(reason: 'explicit' | 'session' = 'session') {
+		this.explicitlyLoggedOut = reason === 'explicit';
 		this.token = null;
 		this.organizations = [];
 		clearNavDepth();

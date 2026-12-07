@@ -405,7 +405,6 @@
 
 	$effect(() => {
 		void data.endpoint;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			transactions = [];
 			stats = null;

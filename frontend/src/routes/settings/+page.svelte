@@ -36,11 +36,14 @@
 
 	let selectedOrgId = $state<number | null>(null);
 
+	const pageProjectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(pageProjectId));
+
 	const currentOrganizationId = $derived.by(() => {
 		if (selectedOrgId !== null && manageableOrgs.some((o) => o.id === selectedOrgId)) {
 			return selectedOrgId;
 		}
-		const projectOrgId = projectsState.currentProject?.organizationId;
+		const projectOrgId = pageProject?.organizationId;
 		if (projectOrgId && manageableOrgs.some((o) => o.id === projectOrgId)) {
 			return projectOrgId;
 		}

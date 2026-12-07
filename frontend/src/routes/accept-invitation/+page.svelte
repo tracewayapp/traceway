@@ -38,6 +38,7 @@
 	let success = $state(false);
 
 	const token = $derived(page.url.searchParams.get('token'));
+	const invitationEndpoint = $derived(`/api/invitations/${encodeURIComponent(token ?? '')}`);
 
 	onMount(async () => {
 		if (!token) {
@@ -47,7 +48,7 @@
 		}
 
 		try {
-			const response = await fetch(`/api/invitations/${token}`);
+			const response = await fetch(invitationEndpoint);
 
 			if (!response.ok) {
 				const data = await response.json();
@@ -77,7 +78,7 @@
 		error = '';
 
 		try {
-			const response = await fetch(`/api/invitations/${token}/accept`, {
+			const response = await fetch(`${invitationEndpoint}/accept`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ name, password })
@@ -108,7 +109,7 @@
 		error = '';
 
 		try {
-			const response = await fetch(`/api/invitations/${token}/accept-existing`, {
+			const response = await fetch(`${invitationEndpoint}/accept-existing`, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
@@ -133,7 +134,7 @@
 	}
 
 	function handleLoginRedirect() {
-		const returnTo = encodeURIComponent(`/accept-invitation?token=${token}`);
+		const returnTo = encodeURIComponent(page.url.pathname + page.url.search);
 		gotoHref(`/login?returnTo=${returnTo}`);
 	}
 

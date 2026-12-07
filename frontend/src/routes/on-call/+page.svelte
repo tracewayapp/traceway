@@ -58,11 +58,14 @@
 		projectsState.selectProject(initialProjectParam);
 	}
 
+	const pageProjectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(pageProjectId));
+
 	const currentOrganizationId = $derived.by(() => {
 		if (selectedOrgId !== null && orgs.some((o) => o.id === selectedOrgId)) {
 			return selectedOrgId;
 		}
-		const projectOrgId = projectsState.currentProject?.organizationId;
+		const projectOrgId = pageProject?.organizationId;
 		if (projectOrgId && orgs.some((o) => o.id === projectOrgId)) {
 			return projectOrgId;
 		}

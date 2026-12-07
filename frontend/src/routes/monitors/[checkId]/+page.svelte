@@ -4,11 +4,11 @@
 	import MonitorDetail from './monitor-detail.svelte';
 
 	let { data }: { data: PageData } = $props();
-	const projectId = $derived(projectsState.currentProjectId);
+	const projectId = projectsState.currentProjectId;
 </script>
 
 {#if projectId}
-	{#key projectId + '/' + data.checkId}
+	{#key data.checkId}
 		<MonitorDetail {projectId} checkId={data.checkId} />
 	{/key}
 {/if}

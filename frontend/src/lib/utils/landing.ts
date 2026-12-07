@@ -47,5 +47,12 @@ export function authenticatedLandingPath(
 	projects: LandingProject[]
 ): string {
 	const requestedPath = safeLocalPath(returnTo);
-	return requestedPath === '/' ? defaultAuthenticatedPath(organizations, projects) : requestedPath;
+	const projectId = new URL(requestedPath, 'http://localhost').searchParams.get('projectId');
+	if (
+		requestedPath === '/' ||
+		(projectId && !projects.some((project) => project.id === projectId))
+	) {
+		return defaultAuthenticatedPath(organizations, projects);
+	}
+	return requestedPath;
 }

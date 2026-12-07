@@ -77,8 +77,26 @@ describe('authenticatedLandingPath', () => {
 	});
 
 	it('preserves a safe explicit destination', () => {
-		expect(authenticatedLandingPath('/issues?projectId=one', [{ id: 10 }], [])).toBe(
-			'/issues?projectId=one'
+		expect(
+			authenticatedLandingPath(
+				'/issues?projectId=one',
+				[{ id: 10 }],
+				[{ id: 'one', organizationId: 10 }]
+			)
+		).toBe('/issues?projectId=one');
+	});
+
+	it('uses the account landing page for an inaccessible project', () => {
+		const path = '/issues?projectId=previous&preset=24h';
+		expect(authenticatedLandingPath(path, [{ id: 10 }], [{ id: 'mine', organizationId: 10 }])).toBe(
+			'/?projectId=mine'
+		);
+		expect(authenticatedLandingPath(path, [], [])).toBe('/setup');
+	});
+
+	it('preserves a device approval link without a project', () => {
+		expect(authenticatedLandingPath('/device?user_code=1234', [], [])).toBe(
+			'/device?user_code=1234'
 		);
 	});
 });

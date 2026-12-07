@@ -137,7 +137,6 @@
 
 	$effect(() => {
 		void conversationId;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			response = null;
 			loadData();

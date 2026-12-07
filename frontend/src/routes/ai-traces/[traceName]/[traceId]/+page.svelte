@@ -107,7 +107,6 @@
 	$effect(() => {
 		void data.traceId;
 		void data.recordedAt;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			response = null;
 			showRawJson = false;

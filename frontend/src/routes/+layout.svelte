@@ -164,9 +164,10 @@
 	$effect(() => {
 		if (!authState.isAuthenticated && !isPublicPath(page.url.pathname)) {
 			const returnTo = page.url.pathname + page.url.search;
-			const login = authState.explicitlyLoggedOut
-				? '/login'
-				: `/login?returnTo=${encodeURIComponent(returnTo)}`;
+			const login =
+				authState.explicitlyLoggedOut || returnTo === '/'
+					? '/login'
+					: `/login?returnTo=${encodeURIComponent(returnTo)}`;
 			authState.explicitlyLoggedOut = false;
 			gotoHref(login, { replaceState: true });
 		}
@@ -421,7 +422,7 @@
 				>
 					{@render contextNotices()}
 					{#if projectViewAvailable}
-						{#key page.url.searchParams.get('projectId') ?? projectsState.currentProjectId}
+						{#key isOrganizationPath(page.url.pathname) ? 'organization' : (page.url.searchParams.get('projectId') ?? projectsState.currentProjectId)}
 							{@render children()}
 						{/key}
 					{:else}

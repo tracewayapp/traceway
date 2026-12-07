@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
 		Bookmark,
@@ -81,8 +82,7 @@
 		}
 	}
 
-	$effect(() => {
-		void projectsState.currentProjectId;
+	onMount(() => {
 		loadFilters();
 	});
 

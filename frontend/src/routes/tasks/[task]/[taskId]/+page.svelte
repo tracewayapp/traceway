@@ -95,7 +95,6 @@
 	$effect(() => {
 		void data.taskId;
 		void data.recordedAt;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			response = null;
 			loadData();

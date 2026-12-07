@@ -37,7 +37,7 @@
 	let confirmPassword = $state('');
 	let success = $state(false);
 
-	const token = $derived(page.params.token ?? page.url.searchParams.get('token'));
+	const token = $derived(page.url.searchParams.get('token'));
 	const invitationEndpoint = $derived(`/api/invitations/${encodeURIComponent(token ?? '')}`);
 
 	onMount(async () => {

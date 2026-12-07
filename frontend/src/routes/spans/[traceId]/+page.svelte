@@ -87,7 +87,7 @@
 	}
 
 	$effect(() => {
-		const identity = [data.traceId, data.at, projectsState.currentProjectId];
+		const identity = [data.traceId, data.at];
 		if (identity[0]) untrack(loadData);
 		return () => {
 			generation++;

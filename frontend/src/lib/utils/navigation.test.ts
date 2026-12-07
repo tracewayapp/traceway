@@ -103,6 +103,32 @@ describe('authenticatedLandingPath', () => {
 		expect(accessibleReturnPath('/device?user_code=1234', [])).toBe('/device?user_code=1234');
 	});
 
+	it('rejects return paths that leave the dashboard', () => {
+		for (const path of [
+			'//evil.example.com',
+			'/\\evil.example.com',
+			'/%2F/evil.example.com',
+			'/%5Cevil.example.com',
+			'/.//evil.example.com',
+			'/\t/evil.example.com',
+			'https://evil.example.com/',
+			'issues',
+			'/%E0%A4%A'
+		])
+			expect(accessibleReturnPath(path, []), path).toBe('/');
+	});
+
+	it('keeps escaped query values and matches project ids regardless of case', () => {
+		const projects = [{ id: '0a1b2c3d-0000-4000-8000-000000000001', organizationId: 10 }];
+		expect(accessibleReturnPath('/logs?search=a%26b', projects)).toBe('/logs?search=a%26b');
+		expect(
+			accessibleReturnPath(
+				'/issues?projectId=0A1B2C3D-0000-4000-8000-000000000001&search=a%26b',
+				projects
+			)
+		).toBe('/issues?projectId=0a1b2c3d-0000-4000-8000-000000000001&search=a%26b');
+	});
+
 	it('lands a multi-project account on its organization for a stale return link', () => {
 		expect(
 			authenticatedLandingPath(

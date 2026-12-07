@@ -7,18 +7,26 @@ export interface LandingProject {
 	organizationId: number | null;
 }
 
-export function safeLocalPath(raw: string | null): string {
+export function accessibleReturnPath(raw: string | null, projects: LandingProject[]): string {
 	if (!raw) return '/';
-	let decoded: string;
 	try {
-		decoded = decodeURIComponent(raw);
+		const decoded = decodeURIComponent(raw);
+		if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.startsWith('/\\')) {
+			return '/';
+		}
+		const base = 'http://localhost';
+		const url = new URL(decoded, base);
+		const projectId = url.searchParams.get('projectId');
+		if (
+			url.origin !== base ||
+			(projectId && !projects.some((project) => project.id === projectId))
+		) {
+			return '/';
+		}
+		return decoded;
 	} catch {
 		return '/';
 	}
-	if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.startsWith('/\\')) {
-		return '/';
-	}
-	return decoded;
 }
 
 export function defaultAuthenticatedPath(
@@ -46,13 +54,6 @@ export function authenticatedLandingPath(
 	organizations: LandingOrganization[],
 	projects: LandingProject[]
 ): string {
-	const requestedPath = safeLocalPath(returnTo);
-	const projectId = new URL(requestedPath, 'http://localhost').searchParams.get('projectId');
-	if (
-		requestedPath === '/' ||
-		(projectId && !projects.some((project) => project.id === projectId))
-	) {
-		return defaultAuthenticatedPath(organizations, projects);
-	}
-	return requestedPath;
+	const requestedPath = accessibleReturnPath(returnTo, projects);
+	return requestedPath === '/' ? defaultAuthenticatedPath(organizations, projects) : requestedPath;
 }

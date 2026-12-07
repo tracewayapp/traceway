@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 const goto = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto }));
 
-import { authenticatedLandingPath, defaultAuthenticatedPath } from './landing';
+import {
+	accessibleReturnPath,
+	authenticatedLandingPath,
+	defaultAuthenticatedPath
+} from './landing';
 import { gotoHref } from './navigation';
 
 describe('gotoHref', () => {
@@ -92,6 +96,24 @@ describe('authenticatedLandingPath', () => {
 			'/?projectId=mine'
 		);
 		expect(authenticatedLandingPath(path, [], [])).toBe('/setup');
+	});
+
+	it('discards an inaccessible SSO return path before first-project setup', () => {
+		expect(accessibleReturnPath('/issues?projectId=previous', [])).toBe('/');
+		expect(accessibleReturnPath('/device?user_code=1234', [])).toBe('/device?user_code=1234');
+	});
+
+	it('lands a multi-project account on its organization for a stale return link', () => {
+		expect(
+			authenticatedLandingPath(
+				'/issues?projectId=previous',
+				[{ id: 20 }],
+				[
+					{ id: 'api', organizationId: 20 },
+					{ id: 'web', organizationId: 20 }
+				]
+			)
+		).toBe('/organization?organizationId=20');
 	});
 
 	it('preserves a device approval link without a project', () => {

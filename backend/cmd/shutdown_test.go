@@ -7,38 +7,65 @@ import (
 	"time"
 )
 
-func TestShutdownWorkersAllowHandoffWhileAnotherWorkerBlocks(t *testing.T) {
+func TestShutdownWorkersFlushLast(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		start := time.Now()
 		blocked := make(chan struct{})
 		released := make(chan struct{})
-		saved := make(chan struct{})
-		runShutdownWorkers(ctx, func(context.Context) error {
+		reported := make(chan struct{})
+		snapshot := make(chan struct{})
+		drains := 0
+		drain := func(context.Context) { drains++ }
+		runShutdownWorkers(ctx, drain, func(context.Context) { close(snapshot) }, func(ctx context.Context) error {
 			select {
 			case <-released:
 			default:
-				t.Error("blocked worker prevented claim release")
+				t.Fatal("blocked worker prevented handoff")
 			}
-			if elapsed := time.Since(start); elapsed != 2*time.Second {
-				t.Errorf("final flush started after %s, want 2s", elapsed)
+			select {
+			case <-reported:
+			default:
+				t.Fatal("final export started before the handoff reported its result")
+			}
+			if drains != 2 {
+				t.Fatalf("client metric drains = %d, want 2", drains)
+			}
+			if ctx.Err() != nil {
+				t.Fatal("no time left for final export")
 			}
 			return nil
-		}, func(workerCtx context.Context) {
+		}, func(ctx context.Context) {
 			close(blocked)
-			time.Sleep(3 * time.Second)
-			if workerCtx.Err() == nil {
-				close(saved)
+			<-snapshot
+			time.Sleep(2 * time.Second)
+			if ctx.Err() == nil {
+				close(reported)
 			}
 		}, func(context.Context) {
 			<-blocked
 			close(released)
 		})
-		select {
-		case <-saved:
-		default:
-			t.Fatal("shutdown cut off a worker that could finish within the deadline")
-		}
 	})
+}
+
+func TestShutdownFlushesOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	quit := make(chan struct{})
+	defer close(quit)
+	called := false
+	runShutdownWorkers(ctx, func(context.Context) {}, func(context.Context) {}, func(ctx context.Context) error {
+		called = true
+		if _, bounded := ctx.Deadline(); ctx.Err() != nil || !bounded {
+			t.Fatal("final export needs a live, bounded context")
+		}
+		return nil
+	}, func(context.Context) {
+		cancel()
+		<-quit
+	})
+	if !called {
+		t.Fatal("cancellation skipped final export")
+	}
 }

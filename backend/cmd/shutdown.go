@@ -18,15 +18,24 @@ import (
 // remain and its claimed synthetic runs back to the queue, writes the client
 // metric cells that live only in memory, and flushes self-monitoring.
 func Shutdown(ctx context.Context) {
-	runShutdownWorkers(ctx, traceway.Shutdown, slo.Stop, synthetics.Stop, func(ctx context.Context) {
-		_ = services.ClientMetrics().Flush(ctx)
-	})
+	drain := func(ctx context.Context) { _ = services.ClientMetrics().Flush(ctx) }
+	runShutdownWorkers(ctx, drain, traceway.ForceFlush, traceway.Shutdown, slo.Stop, synthetics.Stop)
 }
 
-// Flush after the handoffs when possible. Halfway to the caller's deadline,
-// start the flush alongside any remaining work so each can still finish.
-func runShutdownWorkers(ctx context.Context, flush func(context.Context) error, workers ...func(context.Context)) {
-	done := make(chan struct{}, len(workers)+1)
+// A slow handoff gets the whole caller budget. Export a snapshot halfway
+// through, then shut the providers down after the handoffs or on cancellation.
+func runShutdownWorkers(ctx context.Context, drain, flush func(context.Context), shutdown func(context.Context) error, workers ...func(context.Context)) {
+	defer func() {
+		flushCtx := ctx
+		if _, bounded := ctx.Deadline(); !bounded && ctx.Err() != nil {
+			// A cancel-only embedding caller gave no final-export deadline.
+			var cancel context.CancelFunc
+			flushCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+		}
+		_ = shutdown(flushCtx)
+	}()
+	done := make(chan struct{}, len(workers)+2)
 	start := func(work func(context.Context)) {
 		go func() {
 			defer func() { done <- struct{}{} }()
@@ -34,32 +43,32 @@ func runShutdownWorkers(ctx context.Context, flush func(context.Context) error, 
 			work(ctx)
 		}()
 	}
-	for _, worker := range workers {
-		start(worker)
+	start(drain)
+	for _, work := range workers {
+		start(work)
 	}
-	var flushAt <-chan time.Time
+	var midpoint <-chan time.Time
 	if deadline, ok := ctx.Deadline(); ok {
 		timer := time.NewTimer(time.Until(deadline) / 2)
 		defer timer.Stop()
-		flushAt = timer.C
+		midpoint = timer.C
 	}
-	pending := len(workers)
-handoffs:
+	pending := len(workers) + 1
+	finalDrain := true
 	for pending > 0 {
 		select {
 		case <-done:
 			pending--
-		case <-flushAt:
-			break handoffs
-		case <-ctx.Done():
-			return
-		}
-	}
-
-	start(func(ctx context.Context) { _ = flush(ctx) })
-	for range pending + 1 {
-		select {
-		case <-done:
+			if pending == 0 && finalDrain && ctx.Err() == nil {
+				// Ingest can still buffer cells during the handoffs.
+				finalDrain = false
+				pending++
+				start(drain)
+			}
+		case <-midpoint:
+			midpoint = nil
+			pending++
+			start(flush)
 		case <-ctx.Done():
 			return
 		}

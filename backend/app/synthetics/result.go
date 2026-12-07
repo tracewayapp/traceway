@@ -28,6 +28,8 @@ type Outcome struct {
 	TlsDaysRemaining int
 	ExecutedBy       string
 	ExecutedAt       time.Time
+	screenshot       []byte
+	output           string
 }
 
 // ProcessOutcome commits the monitor, incident, alert scheduling and claim
@@ -160,6 +162,9 @@ func ProcessOutcome(ctx context.Context, run *models.CheckRun, claimedBy string,
 	}
 	atomic.AddUint64(&executedTotal, 1)
 
+	if len(outcome.screenshot) > 0 || outcome.output != "" {
+		outcome.storeBrowserArtifacts(context.WithoutCancel(ctx), run)
+	}
 	insertErr := telemetry.CheckResultRepository.Insert(ctx, telemetry.CheckResult{
 		ProjectId:        run.ProjectId,
 		CheckId:          run.CheckId,

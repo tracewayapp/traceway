@@ -75,7 +75,7 @@ func (r *checkRunRepository) Delete(tx *sql.Tx, id int) error {
 func (r *checkRunRepository) DeleteClaimedBy(tx *sql.Tx, id int, claimedBy string) (bool, error) {
 	query, args, err := lit.ParseNamedQuery(
 		db.Driver,
-		"DELETE FROM check_runs WHERE id = :id AND status = 'claimed' AND claimed_by = :claimed_by",
+		"DELETE FROM check_runs WHERE id = :id AND status IN ('claimed', 'queued') AND claimed_by <> '' AND claimed_by = :claimed_by",
 		lit.P{"id": id, "claimed_by": claimedBy},
 	)
 	if err != nil {
@@ -92,10 +92,15 @@ func (r *checkRunRepository) DeleteClaimedBy(tx *sql.Tx, id int, claimedBy strin
 	return affected > 0, nil
 }
 
-// DeleteQueuedByCheck drops not-yet-claimed runs, used when a check is
-// paused so stale probes don't fire on re-enable.
-func (r *checkRunRepository) DeleteQueuedByCheck(tx *sql.Tx, checkId int) error {
-	return lit.DeleteNamed(db.Driver, tx, "DELETE FROM check_runs WHERE check_id = :check_id AND status = 'queued'", lit.P{"check_id": checkId})
+// PauseCheck lets claimed probes finish but closes their pickup window.
+// Touch their rows before deleting queued work to serialize with a concurrent
+// release, including a release that read the check before the pause committed.
+func (r *checkRunRepository) PauseCheck(tx *sql.Tx, checkId int) error {
+	params := lit.P{"check_id": checkId}
+	if err := lit.DeleteNamed(db.Driver, tx, "UPDATE check_runs SET expires_at = created_at WHERE check_id = :check_id AND status = 'claimed'", params); err != nil {
+		return err
+	}
+	return lit.DeleteNamed(db.Driver, tx, "DELETE FROM check_runs WHERE check_id = :check_id AND status = 'queued'", params)
 }
 
 // ReclaimStaleClaimed returns runs claimed before the cutoff (the claimer
@@ -113,20 +118,27 @@ func (r *checkRunRepository) ReclaimStaleClaimed(tx *sql.Tx, cutoff time.Time) e
 	return lit.UpdateNative(tx, query, args...)
 }
 
-// ReleaseClaimedBy returns every run one claimer still holds to queued. A
-// stopping instance hands its in-flight runs to the next executor this way,
-// while they can still run: the stale-claim reclaim only finds them expired.
-func (r *checkRunRepository) ReleaseClaimedBy(ctx context.Context, claimedBy string) error {
-	query, args, err := lit.ParseNamedQuery(
-		db.Driver,
-		"UPDATE check_runs SET status = 'queued', claimed_at = NULL, claimed_by = '' WHERE status = 'claimed' AND claimed_by = :claimed_by",
-		lit.P{"claimed_by": claimedBy},
-	)
+// Keep the previous owner on a handed-off row so a finishing probe can
+// finalize it until another executor claims it. Expired and paused runs
+// cannot be picked up and can still finish under their original claim.
+func (r *checkRunRepository) ReleaseClaimedBy(ctx context.Context, claimedBy string, now time.Time) error {
+	query, args, err := lit.ParseNamedQuery(db.Driver, `UPDATE check_runs SET status = 'queued', claimed_at = NULL
+		WHERE status = 'claimed' AND claimed_by = :claimed_by AND expires_at > :now
+		AND EXISTS (SELECT 1 FROM synthetic_checks WHERE id = check_runs.check_id AND enabled)`,
+		lit.P{"claimed_by": claimedBy, "now": now.UTC()})
 	if err != nil {
 		return err
 	}
+	// The usual transaction helper detaches cancellation. This statement must
+	// honor the shutdown deadline while acquiring a connection and executing.
 	_, err = db.DB.ExecContext(ctx, query, args...)
 	return err
+}
+
+// A handed-off run can finish between the expiry scan and this delete.
+func (r *checkRunRepository) DeleteExpiredQueued(tx *sql.Tx, id int, now time.Time) (bool, error) {
+	return guardedStatusUpdate(tx, "DELETE FROM check_runs WHERE id = :id AND status = 'queued' AND expires_at <= :now",
+		lit.P{"id": id, "now": now.UTC()})
 }
 
 // FindExpiredQueued returns queued runs past their expiry, to be recorded as

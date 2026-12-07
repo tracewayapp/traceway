@@ -88,11 +88,14 @@ func ScheduleOnce(ctx context.Context, now time.Time) {
 			return res, err
 		}
 		for _, run := range expired {
-			if err := transactional.CheckRunRepository.Delete(tx, run.Id); err != nil {
+			removed, err := transactional.CheckRunRepository.DeleteExpiredQueued(tx, run.Id, now)
+			if err != nil {
 				return res, err
 			}
+			if removed {
+				res.missed = append(res.missed, run)
+			}
 		}
-		res.missed = expired
 
 		due, err := transactional.SyntheticCheckRepository.FindDueEnabled(tx, now, scheduleBatchSize)
 		if err != nil {

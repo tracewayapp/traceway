@@ -27,7 +27,9 @@ The interval is 30–86400 seconds, timeout is 1–120 seconds, and failure thre
 |---|---|
 | HTTP | Required `url`. Optional `method`, `headers`, `auth`, `body`, `bodyContentType`, `followRedirects` and `skipTlsVerify`. Under `assertions`, use `statusCodes`, `bodyContains`, `bodyRegex`, `maxResponseTimeMs` or `tlsMinDaysRemaining`. |
 | TCP | Required `host` and numeric `port`. Optional `useTls`, `tlsMinDaysRemaining`, `sendPayload` and `expectContains`. |
-| Browser | Required Playwright test in `script`. Optional string environment variables in `env`. Browser creation requires a self-hosted instance with browser checks enabled. |
+| Browser | An agent can manage an existing monitor’s name, schedule and state or run its saved test. Always omit `config` on update. |
+
+Playwright tests execute code with the runner’s permissions. A person must write the test, test it manually, review it and create the browser monitor by hand in the dashboard. Changes to its script or environment follow the same review process. Agent credentials receive 403 when creating a browser monitor (even paused) or submitting any config for an existing browser monitor.
 
 Treat credentials in headers, auth, scripts and environment values as secrets.
 

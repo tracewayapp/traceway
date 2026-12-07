@@ -145,4 +145,4 @@ Internal write-ups of an incident: what happened, the impact, the timeline, the 
 | Run a monitor now (write) | `traceway-write monitors run <id>` | `run_check` |
 | Create or edit a post-mortem (write) | `traceway-write post-mortems create\|update` | `create_post_mortem` / `update_post_mortem` |
 
-Creating or editing status pages, incidents and public timeline updates stays in the dashboard. Status pages and updates are public, so a person should decide what the world reads.
+Playwright tests run code on the runner. A person writes, manually tests and reviews the test and creates the browser monitor by hand in the dashboard. An agent can manage an existing browser monitor with its saved probe. Creating or editing status pages, incidents and public timeline updates stays in the dashboard. Status pages and updates are public, so a person should decide what the world reads.

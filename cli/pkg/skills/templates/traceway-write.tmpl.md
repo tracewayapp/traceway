@@ -23,7 +23,7 @@ This is the write MCP server: it has every read tool plus the write tools. Befor
 | Connection | [write-setup.md](write-setup.md) | The write connection and the permission layers |
 <!-- end -->
 | Alerting | [alert-configuration.md](alert-configuration.md) | Channels, delivery tests and project alert rules |
-| Monitors | [monitor-configuration.md](monitor-configuration.md) | Create, edit, pause, resume and delete uptime monitors |
+| Monitors | [monitor-configuration.md](monitor-configuration.md) | Create HTTP and TCP monitors and manage existing monitors. Browser scripts and environments require manual review and dashboard editing. |
 | SLOs | [slo-configuration.md](slo-configuration.md) | Service level objectives: create, preview, change, pause and delete, plus their burn-rate alerts |
 | On-call routing | [oncall-configuration.md](oncall-configuration.md) | Teams, ownership, schedules, overrides and escalation policies |
 | Personal delivery | [personal-notifications.md](personal-notifications.md) | Own contact methods and high/low urgency notification chains |

@@ -276,7 +276,7 @@ Monitors feed a full incident-management workflow, covered in depth in [Incident
 
 ## Monitors in the CLI and for AI agents
 
-The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create, update, pause, resume, delete and run monitors. Manage status pages in the dashboard.
+The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create HTTP and TCP monitors and manage, pause, resume, delete or run existing monitors. Browser probes execute Playwright code with the runner’s permissions. Write the test by hand, test it manually, review it and create the monitor in the dashboard. Edit its script and environment there. Agents can update an existing browser monitor’s name, schedule and state by omitting `config`. Manage status pages in the dashboard.
 
 ```bash
 # Every monitor of the project with its current status

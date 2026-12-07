@@ -11,7 +11,7 @@ Use the connected write MCP server when available, otherwise `traceway-write`. E
 |---|---|---|
 | Setup | [write-setup.md](write-setup.md) | Install, authenticate and understand permissions |
 | Alerting | [alert-configuration.md](alert-configuration.md) | Channels, delivery tests and project alert rules |
-| Monitors | [monitor-configuration.md](monitor-configuration.md) | Create, edit, pause, resume and delete uptime monitors |
+| Monitors | [monitor-configuration.md](monitor-configuration.md) | Create HTTP and TCP monitors and manage existing monitors. Browser scripts and environments require manual review and dashboard editing. |
 | SLOs | [slo-configuration.md](slo-configuration.md) | Service level objectives: create, preview, change, pause and delete, plus their burn-rate alerts |
 | On-call routing | [oncall-configuration.md](oncall-configuration.md) | Teams, ownership, schedules, overrides and escalation policies |
 | Personal delivery | [personal-notifications.md](personal-notifications.md) | Own contact methods and high/low urgency notification chains |
@@ -56,7 +56,7 @@ Read the relevant resource before configuring an area:
 
 - `traceway://knowledge/write-setup`: installation, login and permission layers.
 - `traceway://knowledge/alert-configuration`: channels and project alert rules.
-- `traceway://knowledge/monitor-configuration`: configure HTTP, TCP and browser uptime monitors.
+- `traceway://knowledge/monitor-configuration`: configure HTTP and TCP uptime monitors and manage existing browser monitors.
 - `traceway://knowledge/slo-configuration`: service level objectives and their burn-rate alerts.
 - `traceway://knowledge/oncall-configuration`: teams, schedules, overrides and escalation policies.
 - `traceway://knowledge/personal-notifications`: own contacts and high/low urgency notification chains.

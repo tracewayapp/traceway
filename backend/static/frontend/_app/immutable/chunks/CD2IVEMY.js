@@ -1,1 +1,0 @@
-import{D as o,E as f,ax as u,e as h,M as x}from"./px0oefsg.js";function v(i,a,e,r,t){if(o&&f(),a.$$host?.$$shadowRoot){const n=u("slot");if(e!=="default"&&(n.name=e),h(i,n),t!==null){const l=x();n.append(l),t(l)}return}var s=a.$$slots?.[e],d=!1;s===!0&&(s=a[e==="default"?"children":e],d=!0),s===void 0?t!==null&&t(i):s(i,d?()=>r:r)}export{v as s};

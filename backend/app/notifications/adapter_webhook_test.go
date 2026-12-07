@@ -3,6 +3,7 @@ package notifications
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -152,5 +153,24 @@ func TestWebhookSameSite(t *testing.T) {
 		if got := sameSite(tc.host, tc.origin); got != tc.want {
 			t.Errorf("sameSite(%q, %q) = %v, want %v", tc.host, tc.origin, got, tc.want)
 		}
+	}
+}
+
+func TestWebhookFailedRequestKeepsTheURLOutOfTheError(t *testing.T) {
+	transport := webhookClient.Transport
+	webhookClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("dial tcp: i/o timeout")
+	})
+	defer func() { webhookClient.Transport = transport }()
+
+	err := testWebhook("https://example.com/hooks/path-secret?token=query-secret").Send(context.Background(), Message{Subject: "s"})
+	if err == nil {
+		t.Fatal("Send succeeded, want the transport error")
+	}
+	if strings.Contains(err.Error(), "path-secret") || strings.Contains(err.Error(), "query-secret") {
+		t.Errorf("error leaks the webhook URL: %q", err)
+	}
+	if want := "webhook request failed: dial tcp: i/o timeout"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -129,5 +130,25 @@ func TestSlackRejectionSaysWhyAndIsNotRetried(t *testing.T) {
 		if err == nil || errors.As(err, &permanent) {
 			t.Errorf("status %d = %v, want a retryable error", status, err)
 		}
+	}
+}
+
+func TestSlackFailedRequestKeepsTheWebhookURLOutOfTheError(t *testing.T) {
+	transport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("dial tcp: i/o timeout")
+	})
+	defer func() { http.DefaultTransport = transport }()
+
+	webhookURL := "https://hooks.slack.com/services/T000/B000/XXXXsecretXXXX"
+	err := (&SlackAdapter{WebhookURL: webhookURL}).Send(context.Background(), Message{Subject: "s", Body: "b"})
+	if err == nil {
+		t.Fatal("Send succeeded, want the transport error")
+	}
+	if strings.Contains(err.Error(), "XXXXsecretXXXX") {
+		t.Errorf("error leaks the webhook URL: %q", err)
+	}
+	if want := "Slack request failed: dial tcp: i/o timeout"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
 	}
 }

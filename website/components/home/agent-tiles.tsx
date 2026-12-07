@@ -106,7 +106,6 @@ export function AgentTiles() {
             ))}
           </ul>
 
-          {/* The RUM page's arrows (.stair-arrow): solid cobalt, round caps, one chevron where the lines meet. */}
           <div aria-hidden className="relative hidden md:block">
             <svg
               className="absolute inset-0 h-full w-full stroke-blue-deep"
@@ -118,18 +117,8 @@ export function AgentTiles() {
             >
               {AGENTS.map((a, i) => {
                 const y = 10 + i * 20;
-                return <path key={a.name} d={`M0 ${y} C 55 ${y}, 45 50, 99 50`} vectorEffect="non-scaling-stroke" />;
+                return <path key={a.name} d={`M0 ${y} C 55 ${y}, 45 50, 100 50`} vectorEffect="non-scaling-stroke" />;
               })}
-            </svg>
-            <svg
-              className="absolute top-1/2 right-px h-[14px] w-[9px] -translate-y-1/2 overflow-visible stroke-blue-deep"
-              viewBox="0 0 9 14"
-              fill="none"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M1 1 8 7 1 13" />
             </svg>
           </div>
 

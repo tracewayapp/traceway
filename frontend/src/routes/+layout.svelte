@@ -32,7 +32,11 @@
 	import type { Component } from 'svelte';
 	import StatusPageView from '$lib/components/traceway/status-page-view.svelte';
 	import { statusDomainSlug } from '$lib/status-domain';
-	import { monitoringTarget, shouldMonitorUrl } from '$lib/utils/self-monitoring';
+	import {
+		SELF_MONITORING_IGNORE_ERRORS,
+		monitoringTarget,
+		shouldMonitorUrl
+	} from '$lib/utils/self-monitoring';
 
 	let monitoring = false;
 
@@ -51,14 +55,7 @@
 			version: __APP_VERSION__,
 			environment: import.meta.env.MODE,
 			recordAllSessions: true,
-			// Browser and extension noise with no stack frame in our code.
-			ignoreErrors: [
-				...DEFAULT_IGNORE_PATTERNS,
-				/ResizeObserver loop/,
-				/^(\w+: )?Script error\.?$/,
-				/window\.ethereum/,
-				/The play\(\) request was interrupted/
-			]
+			ignoreErrors: [...DEFAULT_IGNORE_PATTERNS, ...SELF_MONITORING_IGNORE_ERRORS]
 		});
 	}
 

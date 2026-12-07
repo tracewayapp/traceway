@@ -9,6 +9,20 @@ import { embedPage } from './dashboard-embed';
  */
 export const REPLAY_BLOCK_CLASS = 'rr-block';
 
+/**
+ * Browser, extension and link-scanner noise with no stack frame in the dashboard's code, ignored on top of the
+ * SDK's DEFAULT_IGNORE_PATTERNS. The SDK matches each pattern against `type: message`.
+ */
+export const SELF_MONITORING_IGNORE_ERRORS: RegExp[] = [
+	/ResizeObserver loop/,
+	/^(\w+: )?Script error\.?$/,
+	/window\.ethereum/,
+	/The play\(\) request was interrupted/,
+	// CefSharp's JavaScript binding error, rejected as a plain string by the headless Chrome that Microsoft's
+	// Outlook / Defender Safe Links runs when it scans a link from an email, e.g. one to /login.
+	/Object Not Found Matching Id:\d+, MethodName:\w+, ParamCount:\d+/
+];
+
 const UNMONITORED_PREFIXES = ['/status/', '/ack/'];
 const UNMONITORED_PATHS = new Set([
 	'/status',

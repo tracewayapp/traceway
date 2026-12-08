@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
@@ -56,29 +57,33 @@ func AlertFired(tx *sql.Tx, event Alert) error {
 	return nil
 }
 
-// SQLite and Postgres both accept SAVEPOINT, and a name reused by a hook's own
-// savepoint simply nests.
-const alertHookSavepoint = "alert_hook"
+// Each call opens a savepoint of its own name: SQLite and Postgres resolve a
+// reused name to the newest savepoint, so a hook that opened one by the same
+// name would otherwise take the rollback of its own failure.
+var alertHookCalls atomic.Uint64
+
+func alertHookSavepoint(call uint64) string { return fmt.Sprintf("alert_hook_%d", call) }
 
 func runAlertHook(tx *sql.Tx, f func(*sql.Tx, Alert) error, event Alert) error {
-	if _, err := tx.Exec("SAVEPOINT " + alertHookSavepoint); err != nil {
+	savepoint := alertHookSavepoint(alertHookCalls.Add(1))
+	if _, err := tx.Exec("SAVEPOINT " + savepoint); err != nil {
 		return fmt.Errorf("opening the alert hook savepoint: %v", err)
 	}
 	hookErr := callAlertHook(tx, f, event)
 	if hookErr == nil {
 		// On Postgres this fails when the hook swallowed a failed statement:
 		// the transaction is aborted until it is rolled back below.
-		if _, hookErr = tx.Exec("RELEASE SAVEPOINT " + alertHookSavepoint); hookErr == nil {
+		if _, hookErr = tx.Exec("RELEASE SAVEPOINT " + savepoint); hookErr == nil {
 			return nil
 		}
 	}
 	// Reported here, not returned: the hook's own error (a unique violation,
 	// say) must not reach the caller.
 	traceway.CaptureException(fmt.Errorf("alert hook failed (delivery=%s, rule=%d): %w", event.DeliveryID, event.RuleID, hookErr))
-	if _, err := tx.Exec("ROLLBACK TO SAVEPOINT " + alertHookSavepoint); err != nil {
+	if _, err := tx.Exec("ROLLBACK TO SAVEPOINT " + savepoint); err != nil {
 		return fmt.Errorf("rolling back a failed alert hook: %v", err)
 	}
-	if _, err := tx.Exec("RELEASE SAVEPOINT " + alertHookSavepoint); err != nil {
+	if _, err := tx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
 		return fmt.Errorf("releasing the alert hook savepoint: %v", err)
 	}
 	return nil

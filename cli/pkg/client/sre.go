@@ -258,8 +258,8 @@ type SRESwitchResult struct {
 
 // SwitchSRE turns AI SRE on or off. Off pauses it and keeps the add-on's
 // subscription. On resumes it, or subscribes the add-on with the card the
-// organization already has with Stripe; without one it stays off and the
-// result points at the AI SRE page.
+// organization already has with Stripe; without one it is on only for the
+// free bug fixes left, if any, and the result points at the AI SRE page.
 func (c *Client) SwitchSRE(ctx context.Context, org int, projectID string, on bool) (SRESwitchResult, error) {
 	account, err := c.GetSRE(ctx, org)
 	if err != nil {
@@ -277,6 +277,9 @@ func (c *Client) SwitchSRE(ctx context.Context, org int, projectID string, on bo
 			return SRESwitchResult{}, err
 		}
 		if !started.Active {
+			if s := SummarizeSRE(org, "", account); s.FreeFixesLeft > 0 {
+				return SRESwitchResult{On: true, Message: fmt.Sprintf("The AI SRE agent is on for its %d free bug fixes left. To keep it going after them, add a card on its AI SRE page.", s.FreeFixesLeft), URL: started.URL}, nil
+			}
 			return SRESwitchResult{Message: "This organization has no card with Stripe yet. Finish enabling the AI SRE agent on its AI SRE page.", URL: started.URL}, nil
 		}
 	}

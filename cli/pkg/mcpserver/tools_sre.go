@@ -38,7 +38,9 @@ func (s *server) addSREWriteTools(srv *mcp.Server) {
 		Name:         "investigate_issue",
 		OutputSchema: outSchema[investigateResult](),
 		Description:  "Ask Traceway Cloud's AI SRE agent to investigate an issue by its exception hash: it finds the cause in the project's GitHub repository and opens a draft pull request whose fix passed the repository's tests, or a GitHub issue with the suggested change. MUTATING and billed after the organization's free bug fixes (see get_ai_sre). Only call when the user asked for an investigation. The project must be connected to a repository on the AI SRE page.",
-		Annotations:  mutating(),
+		// Not idempotent: once an investigation is done, another call starts
+		// (and may bill) a new one.
+		Annotations: mutatingRepeatable(),
 	}, s.investigateIssue)
 
 	mcp.AddTool(srv, &mcp.Tool{

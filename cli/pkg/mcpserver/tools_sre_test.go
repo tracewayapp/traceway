@@ -125,10 +125,11 @@ func TestSRETools_callTheOrganizationRoutes(t *testing.T) {
 		t.Error("a malformed hash is refused before any call")
 	}
 
-	// Enabling without a saved card subscribes nothing and points at the AI SRE page.
+	// Enabling without a saved card subscribes nothing and points at the AI SRE
+	// page; with free bug fixes left, AI SRE is on for them meanwhile.
 	res = callTool(t, cs, "set_ai_sre_enabled", map[string]any{"enabled": true})
 	text := resultText(t, res)
-	if res.IsError || !strings.Contains(text, "no card") || !strings.Contains(text, "ai-sre?organizationId=7") {
+	if res.IsError || !strings.Contains(text, "on for its 3 free bug fixes left") || !strings.Contains(text, "ai-sre?organizationId=7") {
 		t.Fatalf("enable: %s", text)
 	}
 	_, body, all := last()

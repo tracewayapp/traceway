@@ -132,7 +132,7 @@ func TestAlertFired_failingHooksNeverDropTheDelivery(t *testing.T) {
 func TestAlertFired_unusableTransactionIsNotAUniqueViolation(t *testing.T) {
 	conn := openAlertDB(t)
 	withAlertHooks(t, func(tx *sql.Tx, _ Alert) error {
-		if _, err := tx.Exec("RELEASE SAVEPOINT " + alertHookSavepoint); err != nil {
+		if _, err := tx.Exec("RELEASE SAVEPOINT " + alertHookSavepoint(alertHookCalls.Load())); err != nil {
 			return err
 		}
 		if err := insertHookRow(tx, "dup"); err != nil {
@@ -150,5 +150,32 @@ func TestAlertFired_unusableTransactionIsNotAUniqueViolation(t *testing.T) {
 	}
 	if len(names(t, conn, "deliveries")) != 0 {
 		t.Error("the delivery committed in an unusable transaction")
+	}
+}
+
+// A hook that opens a savepoint by the name core once used, writes and fails
+// leaves nothing behind: core's savepoint is its own, and rolls back all of it.
+func TestAlertFired_hookSavepointOfTheSameNameDoesNotKeepItsWrites(t *testing.T) {
+	conn := openAlertDB(t)
+	withAlertHooks(t, func(tx *sql.Tx, _ Alert) error {
+		if err := insertHookRow(tx, "before"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("SAVEPOINT alert_hook"); err != nil {
+			return err
+		}
+		if err := insertHookRow(tx, "inside"); err != nil {
+			return err
+		}
+		return errors.New("the hook failed")
+	})
+	if err := fire(t, conn); err != nil {
+		t.Fatalf("a failing hook failed the delivery: %v", err)
+	}
+	if !names(t, conn, "deliveries")["delivery-1"] {
+		t.Error("the delivery was not committed")
+	}
+	if got := names(t, conn, "hook_rows"); len(got) != 0 {
+		t.Errorf("hook rows = %v, want none from the failed hook", got)
 	}
 }

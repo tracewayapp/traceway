@@ -49,6 +49,7 @@ func TestAllowAgentRoute(t *testing.T) {
 		{"mutating method as a read", http.MethodPut, "/api/organizations/:organizationId/extension", false, "can only be added as a write"},
 		// The gate compares only :organizationId with the project's organization.
 		{"write naming the organization :id", http.MethodPut, "/api/organizations/:id/extension", true, "other than :organizationId"},
+		{"write naming the organization with a longer name", http.MethodPut, "/api/organizations/:organizationIdOther/extension", true, "other than :organizationId"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if msg := allowAgentRoutePanic(tc.method, tc.path, tc.write); !strings.Contains(msg, tc.want) {

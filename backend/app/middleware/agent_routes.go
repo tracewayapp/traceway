@@ -209,6 +209,19 @@ var agentRoutesMu sync.RWMutex
 // extension can never turn a built-in write into a read; on a read that is
 // not GET or HEAD, since an extension's mutating route must pass the write
 // checks; and on a method or path that could never match a request.
+// namesOrganizationID reports whether every organization parameter in a
+// route is exactly :organizationId; :organizationIdOther would slip past a
+// prefix check, and the gate never sees it.
+func namesOrganizationID(fullPath string) bool {
+	segments := strings.Split(fullPath, "/")
+	for i := 0; i+1 < len(segments); i++ {
+		if segments[i] == "organizations" && strings.HasPrefix(segments[i+1], ":") && segments[i+1] != ":organizationId" {
+			return false
+		}
+	}
+	return true
+}
+
 func AllowAgentRoute(method, fullPath string, write bool) {
 	if !agentRouteMethods[method] {
 		panic(fmt.Sprintf("AllowAgentRoute: %q is not an uppercase HTTP method", method))
@@ -216,7 +229,7 @@ func AllowAgentRoute(method, fullPath string, write bool) {
 	if !strings.HasPrefix(fullPath, "/api/") {
 		panic(fmt.Sprintf("AllowAgentRoute: %q is not an /api/ route", fullPath))
 	}
-	if write && strings.Contains(fullPath, "/organizations/:") && !strings.Contains(fullPath, "/organizations/:organizationId") {
+	if write && !namesOrganizationID(fullPath) {
 		panic(fmt.Sprintf("AllowAgentRoute: the write route %q names its organization other than :organizationId, which the agent gate checks", fullPath))
 	}
 	access := agentRead

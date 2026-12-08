@@ -24,6 +24,7 @@
 	} from '$lib/components/traceway/filter-bar';
 	import ExpandedLogRow from '$lib/components/trace-logs/expanded-log-row.svelte';
 	import LogMessage from '$lib/components/trace-logs/log-message.svelte';
+	import LogTimestamp from '$lib/components/trace-logs/log-timestamp.svelte';
 	import LogVolumeChart, {
 		type LogVolumeBucket
 	} from '$lib/components/trace-logs/log-volume-chart.svelte';
@@ -61,7 +62,8 @@
 		dateToTimeString,
 		updateUrl
 	} from '$lib/utils/url-params';
-	import { calendarDateTimeToLuxon, toUTCISO, formatDateTime } from '$lib/utils/formatters';
+	import { calendarDateTimeToLuxon, toUTCISO } from '$lib/utils/formatters';
+	import { loadAtEnd } from '$lib/utils/load-at-end';
 	import {
 		getSortState,
 		setSortState,
@@ -670,6 +672,10 @@
 		);
 	}
 
+	function loadMoreAtEnd() {
+		if (logs.length < displayTotal) loadMore();
+	}
+
 	async function loadMore() {
 		if (loadingMore || loading) return;
 		const gen = requestGen;
@@ -995,11 +1001,14 @@
 					onRangeSelect={handleVolumeRangeSelect}
 				/>
 			{/if}
+			<!-- No scroll anchoring: rows loaded at the end would otherwise carry the view to the new
+			     end and skip them, and live tail keeps its rows in place itself. -->
 			<div
 				bind:this={scrollEl}
 				bind:clientHeight={viewportH}
 				onscroll={() => (scrollTop = scrollEl?.scrollTop ?? 0)}
-				class="overflow-auto [&_[data-slot=table-container]]:overflow-visible"
+				use:loadAtEnd={loadMoreAtEnd}
+				class="overflow-auto [overflow-anchor:none] [&_[data-slot=table-container]]:overflow-visible"
 			>
 				<Table.Root>
 					{#if loading}
@@ -1035,7 +1044,7 @@
 								<TracewayTableHeader
 									label="Timestamp"
 									tooltip="Log event time"
-									class="w-[180px]"
+									class="w-[230px]"
 									sortField="timestamp"
 									currentSortField={sortField}
 									{sortDirection}
@@ -1078,7 +1087,7 @@
 									onclick={() => toggleExpanded(log.id)}
 								>
 									<Table.Cell class="text-muted-foreground tabular-nums">
-										{formatDateTime(log.timestamp, { timezone })}
+										<LogTimestamp timestamp={log.timestamp} {timezone} />
 									</Table.Cell>
 									<Table.Cell>
 										<SeverityBadge

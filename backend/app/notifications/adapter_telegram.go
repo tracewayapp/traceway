@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 // telegramMaxMessageLength is the Telegram Bot API's sendMessage text limit
@@ -90,11 +92,18 @@ func (a *TelegramAdapter) Send(ctx context.Context, msg Message) error {
 		ErrorCode   int    `json:"error_code"`
 		Description string `json:"description"`
 	}
-	if err := json.Unmarshal(respBody, &errResult); err == nil && errResult.Description != "" {
-		return fmt.Errorf("Telegram returned %d: %s", resp.StatusCode, errResult.Description)
+	err = fmt.Errorf("Telegram returned status %d", resp.StatusCode)
+	if json.Unmarshal(respBody, &errResult) == nil && errResult.Description != "" {
+		err = fmt.Errorf("Telegram returned %d: %s", resp.StatusCode, errResult.Description)
 	}
-
-	return fmt.Errorf("Telegram returned status %d", resp.StatusCode)
+	switch resp.StatusCode {
+	// A revoked token, a chat that does not exist and a bot that was blocked or
+	// removed from the chat fail the same way on every retry. 429 and 5xx stay
+	// retryable.
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return &outbox.PermanentError{Err: err}
+	}
+	return err
 }
 
 // telegramText composes the message and truncates it to Telegram's length

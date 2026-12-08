@@ -46,6 +46,15 @@ An export larger than 10 MB after decompression is rejected outright with `413 R
 
 If ingest is saturated, Traceway answers `503` with a `Retry-After` header instead. That one is retryable, and every OTLP exporter and the Collector will back off and resend.
 
+### Exports that cover many days
+
+One insert into ClickHouse may write into at most 100 partitions, and most telemetry is partitioned by day (UTC). So how much of one export is stored depends on how many different days its timestamps fall on:
+
+- **Spans** are split by day. An export is stored across up to 800 different days, and spans past that are counted as rejected in the response's partial success.
+- **Everything else is not split**: log records, metric points, and the endpoints, tasks, exceptions and AI traces derived from spans. An export whose records of one kind fall on more than 100 different days is answered with `500` and that data is not stored. OTLP exporters do not retry a `500`, so it is lost. In a trace export the spans are stored by then, but not all of the rows derived from them.
+
+This only happens when a client sends a long backlog in one export, for example one that buffered telemetry offline for months, or when its clock is badly wrong. Send such a backlog in batches that each cover fewer days.
+
 ## Turn on the SDK's own diagnostics
 
 Most silent client-side failures, including a mis-constructed exporter or processor, only surface here:

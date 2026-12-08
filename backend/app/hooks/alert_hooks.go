@@ -2,14 +2,19 @@ package hooks
 
 import (
 	"database/sql"
+	"fmt"
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
 // Alert is a durable firing, shared by ordinary delivery and on-call pages.
+// A rule with several channels fires once per channel, each with its own
+// DeliveryID; RuleID is what those firings share.
 type Alert struct {
 	ProjectID  uuid.UUID
+	RuleID     int
 	DeliveryID string
 	RuleType   string
 	IssueHash  string
@@ -18,7 +23,9 @@ type Alert struct {
 }
 
 // Extensions register at startup and persist their work in the firing transaction.
-// External network calls belong in a worker after commit.
+// External network calls belong in a worker after commit. Each hook runs in its
+// own savepoint (AlertFired), so its error or panic undoes only its own work and
+// never the customer's alert delivery.
 var alertHooks []func(*sql.Tx, Alert) error
 var alertHooksMu sync.RWMutex
 
@@ -28,14 +35,60 @@ func RegisterAlertHook(f func(*sql.Tx, Alert) error) {
 	alertHooks = append(alertHooks, f)
 }
 
+// AlertFired runs the registered hooks inside the firing transaction. A hook
+// that fails is rolled back to its savepoint, reported and skipped, because
+// the alert it rides on matters more than the extension: an error would drop
+// the delivery, a panic would end the polled evaluator's goroutine (started
+// once, so all polled alerting until a restart), and on Postgres a failed
+// statement aborts the whole transaction until it is rolled back to a
+// savepoint. The returned error means the transaction itself is unusable; it
+// carries the cause with %v, not %w, so db.IsUniqueViolation never takes it
+// for the caller's own conflict (openPage retries one as a lost dedup race).
 func AlertFired(tx *sql.Tx, event Alert) error {
 	alertHooksMu.RLock()
 	registered := alertHooks
 	alertHooksMu.RUnlock()
 	for _, f := range registered {
-		if err := f(tx, event); err != nil {
+		if err := runAlertHook(tx, f, event); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// SQLite and Postgres both accept SAVEPOINT, and a name reused by a hook's own
+// savepoint simply nests.
+const alertHookSavepoint = "alert_hook"
+
+func runAlertHook(tx *sql.Tx, f func(*sql.Tx, Alert) error, event Alert) error {
+	if _, err := tx.Exec("SAVEPOINT " + alertHookSavepoint); err != nil {
+		return fmt.Errorf("opening the alert hook savepoint: %v", err)
+	}
+	hookErr := callAlertHook(tx, f, event)
+	if hookErr == nil {
+		// On Postgres this fails when the hook swallowed a failed statement:
+		// the transaction is aborted until it is rolled back below.
+		if _, hookErr = tx.Exec("RELEASE SAVEPOINT " + alertHookSavepoint); hookErr == nil {
+			return nil
+		}
+	}
+	// Reported here, not returned: the hook's own error (a unique violation,
+	// say) must not reach the caller.
+	traceway.CaptureException(fmt.Errorf("alert hook failed (delivery=%s, rule=%d): %w", event.DeliveryID, event.RuleID, hookErr))
+	if _, err := tx.Exec("ROLLBACK TO SAVEPOINT " + alertHookSavepoint); err != nil {
+		return fmt.Errorf("rolling back a failed alert hook: %v", err)
+	}
+	if _, err := tx.Exec("RELEASE SAVEPOINT " + alertHookSavepoint); err != nil {
+		return fmt.Errorf("releasing the alert hook savepoint: %v", err)
+	}
+	return nil
+}
+
+func callAlertHook(tx *sql.Tx, f func(*sql.Tx, Alert) error, event Alert) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("alert hook panicked: %v", r)
+		}
+	}()
+	return f(tx, event)
 }

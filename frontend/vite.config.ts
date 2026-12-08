@@ -13,7 +13,7 @@ const billingExists = resolvedBillingPath && existsSync(resolvedBillingPath);
 
 function stubBillingImports(): Plugin {
 	// An existing extension may implement only the slots it needs.
-	const optionalSlots = ['organization-settings-slot.svelte', 'issue-actions-slot.svelte'];
+	const optionalSlots = ['ai-sre-page.svelte', 'issue-actions-slot.svelte'];
 	const missingSlots = new Set(
 		resolvedBillingPath
 			? optionalSlots.flatMap((name) => {

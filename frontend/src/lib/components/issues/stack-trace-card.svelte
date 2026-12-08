@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { SvelteSet } from 'svelte/reactivity';
 	import * as Tabs from '$lib/components/ui/tabs';
@@ -26,6 +27,8 @@
 		timezone?: string;
 		showArchiveDialog: boolean;
 		archiving: boolean;
+		// More buttons, left of Archive.
+		actions?: Snippet;
 	}
 
 	let {
@@ -39,7 +42,8 @@
 		totalCount,
 		timezone,
 		archiving = $bindable(),
-		showArchiveDialog = $bindable()
+		showArchiveDialog = $bindable(),
+		actions
 	}: Props = $props();
 
 	const tz = $derived(timezone ?? getTimezone());
@@ -110,16 +114,19 @@
 					</span>
 				{/if}
 			</div>
-			<Button
-				variant="outline"
-				size="sm"
-				onclick={() => (showArchiveDialog = true)}
-				disabled={archiving}
-				class="shrink-0 gap-1.5"
-			>
-				<Archive class="h-4 w-4" />
-				Archive
-			</Button>
+			<div class="flex shrink-0 items-center gap-2">
+				{#if actions}{@render actions()}{/if}
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={() => (showArchiveDialog = true)}
+					disabled={archiving}
+					class="shrink-0 gap-1.5"
+				>
+					<Archive class="h-4 w-4" />
+					Archive
+				</Button>
+			</div>
 		</div>
 		{#if showStats}
 			<Card.Description>

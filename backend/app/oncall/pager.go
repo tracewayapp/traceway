@@ -204,7 +204,7 @@ func openPageInTx(tx *sql.Tx, params openPageParams) (bool, error) {
 		return false, err
 	}
 	if params.RuleId != nil {
-		if err := hooks.AlertFired(tx, hooks.Alert{ProjectID: params.ProjectId, DeliveryID: fmt.Sprintf("page-%d", id), RuleType: params.RuleType, IssueHash: params.IssueHash, Subject: params.Subject, Body: params.Body}); err != nil {
+		if err := hooks.AlertFired(tx, hooks.Alert{ProjectID: params.ProjectId, RuleID: *params.RuleId, DeliveryID: fmt.Sprintf("page-%d", id), RuleType: params.RuleType, IssueHash: params.IssueHash, Subject: params.Subject, Body: params.Body}); err != nil {
 			return false, err
 		}
 	}

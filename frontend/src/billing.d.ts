@@ -35,10 +35,13 @@ declare module '$billing/billing-tab.svelte' {
 	export default component;
 }
 
-declare module '$billing/organization-settings-slot.svelte' {
+// The AI SRE page (/ai-sre, in the sidebar for admins), for the organization it is opened in.
+declare module '$billing/ai-sre-page.svelte' {
 	import type { Component } from 'svelte';
 	const component: Component<{ organizationId: number }>;
 	export default component;
+	// Whether the server runs AI SRE; without it the sidebar hides the item.
+	export const available: (() => Promise<boolean>) | undefined;
 }
 declare module '$billing/issue-actions-slot.svelte' {
 	import type { Component } from 'svelte';

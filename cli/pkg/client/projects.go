@@ -13,6 +13,8 @@ type Project struct {
 	// Role is the caller's effective role in the project (owner, admin,
 	// user, readonly); a readonly role refuses writes whatever the credential.
 	Role string `json:"role,omitempty"`
+	// OrganizationID is the organization the project belongs to.
+	OrganizationID int `json:"organizationId,omitempty"`
 }
 
 // ListProjects returns all projects visible to the authenticated user.

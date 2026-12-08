@@ -1,5 +1,12 @@
 package middleware
 
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+)
+
 type agentAccess int
 
 const (
@@ -181,7 +188,54 @@ var agentRoutes = map[string]agentAccess{
 	"POST /api/pages/:id/resolve":     agentWrite,
 }
 
+// agentRoutesMu lets AllowAgentRoute add a route while requests read the
+// allowlist, should a module register one after the server started.
+var agentRoutesMu sync.RWMutex
+
+// AllowAgentRoute adds a route to the allowlist, for a module that registers
+// its own API routes (Traceway Cloud's AI SRE). A write route gets the checks
+// of the built-in ones (authorizeAgentRequest): the write scope, a projectId
+// query parameter naming a project the caller can access, that project's
+// organization's Agent Access, and, when the path has a parameter named
+// organizationId, that it is the project's organization. The comparison
+// reads only that name, so an organization in a write path must be
+// :organizationId; another name would let a project of one organization
+// authorize a write to another.
+//
+// It panics on a route already listed, built in or added before, so an
+// extension can never turn a built-in write into a read, and on a method or
+// path that could never match a request.
+func AllowAgentRoute(method, fullPath string, write bool) {
+	if !agentRouteMethods[method] {
+		panic(fmt.Sprintf("AllowAgentRoute: %q is not an uppercase HTTP method", method))
+	}
+	if !strings.HasPrefix(fullPath, "/api/") {
+		panic(fmt.Sprintf("AllowAgentRoute: %q is not an /api/ route", fullPath))
+	}
+	if write && strings.Contains(fullPath, "/organizations/:") && !strings.Contains(fullPath, "/organizations/:organizationId") {
+		panic(fmt.Sprintf("AllowAgentRoute: the write route %q names its organization other than :organizationId, which the agent gate checks", fullPath))
+	}
+	access := agentRead
+	if write {
+		access = agentWrite
+	}
+	key := method + " " + fullPath
+	agentRoutesMu.Lock()
+	defer agentRoutesMu.Unlock()
+	if _, listed := agentRoutes[key]; listed {
+		panic(fmt.Sprintf("AllowAgentRoute: %s is already in the agent allowlist", key))
+	}
+	agentRoutes[key] = access
+}
+
+var agentRouteMethods = map[string]bool{
+	http.MethodGet: true, http.MethodHead: true, http.MethodPost: true, http.MethodPut: true,
+	http.MethodPatch: true, http.MethodDelete: true, http.MethodOptions: true,
+}
+
 func agentRouteAccess(method, fullPath string) (agentAccess, bool) {
+	agentRoutesMu.RLock()
+	defer agentRoutesMu.RUnlock()
 	access, ok := agentRoutes[method+" "+fullPath]
 	return access, ok
 }
@@ -189,6 +243,8 @@ func agentRouteAccess(method, fullPath string) (agentAccess, bool) {
 // AgentRouteKeys lists the allowlist as "METHOD /path" keys, so the route
 // tree test can prove every entry names a registered route.
 func AgentRouteKeys() []string {
+	agentRoutesMu.RLock()
+	defer agentRoutesMu.RUnlock()
 	keys := make([]string, 0, len(agentRoutes))
 	for k := range agentRoutes {
 		keys = append(keys, k)

@@ -28,6 +28,8 @@
 		KeyRound,
 		Upload
 	} from '@lucide/svelte';
+	import AiIcon from '$lib/components/traceway/ai-icon.svelte';
+	import { authState } from '$lib/state/auth.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
 	import {
 		projectsState,
@@ -43,13 +45,15 @@
 	import { cn } from '$lib/utils';
 
 	interface SidebarItem {
-		Icon: typeof LayoutDashboard;
+		Icon: typeof LayoutDashboard | typeof AiIcon;
 		href: string;
 		title: string;
 		stickyParams: string[];
 		adminOnly?: boolean;
 		external?: boolean;
 		exact?: boolean;
+		// A blue "New" chip on the right, for a recently added page.
+		isNew?: boolean;
 	}
 
 	const hiddenForBrowser = new Set([
@@ -65,6 +69,17 @@
 	// the sidebar for any other framework, so a Go backend project doesn't
 	// surface a Sessions tab that can never be populated.
 	const frontendOnly = new Set(['Sessions']);
+
+	// Cloud's AI SRE page; the open-source build resolves it to null and shows no link.
+	// It spans organizations, so it is there for anyone who administers one, and
+	// only while the server runs AI SRE (the module's available()).
+	let aiSreModule = $state(false);
+	import('$billing/ai-sre-page.svelte')
+		.then(async (m) => (aiSreModule = !!m.default && ((await m.available?.()) ?? true)))
+		.catch(() => {});
+	const aiSreAvailable = $derived(
+		aiSreModule && authState.organizations.some((o) => authState.canManageOrganization(o.id))
+	);
 
 	const allSidebarItems: SidebarItem[] = [
 		{ Icon: LayoutDashboard, href: '/', title: 'Dashboard', stickyParams: [] },
@@ -103,15 +118,18 @@
 		{ Icon: Bell, href: '/notifications', title: 'Alerts', stickyParams: ['preset', 'from', 'to'] },
 		{ Icon: PhoneCall, href: '/on-call', title: 'On-Call', stickyParams: [] },
 		{ Icon: Upload, href: '/data-collection', title: 'Data Collection', stickyParams: [] },
-		{ Icon: Link2, href: '/connection', title: 'Connection', stickyParams: [] }
+		{ Icon: Link2, href: '/connection', title: 'Connection', stickyParams: [] },
+		{ Icon: AiIcon, href: '/ai-sre', title: 'AI SRE', stickyParams: [], isNew: true }
 	];
 
 	const sidebarItems = $derived.by(() => {
 		const framework = projectsState.currentProject?.framework;
-		const items = allSidebarItems.filter((item) =>
-			framework
-				? isProjectViewAvailable(framework, item.href)
-				: !['/data-collection', '/visitor-paths'].includes(item.href)
+		const items = allSidebarItems.filter(
+			(item) =>
+				(framework
+					? isProjectViewAvailable(framework, item.href)
+					: !['/data-collection', '/visitor-paths'].includes(item.href)) &&
+				(item.href !== '/ai-sre' || aiSreAvailable)
 		);
 		if (framework && isFrontendFramework(framework)) {
 			return items.filter((item) => !hiddenForBrowser.has(item.title));
@@ -150,14 +168,23 @@
 			href: '/organization/projects',
 			title: 'Projects',
 			stickyParams: ['organizationId']
+		},
+		{
+			Icon: AiIcon,
+			href: '/ai-sre',
+			title: 'AI SRE',
+			stickyParams: ['organizationId'],
+			isNew: true
 		}
 	];
 	const backendOnlyOrganizationItems = new Set(['Servers', 'Monitors']);
 
 	const organizationItems = $derived(
-		organizationContext.hasBackendProjects
-			? allOrganizationItems
-			: allOrganizationItems.filter((item) => !backendOnlyOrganizationItems.has(item.title))
+		allOrganizationItems.filter(
+			(item) =>
+				(organizationContext.hasBackendProjects || !backendOnlyOrganizationItems.has(item.title)) &&
+				(item.href !== '/ai-sre' || aiSreAvailable)
+		)
 	);
 
 	const items = $derived(organizationContext.active ? organizationItems : sidebarItems);
@@ -334,6 +361,12 @@
 									class="rounded-full bg-destructive text-[10px] text-white peer-hover/menu-button:text-white peer-data-[active=true]/menu-button:text-white"
 								>
 									{badge}
+								</Sidebar.MenuBadge>
+							{:else if sidebarItem.isNew}
+								<Sidebar.MenuBadge
+									class="rounded-full bg-blue-500/15 px-2 text-[10px] font-semibold text-blue-600 peer-hover/menu-button:text-blue-600 peer-data-[active=true]/menu-button:bg-white/25 peer-data-[active=true]/menu-button:text-white dark:bg-blue-400/20 dark:text-blue-300 dark:peer-hover/menu-button:text-blue-300 dark:peer-data-[active=true]/menu-button:text-white"
+								>
+									New
 								</Sidebar.MenuBadge>
 							{/if}
 						</Sidebar.SidebarMenuItem>

@@ -1,13 +1,5 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
-	let IssueActions = $state<Component<{
-		organizationId: number;
-		projectId: string;
-		issue: string;
-	}> | null>(null);
-	$effect(() => {
-		void import('$billing/issue-actions-slot.svelte').then((m) => (IssueActions = m.default));
-	});
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -30,6 +22,16 @@
 	} from '$lib/types/exceptions';
 	import { createSmartBackHandler } from '$lib/utils/back-navigation';
 	import { resolve } from '$app/paths';
+
+	// Cloud's issue actions (AI SRE); the open-source build resolves this to null.
+	let IssueActions = $state<Component<{
+		organizationId: number;
+		projectId: string;
+		issue: string;
+	}> | null>(null);
+	import('$billing/issue-actions-slot.svelte')
+		.then((m) => (IssueActions = m.default))
+		.catch(() => {});
 
 	let group = $state<ExceptionGroup | null>(null);
 	let occurrences = $state<ExceptionOccurrence[]>([]);
@@ -148,11 +150,6 @@
 	>
 		{#snippet actions()}
 			<OncallOwner />
-			{#if IssueActions && group && projectsState.currentProject?.organizationId && projectsState.currentProjectId}<IssueActions
-					organizationId={projectsState.currentProject.organizationId}
-					projectId={projectsState.currentProjectId}
-					issue={exceptionHash}
-				/>{/if}
 		{/snippet}
 	</PageHeader>
 
@@ -191,7 +188,17 @@
 			totalCount={group.count}
 			bind:showArchiveDialog
 			bind:archiving
-		/>
+		>
+			{#snippet actions()}
+				{#if IssueActions && projectsState.currentProject?.organizationId && projectsState.currentProjectId}
+					<IssueActions
+						organizationId={projectsState.currentProject.organizationId}
+						projectId={projectsState.currentProjectId}
+						issue={exceptionHash}
+					/>
+				{/if}
+			{/snippet}
+		</StackTraceCard>
 
 		{#if latestOccurrence}
 			<EventCard

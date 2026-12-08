@@ -126,10 +126,21 @@ var writeResources = []struct {
 	},
 }
 
-func addResources(srv *mcp.Server, allowWrite bool) {
+// sreResource is the AI SRE guide, served only by a Traceway Cloud server, which
+// alone has the AI SRE tools. The published skills leave AI SRE out: they are
+// the same for every install, self-hosted included.
+var sreResource = struct{ uri, file, name, description string }{
+	uri: "traceway://knowledge/ai-sre", file: "ai-sre.md", name: "AI SRE (Traceway Cloud)",
+	description: "Traceway Cloud's AI SRE agent: its status and reports, investigating an issue, turning it on or off, and the monthly maximum.",
+}
+
+func addResources(srv *mcp.Server, allowWrite, cloud bool) {
 	resources := knowledgeResources
 	if allowWrite {
 		resources = append(slices.Clone(knowledgeResources), writeResources...)
+	}
+	if cloud {
+		resources = append(slices.Clone(resources), sreResource)
 	}
 	for _, r := range resources {
 		text := knowledge.Render(r.file, knowledge.MCP)

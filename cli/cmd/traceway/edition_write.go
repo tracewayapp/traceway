@@ -31,6 +31,7 @@ func init() {
 func addWriteCommands(root *cobra.Command) {
 	addAlertingConfigurationCommands(root, true)
 	root.AddCommand(newTokensCmd())
+	root.AddCommand(newSRECmd())
 	for _, sub := range root.Commands() {
 		switch sub.Name() {
 		case "dashboards":

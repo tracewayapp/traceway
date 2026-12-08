@@ -53,7 +53,7 @@ var sharedSchemaCache = sync.OnceValue(func() *mcp.SchemaCache {
 		&mcp.Implementation{Name: "traceway", Title: "Traceway", Version: "warmup"},
 		&mcp.ServerOptions{SchemaCache: cache},
 	)
-	(&server{cfg: Config{AllowWrite: true}}).addTools(warm)
+	(&server{cfg: Config{AllowWrite: true}, cloud: true}).addTools(warm)
 	return cache
 })
 
@@ -75,10 +75,10 @@ func New(cfg Config) *mcp.Server {
 		&mcp.Implementation{Name: "traceway", Title: "Traceway", Version: version},
 		&mcp.ServerOptions{Instructions: instructions, SchemaCache: sharedSchemaCache(), Capabilities: capabilities()},
 	)
-	s := &server{cfg: cfg}
+	s := &server{cfg: cfg, cloud: client.IsCloud(cfg.InstanceURL)}
 	s.addTools(srv)
 	addPrompts(srv)
-	addResources(srv, cfg.AllowWrite)
+	addResources(srv, cfg.AllowWrite, s.cloud)
 	addSkills(srv, cfg.AllowWrite)
 	return srv
 }
@@ -94,4 +94,6 @@ func capabilities() *mcp.ServerCapabilities {
 
 type server struct {
 	cfg Config
+	// cloud is set for Traceway Cloud, which adds the AI SRE tools.
+	cloud bool
 }

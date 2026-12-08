@@ -133,7 +133,7 @@ func enqueueRuleMessage(tx *sql.Tx, rule *models.NotificationRuleWithChannel, ch
 		if msg.Email != nil && msg.Email.Exception != nil {
 			hash = msg.Email.Exception.Hash
 		}
-		err = hooks.AlertFired(tx, hooks.Alert{ProjectID: rule.ProjectId, DeliveryID: fmt.Sprintf("delivery-%d", id), RuleType: rule.RuleType, IssueHash: hash, Subject: msg.Subject, Body: msg.Body})
+		err = hooks.AlertFired(tx, hooks.Alert{ProjectID: rule.ProjectId, RuleID: rule.Id, DeliveryID: fmt.Sprintf("delivery-%d", id), RuleType: rule.RuleType, IssueHash: hash, Subject: msg.Subject, Body: msg.Body})
 	}
 	return id, err
 }

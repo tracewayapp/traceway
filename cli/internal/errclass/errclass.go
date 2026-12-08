@@ -42,6 +42,12 @@ func Classify(err error) Classified {
 			Code: "forbidden", Message: message,
 			ExitCode: exitcode.Auth,
 		}
+	case errors.Is(err, client.ErrSREUnavailable):
+		// The code the sre commands give an instance that is not Cloud.
+		return Classified{
+			Code: "not_available", Message: err.Error(),
+			ExitCode: exitcode.Usage,
+		}
 	case errors.Is(err, client.ErrNotFound):
 		return Classified{
 			Code: "not_found", Message: "resource not found",

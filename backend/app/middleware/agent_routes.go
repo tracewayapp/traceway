@@ -206,8 +206,9 @@ var agentRoutesMu sync.RWMutex
 // authorize a write to another.
 //
 // It panics on a route already listed, built in or added before, so an
-// extension can never turn a built-in write into a read, and on a method or
-// path that could never match a request.
+// extension can never turn a built-in write into a read; on a read that is
+// not GET or HEAD, since an extension's mutating route must pass the write
+// checks; and on a method or path that could never match a request.
 func AllowAgentRoute(method, fullPath string, write bool) {
 	if !agentRouteMethods[method] {
 		panic(fmt.Sprintf("AllowAgentRoute: %q is not an uppercase HTTP method", method))
@@ -227,6 +228,9 @@ func AllowAgentRoute(method, fullPath string, write bool) {
 	defer agentRoutesMu.Unlock()
 	if _, listed := agentRoutes[key]; listed {
 		panic(fmt.Sprintf("AllowAgentRoute: %s is already in the agent allowlist", key))
+	}
+	if !write && method != http.MethodGet && method != http.MethodHead {
+		panic(fmt.Sprintf("AllowAgentRoute: %s can only be added as a write: an extension's reads are GET or HEAD", key))
 	}
 	agentRoutes[key] = access
 }

@@ -24,7 +24,18 @@ type servedSurface struct {
 
 func surfaceOf(t *testing.T, allowWrite bool) servedSurface {
 	t.Helper()
-	cs := connectServer(t, emptyBackend(), "p-1", allowWrite)
+	return surfaceOfSession(t, connectServer(t, emptyBackend(), "p-1", allowWrite))
+}
+
+// cloudSurfaceOf is what a Traceway Cloud server hands an agent: the same
+// surface plus AI SRE's tools and guide.
+func cloudSurfaceOf(t *testing.T, allowWrite bool) servedSurface {
+	t.Helper()
+	return surfaceOfSession(t, connectCloud(t, emptyBackend(), allowWrite))
+}
+
+func surfaceOfSession(t *testing.T, cs *mcp.ClientSession) servedSurface {
+	t.Helper()
 	s := servedSurface{tools: map[string]map[string]bool{}, queryKeys: map[string]bool{}, uris: map[string]bool{}, texts: map[string]string{}}
 
 	tools, err := cs.ListTools(t.Context(), nil)
@@ -163,11 +174,14 @@ func lineAt(text string, i int) string {
 //   - no CLI usage is left (knowledge.CLILeftovers), except in the tool map,
 //     whose subject is the CLI.
 func TestServedTextNamesRealToolsAndResources(t *testing.T) {
-	write := surfaceOf(t, true)
+	write, read := surfaceOf(t, true), surfaceOf(t, false)
+	// Built last: connectCloud names its test server as Traceway Cloud for the rest of the test.
+	cloudWrite, cloudRead := cloudSurfaceOf(t, true), cloudSurfaceOf(t, false)
 	for _, tc := range []struct {
-		name string
-		s    servedSurface
-	}{{"read server", surfaceOf(t, false)}, {"write server", write}} {
+		name     string
+		s, write servedSurface
+	}{{"read server", read, write}, {"write server", write, write}, {"Cloud read server", cloudRead, cloudWrite}, {"Cloud write server", cloudWrite, cloudWrite}} {
+		write := tc.write
 		t.Run(tc.name, func(t *testing.T) {
 			refs, calls := 0, 0
 			defer func() {

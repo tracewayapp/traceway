@@ -107,7 +107,11 @@ func newSREStatusCmd() *cobra.Command {
 			s := client.SummarizeSRE(org, sess.URL, account)
 			return renderSRE(cmd, mode, s, func(w io.Writer) error {
 				states := map[string]string{"on": "on", "off": "off (paused)", "not_enabled": "not enabled"}
-				_, _ = fmt.Fprintf(w, "AI SRE: %s\n", states[s.State])
+				state := states[s.State]
+				if s.FreeOnly {
+					state = "on for its free bug fixes; `sre enable` keeps it going after them"
+				}
+				_, _ = fmt.Fprintf(w, "AI SRE: %s\n", state)
 				month := dollars(s.MonthSpentCents) + " of " + dollars(s.MonthlyMaxCents)
 				if s.MonthResets != nil {
 					month += ", resets " + s.MonthResets.Format("Jan 2")

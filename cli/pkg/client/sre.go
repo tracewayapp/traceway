@@ -87,7 +87,8 @@ type SREAccount struct {
 type SREStatus struct {
 	OrganizationID int    `json:"organizationId"`
 	On             bool   `json:"on"`
-	State          string `json:"state" jsonschema:"on, off (switched off by an admin), or not_enabled (never turned on)"`
+	State          string `json:"state" jsonschema:"on, off (switched off by an admin), or not_enabled (never turned on, or its free bug fixes are used)"`
+	FreeOnly       bool   `json:"freeOnly,omitempty" jsonschema:"on only for its free bug fixes: once they are used it stops until the add-on is turned on"`
 	FreeFixesLeft  int    `json:"freeFixesLeft"`
 	// The current billing month, when the add-on is subscribed.
 	MonthSpentCents  int        `json:"monthSpentCents"`
@@ -307,7 +308,6 @@ func (c *Client) SetSREMonthlyMax(ctx context.Context, org int, projectID string
 func SummarizeSRE(org int, instanceURL string, a *SREAccount) SREStatus {
 	s := SREStatus{
 		OrganizationID:   org,
-		On:               a.Enabled && (a.Status == "active" || !a.PaidAvailable),
 		BugFixCents:      a.Pricing.InvestigationCredits * a.Pricing.CreditCents,
 		SlackAnswerCents: a.Pricing.AnswerCredits * a.Pricing.CreditCents,
 		MonthlyMaxCents:  a.Limit * a.Pricing.CreditCents,
@@ -315,6 +315,14 @@ func SummarizeSRE(org int, instanceURL string, a *SREAccount) SREStatus {
 		Working:          []SREWork{},
 		PageURL:          fmt.Sprintf("%s/ai-sre?organizationId=%d", strings.TrimRight(instanceURL, "/"), org),
 	}
+	if per := a.Pricing.InvestigationCredits; per > 0 {
+		s.FreeFixesLeft = max(0, (a.Free.Total-a.Free.Used)/per)
+	}
+	// AI SRE starts on its free bug fixes when GitHub is connected; the add-on
+	// keeps it going after them.
+	subscribed := a.Status == "active" || !a.PaidAvailable
+	s.On = a.Enabled && (subscribed || s.FreeFixesLeft > 0)
+	s.FreeOnly = s.On && !subscribed
 	switch {
 	case s.On:
 		s.State = "on"
@@ -322,9 +330,6 @@ func SummarizeSRE(org int, instanceURL string, a *SREAccount) SREStatus {
 		s.State = "off"
 	default:
 		s.State = "not_enabled"
-	}
-	if per := a.Pricing.InvestigationCredits; per > 0 {
-		s.FreeFixesLeft = max(0, (a.Free.Total-a.Free.Used)/per)
 	}
 	if a.Month != nil {
 		s.MonthSpentCents = a.Month.Used * a.Pricing.CreditCents

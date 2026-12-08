@@ -69,6 +69,15 @@ func TestSummarizeSRE(t *testing.T) {
 	if s := SummarizeSRE(7, "", &a); s.State != "not_enabled" {
 		t.Errorf("never enabled = %+v", s)
 	}
+	// Connecting GitHub turns it on for the free bug fixes, without the add-on.
+	a.Enabled, a.Status = true, "trial"
+	if s := SummarizeSRE(7, "", &a); !s.On || s.State != "on" || !s.FreeOnly || s.FreeFixesLeft != 2 {
+		t.Errorf("on its free bug fixes = %+v", s)
+	}
+	a.Free.Used = 30
+	if s := SummarizeSRE(7, "", &a); s.On || s.State != "not_enabled" || s.FreeOnly {
+		t.Errorf("free bug fixes used = %+v", s)
+	}
 }
 
 // The writes send only the field they change: the server keeps the other, so

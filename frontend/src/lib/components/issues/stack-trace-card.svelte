@@ -103,8 +103,9 @@
 
 <Card.Root>
 	<Card.Header class={showStats ? '' : 'gap-0 pb-0'}>
-		<div class="flex justify-between">
-			<div class="flex items-center gap-2">
+		<!-- Wraps on phones: the actions (AI SRE names its step while it works) can outgrow the row. -->
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="flex min-w-0 items-center gap-2">
 				<Card.Title>Stack Trace</Card.Title>
 				{#if isMessage}
 					<span
@@ -114,7 +115,7 @@
 					</span>
 				{/if}
 			</div>
-			<div class="flex shrink-0 items-center gap-2">
+			<div class="flex flex-wrap items-center justify-end gap-2">
 				{#if actions}{@render actions()}{/if}
 				<Button
 					variant="outline"

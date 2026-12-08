@@ -45,6 +45,8 @@ func TestAllowAgentRoute(t *testing.T) {
 		{"lowercase method", "get", "/api/extension", false, "not an uppercase HTTP method"},
 		{"unknown method", "FETCH", "/api/extension", false, "not an uppercase HTTP method"},
 		{"path outside /api/", http.MethodGet, "/organizations/:organizationId/extension", false, "not an /api/ route"},
+		// A mutating method added as a read would skip the write scope, Agent Access and the audit log.
+		{"mutating method as a read", http.MethodPut, "/api/organizations/:organizationId/extension", false, "can only be added as a write"},
 		// The gate compares only :organizationId with the project's organization.
 		{"write naming the organization :id", http.MethodPut, "/api/organizations/:id/extension", true, "other than :organizationId"},
 	} {

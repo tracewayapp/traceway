@@ -17,7 +17,10 @@ import (
 
 const batchSendMaxAttempts = 3
 
-func SendBatch(ctx context.Context, query string, fill func(driver.Batch) error) error {
+// SendBatch prepares query, lets fill append its rows and sends them. Append
+// refuses the row that would take the insert past MaxPartitionsPerInsert
+// partitions of the table, which is partitioned as partition says.
+func SendBatch(ctx context.Context, query string, partition Partition, fill func(driver.Batch) error) error {
 	var batch driver.Batch
 	if err := RetryOnConn(batchSendMaxAttempts, IsConnError, func() error {
 		b, err := Conn.PrepareBatch(BatchCtx(ctx), query)
@@ -26,7 +29,12 @@ func SendBatch(ctx context.Context, query string, fill func(driver.Batch) error)
 	}); err != nil {
 		return err
 	}
-	if err := fill(batch); err != nil {
+	guarded, err := partition.guard(batch)
+	if err != nil {
+		batch.Abort()
+		return err
+	}
+	if err := fill(guarded); err != nil {
 		batch.Abort()
 		return err
 	}

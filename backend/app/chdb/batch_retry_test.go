@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/column"
@@ -27,8 +28,19 @@ func (b *fakeBatch) Flush() error                  { return nil }
 func (b *fakeBatch) Send() error                   { b.sent = true; return b.sendErr }
 func (b *fakeBatch) IsSent() bool                  { return b.sent }
 func (b *fakeBatch) Rows() int                     { return 0 }
-func (b *fakeBatch) Columns() []column.Interface   { return nil }
+func (b *fakeBatch) Columns() []column.Interface   { return fakeColumns }
 func (b *fakeBatch) Close() error                  { return nil }
+
+// The partition guard finds its column by name; the type does not matter.
+var fakeColumns = func() []column.Interface {
+	c, err := column.Type("Int64").Column("recorded_at", nil)
+	if err != nil {
+		panic(err)
+	}
+	return []column.Interface{c}
+}()
+
+var fakePartition = Daily("recorded_at")
 
 type fakeConn struct {
 	prepareErrs []error
@@ -67,9 +79,9 @@ func TestSendBatchRecoversFromStalePrepareEOF(t *testing.T) {
 	Conn = fc
 
 	fills := 0
-	err := SendBatch(context.Background(), "INSERT INTO x", func(b driver.Batch) error {
+	err := SendBatch(context.Background(), "INSERT INTO x", fakePartition, func(b driver.Batch) error {
 		fills++
-		return b.Append(1)
+		return b.Append(time.Now())
 	})
 	if err != nil {
 		t.Fatalf("expected success after prepare retries, got %v", err)
@@ -90,7 +102,7 @@ func TestSendBatchDoesNotRetrySendFailure(t *testing.T) {
 	fc := &fakeConn{prepareErrs: []error{nil}, sendErr: sendEOF}
 	Conn = fc
 
-	err := SendBatch(context.Background(), "INSERT INTO x", func(b driver.Batch) error { return nil })
+	err := SendBatch(context.Background(), "INSERT INTO x", fakePartition, func(b driver.Batch) error { return nil })
 	if !errors.Is(err, sendEOF) {
 		t.Fatalf("expected the send error returned without retry, got %v", err)
 	}
@@ -107,7 +119,7 @@ func TestSendBatchDoesNotRetryServerException(t *testing.T) {
 	fc := &fakeConn{prepareErrs: []error{boom, nil}}
 	Conn = fc
 
-	err := SendBatch(context.Background(), "INSERT INTO x", func(b driver.Batch) error { return nil })
+	err := SendBatch(context.Background(), "INSERT INTO x", fakePartition, func(b driver.Batch) error { return nil })
 	if !errors.Is(err, boom) {
 		t.Fatalf("a server exception must not be retried even if its message contains EOF, got %v", err)
 	}
@@ -124,7 +136,7 @@ func TestSendBatchExhaustsPrepareAttempts(t *testing.T) {
 	fc := &fakeConn{prepareErrs: []error{eof, eof, eof, nil}}
 	Conn = fc
 
-	err := SendBatch(context.Background(), "INSERT INTO x", func(b driver.Batch) error { return nil })
+	err := SendBatch(context.Background(), "INSERT INTO x", fakePartition, func(b driver.Batch) error { return nil })
 	if err == nil {
 		t.Fatal("expected error after exhausting attempts")
 	}
@@ -141,7 +153,7 @@ func TestSendBatchAbortsOnFillError(t *testing.T) {
 	Conn = fc
 
 	fillErr := errors.New("bad row")
-	err := SendBatch(context.Background(), "INSERT INTO x", func(b driver.Batch) error { return fillErr })
+	err := SendBatch(context.Background(), "INSERT INTO x", fakePartition, func(b driver.Batch) error { return fillErr })
 	if !errors.Is(err, fillErr) {
 		t.Fatalf("expected fill error back, got %v", err)
 	}

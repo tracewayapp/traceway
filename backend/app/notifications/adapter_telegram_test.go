@@ -3,10 +3,13 @@ package notifications
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 func TestTelegramTextWithinLimitIsUnchanged(t *testing.T) {
@@ -85,5 +88,46 @@ func TestTelegramFailedRequestKeepsTheBotTokenOutOfTheError(t *testing.T) {
 	}
 	if want := "Telegram request failed: dial tcp: i/o timeout"; err.Error() != want {
 		t.Errorf("error = %q, want %q", err, want)
+	}
+}
+
+func TestTelegramRejectionIsNotRetried(t *testing.T) {
+	respond := func(status int, body string) error {
+		transport := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		defer func() { http.DefaultTransport = transport }()
+		return (&TelegramAdapter{BotToken: "123456:AAHsecret", ChatId: "42"}).Send(context.Background(), Message{Subject: "s", Body: "b"})
+	}
+
+	var permanent *outbox.PermanentError
+	refusals := map[int]string{
+		http.StatusBadRequest:   `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`,
+		http.StatusUnauthorized: `{"ok":false,"error_code":401,"description":"Unauthorized"}`,
+		http.StatusForbidden:    `{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}`,
+		http.StatusNotFound:     `{"ok":false,"error_code":404,"description":"Not Found"}`,
+	}
+	for status, body := range refusals {
+		if err := respond(status, body); !errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a permanent error", status, err)
+		}
+	}
+
+	err := respond(http.StatusForbidden, refusals[http.StatusForbidden])
+	if want := "Telegram returned 403: Forbidden: bot was blocked by the user"; err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+
+	err = respond(http.StatusNotFound, "<html>not found</html>")
+	if !errors.As(err, &permanent) || err.Error() != "Telegram returned status 404" {
+		t.Errorf("error = %v, want a permanent %q", err, "Telegram returned status 404")
+	}
+
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
+		err := respond(status, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 5"}`)
+		if err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a retryable error", status, err)
+		}
 	}
 }

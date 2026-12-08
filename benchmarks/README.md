@@ -70,17 +70,21 @@ items/sec" — that's what read-probe is for.
 ## Two insert paths: sync vs async ClickHouse
 
 Every backend `PrepareBatch` call funnels through `chdb.BatchCtx()`, which
-reads `CH_ASYNC_INSERT` once at startup. **This is a per-dispatch toggle**
+reads `CH_ASYNC_INSERT` once, on the first insert. **This is a per-dispatch toggle**
 — a single matrix entry runs one insert mode; comparison requires two
 dispatches.
 
 |                          | `CH_ASYNC_INSERT=0` (default) | `CH_ASYNC_INSERT=1` |
 |--------------------------|-------------------------------|----------------------|
-| Driver flag              | `clickhouse.WithAsync(false)` | `clickhouse.WithAsync(true)` |
+| Query settings           | none | `async_insert=1`, `wait_for_async_insert=1`, `throw_on_max_partitions_per_insert_block=0` |
 | Part-per-request         | 1 part per insert (worst case for MergeTree) | Batched server-side, parts amortised |
 | What it measures         | Pessimistic ceiling — what you get if you point a stock OTel collector at the default Traceway config | Realistic production ceiling — what a tuned deployment gets |
 | Result filename          | `<tier>-<mode>-<signal>-<scenario>.json` | `<tier>-<mode>-<signal>-<scenario>-async.json` |
 | Headline bar in charts   | Solid | Solid (sibling bar in chart-headline-<signal>.png when both passes are present) |
+
+Before December 2026 the async pass set `clickhouse.WithAsync(true)`,
+which clickhouse-go applies only to `Exec`, never to `PrepareBatch`, so an
+async dispatch from before then measured synchronous inserts.
 
 Quote both numbers when reporting. The sync number tells you the floor your
 users hit before tuning; the async number tells you the headroom.
@@ -94,7 +98,7 @@ users hit before tuning; the async number tells you the headroom.
 # Async — set CH_ASYNC_INSERT=1 in the parent env. run-matrix-entry.sh
 # propagates it via the 7th positional arg "async" to sut-bootstrap.sh,
 # which exports it into the SUT's docker-compose env so chdb.BatchCtx()
-# reads the right value at startup.
+# reads the right value on the first insert.
 CH_ASYNC_INSERT=1 ./benchmarks/scripts/run-local.sh --tier ccx13 --mode pgch --signal spans --async
 ```
 

@@ -41,9 +41,10 @@ func otelNestedValues(row *shared.OtelSpanRow) ([]any, error) {
 	return append(values, string(row.Group.ResourcePB), string(row.Group.ScopePB), string(row.SpanPB)), nil
 }
 
-// ClickHouse rejects one insert that touches more than max_partitions_per_insert_block daily partitions (100 by default).
+// One insert may touch at most chdb.MaxPartitionsPerInsert daily partitions: ClickHouse refuses more in a
+// synchronous insert, and chdb.SendBatch refuses more itself, since an async flush is not checked per insert.
 const (
-	clickhouseMaxPartitionsPerInsert = 100
+	clickhouseMaxPartitionsPerInsert = chdb.MaxPartitionsPerInsert
 	clickhouseMaxPartitionedInserts  = 8
 )
 
@@ -119,7 +120,7 @@ func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []m
 		shared.RecordRejectedOtelSpan(fmt.Errorf("one request spans more than %d daily partitions", clickhouseMaxPartitionsPerInsert*clickhouseMaxPartitionedInserts))
 	}
 	for _, insert := range inserts {
-		err := chdb.SendBatch(ctx, otelInsertColumns, func(batch driver.Batch) error {
+		err := chdb.SendBatch(ctx, otelInsertColumns, spansPartition, func(batch driver.Batch) error {
 			for _, row := range insert {
 				if err := batch.Append(row.values...); err != nil {
 					return err

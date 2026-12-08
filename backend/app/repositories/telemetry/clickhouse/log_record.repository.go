@@ -25,7 +25,7 @@ func (r *logRecordRepository) InsertAsync(ctx context.Context, records []models.
 
 	// SendBatch retries a dead pooled connection; a bare PrepareBatch turned
 	// each one into a 503 for the exporter and an issue in self-monitoring.
-	return chdb.SendBatch(ctx, "INSERT INTO log_records (id, project_id, timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_schema_url, resource_attributes, scope_schema_url, scope_name, scope_version, scope_attributes, log_attributes)", func(batch driver.Batch) error {
+	return chdb.SendBatch(ctx, "INSERT INTO log_records (id, project_id, timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_schema_url, resource_attributes, scope_schema_url, scope_name, scope_version, scope_attributes, log_attributes)", logRecordsPartition, func(batch driver.Batch) error {
 		for _, lr := range records {
 			resAttrs := lr.ResourceAttributes
 			if resAttrs == nil {

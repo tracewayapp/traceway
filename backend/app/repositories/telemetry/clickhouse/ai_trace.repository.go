@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"strings"
 	"time"
@@ -19,39 +20,41 @@ import (
 type aiTraceRepository struct{}
 
 func (r *aiTraceRepository) InsertAsync(ctx context.Context, lines []models.AiTrace) error {
-	batch, err := chdb.Conn.PrepareBatch(chdb.BatchCtx(ctx),
-		"INSERT INTO ai_traces_v2 (id, project_id, recorded_at, duration, status_code, model, response_model, provider, operation, input_tokens, output_tokens, total_tokens, cached_tokens, reasoning_tokens, input_cost, output_cost, total_cost, trace_name, user_id, finish_reason, server_name, app_version, storage_key, attributes, trace_id, span_id, parent_span_id, is_root, conversation_id, tool_call_count, tool_names, flagged, flagged_terms)")
-	if err != nil {
-		return err
+	if len(lines) == 0 {
+		return nil
 	}
-	for _, t := range lines {
-		attributesJSON := "{}"
-		if len(t.Attributes) != 0 {
-			if attributesBytes, err := json.Marshal(t.Attributes); err == nil {
-				attributesJSON = string(attributesBytes)
+	return chdb.SendBatch(ctx,
+		"INSERT INTO ai_traces_v2 (id, project_id, recorded_at, duration, status_code, model, response_model, provider, operation, input_tokens, output_tokens, total_tokens, cached_tokens, reasoning_tokens, input_cost, output_cost, total_cost, trace_name, user_id, finish_reason, server_name, app_version, storage_key, attributes, trace_id, span_id, parent_span_id, is_root, conversation_id, tool_call_count, tool_names, flagged, flagged_terms)",
+		aiTracesPartition, func(batch driver.Batch) error {
+			for _, t := range lines {
+				attributesJSON := "{}"
+				if len(t.Attributes) != 0 {
+					if attributesBytes, err := json.Marshal(t.Attributes); err == nil {
+						attributesJSON = string(attributesBytes)
+					}
+				}
+				isRoot := uint8(0)
+				if t.IsRoot {
+					isRoot = 1
+				}
+				flagged := uint8(0)
+				if t.Flagged {
+					flagged = 1
+				}
+				if err := batch.Append(
+					t.Id, t.ProjectId, t.RecordedAt, int64(t.Duration), t.StatusCode,
+					t.Model, t.ResponseModel, t.Provider, t.Operation,
+					t.InputTokens, t.OutputTokens, t.TotalTokens, t.CachedTokens, t.ReasoningTokens,
+					t.InputCost, t.OutputCost, t.TotalCost,
+					t.TraceName, t.UserId, t.FinishReason, t.ServerName, t.AppVersion,
+					t.StorageKey, attributesJSON, t.TraceId, t.SpanId, t.ParentSpanId, isRoot,
+					t.ConversationId, t.ToolCallCount, shared.JoinCSV(t.ToolNames), flagged, shared.JoinCSV(t.FlaggedTerms),
+				); err != nil {
+					return err
+				}
 			}
-		}
-		isRoot := uint8(0)
-		if t.IsRoot {
-			isRoot = 1
-		}
-		flagged := uint8(0)
-		if t.Flagged {
-			flagged = 1
-		}
-		if err := batch.Append(
-			t.Id, t.ProjectId, t.RecordedAt, int64(t.Duration), t.StatusCode,
-			t.Model, t.ResponseModel, t.Provider, t.Operation,
-			t.InputTokens, t.OutputTokens, t.TotalTokens, t.CachedTokens, t.ReasoningTokens,
-			t.InputCost, t.OutputCost, t.TotalCost,
-			t.TraceName, t.UserId, t.FinishReason, t.ServerName, t.AppVersion,
-			t.StorageKey, attributesJSON, t.TraceId, t.SpanId, t.ParentSpanId, isRoot,
-			t.ConversationId, t.ToolCallCount, shared.JoinCSV(t.ToolNames), flagged, shared.JoinCSV(t.FlaggedTerms),
-		); err != nil {
-			return err
-		}
-	}
-	return batch.Send()
+			return nil
+		})
 }
 
 func (r *aiTraceRepository) FindGroupedByTraceName(ctx context.Context, projectId uuid.UUID, fromDate, toDate time.Time, page, pageSize int, orderBy, sortDirection, search, rootFilter string) ([]models.AiTraceStats, int64, error) {

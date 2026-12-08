@@ -20,8 +20,11 @@
 	import { isOrganizationPath, organizationContext } from '$lib/state/organization-context.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { Button } from '$lib/components/ui/button';
-	import { Sun, Moon, LogOut } from '@lucide/svelte';
+	import { Sun, Moon, LogOut, X } from '@lucide/svelte';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
+	import TimezoneChip from '$lib/components/traceway/timezone-chip.svelte';
+	import { slide } from 'svelte/transition';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { onMount } from 'svelte';
 	import { Toaster, toast } from 'svelte-sonner';
 	import { navigating, page } from '$app/state';
@@ -133,8 +136,39 @@
 
 	function zoneLabel(zone: string): string {
 		if (zone === 'UTC') return 'UTC';
-		return `${zone}, UTC${DateTime.now().setZone(zone).toFormat('Z')}`;
+		return `${zone} (UTC${DateTime.now().setZone(zone).toFormat('Z')})`;
 	}
+
+	function zoneOffsetLabel(zone: string): string {
+		const now = DateTime.now().setZone(zone);
+		return now.offset === 0 ? 'UTC' : `UTC${now.toFormat('Z')}`;
+	}
+
+	// Closing the notice turns it into the header chip for this pair of zones, so another
+	// organization timezone or a browser in another zone shows it again. Zone names rather than
+	// offsets, so a daylight saving change does not.
+	const timezoneNoticeKey = $derived(`traceway_timezone_notice_closed:${orgZone}|${browserZone}`);
+	const closedTimezoneNotices = new SvelteSet<string>();
+	const timezoneNoticeClosed = $derived(
+		closedTimezoneNotices.has(timezoneNoticeKey) ||
+			dashboardStorage()?.getItem(timezoneNoticeKey) === '1'
+	);
+
+	function closeTimezoneNotice() {
+		dashboardStorage()?.setItem(timezoneNoticeKey, '1');
+		closedTimezoneNotices.add(timezoneNoticeKey);
+	}
+
+	const timezoneSettingsHref = $derived.by(() => {
+		if (organizationContext.active) {
+			const project = organizationContext.projects[0];
+			return organizationContext.canManage && project ? `/settings?projectId=${project.id}` : null;
+		}
+		const projectId = projectsState.currentProjectId;
+		return projectsState.canManageCurrentProject && projectId
+			? `/settings?projectId=${projectId}`
+			: null;
+	});
 
 	const PUBLIC_PATHS = new Set([
 		embedPage,
@@ -345,6 +379,15 @@
 
 {#snippet accountActions()}
 	<div class="ml-auto flex items-center gap-2">
+		{#if timezoneMismatch && timezoneNoticeClosed && !inSetupFlow}
+			<TimezoneChip
+				label={zoneOffsetLabel(orgZone)}
+				organizationZone={zoneLabel(orgZone)}
+				browserZone={zoneLabel(browserZone)}
+				settingsHref={timezoneSettingsHref}
+				announce={closedTimezoneNotices.has(timezoneNoticeKey)}
+			/>
+		{/if}
 		{#if HeaderSlot}
 			<HeaderSlot />
 		{/if}
@@ -367,12 +410,25 @@
 {/snippet}
 
 {#snippet contextNotices()}
-	{#if timezoneMismatch}
-		<WarningCallout class="mb-4" title="Your browser's timezone differs from the organization's">
-			All times are shown in the organization's timezone ({zoneLabel(orgZone)}). Your browser is on {zoneLabel(
-				browserZone
-			)}.
-		</WarningCallout>
+	{#if timezoneMismatch && !timezoneNoticeClosed}
+		<div class="mb-2" out:slide={{ duration: 200 }}>
+			<WarningCallout size="sm">
+				Times are in <strong class="font-semibold text-foreground">{zoneLabel(orgZone)}</strong>,
+				the organization's timezone. Your browser is on {zoneLabel(browserZone)}.
+				{#snippet action()}
+					<Button
+						variant="ghost"
+						size="icon"
+						class="-my-1 -mr-1.5 size-7 shrink-0"
+						title="Close"
+						aria-label="Close"
+						onclick={closeTimezoneNotice}
+					>
+						<X class="size-4" />
+					</Button>
+				{/snippet}
+			</WarningCallout>
+		</div>
 	{/if}
 	{#if CrossSiteNotificationBanner && bannerOrganizationId !== null}
 		<div class="mb-4">

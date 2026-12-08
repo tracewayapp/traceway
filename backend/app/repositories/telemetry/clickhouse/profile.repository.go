@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"sort"
 	"time"
@@ -41,24 +42,23 @@ func (r *profileRepository) InsertSamplesAsync(ctx context.Context, samples []mo
 	if len(samples) == 0 {
 		return nil
 	}
-	batch, err := chdb.Conn.PrepareBatch(chdb.BatchCtx(ctx),
-		"INSERT INTO profiling_samples (project_id, profile_id, service_name, type, unit, is_gauge, start_time, end_time, stack_hash, value, labels, server_name, app_version, trace_id, span_id)")
-	if err != nil {
-		return err
-	}
-	for _, s := range samples {
-		labels := s.Labels
-		if labels == nil {
-			labels = map[string]string{}
-		}
-		if err := batch.Append(
-			s.ProjectId, s.ProfileId, s.ServiceName, s.Type, s.Unit, boolToUInt8(s.IsGauge), s.Start, s.End,
-			s.StackHash, s.Value, labels, s.ServerName, s.AppVersion, s.TraceId, s.SpanId,
-		); err != nil {
-			return err
-		}
-	}
-	return batch.Send()
+	return chdb.SendBatch(ctx,
+		"INSERT INTO profiling_samples (project_id, profile_id, service_name, type, unit, is_gauge, start_time, end_time, stack_hash, value, labels, server_name, app_version, trace_id, span_id)",
+		profilingSamplesPartition, func(batch driver.Batch) error {
+			for _, s := range samples {
+				labels := s.Labels
+				if labels == nil {
+					labels = map[string]string{}
+				}
+				if err := batch.Append(
+					s.ProjectId, s.ProfileId, s.ServiceName, s.Type, s.Unit, boolToUInt8(s.IsGauge), s.Start, s.End,
+					s.StackHash, s.Value, labels, s.ServerName, s.AppVersion, s.TraceId, s.SpanId,
+				); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 }
 
 func boolToUInt8(b bool) uint8 {
@@ -72,27 +72,26 @@ func (r *profileRepository) InsertProfilesAsync(ctx context.Context, profiles []
 	if len(profiles) == 0 {
 		return nil
 	}
-	batch, err := chdb.Conn.PrepareBatch(chdb.BatchCtx(ctx),
-		"INSERT INTO profiles (id, project_id, recorded_at, duration, service_name, profile_type, unit, is_gauge, sample_count, total_value, server_name, app_version, attributes, storage_key, trace_id, span_id)")
-	if err != nil {
-		return err
-	}
-	for _, p := range profiles {
-		attributesJSON := "{}"
-		if len(p.Attributes) != 0 {
-			if b, err := json.Marshal(p.Attributes); err == nil {
-				attributesJSON = string(b)
+	return chdb.SendBatch(ctx,
+		"INSERT INTO profiles (id, project_id, recorded_at, duration, service_name, profile_type, unit, is_gauge, sample_count, total_value, server_name, app_version, attributes, storage_key, trace_id, span_id)",
+		profilesPartition, func(batch driver.Batch) error {
+			for _, p := range profiles {
+				attributesJSON := "{}"
+				if len(p.Attributes) != 0 {
+					if b, err := json.Marshal(p.Attributes); err == nil {
+						attributesJSON = string(b)
+					}
+				}
+				if err := batch.Append(
+					p.Id, p.ProjectId, p.RecordedAt, int64(p.Duration), p.ServiceName, p.ProfileType, p.Unit, boolToUInt8(p.IsGauge),
+					p.SampleCount, p.TotalValue, p.ServerName, p.AppVersion, attributesJSON, p.StorageKey,
+					p.TraceId, p.SpanId,
+				); err != nil {
+					return err
+				}
 			}
-		}
-		if err := batch.Append(
-			p.Id, p.ProjectId, p.RecordedAt, int64(p.Duration), p.ServiceName, p.ProfileType, p.Unit, boolToUInt8(p.IsGauge),
-			p.SampleCount, p.TotalValue, p.ServerName, p.AppVersion, attributesJSON, p.StorageKey,
-			p.TraceId, p.SpanId,
-		); err != nil {
-			return err
-		}
-	}
-	return batch.Send()
+			return nil
+		})
 }
 
 func (r *profileRepository) FindGroupedByService(ctx context.Context, projectId uuid.UUID, from, to time.Time, page, pageSize int, orderBy, sortDirection, search string) ([]models.ProfileGroup, int64, error) {

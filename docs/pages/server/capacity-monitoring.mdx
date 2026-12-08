@@ -283,6 +283,16 @@ ClickHouse can't merge or store as fast as you're writing. Signals, in rough ord
 
 Fix: more CPU/RAM/disk for ClickHouse, faster disks, or sharding. Kafka won't help here: a buffer in front of a database that's saturated on average just delays the inevitable.
 
+### Turn on async inserts when many tiny requests pile up parts
+
+By default every ingest request is its own ClickHouse insert, and every insert makes a new part. An exporter that sends one or two spans per request (common from serverless and edge functions) can make hundreds of parts a second. The tell-tale combination:
+
+- `traceway.ch.parts.max_per_partition` jumping from tens to hundreds or thousands within a minute, then falling back as merges catch up
+- `traceway.ingest.batches` spiking for one signal while `traceway.ch.inserted_rows.delta` stays in its usual range (many requests, few rows each)
+- ClickHouse CPU and memory calm, `traceway.ch.delayed_inserts.delta` > 0 in the same minute
+
+Fix: set `CH_ASYNC_INSERT=1`. ClickHouse then combines concurrent inserts into one write, and a request is still answered only after its rows are stored. More hardware does not help: ClickHouse slows inserts down on purpose once a partition has 1000 parts, however idle it is.
+
 ### Scale the backend server when the Go process is the bottleneck
 
 - `traceway.proc.cpu_pcnt` avg > 80% together with high `traceway.ingest.batch.convert_ms`; payload conversion (JSON/OTLP decoding, hashing) is CPU work that scales with traffic
@@ -308,4 +318,5 @@ That pattern means ClickHouse can absorb your *average* write rate but not your 
 |---------|--------|
 | High `convert_ms` + high backend CPU | Scale the backend |
 | Sustained parts/merge/disk/memory pressure on CH | Scale ClickHouse |
+| Parts spike within a minute from many tiny requests while CH is calm | Set `CH_ASYNC_INSERT=1` |
 | Bursty `insert_ms` spikes + drops + pool saturation while CH averages are calm | Add Kafka |

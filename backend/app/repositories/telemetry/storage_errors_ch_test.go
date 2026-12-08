@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/tracewayapp/traceway/backend/v2/app/chdb"
 )
 
 func TestClickHouseOverloadIsRetryableButPoisonIsNot(t *testing.T) {
@@ -17,6 +18,10 @@ func TestClickHouseOverloadIsRetryableButPoisonIsNot(t *testing.T) {
 		if !IsTransientStorageError(fmt.Errorf("insert: %w", exception)) {
 			t.Errorf("code %d should be retryable", exception.Code)
 		}
+	}
+	// SendBatch refuses an insert over the partition limit itself, so async inserts keep ClickHouse's answer.
+	if IsTransientStorageError(fmt.Errorf("insert: %w", chdb.ErrTooManyPartitions)) {
+		t.Error("chdb.ErrTooManyPartitions is permanent and must not be retried")
 	}
 	for _, exception := range []*clickhouse.Exception{
 		{Code: 252, Message: "Too many partitions for single INSERT block (more than 100)"}, {Code: 62, Message: "Syntax error"},

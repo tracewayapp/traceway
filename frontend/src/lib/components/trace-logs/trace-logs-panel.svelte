@@ -9,7 +9,7 @@
 	import { SeverityBadge } from '$lib/components/ui/severity-badge';
 	import ExpandedLogRow from './expanded-log-row.svelte';
 	import LogMessage from './log-message.svelte';
-	import { formatDateTime } from '$lib/utils/formatters';
+	import LogTimestamp from './log-timestamp.svelte';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import type { Span } from '$lib/types/spans';
 
@@ -183,7 +183,7 @@
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<Table.Head class="h-8 w-[180px] py-1.5 pl-6">Timestamp</Table.Head>
+						<Table.Head class="h-8 w-[220px] py-1.5 pl-6">Timestamp</Table.Head>
 						<Table.Head class="h-8 w-[80px] py-1.5">Level</Table.Head>
 						<Table.Head class="h-8 py-1.5">Message</Table.Head>
 						{#if wholeTrace}<Table.Head class="h-8 py-1.5">Service</Table.Head>{/if}
@@ -195,7 +195,7 @@
 						{@const spanName = resolveSpanName(log)}
 						<Table.Row class="h-8 cursor-pointer" onclick={() => toggleExpanded(log.id)}>
 							<Table.Cell class="py-1.5 pl-6 text-xs text-muted-foreground tabular-nums">
-								{formatDateTime(log.timestamp, { timezone })}
+								<LogTimestamp timestamp={log.timestamp} {timezone} />
 							</Table.Cell>
 							<Table.Cell class="py-1.5">
 								<SeverityBadge

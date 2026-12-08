@@ -37,6 +37,26 @@ func TestAsyncInsertFromEnv(t *testing.T) {
 	}
 }
 
+func TestPoolSizeGrowsOnlyWithAsyncInserts(t *testing.T) {
+	defer func(n int) { AsyncInsertPoolSize = n }(AsyncInsertPoolSize)
+	for _, tc := range []struct {
+		async bool
+		raise int
+		want  int
+	}{
+		{async: false, raise: 256, want: PoolSize},
+		{async: true, raise: 256, want: 256},
+		{async: true, raise: 0, want: PoolSize},
+		{async: true, raise: PoolSize / 2, want: PoolSize},
+	} {
+		withAsyncInsert(t, tc.async)
+		AsyncInsertPoolSize = tc.raise
+		if got := poolSize(); got != tc.want {
+			t.Errorf("async %v, AsyncInsertPoolSize %d: got %d connections, want %d", tc.async, tc.raise, got, tc.want)
+		}
+	}
+}
+
 // A burst of one-row inserts, the shape of an exporter that sends one span per
 // request. Merges are stopped so the part count shows what the inserts made.
 func TestSendBatchBurstParts(t *testing.T) {

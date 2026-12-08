@@ -64,6 +64,9 @@ func AlertingOperations() []AlertingOperation {
 	add("notification-history", "list", "project", http.MethodPost, "/api/notification-history", true, true)
 	add("oncall", "now", "organization", http.MethodGet, "/api/organizations/{organizationId}/oncall/now", false, true)
 	add("oncall", "current", "project", http.MethodGet, "/api/oncall/current", false, true)
+	add("monitors", "create", "project", http.MethodPost, "/api/synthetics/checks", true, false)
+	add("monitors", "update", "project", http.MethodPut, "/api/synthetics/checks/{id}", true, false)
+	add("monitors", "delete", "project", http.MethodDelete, "/api/synthetics/checks/{id}", false, false)
 	add("slos", "list", "project", http.MethodGet, "/api/slos", false, true)
 	add("slos", "show", "project", http.MethodGet, "/api/slos/{id}", false, true)
 	add("slos", "series", "project", http.MethodPost, "/api/slos/{id}/series", true, true)
@@ -175,6 +178,12 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 	case "notification-history":
 		fields = "pagination search fromDate toDate"
 		required = "pagination"
+	case "monitors":
+		fields = "name checkType intervalSeconds timeoutSeconds failureThreshold config enabled"
+		required = "name intervalSeconds timeoutSeconds failureThreshold"
+		if action == "create" {
+			required += " checkType config"
+		}
 	case "slos":
 		fields = "name description sliKind sliConfig targetPercent windowDays bucketMinutes enabled"
 		required = "name sliKind sliConfig targetPercent windowDays"
@@ -200,7 +209,7 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 
 	for k, raw := range obj {
 		switch k {
-		case "name", "channelType", "ruleType", "methodType", "timezone", "code", "description", "severity", "startAt", "endAt", "search", "fromDate", "toDate", "sliKind":
+		case "name", "checkType", "channelType", "ruleType", "methodType", "timezone", "code", "description", "severity", "startAt", "endAt", "search", "fromDate", "toDate", "sliKind":
 			var value string
 			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil {
 				return fmt.Errorf("%s must be a string", k)
@@ -222,6 +231,13 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 			var value int
 			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil || value < 0 || (k != "cooldownMinutes" && value == 0) {
 				return fmt.Errorf("%s must be a %s integer", k, map[bool]string{true: "non-negative", false: "positive"}[k == "cooldownMinutes"])
+			}
+		case "intervalSeconds", "timeoutSeconds", "failureThreshold":
+			limits := map[string][2]int{"intervalSeconds": {30, 86400}, "timeoutSeconds": {1, 120}, "failureThreshold": {1, 10}}
+			bounds := limits[k]
+			var value int
+			if json.Unmarshal(raw, &value) != nil || value < bounds[0] || value > bounds[1] {
+				return fmt.Errorf("%s must be an integer between %d and %d", k, bounds[0], bounds[1])
 			}
 		case "targetPercent":
 			var value float64

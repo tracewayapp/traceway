@@ -34,7 +34,10 @@
 		customDomain: string;
 	}
 
-	const organizationId = $derived(projectsState.currentProject?.organizationId ?? null);
+	const pageProjectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(pageProjectId));
+
+	const organizationId = $derived(pageProject?.organizationId ?? null);
 
 	let pages = $state<StatusPage[]>([]);
 	let checks = $state<SyntheticCheck[]>([]);
@@ -66,7 +69,7 @@
 		try {
 			const [pagesResponse, checksResponse] = await Promise.all([
 				api.get(`/organizations/${organizationId}/status-pages`, { skipProjectId: true }),
-				api.get('/synthetics/checks', { projectId: projectsState.currentProjectId ?? undefined })
+				api.get('/synthetics/checks', { projectId: pageProjectId ?? undefined })
 			]);
 			pages = pagesResponse.statusPages || [];
 			checks = checksResponse.checks || [];

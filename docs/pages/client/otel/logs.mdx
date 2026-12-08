@@ -1,3 +1,8 @@
+---
+title: "Export Application Logs with OpenTelemetry"
+description: "Connect a logging bridge and an OTLP log exporter so application logs reach Traceway with the active trace and span IDs."
+---
+
 # Logs
 
 Logs are their own OTLP signal. If you have only configured a trace exporter, no logs are reaching Traceway yet. You need two things: a log record processor pointed at `/v1/logs`, and a bridge from your app's logging library into the OTel logs API. Both are shown below.

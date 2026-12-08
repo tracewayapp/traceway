@@ -129,7 +129,6 @@
 
 	$effect(() => {
 		void page.params.exceptionHash;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			group = null;
 			occurrences = [];

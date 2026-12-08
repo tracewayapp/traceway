@@ -1,3 +1,8 @@
+---
+title: "Symbolicator Caching and Lookup Performance"
+description: "Understand how compiled resolvers, caching and storage affect stack frame lookup performance in Traceway’s symbolicator."
+---
+
 # Performance
 
 The symbolicator has one performance decision that matters: where compiled resolvers live. Everything else (the `.tw` format, the lookup being a binary search, strings interned once) is fixed by the [architecture](/symbolicator). What you tune is the cache, and the choice is memory or disk.

@@ -130,7 +130,6 @@
 		void data.exceptionId;
 		void data.exceptionHash;
 		void data.recordedAt;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			occurrence = null;
 			allOccurrences = [];

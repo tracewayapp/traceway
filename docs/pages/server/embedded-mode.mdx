@@ -1,3 +1,7 @@
+---
+description: "Embed a Traceway server in a Go process, set a port and configure local SQLite and DuckDB storage."
+---
+
 # Embedded Mode
 
 import { Callout, Steps } from "nextra/components";
@@ -320,7 +324,7 @@ Seeding is idempotent: if the user from `WithDefaultUser` already exists, it's s
 
 ### Stopping your app
 
-Browser and mobile performance metrics are aggregated in memory and written every 10 seconds. To keep the last of them when your app exits, call `tracewaybackend.Shutdown(ctx)` from your own shutdown code before the process ends. If your app has no shutdown code, start `go tracewaybackend.ShutdownOnSignal()` next to `Run` instead: on SIGTERM or Ctrl+C it runs `Shutdown` with a five second budget and then exits the process.
+Call `tracewaybackend.Shutdown(ctx)` before your app exits. It saves browser and mobile metric cells buffered since the last write, releases SLO leases, and gives active uptime probes time to finish. It hands eligible unfinished runs to the next executor and flushes self-monitoring. Once a browser script or an HTTP method other than GET, HEAD or OPTIONS has started, shutdown leaves that run with its original executor to avoid repeating side effects. If the process exits before the result is saved, the run can be recorded as missed. Pass a context with a deadline to bound the shutdown. If your app has no shutdown handler, start `go tracewaybackend.ShutdownOnSignal()` next to `Run`. On SIGTERM or Ctrl+C it runs shutdown with a five-second budget and then exits.
 
 ## Builds without the tag
 

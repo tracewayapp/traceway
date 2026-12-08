@@ -10,8 +10,6 @@ package synthetics
 
 import (
 	"database/sql"
-	"fmt"
-	"os"
 	"strconv"
 	"time"
 
@@ -99,15 +97,6 @@ func parsePositiveInt(value string, fallback int) int {
 	}
 	return parsed
 }
-
-// instanceName identifies this process in check_runs.claimed_by.
-var instanceName = func() string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "traceway"
-	}
-	return fmt.Sprintf("%s-%d", host, os.Getpid())
-}()
 
 // wakeCh nudges the executor loop; a full channel means a wake-up is already
 // scheduled.

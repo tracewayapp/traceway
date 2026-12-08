@@ -3,7 +3,12 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Plus, Trash2, ArrowUp, ArrowDown } from '@lucide/svelte';
-	import { newTriggerId, recordsNativeWireframe, type SdkPlatform } from './sdk-config';
+	import {
+		isRecordingSequence,
+		newTriggerId,
+		recordsNativeWireframe,
+		type SdkPlatform
+	} from './sdk-config';
 	type Step = {
 		match: {
 			event: {
@@ -47,15 +52,7 @@
 	let app = $derived(platform !== 'browser');
 	let reportsHover = $derived(platform !== 'ios' && platform !== 'react-native');
 	function sequence(value: unknown): value is Sequence {
-		const t = value as Sequence;
-		return (
-			!!t &&
-			Array.isArray(t.steps) &&
-			t.steps.every((s) => !!s.match?.event) &&
-			t.actions?.length === 1 &&
-			t.actions[0].type === 'capture' &&
-			t.actions[0].replay === true
-		);
+		return isRecordingSequence(value);
 	}
 	function add() {
 		triggers = [
@@ -276,7 +273,9 @@
 	{#if triggers.length < 20}<Button type="button" variant="outline" onclick={add} {disabled}
 			><Plus class="size-4" /> Add recording trigger</Button
 		>{/if}
-	{#if platform === 'ios'}
+	{#if !triggers.some(sequence)}
+		<!-- The selector reference only matters once there is a step to write. -->
+	{:else if platform === 'ios'}
 		<p class="text-xs text-muted-foreground">
 			Selectors name views with CSS syntax: a class such as <code>UIButton</code>;
 			<code>#pay</code> for an <code>accessibilityIdentifier</code>;

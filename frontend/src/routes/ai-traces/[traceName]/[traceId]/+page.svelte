@@ -22,6 +22,8 @@
 	import FlaggedBadge from '$lib/components/ai/flagged-badge.svelte';
 	import { addStickyParamsToHref } from '$lib/utils/navigation';
 
+	const pageProjectId = projectsState.currentProjectId;
+
 	type AiTrace = TraceIdentity & {
 		id: string;
 		recordedAt: string;
@@ -107,7 +109,6 @@
 	$effect(() => {
 		void data.traceId;
 		void data.recordedAt;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			response = null;
 			showRawJson = false;
@@ -320,7 +321,7 @@
 		{/if}
 
 		<TraceLogsPanel
-			projectId={projectsState.currentProjectId ?? ''}
+			projectId={pageProjectId ?? ''}
 			traceId={trace.traceId}
 			spans={response.spans ?? []}
 			rootSpan={{ spanId: trace.spanId, name: trace.traceName }}

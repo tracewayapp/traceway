@@ -71,10 +71,6 @@ export default {
   head: (
     <>
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <meta
-        name="description"
-        content="Traceway - Error tracking and monitoring platform"
-      />
       <meta name="theme-color" content="#1f4fe0" />
       <meta name="color-scheme" content="light dark" />
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

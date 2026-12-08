@@ -24,7 +24,7 @@
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { onMount } from 'svelte';
 	import { Toaster, toast } from 'svelte-sonner';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { defaultAuthenticatedPath, gotoHref } from '$lib/utils/navigation';
 	import { panelScroll } from '$lib/utils/panel-scroll';
 	import { DEFAULT_IGNORE_PATTERNS, captureException, init, setRoute } from '@tracewayapp/frontend';
@@ -32,7 +32,11 @@
 	import type { Component } from 'svelte';
 	import StatusPageView from '$lib/components/traceway/status-page-view.svelte';
 	import { statusDomainSlug } from '$lib/status-domain';
-	import { monitoringTarget, shouldMonitorUrl } from '$lib/utils/self-monitoring';
+	import {
+		SELF_MONITORING_IGNORE_ERRORS,
+		monitoringTarget,
+		shouldMonitorUrl
+	} from '$lib/utils/self-monitoring';
 
 	let monitoring = false;
 
@@ -51,14 +55,7 @@
 			version: __APP_VERSION__,
 			environment: import.meta.env.MODE,
 			recordAllSessions: true,
-			// Browser and extension noise with no stack frame in our code.
-			ignoreErrors: [
-				...DEFAULT_IGNORE_PATTERNS,
-				/ResizeObserver loop/,
-				/^(\w+: )?Script error\.?$/,
-				/window\.ethereum/,
-				/The play\(\) request was interrupted/
-			]
+			ignoreErrors: [...DEFAULT_IGNORE_PATTERNS, ...SELF_MONITORING_IGNORE_ERRORS]
 		});
 	}
 
@@ -106,7 +103,7 @@
 	const SIDEBAR_OPEN_KEY = 'traceway_sidebar_open';
 	let sidebarOpen = $state(dashboardStorage()?.getItem(SIDEBAR_OPEN_KEY) !== 'false');
 	let CrossSiteNotificationBanner = $state<Component<{ organizationId: number }> | null>(null);
-	let OverlaySlot = $state<Component | null>(null);
+	let HeaderSlot = $state<Component | null>(null);
 	let GlobalSlot = $state<Component | null>(null);
 
 	const contextOrganizationId = $derived(
@@ -167,9 +164,12 @@
 	$effect(() => {
 		if (!authState.isAuthenticated && !isPublicPath(page.url.pathname)) {
 			const returnTo = page.url.pathname + page.url.search;
-			gotoHref(`/login?returnTo=${encodeURIComponent(returnTo)}`, {
-				replaceState: true
-			});
+			const login =
+				authState.explicitlyLoggedOut || returnTo === '/'
+					? '/login'
+					: `/login?returnTo=${encodeURIComponent(returnTo)}`;
+			authState.explicitlyLoggedOut = false;
+			gotoHref(login, { replaceState: true });
 		}
 	});
 
@@ -207,6 +207,33 @@
 		if (destination !== '/') {
 			gotoHref(destination, { replaceState: true });
 		}
+	});
+
+	// A successful list refresh can select a fallback without any request returning 403.
+	// Commit that selection to the current URL so the keyed page remounts exactly once.
+	$effect(() => {
+		const url = page.url;
+		const requested = url.searchParams.get('projectId');
+		const selected = projectsState.currentProjectId;
+		if (
+			!authState.isAuthenticated ||
+			navigating.to ||
+			isPublicPath(url.pathname) ||
+			isOrganizationPath(url.pathname) ||
+			inSetupFlow ||
+			!projectsState.loaded ||
+			projectsState.error ||
+			!requested ||
+			!selected ||
+			requested === selected ||
+			projectsState.findProject(requested) ||
+			!projectsState.findProject(selected)
+		)
+			return;
+
+		const next = new URL(url);
+		next.searchParams.set('projectId', selected);
+		gotoHref(next.pathname + next.search + next.hash, { replaceState: true, noScroll: true });
 	});
 
 	let panelScrollEl = $state<HTMLElement | null>(null);
@@ -273,9 +300,9 @@
 				// Billing extension not available - expected for open source builds
 			});
 
-		import('$billing/overlay-slot.svelte')
+		import('$billing/header-slot.svelte')
 			.then((module) => {
-				OverlaySlot = module.default;
+				HeaderSlot = module.default;
 			})
 			.catch(() => {
 				// Billing extension not available - expected for open source builds
@@ -293,9 +320,8 @@
 	});
 
 	function handleLogout() {
-		authState.logout();
+		authState.logout('explicit');
 		projectsState.clear();
-		goto(resolve('/login'));
 	}
 
 	function handleAddProjectClick() {
@@ -319,6 +345,9 @@
 
 {#snippet accountActions()}
 	<div class="ml-auto flex items-center gap-2">
+		{#if HeaderSlot}
+			<HeaderSlot />
+		{/if}
 		<Button
 			variant="ghost"
 			size="icon"
@@ -369,9 +398,6 @@
 	{#if dashboardsAvailable}
 		<DashboardCommand bind:open={showCommandPalette} />
 	{/if}
-	{#if OverlaySlot}
-		<OverlaySlot />
-	{/if}
 	<Toaster position="top-center" />
 {/snippet}
 
@@ -396,9 +422,6 @@
 				{@render children()}
 			</main>
 		</div>
-		{#if OverlaySlot}
-			<OverlaySlot />
-		{/if}
 		<Toaster position="top-center" />
 	{:else if authState.isAuthenticated && !isPublicPath(page.url.pathname)}
 		<Sidebar.SidebarProvider
@@ -426,7 +449,9 @@
 				>
 					{@render contextNotices()}
 					{#if projectViewAvailable}
-						{@render children()}
+						{#key isOrganizationPath(page.url.pathname) ? 'organization' : (page.url.searchParams.get('projectId') ?? projectsState.currentProjectId)}
+							{@render children()}
+						{/key}
 					{:else}
 						<EmptyState message="This view is not available for this project type." />
 					{/if}

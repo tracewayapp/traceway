@@ -1,3 +1,7 @@
+---
+description: "Deploy a remote Traceway runner to execute Playwright browser monitors and report the results to your instance."
+---
+
 # Remote Runners
 
 `traceway-runner` executes [browser monitors](/learn/monitors) for a Traceway instance running with `SYNTHETICS_BROWSER_MODE=remote`. The server only queues browser runs; runners claim them over an outbound long-poll, execute the Playwright spec in headless Chromium, and post the result back. HTTP and TCP monitors never need a runner, they run inside every image and every plain-binary deployment.

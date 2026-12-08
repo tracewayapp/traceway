@@ -109,7 +109,13 @@ func ExecuteTransaction[T any](f func(tx *sql.Tx) (T, error)) (T, error) {
 
 // Cancelling ctx does not roll the transaction back; ctx only lends its span.
 func ExecuteTransactionContext[T any](ctx context.Context, f func(tx *sql.Tx) (T, error)) (T, error) {
-	tx, err := DB.BeginTx(context.WithoutCancel(ctx), nil)
+	return ExecuteCancellableTransaction(context.WithoutCancel(ctx), f)
+}
+
+// ExecuteCancellableTransaction rolls back when ctx ends, including while
+// waiting for a connection. Workers use this to abandon work on shutdown.
+func ExecuteCancellableTransaction[T any](ctx context.Context, f func(tx *sql.Tx) (T, error)) (T, error) {
+	tx, err := DB.BeginTx(ctx, nil)
 
 	if err != nil {
 		var zero T

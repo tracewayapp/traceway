@@ -86,9 +86,8 @@
 	}
 
 	function handleLogout() {
-		authState.logout();
+		authState.logout('explicit');
 		projectsState.clear();
-		goto(resolve('/login'));
 	}
 </script>
 

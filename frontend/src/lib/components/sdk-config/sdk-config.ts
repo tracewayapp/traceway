@@ -205,10 +205,11 @@ export function signalsFor(
 	}));
 }
 
+/** The modes as the dashboard names them: a buffered signal is kept on the device, a streamed one is sent. */
 export const MODE_LABELS: Record<Mode, string> = {
 	off: 'Off',
-	buffer: 'Buffer',
-	stream: 'Stream'
+	buffer: 'Kept',
+	stream: 'Sent'
 };
 
 export const CONDITION_OPS: Array<{
@@ -257,6 +258,8 @@ export const TRIGGER_TEMPLATES: Array<{
 	trigger: Record<string, unknown>;
 	/** Matches a signal only the browser SDK reports. */
 	browserOnly?: boolean;
+	/** A log-line trigger, which the rule editor's log-line builder makes with the text the user types. */
+	logLine?: boolean;
 }> = [
 	{
 		// The SDK already runs this trigger under this id. Adding it to a rule replaces the built-in one for
@@ -295,6 +298,7 @@ export const TRIGGER_TEMPLATES: Array<{
 	},
 	{
 		label: 'Log line → capture',
+		logLine: true,
 		trigger: logLineTrigger({
 			text: 'payment failed',
 			op: 'icontains',
@@ -349,7 +353,7 @@ export const TRIGGER_TEMPLATES: Array<{
 		label: 'Custom event',
 		trigger: {
 			id: 'checkout-failed',
-			name: 'Checkout failed',
+			name: 'The app tracks checkout_failed',
 			steps: [{ match: { key: 'event.name', op: 'eq', value: 'checkout_failed' } }],
 			actions: [{ type: 'flush', lookbackSeconds: 300, signals: ['*'], replay: true }]
 		}
@@ -455,6 +459,110 @@ export function newTriggerId(): string {
 }
 
 /**
+ * What a rule makes its devices record, as the rule editor offers it. `everything` is what `recordAllSessions: true`
+ * does in the app, `context` the SDK defaults written out, `errors` the errors without what led up to them, `custom`
+ * a mode per signal, and `unchanged` a rule that sets no mode (one that only adds triggers or other settings).
+ */
+export type RecordPreset = 'everything' | 'context' | 'errors' | 'custom' | 'unchanged';
+
+/**
+ * The signals the presets set. They are the ones `recordAllSessions` streams; the browser's performance signals
+ * (web vitals, resource timing, long tasks, route timing) keep their own modes, since their numbers reach Traceway
+ * as aggregated metrics whatever the mode.
+ */
+export const PRESET_SIGNALS = [
+	'errors',
+	'messages',
+	'network',
+	'console',
+	'navigation',
+	'userActions',
+	'custom'
+] as const;
+
+/** The mode each preset gives the preset signals and replay (under the key `replay`). */
+export function presetModes(preset: 'everything' | 'context' | 'errors'): Record<string, Mode> {
+	const modes: Record<string, Mode> = {};
+	for (const key of PRESET_SIGNALS) {
+		if (key === 'errors' || key === 'messages' || preset === 'everything') modes[key] = 'stream';
+		else modes[key] = preset === 'errors' ? 'off' : 'buffer';
+	}
+	modes.replay = preset === 'everything' ? 'stream' : preset === 'errors' ? 'off' : 'buffer';
+	return modes;
+}
+
+const PRESET_SUMMARIES: Partial<Record<RecordPreset, string>> = {
+	everything: 'every session in full',
+	context: 'errors with context',
+	errors: 'errors only'
+};
+
+/** The preset a rule's settings match, judged only by the modes they set. */
+export function presetOf(settings: SettingsDocument): RecordPreset {
+	const modes: Record<string, Mode> = {};
+	for (const [key, signal] of Object.entries(settings.signals ?? {})) {
+		if (signal?.mode) modes[key] = signal.mode;
+	}
+	if (settings.replay?.mode) modes.replay = settings.replay.mode;
+	const keys = Object.keys(modes);
+	if (keys.length === 0) return 'unchanged';
+	for (const preset of ['everything', 'context', 'errors'] as const) {
+		const want = presetModes(preset);
+		if (keys.length === Object.keys(want).length && keys.every((key) => want[key] === modes[key]))
+			return preset;
+	}
+	return 'custom';
+}
+
+type TriggerLike = { id?: unknown; enabled?: unknown; name?: unknown };
+
+/** Whether the SDK's built-in error clip runs for the clients a rule with these triggers matches. */
+export function errorClipEnabled(triggers: unknown[]): boolean {
+	const builtIn = triggers.find((t) => (t as TriggerLike)?.id === BUILT_IN_ERROR_TRIGGER);
+	return (builtIn as TriggerLike | undefined)?.enabled !== false;
+}
+
+/**
+ * Switches the built-in error clip on or off: off is the patch `{id: "default-exception", enabled: false}`, on drops
+ * that patch again. A changed copy of the built-in trigger keeps its changes and only has `enabled` set or removed.
+ */
+export function withErrorClip(triggers: unknown[], on: boolean): unknown[] {
+	const index = triggers.findIndex((t) => (t as TriggerLike)?.id === BUILT_IN_ERROR_TRIGGER);
+	if (index === -1)
+		return on ? triggers : [...triggers, { id: BUILT_IN_ERROR_TRIGGER, enabled: false }];
+	const current = triggers[index] as Record<string, unknown>;
+	const patchOnly = Object.keys(current).every((key) => key === 'id' || key === 'enabled');
+	if (on && patchOnly) return triggers.filter((_, i) => i !== index);
+	const next = { ...current };
+	if (on) delete next.enabled;
+	else next.enabled = false;
+	return triggers.map((t, i) => (i === index ? next : t));
+}
+
+/** A trigger the recording-trigger builder edits: steps of events, then one capture with replay. */
+export function isRecordingSequence(value: unknown): boolean {
+	const t = value as {
+		steps?: Array<{ match?: { event?: unknown } }>;
+		actions?: Array<{ type?: unknown; replay?: unknown }>;
+	};
+	return (
+		!!t &&
+		Array.isArray(t.steps) &&
+		t.steps.every((s) => !!s.match?.event) &&
+		t.actions?.length === 1 &&
+		t.actions[0].type === 'capture' &&
+		t.actions[0].replay === true
+	);
+}
+
+/** A trigger as a list shows it: its name, else its id. */
+export function triggerLabel(trigger: unknown): string {
+	const t = trigger as TriggerLike;
+	if (typeof t?.name === 'string' && t.name.trim()) return t.name;
+	return typeof t?.id === 'string' ? t.id : 'Trigger';
+}
+
+/**
  * The trigger ids other rules of the project use. A client that matches two rules gets one trigger per id, the
  * later rule's, so a template added to a second rule needs an id of its own. The built-in error trigger is left
  * out: replacing it is what a rule names it for.
@@ -518,8 +626,11 @@ const REPLAY_IMAGES_SUMMARY: Record<ReplayImages, string> = {
 export function summarizeSettings(settings: SettingsDocument): string {
 	const parts: string[] = [];
 	if (settings.enabled === false) parts.push('collection off');
+	// A rule made from a preset is named by it instead of listing the eight modes it sets.
+	const preset = PRESET_SUMMARIES[presetOf(settings)];
+	if (preset) parts.push(preset);
 	for (const signal of SIGNALS) {
-		const mode = settings.signals?.[signal.key]?.mode;
+		const mode = preset ? undefined : settings.signals?.[signal.key]?.mode;
 		const severity = settings.signals?.[signal.key]?.minSeverity;
 		const label = signal.label.toLowerCase();
 		if (mode && severity)
@@ -527,7 +638,7 @@ export function summarizeSettings(settings: SettingsDocument): string {
 		else if (mode) parts.push(`${label}: ${MODE_LABELS[mode].toLowerCase()}`);
 		else if (severity) parts.push(`${label}: ${severity} or worse`);
 	}
-	if (settings.replay?.mode)
+	if (settings.replay?.mode && !preset)
 		parts.push(`replay: ${MODE_LABELS[settings.replay.mode].toLowerCase()}`);
 	if (settings.replay?.captureMode) parts.push(`replay as ${settings.replay.captureMode}`);
 	if (settings.replay?.images)

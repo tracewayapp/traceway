@@ -1,3 +1,8 @@
+---
+title: "Record Django Metrics with OpenTelemetry"
+description: "Inspect automatic Django request metrics and add application counters and histograms using the OpenTelemetry Metrics API."
+---
+
 # Metrics
 
 The OTel auto-instrumentation captures default request and outbound-HTTP metrics automatically: `http.server.duration`, `http.server.active_requests` and `http.client.duration`. The stable names `http.server.request.duration` / `http.client.request.duration` only appear if you set `OTEL_SEMCONV_STABILITY_OPT_IN=http`. The Python DB instrumentations produce spans only, so there is no `db.client.operation.duration` metric. To track custom application metrics, use the OTel Metrics API.

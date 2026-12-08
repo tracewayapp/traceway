@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { monitoringTarget, shouldMonitorUrl } from './self-monitoring';
+import {
+	SELF_MONITORING_IGNORE_ERRORS,
+	monitoringTarget,
+	shouldMonitorUrl
+} from './self-monitoring';
+
+// How the SDK applies ignoreErrors: each RegExp is tested against `type: message`, or the message alone.
+const ignored = (line: string) =>
+	SELF_MONITORING_IGNORE_ERRORS.some((pattern) => pattern.test(line));
+
+describe('SELF_MONITORING_IGNORE_ERRORS', () => {
+	it("ignores the Outlook Safe Links scanner's CefSharp rejections", () => {
+		for (const line of [
+			'Object Not Found Matching Id:6, MethodName:update, ParamCount:4',
+			'Error: Object Not Found Matching Id:1, MethodName:update, ParamCount:4',
+			'Object Not Found Matching Id:12, MethodName:simulateEvent, ParamCount:2'
+		])
+			expect(ignored(line), line).toBe(true);
+	});
+
+	it("keeps the dashboard's own errors", () => {
+		for (const line of [
+			"TypeError: Cannot read properties of undefined (reading 'update')",
+			'Error: Object not found',
+			'Error: Project not found'
+		])
+			expect(ignored(line), line).toBe(false);
+	});
+});
 
 const at = (path: string) => new URL(path, 'https://traceway.example.com');
 

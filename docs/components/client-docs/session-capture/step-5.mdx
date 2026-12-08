@@ -1,4 +1,4 @@
-A capture makes one browser upload what it buffered, then stream everything, replay included, for up to 24 hours. It targets a device, a user, a session or any attribute. To capture a user, the SDK has to know who they are: set `user.id` after sign-in, then ask for the settings at once, so a capture or a rule for that user applies without waiting for the next poll:
+A capture makes one browser upload what it buffered, then stream everything, replay included, for up to 24 hours. It targets a device, a user, a session or any attribute. Rules and captures need `@tracewayapp/frontend` 2.0 or later, or the framework wrapper of the same version. A browser on 1.x keeps sending data but never applies them; the **SDK** row of a session's overview shows which version recorded it. To capture a user, the SDK has to know who they are: set `user.id` after sign-in, then ask for the settings at once, so a capture or a rule for that user applies without waiting for the next poll:
 
 {props.children}
 

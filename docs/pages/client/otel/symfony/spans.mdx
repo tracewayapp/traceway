@@ -1,3 +1,8 @@
+---
+title: "Create Custom Symfony Spans"
+description: "Trace work inside a Symfony request with child spans so its timing appears in the Traceway waterfall."
+---
+
 # Spans
 
 The bundle creates one span per HTTP request, and that span is what becomes an endpoint row in Traceway. Everything below it in the trace is a child span: database queries, template renders, outgoing HTTP calls, and any work you instrument yourself.

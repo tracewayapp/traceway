@@ -1,3 +1,8 @@
+---
+title: "Trace Hono Requests with OpenTelemetry"
+description: "Trace Hono requests with @hono/otel, inspect database operations and add manual spans for application work."
+---
+
 # Traces
 
 The `@hono/otel` middleware automatically traces all HTTP requests. Database queries from CJS libraries (`pg`, `mysql2`, `mongodb`, `ioredis`) are also auto-instrumented. This page covers manual spans for operations that aren't covered by auto-instrumentation.

@@ -32,7 +32,7 @@ const tabs: Tab[] = [
       "OpenTelemetry-native ingestion",
       "Works with serverless (Lambda, Cloud Functions, Workers)",
     ],
-    href: "/product/performance",
+    href: "/product/traces",
   },
   {
     id: "frontend",

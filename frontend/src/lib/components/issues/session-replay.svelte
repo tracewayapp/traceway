@@ -24,6 +24,7 @@
 
 	interface Props {
 		events: SessionReplayEvent[] | null;
+		issueClip?: boolean;
 		/**
 		 * The moment the caller's time offsets count from, such as the session's start. A Flutter video recording
 		 * whose segments carry their wall-clock span, and an rrweb recording (which may start after it, like a
@@ -34,7 +35,7 @@
 		onTimeUpdate?: (ms: number) => void;
 	}
 
-	let { events, startedAt = null, onTimeUpdate }: Props = $props();
+	let { events, issueClip = false, startedAt = null, onTimeUpdate }: Props = $props();
 	let container: HTMLElement;
 	let player: InstanceType<(typeof import('rrweb-player'))['default']> | null = null;
 	let resizeObserver: ResizeObserver | null = null;
@@ -350,16 +351,23 @@
 			return;
 		}
 
-		const duration = ordered[ordered.length - 1].timestamp - ordered[0].timestamp;
-		// The replayer sizes its frame to the first Meta event in a timeout; seeking before it runs would leave a
-		// recording whose viewport changed (a resized window, a rotated phone) at its first size.
-		setTimeout(() => {
-			try {
-				player?.goto(duration, true);
-			} catch {
-				// A snapshot the replayer cannot rebuild leaves the frame empty, not the page broken.
-			}
-		}, 0);
+		if (!wireframe || issueClip) {
+			const duration = ordered[ordered.length - 1].timestamp - ordered[0].timestamp;
+			const replayer = player.getReplayer();
+			const previewEnd = () => {
+				replayer.off('resize', previewEnd);
+				try {
+					player?.goto(duration, true);
+				} catch {
+					// A snapshot the replayer cannot rebuild leaves the frame empty, not the page broken.
+				}
+			};
+			// rrweb sizes the iframe from the first Meta, then paints its opening snapshot in a second timer.
+			// Seek between those steps: a later seek leaves rrweb thinking the opening snapshot is still on
+			// screen when Play restarts, so mutations target nodes missing from the end preview.
+			if (ordered.some((event) => event.type === 4)) replayer.on('resize', previewEnd);
+			else previewEnd();
+		}
 
 		resizeObserver = new ResizeObserver((entries) => {
 			for (const entry of entries) {

@@ -606,3 +606,51 @@ func itoa(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestBrowserProbeWritesRequireDashboardSession(t *testing.T) {
+	f := setupAgentFixture(t)
+	f.setAgentWrites(t, true)
+	previous := config.Config.SyntheticsBrowserMode
+	config.Config.SyntheticsBrowserMode = "remote"
+	t.Cleanup(func() { config.Config.SyntheticsBrowserMode = previous })
+
+	session := signTestJWT(t, f.userId, "", "", 7*24*time.Hour)
+	pat := f.pat(t, models.ScopeWrite)
+	oauth := signTestJWT(t, f.userId, models.ScopeWrite, "traceway-cli-write", time.Minute)
+	path := "/api/synthetics/checks"
+	query := "?projectId=" + f.project.Id.String()
+	probe := map[string]any{"script": "reviewed test", "env": map[string]string{"REGION": "west"}}
+	body := map[string]any{"name": "Checkout", "checkType": "browser", "enabled": false, "config": probe, "intervalSeconds": 60, "timeoutSeconds": 5, "failureThreshold": 2}
+	for _, token := range []string{pat, oauth} {
+		rec := f.do(t, token, http.MethodPost, path+query, body)
+		if rec.Code != http.StatusForbidden || errorMessage(rec) != browserProbeWriteMessage {
+			t.Fatalf("agent created paused browser monitor: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	rec := f.do(t, session, http.MethodPost, path+query, body)
+	var check models.SyntheticCheck
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &check) != nil || check.Id == 0 {
+		t.Fatalf("dashboard create: %d %s", rec.Code, rec.Body.String())
+	}
+	target := path + "/" + itoa(check.Id) + query
+	body["checkType"] = "http"
+	for _, replacement := range []any{nil, map[string]string{"script": "replacement"}, map[string]any{"env": map[string]string{"REGION": "east"}}} {
+		body["config"] = replacement
+		rec := f.do(t, oauth, http.MethodPut, target, body)
+		if rec.Code != http.StatusForbidden || errorMessage(rec) != browserProbeWriteMessage {
+			t.Fatalf("agent config replacement: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	delete(body, "config")
+	body["name"], body["enabled"], body["intervalSeconds"] = "Checkout EU", true, 120
+	rec = f.do(t, pat, http.MethodPut, target, body)
+	var updated models.SyntheticCheck
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &updated) != nil || !updated.Enabled || updated.Name != "Checkout EU" || updated.IntervalSeconds != 120 || !bytes.Equal(check.Config, updated.Config) {
+		t.Fatalf("agent schedule and state update: %d %s", rec.Code, rec.Body.String())
+	}
+	body["config"] = map[string]string{"script": "new reviewed test"}
+	rec = f.do(t, session, http.MethodPut, target, body)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "new reviewed test") {
+		t.Fatalf("dashboard probe update: %d %s", rec.Code, rec.Body.String())
+	}
+}

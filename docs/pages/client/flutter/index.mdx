@@ -1,3 +1,7 @@
+---
+description: "Install the Traceway Flutter SDK, initialize it with your project token and capture Dart errors, session replay and performance on mobile and desktop."
+---
+
 import RefusedUploads from "../../../components/client-docs/refused-uploads.mdx";
 import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
@@ -261,7 +265,7 @@ The signal names, modes, triggers and limits are the browser, Android and iOS SD
 
 ## Remote config
 
-The SDK polls the server over OpAMP (plain HTTP): at start, at the interval the server sets (5 minutes by default, 60 seconds while a capture targets the device), when the app returns to the foreground and a poll is due, and about 2 seconds after `Traceway.setAttribute` or a new session, so a rule targeting an attribute applies soon. It applies the collection settings you define under **Data Collection** in the project's sidebar: signal modes and sample rates, buffer sizes, replay settings (`replay.mode`, `replay.sessionSampleRate`, `replay.captureMode`, `replay.maskAllInputs`, `replay.images`), metrics settings, extra triggers (for example "flush when `checkout_failed` happens twice in a minute") and on-demand captures of one user or device. [Configure Session Capture](/client/flutter/session-capture) walks through the rule dialog; [Remote SDK Config](/learn/remote-config/setup) explains the whole feature.
+The SDK polls the server over OpAMP (plain HTTP): at start, at the interval the server sets (5 minutes by default, 60 seconds while a capture targets the device), when the app returns to the foreground and a poll is due, and about 2 seconds after `Traceway.setAttribute` or a new session, so a rule targeting an attribute applies soon. It applies the collection settings you define under **Data Collection** in the project's sidebar: signal modes and sample rates, buffer sizes, replay settings (`replay.mode`, `replay.sessionSampleRate`, `replay.captureMode`, `replay.maskAllInputs`, `replay.images`), metrics settings, extra triggers (for example "flush when `checkout_failed` happens twice in a minute") and on-demand captures of one user or device. [Configure Session Capture](/client/flutter/session-capture) walks through the rule editor; [Remote SDK Config](/learn/remote-config/setup) explains the whole feature.
 
 - The `capture*` options, `screenCapture`, `replayImages` and `sessions` are **ceilings**. Remote settings can lower what is collected but never raise it: with `captureNetwork: false` no rule can turn network capture on, and without `screenCapture: true` nothing is recorded. `sampleRate`, `baselineSampleRate`, `recordAllSessions` and `screenCaptureMode` are defaults: a rule can change them in either direction.
 - The last applied settings are cached on disk, so the next start applies them before its first poll answers.
@@ -516,7 +520,7 @@ project(":flutter_quick_video_encoder") {
 
 ### Images
 
-The `replay.images` setting says when a wireframe may show the app's images: `off`, `wifi` (the default) or `always`. A rule sets it (**Data Collection** › rule › **Signals** › **Replay images**), or `collection: {'replay': {'images': 'off'}}` in the app. `TracewayOptions.replayImages` (`TracewayImagePolicy.off`, `.wifi`, `.always`; default `always`) is its ceiling: the policy in effect is the lower of the two, in the order `off`, `wifi`, `always`.
+The `replay.images` setting says when a wireframe may show the app's images: `off`, `wifi` (the default) or `always`. A rule sets it (**Data Collection** › rule › **What to record** › **More settings** › **Replay images**), or `collection: {'replay': {'images': 'off'}}` in the app. `TracewayOptions.replayImages` (`TracewayImagePolicy.off`, `.wifi`, `.always`; default `always`) is its ceiling: the policy in effect is the lower of the two, in the order `off`, `wifi`, `always`.
 
 What a wireframe shows of an image is decided when the frame is captured, so a picture recorded on Wi‑Fi stays in its clip:
 
@@ -751,7 +755,7 @@ No Traceway server, account, or token is required. `telemetry` must have a share
 | `serviceName`              | `String?`                               | `flutter-app`                  | Sent as `service.name`                                                                                                                                                                                   |
 | `environment`              | `String?`                               | none                           | Sent as `deployment.environment.name`                                                                                                                                                                    |
 | `attributes`               | `Map<String, String>`                   | `{}`                           | Attributes attached to every record, also used for remote-config targeting (for example `user.id`)                                                                                                       |
-| `screenCapture`            | `bool`                                  | `false`                        | Record a [session replay](#session-replay): the last seconds go up with an exception, and captures can stream it                                                                                         |
+| `screenCapture`            | `bool`                                  | `true` (`false` up to 2.1.0)   | Record a [session replay](#session-replay): the last seconds go up with an exception, and captures can stream it                                                                                         |
 | `replayImages`             | `TracewayImagePolicy`                   | `always`                       | The most a wireframe may show of images: `off`, `wifi` or `always`; the ceiling of `replay.images` (`wifi` by default; see [Images](#images))                                                            |
 | `fps`                      | `int`                                   | `5`                            | Most frames captured per second (1 to 5; more is taken as 5); a wireframe only when the screen changed                                                                                                                                                                |
 | `maxBufferFrames`          | `int`                                   | `150`                          | Frames in the replay ring (30 s of video at 5 fps); the upper bound of every clip, which remote settings cannot raise                                                                                   |
@@ -950,7 +954,7 @@ The API has the names of the [browser](/client/js-sdk), [Android](/client/androi
 - **Getters**: `Traceway.currentSessionId` is a getter (a function in the browser); `getInstanceId()` is a method, as in the browser and Android (iOS: `instanceId`). `Traceway.client` is the running `TracewayClient`, like Android's and iOS's `Traceway.client` and the browser's `getClient()`. `Traceway.ready` completes when the SDK has started.
 - **Navigation** is recorded by `Traceway.navigatorObserver` on the app's `Navigator`, not by itself; a router that does not report to it calls `recordNavigation`.
 - **Selectors name widgets**: types, `ValueKey`s and `Semantics` identifiers, labels and roles (see [Naming views](#naming-views)).
-- **Replay switch**: `screenCapture` is off by default, as on Android and iOS. The browser's counterpart is `sessionRecording`, which is on by default.
+- **Replay switch**: `screenCapture` is on by default (off up to 2.1.0), as on Android and iOS and as the browser's counterpart, `sessionRecording`.
 - **Video** replay (`screenCaptureMode: video`, `fps`, `capturePixelRatio`) exists only in Flutter, as the `traceway_video` add-on.
 - **Native crashes and hangs**: Flutter reports Dart errors only, and hangs as the `app.hang` metric only; native crashes, ANRs and hang stacks need the Android and iOS SDKs in the host app (see [Exit reasons and native crashes](#exit-reasons-and-native-crashes)).
 - **Unmetered network**: Flutter has no network type API, so `replay.images = wifi` uses `isUnmeteredNetwork` or an interface heuristic, where Android and iOS ask the system.

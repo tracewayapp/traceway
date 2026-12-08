@@ -1,4 +1,4 @@
-A rule changes what a group of browsers collects while the app runs. It holds the same settings document as `collection`, and applies to the browsers whose attributes match its conditions.
+A rule changes what a group of browsers collects while the app runs. It holds the same settings document as `collection`, and applies to the browsers whose attributes match its conditions. Rules and captures need `@tracewayapp/frontend` 2.0 or later, or the framework wrapper of the same version. A browser on 1.x keeps sending data but never applies them; the **SDK** row of a session's overview shows which version recorded it.
 
 1. Open the project in Traceway and click **Data Collection** in the sidebar. The page lists the rules, in the order they apply, and the captures below them.
 
@@ -8,25 +8,25 @@ A rule changes what a group of browsers collects while the app runs. It holds th
      style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
    />
 
-2. Click **New Rule** and give it a **Name**.
-3. In **Applies to**, add the conditions a browser must match: a key such as `service.version`, `browser.name`, `user.id` or an attribute you set, an operator (**equals**, **is one of**, **version matches**, ...) and a value. **Roll out to** limits the rule to a share of the matching browsers, and a browser stays in or out as long as the share does not drop. With no condition, the rule applies to every browser of the project.
+2. Click **New Rule**. The rule editor has four steps: **What to record**, **When to upload**, **Who** and **Review**.
+3. On **What to record**, pick **Every session, in full** to record every session of the matching browsers, replay included. The other choices are **Errors with context** (what the SDK does by default), **Errors only**, **Signal by signal** and **No change**. **Signal by signal** sets each signal and **Replay** to **Off**, **Kept** (on the browser until an upload moment), **Sent** (as it happens) or **Unchanged**. **More settings** holds **Replay images** (**Off**, **Wi-Fi only** or **Always**) and **Healthy session sample (%)**.
 
    <img
-     src="/session-capture/rule-dialog-applies.png"
-     alt="The Applies to tab of a new rule: a condition on service.version with a version range, and the share of matching clients to roll out to"
+     src="/remote-config/rule-step-record.png"
+     alt="What to record on a new rule: Every session, in full is picked, above Errors with context, Errors only, Signal by signal and No change"
      style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
    />
 
-4. In **Signals**, set what this rule changes and leave the rest on **Inherit**. For replay: **Session replay** (**Off**, **Buffer** or **Stream**), **Replay images** (**Off**, **Wi-Fi only** or **Always**) and **Healthy session sample (%)**.
+4. On **When to upload**, add the recording triggers of [Step 4](#record-a-journey-with-a-trigger). The built-in error clip is the box **An error happens**. With every signal **Sent**, this step is not needed and **Next** skips it.
+5. On **Who**, keep **Every device**, or pick **Only some devices** and add the conditions a browser must match: a key such as `service.version`, `browser.name`, `user.id` or an attribute you set, an operator (**equals**, **is one of**, **version matches**, ...) and a value. **Only … % of the matching devices** limits the rule to a share of them, and a browser stays in or out as long as the share does not drop.
 
    <img
-     src="/session-capture/rule-dialog-signals.png"
-     alt="The Signals tab of a rule: Inherit, Off, Buffer or Stream for each signal, then Session replay, Replay images, Sessions, Performance metrics and All collection, and the healthy session sample"
+     src="/session-capture/rule-step-who.png"
+     alt="Who: Only some devices, with the condition deployment.environment.name equals production and 50% of the matching devices"
      style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
    />
 
-5. In **Triggers**, add the recording triggers of [Step 4](#record-a-journey-with-a-trigger).
-6. In **JSON**, edit the whole document. Fields the form does not show, such as `replay.sessionSampleRate` and `replay.maskAllInputs`, are set there.
+6. On **Review**, check the **Name** and the summary. **Edit as JSON** edits the whole document: fields the steps do not show, such as `replay.sessionSampleRate` and `replay.maskAllInputs`, are set there.
 7. Click **New Rule** to save it.
 
 **Preview** shows the document a browser with the attributes you enter would get. Browsers pick up a change within about 5 minutes, and when a tab becomes visible again after its polling interval. When two rules set the same field, the one lower in the list wins. A rule can lower what the app collects, or raise it up to the app's ceilings, never past them. The [settings reference](/learn/remote-config/reference) lists every field.

@@ -225,7 +225,6 @@
 
 	$effect(() => {
 		void data.traceName;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			traces = [];
 			stats = null;

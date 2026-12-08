@@ -86,7 +86,7 @@ func (r *outboxRepository) MarkFailedWithBackoff(tx *sql.Tx, id int, errorMsg st
 // guardedStatusUpdate runs a status-guarded UPDATE and reports whether it
 // matched: zero rows means a concurrent transition (usually a cancel or a
 // lost ack/resolve race) won.
-func guardedStatusUpdate(tx *sql.Tx, namedQuery string, params lit.P) (bool, error) {
+func guardedStatusUpdate(tx lit.Executor, namedQuery string, params lit.P) (bool, error) {
 	query, args, err := lit.ParseNamedQuery(db.Driver, namedQuery, params)
 	if err != nil {
 		return false, err

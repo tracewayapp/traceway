@@ -1,506 +1,239 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Archive, Play, Pause, Maximize } from "lucide-react";
-
+import { Code2, Maximize, Pause, Play, RotateCcw, Smartphone } from "lucide-react";
+import type RrwebPlayer from "rrweb-player";
+import type { RRwebPlayerOptions } from "rrweb-player";
 import "rrweb-player/dist/style.css";
 
-type EventT = { timestamp: number } & Record<string, unknown>;
+type Player = RrwebPlayer & {
+  $set: (size: { width: number; height: number }) => void;
+  $destroy: () => void;
+};
 
-interface PlayerLike {
-  play: () => void;
-  pause: () => void;
-  goto: (offsetMs: number) => void;
-  setSpeed: (speed: number) => void;
-  toggleSkipInactive: () => void;
-  addEventListener: (name: string, cb: (...args: unknown[]) => void) => void;
-  getMetaData: () => { totalTime: number; startTime: number; endTime: number };
-  getReplayer: () => { getCurrentTime: () => number };
-  $destroy?: () => void;
+const frames = [
+  ["_ChatScreenState._onSendPressed", "screens/chat_screen.dart:121:18"],
+  ["ConversationRepository.sendMessage", "data/conversation_repository.dart:64:24"],
+  ["StreamedResponse.parseChunk", "data/streamed_response.dart:41:12"],
+  ["ApiClient.streamCompletion", "data/api_client.dart:90:20"],
+];
+
+function timestamp(ms: number) {
+  return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 }
 
-const SPEEDS = [1, 2, 4, 8] as const;
-type Speed = (typeof SPEEDS)[number];
+export function FlutterReplayShowcase() {
+  const screen = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const player = useRef<Player | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [failed, setFailed] = useState(false);
+  const [canFullscreen, setCanFullscreen] = useState(false);
 
-const PHONE_WIDTH = 260;
-const PHONE_PADDING = 8;
-const SCREEN_WIDTH = PHONE_WIDTH - PHONE_PADDING * 2; // 244
-// Recording was captured at 323.84 × 576 (≈ 9:16). Phone screen keeps that
-// aspect so the content fills edge-to-edge without letterboxing.
-const RECORDING_W = 323.84;
-const RECORDING_H = 576;
-const SCREEN_HEIGHT = Math.round((SCREEN_WIDTH * RECORDING_H) / RECORDING_W);
-
-export function FlutterReplayShowcase({
-  eventsUrl = "/events.json",
-}: {
-  eventsUrl?: string;
-}) {
-  const [events, setEvents] = useState<EventT[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [currentMs, setCurrentMs] = useState(0);
-  const [durationMs, setDurationMs] = useState(0);
-  const [speed, setSpeedState] = useState<Speed>(1);
-
-  const screenRef = useRef<HTMLDivElement | null>(null);
-  const playerRef = useRef<PlayerLike | null>(null);
-  const phoneWrapperRef = useRef<HTMLDivElement | null>(null);
-
-  // Fetch events
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(eventsUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as EventT[];
-        if (!cancelled) setEvents(json);
-      } catch (err) {
-        if (!cancelled)
-          setLoadError(err instanceof Error ? err.message : String(err));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [eventsUrl]);
+    const target = screen.current!;
+    const abort = new AbortController();
+    let resize: ResizeObserver | undefined;
+    setCanFullscreen(document.fullscreenEnabled);
 
-  // Mount rrweb-player once events are loaded
-  useEffect(() => {
-    if (!events || events.length < 2 || !screenRef.current) return;
-
-    let cancelled = false;
-    let tick: ReturnType<typeof setInterval> | null = null;
-    let player: PlayerLike | null = null;
-
-    (async () => {
-      const mod = await import("rrweb-player");
-      if (cancelled || !screenRef.current) return;
-
-      const PlayerCtor = mod.default as unknown as new (opts: {
-        target: HTMLElement;
-        props: {
-          events: EventT[];
-          autoPlay?: boolean;
-          showController?: boolean;
-          skipInactive?: boolean;
-          mouseTail?: boolean;
-          width?: number;
-          height?: number;
-        };
-      }) => PlayerLike;
-
-      screenRef.current.innerHTML = "";
-      player = new PlayerCtor({
-        target: screenRef.current,
+    async function load() {
+      const [{ default: PlayerCtor }, response] = await Promise.all([
+        import("rrweb-player"),
+        fetch("/events.json", { signal: abort.signal }),
+      ]);
+      if (!response.ok) throw new Error("Recording unavailable");
+      const events: RRwebPlayerOptions["props"]["events"] = await response.json();
+      if (abort.signal.aborted) return;
+      const instance = new PlayerCtor({
+        target,
         props: {
           events,
+          width: target.clientWidth,
+          height: target.clientHeight,
+          maxScale: 0,
           autoPlay: false,
+          skipInactive: false,
           showController: false,
-          skipInactive: true,
           mouseTail: false,
-          width: SCREEN_WIDTH,
-          height: SCREEN_HEIGHT,
         },
+      }) as Player;
+      player.current = instance;
+      const total = instance.getMetaData().totalTime;
+      setDuration(total);
+      instance.addEventListener("ui-update-current-time", ({ payload }) =>
+        setElapsed(Math.min(total, Math.floor(payload))),
+      );
+      instance.addEventListener("ui-update-player-state", ({ payload }) => setPlaying(payload === "playing"));
+      instance.addEventListener("finish", () => {
+        setElapsed(total);
+        setPlaying(false);
       });
-      playerRef.current = player;
-
-      const meta = player.getMetaData();
-      setDurationMs(meta.totalTime);
-
-      // Keep UI state in sync with rrweb-player's real lifecycle
-      player.addEventListener("finish", () => {
-        setIsPlaying(false);
-        if (playerRef.current) {
-          const r = playerRef.current.getReplayer();
-          if (r) setCurrentMs(r.getCurrentTime());
-        }
+      instance.goto(0, false);
+      resize = new ResizeObserver(() => {
+        instance.$set({ width: target.clientWidth, height: target.clientHeight });
+        instance.triggerResize();
       });
-      player.addEventListener("pause", () => setIsPlaying(false));
-      player.addEventListener("resume", () => setIsPlaying(true));
-      player.addEventListener("start", () => setIsPlaying(true));
+      resize.observe(target);
+    }
 
-      // Poll the replayer's clock for the progress bar
-      tick = setInterval(() => {
-        const p = playerRef.current;
-        if (!p) return;
-        const r = p.getReplayer();
-        if (r) setCurrentMs(r.getCurrentTime());
-      }, 100);
-    })();
-
+    load().catch(() => {
+      if (!abort.signal.aborted) setFailed(true);
+    });
     return () => {
-      cancelled = true;
-      if (tick) clearInterval(tick);
-      if (player?.$destroy) player.$destroy();
-      playerRef.current = null;
+      abort.abort();
+      resize?.disconnect();
+      player.current?.getReplayer().destroy();
+      player.current?.$destroy();
+      player.current = null;
     };
-  }, [events]);
+  }, []);
 
-  // ── control handlers ─────────────────────────────────────────────────────
-  const togglePlay = () => {
-    const p = playerRef.current;
-    if (!p) return;
-    if (isPlaying) {
-      p.pause();
-      return;
-    }
-    // If we're at the end, restart from zero first.
-    if (durationMs > 0 && currentMs >= durationMs - 100) {
-      p.goto(0);
-    }
-    p.play();
-  };
-
-  const changeSpeed = (s: Speed) => {
-    const p = playerRef.current;
-    if (!p) return;
-    p.setSpeed(s);
-    setSpeedState(s);
-  };
-
-  const seek = (ms: number) => {
-    const p = playerRef.current;
-    if (!p) return;
-    const clamped = Math.max(0, Math.min(durationMs, ms));
-    p.goto(clamped);
-    setCurrentMs(clamped);
-  };
-
-  const fullscreen = () => {
-    const el = phoneWrapperRef.current;
-    if (!el) return;
-    if (document.fullscreenElement) document.exitFullscreen();
-    else el.requestFullscreen?.();
-  };
-
-  const onProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = (e.clientX - rect.left) / rect.width;
-    seek(ratio * durationMs);
-  };
-
-  const percent = durationMs > 0 ? (currentMs / durationMs) * 100 : 0;
+  const ended = duration > 0 && elapsed >= duration;
+  function toggle() {
+    if (playing) player.current?.pause();
+    else player.current?.goto(ended ? 0 : elapsed, true);
+  }
 
   return (
-    <section className="wrap pb-24">
-      <div className="max-w-5xl mx-auto">
-        <div
-          className="rounded-[14px] overflow-hidden"
-          style={{
-            background: "var(--ink-0)",
-            border: "1px solid var(--hair-2)",
-          }}
-        >
-          {/* Issue header */}
+    <section
+      id="mobile-replay"
+      aria-label="Mobile session replay and sample Dart stack trace"
+      className="wrap pb-14 md:pb-20"
+    >
+      <div className="overflow-hidden rounded-xl border border-hair-2 bg-[var(--ink-1)] shadow-2xl">
+        <div className="flex items-center gap-2 border-b border-hair-2 px-4 py-3 text-xs text-fg-2 sm:px-6">
+          <Smartphone size={15} aria-hidden />
+          <span className="text-fg-0">Example Flutter issue</span>
+        </div>
+        <div className="grid md:grid-cols-[1fr_1.08fr]">
           <div
-            className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-7 pt-5 pb-4"
-            style={{
-              background: "var(--ink-1)",
-              borderBottom: "1px solid var(--hair)",
-            }}
+            ref={stage}
+            className="grid min-w-0 grid-rows-[1fr_auto] bg-[#16191f] fullscreen:h-full fullscreen:w-full"
           >
-            <div className="min-w-0">
-              <h4
-                className="text-[15px]"
-                style={{
-                  fontFamily: "var(--font-display)",
-                  color: "var(--fg-0)",
-                  letterSpacing: "-0.005em",
-                }}
-              >
-                Stack Trace
-              </h4>
-              <p
-                className="mt-1 text-[11.5px] leading-relaxed"
-                style={{
-                  color: "var(--fg-3)",
-                  fontFamily: "var(--font-mono)",
-                }}
-              >
-                First seen: Apr 6, 2026, 10:17 AM · Last seen: Apr 10, 2026,
-                1:53 AM · Total occurrences: 23 · Platform: Flutter 3.27.1
-              </p>
-            </div>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-md"
-              style={{
-                border: "1px solid var(--hair-2)",
-                color: "var(--fg-1)",
-                background:
-                  "color-mix(in oklab, var(--ink-2) 60%, transparent)",
-                fontFamily: "var(--font-display)",
-              }}
-            >
-              <Archive className="h-3.5 w-3.5" />
-              Archive
-            </button>
-          </div>
-
-          {/* Issue body: trace text + embedded replay */}
-          <div className="grid gap-8 md:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.8fr)] items-start px-5 sm:px-7 py-6">
-            <div
-              className="text-[11px] sm:text-[12px] leading-[1.75] min-w-0"
-              style={{
-                fontFamily: "var(--font-mono)",
-                overflowWrap: "anywhere",
-                wordBreak: "break-word",
-                color: "var(--fg-1)",
-              }}
-            >
-              <div style={{ color: "var(--crit)" }}>
-                _TypeError: type &apos;Null&apos; is not a subtype of type
-                &apos;String&apos; in type cast
-              </div>
-              <div className="mt-3" style={{ color: "var(--fg-3)" }}>
-                ▸ 12 framework frames (package:flutter)
-              </div>
-              <StackFrame
-                name="_ChatScreenState._onSendPressed"
-                file="package:assistant_app/screens/chat_screen.dart:121:18"
-              />
-              <StackFrame
-                name="ConversationRepository.sendMessage"
-                file="package:assistant_app/data/conversation_repository.dart:64:24"
-              />
-              <StackFrame
-                name="StreamedResponse.parseChunk"
-                file="package:assistant_app/data/streamed_response.dart:41:12"
-              />
-              <StackFrame
-                name="ApiClient.streamCompletion"
-                file="package:assistant_app/data/api_client.dart:90:20"
-              />
-              <div className="mt-3" style={{ color: "var(--fg-3)" }}>
-                ▸ 4 async gap frames
-              </div>
-            </div>
-
-            {/* Embedded replay: phone + control bar */}
-            <div className="flex flex-col items-center min-w-0 w-full justify-self-center">
+            <div className="grid min-h-0 place-items-center px-5 py-5 sm:py-7">
+              <div className="rounded-[24px] border border-white/15 bg-[#07080c] p-[5px] shadow-xl">
                 <div
-                  ref={phoneWrapperRef}
-                  className="flex flex-col items-center gap-4"
+                  ref={screen}
+                  className="flutter-replay-mount relative aspect-[9/16] w-[211px] lg:w-[224px] overflow-hidden rounded-[19px] bg-[#292825] [*:fullscreen_&]:w-[min(85vw,calc((100dvh_-_150px)*0.5625))]"
                 >
-                  {/* Phone */}
-                  <div
-                    className="relative"
-                    style={{
-                      width: PHONE_WIDTH,
-                      aspectRatio: `${RECORDING_W} / ${RECORDING_H}`,
-                      borderRadius: 36,
-                      padding: PHONE_PADDING,
-                      background: "var(--ink-2)",
-                      border: "1px solid var(--hair-2)",
-                      boxShadow: "0 32px 48px -32px rgba(0, 0, 0, 0.6)",
-                    }}
-                  >
-                    <div
-                      className="relative w-full h-full overflow-hidden"
-                      style={{
-                        borderRadius: 30,
-                        background: "#1f1f1f",
-                      }}
+                  {duration === 0 && (
+                    <span
+                      role="status"
+                      className="absolute inset-0 grid place-items-center text-center text-xs text-white/70"
                     >
-                      {loadError ? (
-                        <Status text={`Failed: ${loadError}`} />
-                      ) : !events ? (
-                        <Status text="Loading replay…" />
-                      ) : (
-                        <div
-                          ref={screenRef}
-                          className="flutter-replay-mount absolute inset-0"
-                          style={{ overflow: "hidden" }}
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Control bar: external, styled to match Traceway dashboard */}
-                  <div
-                    className="w-full rounded-xl px-4 py-3"
-                    style={{
-                      background:
-                        "color-mix(in oklab, var(--ink-0) 70%, transparent)",
-                      border: "1px solid var(--hair)",
-                      minWidth: PHONE_WIDTH,
-                      maxWidth: PHONE_WIDTH + 40,
-                    }}
-                  >
-                    {/* Progress row */}
-                    <div
-                      className="flex items-center gap-3 text-[11px]"
-                      style={{
-                        fontFamily: "var(--font-mono)",
-                        color: "var(--fg-3)",
-                      }}
-                    >
-                      <span>{formatMs(currentMs)}</span>
-                      <div
-                        className="relative flex-1 cursor-pointer"
-                        onClick={onProgressClick}
-                        style={{
-                          height: 6,
-                          borderRadius: 3,
-                          background: "var(--ink-3)",
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: `${percent}%`,
-                            height: "100%",
-                            borderRadius: 3,
-                            background: "var(--a1)",
-                          }}
-                        />
-                        <div
-                          style={{
-                            position: "absolute",
-                            left: `${percent}%`,
-                            top: "50%",
-                            transform: "translate(-50%, -50%)",
-                            width: 12,
-                            height: 12,
-                            borderRadius: "50%",
-                            background: "var(--a1)",
-                            boxShadow:
-                              "0 0 0 3px color-mix(in oklab, var(--a1) 20%, transparent)",
-                          }}
-                        />
-                      </div>
-                      <span>{formatMs(durationMs)}</span>
-                    </div>
-
-                    {/* Buttons row */}
-                    <div
-                      className="mt-3 flex items-center justify-center gap-2 text-[12px]"
-                      style={{ fontFamily: "var(--font-mono)" }}
-                    >
-                      <IconButton
-                        onClick={togglePlay}
-                        label={isPlaying ? "Pause" : "Play"}
-                      >
-                        {isPlaying ? (
-                          <Pause
-                            className="h-3.5 w-3.5"
-                            fill="currentColor"
-                            strokeWidth={0}
-                          />
-                        ) : (
-                          <Play
-                            className="h-3.5 w-3.5 ml-0.5"
-                            fill="currentColor"
-                            strokeWidth={0}
-                          />
-                        )}
-                      </IconButton>
-                      {SPEEDS.map((s) => (
-                        <SpeedChip
-                          key={s}
-                          active={speed === s}
-                          onClick={() => changeSpeed(s)}
-                        >
-                          {s}x
-                        </SpeedChip>
-                      ))}
-                      <IconButton onClick={fullscreen} label="Fullscreen">
-                        <Maximize className="h-3.5 w-3.5" />
-                      </IconButton>
-                    </div>
-                  </div>
+                      {failed ? "Recording unavailable" : "Loading recording…"}
+                    </span>
+                  )}
                 </div>
+              </div>
             </div>
+            <div className="border-t border-hair-2 bg-[var(--ink-1)] px-4 py-3 sm:px-6">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={toggle}
+                  disabled={!duration}
+                  aria-label={playing ? "Pause recording" : ended ? "Replay recording" : "Play recording"}
+                  className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-black disabled:opacity-40"
+                >
+                  {playing ? (
+                    <Pause size={15} fill="currentColor" />
+                  ) : ended ? (
+                    <RotateCcw size={15} />
+                  ) : (
+                    <Play size={15} fill="currentColor" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={duration || 1}
+                  step={1}
+                  value={elapsed}
+                  disabled={!duration}
+                  aria-label="Seek recording"
+                  aria-valuetext={timestamp(elapsed)}
+                  onChange={(e) => player.current?.goto(Number(e.target.value), playing)}
+                  onKeyDown={(e) => {
+                    const offsets: Record<string, number> = {
+                      ArrowLeft: -1000,
+                      ArrowDown: -1000,
+                      ArrowRight: 1000,
+                      ArrowUp: 1000,
+                    };
+                    const offset = offsets[e.key];
+                    if (offset === undefined) return;
+                    e.preventDefault();
+                    const position = Number(e.currentTarget.value) + offset;
+                    player.current?.goto(Math.max(0, Math.min(duration, position)), playing);
+                  }}
+                  className="min-w-0 flex-1 cursor-pointer accent-[#7798ff]"
+                />
+                <span className="whitespace-nowrap font-mono text-xs tabular-nums text-fg-1">
+                  {timestamp(elapsed)} / {timestamp(duration)}
+                </span>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <div role="group" aria-label="Playback speed" className="flex gap-1">
+                  {[1, 2, 4, 8].map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      aria-label={`Play at ${rate}× speed`}
+                      aria-pressed={rate === speed}
+                      disabled={!duration}
+                      onClick={() => {
+                        player.current?.setSpeed(rate);
+                        setSpeed(rate);
+                      }}
+                      className="rounded px-2 py-1 font-mono text-xs text-fg-2 hover:text-fg-0 aria-pressed:bg-white/10 aria-pressed:text-fg-0"
+                    >
+                      {rate}×
+                    </button>
+                  ))}
+                </div>
+                {canFullscreen && (
+                  <button
+                    type="button"
+                    aria-label="Toggle fullscreen"
+                    onClick={() =>
+                      document.fullscreenElement
+                        ? document.exitFullscreen()
+                        : stage.current?.requestFullscreen()
+                    }
+                    className="grid size-8 place-items-center rounded text-fg-1 hover:bg-white/10"
+                  >
+                    <Maximize size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="min-w-0 self-stretch border-t border-hair-2 p-5 sm:p-8 md:border-l md:border-t-0 lg:p-10">
+            <div className="flex items-center gap-2 text-sm text-fg-2">
+              <Code2 size={16} aria-hidden /> Dart stack trace
+            </div>
+            <h2 className="mt-5 break-words font-mono text-[26px] text-fg-0 sm:text-[32px]">_TypeError</h2>
+            <p className="mt-2 max-w-md font-mono text-sm leading-relaxed text-fg-1">
+              {"type 'Null' is not a subtype of type 'String' in type cast"}
+            </p>
+            <ol className="mt-6 border-y border-hair-2">
+              {frames.map(([name, file]) => (
+                <li
+                  key={name}
+                  className="border-b border-hair px-3 py-3 font-mono text-xs leading-relaxed [overflow-wrap:anywhere] last:border-0 first:border-l-2 first:border-l-[#7798ff] first:bg-white/5"
+                >
+                  <span className="block text-fg-0">{name}</span>
+                  <span className="text-fg-2">{file}</span>
+                </li>
+              ))}
+            </ol>
           </div>
         </div>
       </div>
     </section>
   );
-}
-
-function StackFrame({ name, file }: { name: string; file: string }) {
-  return (
-    <div className="mt-2">
-      <div style={{ color: "var(--fg-0)" }}>{name}</div>
-      <div style={{ color: "var(--fg-3)" }}>{file}</div>
-    </div>
-  );
-}
-
-function Status({ text }: { text: string }) {
-  return (
-    <div
-      className="absolute inset-0 grid place-items-center px-6 text-center text-[11px]"
-      style={{
-        color: "var(--fg-3)",
-        fontFamily: "var(--font-mono)",
-        letterSpacing: "0.04em",
-      }}
-    >
-      {text}
-    </div>
-  );
-}
-
-function IconButton({
-  children,
-  onClick,
-  label,
-}: {
-  children: React.ReactNode;
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      className="grid place-items-center rounded-full transition-colors"
-      style={{
-        width: 28,
-        height: 28,
-        color: "var(--fg-0)",
-        background: "transparent",
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
-function SpeedChip({
-  children,
-  active,
-  onClick,
-}: {
-  children: React.ReactNode;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="rounded-full transition-colors"
-      style={{
-        minWidth: 28,
-        height: 24,
-        padding: "0 9px",
-        background: active ? "var(--a1)" : "transparent",
-        color: active ? "#0a0612" : "var(--fg-2)",
-        fontWeight: active ? 600 : 400,
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
-function formatMs(ms: number): string {
-  const t = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(t / 60);
-  const s = t % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }

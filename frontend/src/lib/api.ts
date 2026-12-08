@@ -73,14 +73,6 @@ async function request(method: string, endpoint: string, data?: unknown, options
 							staleProjectNotified = requestedProjectId;
 							toast.warning('That project is no longer available');
 						}
-						const current = new URL(window.location.href);
-						if (
-							current.searchParams.get('projectId') === requestedProjectId &&
-							projectsState.currentProjectId
-						) {
-							current.searchParams.set('projectId', projectsState.currentProjectId);
-							await gotoHref(current.pathname + current.search, { replaceState: true });
-						}
 					} else if (method !== 'GET') {
 						toast.error(message);
 					} else {

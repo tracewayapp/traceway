@@ -1,33 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
-
-type FakePlayer = {
-	events: unknown[];
-	goto: ReturnType<typeof vi.fn>;
-	getReplayer: () => { getCurrentTime: () => number };
-	$set: ReturnType<typeof vi.fn>;
-	triggerResize: ReturnType<typeof vi.fn>;
-	$destroy: ReturnType<typeof vi.fn>;
-};
+import { createReplayPlayer } from '../../../test/mocks/rrweb-player';
 
 const state = vi.hoisted(() => ({
 	framework: 'react',
 	throwOnCreate: false,
-	players: [] as FakePlayer[]
+	players: [] as ReturnType<typeof createReplayPlayer>[]
 }));
 
 vi.mock('rrweb-player', () => ({
 	default: class {
-		constructor(options: { props: { events: unknown[] } }) {
+		constructor(options: { props: { events: { type: number }[] } }) {
 			if (state.throwOnCreate) throw new Error('Replayer need at least 2 events.');
-			const player: FakePlayer = {
-				events: options.props.events,
-				goto: vi.fn(),
-				getReplayer: () => ({ getCurrentTime: () => 0 }),
-				$set: vi.fn(),
-				triggerResize: vi.fn(),
-				$destroy: vi.fn()
-			};
+			const player = createReplayPlayer(options.props.events);
 			state.players.push(player);
 			return player;
 		}
@@ -93,7 +78,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-/** The player loads rrweb-player in onMount and seeks to the end in a timeout. */
+/** Let the dynamic player import and its initialization callbacks settle. */
 async function settle() {
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	await new Promise((resolve) => setTimeout(resolve, 0));
@@ -159,6 +144,26 @@ describe('session replay of an app recording', () => {
 			expect(screen.queryByText('/orders/42')).toBeNull();
 		}
 	);
+	it.each([false, true])(
+		'previews the last Flutter snapshot only for an issue clip (issueClip=%s)',
+		async (issueClip) => {
+			state.framework = 'flutter';
+			render(SessionReplay, {
+				props: { issueClip, events: [meta(1000), full(1000), meta(3000), full(3000)] as never }
+			});
+			await waitFor(() => expect(state.players).toHaveLength(1));
+			await settle();
+			if (issueClip) expect(state.players[0].goto).toHaveBeenCalledWith(2000, true);
+			else expect(state.players[0].goto).not.toHaveBeenCalled();
+		}
+	);
+	it('previews an issue clip without viewport metadata', async () => {
+		state.framework = 'flutter';
+		render(SessionReplay, {
+			props: { issueClip: true, events: [full(1000), click(3000)] as never }
+		});
+		await waitFor(() => expect(state.players[0]?.goto).toHaveBeenCalledWith(2000, true));
+	});
 });
 
 describe('session replay time origin (TW-4)', () => {

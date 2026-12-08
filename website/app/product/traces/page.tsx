@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowRight, Braces, GitBranch, Radio } from "lucide-react";
 
 import { SectionHead } from "@/components/section-head";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
+import { FeatureRow } from "@/components/feature-row";
 import { AuroraBackground } from "@/components/aurora-background";
 import { TracingShowcase } from "@/components/tracing-showcase";
-import { ScreenshotZoom } from "@/components/screenshot-zoom";
-import { tracingScreenshots } from "@/lib/tracing-screenshots";
 
 export const metadata: Metadata = {
   title: "OpenTelemetry Tracing & Span Explorer | Traceway",
@@ -24,12 +24,12 @@ export default function TracesPage() {
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
           <h1 className="max-w-5xl">
-            Search any span.<br /><em>Follow the whole trace.</em>
+            Search any span <em>and follow its whole trace.</em>
           </h1>
           <p className="hero-sub">
             Find the slow query, failed request or background job, and chart how
             its latency changed. Open its trace to see the services involved,
-            where the time went, and what the logs say—all connected by the
+            where the time went and what the logs say, all connected by the
             original OpenTelemetry trace ID.
           </p>
           <div className="hero-cta-row">
@@ -40,6 +40,7 @@ export default function TracesPage() {
               Try Traceway Cloud
             </Link>
           </div>
+          <p className="mt-6 font-mono text-[12px] text-fg-3">Replaces Datadog · New Relic · Dash0</p>
         </div>
       </section>
 
@@ -50,7 +51,6 @@ export default function TracesPage() {
       <div className="band-light">
         <section className="wrap py-16 sm:py-20" aria-label="OpenTelemetry features">
           <SectionHead
-            eyebrow="OpenTelemetry throughout"
             title={<>Keep the context <em>your tools already send.</em></>}
             description="Send traces from your existing OpenTelemetry SDK or Collector over OTLP/HTTP. Your services keep their trace IDs, span IDs and parent relationships."
           />
@@ -83,17 +83,64 @@ export default function TracesPage() {
 
         <section className="wrap pb-16 sm:pb-20" aria-label="Correlated logs">
           <SectionHead
-            eyebrow="Correlated logs"
-            title={<>The request failed. <em>Here is what it logged.</em></>}
+            title={<>When a request fails, <em>its logs sit right under the trace.</em></>}
             description="Read logs carrying the same trace ID alongside the waterfall. See the emitting service and span, then expand a record for its attributes. Logs stay scoped to the selected project."
           />
-          <figure className="overflow-hidden rounded-xl border border-hair-2 bg-ink-1">
-            <ScreenshotZoom images={tracingScreenshots} index={4} />
-            <figcaption className="px-5 py-4 text-sm leading-relaxed text-fg-2">
-              The same checkout shown above: a 950 ms payment timeout, followed by
-              a failed-order event and the gateway&apos;s 502 response. Demo data.
+          <figure className="max-w-5xl mx-auto">
+            <div className="overflow-hidden rounded-[10px] bg-white" style={{ border: "1px solid var(--hair)" }}>
+              <Image
+                src="/images/observability-trace-logs.png"
+                alt="Four logs of the failed checkout: charging card, a payment provider timeout after 950 ms, the order failing with a 504 and the gateway returning 502, each with its span"
+                width={2290}
+                height={470}
+                className="w-full h-auto block"
+              />
+            </div>
+            <figcaption className="mt-4 text-sm leading-relaxed text-fg-2">
+              A 950 ms payment timeout, the failed order and the gateway&apos;s 502, each with the span that logged it.
             </figcaption>
           </figure>
+        </section>
+
+        <section id="impact" className="wrap py-16 sm:py-20 scroll-mt-24" aria-label="Endpoint ranking">
+          <SectionHead
+            title={<>Every endpoint is ranked <em>by how much it hurts your users.</em></>}
+            description="The score takes the worst of five signals, so one bad error rate or tail latency is enough to put an endpoint first."
+          />
+          <div className="max-w-5xl mx-auto">
+            <div
+              className="rounded-[12px] overflow-hidden bg-white"
+              style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
+            >
+              <Image
+                src="/images/traces-endpoints-impact.png"
+                alt="Endpoints of checkout-api: total time per endpoint over 12 hours, and a table with calls, typical, slow and awful latency, where POST /api/checkout is ranked High impact"
+                width={2126}
+                height={996}
+                className="w-full h-auto block"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section id="expected-performance" className="wrap scroll-mt-24" aria-label="Expected performance">
+          <FeatureRow
+            reverse
+            title={<>Tell Traceway which routes are slow on purpose <em>and why.</em></>}
+            description="Requests count as slow after 750 ms. A route that waits on a payment provider or an LLM gets an offset and a written reason."
+            bullets={["Offset raises both thresholds", "Reason shown on the endpoint", "Ranking stays honest"]}
+          >
+            <div className="flex items-center justify-center p-4 md:p-7">
+              <Image
+                src="/images/traces-expected-performance.png"
+                alt="Expected Performance dialog for POST /api/checkout: a 1000 ms offset with the reason that it waits on the payment provider"
+                width={1020}
+                height={816}
+                className="w-full h-auto rounded-[10px]"
+                style={{ maxWidth: 460, border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(0, 0, 0, 0.25)" }}
+              />
+            </div>
+          </FeatureRow>
         </section>
 
         <section className="wrap border-t border-hair py-16" aria-label="Browser tracing">
@@ -114,9 +161,12 @@ export default function TracesPage() {
         </section>
       </div>
 
+      <CobaltCall docsHref={tracingDocs} />
+
+
       <section className="wrap py-16 sm:py-20" aria-label="Tracing questions">
         <div className="mx-auto max-w-3xl">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about tracing" />
+          <SectionHead align="center" title="Questions about tracing" />
           <FaqList items={[
             {
               q: "Can I use my existing OpenTelemetry instrumentation?",
@@ -129,6 +179,10 @@ export default function TracesPage() {
             {
               q: "Can I chart span latency?",
               a: "Yes. A chart above the results draws the P50, P95 and P99 duration of every span the search matches, plus average, minimum, maximum, sum and count if you want them. Switch it to Distribution to see durations on a log scale, where cache hits and misses or fast and slow paths show up as separate humps. Any numeric attribute, such as rows returned, can be charted the same way, and dragging across the chart zooms into that time range.",
+            },
+            {
+              q: "What is the Impact Score?",
+              a: "A 0 to 100 score per endpoint that takes the worst of five signals: an Apdex variant, error rate, P99 latency, client errors and error volume. Requests under 750 ms are satisfied and under 1.5 s tolerated, unless you give the endpoint an expected performance offset. Alert rules can fire when the score or the error rate crosses a threshold.",
             },
             {
               q: "Can I save a span search?",
@@ -153,13 +207,6 @@ export default function TracesPage() {
           ]} />
         </div>
       </section>
-
-      <FinalCTA
-        title={<>Bring your spans. <em>See the request.</em></>}
-        description="Connect your OpenTelemetry exporter and start with the span explorer."
-        primary={{ label: "Connect OpenTelemetry", href: tracingDocs }}
-        secondary={{ label: "Try Traceway Cloud", href: "https://cloud.tracewayapp.com/register" }}
-      />
     </main>
   );
 }

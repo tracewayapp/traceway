@@ -72,11 +72,11 @@
 
 	const timezone = $derived(getTimezone());
 
+	const pageProjectId = projectsState.currentProjectId;
+	const projectWithToken = $derived(projectsState.findProject(pageProjectId));
+
 	$effect(() => {
-		if (
-			projectsState.currentProject &&
-			isFrontendFramework(projectsState.currentProject.framework)
-		) {
+		if (projectWithToken && isFrontendFramework(projectWithToken.framework)) {
 			// index redirects to issues on a frontend project
 			goto(resolve('/issues'));
 		}
@@ -143,7 +143,6 @@
 	// Filter endpoints to only show those with impact > good (score >= 0.25)
 	const impactfulEndpoints = $derived(data?.worstEndpoints?.filter((e) => e.impact >= 0.25) ?? []);
 
-	let projectWithToken = $derived(projectsState.currentProject);
 	let setupMode = $state(getSetupMode());
 	let checking = $state(false);
 	let startVariant = $state<StartVariant>('vite');
@@ -361,18 +360,8 @@ service:
 		}
 	}
 
-	let lastProjectId = $state(projectsState.currentProjectId);
-
 	onMount(() => {
 		loadDashboard();
-	});
-
-	$effect(() => {
-		const currentId = projectsState.currentProjectId;
-		if (currentId !== lastProjectId) {
-			lastProjectId = currentId;
-			loadDashboard();
-		}
 	});
 
 	function resetEndpointsSortToImpact() {

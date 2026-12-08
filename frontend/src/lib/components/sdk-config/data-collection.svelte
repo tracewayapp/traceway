@@ -1,5 +1,4 @@
 <script lang="ts">
-	import SdkVersionWarning from './sdk-version-warning.svelte';
 	import { onMount } from 'svelte';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -18,7 +17,6 @@
 	import {
 		recordsNativeWireframe,
 		sdkPlatform,
-		SDK_PLATFORM_NAMES,
 		summarizeConditions,
 		summarizeSettings,
 		triggerIdsOfRules,
@@ -28,7 +26,6 @@
 
 	let rules = $state<SdkConfigRule[]>([]);
 	let captures = $state<SdkCapture[]>([]);
-	let heartbeatSeconds = $state(300);
 	let loading = $state(true);
 	let busy = $state(false);
 	let error = $state('');
@@ -56,7 +53,6 @@
 				api.get('/sdk-config/captures', { projectId }) as Promise<{ data: SdkCapture[] }>
 			]);
 			rules = ruleList.data;
-			heartbeatSeconds = ruleList.heartbeatIntervalSeconds;
 			captures = captureList.data;
 		} catch (e) {
 			error = getErrorMessage(e) || 'Failed to load data collection rules';
@@ -141,14 +137,6 @@
 </script>
 
 <div class="space-y-6">
-	<SdkVersionWarning />
-	<p class="text-sm text-muted-foreground">
-		The {app ? SDK_PLATFORM_NAMES[platform] : 'browser'} SDK asks Traceway for these settings over OpAMP.
-		Clients pick up a change within about
-		{Math.max(1, Math.round(heartbeatSeconds / 60))} min. {app
-			? 'An app coming back to the foreground checks again at once.'
-			: 'Returning to a tab checks again once its poll interval has elapsed.'}
-	</p>
 	<ErrorAlert {error} />
 
 	{#if loading}
@@ -291,8 +279,7 @@
 			</div>
 			{#if captures.length === 0}
 				<p class="text-sm text-muted-foreground">
-					None. A capture makes one device, user or session upload what it buffered and send
-					everything for a while; start one here or from a session or issue.
+					No captures running. Start one here, or from a session or an issue.
 				</p>
 			{:else}
 				<ul class="divide-y rounded-md border">

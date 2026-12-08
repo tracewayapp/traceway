@@ -80,8 +80,11 @@
 	});
 	const pickerRange = $derived(getResolvedTimeRange(timeParams, timezone));
 	const pickerEnd = $derived(new Date(pickerRange.to.getTime() - 1));
+	const pageProjectId = projectsState.currentProjectId;
+	const pageProject = $derived(projectsState.findProject(pageProjectId));
+
 	const browserProjectId = $derived.by(() => {
-		const project = projectsState.currentProject;
+		const project = pageProject;
 		return project && isBrowserFramework(project.framework) ? project.id : null;
 	});
 	let paths = $state.raw<VisitorPaths | null>(null);

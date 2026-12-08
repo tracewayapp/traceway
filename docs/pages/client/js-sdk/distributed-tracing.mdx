@@ -1,3 +1,7 @@
+---
+description: "Follow fetch and XMLHttpRequest calls from a browser to backend spans with OpenTelemetry trace context. Configure propagation for trusted origins."
+---
+
 # Distributed Tracing
 
 The browser SDK records every `fetch` and XMLHttpRequest call as an OpenTelemetry CLIENT span and propagates its context in the W3C `traceparent` header. An instrumented backend extracts that header and joins the same trace, so the browser request and the server work share one trace in Traceway's trace view.

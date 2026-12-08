@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { createReplayPlayer } from '../../../test/mocks/rrweb-player';
 
 const state = vi.hoisted(() => ({
 	players: [] as Array<{ goto: ReturnType<typeof vi.fn> }>
@@ -7,14 +8,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock('rrweb-player', () => ({
 	default: class {
-		constructor() {
-			const player = {
-				goto: vi.fn(),
-				getReplayer: () => ({ getCurrentTime: () => 0 }),
-				$set: vi.fn(),
-				triggerResize: vi.fn(),
-				$destroy: vi.fn()
-			};
+		constructor(options: { props: { events: { type: number }[] } }) {
+			const player = createReplayPlayer(options.props.events);
 			state.players.push(player);
 			return player;
 		}
@@ -27,6 +22,9 @@ vi.mock('$lib/state/projects.svelte', async (importOriginal) => ({
 	projectsState: {
 		currentProjectId: 'project-1',
 		currentProject: { id: 'project-1', framework: 'react' },
+		findProject(id: string) {
+			return this.currentProject.id === id ? this.currentProject : undefined;
+		},
 		canWriteCurrentProject: false
 	}
 }));

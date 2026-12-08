@@ -1,3 +1,7 @@
+---
+description: "Control which browser and mobile telemetry is sent, buffered or dropped. Learn how remote rules, on-device triggers and targeted captures interact."
+---
+
 # Remote SDK Config
 
 import { Callout } from "nextra/components";
@@ -80,7 +84,7 @@ Replay has the same three modes, plus a per-session sample rate. Session start a
 
 1. **SDK defaults.** With no rules, errors and messages stream; console, network, navigation, clicks, custom events, web vital events and replay are buffered; resource timing, long tasks and route timing are off. A built-in trigger, `default-exception`, uploads up to 10 minutes of buffered breadcrumbs and a 30-second replay clip. The numbers behind web vitals and the other performance signals are uploaded as [aggregated metrics](/learn/client-metrics) whatever the mode of their signal. Replay has a 5-second cooldown and a limit of 20 clips per session; breadcrumb flushing continues during those replay limits, within the diagnostic budget. `recordAllSessions: true` in `init()` streams breadcrumbs and replay instead.
 2. **Rules.** Every enabled rule whose conditions match the client contributes the fields it sets, in the order of the rules list; a later rule wins. A rule only lists what it changes, and the server sends the browser the merged result, never the defaults. A client that no rule matches gets an empty document and runs on the defaults.
-3. **Ceilings.** The `capture*`, `sessionRecording`, `replayImages` and `sessions` options of `init()` are the most the page allows. If the app sets `sessionRecording: false`, nothing on the server can turn replay on. In the Flutter, Android and iOS SDKs the same holds for `screenCapture`, `replayImages`, the `capture*` options and `sessions` of `TracewayOptions`. The organization's plan adds its own limits: what the plan does not include (replay, exceptions or other data) is switched off at the source, so browsers stop sending data that would be dropped on arrival.
+3. **Ceilings.** The `capture*`, `sessionRecording`, `replayImages` and `sessions` options of `init()` are the most the page allows. If the app sets `sessionRecording: false`, nothing on the server can turn replay on. In the Flutter, Android and iOS SDKs the same holds for `screenCapture`, `replayImages`, the `capture*` options and `sessions` of `TracewayOptions`. `screenCapture` is on by default, but SDK 2.1.0 and earlier default it to `false`: an app on those versions that leaves it out records no replay under any rule, and the rule still saves and previews as if it applied. The organization's plan adds its own limits: what the plan does not include (replay, exceptions or other data) is switched off at the source, so browsers stop sending data that would be dropped on arrival.
 4. **Timed overrides.** A trigger's `stream` action streams the signals that are buffered for a while. A capture goes further and also brings back signals that a rule switched off. Both stay within the ceilings and the plan's limits.
 5. **Kill switch.** A rule whose settings contain `enabled: false` turns everything off for the clients it matches, captures included.
 

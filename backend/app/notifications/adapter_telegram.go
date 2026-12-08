@@ -3,6 +3,7 @@ package notifications
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -62,6 +63,12 @@ func (a *TelegramAdapter) Send(ctx context.Context, msg Message) error {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		// The bot token is in the request path, and a *url.Error repeats the
+		// whole URL; errors reach logs and the issues feed.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("Telegram request failed: %w", err)
 	}
 	defer resp.Body.Close()

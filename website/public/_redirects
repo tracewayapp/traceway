@@ -1,3 +1,5 @@
+/sitemap-0.xml /sitemap.xml 301
+
 /product/issue-tracking         /product/stack-traces               301
 /product/distributed-tracing    /product/traces                     301
 /product/javascript-symbolication /product/symbolication            301
@@ -50,3 +52,8 @@
 
 /product/session-replay /product/rum 301
 /product/session-replay/ /product/rum 301
+
+/product/performance /product/traces 301
+/product/performance/ /product/traces 301
+/docs/install  https://docs.tracewayapp.com/server  301
+/docs/install/ https://docs.tracewayapp.com/server  301

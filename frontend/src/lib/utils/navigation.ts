@@ -2,7 +2,11 @@ import { goto } from '$app/navigation';
 
 import { resolveHref } from './links';
 
-export { authenticatedLandingPath, defaultAuthenticatedPath, safeLocalPath } from './landing';
+export {
+	authenticatedLandingPath,
+	defaultAuthenticatedPath,
+	accessibleReturnPath
+} from './landing';
 
 export function gotoHref(href: string, options?: Parameters<typeof goto>[1]) {
 	// The rule only recognises a literal resolve() at the call site.

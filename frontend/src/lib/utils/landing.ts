@@ -7,18 +7,33 @@ export interface LandingProject {
 	organizationId: number | null;
 }
 
-export function safeLocalPath(raw: string | null): string {
+export function accessibleReturnPath(raw: string | null, projects: LandingProject[]): string {
 	if (!raw) return '/';
-	let decoded: string;
 	try {
-		decoded = decodeURIComponent(raw);
+		const base = 'http://localhost';
+		const url = new URL(raw, base);
+		// URLSearchParams already decoded returnTo. Inspect the decoded path for
+		// unsafe separators, but keep escaped query delimiters in the destination.
+		const path = decodeURIComponent(raw.split(/[?#]/, 1)[0]).replace(/[\t\n\r]/g, '');
+		if (
+			!raw.startsWith('/') ||
+			url.origin !== base ||
+			path.startsWith('//') ||
+			path.startsWith('/\\') ||
+			url.pathname.startsWith('//')
+		) {
+			return '/';
+		}
+		const projectId = url.searchParams.get('projectId');
+		if (!projectId) return raw;
+		const project = projects.find((project) => project.id === projectId.toLowerCase());
+		if (!project) return '/';
+		if (project.id === projectId) return raw;
+		url.searchParams.set('projectId', project.id);
+		return url.pathname + url.search + url.hash;
 	} catch {
 		return '/';
 	}
-	if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.startsWith('/\\')) {
-		return '/';
-	}
-	return decoded;
 }
 
 export function defaultAuthenticatedPath(
@@ -46,6 +61,6 @@ export function authenticatedLandingPath(
 	organizations: LandingOrganization[],
 	projects: LandingProject[]
 ): string {
-	const requestedPath = safeLocalPath(returnTo);
+	const requestedPath = accessibleReturnPath(returnTo, projects);
 	return requestedPath === '/' ? defaultAuthenticatedPath(organizations, projects) : requestedPath;
 }

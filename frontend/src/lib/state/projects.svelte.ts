@@ -247,9 +247,7 @@ class ProjectsState {
 	error = $state<string | null>(null);
 	loaded = $state(false);
 
-	currentProject = $derived(
-		this.projects.find((p) => p.id === this.currentProjectId) || this.projects[0] || null
-	);
+	currentProject = $derived(this.findProject(this.currentProjectId) || this.projects[0] || null);
 
 	canManageCurrentProject = $derived.by(() => {
 		const organizationId = this.currentProject?.organizationId;
@@ -273,10 +271,11 @@ class ProjectsState {
 
 	setProjects(projects: Project[]) {
 		this.projects = projects;
+		this.error = null;
 		this.loaded = true;
 
 		// If no current project selected or current project not in list, select first one
-		if (!this.currentProjectId || !this.projects.find((p) => p.id === this.currentProjectId)) {
+		if (!this.currentProjectId || !this.findProject(this.currentProjectId)) {
 			this.currentProjectId = this.projects.length > 0 ? this.projects[0].id : null;
 		}
 
@@ -372,6 +371,10 @@ class ProjectsState {
 		);
 		await this.loadProjects();
 		return resp.sourceMapToken;
+	}
+
+	findProject(id: string | null) {
+		return this.projects.find((project) => project.id === id);
 	}
 
 	selectProject(projectId: string) {

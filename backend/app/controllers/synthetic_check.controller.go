@@ -40,6 +40,19 @@ const maxBrowserScriptBytes = 100 << 10
 
 const browserModeOffMessage = "This instance is not running in a mode that can execute browser checks. An operator needs to enable SYNTHETICS_BROWSER_MODE=embedded (the :browser image) or connect a runner fleet with SYNTHETICS_BROWSER_MODE=remote. See https://docs.tracewayapp.com/server/runner"
 
+const browserProbeWriteMessage = "Browser probes run Playwright code on a runner. A person must write the test by hand, test it manually and review it before saving the probe in the dashboard."
+
+func rejectBrowserProbeWrite(ctx *gin.Context, checkType string) bool {
+	if checkType != models.CheckTypeBrowser {
+		return false
+	}
+	if identity := middleware.GetBearerIdentity(ctx); identity != nil && !identity.IsAgent() {
+		return false
+	}
+	ctx.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": browserProbeWriteMessage})
+	return true
+}
+
 type checkRequest struct {
 	Name             string          `json:"name"`
 	CheckType        string          `json:"checkType"`
@@ -214,6 +227,9 @@ func (ctrl *syntheticCheckController) Create(ctx *gin.Context) {
 		middleware.RejectBindError(ctx, err, "Invalid request body")
 		return
 	}
+	if rejectBrowserProbeWrite(ctx, req.CheckType) {
+		return
+	}
 	if message := validateCheckRequest(&req); message != "" {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": message})
 		return
@@ -333,18 +349,24 @@ func (ctrl *syntheticCheckController) Update(ctx *gin.Context) {
 	}
 
 	tx := db.GetTx(ctx)
-	check, err := transactional.SyntheticCheckRepository.FindByIdForProject(tx, checkId, projectId)
+	check, err := transactional.SyntheticCheckRepository.FindByIdForUpdate(tx, checkId)
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to load synthetic check: %w", err))
 		return
 	}
-	if check == nil {
+	if check == nil || check.ProjectId != projectId {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "Check not found"})
 		return
 	}
 	// The type shapes the config, the queue rows, and the telemetry history;
 	// changing it would corrupt all three.
 	req.CheckType = check.CheckType
+	if req.Config != nil && rejectBrowserProbeWrite(ctx, req.CheckType) {
+		return
+	}
+	if req.Config == nil {
+		req.Config = json.RawMessage(check.Config)
+	}
 	if message := validateCheckRequest(&req); message != "" {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": message})
 		return
@@ -372,7 +394,7 @@ func (ctrl *syntheticCheckController) Update(ctx *gin.Context) {
 		return
 	}
 	if wasEnabled && !enabled {
-		if err := transactional.CheckRunRepository.DeleteQueuedByCheck(tx, check.Id); err != nil {
+		if err := transactional.CheckRunRepository.PauseCheck(tx, check.Id); err != nil {
 			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to drop queued runs for paused check: %w", err))
 			return
 		}

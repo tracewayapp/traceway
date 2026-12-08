@@ -6,6 +6,8 @@
 	import { api } from '$lib/api';
 	import { projectsState } from '$lib/state/projects.svelte';
 
+	const projectId = projectsState.currentProjectId ?? undefined;
+
 	interface Props {
 		open: boolean;
 		onOpenChange: (open: boolean) => void;
@@ -32,11 +34,7 @@
 	async function loadLinkedPages(forHashes: string[]) {
 		if (forHashes.length === 0) return;
 		try {
-			const res = await api.post(
-				'/pages/for-issues',
-				{ hashes: forHashes },
-				{ projectId: projectsState.currentProjectId ?? undefined }
-			);
+			const res = await api.post('/pages/for-issues', { hashes: forHashes }, { projectId });
 			linkedPages = res.count ?? 0;
 		} catch {
 			linkedPages = 0;

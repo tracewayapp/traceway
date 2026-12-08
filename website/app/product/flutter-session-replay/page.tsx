@@ -1,456 +1,201 @@
+import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
-import {
-  Github,
-  ShieldCheck,
-  Terminal as TerminalIcon,
-  MousePointer2,
-  BookOpen,
-  Globe,
-  Route,
-  Bookmark,
-  Newspaper,
-} from "lucide-react";
-
-import { Eyebrow } from "@/components/eyebrow";
-import { SectionHead } from "@/components/section-head";
-import { StatsStrip } from "@/components/stats-strip";
-import { FinalCTA } from "@/components/final-cta";
-import { Terminal } from "@/components/terminal";
+import { ArrowUpRight } from "lucide-react";
 import { AuroraBackground } from "@/components/aurora-background";
-import { FeatureRow } from "@/components/feature-row";
-import { HeroEmailCTA } from "@/components/hero-email-cta";
+import { BandOrnaments, TopShade } from "@/components/band-decor";
+import { FinalCTA } from "@/components/final-cta";
 import { FlutterReplayShowcase } from "@/components/flutter-replay-showcase";
+import { SITE_OPEN_GRAPH } from "@/lib/share";
+
+const PATH = "/product/flutter-session-replay";
+const SDK = "https://docs.tracewayapp.com/client/flutter";
+const CAPTURE = SDK + "/session-capture";
+const TITLE = "Flutter Session Replay for Mobile and Desktop · Traceway";
+const DESCRIPTION =
+  "Watch the mobile session beside a Flutter stack trace. Compare wireframe and MP4 capture, check supported platforms and see how to mask private widgets on the device.";
+
+export const metadata: Metadata = {
+  title: TITLE,
+  description: DESCRIPTION,
+  alternates: { canonical: PATH },
+  openGraph: { ...SITE_OPEN_GRAPH, url: PATH, title: TITLE, description: DESCRIPTION },
+  twitter: {
+    card: "summary_large_image",
+    title: TITLE,
+    description: DESCRIPTION,
+    images: SITE_OPEN_GRAPH.images.map((image) => image.url),
+  },
+};
+
+const modes = [
+  {
+    name: "Wireframe",
+    platforms: "Android, iOS, macOS, Linux and Windows",
+    detail:
+      "The default Flutter recorder rebuilds the screen from the widget tree as it changes. Embedded maps and web views appear as placeholders.",
+    link: "Set up wireframe replay",
+    href: CAPTURE + "#step-1-turn-on-replay-and-set-the-limits-in-the-app",
+  },
+  {
+    name: "MP4 video",
+    platforms: "Android, iOS and macOS",
+    detail: (
+      <>
+        Capture the app’s pixels with the device’s hardware encoder. Add <code>traceway_video</code> and
+        register it before starting Traceway.
+      </>
+    ),
+    link: "Install the video encoder",
+    href: SDK + "#video-flutter-only",
+  },
+  {
+    name: "Flutter web",
+    platforms: "Browsers",
+    detail: (
+      <>
+        Add the browser SDK to <code>web/index.html</code> with a browser project token. It records the
+        surrounding DOM and has limited visibility inside a Flutter canvas.
+      </>
+    ),
+    link: "Set up the browser SDK",
+    href: "https://docs.tracewayapp.com/client/js-sdk#via-cdn",
+  },
+];
 
 export default function FlutterSessionReplayPage() {
   return (
-    <main className="relative">
-      {/* 1. HERO: centered, matches home page layout */}
-      <section className="hero hero-product relative">
+    <main>
+      <section className="hero relative isolate">
         <AuroraBackground variant="hero" />
-        <div className="wrap relative z-10">
-          <div className="text-center max-w-3xl mx-auto flex flex-col items-center">
-            <h1>
-              See the crash.
-              <br />
-              <em>Not just the Stack Trace.</em>
-            </h1>
-            <p className="hero-sub">
-              Full-screen session recording, pinned to every stack trace. Four
-              lines of setup. Zero frame drops on your app.
+        <div className="wrap relative z-10 grid items-end gap-7 md:grid-cols-[1.65fr_1fr] md:gap-16">
+          <h1 className="text-[clamp(38px,4.5vw,64px)] leading-[1.04]">
+            Flutter session replay. <em className="block">Press play on the crash.</em>
+          </h1>
+          <div className="md:pb-1">
+            <p className="max-w-md text-pretty text-[17px] leading-relaxed">
+              Recent frames stay on the device. By default, an exception uploads up to 30 seconds of replay
+              alongside its Dart stack trace.
             </p>
-            <div className="mt-10 w-full">
-              <HeroEmailCTA />
+            <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-4">
+              <a
+                href={SDK + "#installation"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary"
+              >
+                Set up Flutter replay <ArrowUpRight size={16} aria-hidden />
+              </a>
+              <a
+                href="#capture-modes"
+                className="font-mono text-[13px] text-fg-1 underline decoration-[var(--hair-2)] underline-offset-4"
+              >
+                Compare capture modes
+              </a>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 1a. Showcase: stack trace paired with phone replay */}
       <FlutterReplayShowcase />
 
-      {/* 1b. Free-tier positioning section */}
-      {/* WHITE BAND: feature sections render on white */}
-      <div className="band-light">
-        <section className="wrap py-16">
-          <div className="grid gap-14 md:grid-cols-[11fr_9fr] items-center">
-            <SectionHead
-              eyebrow="Free tier"
-              title={
-                <>
-                  Same crash reporting. <em>Full replay. Free forever.</em>
-                </>
-              }
-              description={
-                <>
-                  Same error grouping, same impact ranking, same alerts you&rsquo;d
-                  expect from{" "}
-                  <span style={{ fontWeight: 900, color: "#7f5cfc" }}>Sentry</span>,{" "}
-                  with the full replay included on the free tier. No per-replay
-                  billing.
-                </>
-              }
-            />
-            <div className="dark-tile rounded-2xl px-8 py-10">
-              <p className="font-mono text-[0.6875rem] uppercase tracking-[0.14em] text-fg-3">
-                What you get
-              </p>
-              <div className="mt-3 flex items-center gap-3">
-                <p
-                  className="text-[56px] leading-none font-semibold text-fg-0"
-                  style={{ fontFamily: "var(--font-display)" }}
-                >
-                  10,000
-                </p>
-                <span
-                  className="inline-flex items-center px-3.5 py-1.5 rounded-md text-[13px] font-semibold uppercase tracking-[0.08em]"
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    color: "#06120c",
-                    background: "var(--ok)",
-                  }}
-                >
-                  Free forever
-                </span>
+      <div className="band-light relative">
+        <TopShade />
+        <BandOrnaments />
+        <section className="wrap py-16 md:py-24">
+          <h2 className="max-w-[22ch]">
+            Keep the interaction. <em>Mask the private fields.</em>
+          </h2>
+          <div className="mt-10 grid items-center gap-8 lg:grid-cols-[7fr_3fr] lg:gap-14">
+            <figure className="min-w-0">
+              <div className="grid grid-cols-2 gap-3 pb-3 font-mono text-xs text-fg-2">
+                <span>App screen</span>
+                <span>Video replay</span>
               </div>
-              <p className="muted mt-2">replays per month.</p>
-              <ul className="feat-bullets">
-                <li>1 replay = 1 crash clip, up to 10 seconds</li>
-                <li>Retained for 30 days</li>
-                <li>No credit card required</li>
-              </ul>
-              <Link
-                href="/cloud"
-                className="mt-6 inline-flex items-center gap-1.5 text-[13px] hover:text-[color:var(--a2)]"
-                style={{ color: "var(--fg-1)", fontFamily: "var(--font-mono)" }}
-              >
-                Explore Traceway Cloud →
-              </Link>
-            </div>
-          </div>
-        </section>
-
-        {/* 2. SEE IT: product screenshot, the single biggest missing piece */}
-        <section className="wrap pt-10">
-          <FeatureRow
-            eyebrow="The actual player"
-            title={
-              <>
-                Press play on <em>the moment it broke.</em>
-              </>
-            }
-            description="Every exception in the Traceway dashboard carries its replay. Open the stack trace, press play, and watch the last seconds of your user's session leading up to the crash, synced to the timeline."
-            bullets={[
-              "Scrub through the full session timeline",
-              "Replay ID linked from every stack trace",
-              "Tap, route, network, and console overlays",
-              "Share a single URL with your team",
-            ]}
-            image={{
-              src: "/images/session-replay-viewer.png",
-              alt: "Traceway session replay viewer with stack trace",
-            }}
-          />
-        </section>
-
-        {/* 3. THE 4 LINES: masking on by default */}
-        <section className="wrap py-20">
-          <div className="grid gap-12 md:grid-cols-[1fr_1.1fr] items-center">
-            <div>
-              <Eyebrow>Setup</Eyebrow>
-              <h2 className="mt-3">
-                Paste four lines. <em>Ship.</em>
-              </h2>
-              <p className="muted mt-4 max-w-[460px]">
-                Recording starts on the first frame. Every exception carries the
-                replay ID automatically. Sensitive widgets are masked by default.
-                Wrap anything extra in <code>TracewayMask</code>.
-              </p>
-              <p
-                className="mt-4 text-[13px]"
-                style={{
-                  color: "var(--fg-3)",
-                  fontFamily: "var(--font-mono)",
-                }}
-              >
-                // <code>flutter pub add traceway</code> to install.
-              </p>
-            </div>
-            <Terminal
-              title="main.dart"
-              lines={[
-                { type: "cmd", content: "Traceway.run(" },
-                {
-                  type: "tx",
-                  content:
-                    "  connectionString: 'token@cloud.tracewayapp.com/api/report',",
-                },
-                {
-                  type: "tx",
-                  content:
-                    "  options: TracewayOptions(replay: ReplayOptions.maskAll),",
-                },
-                { type: "cmd", content: "  child: MyApp());" },
-              ]}
-              showCursor
-            />
-          </div>
-        </section>
-
-        {/* 4. WHAT'S IN A REPLAY */}
-        <section className="wrap py-10">
-          <SectionHead
-            eyebrow="What you actually see"
-            title={
-              <>
-                A video is <em>the start.</em> The context is the rest.
-              </>
-            }
-            description="Every replay carries the surrounding signal, so you don't just watch what happened, you see why."
-          />
-          <div className="mt-14 grid gap-x-12 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <MousePointer2 className="size-[18px] text-fg-2" aria-hidden />
-                <h3 className="text-base font-semibold text-fg-0">
-                  Taps & gestures
-                </h3>
-              </div>
-              <p className="muted mt-2">
-                Every tap and gesture rendered onto the recording, frame-synced
-                with the last 10 seconds before the crash.
-              </p>
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <TerminalIcon className="size-[18px] text-fg-2" aria-hidden />
-                <h3 className="text-base font-semibold text-fg-0">
-                  Console logs
-                </h3>
-              </div>
-              <p className="muted mt-2">
-                Every <code>print</code> and <code>debugPrint</code> from the
-                last 10 seconds, captured via a Zone hook with no manual
-                wiring. Capped at 200 lines.
-              </p>
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <Globe className="size-[18px] text-fg-2" aria-hidden />
-                <h3 className="text-base font-semibold text-fg-0">
-                  HTTP requests
-                </h3>
-              </div>
-              <p className="muted mt-2">
-                Method, URL, status, duration, and byte counts for every
-                dart:io HTTP call. Catches <code>package:http</code>, Dio,
-                Firebase, and anything on the platform client.
-              </p>
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <Route className="size-[18px] text-fg-2" aria-hidden />
-                <h3 className="text-base font-semibold text-fg-0">
-                  Navigation timeline
-                </h3>
-              </div>
-              <p className="muted mt-2">
-                Every push, pop, and replace from any <code>Navigator</code>.
-                Attach <code>Traceway.navigatorObserver</code> once and the
-                route history rides with every crash.
-              </p>
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <Bookmark className="size-[18px] text-fg-2" aria-hidden />
-                <h3 className="text-base font-semibold text-fg-0">
-                  Custom actions
-                </h3>
-              </div>
-              <p className="muted mt-2">
-                Tag your own breadcrumbs like <code>cart.add_item</code> and{" "}
-                <code>auth.login_succeeded</code> with{" "}
-                <code>Traceway.recordAction</code>. Capped at 200 entries.
-              </p>
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <TerminalIcon className="size-[18px] text-fg-2" aria-hidden />
-                <h3 className="text-base font-semibold text-fg-0">
-                  Full stack trace
-                </h3>
-              </div>
-              <p className="muted mt-2">
-                Caught <code>FlutterError</code>s and uncaught async
-                exceptions, symbolicated and stitched to the same timeline as
-                the replay.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* 6. BENCHMARKS */}
-        <section className="wrap py-20">
-          <SectionHead
-            eyebrow="Measured on real hardware"
-            title={
-              <>
-                No frame drops. <em>No battery spike.</em>
-              </>
-            }
-            description="Benchmarked on Pixel 5/6/8 and iPhone 8/14 Pro/16 Pro via Firebase Test Lab: 10 workloads × 4 SDK configs per device. Full harness open source; re-run it on your own tier. Tail latencies included because p50 is where bugs hide."
-          />
-          <StatsStrip
-            stats={[
-              { num: "<em>+0</em>MB", label: "Memory overhead when idle (loaded, not recording)" },
-              { num: "<em>+16</em>MB", label: "Median RAM during active screen capture" },
-              { num: "<em>&lt;1</em>ms", label: "Exception capture latency on iOS" },
-              { num: "<em>0%</em>", label: "Steady-state wall-clock impact" },
-            ]}
-          />
-          <div className="mt-14 grid gap-12 md:grid-cols-2">
-            <div className="border-t border-hair pt-8">
-              <p className="font-mono text-[0.6875rem] uppercase tracking-[0.14em] text-fg-3">
-                What we guarantee
-              </p>
-              <ul
-                className="mt-4 space-y-3 text-[14px]"
-                style={{ color: "var(--fg-2)" }}
-              >
-                <li>
-                  <strong style={{ color: "var(--fg-1)" }}>Idle is free.</strong>{" "}
-                  With <code>screenCapture: false</code> or before the first
-                  recording, RSS overhead stays under 10&nbsp;MB on every tested
-                  device, and is typically zero.
-                </li>
-                <li>
-                  <strong style={{ color: "var(--fg-1)" }}>Active recording stays small.</strong>{" "}
-                  Median memory overhead during capture is under 20&nbsp;MB; the
-                  worst measured case across all devices held below 80&nbsp;MB
-                  even under bursty video + exception workloads.
-                </li>
-                <li>
-                  <strong style={{ color: "var(--fg-1)" }}>Exception capture beats a frame.</strong>{" "}
-                  Sub-millisecond on iOS, under 15&nbsp;ms on Android. Both fit
-                  inside a single 60 Hz frame (16.7&nbsp;ms), so capturing an
-                  exception cannot drop a frame in steady state.
-                </li>
-                <li>
-                  <strong style={{ color: "var(--fg-1)" }}>Disk persistence is free.</strong>{" "}
-                  Writing recordings to disk consumes the same RAM as in-memory
-                  only, with no extra cost for offline-safe shipping.
-                </li>
-              </ul>
-            </div>
-            <div className="border-t border-hair pt-8">
-              <p className="font-mono text-[0.6875rem] uppercase tracking-[0.14em] text-fg-3">
-                The fine print
-              </p>
-              <ul
-                className="mt-4 space-y-3 text-[14px]"
-                style={{ color: "var(--fg-3)" }}
-              >
-                <li>
-                  Numbers come from a single GitHub Actions run on Firebase Test
-                  Lab hardware. Methodology and raw data live in the SDK repo.
-                </li>
-                <li>
-                  Frame-timing carries enough variance per scenario that we don&rsquo;t
-                  claim improvements; we claim &quot;no measurable regression on any
-                  tested workload&quot;.
-                </li>
-                <li>
-                  Worst-case memory peaks come from synthetic burst tests (5
-                  exceptions per second during video playback). Apps that throw
-                  1–2 exceptions per session sit at the median.
-                </li>
-                <li>
-                  Run the benchmark yourself with{" "}
-                  <Link
-                    href="https://github.com/tracewayapp/traceway-flutter/blob/main/.github/workflows/benchmark.yml"
-                    className="underline decoration-dotted underline-offset-4 hover:text-[color:var(--a2)]"
-                  >
-                    Performance Benchmarks
-                  </Link>{" "}
-                  on your fork.
-                </li>
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        {/* 7. TRUST ROW */}
-        <section className="wrap pb-10">
-          <div
-            className="rounded-2xl px-6 py-8 md:px-10 md:py-10"
-            style={{
-              background: "var(--ink-1)",
-              border: "1px solid var(--hair)",
-            }}
-          >
-            <div className="grid gap-8 md:grid-cols-[1.2fr_1fr] items-center">
+              <Image
+                src="/blog/flutter-session-replay/img3.webp"
+                alt="The same Flutter screen twice. The buttons stay visible in the replay while the event log below them is pixelated."
+                width={1400}
+                height={544}
+                className="block h-auto w-full rounded-[10px] border border-hair shadow-lg"
+              />
+              <figcaption className="mt-4 text-sm text-fg-2">
+                From the original{" "}
+                <Link href="/blog/flutter-session-replay" className="text-a2 hover:underline">
+                  Flutter 1.x video experiment
+                </Link>
+              </figcaption>
+            </figure>
+            <div className="space-y-6">
               <div>
-                <Eyebrow>Built in the open</Eyebrow>
-                <h3 className="mt-3 text-[22px] leading-tight">
-                  Read the SDK. Run the benchmarks. Self-host the server.
-                </h3>
-                <p
-                  className="mt-3 text-[14px] max-w-[520px]"
-                  style={{ color: "var(--fg-2)" }}
-                >
-                  Every part of Traceway is open source: the Flutter SDK, the Go
-                  backend, the dashboard. Nothing about your crash data is a
-                  black box.
+                <h3 className="text-base">Typed input</h3>
+                <p className="mt-1 text-fg-2">
+                  Both modes mask what users type by default. Password fields always stay hidden.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-x-6 gap-y-3 text-[13px]">
-                <Link
-                  href="https://github.com/tracewayapp/traceway-flutter"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 hover:text-[color:var(--a2)]"
-                  style={{ color: "var(--fg-1)", fontFamily: "var(--font-mono)" }}
-                >
-                  <Github className="h-3.5 w-3.5" />
-                  traceway-flutter →
-                </Link>
-                <Link
-                  href="https://github.com/tracewayapp/traceway"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 hover:text-[color:var(--a2)]"
-                  style={{ color: "var(--fg-1)", fontFamily: "var(--font-mono)" }}
-                >
-                  <Github className="h-3.5 w-3.5" />
-                  traceway (server) →
-                </Link>
-                <Link
-                  href="https://docs.tracewayapp.com/client/flutter"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 hover:text-[color:var(--a2)]"
-                  style={{ color: "var(--fg-1)", fontFamily: "var(--font-mono)" }}
-                >
-                  <BookOpen className="h-3.5 w-3.5" />
-                  Documentation →
-                </Link>
-                <Link
-                  href="/blog/flutter-session-replay"
-                  className="inline-flex items-center gap-1.5 hover:text-[color:var(--a2)]"
-                  style={{ color: "var(--fg-1)", fontFamily: "var(--font-mono)" }}
-                >
-                  <Newspaper className="h-3.5 w-3.5" />
-                  Blog post →
-                </Link>
-                <Link
-                  href="/dpa"
-                  className="inline-flex items-center gap-1.5 hover:text-[color:var(--a2)]"
-                  style={{ color: "var(--fg-1)", fontFamily: "var(--font-mono)" }}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Privacy & DPA →
-                </Link>
+              <div>
+                <h3 className="text-base">Private widgets</h3>
+                <p className="mt-1 text-fg-2">
+                  Wrap an account number, an image or a whole panel in <code>TracewayMask</code> to blur it or
+                  blank it out.
+                </p>
               </div>
+              <a
+                href={CAPTURE + "#mark-widgets-with-a-mask"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 text-sm font-medium text-a2 hover:underline"
+              >
+                Configure masks <ArrowUpRight size={15} aria-hidden />
+              </a>
             </div>
           </div>
         </section>
 
-        {/* 8. FINAL CTA */}
+        <section id="capture-modes" className="wrap scroll-mt-24 pb-16 md:pb-24">
+          <h2 className="max-w-[24ch]">
+            Choose a recorder <em>for the platforms you ship.</em>
+          </h2>
+          <dl className="mt-8 border-b border-hair md:mt-12">
+            {modes.map(({ name, platforms, detail, href, link }) => (
+              <div
+                key={name}
+                className="grid gap-x-8 gap-y-2 border-t border-hair py-6 md:grid-cols-[8rem_minmax(0,1fr)_12rem] md:py-7 lg:grid-cols-[12rem_minmax(0,1fr)_12rem]"
+              >
+                <dt className="pt-1 font-mono text-[13px] uppercase tracking-wide text-fg-2">{name}</dt>
+                <dd>
+                  <span className="block text-[22px] font-semibold leading-tight tracking-tight text-fg-0 md:text-[28px]">
+                    {platforms}
+                  </span>
+                  <span className="mt-2 block max-w-[65ch] text-sm leading-relaxed text-fg-2">{detail}</span>
+                </dd>
+                <dd className="md:pt-2 md:text-right">
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-sm text-a2 hover:underline"
+                  >
+                    {link} <ArrowUpRight size={14} aria-hidden />
+                  </a>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       </div>
 
       <FinalCTA
         title={
           <>
-            Ship it <em>before your next release.</em>
+            Open your next Flutter exception <em>with the replay attached.</em>
           </>
         }
-        description="10,000 replays every month. Free. Forever. No card required. One crash clip = one replay, retained 30 days."
-        primary={{
-          label: "Create your project",
-          href: "https://cloud.tracewayapp.com/register?framework=flutter",
-        }}
+        description="Use a Flutter project on Traceway Cloud or point the SDK at your own Traceway server."
+        primary={{ label: "Flutter quick start", href: SDK, external: true }}
         secondary={{
-          label: "Read the docs",
-          href: "https://docs.tracewayapp.com/client/flutter",
+          label: "Self-host Traceway",
+          href: "https://docs.tracewayapp.com/server/all-in-one#quick-start",
           external: true,
         }}
       />

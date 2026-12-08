@@ -233,7 +233,6 @@
 
 	$effect(() => {
 		void data.task;
-		void projectsState.currentProjectId;
 		untrack(() => {
 			tasks = [];
 			stats = null;

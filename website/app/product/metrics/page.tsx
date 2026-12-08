@@ -1,11 +1,18 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight} from "lucide-react";
 
 import { SectionHead } from "@/components/section-head";
 import { FeatureRow } from "@/components/feature-row";
 import { FaqList } from "@/components/faq-list";
-import { FinalCTA } from "@/components/final-cta";
+import { CobaltCall } from "@/components/cobalt-call";
 import { AuroraBackground } from "@/components/aurora-background";
+
+export const metadata: Metadata = {
+  title: "OpenTelemetry Metrics and Dashboards | Traceway",
+  description:
+    "Chart application and host metrics in Traceway. Filter OpenTelemetry series by tags, compare instances and build dashboards for your services.",
+};
 
 export default function MetricsPage() {
   return (
@@ -37,7 +44,6 @@ export default function MetricsPage() {
       <div className="band-light">
         <section className="wrap">
           <FeatureRow
-            eyebrow="Frontend metrics"
             title={<>Page speed <em>as your visitors see it</em></>}
             description="Server metrics cannot tell you that a page took five seconds to appear on a phone. Browser projects get a ready-made Web Performance dashboard that shows how fast pages load and react for real visitors, split by page, release and device. From a slow number you can open the visits behind it, or set a target for it."
             image={{ src: "/images/rum-dashboard.png", alt: "Frontend Web Performance dashboard with controlled-demo browser telemetry" }}
@@ -47,7 +53,6 @@ export default function MetricsPage() {
 
         <section className="wrap">
           <FeatureRow
-            eyebrow="Application metrics"
             title={
               <>
                 Application metrics <em>via OpenTelemetry</em>
@@ -68,7 +73,6 @@ export default function MetricsPage() {
         <section className="wrap">
           <FeatureRow
             reverse
-            eyebrow="Host metrics"
             title="CPU, memory, disk, network. One line to install"
             description={
               <>
@@ -89,7 +93,6 @@ export default function MetricsPage() {
         {/* Dashboards */}
         <section className="wrap">
           <FeatureRow
-            eyebrow="Dashboards"
             title={
               <>
                 Dashboards that match <em>your team&apos;s mental model</em>
@@ -107,22 +110,12 @@ export default function MetricsPage() {
         </section>
       </div>
 
-      <FinalCTA
-        title={
-          <>
-            Ship metrics <em>in 5 minutes</em>
-          </>
-        }
-        description="Application + server metrics. Included on every plan. No per-metric billing."
-        primary={{
-          label: "Read the Metrics docs",
-          href: "https://docs.tracewayapp.com",
-        }}
-      />
+      <CobaltCall docsHref="https://docs.tracewayapp.com/learn/metrics" />
+
 
       <section className="wrap pt-10 pb-24">
         <div className="max-w-3xl mx-auto">
-          <SectionHead align="center" eyebrow="FAQ" title="Questions about metrics" />
+          <SectionHead align="center" title="Questions about metrics" />
           <div className="mt-4">
             <FaqList
               items={[

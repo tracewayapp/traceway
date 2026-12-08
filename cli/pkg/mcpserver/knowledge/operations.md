@@ -37,6 +37,7 @@ Read the relevant resource before configuring an area:
 - `traceway://knowledge/write-setup`: the write connection and permission layers.
 <!-- end -->
 - `traceway://knowledge/alert-configuration`: channels and project alert rules.
+- `traceway://knowledge/monitor-configuration`: configure HTTP and TCP uptime monitors and manage existing browser monitors.
 - `traceway://knowledge/slo-configuration`: service level objectives and their burn-rate alerts.
 - `traceway://knowledge/oncall-configuration`: teams, schedules, overrides and escalation policies.
 - `traceway://knowledge/personal-notifications`: own contacts and high/low urgency notification chains.

@@ -33,6 +33,8 @@
 	} from '$lib/types/dashboard';
 	import { formatMetricLabel, formatMetricValue } from '$lib/utils/metric-format';
 
+	const pageProjectId = projectsState.currentProjectId;
+
 	let {
 		widget,
 		fromDateUTC,
@@ -177,7 +179,7 @@
 				: await api.post(
 						'/metrics/query',
 						{ queries, from: fromDateUTC, to: toDateUTC, ...(wholeRange ? { wholeRange } : {}) },
-						{ projectId: projectsState.currentProjectId ?? undefined }
+						{ projectId: pageProjectId ?? undefined }
 					);
 			if (sequence !== loadSequence) return;
 			truncated = response.results.some((r) => r.truncatedGroups);

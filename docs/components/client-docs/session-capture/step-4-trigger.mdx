@@ -1,4 +1,4 @@
-A recording trigger watches for steps in order on the same tab, then uploads the replay it buffered and keeps recording for a while. Build one in a rule's **Triggers** tab ([Step 6](#step-6-change-collection-remotely-with-data-collection-rules) shows how to open a rule):
+A recording trigger watches for steps in order on the same tab, then uploads the replay it buffered and keeps recording for a while. Build one on **When to upload**, the second step of a rule ([Step 6](#step-6-change-collection-remotely-with-data-collection-rules) shows how to open a rule):
 
 1. Click **Add recording trigger** and enter a **Trigger name**, such as `Checkout failed`. Sessions it records show that name.
 2. Add up to five steps with **Add step**. Each step is an **Event**:
@@ -9,15 +9,15 @@ A recording trigger watches for steps in order on the same tab, then uploads the
 4. Save the rule.
 
 <img
-  src="/session-capture/rule-dialog-triggers.png"
-  alt="The Triggers tab of a rule: a recording trigger with its name, ordered Click, Navigation and Log steps, the replay lookback, how long to continue recording, the cooldown and the captures per session"
+  src="/session-capture/rule-step-upload.png"
+  alt="The Recording triggers card of a rule: the trigger Declined at checkout with ordered Navigation, Click and Log steps, the replay lookback, how long to continue recording, the cooldown and the captures per session"
   style={{ maxWidth: "100%", height: "auto", marginTop: "16px" }}
 />
 
-Below the recording triggers, **Capture when a log line appears** starts a capture when a line repeats, for example `payment failed` 3 times within 60 seconds, and streams for a number of minutes, with or without replay.
+Above the recording triggers, **Add a moment** › **A log line appears** starts a capture when a line repeats, for example `payment failed` 3 times within 60 seconds, and streams for a number of minutes, with or without replay.
 
 A **Log** step matches a `console.*` line, a `log()` line or a message from `captureMessage`. Give the moments you want to find a line of their own:
 
 {props.children}
 
-The text is compared as it is, so keep it constant and put the parts that change in attributes. A trigger the builders cannot express goes in the rule's **JSON** tab, whose **Add a trigger** buttons hold templates such as **Failed requests** and **Custom event** (a `track()` name). See [Triggers](/learn/remote-config/reference#triggers) for every field, and [Record the journeys that matter](/learn/remote-config/trigger-sequences) for more examples.
+The text is compared as it is, so keep it constant and put the parts that change in attributes. **Add a moment** also holds ready-made triggers such as **3 failed requests within a minute** and **The app tracks checkout_failed** (a `track()` name). A trigger the builders cannot express goes in **Edit as JSON** on the rule's **Review** step. See [Triggers](/learn/remote-config/reference#triggers) for every field, and [Record the journeys that matter](/learn/remote-config/trigger-sequences) for more examples.

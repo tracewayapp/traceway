@@ -1,3 +1,7 @@
+---
+description: "Connect a browser SDK to remote configuration, create your first collection rule and test a trigger or targeted capture."
+---
+
 # Set up remote config
 
 import { Callout, Steps } from "nextra/components";
@@ -87,52 +91,68 @@ Traceway.recordAction("cart", "add_item", { sku: "CHAIR-1" });
 
 In the dashboard, choose **Data Collection** in the sidebar of the project.
 
-<img src="/remote-config/data-collection-tab.png" alt="The Data Collection page of a browser project: four rules, each with its targeting and its effect on one line, an enable switch, reorder, edit and delete buttons; below them an active capture of one user" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/data-collection-tab.png" alt="The Data Collection page of a browser project: four rules, each with its targeting and what it records on one line, such as deployment.environment.name equals staging, every session in full; an enable switch, reorder, edit and delete buttons, and a Sessions button on the rules with recording triggers" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
-The rules apply top to bottom, and a later rule wins where two set the same field. Each row shows who it targets and what it changes; the switch turns a rule off without deleting it. A rule with recording triggers has a **Sessions** button that lists the sessions they recorded. **Preview** and **New Rule** are above the list; below it are the captures, with their status and the time they have left.
+The rules apply top to bottom, and a later rule wins where two set the same field. Each row shows who it targets and what it records: the name of a preset (**every session in full**, **errors with context**, **errors only**) or the signals it sets to **sent**, **kept** or **off**. The switch turns a rule off without deleting it. A rule with recording triggers has a **Sessions** button that lists the sessions they recorded. **Preview** and **New Rule** are above the list; below it are the captures, with their status and the time they have left.
 
 ### Create a rule
 
-Click **New Rule**. Give the rule a **Name**; the **Enabled** switch next to it turns it off without deleting it. The dialog has four tabs:
+Click **New Rule**. The rule editor walks through four steps, shown at its top; click a step to jump to it. A rule you saved before opens on **Review**, and **Update Rule** saves it from any step.
 
-- **Applies to**: conditions over the attributes clients report, all of which must hold. No condition matches every client. Useful keys: `service.version`, `deployment.environment.name`, `browser.name`, `browser.version`, `os.name`, `user.id`, and anything your app sets with `setAttribute`. Operators include equals, is one of, contains (also case-insensitive), starts with, matches pattern (`*` and `?`), version matches (`>=2.4 <3`), greater or less than a number (`>`, `≥`, `<`, `≤`), is set and is not set. **Roll out to** applies the rule to a share of the matching clients. Each browser profile lands in a fixed bucket per rule, so the same clients stay in as you raise the percentage; **Keep the same cohort by** buckets by another attribute instead, such as `user.id`.
-- **Triggers**: recording triggers (a sequence of clicks, hovers, navigations and log lines, see [Recording trigger sequences](/learn/remote-config/trigger-sequences)) and **Capture when a log line appears** (see [Add a trigger](#add-a-trigger)).
-- **Signals**: for each signal, **Inherit** (keep what earlier rules and the defaults say), **Off**, **Buffer** or **Stream**; the same for **Session replay**. **Replay images** is **Inherit**, **Off**, **Wi‑Fi only** or **Always** (`replay.images`, see [the reference](/learn/remote-config/reference#replay)): in the browser **Off** replays pictures as empty boxes and **Always** adds small copies of the page's own pictures. **Sessions**, **Performance metrics** and **All collection** (the kill switch) are **Inherit**, **On** or **Off**. Below them, **Healthy session sample (%)** and **Sessions that record metrics (%)**. A Flutter project also has **Replay type**: **Inherit**, **Video** or **Wireframe** (`replay.captureMode`).
-- **JSON**: the whole settings document, for sample rates, buffer sizes and triggers the form cannot build.
+1. **What to record.** Pick one:
+   - **Every session, in full**: every error, log line, request, page change and click, and the whole replay, sent as they happen. It is what `recordAllSessions: true` does in `init()`.
+   - **Errors with context**: what the SDK does by default, written into the rule. Errors are sent as they happen; breadcrumbs and replay are kept on the device and uploaded with an error.
+   - **Errors only**: errors and messages, nothing around them and no replay.
+   - **Signal by signal**: for each signal **Unchanged** (keep what earlier rules and the defaults say), **Off**, **Kept** (`buffer`: on the device until an upload moment) or **Sent** (`stream`); the same for **Replay**. **Set every signal to** sets them all at once.
+   - **No change**: the rule sets no signal at all. Pick it for a rule that only adds triggers or changes the settings below.
 
-<img src="/remote-config/rule-dialog-form.png" alt="The rule dialog on its Applies to tab: a condition service.version version matches >=2.4 <2.5, rolled out to 25% of matching clients" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+   **More settings** holds the rest. **Replay images** is **Unchanged**, **Off**, **Wi‑Fi only** or **Always** (`replay.images`, see [the reference](/learn/remote-config/reference#replay)): in the browser **Off** replays pictures as empty boxes and **Always** adds small copies of the page's own pictures. **Sessions**, **Performance metrics** and **All collection** (the kill switch) are **Unchanged**, **On** or **Off**. Then **Healthy session sample (%)**, with a **Use 1% baseline** button, and **Sessions that record metrics (%)**. A Flutter project also has **Replay type**: **Unchanged**, **Video** or **Wireframe** (`replay.captureMode`).
 
-<img src="/remote-config/rule-dialog-signals.png" alt="The Signals tab of the same rule: Inherit, Off, Buffer or Stream for each signal, Network, Navigation and Session replay on Stream, and the Replay images select" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+   <img src="/remote-config/rule-step-record.png" alt="Step 1 of a new rule, What to record: Every session, in full is picked above Errors with context, Errors only, Signal by signal and No change" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
-Three rules that cover most needs:
+   <img src="/remote-config/rule-step-custom.png" alt="The Signal by signal panel of the rule Release 3.14.0: Errors, Network, Console, Navigation, User actions, Web vitals and Replay on Sent, Long tasks on Kept, Resource timing on Off, the rest Unchanged" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
-| Rule | Applies to | Signals |
-|---|---|---|
-| Quiet console in production | `deployment.environment.name` equals `production` | Console: Off |
-| Watch the 2.4 release closely | `service.version` version matches `>=2.4 <2.5`, rolled out to 25% | Network, Navigation, Session replay: Stream |
-| Kill switch for old Safari | `browser.name` equals `Safari` and `browser.version` version matches `<15` | All collection: Off |
+2. **When to upload.** The moments that upload what is kept on the device: the built-in error clip and the triggers you add, see [Add a trigger](#add-a-trigger). With every signal and replay on **Sent**, nothing is kept, so the step is marked **not needed** and **Next** skips it.
+3. **Who.** **Every device**, or **Only some devices**. For some devices, add conditions over the attributes clients report, all of which must hold. **Match by** adds one for **App version** (`service.version`), **User** (`user.id`), **Environment** (`deployment.environment.name`), **Operating system** (`os.name`) or **Any attribute**, such as `browser.name`, `browser.version` or anything your app sets with `setAttribute`. Operators include equals, is one of, contains (also case-insensitive), starts with, matches pattern (`*` and `?`), version matches (`>=2.4 <3`), greater or less than a number (`>`, `≥`, `<`, `≤`), is set and is not set. **Only … % of the matching devices** applies the rule to a share of them. Each browser profile lands in a fixed bucket per rule, so the same clients stay in as you raise the percentage; **Keep the same devices by** buckets by another attribute instead, such as `user.id`.
+
+   <img src="/remote-config/rule-step-who.png" alt="Step 3, Who: Only some devices, with the condition service.version equals 3.14.0 and the Match by buttons App version, User, Environment, Operating system and Any attribute" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+
+4. **Review.** The **Name** (filled in from your choices when empty), the **Enabled** switch, and one line per step with an **Edit** link. **Edit as JSON** opens the whole settings document, for sample rates, buffer sizes and triggers the steps cannot build. Click **New Rule** to save.
+
+   <img src="/remote-config/rule-step-review.png" alt="Step 4, Review, of the rule Release 3.14.0: Records lists the signals sent, kept and off, Uploads when says An error happens, For says service.version equals 3.14.0, each with an Edit link, and the Edit as JSON button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+
+Four rules that cover most needs:
+
+- **Record every session**: **Every session, in full**, for **Every device**.
+- **Quiet console in production**: **Signal by signal** with Console **Off**, for `deployment.environment.name` equals `production`.
+- **Watch the 2.4 release closely**: **Signal by signal** with Network, Navigation and Replay **Sent**, for `service.version` version matches `>=2.4 <2.5`, only 25% of them.
+- **Kill switch for old Safari**: **No change**, with **All collection** **Off** under **More settings**, for `browser.name` equals `Safari` and `browser.version` version matches `<15`.
 
 Saving a rule takes effect on each matching browser at its next poll (5 minutes by default) or when its tab becomes visible after the polling interval has elapsed.
 
 ### Add a trigger
 
-Triggers decide what leaves the device when something goes wrong. The **Triggers** tab of the rule dialog has two builders. **Recording triggers** match a sequence of clicks, hovers, navigations and log lines and then upload the replay; see [Recording trigger sequences](/learn/remote-config/trigger-sequences). **Capture when a log line appears** starts a capture when a log line matches: choose how to match (contains, any case; matches a pattern with `*` and `?`; starts with), the minimum level, how many times within how long, how long to capture, how far back to upload, and whether to include replay.
+Triggers decide what leaves the device when something goes wrong. Step 2 of the rule editor, **When to upload**, lists them:
+
+- **An error happens** is the built-in error clip: on an exception, upload the last 10 minutes of kept breadcrumbs and a 30-second replay clip (at most every 5 seconds, 20 times per session). Clear the box to switch it off for the devices of this rule. To change its numbers instead, add a trigger with the id `default-exception` in **Edit as JSON**; [the reference](/learn/remote-config/reference#triggers) shows it.
+- **Add a moment** adds a ready-made trigger, listed by its name with a delete button. Change its details in **Edit as JSON** on the **Review** step.
+- **Recording triggers** match a sequence of clicks, hovers, navigations and log lines and then upload the replay; see [Recording trigger sequences](/learn/remote-config/trigger-sequences).
+
+**A log line appears** opens a builder that starts a capture when a log line matches: choose how to match (contains, any case; matches a pattern with `*` and `?`; starts with), the minimum level, how many times within how long, how long to capture, how far back to upload, and whether to include replay. **Add trigger** adds it to the list.
 
 <img src="/remote-config/log-trigger-builder.png" alt="The log-line trigger builder: contains (any case) 'payment failed', error or worse, 3 times within 60 s, capture for 30 minutes including the last 5 minutes, with replay" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
-**Add trigger** switches the dialog to the **JSON** tab and inserts the trigger, where you can adjust anything the form does not show. The JSON tab also has template buttons after **Add a trigger:**
+The other **Add a moment** buttons:
 
-| Template | What it does |
+| Button | What it does |
 |---|---|
-| Error clip (change the built-in) | The built-in trigger: on an exception, upload the last 10 minutes of buffered breadcrumbs and a 30-second replay clip (at most every 5 seconds, 20 times per session) |
-| Failed requests | After 3 responses of 500 or more within a minute, upload the last 2 minutes and stream for 5 |
-| Log line → capture | When a log line contains a text, capture this device for a while |
-| Error log burst → capture | After 5 error-level log lines within a minute, capture this device |
-| Frozen page → capture | When the page freezes for a second or more, capture this device |
-| Slow route change → capture | When a route change takes 3 seconds or more, capture this device |
-| Custom event | When the app calls `track("checkout_failed")`, upload what led to it |
+| 3 failed requests within a minute | After 3 responses of 500 or more within a minute, upload the last 2 minutes and stream for 5 |
+| 5 error logs within a minute | After 5 error-level log lines within a minute, capture this device |
+| The page froze for a second or more | When the page freezes for a second or more, capture this device |
+| A route change took 3 seconds or more | When a route change takes 3 seconds or more, capture this device |
+| The app tracks checkout_failed | When the app calls `track("checkout_failed")`, upload what led to it. Rename the event in **Edit as JSON** |
 
-<img src="/remote-config/rule-dialog-json.png" alt="The JSON tab after Add trigger: the trigger from the log-line builder in the settings document, Triggers (1) in the tab bar, and the template buttons after Add a trigger" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/remote-config/rule-step-upload.png" alt="Step 2, When to upload: An error happens is checked, two added moments are listed (Capture when Payment declined is logged, and 3 failed requests within a minute), followed by the Add a moment buttons and the Recording triggers builder" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} />
 
 The trigger the log-line builder above inserts:
 

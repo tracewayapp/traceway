@@ -9,18 +9,73 @@ import (
 
 	"github.com/tracewayapp/traceway/backend/v2/app/services"
 	"github.com/tracewayapp/traceway/backend/v2/app/slo"
+	"github.com/tracewayapp/traceway/backend/v2/app/synthetics"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
 
 // Shutdown is the work a stopping process must not skip. The server has no
 // graceful shutdown of its own: it hands its SLO shards to the instances that
-// remain, writes the client metric cells that live only in memory, and flushes
-// self-monitoring last so the telemetry of the first two is exported too.
+// remain and its claimed synthetic runs back to the queue, writes the client
+// metric cells that live only in memory, and flushes self-monitoring.
 func Shutdown(ctx context.Context) {
-	slo.Stop(ctx)
-	// The cells collected since the last flush live only in memory.
-	_ = services.ClientMetrics().Flush(ctx)
-	_ = traceway.Shutdown(ctx)
+	drain := func(ctx context.Context) { _ = services.ClientMetrics().Flush(ctx) }
+	runShutdownWorkers(ctx, drain, traceway.ForceFlush, traceway.Shutdown, slo.Stop, synthetics.Stop)
+}
+
+// A slow handoff gets the whole caller budget. Export a snapshot halfway
+// through, then shut the providers down after the handoffs or on cancellation.
+func runShutdownWorkers(ctx context.Context, drain, flush func(context.Context), shutdown func(context.Context) error, workers ...func(context.Context)) {
+	defer func() {
+		flushCtx := ctx
+		if ctx.Err() != nil {
+			deadline := time.Now().Add(time.Second)
+			if original, bounded := ctx.Deadline(); bounded && original.Before(deadline) {
+				deadline = original
+			}
+			var cancel context.CancelFunc
+			flushCtx, cancel = context.WithDeadline(context.WithoutCancel(ctx), deadline)
+			defer cancel()
+		}
+		_ = shutdown(flushCtx)
+	}()
+	done := make(chan struct{}, len(workers)+2)
+	start := func(work func(context.Context)) {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			defer traceway.Recover()
+			work(ctx)
+		}()
+	}
+	start(drain)
+	for _, work := range workers {
+		start(work)
+	}
+	var midpoint <-chan time.Time
+	if deadline, ok := ctx.Deadline(); ok {
+		timer := time.NewTimer(time.Until(deadline) / 2)
+		defer timer.Stop()
+		midpoint = timer.C
+	}
+	pending := len(workers) + 1
+	finalDrain := true
+	for pending > 0 {
+		select {
+		case <-done:
+			pending--
+			if pending == 0 && finalDrain && ctx.Err() == nil {
+				// Ingest can still buffer cells during the handoffs.
+				finalDrain = false
+				pending++
+				start(drain)
+			}
+		case <-midpoint:
+			midpoint = nil
+			pending++
+			start(flush)
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // ShutdownOnSignal waits for SIGTERM or an interrupt, runs Shutdown with a

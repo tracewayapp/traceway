@@ -25,13 +25,14 @@
 <Popover.Root bind:open>
 	<Popover.Trigger
 		class={cn(
-			'inline-flex h-7 items-center gap-1.5 rounded-full border-[1.5px] border-[#d97706] bg-white pr-[9.5px] pl-2.5 text-xs leading-none font-semibold tracking-[0.03em] text-foreground transition-colors hover:bg-muted dark:border-[#ffab01] dark:bg-transparent dark:hover:bg-white/6',
+			'inline-flex h-7 items-center gap-1.5 rounded-full border-[1.5px] border-[#f59e0b] bg-[#f59e0b] pr-[9.5px] pl-2.5 text-xs leading-none font-semibold tracking-[0.03em] text-white transition-colors hover:border-[#e08e00] hover:bg-[#e08e00] dark:border-[#ffab01] dark:bg-transparent dark:text-foreground dark:hover:border-[#ffab01] dark:hover:bg-white/6',
 			announce && 'motion-safe:animate-[timezone-chip-pulse_1.1s_ease-out_2]'
 		)}
 		title="Times are shown in {organizationZone}"
 	>
-		<Clock class="size-[13px] text-[#d97706] dark:text-[#ffab01]" strokeWidth={2.25} />
-		{label}
+		<Clock class="size-[13px] text-white dark:text-[#ffab01]" strokeWidth={2.25} />
+		<!-- 1px below the geometric middle by design. -->
+		<span class="translate-y-px">{label}</span>
 	</Popover.Trigger>
 	<Popover.Content align="end" class="text-sm">
 		<div class="font-semibold">Times are shown in {organizationZone}</div>

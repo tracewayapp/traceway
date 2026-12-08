@@ -292,6 +292,10 @@ func (c *Client) SetSREMonthlyMax(ctx context.Context, org int, projectID string
 	}
 	price := max(1, account.Pricing.CreditCents)
 	credits := int(math.Round(dollars * 100 / float64(price)))
+	// A maximum between two whole credits must never authorize the higher charge.
+	if float64(credits*price)/100 > dollars {
+		credits--
+	}
 	if err := c.SetSRE(ctx, org, projectID, SREUpdate{LimitCredits: &credits}); err != nil {
 		return 0, err
 	}

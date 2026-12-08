@@ -140,7 +140,7 @@ func TestSRETools_callTheOrganizationRoutes(t *testing.T) {
 	}
 
 	// $12.34 at 10 cents a credit is 123 credits, $12.30.
-	res = callTool(t, cs, "set_ai_sre_monthly_limit", map[string]any{"dollars": 12.34})
+	res = callTool(t, cs, "set_ai_sre_monthly_limit", map[string]any{"dollars": 12.39})
 	if res.IsError || !strings.Contains(resultText(t, res), "$12.30") {
 		t.Fatalf("limit: %s", resultText(t, res))
 	}

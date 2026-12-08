@@ -1,0 +1,11 @@
+---
+title: "Backend v2.1.17"
+date: "2026-12-08"
+version: "2.1.17"
+---
+
+- Logs: timestamps show milliseconds, and scrolling to the end of the list loads the next 50 logs.
+- Timezone notice: one closable line instead of a banner, with a UTC chip in the header once closed.
+- ClickHouse: CH_ASYNC_INSERT=1 now batches telemetry inserts (it was silently ignored before), so bursts of small OTLP requests no longer slow ingest.
+- Monitors: uptime checks running during a backend restart go back to the queue instead of being recorded as missed.
+- Fixes: Telegram alerts that Telegram refuses fail once instead of retrying for 80 minutes; Flutter wireframe replays open on their first frame.

@@ -84,15 +84,7 @@ export function formatDateTime(
 		format?: DateTimeFormat;
 	} = {}
 ): string {
-	const tz = options.timezone ?? getTimezone();
-	const isoStr =
-		typeof dateInput === 'string'
-			? dateInput
-			: dateInput instanceof Date
-				? dateInput.toISOString()
-				: new Date(dateInput).toISOString();
-
-	const dt = DateTime.fromISO(isoStr, { zone: 'utc' }).setZone(tz);
+	const dt = toZoned(dateInput, options.timezone);
 
 	if (!dt.isValid) {
 		return 'Invalid date';
@@ -115,6 +107,40 @@ export function formatDateTime(
 		default:
 			return dt.toLocaleString(DateTime.DATETIME_MED);
 	}
+}
+
+function toZoned(dateInput: string | Date | number, timezone?: string): DateTime {
+	const isoStr =
+		typeof dateInput === 'string'
+			? dateInput
+			: dateInput instanceof Date
+				? dateInput.toISOString()
+				: new Date(dateInput).toISOString();
+	return DateTime.fromISO(isoStr, { zone: 'utc' }).setZone(timezone ?? getTimezone());
+}
+
+export type MillisecondDateTime = { before: string; fraction: string; after: string };
+
+// A date and time to the millisecond, with the fraction (separator included) apart so a page can
+// set it in a quieter tone. Locales put text after it ("PM"), hence the three pieces.
+export function formatDateTimeMilliseconds(
+	dateInput: string | Date | number,
+	timezone?: string
+): MillisecondDateTime {
+	const dt = toZoned(dateInput, timezone);
+	if (!dt.isValid) return { before: 'Invalid date', fraction: '', after: '' };
+	const parts = dt.toLocaleParts({
+		...DateTime.DATETIME_MED_WITH_SECONDS,
+		fractionalSecondDigits: 3
+	});
+	const at = parts.findIndex((part) => part.type === 'fractionalSecond');
+	const join = (from: number, to?: number) =>
+		parts
+			.slice(from, to)
+			.map((part) => part.value)
+			.join('');
+	if (at < 1) return { before: join(0), fraction: '', after: '' };
+	return { before: join(0, at - 1), fraction: join(at - 1, at + 1), after: join(at + 1) };
 }
 
 export function getNow(timezone?: string): DateTime {

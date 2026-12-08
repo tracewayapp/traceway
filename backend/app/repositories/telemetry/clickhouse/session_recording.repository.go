@@ -20,16 +20,15 @@ func (r *sessionRecordingRepository) InsertAsync(ctx context.Context, recordings
 	if len(recordings) == 0 {
 		return nil
 	}
-	batch, err := chdb.Conn.PrepareBatch(chdb.BatchCtx(ctx), "INSERT INTO session_recordings (id, project_id, exception_id, session_id, segment_index, file_path, recorded_at, ended_at)")
-	if err != nil {
-		return err
-	}
-	for _, rec := range recordings {
-		if err := batch.Append(rec.Id, rec.ProjectId, rec.ExceptionId, rec.SessionId, rec.SegmentIndex, rec.FilePath, rec.RecordedAt, rec.EndedAt); err != nil {
-			return err
-		}
-	}
-	return batch.Send()
+	return chdb.SendBatch(ctx, "INSERT INTO session_recordings (id, project_id, exception_id, session_id, segment_index, file_path, recorded_at, ended_at)",
+		sessionRecordingsPartition, func(batch driver.Batch) error {
+			for _, rec := range recordings {
+				if err := batch.Append(rec.Id, rec.ProjectId, rec.ExceptionId, rec.SessionId, rec.SegmentIndex, rec.FilePath, rec.RecordedAt, rec.EndedAt); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 }
 
 // FindByExceptionId returns the files of an exception's recording in the order they play (see

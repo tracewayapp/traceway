@@ -28,7 +28,7 @@ func (r *metricHistogramRepository) InsertCells(ctx context.Context, cells []sha
 	if len(cells) == 0 {
 		return nil
 	}
-	return chdb.SendBatch(ctx, histogramInsert, func(batch driver.Batch) error {
+	return chdb.SendBatch(ctx, histogramInsert, metricHistogramsPartition, func(batch driver.Batch) error {
 		var sorted chdb.SortedMap
 		for _, cell := range cells {
 			columns, tags := shared.SplitHistogramDims(cell.Dims)
@@ -241,7 +241,7 @@ func (r *metricHistogramRepository) InsertExemplars(ctx context.Context, exempla
 	if len(exemplars) == 0 {
 		return nil
 	}
-	return chdb.SendBatch(ctx, "INSERT INTO metric_exemplars (project_id, name, recorded_at, dims, value, session_id, target)", func(batch driver.Batch) error {
+	return chdb.SendBatch(ctx, "INSERT INTO metric_exemplars (project_id, name, recorded_at, dims, value, session_id, target)", metricExemplarsPartition, func(batch driver.Batch) error {
 		for _, e := range exemplars {
 			dims := e.Dims
 			if dims == nil {

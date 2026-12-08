@@ -4,6 +4,7 @@ package chdb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -89,6 +90,39 @@ func TestSendBatchAsyncFlushOverPartitionLimit(t *testing.T) {
 	}
 }
 
+// The flush no longer checks max_partitions_per_insert_block, so SendBatch holds
+// each insert to it: one request with rows on more days than that is refused
+// before anything is sent, and one at the limit goes through.
+func TestSendBatchAsyncRefusesOneInsertOverPartitionLimit(t *testing.T) {
+	table := liveTestTable(t, 1)
+	withAsyncInsert(t, true)
+
+	first := time.Now().UTC().AddDate(0, 0, -2*MaxPartitionsPerInsert)
+	insertDays := func(days int) error {
+		return SendBatch(context.Background(), "INSERT INTO "+table+" (recorded_at, n)", Daily("recorded_at"), func(b driver.Batch) error {
+			for i := range days {
+				if err := b.Append(first.AddDate(0, 0, i), uint32(i)); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+
+	if err := insertDays(MaxPartitionsPerInsert + 1); !errors.Is(err, ErrTooManyPartitions) {
+		t.Fatalf("insert over the limit: got %v, want ErrTooManyPartitions", err)
+	}
+	if rows, parts := tableStats(t, table); rows != 0 || parts != 0 {
+		t.Fatalf("a refused insert wrote %d rows in %d parts", rows, parts)
+	}
+	if err := insertDays(MaxPartitionsPerInsert); err != nil {
+		t.Fatalf("insert at the limit: %v", err)
+	}
+	if rows, _ := tableStats(t, table); rows != MaxPartitionsPerInsert {
+		t.Errorf("rows: got %d, want %d", rows, MaxPartitionsPerInsert)
+	}
+}
+
 func withAsyncInsert(t *testing.T, on bool) {
 	prev := asyncInsertEnabled
 	asyncInsertEnabled = func() bool { return on }
@@ -125,6 +159,11 @@ func liveTestTable(t *testing.T, conns int) string {
 
 	ctx := context.Background()
 	table := fmt.Sprintf("chdb_burst_test_%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_ = conn.Exec(ctx, "DROP TABLE IF EXISTS "+table)
+		Conn = prev
+		conn.Close()
+	})
 	for _, stmt := range []string{
 		"CREATE TABLE " + table + " (recorded_at DateTime, n UInt32) ENGINE = MergeTree PARTITION BY toYYYYMMDD(recorded_at) ORDER BY n",
 		"SYSTEM STOP MERGES " + table,
@@ -133,11 +172,6 @@ func liveTestTable(t *testing.T, conns int) string {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	t.Cleanup(func() {
-		_ = conn.Exec(ctx, "DROP TABLE IF EXISTS "+table)
-		Conn = prev
-		conn.Close()
-	})
 	return table
 }
 
@@ -146,7 +180,7 @@ func sendConcurrently(table string, inserts int, at func(int) time.Time) error {
 	var wg sync.WaitGroup
 	for i := range inserts {
 		wg.Go(func() {
-			errs <- SendBatch(context.Background(), "INSERT INTO "+table+" (recorded_at, n)", func(b driver.Batch) error {
+			errs <- SendBatch(context.Background(), "INSERT INTO "+table+" (recorded_at, n)", Daily("recorded_at"), func(b driver.Batch) error {
 				return b.Append(at(i), uint32(i))
 			})
 		})

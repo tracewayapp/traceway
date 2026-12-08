@@ -39,9 +39,9 @@ func CancellableBatchCtx(ctx context.Context) context.Context {
 		"async_insert":          1,
 		"wait_for_async_insert": 1,
 		// One flush holds many requests' rows, and ClickHouse checks
-		// max_partitions_per_insert_block against the whole flush. Each request
-		// already stays under the limit (see partitionedInserts), so a flush
-		// over it must not fail every other request in it.
+		// max_partitions_per_insert_block against the whole flush, so one
+		// request's rows could fail every other request in it. SendBatch
+		// applies the limit to each insert instead (see Partition).
 		"throw_on_max_partitions_per_insert_block": 0,
 	}))
 }

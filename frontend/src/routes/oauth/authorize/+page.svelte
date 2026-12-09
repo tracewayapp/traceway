@@ -295,22 +295,23 @@
 							<span class="sr-only">{copied ? 'Copied' : 'Copy redirect URL'}</span>
 						</Button>
 					</div>
-					<p class="text-center text-xs text-muted-foreground">
-						{#if copySelected}
-							Your browser blocked the copy button, so the text is selected: copy it by hand.
-						{:else}
-							Don't open it in this browser: it points at the machine running the agent. It holds a
-							one-time code that works for 5 minutes, only for the login you started.
-						{/if}
-					</p>
-					<p class="border-t pt-3 text-center text-xs text-muted-foreground">
+					<p class="text-center text-sm text-muted-foreground">
 						Agent running on this computer?
 						<Button
 							variant="link"
 							href={redirectTo}
-							class="h-auto p-0 text-xs text-muted-foreground underline hover:text-foreground"
+							class="h-auto p-0 text-sm text-blue-600 underline dark:text-blue-400"
 							>Finish here instead</Button
 						>
+					</p>
+					<p class="border-t pt-3 text-center text-xs text-muted-foreground">
+						{#if copySelected}
+							Your browser blocked the copy button, so the text is selected: copy it by hand.
+						{:else}
+							From another device the URL leads nowhere, because it points at the machine running
+							the agent. It holds a one-time code that works for 5 minutes, only for the login you
+							started.
+						{/if}
 					</p>
 				</div>
 			{:else if status === 'denied'}

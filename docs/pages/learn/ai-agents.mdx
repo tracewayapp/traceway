@@ -78,12 +78,12 @@ The server does not answer until you approve the client in a browser. Claude Cod
 
 Claude Code, and other clients that wait for the browser on `localhost`, take the approval as a redirect URL pasted into the terminal. That URL points at the machine running the agent, so opening it in the browser you approved from does nothing. After **Approve** the page shows it as text to paste:
 
-<img src="/mcp/mcp-paste-redirect.png" alt="Approved. One step left: copy this redirect URL and paste it into the terminal where Claude Code (traceway) asks Or paste the redirect URL here:. A box holding http://localhost:59117/callback?code=...&state=... with a copy button on its right, a note not to open it in this browser, and a small Finish here instead link for an agent on the same computer" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/mcp/mcp-paste-redirect.png" alt="Approved. One step left: copy this redirect URL and paste it into the terminal where Claude Code (traceway) asks Or paste the redirect URL here:. A box holding http://localhost:59117/callback?code=...&state=... with a copy button on its right, below it Agent running on this computer? with a blue Finish here instead link, and a note that the one-time code works for 5 minutes" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
 
 1. Click the copy button on the right of the URL.
 2. Paste it in the terminal at `Or paste the redirect URL here:` and press Enter.
 
-The URL holds a one-time code that expires after 5 minutes. It only works for the client that started this login, which keeps a secret of its own for the exchange (PKCE), so copying it from your phone to a remote terminal is safe. When the agent runs on the computer you are browsing on, the **Finish here instead** link at the bottom completes the login without the paste.
+The URL holds a one-time code that expires after 5 minutes. It only works for the client that started this login, which keeps a secret of its own for the exchange (PKCE), so copying it from your phone to a remote terminal is safe. When the agent runs on the computer you are browsing on, the **Finish here instead** link under the URL completes the login without the paste.
 
 Clients that come back through a web address or their own app link, such as Cursor, skip this step: the page sends the browser back to them right away.
 

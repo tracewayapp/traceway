@@ -201,6 +201,19 @@ func (r *organizationRepository) FindByUserIdWithRoles(tx *sql.Tx, userId int) (
 	)
 }
 
+func (r *organizationRepository) FindAgentGrantOrganizations(tx *sql.Tx, userId int) ([]*models.AgentGrantOrganization, error) {
+	return lit.SelectNamed[models.AgentGrantOrganization](
+		tx,
+		`SELECT o.id, o.name, ou.role, o.agent_write_enabled,
+			(SELECT COUNT(*) FROM projects p WHERE p.organization_id = o.id) AS project_count
+		FROM organizations o
+		INNER JOIN organization_users ou ON o.id = ou.organization_id
+		WHERE ou.user_id = :user_id
+		ORDER BY o.created_at ASC`,
+		lit.P{"user_id": userId},
+	)
+}
+
 func (r *organizationRepository) UpdateTimezone(tx *sql.Tx, organizationId int, timezone string) error {
 	q, a, err := lit.ParseNamedQuery(db.Driver, "UPDATE organizations SET timezone = :timezone WHERE id = :id", lit.P{"timezone": timezone, "id": organizationId})
 	if err != nil {

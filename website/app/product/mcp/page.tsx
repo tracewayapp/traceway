@@ -147,14 +147,17 @@ export default function McpPage() {
               </h2>
               <p>
                 Every Traceway backend serves the tools over streamable HTTP at{" "}
-                <code>/mcp</code>. On first connect the client registers itself,
-                opens your browser on the instance&apos;s consent page, and holds
-                a short-lived access token plus a rotating refresh token. Nothing
-                to install or configure on the host.
+                <code>/mcp</code>. On first connect the client registers itself
+                and gives you a link to the instance&apos;s consent page, which
+                shows the account you approve as and every organization the
+                login will reach. Approve on your laptop or your phone and paste
+                the redirect URL back, so it works over SSH too. The client then
+                holds a short-lived access token plus a rotating refresh token.
               </p>
               <ul className="feat-bullets">
                 <li>Dynamic client registration (RFC 7591)</li>
-                <li>Browser consent on your own instance</li>
+                <li>Consent names your account and organizations</li>
+                <li>Approve from any device, even over SSH</li>
                 <li>Short-lived access tokens, rotating refresh</li>
                 <li>Personal access token fallback for CI</li>
               </ul>
@@ -174,16 +177,26 @@ export default function McpPage() {
                 },
                 {
                   ln: "2",
-                  type: "mute",
-                  content: "# opens your browser on the consent page…",
+                  type: "tx",
+                  content: (
+                    <>
+                      <span className="cmd">$</span> claude mcp login traceway
+                      --no-browser
+                    </>
+                  ),
                 },
                 {
                   ln: "3",
-                  type: "ok",
-                  content: "✓ traceway connected (OAuth, no PAT to paste)",
+                  type: "mute",
+                  content: "# approve on any device, paste the redirect URL back",
                 },
                 {
                   ln: "4",
+                  type: "ok",
+                  content: "✓ traceway connected as alex@acme.com",
+                },
+                {
+                  ln: "5",
                   type: "tx",
                   content: (
                     <>
@@ -193,7 +206,7 @@ export default function McpPage() {
                   ),
                 },
                 {
-                  ln: "5",
+                  ln: "6",
                   type: "mute",
                   content:
                     "# → list_exceptions, query_logs, list_endpoints (last 1h)",
@@ -429,7 +442,7 @@ export default function McpPage() {
                 },
                 {
                   q: "Do I have to paste an API token?",
-                  a: "No. The remote server handles OAuth for you: the client registers itself and you approve it in the browser. CI and non-OAuth clients can send a personal access token on the Authorization header instead.",
+                  a: "No. The remote server handles OAuth for you: the client registers itself and you approve it in a browser on any device. In Claude Code, claude mcp login traceway --no-browser prints the link and takes the redirect URL back. CI and non-OAuth clients can send a personal access token on the Authorization header instead.",
                 },
                 {
                   q: "Can an agent change my production data?",

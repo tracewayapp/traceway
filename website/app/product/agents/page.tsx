@@ -104,6 +104,10 @@ export default function AgentsPage() {
                   a: "No. Agent credentials are read-only unless an organization admin turns on Agent Access and the agent signs in with a write credential. Every accepted or refused write is in the activity log.",
                 },
                 {
+                  q: "How do I connect over MCP from a remote machine or my phone?",
+                  a: "Run claude mcp add, then claude mcp login traceway --no-browser. Open the printed link on any device, check that the page shows your account and the organizations you expect, approve, and paste the redirect URL it shows back into Claude Code. It works the same over SSH and in containers.",
+                },
+                {
                   q: "Does it work on a self-hosted instance?",
                   a: "Yes. Point the MCP client or the CLI at your own Traceway URL instead of cloud.tracewayapp.com.",
                 },

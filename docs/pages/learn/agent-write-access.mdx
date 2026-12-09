@@ -47,9 +47,10 @@ Every Traceway instance serves a write MCP server at `/mcp/write`. There is noth
 
 ```bash
 claude mcp add --transport http traceway-write https://cloud.tracewayapp.com/mcp/write
+claude mcp login traceway-write --no-browser
 ```
 
-Then run `/mcp` in Claude Code, select `traceway-write` and choose **Authenticate**.
+Open the printed address in any browser, approve, and paste the redirect URL the page shows back into the prompt. Inside a session, `/mcp`, select `traceway-write` and choose **Authenticate** does the same.
 
 </Tabs.Tab>
 <Tabs.Tab>
@@ -80,9 +81,11 @@ A client without OAuth can send a [write token](#write-tokens-for-automation) as
 </Tabs.Tab>
 </Tabs>
 
-Replace `cloud.tracewayapp.com` with your own host if you self-host. On the first connection your browser opens a consent page that names the client and says it asks for read and write access:
+Replace `cloud.tracewayapp.com` with your own host if you self-host. The approval page names the client, the account it will act as, and each of your organizations with what the login may do there. It says **Read and write** only where Step 1 is done and your role allows writes; everywhere else the login stays read only:
 
-<img src="/agent-write-access/mcp-write-consent.png" alt="The Authorize application page: Claude Code is requesting access to your Traceway account, with a 'Read and write access' warning, a note that every change is recorded in the organization activity log, and Approve and Deny buttons" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/mcp-write-consent.png" alt="The Connect an AI agent page: Claude Code (traceway-write) wants read and write access to Traceway on your behalf. Signed in as Alex Morgan, alex@acme.com. Acme (Owner, 3 projects) is marked Read and write, Globex (Member, 2 projects) Read only: writes off. A warning that it can change data where the list says read and write, and Approve and Deny buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+
+After **Approve**, paste the redirect URL into the client as described in [Connect an AI Agent](/learn/ai-agents#paste-the-redirect-url-into-the-client).
 
 Three things to know:
 
@@ -117,9 +120,9 @@ On Windows, or to install by hand, download `traceway-write_<version>_<os>_<arch
 traceway-write login --url https://cloud.tracewayapp.com
 ```
 
-Use your own URL for a self-hosted instance. The command prints a link and a short code. Open the link, check that the code matches, and approve. The page tells you that this login can change data:
+Use your own URL for a self-hosted instance. The command prints a link and a short code. Open the link on any device, check the account, the organizations and the code, and approve. The page tells you where this login can change data:
 
-<img src="/agent-write-access/write-login-approval.png" alt="The device login page: Traceway Write CLI is requesting read and write access to your Traceway account, with a 'This login can change data' warning, the code to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/agent-write-access/write-login-approval.png" alt="The device login page: Traceway Write CLI is requesting read and write access to your Traceway account. Signed in as Alex Morgan, alex@acme.com. Acme is marked Read and write, Globex Read only: writes off. A 'This login can change data' warning, the code to compare with the terminal, and Approve and Deny buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
 
 **Pick the project** the agent works in:
 

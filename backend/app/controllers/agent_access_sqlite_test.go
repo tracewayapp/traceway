@@ -422,6 +422,48 @@ func TestDeviceLookup_reportsRequestedScope(t *testing.T) {
 	}
 }
 
+func TestAgentConsentLookups_nameTheApprovingAccount(t *testing.T) {
+	f := setupAgentFixture(t)
+	f.setAgentWrites(t, true)
+	session, err := services.GenerateToken(f.userId, "agent@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.OauthClient, error) {
+		return authserver.RegisterClient(tx, "Claude Code (traceway)", []string{"http://localhost:5000/callback"})
+	})
+	if err != nil {
+		t.Fatalf("register client: %v", err)
+	}
+	da, err := authserver.CreateDeviceAuth(context.Background(), "traceway-cli", "http://localhost")
+	if err != nil {
+		t.Fatalf("create device auth: %v", err)
+	}
+
+	var oauthBody models.OauthClientLookupResponse
+	rec := f.do(t, session, http.MethodGet, "/api/oauth/client?client_id="+url.QueryEscape(client.Id), nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &oauthBody)
+	var deviceBody models.DeviceLookupResponse
+	rec2 := f.do(t, session, http.MethodGet, "/api/device?user_code="+url.QueryEscape(da.UserCode), nil)
+	_ = json.Unmarshal(rec2.Body.Bytes(), &deviceBody)
+	if rec.Code != http.StatusOK || rec2.Code != http.StatusOK {
+		t.Fatalf("lookups = %d / %d", rec.Code, rec2.Code)
+	}
+
+	for name, g := range map[string]*models.AgentGrantee{"oauth": oauthBody.Grantee, "device": deviceBody.Grantee} {
+		if g == nil || g.Email != "agent@example.com" || g.Name != "Agent Owner" {
+			t.Fatalf("%s grantee = %+v, want the signed-in user", name, g)
+		}
+		if len(g.Organizations) != 1 {
+			t.Fatalf("%s organizations = %+v, want only the user's own organization", name, g.Organizations)
+		}
+		o := g.Organizations[0]
+		if o.Id != f.orgId || o.Name != "agent-org" || o.Role != "owner" || !o.AgentWriteEnabled || o.ProjectCount != 1 {
+			t.Errorf("%s organization = %+v", name, o)
+		}
+	}
+}
+
 func TestAgentAccessSettings(t *testing.T) {
 	f := setupAgentFixture(t)
 	session, err := services.GenerateToken(f.userId, "agent@example.com")

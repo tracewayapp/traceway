@@ -1,7 +1,9 @@
 package controllers
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -66,7 +68,35 @@ func (c *oauthAuthorizeController) Lookup(ctx *gin.Context) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
-	ctx.JSON(http.StatusOK, models.OauthClientLookupResponse{ClientName: client.Name})
+	grantee, err := findAgentGrantee(ctx, middleware.GetUserId(ctx))
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("oauth client lookup: %w", err))
+		return
+	}
+	ctx.JSON(http.StatusOK, models.OauthClientLookupResponse{ClientName: client.Name, Grantee: grantee})
+}
+
+// findAgentGrantee reads the approving user and every organization of theirs,
+// since an agent login is not limited to one organization: it reaches every
+// project the user can read.
+func findAgentGrantee(ctx *gin.Context, userId int) (*models.AgentGrantee, error) {
+	return db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.AgentGrantee, error) {
+		user, err := transactional.UserRepository.FindById(tx, userId)
+		if err != nil {
+			return nil, err
+		}
+		if user == nil {
+			return nil, fmt.Errorf("user %d not found", userId)
+		}
+		organizations, err := transactional.OrganizationRepository.FindAgentGrantOrganizations(tx, userId)
+		if err != nil {
+			return nil, err
+		}
+		if organizations == nil {
+			organizations = []*models.AgentGrantOrganization{}
+		}
+		return &models.AgentGrantee{Name: user.Name, Email: user.Email, Organizations: organizations}, nil
+	})
 }
 
 func (c *oauthAuthorizeController) Approve(ctx *gin.Context) {

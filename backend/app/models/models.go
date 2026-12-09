@@ -36,6 +36,7 @@ func Init(driver lit.Driver) {
 	lit.RegisterModel[Invitation](driver)
 	lit.RegisterModel[InvitationWithInviter](driver)
 	lit.RegisterModel[UserOrganizationResponse](driver)
+	lit.RegisterModel[AgentGrantOrganization](driver)
 	lit.RegisterModel[CountResult](driver)
 	lit.RegisterModel[SourceMap](driver)
 	lit.RegisterModel[SourceMapFlattenMigration](driver)

@@ -42,7 +42,7 @@ traceway-write projects use <project-id>
 ### MCP instead of the CLI
 
 - Local stdio: `claude mcp add traceway-write -- traceway-write mcp` (uses the `traceway-write login`).
-- Remote: add `https://<instance>/mcp/write` as an HTTP MCP server. The client runs OAuth and the consent page asks for read and write access. The plain `/mcp` server never exposes write tools, even to a write token.
+- Remote: add `https://<instance>/mcp/write` as an HTTP MCP server. The client runs OAuth and the consent page asks for read and write access, naming the approving account and, per organization, whether the login may write there. In Claude Code the user runs `claude mcp login traceway-write --no-browser` themselves: it prints the consent page's address, which opens on any device, and takes back the redirect URL the page shows after approval, so it also works over SSH. The plain `/mcp` server never exposes write tools, even to a write token.
 
 
 ## Operating with write access

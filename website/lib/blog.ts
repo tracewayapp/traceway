@@ -75,13 +75,30 @@ export function formatPostDate(isoDate: string): string {
   });
 }
 
+function compareVersions(a = "", b = ""): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+// Several releases often ship on one day, so the date alone leaves them in
+// directory order (v2.1.5 above v2.1.16); the newer version goes first.
+function newestFirst(a: BlogPost, b: BlogPost): number {
+  if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+  return compareVersions(b.version, a.version);
+}
+
 export function getAllPosts(): BlogPostMeta[] {
   if (!fs.existsSync(BLOG_DIR)) return [];
   return fs
     .readdirSync(BLOG_DIR)
     .map(readPostFile)
     .filter((p): p is BlogPost => p !== null)
-    .sort((a, b) => (a.date < b.date ? 1 : -1))
+    .sort(newestFirst)
     .map(({ content: _content, ...meta }) => meta);
 }
 

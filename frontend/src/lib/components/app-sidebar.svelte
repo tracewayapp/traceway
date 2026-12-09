@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Component } from 'svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { useSidebar } from '$lib/components/ui/sidebar';
 	import { oncallState } from '$lib/state/oncall.svelte';
@@ -28,8 +29,6 @@
 		KeyRound,
 		Upload
 	} from '@lucide/svelte';
-	import AiIcon from '$lib/components/traceway/ai-icon.svelte';
-	import { authState } from '$lib/state/auth.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
 	import {
 		projectsState,
@@ -45,7 +44,7 @@
 	import { cn } from '$lib/utils';
 
 	interface SidebarItem {
-		Icon: typeof LayoutDashboard | typeof AiIcon;
+		Icon: typeof LayoutDashboard | Component;
 		href: string;
 		title: string;
 		stickyParams: string[];
@@ -70,15 +69,31 @@
 	// surface a Sessions tab that can never be populated.
 	const frontendOnly = new Set(['Sessions']);
 
-	// Cloud's AI SRE page; the open-source build resolves it to null and shows no link.
-	// It spans organizations, so it is there for anyone who administers one, and
-	// only while the server runs AI SRE (the module's available()).
-	let aiSreModule = $state(false);
+	// The extension's page at /ai-sre (Traceway Cloud's AI SRE): its module names the
+	// sidebar item and says who sees it, and the item shows only while the server runs
+	// the page (available()). The open-source build resolves the module to null.
+	interface ExtensionNav {
+		title: string;
+		icon: Component;
+		isNew?: boolean;
+		visible?: () => boolean;
+	}
+	let extensionNav = $state<ExtensionNav | null>(null);
 	import('$billing/ai-sre-page.svelte')
-		.then(async (m) => (aiSreModule = !!m.default && ((await m.available?.()) ?? true)))
+		.then(async (m) => {
+			if (m.nav && ((await m.available?.()) ?? true)) extensionNav = m.nav;
+		})
 		.catch(() => {});
-	const aiSreAvailable = $derived(
-		aiSreModule && authState.organizations.some((o) => authState.canManageOrganization(o.id))
+	const extensionItem = $derived<SidebarItem | null>(
+		extensionNav && (extensionNav.visible?.() ?? true)
+			? {
+					Icon: extensionNav.icon,
+					href: '/ai-sre',
+					title: extensionNav.title,
+					stickyParams: [],
+					isNew: extensionNav.isNew
+				}
+			: null
 	);
 
 	const allSidebarItems: SidebarItem[] = [
@@ -118,18 +133,15 @@
 		{ Icon: Bell, href: '/notifications', title: 'Alerts', stickyParams: ['preset', 'from', 'to'] },
 		{ Icon: PhoneCall, href: '/on-call', title: 'On-Call', stickyParams: [] },
 		{ Icon: Upload, href: '/data-collection', title: 'Data Collection', stickyParams: [] },
-		{ Icon: Link2, href: '/connection', title: 'Connection', stickyParams: [] },
-		{ Icon: AiIcon, href: '/ai-sre', title: 'AI SRE', stickyParams: [], isNew: true }
+		{ Icon: Link2, href: '/connection', title: 'Connection', stickyParams: [] }
 	];
 
-	const sidebarItems = $derived.by(() => {
+	const projectItems = $derived.by(() => {
 		const framework = projectsState.currentProject?.framework;
-		const items = allSidebarItems.filter(
-			(item) =>
-				(framework
-					? isProjectViewAvailable(framework, item.href)
-					: !['/data-collection', '/visitor-paths'].includes(item.href)) &&
-				(item.href !== '/ai-sre' || aiSreAvailable)
+		const items = allSidebarItems.filter((item) =>
+			framework
+				? isProjectViewAvailable(framework, item.href)
+				: !['/data-collection', '/visitor-paths'].includes(item.href)
 		);
 		if (framework && isFrontendFramework(framework)) {
 			return items.filter((item) => !hiddenForBrowser.has(item.title));
@@ -141,6 +153,7 @@
 		}
 		return items.filter((item) => !frontendOnly.has(item.title));
 	});
+	const sidebarItems = $derived(extensionItem ? [...projectItems, extensionItem] : projectItems);
 
 	const allOrganizationItems: SidebarItem[] = [
 		{
@@ -168,24 +181,17 @@
 			href: '/organization/projects',
 			title: 'Projects',
 			stickyParams: ['organizationId']
-		},
-		{
-			Icon: AiIcon,
-			href: '/ai-sre',
-			title: 'AI SRE',
-			stickyParams: ['organizationId'],
-			isNew: true
 		}
 	];
 	const backendOnlyOrganizationItems = new Set(['Servers', 'Monitors']);
 
-	const organizationItems = $derived(
-		allOrganizationItems.filter(
+	const organizationItems = $derived([
+		...allOrganizationItems.filter(
 			(item) =>
-				(organizationContext.hasBackendProjects || !backendOnlyOrganizationItems.has(item.title)) &&
-				(item.href !== '/ai-sre' || aiSreAvailable)
-		)
-	);
+				organizationContext.hasBackendProjects || !backendOnlyOrganizationItems.has(item.title)
+		),
+		...(extensionItem ? [{ ...extensionItem, stickyParams: ['organizationId'] }] : [])
+	]);
 
 	const items = $derived(organizationContext.active ? organizationItems : sidebarItems);
 

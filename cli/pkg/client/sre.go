@@ -32,10 +32,9 @@ func IsCloud(instanceURL string) bool {
 }
 
 // ErrSREUnavailable means the server runs no AI SRE: a Cloud server with it
-// switched off registers none of its routes, so the organization's AI SRE
-// endpoint answers 404 like any unknown path. It does not match ErrNotFound,
-// whose meaning on the AI SRE routes is the request's own (an investigation's
-// project without a repository, for one).
+// switched off registers none of its routes, so they answer 404 like any
+// unknown path. Cloud refuses a request it does not take with another status
+// (422 and the reason), so on these routes a 404 means only this.
 var ErrSREUnavailable = errors.New("AI SRE is not available on this server")
 
 // sreUnavailable turns the 404 of a route every AI SRE server answers into
@@ -47,43 +46,10 @@ func sreUnavailable(err error) error {
 	return err
 }
 
-// SREAccount is an organization's AI SRE setup as the dashboard's AI SRE page
-// reads it. Credits are the billing unit; Pricing.CreditCents converts them.
-// Upstream: GET /api/organizations/:id/sre (Traceway Cloud only).
-type SREAccount struct {
-	Enabled       bool   `json:"enabled"`
-	Status        string `json:"status"`
-	PaidAvailable bool   `json:"paidAvailable"`
-	Free          struct {
-		Used  int `json:"used"`
-		Total int `json:"total"`
-	} `json:"free"`
-	Month *struct {
-		Used  int       `json:"used"`
-		Limit int       `json:"limit"`
-		Start time.Time `json:"start"`
-		End   time.Time `json:"end"`
-	} `json:"month"`
-	Limit   int `json:"limit"`
-	Pricing struct {
-		CreditCents          int `json:"creditCents"`
-		InvestigationCredits int `json:"investigationCredits"`
-		AnswerCredits        int `json:"answerCredits"`
-	} `json:"pricing"`
-	Slack *struct {
-		Channel string `json:"channel"`
-	} `json:"slack"`
-	Projects []struct {
-		Project string `json:"project"`
-		Name    string `json:"name"`
-		Repo    string `json:"repo"`
-		Profile string `json:"profile"`
-	} `json:"projects"`
-	// Investigations queued or running now.
-	Working []SREReport `json:"working"`
-}
-
-// SREStatus is the summary the CLI and the MCP tools report.
+// SREStatus is what the CLI and the MCP tools report of AI SRE. Traceway Cloud
+// works it out, so its rules (when AI SRE is on, the free bug fixes, prices)
+// change without a CLI release; this type is the shape it answers in.
+// Upstream: GET /api/organizations/:id/sre/status (Traceway Cloud only).
 type SREStatus struct {
 	OrganizationID int    `json:"organizationId"`
 	On             bool   `json:"on"`
@@ -112,20 +78,6 @@ type SREWork struct {
 	Started     time.Time `json:"started"`
 }
 
-// SREStep is the step a queued or running investigation is on.
-func SREStep(status, phase string) string {
-	switch phase {
-	case "verify":
-		return "Testing the fix"
-	case "publish":
-		return "Opening the fix on GitHub"
-	}
-	if status == "queued" {
-		return "Waiting to start"
-	}
-	return "Finding the cause"
-}
-
 // SREWatch is one project and the repository AI SRE fixes it in.
 type SREWatch struct {
 	ProjectID    string `json:"projectId"`
@@ -134,7 +86,8 @@ type SREWatch struct {
 	PullRequests bool   `json:"pullRequests"`
 }
 
-// SREReport is one investigation.
+// SREReport is one investigation. Step is the step a queued or running one is
+// on, in a few words.
 type SREReport struct {
 	ID          string     `json:"id"`
 	ProjectID   string     `json:"project"`
@@ -144,6 +97,7 @@ type SREReport struct {
 	Source      string     `json:"source"`
 	Status      string     `json:"status"`
 	Phase       string     `json:"phase"`
+	Step        string     `json:"step,omitempty"`
 	Outcome     string     `json:"outcome"`
 	Title       string     `json:"title"`
 	URL         string     `json:"url"`
@@ -157,13 +111,6 @@ type SREReportsPage struct {
 	Total    int         `json:"total"`
 	Page     int         `json:"page"`
 	PageSize int         `json:"pageSize"`
-}
-
-// SREEnableResult says whether the add-on is on, or where a person finishes
-// turning it on (an organization without a card on file adds one there).
-type SREEnableResult struct {
-	Active bool   `json:"active"`
-	URL    string `json:"url,omitempty"`
 }
 
 // ProjectOrganization returns the id of the organization a project belongs to.
@@ -182,10 +129,10 @@ func (c *Client) ProjectOrganization(ctx context.Context, projectID string) (int
 
 func sreRoot(org int) string { return fmt.Sprintf("/api/organizations/%d/sre", org) }
 
-// GetSRE reads an organization's AI SRE setup. Organization admins only.
-func (c *Client) GetSRE(ctx context.Context, org int) (*SREAccount, error) {
-	var out SREAccount
-	if err := c.do(ctx, http.MethodGet, sreRoot(org), nil, &out); err != nil {
+// GetSREStatus reads an organization's AI SRE status. Organization admins only.
+func (c *Client) GetSREStatus(ctx context.Context, org int) (*SREStatus, error) {
+	var out SREStatus
+	if err := c.do(ctx, http.MethodGet, sreRoot(org)+"/status", nil, &out); err != nil {
 		return nil, sreUnavailable(err)
 	}
 	return &out, nil
@@ -201,49 +148,19 @@ func (c *Client) ListSREReports(ctx context.Context, org int, p PaginationParams
 	return &out, nil
 }
 
-// SREUpdate is a change to an organization's AI SRE setup. The server keeps
-// what it leaves out, so setting the limit never undoes a concurrent switch
-// off, and switching never resets the limit.
-type SREUpdate struct {
-	Enabled *bool `json:"enabled,omitempty"`
-	// LimitCredits is the monthly maximum in credits.
-	LimitCredits *int `json:"limit,omitempty"`
-}
-
-// SetSRE applies an update. Writes name a project of the organization for
-// Agent Access.
-func (c *Client) SetSRE(ctx context.Context, org int, projectID string, update SREUpdate) error {
-	return c.do(ctx, http.MethodPut, sreRoot(org)+"?projectId="+url.QueryEscape(projectID), update, nil)
-}
-
-// StartSRESubscription subscribes the organization to the AI SRE add-on with
-// the card it already has with Stripe. Without one nothing is charged and the
-// result names the dashboard page where a person adds a card.
-func (c *Client) StartSRESubscription(ctx context.Context, org int, projectID string) (*SREEnableResult, error) {
-	var out SREEnableResult
-	err := c.do(ctx, http.MethodPost, sreRoot(org)+"/checkout?projectId="+url.QueryEscape(projectID), map[string]any{"savedCardOnly": true}, &out)
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
+// The writes name a project of the organization (projectId) for Agent Access.
 
 // InvestigateIssue asks AI SRE to investigate an issue (exception group hash)
 // of a project connected to a repository, and returns the investigation id.
-// requestID makes a retried call start one investigation. Its ErrNotFound
-// means the project has no repository or the issue is not the project's.
+// requestID makes a retried call start one investigation. A project without a
+// repository, or an issue that is not the project's, is a 422 with the reason.
 func (c *Client) InvestigateIssue(ctx context.Context, org int, projectID, hash, requestID string) (string, error) {
-	// A server without AI SRE answers 404 here too: asking the organization's
-	// endpoint first keeps the two apart.
-	if _, err := c.GetSRE(ctx, org); err != nil {
-		return "", err
-	}
 	var out struct {
 		ID string `json:"id"`
 	}
 	path := fmt.Sprintf("%s/projects/%s/investigate?projectId=%s", sreRoot(org), url.PathEscape(projectID), url.QueryEscape(projectID))
 	if err := c.do(ctx, http.MethodPost, path, map[string]any{"issue": hash, "requestID": requestID}, &out); err != nil {
-		return "", err
+		return "", sreUnavailable(err)
 	}
 	return out.ID, nil
 }
@@ -258,96 +175,28 @@ type SRESwitchResult struct {
 
 // SwitchSRE turns AI SRE on or off. Off pauses it and keeps the add-on's
 // subscription. On resumes it, or subscribes the add-on with the card the
-// organization already has with Stripe; without one it is on only for the
-// free bug fixes left, if any, and the result points at the AI SRE page.
+// organization already has with Stripe; without one the result says what it
+// came to and links the AI SRE page. It never charges a new card.
 func (c *Client) SwitchSRE(ctx context.Context, org int, projectID string, on bool) (SRESwitchResult, error) {
-	account, err := c.GetSRE(ctx, org)
-	if err != nil {
-		return SRESwitchResult{}, err
+	var out SRESwitchResult
+	if err := c.do(ctx, http.MethodPost, sreRoot(org)+"/switch?projectId="+url.QueryEscape(projectID), map[string]bool{"enabled": on}, &out); err != nil {
+		return SRESwitchResult{}, sreUnavailable(err)
 	}
-	if err := c.SetSRE(ctx, org, projectID, SREUpdate{Enabled: &on}); err != nil {
-		return SRESwitchResult{}, err
-	}
-	if !on {
-		return SRESwitchResult{Message: "Successfully paused the AI SRE agent"}, nil
-	}
-	if account.PaidAvailable && account.Status != "active" {
-		started, err := c.StartSRESubscription(ctx, org, projectID)
-		if err != nil {
-			return SRESwitchResult{}, err
-		}
-		if !started.Active {
-			if s := SummarizeSRE(org, "", account); s.FreeFixesLeft > 0 {
-				return SRESwitchResult{On: true, Message: fmt.Sprintf("The AI SRE agent is on for its %d free bug fixes left. To keep it going after them, add a card on its AI SRE page.", s.FreeFixesLeft), URL: started.URL}, nil
-			}
-			return SRESwitchResult{Message: "This organization has no card with Stripe yet. Finish enabling the AI SRE agent on its AI SRE page.", URL: started.URL}, nil
-		}
-	}
-	return SRESwitchResult{On: true, Message: "Successfully enabled the AI SRE agent"}, nil
+	return out, nil
 }
 
 // SetSREMonthlyMax sets the most AI SRE may bill in a month, in dollars, and
-// returns it in cents as stored (a whole number of credits). It sends only
-// the limit, so AI SRE stays on or off as it is on the server.
+// returns it in cents as stored: Cloud rounds it down to what it bills in. It
+// sends only the limit, so AI SRE stays on or off as it is on the server.
 func (c *Client) SetSREMonthlyMax(ctx context.Context, org int, projectID string, dollars float64) (int, error) {
-	account, err := c.GetSRE(ctx, org)
-	if err != nil {
-		return 0, err
+	// Rounded down: a maximum is never raised. The margin keeps 0.29 from
+	// reading as 28.999… cents.
+	cents := int(math.Floor(dollars*100 + 1e-6))
+	var out struct {
+		MonthlyMaxCents int `json:"monthlyMaxCents"`
 	}
-	price := max(1, account.Pricing.CreditCents)
-	credits := int(math.Round(dollars * 100 / float64(price)))
-	// A maximum between two whole credits must never authorize the higher charge.
-	if float64(credits*price)/100 > dollars {
-		credits--
+	if err := c.do(ctx, http.MethodPut, sreRoot(org)+"?projectId="+url.QueryEscape(projectID), map[string]int{"monthlyMaxCents": cents}, &out); err != nil {
+		return 0, sreUnavailable(err)
 	}
-	if err := c.SetSRE(ctx, org, projectID, SREUpdate{LimitCredits: &credits}); err != nil {
-		return 0, err
-	}
-	return credits * price, nil
-}
-
-// SummarizeSRE turns the account into what an operator asks: is it on, what
-// has it cost this month, which projects does it watch, and where to manage it.
-func SummarizeSRE(org int, instanceURL string, a *SREAccount) SREStatus {
-	s := SREStatus{
-		OrganizationID:   org,
-		BugFixCents:      a.Pricing.InvestigationCredits * a.Pricing.CreditCents,
-		SlackAnswerCents: a.Pricing.AnswerCredits * a.Pricing.CreditCents,
-		MonthlyMaxCents:  a.Limit * a.Pricing.CreditCents,
-		Projects:         []SREWatch{},
-		Working:          []SREWork{},
-		PageURL:          fmt.Sprintf("%s/ai-sre?organizationId=%d", strings.TrimRight(instanceURL, "/"), org),
-	}
-	if per := a.Pricing.InvestigationCredits; per > 0 {
-		s.FreeFixesLeft = max(0, (a.Free.Total-a.Free.Used)/per)
-	}
-	// AI SRE starts on its free bug fixes when GitHub is connected; the add-on
-	// keeps it going after them.
-	subscribed := a.Status == "active" || !a.PaidAvailable
-	s.On = a.Enabled && (subscribed || s.FreeFixesLeft > 0)
-	s.FreeOnly = s.On && !subscribed
-	switch {
-	case s.On:
-		s.State = "on"
-	case a.Status == "active":
-		s.State = "off"
-	default:
-		s.State = "not_enabled"
-	}
-	if a.Month != nil {
-		s.MonthSpentCents = a.Month.Used * a.Pricing.CreditCents
-		s.MonthlyMaxCents = a.Month.Limit * a.Pricing.CreditCents
-		end := a.Month.End
-		s.MonthResets = &end
-	}
-	if a.Slack != nil {
-		s.SlackChannel = a.Slack.Channel
-	}
-	for _, r := range a.Working {
-		s.Working = append(s.Working, SREWork{Issue: r.Issue, Subject: r.Subject, ProjectName: r.ProjectName, Step: SREStep(r.Status, r.Phase), Started: r.Created})
-	}
-	for _, p := range a.Projects {
-		s.Projects = append(s.Projects, SREWatch{ProjectID: p.Project, Name: p.Name, Repository: p.Repo, PullRequests: p.Repo != "" && p.Profile != "issue-only"})
-	}
-	return s
+	return out.MonthlyMaxCents, nil
 }

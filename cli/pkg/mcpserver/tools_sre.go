@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -110,11 +109,11 @@ func (s *server) getAISRE(ctx context.Context, req *mcp.CallToolRequest, in proj
 	if err != nil {
 		return nil, nil, err
 	}
-	account, err := c.GetSRE(ctx, org)
+	status, err := c.GetSREStatus(ctx, org)
 	if err != nil {
 		return nil, nil, s.apiErr(err)
 	}
-	return nil, client.SummarizeSRE(org, s.cfg.InstanceURL, account), nil
+	return nil, status, nil
 }
 
 func (s *server) listAISREReports(ctx context.Context, req *mcp.CallToolRequest, in sreReportsIn) (*mcp.CallToolResult, any, error) {
@@ -142,9 +141,6 @@ func (s *server) investigateIssue(ctx context.Context, req *mcp.CallToolRequest,
 		return nil, nil, err
 	}
 	id, err := c.InvestigateIssue(ctx, org, projectID, in.Hash, uuid.NewString())
-	if errors.Is(err, client.ErrNotFound) {
-		return nil, nil, errors.New("error=not_found: the project is not connected to a repository on the AI SRE page, or the issue is not in this project. Hint: check get_ai_sre for the project's repository and get_exception for the hash")
-	}
 	if err != nil {
 		return nil, nil, s.apiErr(err)
 	}

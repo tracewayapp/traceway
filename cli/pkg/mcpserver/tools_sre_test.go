@@ -92,10 +92,12 @@ func TestSRETools_callTheOrganizationRoutes(t *testing.T) {
 		switch {
 		case r.URL.Path == "/api/projects":
 			_, _ = w.Write([]byte(`[{"id":"p-1","name":"Checkout API","organizationId":7}]`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/organizations/7/sre":
-			_, _ = w.Write([]byte(`{"enabled":true,"status":"","paidAvailable":true,"limit":500,"free":{"used":0,"total":30},"pricing":{"creditCents":10,"investigationCredits":10,"answerCredits":1},"projects":[]}`))
-		case r.URL.Path == "/api/organizations/7/sre/checkout":
-			_, _ = w.Write([]byte(`{"active":false,"url":"https://cloud.tracewayapp.com/ai-sre?organizationId=7"}`))
+		case r.URL.Path == "/api/organizations/7/sre/status":
+			_, _ = w.Write([]byte(`{"organizationId":7,"on":true,"state":"on","freeOnly":true,"freeFixesLeft":3,"projects":[],"working":[{"issue":"1b74e1356d9e56ab","step":"Testing the fix"}],"pageUrl":"https://cloud.tracewayapp.com/ai-sre?organizationId=7"}`))
+		case r.URL.Path == "/api/organizations/7/sre/switch":
+			_, _ = w.Write([]byte(`{"on":true,"message":"The AI SRE agent is on for its 3 free bug fixes left. To keep it going after them, add a card on its AI SRE page.","url":"https://cloud.tracewayapp.com/ai-sre?organizationId=7"}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/api/organizations/7/sre":
+			_, _ = w.Write([]byte(`{"ok":true,"monthlyMaxCents":1230}`))
 		case strings.HasSuffix(r.URL.Path, "/investigate"):
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"id":"run-1"}`))
@@ -110,7 +112,16 @@ func TestSRETools_callTheOrganizationRoutes(t *testing.T) {
 		return calls[len(calls)-1], bodies[len(bodies)-1], strings.Join(calls, ",")
 	}
 
-	res := callTool(t, cs, "investigate_issue", map[string]any{"hash": "1b74e1356d9e56ab"})
+	// The status is Cloud's, passed on whole.
+	res := callTool(t, cs, "get_ai_sre", map[string]any{})
+	if res.IsError || !strings.Contains(resultText(t, res), "Testing the fix") || !strings.Contains(resultText(t, res), `"freeOnly":true`) {
+		t.Fatalf("get_ai_sre: %s", resultText(t, res))
+	}
+	if call, _, _ := last(); call != "GET /api/organizations/7/sre/status" {
+		t.Errorf("get_ai_sre called %q", call)
+	}
+
+	res = callTool(t, cs, "investigate_issue", map[string]any{"hash": "1b74e1356d9e56ab"})
 	if res.IsError || !strings.Contains(resultText(t, res), "run-1") {
 		t.Fatalf("investigate: %s", resultText(t, res))
 	}
@@ -125,44 +136,38 @@ func TestSRETools_callTheOrganizationRoutes(t *testing.T) {
 		t.Error("a malformed hash is refused before any call")
 	}
 
-	// Enabling without a saved card subscribes nothing and points at the AI SRE
-	// page; with free bug fixes left, AI SRE is on for them meanwhile.
+	// Switching is one call; what it came to (here: no card, on for the free
+	// bug fixes) is Cloud's answer, with the AI SRE page's link.
 	res = callTool(t, cs, "set_ai_sre_enabled", map[string]any{"enabled": true})
 	text := resultText(t, res)
 	if res.IsError || !strings.Contains(text, "on for its 3 free bug fixes left") || !strings.Contains(text, "ai-sre?organizationId=7") {
 		t.Fatalf("enable: %s", text)
 	}
-	_, body, all := last()
-	if !strings.Contains(all, "PUT /api/organizations/7/sre?projectId=p-1") || !strings.Contains(all, "POST /api/organizations/7/sre/checkout?projectId=p-1") {
-		t.Errorf("enable calls = %v", all)
-	}
-	if body["savedCardOnly"] != true {
-		t.Errorf("checkout body = %v, agents must never start a Checkout session", body)
+	if call, body, _ := last(); call != "POST /api/organizations/7/sre/switch?projectId=p-1" || body["enabled"] != true || len(body) != 1 {
+		t.Errorf("enable called %q with %v", call, body)
 	}
 
-	// $12.34 at 10 cents a credit is 123 credits, $12.30.
+	// The limit goes in cents, and the answer is what Cloud stored: $12.39
+	// at 10 cents a credit is $12.30.
 	res = callTool(t, cs, "set_ai_sre_monthly_limit", map[string]any{"dollars": 12.39})
 	if res.IsError || !strings.Contains(resultText(t, res), "$12.30") {
 		t.Fatalf("limit: %s", resultText(t, res))
 	}
 	// Only the limit: the server keeps AI SRE on or off as it is.
-	if _, body, _ := last(); body["limit"] != float64(123) || len(body) != 1 {
-		t.Errorf("limit body = %v", body)
+	if call, body, _ := last(); call != "PUT /api/organizations/7/sre?projectId=p-1" || body["monthlyMaxCents"] != float64(1239) || len(body) != 1 {
+		t.Errorf("limit called %q with %v", call, body)
 	}
 }
 
 // A Cloud server with AI SRE switched off answers 404 on every AI SRE route:
-// each tool says AI SRE is not available, and investigate_issue never blames
-// the project's repository.
+// each tool says AI SRE is not available, and never blames the project's
+// repository.
 func TestSRETools_switchedOffOnTheServer(t *testing.T) {
 	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/projects" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`[{"id":"p-1","name":"Checkout API","organizationId":7}]`))
 			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/investigate") {
-			t.Errorf("investigate was called on a server without AI SRE")
 		}
 		http.NotFound(w, r)
 	})

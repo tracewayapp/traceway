@@ -35,20 +35,29 @@ func TestSRE_refusesAnInstanceThatIsNotCloud(t *testing.T) {
 	}
 }
 
+// The commands show what Cloud answers: the status as Cloud works it out, and
+// Cloud's reason when it refuses an investigation.
 func TestSRE_statusAndInvestigateOnCloud(t *testing.T) {
 	var investigated map[string]any
 	var query string
+	refuse := false
 	srv := newTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/projects":
 			_, _ = w.Write([]byte(`[{"id":"proj-1","name":"Checkout API","organizationId":7}]`))
-		case "/api/organizations/7/sre":
-			_, _ = w.Write([]byte(`{"enabled":true,"status":"active","paidAvailable":true,"limit":500,
-			 "free":{"used":10,"total":30},"month":{"used":14,"limit":500,"start":"2026-12-01T00:00:00Z","end":"2027-01-01T00:00:00Z"},
-			 "pricing":{"creditCents":10,"investigationCredits":10,"answerCredits":1},
-			 "projects":[{"project":"proj-1","name":"Checkout API","repo":"acme/checkout","profile":"draft-pr"}]}`))
+		case "/api/organizations/7/sre/status":
+			_, _ = w.Write([]byte(`{"organizationId":7,"on":true,"state":"on","freeFixesLeft":2,
+			 "monthSpentCents":140,"monthlyMaxCents":5000,"monthResets":"2027-01-01T00:00:00Z","bugFixCents":100,"slackAnswerCents":10,
+			 "projects":[{"projectId":"proj-1","name":"Checkout API","repository":"acme/checkout","pullRequests":true}],
+			 "working":[{"issue":"1b74e1356d9e56ab","subject":"ZeroDivisionError","projectName":"Checkout API","step":"Testing the fix","started":"2026-12-02T10:00:00Z"}],
+			 "pageUrl":"https://cloud.example/ai-sre?organizationId=7"}`))
 		case "/api/organizations/7/sre/projects/proj-1/investigate":
+			if refuse {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"error":"Connect a repository for this project first on the AI SRE page"}`))
+				return
+			}
 			query = r.URL.RawQuery
 			_ = json.NewDecoder(r.Body).Decode(&investigated)
 			w.WriteHeader(http.StatusAccepted)
@@ -67,7 +76,7 @@ func TestSRE_statusAndInvestigateOnCloud(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v %s", err, stderr.String())
 	}
-	for _, want := range []string{"AI SRE: on", "$1.40 of $50.00", "Free bug fixes left: 2", "Checkout API → acme/checkout (pull requests)", "/ai-sre?organizationId=7"} {
+	for _, want := range []string{"AI SRE: on", "$1.40 of $50.00, resets Jan 1", "Free bug fixes left: 2", "$1.00 per bug fix", "Testing the fix: ZeroDivisionError in Checkout API", "Checkout API → acme/checkout (pull requests)", "/ai-sre?organizationId=7"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, stdout.String())
 		}
@@ -86,6 +95,11 @@ func TestSRE_statusAndInvestigateOnCloud(t *testing.T) {
 	var out map[string]any
 	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || out["investigationId"] != "run-1" {
 		t.Errorf("output = %s", stdout.String())
+	}
+
+	refuse = true
+	if _, stderr, err := runCmd(t, "", "sre", "investigate", "--yes", "--output", "json", "1b74e1356d9e56ab"); err == nil || !strings.Contains(stderr.String(), "Connect a repository for this project first") {
+		t.Errorf("a refused investigation: err = %v, stderr = %s", err, stderr.String())
 	}
 }
 
@@ -118,17 +132,14 @@ func TestSRE_usageErrorsAreRendered(t *testing.T) {
 }
 
 // A Cloud server with AI SRE switched off answers 404 on every AI SRE route:
-// each command says AI SRE is not available, and investigate never blames the
-// project's repository.
+// each command says AI SRE is not available, and never blames the project's
+// repository.
 func TestSRE_switchedOffOnTheServer(t *testing.T) {
 	srv := newTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/projects" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`[{"id":"proj-1","name":"Checkout API","organizationId":7}]`))
 			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/investigate") {
-			t.Errorf("investigate was called on a server without AI SRE")
 		}
 		http.NotFound(w, r)
 	}))

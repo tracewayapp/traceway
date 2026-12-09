@@ -3,7 +3,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -100,11 +99,10 @@ func newSREStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			account, err := sess.Client().GetSRE(cmd.Context(), org)
+			s, err := sess.Client().GetSREStatus(cmd.Context(), org)
 			if err != nil {
 				return renderAPIError(cmd.ErrOrStderr(), mode, err, false)
 			}
-			s := client.SummarizeSRE(org, sess.URL, account)
 			return renderSRE(cmd, mode, s, func(w io.Writer) error {
 				states := map[string]string{"on": "on", "off": "off (paused)", "not_enabled": "not enabled"}
 				state := states[s.State]
@@ -187,7 +185,10 @@ func newSREReportsCmd() *cobra.Command {
 func reportResult(r client.SREReport) string {
 	switch r.Status {
 	case "queued", "running":
-		return strings.ToLower(client.SREStep(r.Status, r.Phase))
+		if r.Step == "" {
+			return "working"
+		}
+		return strings.ToLower(r.Step)
 	case "failed":
 		return "failed, not charged"
 	case "canceled":
@@ -211,9 +212,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// investigateNotFound explains the API's 404 for an investigation.
-const investigateNotFound = "this project is not connected to a repository on the AI SRE page, or the issue is not in this project"
-
 func newSREInvestigateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "investigate <hash>",
@@ -236,11 +234,6 @@ func newSREInvestigateCmd() *cobra.Command {
 				return err
 			}
 			id, err := sess.Client().InvestigateIssue(cmd.Context(), org, sess.ProjectID, hash, uuid.NewString())
-			if errors.Is(err, client.ErrNotFound) {
-				env := output.ErrorEnvelope{Code: "not_found", Message: investigateNotFound, Hint: appdir.Binary + " sre status; " + appdir.Binary + " exceptions show " + hash, ExitCode: exitcode.NotFound}
-				_ = output.RenderError(cmd.ErrOrStderr(), mode, env)
-				return newCLIError(env.ExitCode, env.Code)
-			}
 			if err != nil {
 				return renderAPIError(cmd.ErrOrStderr(), mode, err, false)
 			}

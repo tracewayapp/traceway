@@ -35,13 +35,18 @@ declare module '$billing/billing-tab.svelte' {
 	export default component;
 }
 
-// The AI SRE page (/ai-sre, in the sidebar for admins), for the organization it is opened in.
+// The page at /ai-sre (Traceway Cloud's AI SRE). It reads the organization it shows from the
+// URL itself.
 declare module '$billing/ai-sre-page.svelte' {
 	import type { Component } from 'svelte';
-	const component: Component<{ organizationId: number }>;
+	const component: Component;
 	export default component;
-	// Whether the server runs AI SRE; without it the sidebar hides the item.
+	// Whether the server runs the page; without it the sidebar has no item for it.
 	export const available: (() => Promise<boolean>) | undefined;
+	// Its sidebar item. The sidebar calls visible() reactively: it says who sees the item.
+	export const nav:
+		| { title: string; icon: Component; isNew?: boolean; visible?: () => boolean }
+		| undefined;
 }
 declare module '$billing/issue-actions-slot.svelte' {
 	import type { Component } from 'svelte';

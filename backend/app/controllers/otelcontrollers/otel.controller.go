@@ -180,9 +180,15 @@ func (o otelController) ExportTraces(c *gin.Context) {
 	convertMs := msSince(convertStart)
 
 	insertStart := time.Now()
+	stageStart := insertStart
+	stored := func(table string) {
+		traceway.SetAttribute(c, "ingest.traces."+table+".store_ms", fmt.Sprintf("%.1f", msSince(stageStart)))
+		stageStart = time.Now()
+	}
 
 	// Spans are the source the other rows are projected from, so a failed span write must not leave projections behind.
 	notStored, err := traceStore.spans(c, canonicalSpans)
+	stored("spans")
 	if err != nil {
 		abortIngestStorage(c, "spans", err)
 		return
@@ -221,23 +227,31 @@ func (o otelController) ExportTraces(c *gin.Context) {
 		aiConversations = slices.DeleteFunc(aiConversations, func(row aiTraceConversation) bool { return !storedConversations[row.StorageKey] })
 	}
 
-	if err := traceStore.endpoints(c, endpoints); err != nil {
+	err = traceStore.endpoints(c, endpoints)
+	stored("endpoints")
+	if err != nil {
 		abortIngestStorage(c, "endpoints", err)
 		return
 	}
 
-	if err := traceStore.tasks(c, tasks); err != nil {
+	err = traceStore.tasks(c, tasks)
+	stored("tasks")
+	if err != nil {
 		abortIngestStorage(c, "tasks", err)
 		return
 	}
 
-	if err := traceStore.exceptions(c, exceptions); err != nil {
+	err = traceStore.exceptions(c, exceptions)
+	stored("exceptions")
+	if err != nil {
 		abortIngestStorage(c, "exceptions", err)
 		return
 	}
 
 	if len(aiTraces) > 0 {
-		if err := traceStore.aiTraces(c, aiTraces); err != nil {
+		err = traceStore.aiTraces(c, aiTraces)
+		stored("ai_traces")
+		if err != nil {
 			abortIngestStorage(c, "ai traces", err)
 			return
 		}

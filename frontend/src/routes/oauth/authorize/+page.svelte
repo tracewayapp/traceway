@@ -13,8 +13,7 @@
 	import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
-	import { Check, CircleAlert, ExternalLink, ShieldCheck } from '@lucide/svelte';
-	import CopyButton from '$lib/components/traceway/copy-button.svelte';
+	import { Check, CircleAlert, Copy, ExternalLink, ShieldCheck } from '@lucide/svelte';
 	import AgentGranteePanel, {
 		type AgentGrantee
 	} from '$lib/components/traceway/agent-grantee.svelte';
@@ -71,6 +70,23 @@
 			return false;
 		}
 	});
+
+	const isClaudeCode = $derived(/claude code/i.test(clientName));
+
+	let copied = $state(false);
+	let copySelected = $state(false);
+	let redirectTextarea = $state<HTMLTextAreaElement | null>(null);
+
+	async function copyRedirect() {
+		try {
+			await navigator.clipboard.writeText(redirectTo);
+			copied = true;
+		} catch {
+			// The clipboard API is missing on plain-http self-hosted instances.
+			copySelected = true;
+			redirectTextarea?.select();
+		}
+	}
 
 	function switchAccount() {
 		authState.logout('explicit');
@@ -249,37 +265,45 @@
 						</div>
 						<p class="text-lg font-medium">Approved. One step left</p>
 						<p class="text-sm text-muted-foreground">
-							Copy this address and paste it into <strong>{clientName}</strong> where it asks for the
-							redirect URL.
+							Copy this redirect URL and paste it into the terminal where <strong
+								>{clientName}</strong
+							>
+							{isClaudeCode ? 'asks "Or paste the redirect URL here:"' : 'asks for it'}.
 						</p>
 					</div>
-					<div class="space-y-2">
+					<div class="relative rounded-md border bg-muted/40">
 						<textarea
+							bind:this={redirectTextarea}
 							readonly
 							rows="3"
-							class="w-full resize-none rounded-md border bg-muted/40 p-2 font-mono text-xs break-all"
-							aria-label="Redirect URL to paste into the agent"
+							class="block w-full resize-none bg-transparent py-2 pr-11 pl-3 font-mono text-xs break-all focus:outline-none"
+							aria-label="Redirect URL to paste into the agent's terminal"
 							onfocus={(e) => e.currentTarget.select()}>{redirectTo}</textarea
 						>
-						<CopyButton
-							text={redirectTo}
-							label="Copy redirect URL"
-							copiedLabel="Copied"
-							size="default"
-							class="w-full"
-						/>
-					</div>
-					<p class="text-center text-xs text-muted-foreground">
-						It holds a one-time code that works for 5 minutes, and only for the app that started
-						this login.
-					</p>
-					<div class="border-t pt-4 text-center">
-						<p class="mb-2 text-xs text-muted-foreground">Is the agent running on this computer?</p>
-						<Button variant="outline" class="w-full" href={redirectTo}>
-							<ExternalLink class="mr-2 h-4 w-4" />
-							Send it to {redirectHost} instead
+						<Button
+							variant="outline"
+							size="icon"
+							class="absolute top-1.5 right-1.5 size-8 bg-background"
+							title={copied ? 'Copied' : 'Copy redirect URL'}
+							onclick={copyRedirect}
+						>
+							{#if copied}
+								<Check class="h-4 w-4 text-green-600" />
+							{:else}
+								<Copy class="h-4 w-4" />
+							{/if}
+							<span class="sr-only">{copied ? 'Copied' : 'Copy redirect URL'}</span>
 						</Button>
 					</div>
+					<Button class="w-full" href={redirectTo}>
+						<ExternalLink class="mr-2 h-4 w-4" />
+						Finish in browser
+					</Button>
+					{#if copySelected}
+						<p class="text-center text-xs text-muted-foreground">
+							Your browser blocked the copy button, so the text is selected: copy it by hand.
+						</p>
+					{/if}
 				</div>
 			{:else if status === 'denied'}
 				<div class="space-y-4">
@@ -287,12 +311,19 @@
 						<CircleAlert class="h-4 w-4" />
 						<AlertTitle>Access denied</AlertTitle>
 						<AlertDescription>
-							{clientName} gets no access. You can close this page, or tell the agent so it stops waiting.
+							{clientName} gets no access. You can close this page; the login in your terminal stops waiting
+							after a few minutes.
 						</AlertDescription>
 					</Alert>
-					<Button variant="outline" class="w-full" href={redirectTo}>
-						Tell {redirectHost}
-					</Button>
+					<p class="text-center text-xs text-muted-foreground">
+						Agent running on this computer?
+						<Button
+							variant="link"
+							href={redirectTo}
+							class="h-auto p-0 text-xs text-muted-foreground underline hover:text-foreground"
+							>Tell it here</Button
+						>
+					</p>
 				</div>
 			{:else if status === 'invalid'}
 				<Alert variant="destructive">

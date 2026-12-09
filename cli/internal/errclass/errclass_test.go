@@ -21,6 +21,7 @@ func TestClassify(t *testing.T) {
 		{"wrapped unauthorized", fmt.Errorf("wrap: %w", client.ErrUnauthorized), "token_expired", exitcode.Auth},
 		{"forbidden", client.ErrForbidden, "forbidden", exitcode.Auth},
 		{"not found", client.ErrNotFound, "not_found", exitcode.NotFound},
+		{"AI SRE unavailable", client.ErrSREUnavailable, "not_available", exitcode.Usage},
 		{"rate limited", client.ErrRateLimited, "rate_limited", exitcode.RateLimited},
 		{"server error", &client.APIError{StatusCode: 502, Body: "bad gateway"}, "server_error", exitcode.Server},
 		{"api error", &client.APIError{StatusCode: 422, Body: "nope"}, "api_error", exitcode.Generic},

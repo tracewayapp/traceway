@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
+	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
@@ -117,7 +118,7 @@ func withProjectId(path string, projectId uuid.UUID) string {
 }
 
 func enqueueRuleMessage(tx *sql.Tx, rule *models.NotificationRuleWithChannel, channel *models.NotificationChannel, msg Message) (int, error) {
-	return outbox.Enqueue(tx, outbox.Delivery{
+	id, err := outbox.Enqueue(tx, outbox.Delivery{
 		Kind:        models.OutboxKindRule,
 		AdapterType: channel.ChannelType,
 		// Snapshot: later channel edits do not affect queued sends.
@@ -127,6 +128,14 @@ func enqueueRuleMessage(tx *sql.Tx, rule *models.NotificationRuleWithChannel, ch
 		ProjectId:     &rule.ProjectId,
 		ChannelName:   channel.Name,
 	})
+	if err == nil && !msg.Recovered {
+		hash := ""
+		if msg.Email != nil && msg.Email.Exception != nil {
+			hash = msg.Email.Exception.Hash
+		}
+		err = hooks.AlertFired(tx, hooks.Alert{ProjectID: rule.ProjectId, RuleID: rule.Id, DeliveryID: fmt.Sprintf("delivery-%d", id), RuleType: rule.RuleType, IssueHash: hash, Subject: msg.Subject, Body: msg.Body})
+	}
+	return id, err
 }
 
 func recordFiredNotification(rule *models.NotificationRuleWithChannel, msg Message, status string, errorMsg string) {

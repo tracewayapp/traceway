@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
+	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/notifications"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
@@ -66,7 +67,12 @@ func dispatchPageParams(configJSON json.RawMessage, rule *models.NotificationRul
 	}
 
 	ruleId := rule.Id
+	hash := ""
+	if msg.Email != nil && msg.Email.Exception != nil {
+		hash = msg.Email.Exception.Hash
+	}
 	return openPageParams{
+		IssueHash: hash,
 		PolicyId:  policyId,
 		ProjectId: rule.ProjectId,
 		RuleId:    &ruleId,
@@ -104,6 +110,7 @@ func OpenTestPage(ctx context.Context, policyId int, projectId uuid.UUID, channe
 }
 
 type openPageParams struct {
+	IssueHash string
 	PolicyId  int
 	ProjectId uuid.UUID
 	RuleId    *int
@@ -192,8 +199,14 @@ func openPageInTx(tx *sql.Tx, params openPageParams) (bool, error) {
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
-	if _, err := transactional.PageRepository.Create(tx, page); err != nil {
+	id, err := transactional.PageRepository.Create(tx, page)
+	if err != nil {
 		return false, err
+	}
+	if params.RuleId != nil {
+		if err := hooks.AlertFired(tx, hooks.Alert{ProjectID: params.ProjectId, RuleID: *params.RuleId, DeliveryID: fmt.Sprintf("page-%d", id), RuleType: params.RuleType, IssueHash: params.IssueHash, Subject: params.Subject, Body: params.Body}); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
 }

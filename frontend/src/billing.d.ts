@@ -28,3 +28,28 @@ declare module '$billing/global-slot.svelte' {
 	const component: Component;
 	export default component;
 }
+
+declare module '$billing/billing-tab.svelte' {
+	import type { Component } from 'svelte';
+	const component: Component<{ organizationId: number }>;
+	export default component;
+}
+
+// The page at /ai-sre (Traceway Cloud's AI SRE). It reads the organization it shows from the
+// URL itself.
+declare module '$billing/ai-sre-page.svelte' {
+	import type { Component } from 'svelte';
+	const component: Component;
+	export default component;
+	// Whether the server runs the page; without it the sidebar has no item for it.
+	export const available: (() => Promise<boolean>) | undefined;
+	// Its sidebar item. The sidebar calls visible() reactively: it says who sees the item.
+	export const nav:
+		| { title: string; icon: Component; isNew?: boolean; visible?: () => boolean }
+		| undefined;
+}
+declare module '$billing/issue-actions-slot.svelte' {
+	import type { Component } from 'svelte';
+	const component: Component<{ organizationId: number; projectId: string; issue: string }>;
+	export default component;
+}

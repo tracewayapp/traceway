@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Component } from 'svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { useSidebar } from '$lib/components/ui/sidebar';
 	import { oncallState } from '$lib/state/oncall.svelte';
@@ -43,13 +44,15 @@
 	import { cn } from '$lib/utils';
 
 	interface SidebarItem {
-		Icon: typeof LayoutDashboard;
+		Icon: typeof LayoutDashboard | Component;
 		href: string;
 		title: string;
 		stickyParams: string[];
 		adminOnly?: boolean;
 		external?: boolean;
 		exact?: boolean;
+		// A blue "New" chip on the right, for a recently added page.
+		isNew?: boolean;
 	}
 
 	const hiddenForBrowser = new Set([
@@ -65,6 +68,33 @@
 	// the sidebar for any other framework, so a Go backend project doesn't
 	// surface a Sessions tab that can never be populated.
 	const frontendOnly = new Set(['Sessions']);
+
+	// The extension's page at /ai-sre (Traceway Cloud's AI SRE): its module names the
+	// sidebar item and says who sees it, and the item shows only while the server runs
+	// the page (available()). The open-source build resolves the module to null.
+	interface ExtensionNav {
+		title: string;
+		icon: Component;
+		isNew?: boolean;
+		visible?: () => boolean;
+	}
+	let extensionNav = $state<ExtensionNav | null>(null);
+	import('$billing/ai-sre-page.svelte')
+		.then(async (m) => {
+			if (m.nav && ((await m.available?.()) ?? true)) extensionNav = m.nav;
+		})
+		.catch(() => {});
+	const extensionItem = $derived<SidebarItem | null>(
+		extensionNav && (extensionNav.visible?.() ?? true)
+			? {
+					Icon: extensionNav.icon,
+					href: '/ai-sre',
+					title: extensionNav.title,
+					stickyParams: [],
+					isNew: extensionNav.isNew
+				}
+			: null
+	);
 
 	const allSidebarItems: SidebarItem[] = [
 		{ Icon: LayoutDashboard, href: '/', title: 'Dashboard', stickyParams: [] },
@@ -106,7 +136,7 @@
 		{ Icon: Link2, href: '/connection', title: 'Connection', stickyParams: [] }
 	];
 
-	const sidebarItems = $derived.by(() => {
+	const projectItems = $derived.by(() => {
 		const framework = projectsState.currentProject?.framework;
 		const items = allSidebarItems.filter((item) =>
 			framework
@@ -123,6 +153,7 @@
 		}
 		return items.filter((item) => !frontendOnly.has(item.title));
 	});
+	const sidebarItems = $derived(extensionItem ? [...projectItems, extensionItem] : projectItems);
 
 	const allOrganizationItems: SidebarItem[] = [
 		{
@@ -154,11 +185,13 @@
 	];
 	const backendOnlyOrganizationItems = new Set(['Servers', 'Monitors']);
 
-	const organizationItems = $derived(
-		organizationContext.hasBackendProjects
-			? allOrganizationItems
-			: allOrganizationItems.filter((item) => !backendOnlyOrganizationItems.has(item.title))
-	);
+	const organizationItems = $derived([
+		...allOrganizationItems.filter(
+			(item) =>
+				organizationContext.hasBackendProjects || !backendOnlyOrganizationItems.has(item.title)
+		),
+		...(extensionItem ? [{ ...extensionItem, stickyParams: ['organizationId'] }] : [])
+	]);
 
 	const items = $derived(organizationContext.active ? organizationItems : sidebarItems);
 
@@ -334,6 +367,12 @@
 									class="rounded-full bg-destructive text-[10px] text-white peer-hover/menu-button:text-white peer-data-[active=true]/menu-button:text-white"
 								>
 									{badge}
+								</Sidebar.MenuBadge>
+							{:else if sidebarItem.isNew}
+								<Sidebar.MenuBadge
+									class="rounded-full bg-blue-500/15 px-2 text-[10px] font-semibold text-blue-600 peer-hover/menu-button:text-blue-600 peer-data-[active=true]/menu-button:bg-white/25 peer-data-[active=true]/menu-button:text-white dark:bg-blue-400/20 dark:text-blue-300 dark:peer-hover/menu-button:text-blue-300 dark:peer-data-[active=true]/menu-button:text-white"
+								>
+									New
 								</Sidebar.MenuBadge>
 							{/if}
 						</Sidebar.SidebarMenuItem>

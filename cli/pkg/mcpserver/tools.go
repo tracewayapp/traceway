@@ -126,8 +126,14 @@ func (s *server) addTools(srv *mcp.Server) {
 	s.addOpampReadTools(srv)
 	s.addDashboardReadTools(srv)
 	s.addAlertingConfigurationTools(srv, false)
+	if s.cloud {
+		s.addSREReadTools(srv)
+	}
 	if s.cfg.AllowWrite {
 		s.addWriteTools(srv)
+		if s.cloud {
+			s.addSREWriteTools(srv)
+		}
 	}
 }
 

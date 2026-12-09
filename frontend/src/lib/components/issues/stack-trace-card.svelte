@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import * as Card from '$lib/components/ui/card';
 	import { SvelteSet } from 'svelte/reactivity';
 	import * as Tabs from '$lib/components/ui/tabs';
@@ -26,6 +27,8 @@
 		timezone?: string;
 		showArchiveDialog: boolean;
 		archiving: boolean;
+		// More buttons, left of Archive.
+		actions?: Snippet;
 	}
 
 	let {
@@ -39,7 +42,8 @@
 		totalCount,
 		timezone,
 		archiving = $bindable(),
-		showArchiveDialog = $bindable()
+		showArchiveDialog = $bindable(),
+		actions
 	}: Props = $props();
 
 	const tz = $derived(timezone ?? getTimezone());
@@ -99,8 +103,9 @@
 
 <Card.Root>
 	<Card.Header class={showStats ? '' : 'gap-0 pb-0'}>
-		<div class="flex justify-between">
-			<div class="flex items-center gap-2">
+		<!-- Wraps on phones: the actions (AI SRE names its step while it works) can outgrow the row. -->
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="flex min-w-0 items-center gap-2">
 				<Card.Title>Stack Trace</Card.Title>
 				{#if isMessage}
 					<span
@@ -110,16 +115,19 @@
 					</span>
 				{/if}
 			</div>
-			<Button
-				variant="outline"
-				size="sm"
-				onclick={() => (showArchiveDialog = true)}
-				disabled={archiving}
-				class="shrink-0 gap-1.5"
-			>
-				<Archive class="h-4 w-4" />
-				Archive
-			</Button>
+			<div class="flex flex-wrap items-center justify-end gap-2">
+				{#if actions}{@render actions()}{/if}
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={() => (showArchiveDialog = true)}
+					disabled={archiving}
+					class="shrink-0 gap-1.5"
+				>
+					<Archive class="h-4 w-4" />
+					Archive
+				</Button>
+			</div>
 		</div>
 		{#if showStats}
 			<Card.Description>

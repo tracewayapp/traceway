@@ -18,7 +18,6 @@
 
 	async function loadBillingModule() {
 		try {
-			// @ts-expect-error - $billing alias only exists when billing extension is available
 			const module = await import('$billing/billing-tab.svelte');
 			BillingTab = module.default;
 		} catch {

@@ -13,7 +13,7 @@
 	import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
-	import { Check, CircleAlert, Copy, ShieldCheck } from '@lucide/svelte';
+	import { Check, CircleAlert, Copy, ExternalLink, ShieldCheck } from '@lucide/svelte';
 	import AgentGranteePanel, {
 		type AgentGrantee
 	} from '$lib/components/traceway/agent-grantee.svelte';
@@ -295,24 +295,15 @@
 							<span class="sr-only">{copied ? 'Copied' : 'Copy redirect URL'}</span>
 						</Button>
 					</div>
-					<p class="text-center text-sm text-muted-foreground">
-						Agent running on this computer?
-						<Button
-							variant="link"
-							href={redirectTo}
-							class="h-auto p-0 text-sm text-blue-600 underline dark:text-blue-400"
-							>Finish here instead</Button
-						>
-					</p>
-					<p class="border-t pt-3 text-center text-xs text-muted-foreground">
-						{#if copySelected}
+					<Button class="w-full" href={redirectTo}>
+						<ExternalLink class="mr-2 h-4 w-4" />
+						Finish in browser
+					</Button>
+					{#if copySelected}
+						<p class="text-center text-xs text-muted-foreground">
 							Your browser blocked the copy button, so the text is selected: copy it by hand.
-						{:else}
-							From another device the URL leads nowhere, because it points at the machine running
-							the agent. It holds a one-time code that works for 5 minutes, only for the login you
-							started.
-						{/if}
-					</p>
+						</p>
+					{/if}
 				</div>
 			{:else if status === 'denied'}
 				<div class="space-y-4">

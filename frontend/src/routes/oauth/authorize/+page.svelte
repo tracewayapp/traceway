@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { gotoHref } from '$lib/utils/navigation';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		Card,
@@ -13,8 +13,7 @@
 	import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
-	import { Check, CircleAlert, ExternalLink, ShieldCheck } from '@lucide/svelte';
-	import CopyButton from '$lib/components/traceway/copy-button.svelte';
+	import { Check, CircleAlert, Copy, ShieldCheck } from '@lucide/svelte';
 	import AgentGranteePanel, {
 		type AgentGrantee
 	} from '$lib/components/traceway/agent-grantee.svelte';
@@ -71,6 +70,27 @@
 			return false;
 		}
 	});
+
+	const isClaudeCode = $derived(/claude code/i.test(clientName));
+
+	// Shortens the code in the terminal mock only; the copied text is always whole.
+	const redirectPreview = $derived(redirectTo.replace(/(code=[^&]{6})[^&]*/, '$1…'));
+
+	let copied = $state(false);
+	let showRedirectText = $state(false);
+	let redirectTextarea = $state<HTMLTextAreaElement | null>(null);
+
+	async function copyRedirect() {
+		try {
+			await navigator.clipboard.writeText(redirectTo);
+			copied = true;
+		} catch {
+			// The clipboard API is missing on plain-http self-hosted instances.
+			showRedirectText = true;
+			await tick();
+			redirectTextarea?.select();
+		}
+	}
 
 	function switchAccount() {
 		authState.logout('explicit');
@@ -247,39 +267,57 @@
 						<div class="rounded-full bg-green-100 p-2 dark:bg-green-950">
 							<Check class="h-6 w-6 text-green-600" />
 						</div>
-						<p class="text-lg font-medium">Approved. One step left</p>
+						<p class="text-lg font-medium">Approved. Finish in your terminal</p>
 						<p class="text-sm text-muted-foreground">
-							Copy this address and paste it into <strong>{clientName}</strong> where it asks for the
-							redirect URL.
+							<strong>{clientName}</strong> is waiting in the terminal where you started the login. Copy
+							the text below and paste it there.
 						</p>
 					</div>
-					<div class="space-y-2">
+					<div
+						class="overflow-hidden rounded-md bg-[#0f1420] p-3 font-mono text-xs leading-relaxed text-[#dfe6f5]"
+						aria-hidden="true"
+					>
+						<span class="text-[#7c869c]"
+							>{isClaudeCode ? 'Or paste the redirect URL here:' : 'Paste the redirect URL:'}</span
+						>
+						<span class="break-all text-[#4fd39a]">{redirectPreview}</span><span
+							class="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse bg-[#dfe6f5] motion-reduce:animate-none"
+						></span>
+					</div>
+					<Button variant="success" class="w-full" onclick={copyRedirect}>
+						{#if copied}
+							<Check class="mr-2 h-4 w-4" />
+							Copied. Paste it in your terminal
+						{:else}
+							<Copy class="mr-2 h-4 w-4" />
+							Copy text to paste
+						{/if}
+					</Button>
+					<p class="text-center text-xs text-muted-foreground">
+						Don't open it in this browser: it points at the machine running the agent. It holds a
+						one-time code that works for 5 minutes, only for the login you started.
+					</p>
+					<details bind:open={showRedirectText} class="text-xs text-muted-foreground">
+						<summary class="cursor-pointer text-center select-none">Copy did not work?</summary>
 						<textarea
+							bind:this={redirectTextarea}
 							readonly
-							rows="3"
-							class="w-full resize-none rounded-md border bg-muted/40 p-2 font-mono text-xs break-all"
-							aria-label="Redirect URL to paste into the agent"
+							rows="4"
+							class="mt-2 w-full resize-none rounded-md border bg-muted/40 p-2 font-mono text-xs break-all text-foreground"
+							aria-label="Text to paste into the agent's terminal"
 							onfocus={(e) => e.currentTarget.select()}>{redirectTo}</textarea
 						>
-						<CopyButton
-							text={redirectTo}
-							label="Copy redirect URL"
-							copiedLabel="Copied"
-							size="default"
-							class="w-full"
-						/>
-					</div>
-					<p class="text-center text-xs text-muted-foreground">
-						It holds a one-time code that works for 5 minutes, and only for the app that started
-						this login.
+						Select all of it and copy it by hand.
+					</details>
+					<p class="border-t pt-3 text-center text-xs text-muted-foreground">
+						Agent running on this computer?
+						<Button
+							variant="link"
+							href={redirectTo}
+							class="h-auto p-0 text-xs text-muted-foreground underline hover:text-foreground"
+							>Finish here instead</Button
+						>
 					</p>
-					<div class="border-t pt-4 text-center">
-						<p class="mb-2 text-xs text-muted-foreground">Is the agent running on this computer?</p>
-						<Button variant="outline" class="w-full" href={redirectTo}>
-							<ExternalLink class="mr-2 h-4 w-4" />
-							Send it to {redirectHost} instead
-						</Button>
-					</div>
 				</div>
 			{:else if status === 'denied'}
 				<div class="space-y-4">
@@ -287,12 +325,19 @@
 						<CircleAlert class="h-4 w-4" />
 						<AlertTitle>Access denied</AlertTitle>
 						<AlertDescription>
-							{clientName} gets no access. You can close this page, or tell the agent so it stops waiting.
+							{clientName} gets no access. You can close this page; the login in your terminal stops waiting
+							after a few minutes.
 						</AlertDescription>
 					</Alert>
-					<Button variant="outline" class="w-full" href={redirectTo}>
-						Tell {redirectHost}
-					</Button>
+					<p class="text-center text-xs text-muted-foreground">
+						Agent running on this computer?
+						<Button
+							variant="link"
+							href={redirectTo}
+							class="h-auto p-0 text-xs text-muted-foreground underline hover:text-foreground"
+							>Tell it here</Button
+						>
+					</p>
 				</div>
 			{:else if status === 'invalid'}
 				<Alert variant="destructive">

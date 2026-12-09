@@ -43,6 +43,13 @@ func CancellableBatchCtx(ctx context.Context) context.Context {
 		// request's rows could fail every other request in it. SendBatch
 		// applies the limit to each insert instead (see Partition).
 		"throw_on_max_partitions_per_insert_block": 0,
+		// ClickHouse Cloud waits up to 1 s before it flushes a batch (200 ms
+		// elsewhere), and under a burst the adaptive timeout climbs to that
+		// maximum while every waiting insert holds a pool connection, so a
+		// burst of tiny exports queued at the ingest gate. This is the older
+		// name, which every release with async inserts accepts; since 24.2 it
+		// is an alias of async_insert_busy_timeout_max_ms.
+		"async_insert_busy_timeout_ms": 200,
 	}))
 }
 

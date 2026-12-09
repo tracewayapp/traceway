@@ -18,6 +18,18 @@ import (
 
 const PoolSize = 64
 
+// With async inserts on, an insert keeps its connection until ClickHouse flushes
+// the batch it joined, so the pool sets how fast a burst drains. Inserts that
+// wait together share one flush, so a bigger pool adds throughput without adding
+// parts. Synchronous inserts keep PoolSize: each writes its own part, and more of
+// them at once pile parts up faster.
+func poolSize() int {
+	if asyncInsertEnabled() {
+		return max(PoolSize, AsyncInsertPoolSize)
+	}
+	return PoolSize
+}
+
 type ChConn interface {
 	Query(ctx context.Context, query string, args ...any) (driver.Rows, error)
 	QueryRow(ctx context.Context, query string, args ...any) driver.Row
@@ -41,6 +53,7 @@ func initExternal() error {
 	clickhouseUsername := cfg.ClickhouseUsername
 	clickhousePassword := cfg.ClickhousePassword
 	clickhouseTls := cfg.ClickhouseTLS
+	pool := poolSize()
 
 	if clickhouseTls == "false" {
 		tlsConfig = nil
@@ -69,8 +82,8 @@ func initExternal() error {
 			Method: clickhouse.CompressionLZ4,
 		},
 		DialTimeout:  time.Duration(10) * time.Second,
-		MaxOpenConns: PoolSize,
-		MaxIdleConns: PoolSize,
+		MaxOpenConns: pool,
+		MaxIdleConns: pool,
 		// Cloud load balancers silently drop TCP connections idle for about
 		// 350s, and the pool cannot see that until a query reads EOF. Retiring
 		// connections before then keeps a dead one from ever being handed out.

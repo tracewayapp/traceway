@@ -76,7 +76,7 @@ dispatches.
 
 |                          | `CH_ASYNC_INSERT=0` (default) | `CH_ASYNC_INSERT=1` |
 |--------------------------|-------------------------------|----------------------|
-| Query settings           | none | `async_insert=1`, `wait_for_async_insert=1`, `throw_on_max_partitions_per_insert_block=0` |
+| Query settings           | none | `async_insert=1`, `wait_for_async_insert=1`, `throw_on_max_partitions_per_insert_block=0`, `async_insert_busy_timeout_ms=200` |
 | Part-per-request         | 1 part per insert (worst case for MergeTree) | Batched server-side, parts amortised |
 | What it measures         | Pessimistic ceiling — what you get if you point a stock OTel collector at the default Traceway config | Realistic production ceiling — what a tuned deployment gets |
 | Result filename          | `<tier>-<mode>-<signal>-<scenario>.json` | `<tier>-<mode>-<signal>-<scenario>-async.json` |

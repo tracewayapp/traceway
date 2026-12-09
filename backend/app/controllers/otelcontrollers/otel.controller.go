@@ -234,18 +234,24 @@ func (o otelController) ExportTraces(c *gin.Context) {
 		return
 	}
 
-	if err := traceStore.tasks(c, tasks); err != nil {
+	err = traceStore.tasks(c, tasks)
+	stored("tasks")
+	if err != nil {
 		abortIngestStorage(c, "tasks", err)
 		return
 	}
 
-	if err := traceStore.exceptions(c, exceptions); err != nil {
+	err = traceStore.exceptions(c, exceptions)
+	stored("exceptions")
+	if err != nil {
 		abortIngestStorage(c, "exceptions", err)
 		return
 	}
 
 	if len(aiTraces) > 0 {
-		if err := traceStore.aiTraces(c, aiTraces); err != nil {
+		err = traceStore.aiTraces(c, aiTraces)
+		stored("ai_traces")
+		if err != nil {
 			abortIngestStorage(c, "ai traces", err)
 			return
 		}

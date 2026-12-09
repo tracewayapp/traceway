@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,6 +90,8 @@ func setupTraceWrites(t *testing.T) {
 	t.Cleanup(func() { config.Config, traceStore = previousConfig, previousStore })
 }
 
+// The writes run at the same time, so a failed one costs only its own table; the retry the error asks for writes the
+// others a second time.
 func TestExportTracesFailureAtEachWriteStage(t *testing.T) {
 	stages := []struct {
 		name      string
@@ -96,13 +99,15 @@ func TestExportTracesFailureAtEachWriteStage(t *testing.T) {
 		persisted []int
 	}{
 		{"spans", func(err error) {
-			traceStore.spans = func(context.Context, []models.OtelSpan) ([]shared.SpanOwner, error) { return nil, err }
-		}, []int{0, 0, 0, 0, 0}},
-		{"endpoints", func(err error) { traceStore.endpoints = func(context.Context, []models.Endpoint) error { return err } }, []int{4, 0, 0, 0, 0}},
-		{"tasks", func(err error) { traceStore.tasks = func(context.Context, []models.Task) error { return err } }, []int{4, 1, 0, 0, 0}},
+			traceStore.spans = func([]models.OtelSpan) shared.SpanInsert {
+				return shared.SpanInsert{Write: func(context.Context) ([]shared.SpanOwner, error) { return nil, err }}
+			}
+		}, []int{0, 1, 1, 1, 1}},
+		{"endpoints", func(err error) { traceStore.endpoints = func(context.Context, []models.Endpoint) error { return err } }, []int{4, 0, 1, 1, 1}},
+		{"tasks", func(err error) { traceStore.tasks = func(context.Context, []models.Task) error { return err } }, []int{4, 1, 0, 1, 1}},
 		{"exceptions", func(err error) {
 			traceStore.exceptions = func(context.Context, []models.ExceptionStackTrace) error { return err }
-		}, []int{4, 1, 1, 0, 0}},
+		}, []int{4, 1, 1, 0, 1}},
 		{"ai traces", func(err error) { traceStore.aiTraces = func(context.Context, []models.AiTrace) error { return err } }, []int{4, 1, 1, 1, 0}},
 	}
 	failures := []struct {
@@ -159,13 +164,13 @@ func TestExportTracesRetryDuplicatesAnalyticsButNotTheGraph(t *testing.T) {
 
 func TestExportTracesReportsRowsStorageRejected(t *testing.T) {
 	setupTraceWrites(t)
-	store := traceStore.spans
-	traceStore.spans = func(ctx context.Context, spans []models.OtelSpan) ([]shared.SpanOwner, error) {
-		stored, err := store(ctx, spans[:len(spans)-2])
+	prepare := traceStore.spans
+	traceStore.spans = func(spans []models.OtelSpan) shared.SpanInsert {
+		insert := prepare(spans[:len(spans)-2])
 		for _, span := range spans[len(spans)-2:] {
-			stored = append(stored, shared.SpanOwner{ProjectId: span.ProjectId, TraceId: span.TraceId, SpanId: span.SpanId})
+			insert.Rejected = append(insert.Rejected, shared.SpanOwner{ProjectId: span.ProjectId, TraceId: span.TraceId, SpanId: span.SpanId})
 		}
-		return stored, err
+		return insert
 	}
 	request, _, _ := everyTableRequest()
 	request.ResourceSpans[0].ScopeSpans[0].Spans = append(request.ResourceSpans[0].ScopeSpans[0].Spans, &tracepb.Span{TraceId: []byte{1}, SpanId: []byte{1}})
@@ -180,6 +185,83 @@ func TestExportTracesReportsRowsStorageRejected(t *testing.T) {
 
 	if !strings.Contains(partial.GetErrorMessage(), "1 spans need valid non-zero trace and span IDs") || !strings.Contains(partial.GetErrorMessage(), "2 spans could not be stored") {
 		t.Fatalf("the exporter must learn why spans were rejected: %q", partial.GetErrorMessage())
+	}
+}
+
+// A span the store drops while writing (DuckDB's appender can) is reported, but its projections were already being
+// written alongside it and stay.
+func TestExportTracesReportsSpansDroppedWhileWriting(t *testing.T) {
+	setupTraceWrites(t)
+	prepare := traceStore.spans
+	traceStore.spans = func(spans []models.OtelSpan) shared.SpanInsert {
+		insert := prepare(spans[:len(spans)-2])
+		write := insert.Write
+		insert.Write = func(ctx context.Context) ([]shared.SpanOwner, error) {
+			dropped, err := write(ctx)
+			for _, span := range spans[len(spans)-2:] {
+				dropped = append(dropped, shared.SpanOwner{ProjectId: span.ProjectId, TraceId: span.TraceId, SpanId: span.SpanId})
+			}
+			return dropped, err
+		}
+		return insert
+	}
+	request, _, _ := everyTableRequest()
+	recorder, response := exportTraces(t, request)
+	if recorder.Code != http.StatusOK || response.GetPartialSuccess().GetRejectedSpans() != 2 {
+		t.Fatalf("status %d, partial success %v", recorder.Code, response.GetPartialSuccess())
+	}
+	if got := traceTableCounts(t); fmt.Sprint(got) != fmt.Sprint([]int{2, 1, 1, 1, 1}) {
+		t.Fatalf("persisted rows %v in %v", got, traceTables)
+	}
+}
+
+func TestExportTracesWritesTablesConcurrently(t *testing.T) {
+	setupTraceWrites(t)
+	const writers = 5
+	var arrived sync.WaitGroup
+	arrived.Add(writers)
+	allStarted := make(chan struct{})
+	go func() { arrived.Wait(); close(allStarted) }()
+	// Each write holds until all of them have started, which only happens when none waits for another to finish.
+	barrier := func(ctx context.Context) error {
+		arrived.Done()
+		select {
+		case <-allStarted:
+			return nil
+		case <-time.After(5 * time.Second):
+			return errors.New("a write started only after another had finished")
+		}
+	}
+	prepare, endpoints, tasks, exceptions, aiTraces := traceStore.spans, traceStore.endpoints, traceStore.tasks, traceStore.exceptions, traceStore.aiTraces
+	traceStore.spans = func(spans []models.OtelSpan) shared.SpanInsert {
+		insert := prepare(spans)
+		write := insert.Write
+		insert.Write = func(ctx context.Context) ([]shared.SpanOwner, error) {
+			if err := barrier(ctx); err != nil {
+				return nil, err
+			}
+			return write(ctx)
+		}
+		return insert
+	}
+	traceStore.endpoints = func(ctx context.Context, rows []models.Endpoint) error {
+		return errors.Join(barrier(ctx), endpoints(ctx, rows))
+	}
+	traceStore.tasks = func(ctx context.Context, rows []models.Task) error {
+		return errors.Join(barrier(ctx), tasks(ctx, rows))
+	}
+	traceStore.exceptions = func(ctx context.Context, rows []models.ExceptionStackTrace) error {
+		return errors.Join(barrier(ctx), exceptions(ctx, rows))
+	}
+	traceStore.aiTraces = func(ctx context.Context, rows []models.AiTrace) error {
+		return errors.Join(barrier(ctx), aiTraces(ctx, rows))
+	}
+	request, _, _ := everyTableRequest()
+	if recorder, _ := exportTraces(t, request); recorder.Code != http.StatusOK {
+		t.Fatalf("export failed: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if got := traceTableCounts(t); fmt.Sprint(got) != fmt.Sprint([]int{4, 1, 1, 1, 1}) {
+		t.Fatalf("persisted rows %v in %v", got, traceTables)
 	}
 }
 

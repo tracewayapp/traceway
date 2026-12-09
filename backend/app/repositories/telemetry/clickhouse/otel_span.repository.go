@@ -100,6 +100,10 @@ func (r *otelSpanRepository) InsertAsync(ctx context.Context, spans []models.Ote
 }
 
 func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []models.OtelSpan) ([]shared.SpanOwner, error) {
+	return r.PrepareInsert(spans).InsertWithRejections(ctx)
+}
+
+func (r *otelSpanRepository) PrepareInsert(spans []models.OtelSpan) shared.SpanInsert {
 	var rejected []shared.SpanOwner
 	groups, rows := shared.OtelSpanGroups{}, make([]clickhouseOtelRow, 0, len(spans))
 	for _, span := range spans {
@@ -112,27 +116,29 @@ func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []m
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
-		return rejected, nil
+		return shared.SpanInsert{Rejected: rejected, Write: shared.NothingToWrite}
 	}
 	inserts, overflow := partitionedInserts(rows)
 	for _, row := range overflow {
 		rejected = append(rejected, row.owner)
 		shared.RecordRejectedOtelSpan(fmt.Errorf("one request spans more than %d daily partitions", clickhouseMaxPartitionsPerInsert*clickhouseMaxPartitionedInserts))
 	}
-	for _, insert := range inserts {
-		err := chdb.SendBatch(ctx, otelInsertColumns, spansPartition, func(batch driver.Batch) error {
-			for _, row := range insert {
-				if err := batch.Append(row.values...); err != nil {
-					return err
+	return shared.SpanInsert{Rejected: rejected, Write: func(ctx context.Context) ([]shared.SpanOwner, error) {
+		for _, insert := range inserts {
+			err := chdb.SendBatch(ctx, otelInsertColumns, spansPartition, func(batch driver.Batch) error {
+				for _, row := range insert {
+					if err := batch.Append(row.values...); err != nil {
+						return err
+					}
 				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
 			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
 		}
-	}
-	return rejected, nil
+		return nil, nil
+	}}
 }
 
 const otelReadSettings = ` SETTINGS max_execution_time=10, max_rows_to_read=1000000, max_bytes_to_read=268435456, max_memory_usage=268435456, read_overflow_mode='throw', timeout_overflow_mode='throw'`

@@ -1008,7 +1008,7 @@ Five tables hold traces on every backend: `spans_v2`, `endpoints_v2`, `tasks_v2`
 
 - Every row carries the ids its span arrived with as lowercase hex: `trace_id` (32 characters), `span_id` (16 for OTel, 32 for a native run or span), `parent_span_id` (`''` for a root). Entities and exceptions keep a UUID `id` for URLs and notifications.
 - The legacy tables (`spans`, `endpoints`, `tasks`, `ai_traces`, `exception_stack_traces`) hold history only. Nothing reads or writes them except the move-over and retention.
-- Spans are inserted before the rows promoted from them, and a transient storage error answers 503 + `Retry-After`. Retries are append-only; the span reader deduplicates per span.
+- OTLP trace uploads write spans and the rows promoted from them at the same time, each table's write waiting on its own flush; spans the store refuses before writing (`SpanInsert.Rejected`) take their promoted rows with them. A failed write costs only its own table, and a transient storage error answers 503 + `Retry-After`. Retries are append-only; the span reader deduplicates per span.
 - Every span read is bound in time: `recorded_at` within 24 hours either side of the entity it starts from (`shared.OtelLookupWindow`). Tests that store spans under a fixed timestamp must pass that timestamp as the lookup time, never the wall clock.
 - Frontend pages hold span payloads in `$state.raw`, never a deep `$state` proxy.
 

@@ -2,6 +2,7 @@ package shared
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -120,6 +121,25 @@ func RecordRejectedOtelSpan(err error) {
 	if report > 0 {
 		traceway.CaptureException(fmt.Errorf("otel span insert: rejected %d spans since last report, latest: %w", report, err))
 	}
+}
+
+// SpanInsert separates the spans a backend refuses before writing anything from the write itself,
+// so the rows projected from refused spans can be dropped while the write is still in flight.
+type SpanInsert struct {
+	Rejected []SpanOwner
+	// Write stores the remaining spans and returns any it had to drop while writing.
+	Write func(context.Context) ([]SpanOwner, error)
+}
+
+func NothingToWrite(context.Context) ([]SpanOwner, error) { return nil, nil }
+
+// InsertWithRejections runs the whole insert and returns every span that was not stored.
+func (insert SpanInsert) InsertWithRejections(ctx context.Context) ([]SpanOwner, error) {
+	dropped, err := insert.Write(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(insert.Rejected, dropped...), nil
 }
 
 type OtelSpanRow struct {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -81,17 +82,41 @@ func otelSymbolicateIos(existingProject *models.Project, projectId uuid.UUID, ct
 type otelController struct{}
 
 var traceStore = struct {
-	spans      func(context.Context, []models.OtelSpan) ([]shared.SpanOwner, error)
+	spans      func([]models.OtelSpan) shared.SpanInsert
 	endpoints  func(context.Context, []models.Endpoint) error
 	tasks      func(context.Context, []models.Task) error
 	exceptions func(context.Context, []models.ExceptionStackTrace) error
 	aiTraces   func(context.Context, []models.AiTrace) error
 }{
-	spans:      telemetry.OtelSpanRepository.InsertWithRejections,
+	spans:      telemetry.OtelSpanRepository.PrepareInsert,
 	endpoints:  telemetry.EndpointRepository.InsertAsync,
 	tasks:      telemetry.TaskRepository.InsertAsync,
 	exceptions: telemetry.ExceptionStackTraceRepository.InsertAsync,
 	aiTraces:   telemetry.AiTraceRepository.InsertAsync,
+}
+
+type traceWrite struct {
+	stage, table string
+	run          func() error
+	err          error
+}
+
+// runTraceWrites returns once every write has finished, and records on the request span when each one did.
+func runTraceWrites(c *gin.Context, start time.Time, writes []traceWrite) {
+	var wg sync.WaitGroup
+	for i := range writes {
+		write := &writes[i]
+		wg.Go(func() {
+			defer func() {
+				if r := recover(); r != nil {
+					write.err = traceway.NewStackTraceErrorf("panic while storing %s: %v", write.stage, r)
+				}
+			}()
+			write.err = write.run()
+			traceway.SetAttribute(c, "ingest.traces."+write.table+".store_ms", fmt.Sprintf("%.1f", msSince(start)))
+		})
+	}
+	wg.Wait()
 }
 
 func abortIngestStorage(c *gin.Context, stage string, err error) {
@@ -179,38 +204,10 @@ func (o otelController) ExportTraces(c *gin.Context) {
 
 	convertMs := msSince(convertStart)
 
-	insertStart := time.Now()
-	stageStart := insertStart
-	stored := func(table string) {
-		traceway.SetAttribute(c, "ingest.traces."+table+".store_ms", fmt.Sprintf("%.1f", msSince(stageStart)))
-		stageStart = time.Now()
-	}
-
-	// Spans are the source the other rows are projected from, so a failed span write must not leave projections behind.
-	notStored, err := traceStore.spans(c, canonicalSpans)
-	stored("spans")
-	if err != nil {
-		abortIngestStorage(c, "spans", err)
-		return
-	}
-
-	rejectedSpans := make(map[shared.SpanOwner]bool, len(notStored))
-	for _, owner := range notStored {
-		rejectedSpans[owner] = true
-	}
-	captureMetadata := []string{}
-	for _, span := range canonicalSpans {
-		if !rejectedSpans[shared.SpanOwner{ProjectId: projectId, TraceId: span.TraceId, SpanId: span.SpanId}] && span.OTLP != nil {
-			if ids := getStringAttribute(span.OTLP.Attributes, "traceway.capture.ids"); ids != "" {
-				captureMetadata = append(captureMetadata, ids)
-			}
-		}
-	}
-	markCaptureDataReceived(projectId, captureMetadata)
-
-	if len(notStored) > 0 {
-		rejected := make(map[shared.SpanOwner]bool, len(notStored))
-		for _, span := range notStored {
+	spanInsert := traceStore.spans(canonicalSpans)
+	if len(spanInsert.Rejected) > 0 {
+		rejected := make(map[shared.SpanOwner]bool, len(spanInsert.Rejected))
+		for _, span := range spanInsert.Rejected {
 			rejected[span] = true
 		}
 		hasRejectedSource := func(traceId, spanId string) bool {
@@ -227,46 +224,57 @@ func (o otelController) ExportTraces(c *gin.Context) {
 		aiConversations = slices.DeleteFunc(aiConversations, func(row aiTraceConversation) bool { return !storedConversations[row.StorageKey] })
 	}
 
-	err = traceStore.endpoints(c, endpoints)
-	stored("endpoints")
-	if err != nil {
-		abortIngestStorage(c, "endpoints", err)
-		return
+	// Every write waits for its own async-insert flush, so they run at the same time rather than one after another.
+	// A failed write does not keep the others out: the retry stores the rows that did land a second time, as a retry
+	// already does for every projection, and span reads deduplicate.
+	insertStart := time.Now()
+	var droppedSpans []shared.SpanOwner
+	writes := []traceWrite{
+		{stage: "spans", table: "spans", run: func() (err error) { droppedSpans, err = spanInsert.Write(c); return err }},
+		{stage: "endpoints", table: "endpoints", run: func() error { return traceStore.endpoints(c, endpoints) }},
+		{stage: "tasks", table: "tasks", run: func() error { return traceStore.tasks(c, tasks) }},
+		{stage: "exceptions", table: "exceptions", run: func() error { return traceStore.exceptions(c, exceptions) }},
 	}
-
-	err = traceStore.tasks(c, tasks)
-	stored("tasks")
-	if err != nil {
-		abortIngestStorage(c, "tasks", err)
-		return
-	}
-
-	err = traceStore.exceptions(c, exceptions)
-	stored("exceptions")
-	if err != nil {
-		abortIngestStorage(c, "exceptions", err)
-		return
-	}
-
 	if len(aiTraces) > 0 {
-		err = traceStore.aiTraces(c, aiTraces)
-		stored("ai_traces")
-		if err != nil {
-			abortIngestStorage(c, "ai traces", err)
-			return
+		writes = append(writes, traceWrite{stage: "ai traces", table: "ai_traces", run: func() error { return traceStore.aiTraces(c, aiTraces) }})
+	}
+	runTraceWrites(c, insertStart, writes)
+	notStored := slices.Concat(spanInsert.Rejected, droppedSpans)
+
+	if writes[0].err == nil {
+		rejectedSpans := make(map[shared.SpanOwner]bool, len(notStored))
+		for _, owner := range notStored {
+			rejectedSpans[owner] = true
 		}
-
-		if len(aiConversations) > 0 {
-			convs := aiConversations
-			go func() {
-				defer traceway.Recover()
-
-				for _, conv := range convs {
-					if err := storage.Store.Write(context.Background(), conv.StorageKey, conv.Content); err != nil {
-						traceway.CaptureException(fmt.Errorf("failed to write AI trace conversation (key=%s): %w", conv.StorageKey, err))
-					}
+		captureMetadata := []string{}
+		for _, span := range canonicalSpans {
+			if !rejectedSpans[shared.SpanOwner{ProjectId: projectId, TraceId: span.TraceId, SpanId: span.SpanId}] && span.OTLP != nil {
+				if ids := getStringAttribute(span.OTLP.Attributes, "traceway.capture.ids"); ids != "" {
+					captureMetadata = append(captureMetadata, ids)
 				}
-			}()
+			}
+		}
+		markCaptureDataReceived(projectId, captureMetadata)
+	}
+
+	// The conversation payloads are read through the AI trace rows, so they are written whenever those rows were.
+	if len(aiTraces) > 0 && writes[len(writes)-1].err == nil && len(aiConversations) > 0 {
+		convs := aiConversations
+		go func() {
+			defer traceway.Recover()
+
+			for _, conv := range convs {
+				if err := storage.Store.Write(context.Background(), conv.StorageKey, conv.Content); err != nil {
+					traceway.CaptureException(fmt.Errorf("failed to write AI trace conversation (key=%s): %w", conv.StorageKey, err))
+				}
+			}
+		}()
+	}
+
+	for _, write := range writes {
+		if write.err != nil {
+			abortIngestStorage(c, write.stage, write.err)
+			return
 		}
 	}
 

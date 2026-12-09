@@ -1,0 +1,10 @@
+---
+title: "Backend v2.1.18"
+date: "2026-12-09"
+version: "2.1.18"
+---
+
+- ClickHouse: with CH_ASYNC_INSERT=1, an insert waits at most 200 ms for its batch to flush (ClickHouse Cloud waits up to 1 s), so a burst of small OTLP requests no longer backs up ingest.
+- Embedded mode: alert hooks, extension agent routes and optional dashboard slots for apps built on Traceway, and chdb.AsyncInsertPoolSize for a larger ClickHouse pool while async inserts are on.
+- Issue page: the header wraps on phones.
+- Releases page: releases cut on the same day are listed newest version first.

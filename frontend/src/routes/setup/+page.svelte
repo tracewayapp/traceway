@@ -14,6 +14,13 @@
 	import { api } from '$lib/api';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import SetupProjectsStep from '$lib/components/setup/setup-projects-step.svelte';
+	import PendingInvitations from '$lib/components/invitations/pending-invitations.svelte';
+	import {
+		loadPendingInvitations,
+		type JoinedOrganization,
+		type PendingInvitation
+	} from '$lib/components/invitations/pending-invitations';
+	import { defaultAuthenticatedPath, gotoHref } from '$lib/utils/navigation';
 
 	import { setupOrganization } from './entry';
 
@@ -41,7 +48,9 @@
 
 	// The cached organization list can be stale after a mid-session removal.
 	let created = false;
+	let invitations = $state<PendingInvitation[]>([]);
 	onMount(async () => {
+		loadPendingInvitations().then((pending) => (invitations = pending));
 		try {
 			const bundle = (await api.get('/me/login-bundle')) as {
 				organizations?: UserOrganizationResponse[];
@@ -85,6 +94,14 @@
 		}
 	}
 
+	function handleJoined(joined: JoinedOrganization) {
+		created = true;
+		authState.setOrganizations(joined.organizations);
+		projectsState.setProjects(joined.projects);
+		toast.success('Successfully joined the Organization', { position: 'top-center' });
+		gotoHref(defaultAuthenticatedPath(joined.organizations, joined.projects));
+	}
+
 	function handleLogout() {
 		authState.logout('explicit');
 		projectsState.clear();
@@ -93,7 +110,27 @@
 
 <div class="mx-auto w-full max-w-2xl space-y-6">
 	{#if hasNoOrganizations}
-		{#if step === 'choice'}
+		{#if step === 'choice' && invitations.length > 0}
+			<div>
+				<h1 class="text-2xl font-bold">You've been invited</h1>
+				<p class="mt-1 text-sm text-muted-foreground">
+					Join an organization that invited you, or create a new one.
+				</p>
+			</div>
+
+			<PendingInvitations {invitations} onjoined={handleJoined} />
+
+			<div class="flex flex-wrap gap-2">
+				<Button variant="outline" onclick={() => (step = 'organization')}>
+					<Plus class="mr-2 size-4" />
+					New Organization
+				</Button>
+				<Button variant="outline" onclick={handleLogout}>
+					<LogOut class="mr-2 size-4" />
+					Log out
+				</Button>
+			</div>
+		{:else if step === 'choice'}
 			<div>
 				<h1 class="text-2xl font-bold">You're not in an organization</h1>
 				<p class="mt-1 text-sm text-muted-foreground">

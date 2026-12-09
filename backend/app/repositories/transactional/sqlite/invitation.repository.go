@@ -97,4 +97,19 @@ func (r *invitationRepository) FindById(tx *sql.Tx, id int) (*models.Invitation,
 	)
 }
 
+// FindPendingByEmail leaves expiry to the caller: expires_at is TEXT on SQLite
+// and a timestamp on PostgreSQL, so a bound time does not compare alike on both.
+func (r *invitationRepository) FindPendingByEmail(tx *sql.Tx, email string) ([]*models.PendingInvitation, error) {
+	return lit.SelectNamed[models.PendingInvitation](
+		tx,
+		`SELECT i.id, i.organization_id, o.name as organization_name, u.name as inviter_name, i.role, i.expires_at, i.created_at
+		FROM invitations i
+		JOIN organizations o ON i.organization_id = o.id
+		JOIN users u ON i.invited_by = u.id
+		WHERE LOWER(i.email) = LOWER(:email) AND i.status = 'pending'
+		ORDER BY i.created_at DESC`,
+		lit.P{"email": email},
+	)
+}
+
 var InvitationRepository = invitationRepository{}

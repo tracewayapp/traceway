@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -12,6 +13,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -349,29 +351,7 @@ func (c *invitationController) AcceptExistingUser(ctx *gin.Context) {
 		return
 	}
 
-	isMember, err := transactional.OrganizationRepository.IsUserMember(tx, invitation.OrganizationId, userId)
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to check membership: %w", err))
-		return
-	}
-	if isMember {
-		ctx.JSON(http.StatusConflict, gin.H{"error": "You are already a member of this organization"})
-		return
-	}
-
-	_, err = transactional.OrganizationRepository.AddUser(tx, invitation.OrganizationId, userId, invitation.Role)
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to add you to organization: %w", err))
-		return
-	}
-
-	now := time.Now()
-	invitation.AcceptedAt = &now
-	invitation.Status = "accepted"
-
-	err = transactional.InvitationRepository.Update(tx, invitation)
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to update invitation: %w", err))
+	if !joinInvitedOrganization(ctx, tx, invitation, userId) {
 		return
 	}
 
@@ -385,6 +365,151 @@ func (c *invitationController) AcceptExistingUser(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, gin.H{
 		"message":  "You have joined the organization",
 		"projects": projects,
+	})
+}
+
+func joinInvitedOrganization(ctx *gin.Context, tx *sql.Tx, invitation *models.Invitation, userId int) bool {
+	isMember, err := transactional.OrganizationRepository.IsUserMember(tx, invitation.OrganizationId, userId)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to check membership: %w", err))
+		return false
+	}
+	if isMember {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "You are already a member of this organization"})
+		return false
+	}
+
+	_, err = transactional.OrganizationRepository.AddUser(tx, invitation.OrganizationId, userId, invitation.Role)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to add you to organization: %w", err))
+		return false
+	}
+
+	now := time.Now()
+	invitation.AcceptedAt = &now
+	invitation.Status = "accepted"
+
+	if err := transactional.InvitationRepository.Update(tx, invitation); err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to update invitation: %w", err))
+		return false
+	}
+	return true
+}
+
+// invitationEmailVerified decides whether an account may see and accept the
+// invitations addressed to its email without the emailed token. A provider
+// login proves the address. Self-hosted accounts are created only by the first
+// registration, an invitation token or SSO, while cloud registration does not
+// confirm the address, so a cloud password account must use the emailed link.
+func invitationEmailVerified(user *models.User) bool {
+	if user.OauthProvider != nil && *user.OauthProvider != "" {
+		return true
+	}
+	return config.Config.CloudMode != "true"
+}
+
+func pendingInvitationsFor(tx *sql.Tx, email string) ([]*models.PendingInvitation, error) {
+	invitations, err := transactional.InvitationRepository.FindPendingByEmail(tx, email)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	pending := make([]*models.PendingInvitation, 0, len(invitations))
+	for _, invitation := range invitations {
+		if now.Before(invitation.ExpiresAt) {
+			pending = append(pending, invitation)
+		}
+	}
+	return pending, nil
+}
+
+// ListMine lists the invitations waiting for the signed-in user, so someone who
+// signs in instead of following the emailed link can still join the
+// organization that invited them.
+func (c *invitationController) ListMine(ctx *gin.Context) {
+	tx := db.GetTx(ctx)
+
+	user, err := transactional.UserRepository.FindById(tx, middleware.GetUserId(ctx))
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load user: %w", err))
+		return
+	}
+	if user == nil {
+		ctx.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	if !invitationEmailVerified(user) {
+		ctx.JSON(http.StatusOK, []*models.PendingInvitation{})
+		return
+	}
+
+	invitations, err := pendingInvitationsFor(tx, user.Email)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load invitations: %w", err))
+		return
+	}
+	ctx.JSON(http.StatusOK, invitations)
+}
+
+func (c *invitationController) AcceptMine(ctx *gin.Context) {
+	tx := db.GetTx(ctx)
+	userId := middleware.GetUserId(ctx)
+
+	invitationId, err := strconv.Atoi(ctx.Param("id"))
+	if err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid invitation ID"})
+		return
+	}
+
+	user, err := transactional.UserRepository.FindById(tx, userId)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load user: %w", err))
+		return
+	}
+	if user == nil {
+		ctx.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+
+	invitation, err := transactional.InvitationRepository.FindById(tx, invitationId)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load invitation: %w", err))
+		return
+	}
+	if invitation == nil || !strings.EqualFold(invitation.Email, user.Email) || !invitationEmailVerified(user) {
+		ctx.JSON(http.StatusNotFound, gin.H{"error": "Invitation not found"})
+		return
+	}
+
+	if invitation.Status != "pending" {
+		ctx.JSON(http.StatusGone, gin.H{"error": "Invitation has already been used or expired"})
+		return
+	}
+	if time.Now().After(invitation.ExpiresAt) {
+		ctx.JSON(http.StatusGone, gin.H{"error": "Invitation has expired"})
+		return
+	}
+
+	if !joinInvitedOrganization(ctx, tx, invitation, userId) {
+		return
+	}
+
+	projects, err := transactional.ProjectRepository.FindAllWithBackendUrlByUserId(tx, userId)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load projects: %w", err))
+		return
+	}
+	organizations, err := transactional.OrganizationRepository.FindByUserIdWithRoles(tx, userId)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load organizations: %w", err))
+		return
+	}
+
+	withInstanceUrl(ctx, projects...)
+	ctx.JSON(http.StatusOK, gin.H{
+		"organizationId": invitation.OrganizationId,
+		"organizations":  organizations,
+		"projects":       projects,
 	})
 }
 

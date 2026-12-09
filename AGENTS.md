@@ -794,6 +794,8 @@ Instance identity is the `server_name` tag, which comes from the OTLP `service.n
 | GET | `/api/invitations/:token` | None | Get invitation info |
 | POST | `/api/invitations/:token/accept` | None | Accept (new user) |
 | POST | `/api/invitations/:token/accept-existing` | App | Accept (existing user) |
+| GET | `/api/me/invitations` | App | Pending, unexpired invitations addressed to the caller's email (case-insensitive), shown on `/finish-setup` and the no-organization `/setup` page so someone who signs in instead of following the emailed link joins rather than creating an organization. Empty for a cloud password account, whose address was never confirmed (`invitationEmailVerified`): it must use the emailed link |
+| POST | `/api/me/invitations/:id/accept` | App | Accept one of them without the token; returns `organizations` and `projects`. Self-hosted SSO sign-in also creates the account (instead of `invite_required`) when the email has a pending invitation |
 
 **On-Call** (teams, schedules, escalation policies, pages)
 

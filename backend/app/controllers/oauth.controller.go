@@ -196,8 +196,18 @@ func (a oauthController) findOrCreateUser(c *gin.Context, provider string, gothU
 			return nil, err
 		}
 		if hasOrg {
-			a.redirectError(c, "invite_required")
-			return nil, errors.New("invite required")
+			invitations, err := pendingInvitationsFor(tracewayTx, gothUser.Email)
+			if err != nil {
+				c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("OAuth callback: load invitations: %w", err))
+				return nil, err
+			}
+			// An invited user who signs in with SSO instead of following the
+			// emailed link gets an account, then picks the invitation up on
+			// finish-setup.
+			if len(invitations) == 0 {
+				a.redirectError(c, "invite_required")
+				return nil, errors.New("invite required")
+			}
 		}
 	}
 

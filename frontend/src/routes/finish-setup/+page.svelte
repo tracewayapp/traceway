@@ -18,11 +18,24 @@
 	import { authState } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
-	import { consumeSsoReturnTo, gotoHref, accessibleReturnPath } from '$lib/utils/navigation';
+	import {
+		consumeSsoReturnTo,
+		gotoHref,
+		accessibleReturnPath,
+		authenticatedLandingPath
+	} from '$lib/utils/navigation';
 	import SetupProjectsStep from '$lib/components/setup/setup-projects-step.svelte';
 	import SignupExtensionSlot from '$lib/components/signup-extension-slot.svelte';
+	import { LoadingCircle } from '$lib/components/ui/loading-circle';
+	import PendingInvitations from '$lib/components/invitations/pending-invitations.svelte';
+	import {
+		loadPendingInvitations,
+		type JoinedOrganization,
+		type PendingInvitation
+	} from '$lib/components/invitations/pending-invitations';
 
-	let phase = $state<'organization' | 'projects'>('organization');
+	let phase = $state<'loading' | 'invitations' | 'organization' | 'projects'>('loading');
+	let invitations = $state<PendingInvitation[]>([]);
 	let organizationName = $state('');
 	let timezone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
 	let error = $state('');
@@ -32,11 +45,22 @@
 
 	const timezones = Intl.supportedValuesOf('timeZone');
 
-	onMount(() => {
+	onMount(async () => {
 		if (!authState.token) {
 			goto(resolve('/login'));
+			return;
 		}
+		// Someone invited to an organization who signs in instead of following
+		// the emailed link should join it, not start a second one.
+		invitations = await loadPendingInvitations();
+		phase = invitations.length > 0 ? 'invitations' : 'organization';
 	});
+
+	function handleJoined(joined: JoinedOrganization) {
+		authState.setOrganizations(joined.organizations);
+		projectsState.setProjects(joined.projects);
+		gotoHref(authenticatedLandingPath(consumeSsoReturnTo(), joined.organizations, joined.projects));
+	}
 
 	async function handleSubmit() {
 		loading = true;
@@ -91,13 +115,26 @@
 			<CardDescription class="text-center">
 				{#if phase === 'projects'}
 					Set up your projects
+				{:else if phase === 'invitations'}
+					You have been invited to join
 				{:else}
 					Finish setting up your account
 				{/if}
 			</CardDescription>
 		</CardHeader>
 		<CardContent>
-			{#if phase === 'projects' && newOrgId !== null}
+			{#if phase === 'loading'}
+				<div class="flex justify-center py-6">
+					<LoadingCircle size="lg" />
+				</div>
+			{:else if phase === 'invitations'}
+				<div class="space-y-4">
+					<PendingInvitations {invitations} onjoined={handleJoined} />
+					<Button variant="ghost" class="w-full" onclick={() => (phase = 'organization')}>
+						Create a new organization instead
+					</Button>
+				</div>
+			{:else if phase === 'projects' && newOrgId !== null}
 				<SetupProjectsStep
 					organizationId={newOrgId}
 					redirectTo={returnTo === '/' ? null : returnTo}
@@ -151,6 +188,17 @@
 							Finish setup
 						{/if}
 					</Button>
+					{#if invitations.length > 0}
+						<Button
+							type="button"
+							variant="ghost"
+							class="w-full"
+							disabled={loading}
+							onclick={() => (phase = 'invitations')}
+						>
+							Back to invitations
+						</Button>
+					{/if}
 				</form>
 			{/if}
 		</CardContent>

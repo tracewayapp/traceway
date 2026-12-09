@@ -21,3 +21,12 @@ export function replayImageDataLabel(attributes: SessionAttributes): string | nu
 	const { text, unit } = formatMetricValue(bytes, 'B');
 	return `${text} ${unit}`;
 }
+
+/** The attributes the session page lists, with the session's id as `session.id`: ingest stores the id as the
+ *  row's key and drops the attribute, so without it the id could not be read or copied with the rest. */
+export function sessionAttributesWithId(
+	id: string,
+	attributes: SessionAttributes
+): Record<string, string> {
+	return { ...attributes, 'session.id': id };
+}

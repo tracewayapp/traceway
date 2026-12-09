@@ -76,13 +76,14 @@ The server does not answer until you approve the client in a browser. Claude Cod
 
 ### Paste the redirect URL into the client
 
-Claude Code, and other clients that wait for the browser on `localhost`, receive the approval as a redirect URL. That address only opens when the browser runs on the same computer as the agent, so Traceway does not send you there on its own. It shows the URL instead:
+Claude Code, and other clients that wait for the browser on `localhost`, take the approval as a redirect URL pasted into the terminal. That URL points at the machine running the agent, so opening it in the browser you approved from does nothing. After **Approve** the page shows it as text to paste:
 
-<img src="/mcp/mcp-paste-redirect.png" alt="Approved. One step left: copy this address and paste it into Claude Code (traceway) where it asks for the redirect URL. A box with http://localhost:59117/callback?code=...&state=..., a Copy redirect URL button, and below it a Send it to localhost:59117 instead button for an agent on the same computer" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/mcp/mcp-paste-redirect.png" alt="Approved. Finish in your terminal: Claude Code (traceway) is waiting in the terminal where you started the login. A terminal line reading Or paste the redirect URL here: http://localhost:59117/callback?code=..., a Copy text to paste button, a note not to open it in this browser, and a small Finish here instead link for an agent on the same computer" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
 
-Click **Copy redirect URL** and paste it where the client waits for it. In Claude Code that is the `Or paste the redirect URL here:` prompt. When the agent runs on the computer you are browsing on, **Send it to localhost** finishes the login without the paste.
+1. Click **Copy text to paste**.
+2. Paste it in the terminal at `Or paste the redirect URL here:` and press Enter.
 
-The URL holds a one-time code that expires after 5 minutes. It only works for the client that started this login, which keeps a secret of its own for the exchange (PKCE), so copying it from one device to another is safe.
+The URL holds a one-time code that expires after 5 minutes. It only works for the client that started this login, which keeps a secret of its own for the exchange (PKCE), so copying it from your phone to a remote terminal is safe. When the agent runs on the computer you are browsing on, the **Finish here instead** link at the bottom completes the login without the paste.
 
 Clients that come back through a web address or their own app link, such as Cursor, skip this step: the page sends the browser back to them right away.
 

@@ -14,7 +14,7 @@
 	} from '$lib/components/ui/card';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import * as Select from '$lib/components/ui/select';
-	import { Check } from '@lucide/svelte';
+	import { Check, LogOut, RotateCw } from '@lucide/svelte';
 	import { authState } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
@@ -33,9 +33,16 @@
 		type JoinedOrganization,
 		type PendingInvitation
 	} from '$lib/components/invitations/pending-invitations';
+	import { getErrorMessage } from '$lib/utils/errors';
 
-	let phase = $state<'loading' | 'invitations' | 'organization' | 'projects'>('loading');
+	let phase = $state<
+		'loading' | 'lookup-failed' | 'invitations' | 'no-access' | 'organization' | 'projects'
+	>('loading');
 	let invitations = $state<PendingInvitation[]>([]);
+	// Unknown until the lookup answers; the server refuses a second organization
+	// on a self-hosted instance anyway.
+	let canCreateOrganization = $state(true);
+	let lookupError = $state('');
 	let organizationName = $state('');
 	let timezone = $state(Intl.DateTimeFormat().resolvedOptions().timeZone);
 	let error = $state('');
@@ -50,11 +57,34 @@
 			goto(resolve('/login'));
 			return;
 		}
-		// Someone invited to an organization who signs in instead of following
-		// the emailed link should join it, not start a second one.
-		invitations = await loadPendingInvitations();
-		phase = invitations.length > 0 ? 'invitations' : 'organization';
+		await loadInvitations();
 	});
+
+	// Someone invited to an organization who signs in instead of following the
+	// emailed link should join it, not start a second one.
+	async function loadInvitations() {
+		phase = 'loading';
+		lookupError = '';
+		try {
+			const mine = await loadPendingInvitations();
+			invitations = mine.invitations;
+			canCreateOrganization = mine.canCreateOrganization;
+			if (invitations.length > 0) {
+				phase = 'invitations';
+			} else {
+				phase = canCreateOrganization ? 'organization' : 'no-access';
+			}
+		} catch (e) {
+			lookupError = getErrorMessage(e, 'Failed to load your invitations');
+			phase = 'lookup-failed';
+		}
+	}
+
+	function handleLogout() {
+		authState.logout('explicit');
+		projectsState.clear();
+		goto(resolve('/login'));
+	}
 
 	function handleJoined(joined: JoinedOrganization) {
 		authState.setOrganizations(joined.organizations);
@@ -117,6 +147,8 @@
 					Set up your projects
 				{:else if phase === 'invitations'}
 					You have been invited to join
+				{:else if phase === 'no-access'}
+					You are not a member of an organization yet
 				{:else}
 					Finish setting up your account
 				{/if}
@@ -127,11 +159,35 @@
 				<div class="flex justify-center py-6">
 					<LoadingCircle size="lg" />
 				</div>
+			{:else if phase === 'lookup-failed'}
+				<div class="space-y-4">
+					<ErrorAlert error={lookupError} />
+					<Button variant="outline" class="w-full" onclick={loadInvitations}>
+						<RotateCw class="mr-2 size-4" />
+						Try again
+					</Button>
+					<Button variant="ghost" class="w-full" onclick={() => (phase = 'organization')}>
+						Create a new organization instead
+					</Button>
+				</div>
 			{:else if phase === 'invitations'}
 				<div class="space-y-4">
 					<PendingInvitations {invitations} onjoined={handleJoined} />
-					<Button variant="ghost" class="w-full" onclick={() => (phase = 'organization')}>
-						Create a new organization instead
+					{#if canCreateOrganization}
+						<Button variant="ghost" class="w-full" onclick={() => (phase = 'organization')}>
+							Create a new organization instead
+						</Button>
+					{/if}
+				</div>
+			{:else if phase === 'no-access'}
+				<div class="space-y-4">
+					<p class="text-sm text-muted-foreground">
+						This instance already has an organization. Ask one of its admins to invite you, then
+						open the link in the invitation email.
+					</p>
+					<Button variant="outline" class="w-full" onclick={handleLogout}>
+						<LogOut class="mr-2 size-4" />
+						Log out
 					</Button>
 				</div>
 			{:else if phase === 'projects' && newOrgId !== null}

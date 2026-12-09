@@ -18,14 +18,14 @@ export interface JoinedOrganization {
 	projects: Project[];
 }
 
-// A failed lookup must never block someone from creating an organization, so it
-// reads as "no invitations".
-export async function loadPendingInvitations(): Promise<PendingInvitation[]> {
-	try {
-		return ((await api.get('/me/invitations')) as PendingInvitation[]) ?? [];
-	} catch {
-		return [];
-	}
+export interface MyInvitations {
+	invitations: PendingInvitation[];
+	canCreateOrganization: boolean;
+}
+
+export async function loadPendingInvitations(): Promise<MyInvitations> {
+	const mine = (await api.get('/me/invitations')) as MyInvitations;
+	return { invitations: mine.invitations ?? [], canCreateOrganization: mine.canCreateOrganization };
 }
 
 export async function acceptPendingInvitation(id: number): Promise<JoinedOrganization> {

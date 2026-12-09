@@ -256,3 +256,33 @@ func normalizeClaimToStrings(v interface{}) []string {
 	}
 	return nil
 }
+
+// OAuthEmailVerified reports whether the provider vouches that the signed-in
+// person controls the email it returned. Google answers in verified_email
+// (userinfo v2) and an OIDC provider in the email_verified claim; a provider
+// that leaves the claim out (Entra ID, for one) does not count, because its
+// email can be any address the directory lets a user type. GitHub only ever
+// returns a verified address: the public profile email must be verified, and
+// goth falls back to the primary verified one.
+func OAuthEmailVerified(provider string, rawData map[string]interface{}) bool {
+	switch provider {
+	case "github":
+		return true
+	case "google":
+		return claimIsTrue(rawData["verified_email"]) || claimIsTrue(rawData["email_verified"])
+	case "oidc":
+		return claimIsTrue(rawData["email_verified"])
+	}
+	return false
+}
+
+// claimIsTrue accepts the string form too: some providers send "true".
+func claimIsTrue(v interface{}) bool {
+	switch b := v.(type) {
+	case bool:
+		return b
+	case string:
+		return strings.EqualFold(b, "true")
+	}
+	return false
+}

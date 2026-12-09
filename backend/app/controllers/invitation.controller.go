@@ -152,9 +152,13 @@ func (c *invitationController) RevokeInvitation(ctx *gin.Context) {
 		return
 	}
 
-	err = transactional.InvitationRepository.Delete(tx, invitationId)
+	deleted, err := transactional.InvitationRepository.DeletePending(tx, invitationId)
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to revoke invitation: %w", err))
+		return
+	}
+	if !deleted {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "The invitation has already been accepted. Remove the member instead."})
 		return
 	}
 
@@ -284,19 +288,13 @@ func (c *invitationController) AcceptInvitation(ctx *gin.Context) {
 		return
 	}
 
-	_, err = transactional.OrganizationRepository.AddUser(tx, invitation.OrganizationId, user.Id, invitation.Role)
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to add user to organization: %w", err))
+	// The token reached this address, which proves the new account's email.
+	if err := transactional.UserRepository.MarkEmailVerified(tx, user.Id, invitation.Email); err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to record the verified email: %w", err))
 		return
 	}
 
-	now := time.Now()
-	invitation.AcceptedAt = &now
-	invitation.Status = "accepted"
-
-	err = transactional.InvitationRepository.Update(tx, invitation)
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to update invitation: %w", err))
+	if !joinInvitedOrganization(ctx, tx, invitation, user.Id) {
 		return
 	}
 
@@ -351,6 +349,11 @@ func (c *invitationController) AcceptExistingUser(ctx *gin.Context) {
 		return
 	}
 
+	if err := transactional.UserRepository.MarkEmailVerified(tx, userId, invitation.Email); err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to record the verified email: %w", err))
+		return
+	}
+
 	if !joinInvitedOrganization(ctx, tx, invitation, userId) {
 		return
 	}
@@ -385,27 +388,39 @@ func joinInvitedOrganization(ctx *gin.Context, tx *sql.Tx, invitation *models.In
 		return false
 	}
 
-	now := time.Now()
-	invitation.AcceptedAt = &now
-	invitation.Status = "accepted"
-
-	if err := transactional.InvitationRepository.Update(tx, invitation); err != nil {
+	// The membership is only kept when this request is the one that moved the
+	// invitation out of pending: a concurrent revoke or accept that won makes
+	// this a 410, and the non-2xx status rolls the membership back.
+	accepted, err := transactional.InvitationRepository.MarkAccepted(tx, invitation.Id)
+	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to update invitation: %w", err))
+		return false
+	}
+	if !accepted {
+		ctx.JSON(http.StatusGone, gin.H{"error": "Invitation has already been used or revoked"})
 		return false
 	}
 	return true
 }
 
 // invitationEmailVerified decides whether an account may see and accept the
-// invitations addressed to its email without the emailed token. A provider
-// login proves the address. Self-hosted accounts are created only by the first
-// registration, an invitation token or SSO, while cloud registration does not
-// confirm the address, so a cloud password account must use the emailed link.
+// invitations addressed to its email without the emailed token. Only a recorded
+// proof counts (a provider that vouched for the address, an invitation or
+// password reset link that reached it): registration never confirms the
+// address, and a provider login alone does not either, since an OIDC provider
+// can return an address nobody verified.
 func invitationEmailVerified(user *models.User) bool {
-	if user.OauthProvider != nil && *user.OauthProvider != "" {
-		return true
+	return user.EmailVerifiedAt != nil
+}
+
+// canCreateOrganization mirrors the checks of the organization-creating
+// endpoints: self-hosted allows a single organization.
+func canCreateOrganization(tx *sql.Tx) (bool, error) {
+	if config.Config.CloudMode == "true" {
+		return true, nil
 	}
-	return config.Config.CloudMode != "true"
+	hasOrg, err := transactional.OrganizationRepository.HasOrganizations(tx)
+	return !hasOrg, err
 }
 
 func pendingInvitationsFor(tx *sql.Tx, email string) ([]*models.PendingInvitation, error) {
@@ -438,17 +453,24 @@ func (c *invitationController) ListMine(ctx *gin.Context) {
 		ctx.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
-	if !invitationEmailVerified(user) {
-		ctx.JSON(http.StatusOK, []*models.PendingInvitation{})
+	canCreate, err := canCreateOrganization(tx)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to count organizations: %w", err))
 		return
 	}
 
-	invitations, err := pendingInvitationsFor(tx, user.Email)
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load invitations: %w", err))
-		return
+	invitations := []*models.PendingInvitation{}
+	if invitationEmailVerified(user) {
+		invitations, err = pendingInvitationsFor(tx, user.Email)
+		if err != nil {
+			ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to load invitations: %w", err))
+			return
+		}
 	}
-	ctx.JSON(http.StatusOK, invitations)
+	ctx.JSON(http.StatusOK, gin.H{
+		"invitations":           invitations,
+		"canCreateOrganization": canCreate,
+	})
 }
 
 func (c *invitationController) AcceptMine(ctx *gin.Context) {

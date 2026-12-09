@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
@@ -42,9 +43,20 @@ func (f invitationFixture) invite(t *testing.T, email string, expiresAt time.Tim
 	return invitation
 }
 
+// verifiedUser is an account whose address was proved, the way a provider that
+// vouches for it, an invitation link or a password reset link records it.
+func (f invitationFixture) verifiedUser(t *testing.T, email string) int {
+	t.Helper()
+	userId := f.passwordUser(t, email)
+	if err := transactional.UserRepository.MarkEmailVerified(f.tx, userId, email); err != nil {
+		t.Fatalf("mark verified: %v", err)
+	}
+	return userId
+}
+
 func (f invitationFixture) oauthUser(t *testing.T, email string) int {
 	t.Helper()
-	user, err := transactional.UserRepository.CreateOAuth(f.tx, email, "Invitee", "google", "google-"+email, "")
+	user, err := transactional.UserRepository.CreateOAuth(f.tx, email, "Invitee", "oidc", "oidc-"+email, "")
 	if err != nil {
 		t.Fatalf("create oauth user: %v", err)
 	}
@@ -60,18 +72,23 @@ func (f invitationFixture) passwordUser(t *testing.T, email string) int {
 	return user.Id
 }
 
-func listMyInvitations(t *testing.T, tx *sql.Tx, userId int) []models.PendingInvitation {
+type myInvitations struct {
+	Invitations           []models.PendingInvitation `json:"invitations"`
+	CanCreateOrganization bool                       `json:"canCreateOrganization"`
+}
+
+func listMyInvitations(t *testing.T, tx *sql.Tx, userId int) myInvitations {
 	t.Helper()
 	c, recorder := newControllerTestContext(t, tx, userId, "GET", "/me/invitations", "")
 	InvitationController.ListMine(c)
 	if recorder.Code != 200 {
 		t.Fatalf("expected 200, got %d (%s)", recorder.Code, recorder.Body.String())
 	}
-	var invitations []models.PendingInvitation
-	if err := json.Unmarshal(recorder.Body.Bytes(), &invitations); err != nil {
+	var mine myInvitations
+	if err := json.Unmarshal(recorder.Body.Bytes(), &mine); err != nil {
 		t.Fatalf("decode %q: %v", recorder.Body.String(), err)
 	}
-	return invitations
+	return mine
 }
 
 func acceptMyInvitation(t *testing.T, tx *sql.Tx, userId, invitationId int) (int, map[string]any) {
@@ -89,29 +106,52 @@ func acceptMyInvitation(t *testing.T, tx *sql.Tx, userId, invitationId int) (int
 	return recorder.Code, payload
 }
 
+func revokeInvitation(t *testing.T, f invitationFixture, invitationId int) int {
+	t.Helper()
+	id := strconv.Itoa(invitationId)
+	c, recorder := newControllerTestContext(t, f.tx, f.inviter, "DELETE", "/organizations/x/invitations/"+id, "")
+	c.Params = gin.Params{{Key: "id", Value: id}}
+	c.Set(middleware.OrganizationIdContextKey, f.orgId)
+	InvitationController.RevokeInvitation(c)
+	return recorder.Code
+}
+
 func TestListMyInvitationsShowsOnlyUsablePendingOnes(t *testing.T) {
 	setCloudMode(t, false)
 	f := newInvitationFixture(t)
-	userId := f.passwordUser(t, "invitee@example.com")
+	userId := f.verifiedUser(t, "invitee@example.com")
 
 	want := f.invite(t, "Invitee@Example.com", time.Now().Add(24*time.Hour))
 	f.invite(t, "invitee@example.com", time.Now().Add(-time.Hour))
 	f.invite(t, "someone-else@example.com", time.Now().Add(24*time.Hour))
 
-	invitations := listMyInvitations(t, f.tx, userId)
-	if len(invitations) != 1 {
-		t.Fatalf("expected 1 invitation, got %+v", invitations)
+	mine := listMyInvitations(t, f.tx, userId)
+	if len(mine.Invitations) != 1 {
+		t.Fatalf("expected 1 invitation, got %+v", mine.Invitations)
 	}
-	got := invitations[0]
+	got := mine.Invitations[0]
 	if got.Id != want.Id || got.OrganizationName != "Acme" || got.InviterName != "Test User" || got.Role != "user" {
 		t.Errorf("unexpected invitation: %+v", got)
+	}
+	if mine.CanCreateOrganization {
+		t.Error("self-hosted with an organization must not offer creating another")
+	}
+}
+
+func TestCloudOffersCreatingAnOrganization(t *testing.T) {
+	setCloudMode(t, true)
+	f := newInvitationFixture(t)
+	userId := f.verifiedUser(t, "invitee@example.com")
+
+	if !listMyInvitations(t, f.tx, userId).CanCreateOrganization {
+		t.Error("cloud must offer creating an organization")
 	}
 }
 
 func TestAcceptMyInvitationJoinsTheOrganization(t *testing.T) {
 	setCloudMode(t, true)
 	f := newInvitationFixture(t)
-	userId := f.oauthUser(t, "invitee@example.com")
+	userId := f.verifiedUser(t, "invitee@example.com")
 	invitation := f.invite(t, "invitee@example.com", time.Now().Add(24*time.Hour))
 
 	status, payload := acceptMyInvitation(t, f.tx, userId, invitation.Id)
@@ -129,7 +169,7 @@ func TestAcceptMyInvitationJoinsTheOrganization(t *testing.T) {
 	if role != "user" {
 		t.Errorf("expected role user, got %q", role)
 	}
-	if left := listMyInvitations(t, f.tx, userId); len(left) != 0 {
+	if left := listMyInvitations(t, f.tx, userId).Invitations; len(left) != 0 {
 		t.Errorf("accepted invitation still listed: %+v", left)
 	}
 
@@ -137,12 +177,15 @@ func TestAcceptMyInvitationJoinsTheOrganization(t *testing.T) {
 	if status != 410 {
 		t.Errorf("expected 410 accepting twice, got %d", status)
 	}
+	if status := revokeInvitation(t, f, invitation.Id); status != 409 {
+		t.Errorf("expected 409 revoking an accepted invitation, got %d", status)
+	}
 }
 
 func TestAcceptMyInvitationRefusesAnotherAddress(t *testing.T) {
 	setCloudMode(t, false)
 	f := newInvitationFixture(t)
-	userId := f.passwordUser(t, "invitee@example.com")
+	userId := f.verifiedUser(t, "invitee@example.com")
 	invitation := f.invite(t, "someone-else@example.com", time.Now().Add(24*time.Hour))
 
 	if status, _ := acceptMyInvitation(t, f.tx, userId, invitation.Id); status != 404 {
@@ -150,16 +193,77 @@ func TestAcceptMyInvitationRefusesAnotherAddress(t *testing.T) {
 	}
 }
 
-func TestCloudPasswordAccountMustUseTheEmailedLink(t *testing.T) {
-	setCloudMode(t, true)
+// Neither registering an address nor signing in through a provider that does
+// not vouch for it (an OIDC login without email_verified) proves the address.
+func TestUnverifiedAccountsMustUseTheEmailedLink(t *testing.T) {
+	for _, cloud := range []bool{false, true} {
+		setCloudMode(t, cloud)
+		f := newInvitationFixture(t)
+		for _, userId := range []int{f.passwordUser(t, "invitee@example.com"), f.oauthUser(t, "sso-invitee@example.com")} {
+			user, err := transactional.UserRepository.FindById(f.tx, userId)
+			if err != nil {
+				t.Fatalf("load user: %v", err)
+			}
+			invitation := f.invite(t, user.Email, time.Now().Add(24*time.Hour))
+
+			if invitations := listMyInvitations(t, f.tx, userId).Invitations; len(invitations) != 0 {
+				t.Errorf("cloud=%v %s: expected no invitations for an unconfirmed address, got %+v", cloud, user.Email, invitations)
+			}
+			if status, _ := acceptMyInvitation(t, f.tx, userId, invitation.Id); status != 404 {
+				t.Errorf("cloud=%v %s: expected 404, got %d", cloud, user.Email, status)
+			}
+		}
+	}
+}
+
+func TestMarkEmailVerifiedIgnoresAnotherAddress(t *testing.T) {
 	f := newInvitationFixture(t)
 	userId := f.passwordUser(t, "invitee@example.com")
+
+	if err := transactional.UserRepository.MarkEmailVerified(f.tx, userId, "attacker@example.com"); err != nil {
+		t.Fatalf("mark verified: %v", err)
+	}
+	user, err := transactional.UserRepository.FindById(f.tx, userId)
+	if err != nil {
+		t.Fatalf("load user: %v", err)
+	}
+	if user.EmailVerifiedAt != nil {
+		t.Error("a proof for another address must not verify the account")
+	}
+
+	if err := transactional.UserRepository.MarkEmailVerified(f.tx, userId, "INVITEE@example.com"); err != nil {
+		t.Fatalf("mark verified: %v", err)
+	}
+	user, err = transactional.UserRepository.FindById(f.tx, userId)
+	if err != nil {
+		t.Fatalf("load user: %v", err)
+	}
+	if user.EmailVerifiedAt == nil {
+		t.Error("a proof for the account's own address must verify it")
+	}
+}
+
+// A revoke that lands between the accept's read and its write must win: the
+// accept answers 410 instead of granting a membership for a revoked invitation.
+func TestJoinRefusesAnInvitationRevokedMeanwhile(t *testing.T) {
+	setCloudMode(t, true)
+	f := newInvitationFixture(t)
+	userId := f.verifiedUser(t, "invitee@example.com")
 	invitation := f.invite(t, "invitee@example.com", time.Now().Add(24*time.Hour))
 
-	if invitations := listMyInvitations(t, f.tx, userId); len(invitations) != 0 {
-		t.Errorf("expected no invitations for an unconfirmed address, got %+v", invitations)
+	read, err := transactional.InvitationRepository.FindById(f.tx, invitation.Id)
+	if err != nil {
+		t.Fatalf("load invitation: %v", err)
 	}
-	if status, _ := acceptMyInvitation(t, f.tx, userId, invitation.Id); status != 404 {
-		t.Errorf("expected 404, got %d", status)
+	if status := revokeInvitation(t, f, invitation.Id); status != 200 {
+		t.Fatalf("expected 200 revoking, got %d", status)
+	}
+
+	c, recorder := newControllerTestContext(t, f.tx, userId, "POST", "/me/invitations/x/accept", "")
+	if joinInvitedOrganization(c, f.tx, read, userId) {
+		t.Fatal("join succeeded for a revoked invitation")
+	}
+	if recorder.Code != 410 {
+		t.Errorf("expected 410, got %d", recorder.Code)
 	}
 }

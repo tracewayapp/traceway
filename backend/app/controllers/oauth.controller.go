@@ -107,6 +107,13 @@ func (a oauthController) Callback(c *gin.Context) {
 
 	tx := db.GetTx(c)
 
+	if services.OAuthEmailVerified(provider, gothUser.RawData) {
+		if err := transactional.UserRepository.MarkEmailVerified(tx, user.Id, gothUser.Email); err != nil {
+			c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("OAuth callback: record verified email: %w", err))
+			return
+		}
+	}
+
 	var mappedRole string
 	if provider == "oidc" && services.OAuthService.OIDCRoleClaimEnabled() {
 		mappedRole = services.OAuthService.ResolveRole(gothUser.RawData)
@@ -196,15 +203,21 @@ func (a oauthController) findOrCreateUser(c *gin.Context, provider string, gothU
 			return nil, err
 		}
 		if hasOrg {
-			invitations, err := pendingInvitationsFor(tracewayTx, gothUser.Email)
-			if err != nil {
-				c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("OAuth callback: load invitations: %w", err))
-				return nil, err
-			}
 			// An invited user who signs in with SSO instead of following the
 			// emailed link gets an account, then picks the invitation up on
-			// finish-setup.
-			if len(invitations) == 0 {
+			// finish-setup. Only when the provider vouches for the address:
+			// otherwise anyone the provider lets type an invited address would
+			// get in.
+			invited := false
+			if services.OAuthEmailVerified(provider, gothUser.RawData) {
+				invitations, err := pendingInvitationsFor(tracewayTx, gothUser.Email)
+				if err != nil {
+					c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("OAuth callback: load invitations: %w", err))
+					return nil, err
+				}
+				invited = len(invitations) > 0
+			}
+			if !invited {
 				a.redirectError(c, "invite_required")
 				return nil, errors.New("invite required")
 			}

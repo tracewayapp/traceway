@@ -14,7 +14,7 @@ import (
 
 type userRepository struct{}
 
-const userColumns = "id, email, name, password, created_at, oauth_provider, oauth_user_id, avatar_url"
+const userColumns = "id, email, name, password, created_at, oauth_provider, oauth_user_id, avatar_url, email_verified_at"
 
 func (r *userRepository) FindByEmail(tx *sql.Tx, email string) (*models.User, error) {
 	return lit.SelectSingleNamed[models.User](
@@ -104,6 +104,26 @@ func (r *userRepository) LinkOAuth(tx *sql.Tx, userId int, provider, providerUse
 		return err
 	}
 	return lit.UpdateNative(tx, q, a...)
+}
+
+// MarkEmailVerified records that the account's owner proved control of email.
+// It changes nothing when email is not the account's address, so a proof for
+// another address (a provider that reports a different email) never counts.
+func (r *userRepository) MarkEmailVerified(tx *sql.Tx, userId int, email string) error {
+	q, a, err := lit.ParseNamedQuery(
+		db.Driver,
+		"UPDATE users SET email_verified_at = :now WHERE id = :id AND LOWER(email) = LOWER(:email) AND email_verified_at IS NULL",
+		lit.P{
+			"now":   time.Now().UTC(),
+			"id":    userId,
+			"email": email,
+		},
+	)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(q, a...)
+	return err
 }
 
 func nullIfEmpty(s string) any {

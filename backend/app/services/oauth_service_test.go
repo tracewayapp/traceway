@@ -235,3 +235,28 @@ func deepEqual(a, b interface{}) bool {
 	}
 	return a == b
 }
+
+func TestOAuthEmailVerified(t *testing.T) {
+	cases := []struct {
+		provider string
+		raw      map[string]interface{}
+		want     bool
+	}{
+		{"github", map[string]interface{}{}, true},
+		{"google", map[string]interface{}{"verified_email": true}, true},
+		{"google", map[string]interface{}{"verified_email": false}, false},
+		{"google", map[string]interface{}{}, false},
+		{"oidc", map[string]interface{}{"email_verified": true}, true},
+		{"oidc", map[string]interface{}{"email_verified": "true"}, true},
+		{"oidc", map[string]interface{}{"email_verified": false}, false},
+		{"oidc", map[string]interface{}{"email_verified": "false"}, false},
+		{"oidc", map[string]interface{}{}, false},
+		{"oidc", nil, false},
+		{"unknown", map[string]interface{}{"email_verified": true}, false},
+	}
+	for _, tc := range cases {
+		if got := OAuthEmailVerified(tc.provider, tc.raw); got != tc.want {
+			t.Errorf("OAuthEmailVerified(%q, %v) = %v, want %v", tc.provider, tc.raw, got, tc.want)
+		}
+	}
+}

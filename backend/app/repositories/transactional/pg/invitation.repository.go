@@ -60,17 +60,44 @@ func (r *invitationRepository) FindByOrganization(tx *sql.Tx, organizationId int
 	)
 }
 
-func (r *invitationRepository) Update(tx *sql.Tx, invitation *models.Invitation) error {
-	return lit.UpdateNamed[models.Invitation](
-		tx,
-		invitation,
-		"id = :id",
-		lit.P{"id": invitation.Id},
+// MarkAccepted moves a pending invitation to accepted and reports whether it
+// did. A revoke or a second accept that got there first leaves no pending row,
+// so the caller must refuse the join instead of granting a membership for an
+// invitation that no longer exists.
+func (r *invitationRepository) MarkAccepted(tx *sql.Tx, id int) (bool, error) {
+	q, a, err := lit.ParseNamedQuery(
+		db.Driver,
+		"UPDATE invitations SET status = 'accepted', accepted_at = :now WHERE id = :id AND status = 'pending'",
+		lit.P{"now": time.Now().UTC(), "id": id},
 	)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(q, a...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
-func (r *invitationRepository) Delete(tx *sql.Tx, id int) error {
-	return lit.DeleteNamed(db.Driver, tx, "DELETE FROM invitations WHERE id = :id", lit.P{"id": id})
+// DeletePending revokes an invitation only while nobody has accepted it, so an
+// admin is told when the invitation already granted a membership.
+func (r *invitationRepository) DeletePending(tx *sql.Tx, id int) (bool, error) {
+	q, a, err := lit.ParseNamedQuery(
+		db.Driver,
+		"DELETE FROM invitations WHERE id = :id AND status = 'pending'",
+		lit.P{"id": id},
+	)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(q, a...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (r *invitationRepository) HasPendingInvitation(tx *sql.Tx, email string, organizationId int) (bool, error) {

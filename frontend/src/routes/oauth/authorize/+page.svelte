@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { gotoHref } from '$lib/utils/navigation';
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		Card,
@@ -73,11 +73,8 @@
 
 	const isClaudeCode = $derived(/claude code/i.test(clientName));
 
-	// Shortens the code in the terminal mock only; the copied text is always whole.
-	const redirectPreview = $derived(redirectTo.replace(/(code=[^&]{6})[^&]*/, '$1…'));
-
 	let copied = $state(false);
-	let showRedirectText = $state(false);
+	let copySelected = $state(false);
 	let redirectTextarea = $state<HTMLTextAreaElement | null>(null);
 
 	async function copyRedirect() {
@@ -86,8 +83,7 @@
 			copied = true;
 		} catch {
 			// The clipboard API is missing on plain-http self-hosted instances.
-			showRedirectText = true;
-			await tick();
+			copySelected = true;
 			redirectTextarea?.select();
 		}
 	}
@@ -267,48 +263,46 @@
 						<div class="rounded-full bg-green-100 p-2 dark:bg-green-950">
 							<Check class="h-6 w-6 text-green-600" />
 						</div>
-						<p class="text-lg font-medium">Approved. Finish in your terminal</p>
+						<p class="text-lg font-medium">Approved. One step left</p>
 						<p class="text-sm text-muted-foreground">
-							<strong>{clientName}</strong> is waiting in the terminal where you started the login. Copy
-							the text below and paste it there.
+							Copy this redirect URL and paste it into the terminal where <strong
+								>{clientName}</strong
+							>
+							{isClaudeCode ? 'asks "Or paste the redirect URL here:"' : 'asks for it'}.
 						</p>
 					</div>
-					<div
-						class="overflow-hidden rounded-md bg-[#0f1420] p-3 font-mono text-xs leading-relaxed text-[#dfe6f5]"
-						aria-hidden="true"
-					>
-						<span class="text-[#7c869c]"
-							>{isClaudeCode ? 'Or paste the redirect URL here:' : 'Paste the redirect URL:'}</span
-						>
-						<span class="break-all text-[#4fd39a]">{redirectPreview}</span><span
-							class="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse bg-[#dfe6f5] motion-reduce:animate-none"
-						></span>
-					</div>
-					<Button variant="success" class="w-full" onclick={copyRedirect}>
-						{#if copied}
-							<Check class="mr-2 h-4 w-4" />
-							Copied. Paste it in your terminal
-						{:else}
-							<Copy class="mr-2 h-4 w-4" />
-							Copy text to paste
-						{/if}
-					</Button>
-					<p class="text-center text-xs text-muted-foreground">
-						Don't open it in this browser: it points at the machine running the agent. It holds a
-						one-time code that works for 5 minutes, only for the login you started.
-					</p>
-					<details bind:open={showRedirectText} class="text-xs text-muted-foreground">
-						<summary class="cursor-pointer text-center select-none">Copy did not work?</summary>
+					<div class="relative rounded-md border bg-muted/40">
 						<textarea
 							bind:this={redirectTextarea}
 							readonly
-							rows="4"
-							class="mt-2 w-full resize-none rounded-md border bg-muted/40 p-2 font-mono text-xs break-all text-foreground"
-							aria-label="Text to paste into the agent's terminal"
+							rows="3"
+							class="block w-full resize-none bg-transparent py-2 pr-11 pl-3 font-mono text-xs break-all focus:outline-none"
+							aria-label="Redirect URL to paste into the agent's terminal"
 							onfocus={(e) => e.currentTarget.select()}>{redirectTo}</textarea
 						>
-						Select all of it and copy it by hand.
-					</details>
+						<Button
+							variant="outline"
+							size="icon"
+							class="absolute top-1.5 right-1.5 size-8 bg-background"
+							title={copied ? 'Copied' : 'Copy redirect URL'}
+							onclick={copyRedirect}
+						>
+							{#if copied}
+								<Check class="h-4 w-4 text-green-600" />
+							{:else}
+								<Copy class="h-4 w-4" />
+							{/if}
+							<span class="sr-only">{copied ? 'Copied' : 'Copy redirect URL'}</span>
+						</Button>
+					</div>
+					<p class="text-center text-xs text-muted-foreground">
+						{#if copySelected}
+							Your browser blocked the copy button, so the text is selected: copy it by hand.
+						{:else}
+							Don't open it in this browser: it points at the machine running the agent. It holds a
+							one-time code that works for 5 minutes, only for the login you started.
+						{/if}
+					</p>
 					<p class="border-t pt-3 text-center text-xs text-muted-foreground">
 						Agent running on this computer?
 						<Button

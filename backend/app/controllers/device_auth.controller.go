@@ -114,6 +114,12 @@ func (c *deviceAuthController) Lookup(ctx *gin.Context) {
 		return
 	}
 
+	grantee, err := findAgentGrantee(ctx, middleware.GetUserId(ctx))
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("device lookup: %w", err))
+		return
+	}
+
 	ctx.JSON(http.StatusOK, models.DeviceLookupResponse{
 		UserCode:    da.UserCode,
 		Status:      da.Status,
@@ -121,6 +127,7 @@ func (c *deviceAuthController) Lookup(ctx *gin.Context) {
 		Scope:       authserver.DeviceClientScope(da.ClientId),
 		RequestedAt: da.CreatedAt,
 		ExpiresAt:   da.ExpiresAt,
+		Grantee:     grantee,
 	})
 }
 

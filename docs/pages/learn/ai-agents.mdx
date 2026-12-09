@@ -13,7 +13,7 @@ Every Traceway instance serves an MCP server at `/mcp`, so there is nothing to i
 | | What you do | How often |
 |---|---|---|
 | **1** | [Add the server](#step-1-add-the-server-to-your-mcp-client) to your MCP client | Once per client |
-| **2** | [Approve the connection](#step-2-approve-the-connection) in your browser | Once per client |
+| **2** | [Approve the connection](#step-2-approve-the-connection) in a browser, on any device | Once per client |
 
 After that you ask your agent in plain language. The [example prompts](#example-prompts) show what to type.
 
@@ -26,7 +26,10 @@ The client only needs the address of your instance followed by `/mcp`.
 
 ```bash
 claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp
+claude mcp login traceway --no-browser
 ```
+
+The second command prints the address of the approval page and waits for you to paste the result back. It works the same whether Claude Code runs on your laptop, over SSH or in a container, and you can open the address on any device, your phone included.
 
 </Tabs.Tab>
 <Tabs.Tab>
@@ -61,15 +64,29 @@ Replace `cloud.tracewayapp.com` with your own host if you self-host.
 
 ## Step 2: Approve the connection
 
-The server does not answer until you have logged the client in. On the first connection the client opens your browser on Traceway's **Authorize application** page. In Claude Code you start this yourself: run `/mcp`, select `traceway` and choose **Authenticate**.
+The server does not answer until you approve the client in a browser. Claude Code prints the address with `claude mcp login traceway --no-browser` (inside a session, `/mcp`, select `traceway` and choose **Authenticate**). Other clients open the page themselves on the first connection.
 
-1. Log in to Traceway if the page asks you to.
-2. Check that the page names the client you just added.
-3. Click **Approve**.
+1. Open the address and log in to Traceway if the page asks you to.
+2. Check the client name and the access it asks for: read only on `/mcp`, read and write on [`/mcp/write`](/learn/agent-write-access).
+3. Check **Signed in as**. The client acts as this account. If it is the wrong one, click **Not you?** and log in with the right account.
+4. Check the organizations. The login is not limited to one of them: the client reads every project of every organization in the list.
+5. Click **Approve**.
 
-<img src="/mcp/mcp-consent.png" alt="The Authorize application page: Claude Code is requesting access to your Traceway account. It will be able to read your projects' telemetry but not change anything. Approve and Deny buttons below" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} />
+<img src="/mcp/mcp-consent.png" alt="The Connect an AI agent page: Claude Code (traceway) wants read-only access to Traceway on your behalf. Signed in as Alex Morgan, alex@acme.com, with a Not you? link. It will reach every project of two organizations: Acme (Owner, 3 projects, Read) and Globex (Member, 2 projects, Read). Approve and Deny buttons below" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
 
-The browser returns to the client, which now holds a login of its own. It reads what you can read, in every project you are a member of, and it stays logged in for up to 90 days of inactivity.
+### Paste the redirect URL into the client
+
+Claude Code, and other clients that wait for the browser on `localhost`, receive the approval as a redirect URL. That address only opens when the browser runs on the same computer as the agent, so Traceway does not send you there on its own. It shows the URL instead:
+
+<img src="/mcp/mcp-paste-redirect.png" alt="Approved. One step left: copy this address and paste it into Claude Code (traceway) where it asks for the redirect URL. A box with http://localhost:59117/callback?code=...&state=..., a Copy redirect URL button, and below it a Send it to localhost:59117 instead button for an agent on the same computer" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
+
+Click **Copy redirect URL** and paste it where the client waits for it. In Claude Code that is the `Or paste the redirect URL here:` prompt. When the agent runs on the computer you are browsing on, **Send it to localhost** finishes the login without the paste.
+
+The URL holds a one-time code that expires after 5 minutes. It only works for the client that started this login, which keeps a secret of its own for the exchange (PKCE), so copying it from one device to another is safe.
+
+Clients that come back through a web address or their own app link, such as Cursor, skip this step: the page sends the browser back to them right away.
+
+The client now holds a login of its own. It reads what you can read, in every project of the organizations the page listed, and it stays logged in for up to 90 days of inactivity.
 
 ## Check that it works
 

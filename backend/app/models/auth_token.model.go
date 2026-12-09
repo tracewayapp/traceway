@@ -92,12 +92,13 @@ type DeviceApproveRequest struct {
 }
 
 type DeviceLookupResponse struct {
-	UserCode    string    `json:"user_code"`
-	Status      string    `json:"status"`
-	ClientName  string    `json:"clientName"`
-	Scope       string    `json:"scope"`
-	RequestedAt time.Time `json:"requestedAt"`
-	ExpiresAt   time.Time `json:"expiresAt"`
+	UserCode    string        `json:"user_code"`
+	Status      string        `json:"status"`
+	ClientName  string        `json:"clientName"`
+	Scope       string        `json:"scope"`
+	RequestedAt time.Time     `json:"requestedAt"`
+	ExpiresAt   time.Time     `json:"expiresAt"`
+	Grantee     *AgentGrantee `json:"grantee"`
 }
 
 type OauthClient struct {
@@ -154,7 +155,24 @@ type AuthorizeRedirectResponse struct {
 }
 
 type OauthClientLookupResponse struct {
-	ClientName string `json:"clientName"`
+	ClientName string        `json:"clientName"`
+	Grantee    *AgentGrantee `json:"grantee"`
+}
+
+// AgentGrantee is the account an agent login is approved on and the
+// organizations it will reach, so the consent pages can name both.
+type AgentGrantee struct {
+	Name          string                    `json:"name"`
+	Email         string                    `json:"email"`
+	Organizations []*AgentGrantOrganization `json:"organizations"`
+}
+
+type AgentGrantOrganization struct {
+	Id                int    `json:"id"`
+	Name              string `json:"name"`
+	Role              string `json:"role"`
+	AgentWriteEnabled bool   `json:"agentWriteEnabled"`
+	ProjectCount      int    `json:"projectCount"`
 }
 
 type CreatePATRequest struct {

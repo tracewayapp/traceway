@@ -16,6 +16,9 @@
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { CircleAlert, Check, ShieldCheck } from '@lucide/svelte';
+	import AgentGranteePanel, {
+		type AgentGrantee
+	} from '$lib/components/traceway/agent-grantee.svelte';
 	import { authState } from '$lib/state/auth.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
 
@@ -34,7 +37,12 @@
 
 	let status = $state<Status>('loading');
 	let error = $state('');
-	let info = $state<{ userCode: string; clientName: string; write: boolean } | null>(null);
+	let info = $state<{
+		userCode: string;
+		clientName: string;
+		write: boolean;
+		grantee: AgentGrantee | null;
+	} | null>(null);
 	let manualCode = $state('');
 
 	const userCode = $derived(page.url.searchParams.get('user_code'));
@@ -50,6 +58,11 @@
 	function loginRedirect() {
 		const target = `/device${userCode ? `?user_code=${encodeURIComponent(userCode)}` : ''}`;
 		gotoHref(`/login?returnTo=${encodeURIComponent(target)}`);
+	}
+
+	function switchAccount() {
+		authState.logout('explicit');
+		loginRedirect();
 	}
 
 	async function lookup(code: string) {
@@ -91,7 +104,8 @@
 			info = {
 				userCode: data.user_code,
 				clientName: data.clientName || 'a device',
-				write: data.scope === 'traceway:write'
+				write: data.scope === 'traceway:write',
+				grantee: data.grantee ?? null
 			};
 			status = 'confirm';
 		} catch {
@@ -158,7 +172,7 @@
 </script>
 
 <div class="flex min-h-screen w-full items-center justify-center px-4 py-8">
-	<Card class="w-[420px]">
+	<Card class="w-full max-w-[440px]">
 		<CardHeader>
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
@@ -197,10 +211,17 @@
 						<strong>{info.clientName}</strong> is requesting
 						{info.write ? 'read and write' : 'read-only'} access to your Traceway account.
 					</p>
+					{#if info.grantee}
+						<AgentGranteePanel
+							grantee={info.grantee}
+							write={info.write}
+							onSwitchAccount={switchAccount}
+						/>
+					{/if}
 					{#if info.write}
 						<WarningCallout title="This login can change data">
-							It can archive issues, acknowledge and resolve pages, snooze alerts and edit
-							post-mortems as you, in organizations where an admin turned on agent writes.
+							Where the list says read and write, it can archive issues, acknowledge and resolve
+							pages, snooze alerts and edit post-mortems as you.
 						</WarningCallout>
 					{/if}
 					<div class="py-4 text-center font-mono text-4xl font-semibold tracking-[0.3em]">

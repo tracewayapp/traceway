@@ -54,6 +54,16 @@ func (telemetryStore) Histograms(ctx context.Context, projectId uuid.UUID, name 
 	return telemetry.MetricHistogramRepository.Query(ctx, projectId, name, from, to, intervalMinutes, tagFilters, groupBy, maxGroups)
 }
 
+// Variables so that tests can reach them.
+var (
+	// maxMetadataSeries bounds the series a label or series lookup collects; past
+	// it the answer is cut short with a warning, as Prometheus' limit parameter does.
+	maxMetadataSeries = 100_000
+	// maxSamplesRead bounds the samples a query reads from storage, over all of
+	// its selectors.
+	maxSamplesRead = 5_000_000
+)
+
 // DefaultStore reads the configured telemetry backend.
 var DefaultStore Store = telemetryStore{}
 
@@ -62,12 +72,6 @@ const (
 	// {job="x"} on a project with thousands of metrics is refused instead of read.
 	maxMetricsPerSelector = 200
 	maxSeriesPerSelector  = 10_000
-	// maxMetadataSeries bounds the series a label or series lookup collects; past
-	// it the answer is cut short with a warning, as Prometheus' limit parameter does.
-	maxMetadataSeries = 100_000
-	// maxSamplesRead bounds the samples a query reads from storage, over all of
-	// its selectors.
-	maxSamplesRead = 5_000_000
 )
 
 // LimitError is a query that asks for more than a query may read.
@@ -364,15 +368,22 @@ func (q *querier) selectPoints(ctx context.Context, set *seriesSet, names []stri
 func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric models.DiscoveredMetric, from, to time.Time, step int, matchers []*labels.Matcher, seriesOnly bool) error {
 	keys := append([]string(nil), metric.TagKeys...)
 	sort.Strings(keys)
+	// A matcher is pushed down only when one tag of the metric can carry its label.
+	// With both host.name and host_name, a series may show either under host_name
+	// (see seriesLabels), so nothing is pushed down and matchAll decides.
 	filters := map[string]string{}
 	for _, m := range matchers {
 		if m.Type != labels.MatchEqual || m.Value == "" {
 			continue
 		}
+		var named []string
 		for _, key := range keys {
 			if key == m.Name || escapeName(key, false) == m.Name {
-				filters[key] = m.Value
+				named = append(named, key)
 			}
+		}
+		if len(named) == 1 {
+			filters[named[0]] = m.Value
 		}
 	}
 	intervalMinutes := max(step/60, 1)
@@ -382,9 +393,16 @@ func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric mo
 		intervalMinutes = max(int(to.Sub(from).Minutes())+1, 1)
 		maxGroups = maxMetadataSeries
 	} else {
+		// A histogram read keeps at most MaxTimeSeriesBuckets intervals per group
+		// (ClickHouse cuts the rows off past that, without saying so), so a long
+		// range at a short step is read at a wider interval.
+		perGroup := max(int(to.Sub(from)/(time.Duration(intervalMinutes)*time.Minute))+2, 1)
+		for perGroup > shared.MaxTimeSeriesBuckets {
+			intervalMinutes = max(intervalMinutes*perGroup/shared.MaxTimeSeriesBuckets, intervalMinutes+1)
+			perGroup = max(int(to.Sub(from)/(time.Duration(intervalMinutes)*time.Minute))+2, 1)
+		}
 		// Every group holds a histogram per interval, so the groups read are bounded
 		// by what is left of the sample budget before anything is loaded.
-		perGroup := max(int(to.Sub(from)/(time.Duration(intervalMinutes)*time.Minute))+2, 1)
 		maxGroups = min(maxGroups, q.remaining()/perGroup)
 		if maxGroups <= 0 {
 			return tooManySamples()
@@ -407,7 +425,11 @@ func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric mo
 	}
 	sort.Strings(groupKeys)
 
-	read := 0
+	// A histogram is charged by its size, as the engine counts it against
+	// MaxSamples, and the budget is checked while the histograms are built: each
+	// point is a copy of the running total with every bucket seen so far, so
+	// building them all first could take gigabytes.
+	read, budget := 0, q.remaining()
 	for _, groupKey := range groupKeys {
 		lset := q.seriesLabels(metric.Name, histogramGroupTags(keys, groupKey))
 		if !matchAll(matchers, lset) {
@@ -423,14 +445,15 @@ func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric mo
 		s := &series{lset: lset, hists: make([]histPoint, 0, len(points))}
 		for _, p := range points {
 			running.Merge(p.Hist)
+			h := nativeHistogram(running)
+			read += max(h.Size()/16, 1)
+			if read > budget {
+				return tooManySamples()
+			}
 			// Stamped at the end of its interval, like a rollup bucket of points.
-			s.hists = append(s.hists, histPoint{t: p.Timestamp.Add(interval).UnixMilli(), h: nativeHistogram(running)})
+			s.hists = append(s.hists, histPoint{t: p.Timestamp.Add(interval).UnixMilli(), h: h})
 		}
-		read += len(s.hists)
 		set.series = append(set.series, s)
-	}
-	if read > q.remaining() {
-		return tooManySamples()
 	}
 	q.spend(read)
 	return nil

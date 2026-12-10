@@ -375,14 +375,13 @@ func (c *prometheusAPIController) Series(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	series, err := promquery.Series(ctx, req)
+	series, warnings, err := promquery.Series(ctx, req)
 	if err != nil {
 		prometheusFailWith(ctx, err)
 		return
 	}
-	var warnings []string
 	if limit > 0 && len(series) > limit {
-		series, warnings = series[:limit], []string{"results truncated due to limit"}
+		series, warnings = series[:limit], append(warnings, "results truncated due to limit")
 	}
 	if series == nil {
 		series = []labels.Labels{}
@@ -399,13 +398,13 @@ func (c *prometheusAPIController) Labels(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	names, err := promquery.LabelNames(ctx, req)
+	names, warnings, err := promquery.LabelNames(ctx, req)
 	if err != nil {
 		prometheusFailWith(ctx, err)
 		return
 	}
-	names, warnings := limitStrings(names, limit)
-	prometheusSuccess(ctx, names, warnings, nil)
+	names, limited := limitStrings(names, limit)
+	prometheusSuccess(ctx, names, append(warnings, limited...), nil)
 }
 
 func (c *prometheusAPIController) LabelValues(ctx *gin.Context) {
@@ -423,13 +422,13 @@ func (c *prometheusAPIController) LabelValues(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	values, err := promquery.LabelValues(ctx, req, name)
+	values, warnings, err := promquery.LabelValues(ctx, req, name)
 	if err != nil {
 		prometheusFailWith(ctx, err)
 		return
 	}
-	values, warnings := limitStrings(values, limit)
-	prometheusSuccess(ctx, values, warnings, nil)
+	values, limited := limitStrings(values, limit)
+	prometheusSuccess(ctx, values, append(warnings, limited...), nil)
 }
 
 type prometheusMetadata struct {

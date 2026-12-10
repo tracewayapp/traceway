@@ -94,7 +94,13 @@ func (r *metricPointRepository) SelectSeries(ctx context.Context, projectId uuid
 	}
 	defer rows.Close()
 
-	collector := shared.NewSeriesCollector(sel.MaxSamples)
+	maxSamples := sel.MaxSamples
+	if sel.SeriesOnly {
+		// The LIMIT already bounds the series; one past MaxSamples tells the caller
+		// to cut the answer short.
+		maxSamples = 0
+	}
+	collector := shared.NewSeriesCollector(maxSamples)
 	for rows.Next() {
 		var name string
 		var tagsJSON *string

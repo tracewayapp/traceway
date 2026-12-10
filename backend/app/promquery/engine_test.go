@@ -37,6 +37,13 @@ type memStore struct {
 	// resolution, when set, overrides the step a read is served at.
 	resolution int
 	selects    []shared.SeriesSelect
+	// histogramReads records each histogram read's range and interval.
+	histogramReads []histogramRead
+}
+
+type histogramRead struct {
+	from, to        time.Time
+	intervalMinutes int
 }
 
 func (m *memStore) MetricNames(_ context.Context, _ uuid.UUID, _, _ time.Time) ([]string, error) {
@@ -120,6 +127,15 @@ func (m *memStore) SelectSeries(_ context.Context, _ uuid.UUID, sel shared.Serie
 			}
 			sort.Slice(samples, func(i, j int) bool { return samples[i].T < samples[j].T })
 		}
+		if sel.SeriesOnly {
+			if sel.MaxSamples > 0 && len(out) > sel.MaxSamples {
+				break
+			}
+			if len(samples) > 0 {
+				out = append(out, shared.SeriesSamples{Name: s.name, Tags: s.tags})
+			}
+			continue
+		}
 		total += len(samples)
 		if sel.MaxSamples > 0 && total > sel.MaxSamples {
 			return nil, shared.ErrTooManySamples
@@ -162,6 +178,7 @@ func (m *memStore) HistogramMetrics(_ context.Context, _ uuid.UUID, _, _ time.Ti
 }
 
 func (m *memStore) Histograms(_ context.Context, _ uuid.UUID, name string, from, to time.Time, intervalMinutes int, filters map[string]string, groupBy []string, _ int) (map[string][]shared.HistogramSeriesPoint, bool, error) {
+	m.histogramReads = append(m.histogramReads, histogramRead{from, to, intervalMinutes})
 	out := map[string][]shared.HistogramSeriesPoint{}
 	interval := time.Duration(intervalMinutes) * time.Minute
 	for _, h := range m.histograms {
@@ -326,6 +343,60 @@ func TestHistogramQuantileOfADistribution(t *testing.T) {
 	}
 }
 
+func TestAHistogramIsChargedByItsSize(t *testing.T) {
+	defer func(limit int) { maxSamplesRead = limit }(maxSamplesRead)
+	maxSamplesRead = 200
+	store := &memStore{}
+	for minute := 0; minute < 30; minute++ {
+		h := shared.NewHistogram()
+		for i := 1; i <= 100; i++ {
+			h.Observe(float64(i*10), 1)
+		}
+		store.histograms = append(store.histograms, memHistogram{name: "browser.web_vital.lcp", at: t0.Add(time.Duration(minute) * time.Minute), hist: h})
+	}
+	// Thirty histograms of about fifty buckets each are far more than 200 samples.
+	err := Run(context.Background(), Request{Query: `browser_web_vital_lcp[30m]`, Start: t0.Add(30 * time.Minute), End: t0.Add(30 * time.Minute), Store: store}, func(Result) error { return nil })
+	var limit *LimitError
+	if !errors.As(err, &limit) {
+		t.Fatalf("want a LimitError, got %v", err)
+	}
+}
+
+func TestALongHistogramReadKeepsToTheIntervalsAGroupMayHold(t *testing.T) {
+	store := &memStore{}
+	h := shared.NewHistogram()
+	h.Observe(10, 1)
+	store.histograms = append(store.histograms, memHistogram{name: "browser.web_vital.lcp", at: t0, hist: h})
+	end := t0.Add(72 * time.Hour)
+	err := Run(context.Background(), Request{Query: `sum(rate(browser_web_vital_lcp[5m]))`, Start: t0, End: end, Step: time.Minute, Store: store}, func(Result) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.histogramReads) == 0 {
+		t.Fatal("no histogram read")
+	}
+	for _, r := range store.histogramReads {
+		if intervals := int(r.to.Sub(r.from)/(time.Duration(r.intervalMinutes)*time.Minute)) + 1; intervals > shared.MaxTimeSeriesBuckets {
+			t.Fatalf("a read of %s at %d minutes holds %d intervals per group", r.to.Sub(r.from), r.intervalMinutes, intervals)
+		}
+	}
+}
+
+func TestAHistogramMatcherFindsEitherSpellingOfATag(t *testing.T) {
+	store := &memStore{}
+	for minute := 0; minute < 10; minute++ {
+		for _, tags := range []map[string]string{{"host.name": "a", "host_name": "", "region": "x"}, {"host.name": "", "host_name": "a", "region": "y"}} {
+			h := shared.NewHistogram()
+			h.Observe(10, 1)
+			store.histograms = append(store.histograms, memHistogram{name: "lat", tags: tags, at: t0.Add(time.Duration(minute) * time.Minute), hist: h})
+		}
+	}
+	v := instant(t, store, `sum(increase(lat{host_name="a"}[10m]))`, t0.Add(10*time.Minute), nil)
+	if len(v) != 1 || v[0].H == nil || v[0].H.Count < 15 {
+		t.Fatalf("both series show host_name=a and must both be read: %v", v)
+	}
+}
+
 func TestNativeHistogramBucketsMatchTheStoredScale(t *testing.T) {
 	h := shared.NewHistogram()
 	h.Observe(3, 1)
@@ -450,19 +521,36 @@ func TestSeriesAndLabels(t *testing.T) {
 		gauge("cpu", map[string]string{"host.name": "h"}, 1),
 	}}
 	req := SeriesRequest{Store: store, Start: t0, End: t0.Add(time.Hour)}
-	names, err := LabelValues(context.Background(), req, labels.MetricName)
+	names, _, err := LabelValues(context.Background(), req, labels.MetricName)
 	if err != nil || strings.Join(names, ",") != "cpu,queue.depth" {
 		t.Fatalf("%v %v", names, err)
 	}
-	labelNames, err := LabelNames(context.Background(), req)
+	labelNames, _, err := LabelNames(context.Background(), req)
 	if err != nil || strings.Join(labelNames, ",") != "__name__,host.name,server_name" {
 		t.Fatalf("%v %v", labelNames, err)
 	}
 	ms, _ := ParseMatchers(`queue_depth`)
 	req.Matchers = [][]*labels.Matcher{ms}
-	series, err := Series(context.Background(), req)
+	series, _, err := Series(context.Background(), req)
 	if err != nil || len(series) != 2 || series[0].Get("server_name") != "a" {
 		t.Fatalf("%v %v", series, err)
+	}
+}
+
+func TestALabelLookupPastTheSeriesLimitIsCutShortWithAWarning(t *testing.T) {
+	defer func(limit int) { maxMetadataSeries = limit }(maxMetadataSeries)
+	maxMetadataSeries = 2
+	store := &memStore{points: []memSeries{
+		gauge("queue.depth", map[string]string{"server_name": "a"}, 1),
+		gauge("queue.depth", map[string]string{"server_name": "b"}, 1),
+		gauge("queue.depth", map[string]string{"server_name": "c"}, 1),
+	}}
+	values, warnings, err := LabelValues(context.Background(), SeriesRequest{Store: store, Start: t0, End: t0.Add(time.Hour)}, "server_name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(values, ",") != "a,b" || len(warnings) != 1 || !strings.Contains(warnings[0], "more than 2 series") {
+		t.Fatalf("values %v, warnings %v", values, warnings)
 	}
 }
 
@@ -492,7 +580,7 @@ func TestATagSpelledLikeTheLabelWinsOverOneThatEscapesToIt(t *testing.T) {
 
 func TestLabelValuesOfAnEscapedLabel(t *testing.T) {
 	store := &memStore{points: []memSeries{gauge("cpu", map[string]string{"host.name": "h"}, 1)}}
-	values, err := LabelValues(context.Background(), SeriesRequest{Store: store, Start: t0, End: t0.Add(time.Hour)}, "host_name")
+	values, _, err := LabelValues(context.Background(), SeriesRequest{Store: store, Start: t0, End: t0.Add(time.Hour)}, "host_name")
 	if err != nil || strings.Join(values, ",") != "h" {
 		t.Fatalf("%v %v", values, err)
 	}

@@ -38,7 +38,9 @@ type SeriesSelect struct {
 	Pick       SeriesPick
 	MaxSamples int
 	// SeriesOnly returns each matching series once with no samples, for a lookup
-	// of what labels exist. MaxSamples then bounds the series.
+	// of what labels exist. MaxSamples then bounds the series: up to MaxSamples+1
+	// are returned, never ErrTooManySamples, so the caller can answer with the
+	// first MaxSamples and say the answer was cut short.
 	SeriesOnly bool
 }
 

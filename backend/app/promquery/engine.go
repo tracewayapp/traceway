@@ -17,6 +17,7 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
 	"github.com/prometheus/prometheus/promql/parser"
+	"github.com/prometheus/prometheus/util/annotations"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 )
 
@@ -302,14 +303,15 @@ type SeriesRequest struct {
 	Store    Store
 }
 
-// Series returns the label sets of the matching series, sorted.
-func Series(ctx context.Context, req SeriesRequest) ([]labels.Labels, error) {
+// Series returns the label sets of the matching series, sorted, and warnings
+// such as an answer cut short.
+func Series(ctx context.Context, req SeriesRequest) ([]labels.Labels, []string, error) {
 	return readSeries(ctx, req)
 }
 
 // readSeries reads the matching series. A label named in asked is shown under that
 // spelling, as a query that writes it would show it.
-func readSeries(ctx context.Context, req SeriesRequest, asked ...string) ([]labels.Labels, error) {
+func readSeries(ctx context.Context, req SeriesRequest, asked ...string) ([]labels.Labels, []string, error) {
 	store := req.Store
 	if store == nil {
 		store = DefaultStore
@@ -336,11 +338,13 @@ func readSeries(ctx context.Context, req SeriesRequest, asked ...string) ([]labe
 	}
 	seen := map[string]bool{}
 	var out []labels.Labels
+	var warnings annotations.Annotations
 	for _, ms := range sets {
 		set, err := q.labelSeries(ctx, ms)
 		if err != nil {
-			return nil, classify(ctx, err)
+			return nil, nil, classify(ctx, err)
 		}
+		warnings.Merge(set.warnings)
 		for _, s := range set.series {
 			key := s.lset.String()
 			if !seen[key] {
@@ -350,27 +354,29 @@ func readSeries(ctx context.Context, req SeriesRequest, asked ...string) ([]labe
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return labels.Compare(out[i], out[j]) < 0 })
-	return out, nil
+	warningText, _ := warnings.AsStrings("", 10, 0)
+	return out, warningText, nil
 }
 
-// LabelNames returns the label names of the matching series, sorted.
-func LabelNames(ctx context.Context, req SeriesRequest) ([]string, error) {
-	series, err := Series(ctx, req)
+// LabelNames returns the label names of the matching series, sorted, and warnings.
+func LabelNames(ctx context.Context, req SeriesRequest) ([]string, []string, error) {
+	series, warnings, err := Series(ctx, req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	seen := map[string]bool{}
 	for _, s := range series {
 		s.Range(func(l labels.Label) { seen[l.Name] = true })
 	}
-	return limitSorted(seen, nil), nil
+	return limitSorted(seen, nil), warnings, nil
 }
 
-// LabelValues returns the values of one label over the matching series, sorted.
-func LabelValues(ctx context.Context, req SeriesRequest, name string) ([]string, error) {
-	series, err := readSeries(ctx, req, name)
+// LabelValues returns the values of one label over the matching series, sorted,
+// and warnings.
+func LabelValues(ctx context.Context, req SeriesRequest, name string) ([]string, []string, error) {
+	series, warnings, err := readSeries(ctx, req, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	seen := map[string]bool{}
 	for _, s := range series {
@@ -378,7 +384,7 @@ func LabelValues(ctx context.Context, req SeriesRequest, name string) ([]string,
 			seen[v] = true
 		}
 	}
-	return limitSorted(seen, nil), nil
+	return limitSorted(seen, nil), warnings, nil
 }
 
 // ParseMatchers parses one match[] selector.

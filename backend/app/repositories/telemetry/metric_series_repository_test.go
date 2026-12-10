@@ -111,6 +111,13 @@ func testSelectSeries(t *testing.T) {
 	if err != nil || len(only) != 3 {
 		t.Fatalf("series only must list each series once: %+v %v", only, err)
 	}
+
+	// Past the limit a series lookup is cut short, not refused: one series more
+	// than asked tells the caller to say so.
+	only, err = MetricPointRepository.SelectSeries(ctx, projectId, shared.SeriesSelect{Names: []string{"http.requests", "queue.depth"}, From: from, To: to, StepSeconds: shared.SeriesStepDay, SeriesOnly: true, MaxSamples: 1})
+	if err != nil || len(only) != 2 {
+		t.Fatalf("series only past the limit: %+v %v", only, err)
+	}
 }
 
 // Tag keys are matched as stored, case and punctuation included, on every backend.

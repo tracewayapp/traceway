@@ -122,7 +122,7 @@ func (r *metricPointRepository) SelectSeries(ctx context.Context, projectId uuid
 			return nil, err
 		}
 		total += len(ts)
-		if sel.MaxSamples > 0 && total > sel.MaxSamples {
+		if sel.MaxSamples > 0 && total > sel.MaxSamples && !sel.SeriesOnly {
 			return nil, shared.ErrTooManySamples
 		}
 		s.Samples = make([]shared.SeriesSample, len(ts))

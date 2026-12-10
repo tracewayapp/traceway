@@ -6,6 +6,7 @@
 	import FrameworkIcon from './framework-icon.svelte';
 	import SelectScrollUpButton from '$lib/components/ui/select/select-scroll-up-button.svelte';
 	import SelectScrollDownButton from '$lib/components/ui/select/select-scroll-down-button.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		value: Framework;
@@ -20,13 +21,17 @@
 	let triggerWrapperRef = $state<HTMLDivElement | null>(null);
 	let contentRef = $state<HTMLElement | null>(null);
 
-	const GROUP_ORDER = ['Backend', 'Browser', 'Mobile'] as const;
+	const GROUP_ORDER = $derived([
+		{ id: 'Backend', label: m.shell_framework_group_backend() },
+		{ id: 'Browser', label: m.shell_framework_group_browser() },
+		{ id: 'Mobile', label: m.shell_framework_group_mobile() }
+	] as const);
 
-	const frameworks = [
+	const frameworks = $derived([
 		{
 			value: 'opentelemetry',
 			label: 'OpenTelemetry',
-			description: 'Any backend: Go, Node.js, Python, PHP, Java, .NET, Ruby',
+			description: m.shell_framework_desc_opentelemetry(),
 			group: 'Backend',
 			keywords:
 				'otel opentelemetry go golang gin fiber chi fasthttp echo node nodejs express nestjs fastify koa hono cloudflare workers python django flask fastapi php symfony laravel slim java spring dotnet .net csharp ruby rails api server backend'
@@ -34,60 +39,60 @@
 		{
 			value: 'react',
 			label: 'React',
-			description: 'React apps, including Next.js and Remix',
+			description: m.shell_framework_desc_react(),
 			group: 'Browser',
 			keywords: 'react nextjs next.js remix browser frontend spa'
 		},
 		{
 			value: 'svelte',
 			label: 'Svelte',
-			description: 'Svelte and SvelteKit apps',
+			description: m.shell_framework_desc_svelte(),
 			group: 'Browser',
 			keywords: 'svelte sveltekit browser frontend'
 		},
 		{
 			value: 'vuejs',
 			label: 'Vue.js',
-			description: 'Vue and Nuxt apps',
+			description: m.shell_framework_desc_vuejs(),
 			group: 'Browser',
 			keywords: 'vue vuejs nuxt browser frontend'
 		},
 		{
 			value: 'jquery',
 			label: 'jQuery',
-			description: 'Legacy-friendly AJAX and DOM library',
+			description: m.shell_framework_desc_jquery(),
 			group: 'Browser',
 			keywords: 'jquery browser frontend legacy'
 		},
 		{
 			value: 'flutter',
 			label: 'Flutter',
-			description: 'Flutter apps on Android and iOS',
+			description: m.shell_framework_desc_flutter(),
 			group: 'Mobile',
 			keywords: 'flutter dart mobile android ios'
 		},
 		{
 			value: 'react-native',
 			label: 'React Native',
-			description: 'React Native and Expo apps',
+			description: m.shell_framework_desc_react_native(),
 			group: 'Mobile',
 			keywords: 'react native expo mobile'
 		},
 		{
 			value: 'android',
 			label: 'Android',
-			description: 'Native Android (Kotlin/Java)',
+			description: m.shell_framework_desc_android(),
 			group: 'Mobile',
 			keywords: 'android kotlin java mobile native'
 		},
 		{
 			value: 'ios',
 			label: 'iOS',
-			description: 'Native iOS (Swift/Objective-C)',
+			description: m.shell_framework_desc_ios(),
 			group: 'Mobile',
 			keywords: 'ios swift swiftui objective-c apple mobile native'
 		}
-	] as const;
+	] as const);
 
 	const selectedFrameworkLabel = $derived(getFrameworkLabel(value));
 
@@ -106,9 +111,10 @@
 	);
 
 	const groups = $derived(
-		GROUP_ORDER.map((name) => ({
-			name,
-			items: filteredFrameworks.filter((f) => f.group === name)
+		GROUP_ORDER.map((group) => ({
+			id: group.id,
+			name: group.label,
+			items: filteredFrameworks.filter((f) => f.group === group.id)
 		})).filter((g) => g.items.length > 0)
 	);
 
@@ -166,7 +172,7 @@
 				<input
 					bind:this={searchInputRef}
 					bind:value={searchQuery}
-					placeholder="Search frameworks..."
+					placeholder={m.shell_framework_search_placeholder()}
 					class="flex h-7 w-full rounded-md bg-transparent text-sm outline-none placeholder:text-muted-foreground"
 				/>
 			</div>
@@ -174,9 +180,11 @@
 			<SelectScrollUpButton />
 			<Combobox.Viewport class="max-h-72 w-full scroll-my-1 overflow-y-auto p-1">
 				{#if filteredFrameworks.length === 0}
-					<div class="py-4 text-center text-sm text-muted-foreground">No frameworks found</div>
+					<div class="py-4 text-center text-sm text-muted-foreground">
+						{m.shell_framework_none_found()}
+					</div>
 				{:else}
-					{#each groups as group (group.name)}
+					{#each groups as group (group.id)}
 						<Combobox.Group>
 							<Combobox.GroupHeading class="px-2 py-1.5 text-xs font-semibold text-muted-foreground"
 								>{group.name}</Combobox.GroupHeading

@@ -35,6 +35,7 @@
 	import { KeyRound, Rocket } from '@lucide/svelte';
 	import CopyableCodeBlock from './copyable-code-block.svelte';
 	import CopyableInline from './copyable-inline.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { draft }: { draft: SetupDraft } = $props();
 
@@ -71,11 +72,10 @@
 		<div class="border-b px-4 py-3">
 			<div class="flex items-center gap-3">
 				<Rocket class="h-5 w-5 text-primary" />
-				<h3 class="font-semibold">Next Steps: Deployment Credentials</h3>
+				<h3 class="font-semibold">{m.setup_next_steps_deploy_title()}</h3>
 			</div>
 			<p class="mt-1 ml-8 text-sm text-muted-foreground">
-				These credentials can't be written into your code by the agent because of how the app is
-				deployed. Add them to your hosting platform.
+				{m.setup_next_steps_deploy_desc()}
 			</p>
 		</div>
 		<div class="space-y-4 p-4">
@@ -83,13 +83,19 @@
 				<div class="space-y-2">
 					<div class="text-sm font-medium">
 						{step.planned.name}
-						<span class="text-muted-foreground">on {step.planned.deployment?.platform}</span>
+						<span class="text-muted-foreground">
+							{m.setup_next_steps_on_platform({
+								platform: step.planned.deployment?.platform ?? ''
+							})}
+						</span>
 					</div>
 					<CopyableCodeBlock code={step.instructions} language={bash} secret />
 					{#if !step.planned.deployment?.instructions.includes('<token>')}
 						<div class="space-y-1">
 							<div class="text-xs text-muted-foreground">
-								Credential value{step.planned.envVar ? ` for ${step.planned.envVar}` : ''}:
+								{step.planned.envVar
+									? m.setup_next_steps_credential_value_for({ envVar: step.planned.envVar })
+									: m.setup_next_steps_credential_value()}
 							</div>
 							<CopyableInline value={step.value} secret />
 						</div>
@@ -105,11 +111,10 @@
 		<div class="border-b px-4 py-3">
 			<div class="flex items-center gap-3">
 				<KeyRound class="h-5 w-5 text-primary" />
-				<h3 class="font-semibold">Next Steps: Upload Tokens</h3>
+				<h3 class="font-semibold">{m.setup_next_steps_upload_title()}</h3>
 			</div>
 			<p class="mt-1 ml-8 text-sm text-muted-foreground">
-				Release builds upload source maps, symbols, mappings or dSYMs with these tokens. Add them to
-				your CI as secrets; they are also on each project's Connection page.
+				{m.setup_next_steps_upload_desc()}
 			</p>
 		</div>
 		<div class="space-y-4 p-4">
@@ -117,7 +122,9 @@
 				<div class="space-y-1">
 					<div class="text-sm font-medium">
 						{step.planned.name}
-						<span class="text-muted-foreground">as {step.envVar}</span>
+						<span class="text-muted-foreground">
+							{m.setup_next_steps_as_envvar({ envVar: step.envVar })}
+						</span>
 					</div>
 					<CopyableInline value={step.project.sourceMapToken ?? ''} secret />
 				</div>

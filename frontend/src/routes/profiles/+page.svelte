@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getErrorMessage } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
 	import { formatRelativeTimeAgo, toUTCISO, calendarDateTimeToLuxon } from '$lib/utils/formatters';
@@ -195,7 +196,7 @@
 			totalPages = response.pagination.totalPages;
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.profiles_failed_to_load_data();
 		} finally {
 			loading = false;
 		}
@@ -236,7 +237,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Profiles">
+	<PageHeader title={m.profiles_title()}>
 		{#snippet actions()}
 			<TimeRangePicker
 				bind:fromDate
@@ -253,7 +254,7 @@
 
 	<FilterBar
 		{search}
-		searchPlaceholder="Search services..."
+		searchPlaceholder={m.profiles_search_placeholder()}
 		onApply={handleFilterApply}
 		disabled={loading}
 	>
@@ -277,19 +278,22 @@
 					</Table.Body>
 				{:else if groups.length === 0}
 					<Table.Body>
-						<TableEmptyState colspan={7} message="No profile data received yet" />
+						<TableEmptyState colspan={7} message={m.profiles_empty()} />
 					</Table.Body>
 				{:else}
 					<Table.Header>
 						<Table.Row>
-							<TracewayTableHeader label="Service" tooltip="The service that emitted the profile" />
 							<TracewayTableHeader
-								label="Type"
-								tooltip="The profile type (CPU time or heap memory)"
+								label={m.profiles_col_service()}
+								tooltip={m.profiles_col_service_tooltip()}
 							/>
 							<TracewayTableHeader
-								label="Profiles"
-								tooltip="Number of profiles collected in the range"
+								label={m.profiles_col_type()}
+								tooltip={m.profiles_col_type_tooltip()}
+							/>
+							<TracewayTableHeader
+								label={m.profiles_title()}
+								tooltip={m.profiles_col_profiles_tooltip()}
 								sortField="profile_count"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -297,8 +301,8 @@
 								class="w-[110px]"
 							/>
 							<TracewayTableHeader
-								label="Samples"
-								tooltip="Total samples across all profiles"
+								label={m.profiles_col_samples()}
+								tooltip={m.profiles_col_samples_tooltip()}
 								sortField="sample_count"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -306,8 +310,8 @@
 								class="w-[110px]"
 							/>
 							<TracewayTableHeader
-								label="Total"
-								tooltip="Aggregate value (CPU time or bytes) over the range"
+								label={m.profiles_col_total()}
+								tooltip={m.profiles_col_total_tooltip()}
 								sortField="total_value"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -315,13 +319,13 @@
 								class="w-[120px]"
 							/>
 							<TracewayTableHeader
-								label="Trend"
-								tooltip="Total trend across the selected range"
+								label={m.profiles_col_trend()}
+								tooltip={m.profiles_col_trend_tooltip()}
 								class="w-[120px]"
 							/>
 							<TracewayTableHeader
-								label="Last Seen"
-								tooltip="When this service last reported this profile type"
+								label={m.profiles_col_last_seen()}
+								tooltip={m.profiles_col_last_seen_tooltip()}
 								sortField="last_seen"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -380,7 +384,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="profile"
+			itemLabel={m.profiles_item_profile()}
 		/>
 	</FilterBar>
 </div>

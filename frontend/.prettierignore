@@ -7,3 +7,5 @@ bun.lockb
 
 # Miscellaneous
 /static/
+/src/lib/paraglide/
+/project.inlang/cache/

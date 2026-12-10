@@ -30,6 +30,7 @@
 		Server,
 		TriangleAlert
 	} from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface OrgServerRow {
 		serverName: string;
@@ -60,11 +61,11 @@
 	type GroupMode = 'project' | 'cluster' | 'none';
 	type RefreshMode = 'initial' | 'background' | 'manual';
 
-	const GROUP_LABELS: Record<GroupMode, string> = {
-		project: 'Group by project',
-		cluster: 'Group by Kubernetes cluster',
-		none: 'No grouping'
-	};
+	const GROUP_LABELS = $derived<Record<GroupMode, string>>({
+		project: m.org_servers_group_project(),
+		cluster: m.org_servers_group_cluster(),
+		none: m.org_servers_group_none()
+	});
 
 	interface ServerGroup {
 		key: string;
@@ -77,12 +78,18 @@
 	const REFRESH_MS = 60 * 1000;
 
 	const STATE_ORDER: ServerState[] = ['critical', 'stale', 'warning', 'healthy'];
-	const STATE_LABELS: Record<ServerState, string> = {
-		critical: 'critical',
-		stale: 'stale',
-		warning: 'warning',
-		healthy: 'healthy'
-	};
+	const STATE_LABELS = $derived<Record<ServerState, string>>({
+		critical: m.org_servers_state_critical(),
+		stale: m.org_servers_state_stale(),
+		warning: m.org_servers_state_warning(),
+		healthy: m.org_servers_state_healthy()
+	});
+	const STATE_FILTER_LABELS = $derived<Record<ServerState, string>>({
+		critical: m.org_servers_state_critical_cap(),
+		stale: m.org_servers_state_stale_cap(),
+		warning: m.org_servers_state_warning_cap(),
+		healthy: m.org_servers_state_healthy_cap()
+	});
 	const STATE_DOT: Record<ServerState, string> = {
 		critical: 'bg-rose-500',
 		stale: 'bg-muted-foreground/50',
@@ -127,7 +134,7 @@
 			refreshedAt = new Date(now).toISOString();
 		} catch (e) {
 			if (generation !== loadGeneration) return;
-			error = getErrorMessage(e) || 'Failed to load servers';
+			error = getErrorMessage(e) || m.org_servers_error_load();
 		} finally {
 			if (generation === loadGeneration) {
 				loading = false;
@@ -252,7 +259,9 @@
 
 	const serverGroups = $derived.by((): ServerGroup[] => {
 		if (groupMode === 'none') {
-			return [{ key: 'all', label: 'All servers', subtitle: '', servers: visibleServers }];
+			return [
+				{ key: 'all', label: m.org_servers_all_servers(), subtitle: '', servers: visibleServers }
+			];
 		}
 
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -266,13 +275,13 @@
 						: 'cluster:ungrouped'
 					: `project:${server.projectId}`;
 			const label =
-				groupMode === 'cluster' ? cluster || 'Not in a Kubernetes cluster' : server.projectName;
+				groupMode === 'cluster' ? cluster || m.org_servers_not_in_cluster() : server.projectName;
 			let group = grouped.get(key);
 			if (!group) {
 				group = {
 					key,
 					label,
-					subtitle: groupMode === 'cluster' && cluster ? 'Kubernetes cluster' : '',
+					subtitle: groupMode === 'cluster' && cluster ? m.org_servers_k8s_cluster() : '',
 					servers: []
 				};
 				grouped.set(key, group);
@@ -292,10 +301,19 @@
 
 	const headline = $derived.by(() => {
 		if (attentionCount === 0) {
-			return servers.length === 1 ? 'The only server is healthy' : 'All servers are healthy';
+			return servers.length === 1
+				? m.org_servers_headline_one_healthy()
+				: m.org_servers_headline_all_healthy();
 		}
-		const verb = attentionCount === 1 ? 'needs' : 'need';
-		return `${attentionCount} of ${servers.length} servers ${verb} attention`;
+		return attentionCount === 1
+			? m.org_servers_headline_one_attention({
+					attention: attentionCount,
+					total: servers.length
+				})
+			: m.org_servers_headline_many_attention({
+					attention: attentionCount,
+					total: servers.length
+				});
 	});
 
 	function toggleStateFilter(state: ServerState) {
@@ -323,7 +341,7 @@
 					{
 						kind: 'select' as const,
 						key: 'project',
-						label: 'Project',
+						label: m.org_servers_filter_project(),
 						emptyValue: 'all',
 						options: projectFieldOptions
 					}
@@ -332,11 +350,11 @@
 		{
 			kind: 'select',
 			key: 'state',
-			label: 'Health',
+			label: m.org_servers_filter_health(),
 			emptyValue: 'all',
 			options: STATE_ORDER.map((state) => ({
 				value: state,
-				label: STATE_LABELS[state][0].toUpperCase() + STATE_LABELS[state].slice(1)
+				label: STATE_FILTER_LABELS[state]
 			}))
 		}
 	]);
@@ -387,10 +405,7 @@
 </script>
 
 <div class="space-y-5">
-	<PageHeader
-		title="Servers"
-		description="CPU, memory, disk, and network for every server that reported in the last 30 minutes, across all projects."
-	>
+	<PageHeader title={m.org_servers_title()} description={m.org_servers_desc()}>
 		{#snippet trailing()}
 			{#if !loading}
 				<CountPill count={servers.length} />
@@ -400,19 +415,19 @@
 			<div class="flex items-center gap-3">
 				{#if refreshedAt}
 					<span class="text-xs text-muted-foreground">
-						Updated {formatRelativeTimeAgo(refreshedAt)}
+						{m.org_servers_updated({ time: formatRelativeTimeAgo(refreshedAt) })}
 					</span>
 				{/if}
 				<Button variant="outline" size="sm" disabled={refreshing} onclick={() => refresh('manual')}>
 					<RefreshCw class="size-4 {refreshing ? 'animate-spin' : ''}" />
-					Refresh
+					{m.org_servers_refresh()}
 				</Button>
 			</div>
 		{/snippet}
 	</PageHeader>
 
 	{#if servers.length > 0}
-		<section aria-label="Fleet health" class="space-y-2.5">
+		<section aria-label={m.org_servers_fleet_health_aria()} class="space-y-2.5">
 			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
 				<p class="flex items-center gap-2 text-sm font-medium">
 					<span
@@ -425,7 +440,7 @@
 				<div
 					class="flex flex-wrap gap-1.5"
 					role="group"
-					aria-label="Filter servers by health state"
+					aria-label={m.org_servers_filter_state_aria()}
 				>
 					{#each STATE_ORDER as state (state)}
 						{@const count = stateCounts[state]}
@@ -459,17 +474,17 @@
 
 		<FilterBar
 			search={searchQuery}
-			searchPlaceholder="Find a server"
+			searchPlaceholder={m.org_servers_search_placeholder()}
 			fields={filterFields}
 			values={filterValues}
 			onApply={handleFilterApply}
-			noun="servers"
-			rangeLabel="last 30 minutes"
+			noun={m.org_servers_noun()}
+			rangeLabel={m.org_servers_range_30m()}
 		>
 			{#snippet actions()}
 				{#if filtersActive}
 					<span class="text-xs text-muted-foreground tabular-nums">
-						Showing {visibleServers.length} of {servers.length}
+						{m.org_servers_showing_count({ visible: visibleServers.length, total: servers.length })}
 					</span>
 				{/if}
 				<Select.Root
@@ -477,7 +492,7 @@
 					value={groupMode}
 					onValueChange={(value) => (groupMode = value as GroupMode)}
 				>
-					<Select.Trigger class="h-8 w-auto text-xs" aria-label="Group servers">
+					<Select.Trigger class="h-8 w-auto text-xs" aria-label={m.org_servers_group_aria()}>
 						{GROUP_LABELS[groupMode]}
 					</Select.Trigger>
 					<Select.Content>
@@ -498,9 +513,7 @@
 
 	{#if partial || (error && servers.length > 0)}
 		<PartialNotice
-			message={partial
-				? 'Some projects could not be read. The servers shown are still current.'
-				: 'The last refresh failed. Showing the most recent snapshot.'}
+			message={partial ? m.org_servers_partial_notice() : m.org_servers_refresh_failed_notice()}
 		/>
 	{/if}
 
@@ -514,10 +527,11 @@
 		>
 			<TriangleAlert class="size-6 text-rose-500" />
 			<div>
-				<p class="font-medium">Servers could not be loaded</p>
+				<p class="font-medium">{m.org_servers_load_failed_title()}</p>
 				<p class="mt-1 text-sm text-muted-foreground">{error}</p>
 			</div>
-			<Button variant="outline" size="sm" onclick={() => refresh('initial')}>Retry</Button>
+			<Button variant="outline" size="sm" onclick={() => refresh('initial')}>{m.org_retry()}</Button
+			>
 		</div>
 	{:else if servers.length === 0}
 		<div
@@ -526,17 +540,16 @@
 			<div class="grid size-11 place-items-center rounded-xl bg-muted text-muted-foreground">
 				<Server class="size-5" />
 			</div>
-			<p class="mt-3 font-medium">No servers reported in the last 30 minutes</p>
+			<p class="mt-3 font-medium">{m.org_servers_empty_title()}</p>
 			<p class="mt-1 max-w-md text-sm text-muted-foreground">
-				Install the Traceway OTel Agent on a host, or send server metrics with a unique service
-				name.
+				{m.org_servers_empty_desc()}
 			</p>
 		</div>
 	{:else if visibleServers.length === 0}
 		<div class="rounded-xl border border-dashed py-10 text-center">
-			<p class="font-medium">No servers match these filters</p>
+			<p class="font-medium">{m.org_servers_no_match()}</p>
 			<button class="mt-2 text-sm font-medium text-primary hover:underline" onclick={clearFilters}>
-				Clear filters
+				{m.org_servers_clear_filters()}
 			</button>
 		</div>
 	{:else}
@@ -544,12 +557,12 @@
 			<div
 				class="hidden grid-cols-[minmax(250px,1.7fr)_104px_104px_104px_minmax(155px,0.9fr)_125px_28px] items-center border-b bg-muted/30 px-4 py-2.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase lg:grid"
 			>
-				<div>Server</div>
-				<div class="text-center">CPU</div>
-				<div class="text-center">Memory</div>
-				<div class="text-center">Disk</div>
-				<div>Network</div>
-				<div>Last signal</div>
+				<div>{m.org_servers_col_server()}</div>
+				<div class="text-center">{m.org_servers_col_cpu()}</div>
+				<div class="text-center">{m.org_servers_col_memory()}</div>
+				<div class="text-center">{m.org_servers_col_disk()}</div>
+				<div>{m.org_servers_col_network()}</div>
+				<div>{m.org_servers_col_last_signal()}</div>
 				<div></div>
 			</div>
 
@@ -615,8 +628,14 @@
 											>{osLabel(server)}{server.hostArch ? ` · ${server.hostArch}` : ''}</span
 										>{/if}
 									{#if server.cloudRegion}<span>{server.cloudRegion}</span>{/if}
-									{#if server.k8sNodeName}<span>node {server.k8sNodeName}</span>{/if}
-									<span>{server.telemetrySource === 'otel' ? 'OTel Agent' : 'SDK metrics'}</span>
+									{#if server.k8sNodeName}<span
+											>{m.org_servers_k8s_node({ node: server.k8sNodeName })}</span
+										>{/if}
+									<span
+										>{server.telemetrySource === 'otel'
+											? m.org_servers_source_otel()
+											: m.org_servers_source_sdk()}</span
+									>
 								</div>
 							</div>
 						</div>
@@ -625,9 +644,9 @@
 							<div class="flex flex-col items-center gap-1">
 								<span
 									class="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase lg:hidden"
-									>CPU</span
+									>{m.org_servers_col_cpu()}</span
 								>
-								<ResourceRing label="CPU" value={server.cpuPct} size="sm" />
+								<ResourceRing label={m.org_servers_col_cpu()} value={server.cpuPct} size="sm" />
 								{#if server.trend.length > 1}
 									<div class="hidden h-3 w-14 lg:block">
 										<Sparkline
@@ -641,17 +660,22 @@
 							<div class="flex flex-col items-center gap-1">
 								<span
 									class="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase lg:hidden"
-									>Memory</span
+									>{m.org_servers_col_memory()}</span
 								>
-								<ResourceRing label="Memory" value={server.memoryPct} warningAt={85} size="sm" />
+								<ResourceRing
+									label={m.org_servers_col_memory()}
+									value={server.memoryPct}
+									warningAt={85}
+									size="sm"
+								/>
 							</div>
 							<div class="flex flex-col items-center gap-1">
 								<span
 									class="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase lg:hidden"
-									>Disk</span
+									>{m.org_servers_col_disk()}</span
 								>
 								<ResourceRing
-									label="Disk"
+									label={m.org_servers_col_disk()}
 									value={server.diskPct}
 									warningAt={80}
 									criticalAt={90}
@@ -676,7 +700,7 @@
 						<div
 							class="flex items-center justify-between gap-2 text-xs text-muted-foreground lg:block"
 						>
-							<span class="lg:hidden">Last signal</span>
+							<span class="lg:hidden">{m.org_servers_col_last_signal()}</span>
 							<span class="font-mono tabular-nums"
 								>{formatRelativeTimeAgo(server.lastReportedAt)}</span
 							>

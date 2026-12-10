@@ -15,6 +15,7 @@
 		DistributedTraceResponse,
 		DistributedTraceNode
 	} from '$lib/types/distributed-trace';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		traceId: string;
@@ -106,9 +107,9 @@
 		<Card.Header>
 			<div class="flex items-center gap-2">
 				<GitBranch class="h-5 w-5 text-muted-foreground" />
-				<Card.Title>Distributed Trace</Card.Title>
+				<Card.Title>{m.spans_distributed_trace_title()}</Card.Title>
 			</div>
-			<Card.Description>This trace spans across multiple services</Card.Description>
+			<Card.Description>{m.spans_distributed_trace_description()}</Card.Description>
 		</Card.Header>
 		<Card.Content>
 			<div class="flex items-center justify-center py-6">
@@ -121,9 +122,9 @@
 		<Card.Header>
 			<div class="flex items-center gap-2">
 				<GitBranch class="h-5 w-5 text-muted-foreground" />
-				<Card.Title>Distributed Trace</Card.Title>
+				<Card.Title>{m.spans_distributed_trace_title()}</Card.Title>
 			</div>
-			<Card.Description>This trace spans across multiple services</Card.Description>
+			<Card.Description>{m.spans_distributed_trace_description()}</Card.Description>
 		</Card.Header>
 		<Card.Content>
 			<div class="space-y-3">
@@ -138,7 +139,9 @@
 								<button
 									class="shrink-0 rounded p-1 hover:bg-muted"
 									onclick={() => toggle(row.key)}
-									aria-label={collapsed.has(row.key) ? 'Expand children' : 'Collapse children'}
+									aria-label={collapsed.has(row.key)
+										? m.spans_expand_children()
+										: m.spans_collapse_children()}
 									aria-expanded={!collapsed.has(row.key)}
 								>
 									{#if collapsed.has(row.key)}<ChevronRight class="h-4 w-4" />{:else}<ChevronDown
@@ -183,14 +186,18 @@
 									</span>
 								{/if}
 								{#if node.exception}
-									<Badge variant="destructive" class="shrink-0">Exception</Badge>
+									<Badge variant="destructive" class="shrink-0"
+										>{m.spans_distributed_exception_badge()}</Badge
+									>
 								{/if}
 							</div>
 							{#if isCurrentNode(node)}
-								<Badge class="bg-blue-500 text-white hover:bg-blue-500">You're here</Badge>
+								<Badge class="bg-blue-500 text-white hover:bg-blue-500"
+									>{m.spans_distributed_you_are_here()}</Badge
+								>
 							{:else}
 								<Button variant="ghost" size="sm" onclick={() => navigateToNode(node)}>
-									View
+									{m.spans_distributed_view()}
 									<ArrowRight class="ml-1 h-3 w-3" />
 								</Button>
 							{/if}

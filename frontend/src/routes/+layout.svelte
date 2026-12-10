@@ -9,6 +9,9 @@
 	import { projectsState, isProjectViewAvailable } from '$lib/state/projects.svelte';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import { themeState, initTheme, toggleTheme } from '$lib/state/theme.svelte';
+	import { initLocale } from '$lib/state/locale.svelte';
+	import LanguageSwitcher from '$lib/components/language-switcher.svelte';
+	import * as m from '$lib/paraglide/messages';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import { DateTime } from 'luxon';
 	import { incrementNavDepth, decrementNavDepth, clearNavDepth } from '$lib/utils/back-navigation';
@@ -320,6 +323,7 @@
 		document.getElementById('splash')?.remove();
 		if (page.url.pathname === embedPage) return;
 		initTheme();
+		initLocale();
 		window.captureException = captureException;
 
 		if (authState.isAuthenticated && !statusDomainSlug) {
@@ -361,7 +365,7 @@
 	function handleAddProjectClick() {
 		const orgs = authState.organizations;
 		if (orgs.length > 0 && orgs.every((o) => o.role === 'readonly')) {
-			toast.error("You're not authorized to perform that action");
+			toast.error(m.shell_not_authorized());
 			return;
 		}
 		showAddProjectModal = true;
@@ -391,11 +395,12 @@
 		{#if HeaderSlot}
 			<HeaderSlot />
 		{/if}
+		<LanguageSwitcher />
 		<Button
 			variant="ghost"
 			size="icon"
 			onclick={toggleTheme}
-			title={themeState.isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+			title={themeState.isDark ? m.shell_switch_to_light_mode() : m.shell_switch_to_dark_mode()}
 		>
 			{#if themeState.isDark}
 				<Sun class="h-5 w-5" />
@@ -403,7 +408,7 @@
 				<Moon class="h-5 w-5" />
 			{/if}
 		</Button>
-		<Button variant="ghost" size="icon" onclick={handleLogout} title="Logout">
+		<Button variant="ghost" size="icon" onclick={handleLogout} title={m.shell_logout()}>
 			<LogOut class="h-5 w-5" />
 		</Button>
 	</div>
@@ -413,15 +418,16 @@
 	{#if timezoneMismatch && !timezoneNoticeClosed}
 		<div class="mb-2" out:slide={{ duration: 200 }}>
 			<WarningCallout size="sm">
-				Times are in <strong class="font-semibold text-foreground">{zoneLabel(orgZone)}</strong>,
-				the organization's timezone. Your browser is on {zoneLabel(browserZone)}.
+				{m.shell_timezone_notice_prefix()}<strong class="font-semibold text-foreground"
+					>{zoneLabel(orgZone)}</strong
+				>{m.shell_timezone_notice_suffix({ browserZone: zoneLabel(browserZone) })}
 				{#snippet action()}
 					<Button
 						variant="ghost"
 						size="icon"
 						class="-my-1 -mr-1.5 size-7 shrink-0"
-						title="Close"
-						aria-label="Close"
+						title={m.shell_close()}
+						aria-label={m.shell_close()}
 						onclick={closeTimezoneNotice}
 					>
 						<X class="size-4" />
@@ -468,9 +474,13 @@
 		<div class="flex min-h-screen flex-col">
 			<header class="flex h-14 shrink-0 items-center justify-between px-4">
 				{#if themeState.isDark}
-					<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-7 w-auto" />
+					<img
+						src="/traceway-logo-white.svg"
+						alt={m.shell_traceway_logo_alt()}
+						class="h-7 w-auto"
+					/>
 				{:else}
-					<img src="/traceway-logo.png" alt="Traceway Logo" class="h-7 w-auto" />
+					<img src="/traceway-logo.png" alt={m.shell_traceway_logo_alt()} class="h-7 w-auto" />
 				{/if}
 				{@render accountActions()}
 			</header>
@@ -509,7 +519,7 @@
 							{@render children()}
 						{/key}
 					{:else}
-						<EmptyState message="This view is not available for this project type." />
+						<EmptyState message={m.shell_view_not_available()} />
 					{/if}
 				</main>
 			</Sidebar.SidebarInset>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
 	import { authState } from '$lib/state/auth.svelte';
@@ -139,7 +140,9 @@
 	const seriesPeak = $derived(series.reduce((max, p) => Math.max(max, p.value), 0));
 	const rateActive = $derived(normalize && !activeIsGauge);
 	const rateUnitIsTime = $derived(isTimeUnit(activeUnit));
-	const rateToggleLabel = $derived(rateUnitIsTime ? 'Cores' : 'Per second');
+	const rateToggleLabel = $derived(
+		rateUnitIsTime ? m.profiles_rate_cores() : m.profiles_rate_per_second()
+	);
 
 	const mainFlame = $derived(
 		collapseRecursionOn && flameData ? collapseRecursion(flameData) : flameData
@@ -149,13 +152,13 @@
 	);
 
 	const groupByOptions = $derived([
-		{ value: '', label: 'No grouping' },
-		{ value: 'app_version', label: 'App version' },
-		{ value: 'server_name', label: 'Server' },
+		{ value: '', label: m.profiles_group_none() },
+		{ value: 'app_version', label: m.profiles_group_app_version() },
+		{ value: 'server_name', label: m.profiles_group_server() },
 		...Object.keys(availableLabels).map((k) => ({ value: `label:${k}`, label: k }))
 	]);
 	const groupByLabel = $derived(
-		groupByOptions.find((o) => o.value === groupBy)?.label ?? 'No grouping'
+		groupByOptions.find((o) => o.value === groupBy)?.label ?? m.profiles_group_none()
 	);
 
 	function updateUrlParams(pushToHistory = true) {
@@ -263,8 +266,8 @@
 	const labelKeys = $derived(Object.keys(availableLabels));
 	const labelRules = $derived<AttributeRules>({
 		operators: [operatorOption('=')],
-		keyPlaceholder: 'label',
-		valuePlaceholder: 'value',
+		keyPlaceholder: m.profiles_label_key_placeholder(),
+		valuePlaceholder: m.profiles_label_value_placeholder(),
 		requireValue: true,
 		uniqueKeys: true,
 		keys: labelKeys,
@@ -274,8 +277,8 @@
 				? key
 				: {
 						error: labelKeys.length
-							? 'Pick one of the labels this profile reports.'
-							: 'This profile type reports no labels.'
+							? m.profiles_label_invalid_error()
+							: m.profiles_label_none_error()
 					}
 	});
 	const labelFilters = $derived<AttributeFilter[]>(
@@ -391,7 +394,7 @@
 				notFound = true;
 			} else {
 				console.error(e);
-				error = getErrorMessage(e) || 'Failed to load profile';
+				error = getErrorMessage(e) || m.profiles_failed_to_load_profile();
 			}
 		} finally {
 			loading = false;
@@ -493,7 +496,7 @@
 				})
 			});
 			if (!res.ok) {
-				toast.error('Failed to export profile');
+				toast.error(m.profiles_export_failed());
 				return;
 			}
 			const blob = await res.blob();
@@ -507,7 +510,7 @@
 			URL.revokeObjectURL(objectUrl);
 		} catch (e) {
 			console.error(e);
-			toast.error('Failed to export profile');
+			toast.error(m.profiles_export_failed());
 		} finally {
 			downloading = false;
 		}
@@ -557,7 +560,7 @@
 		attributes={attributeConfig(labelFilters, labelRules)}
 		onApply={handleLabelApply}
 		disabled={loading}
-		noun="profiles"
+		noun={m.profiles_noun()}
 		rangeLabel={describeTimeRange(selectedPreset)}
 	>
 		{#snippet actions()}
@@ -571,7 +574,7 @@
 				}}
 			>
 				<Select.Trigger size="sm" class="w-44" data-testid="group-by-select">
-					Group by: {groupByLabel}
+					{m.profiles_group_by_trigger({ label: groupByLabel })}
 				</Select.Trigger>
 				<Select.Content>
 					{#each groupByOptions as opt (opt.value)}
@@ -592,8 +595,8 @@
 					}}
 					data-testid="normalize-toggle"
 					title={rateUnitIsTime
-						? 'Show CPU as cores in use (CPU time per wall-second)'
-						: 'Show as a per-second rate'}
+						? m.profiles_normalize_cores_title()
+						: m.profiles_normalize_rate_title()}
 				>
 					<Gauge class="h-4 w-4" />
 					{rateToggleLabel}
@@ -609,35 +612,44 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Not Found"
-			description="No profiles found for this service."
+			title={m.profiles_not_found_title()}
+			description={m.profiles_not_found_desc()}
 			onRetry={() => loadData()}
 		/>
 	{:else if error}
-		<ErrorDisplay status={400} title="Error" description={error} onRetry={() => loadData()} />
+		<ErrorDisplay
+			status={400}
+			title={m.profiles_error_title()}
+			description={error}
+			onRetry={() => loadData()}
+		/>
 	{:else}
 		<StatRow columns={2}>
 			<StatTile
-				label={activeType ? `Total ${humanizeType(activeType)}` : 'Total'}
+				label={activeType
+					? m.profiles_stat_total_type({ type: humanizeType(activeType) })
+					: m.profiles_col_total()}
 				value={formatValue(activeUnit, totalValue)}
 			/>
 			<StatTile
-				label={`Peak ${
-					rateActive
-						? rateUnitIsTime
-							? '(utilization)'
-							: '(rate)'
-						: activeIsGauge
-							? '(avg/bucket)'
-							: '(sum/bucket)'
-				}`}
+				label={rateActive
+					? rateUnitIsTime
+						? m.profiles_stat_peak_utilization()
+						: m.profiles_stat_peak_rate()
+					: activeIsGauge
+						? m.profiles_stat_peak_avg_bucket()
+						: m.profiles_stat_peak_sum_bucket()}
 				value={rateActive
 					? formatRate(activeUnit, seriesPeak)
 					: formatValue(activeUnit, seriesPeak)}
 			/>
 		</StatRow>
 
-		<ChartCard title={`Trend${groupBy ? ` · by ${groupByLabel.toLowerCase()}` : ''}`}>
+		<ChartCard
+			title={groupBy
+				? m.profiles_trend_by({ label: groupByLabel.toLowerCase() })
+				: m.profiles_col_trend()}
+		>
 			<ProfileSeriesChart
 				series={groupBy ? [] : series}
 				groups={groupBy ? breakdown : []}
@@ -657,7 +669,7 @@
 					data-testid="compare-toggle"
 				>
 					<GitCompareArrows class="h-4 w-4" />
-					Compare
+					{m.profiles_compare()}
 				</Button>
 
 				<Button
@@ -666,10 +678,10 @@
 					aria-pressed={collapseRecursionOn}
 					onclick={() => (collapseRecursionOn = !collapseRecursionOn)}
 					data-testid="collapse-recursion"
-					title="Collapse direct recursion in the flame graph"
+					title={m.profiles_collapse_recursion_title()}
 				>
 					<Layers class="h-4 w-4" />
-					Collapse recursion
+					{m.profiles_collapse_recursion()}
 				</Button>
 
 				<div class="flex-1"></div>
@@ -682,7 +694,7 @@
 							onclick={() => (diffView = 'differential')}
 							data-testid="diff-differential"
 						>
-							Differential
+							{m.profiles_diff_differential()}
 						</Button>
 						<Button
 							variant={diffView === 'sidebyside' ? 'secondary' : 'outline'}
@@ -690,7 +702,7 @@
 							onclick={() => (diffView = 'sidebyside')}
 							data-testid="diff-sidebyside"
 						>
-							Side by side
+							{m.profiles_diff_side_by_side()}
 						</Button>
 					</div>
 				{/if}
@@ -703,13 +715,15 @@
 					data-testid="download-pprof"
 				>
 					<Download class="h-4 w-4" />
-					Download .pprof
+					{m.profiles_download_pprof()}
 				</Button>
 			</div>
 
 			{#if compareMode}
 				<div class="flex flex-wrap items-center gap-2 rounded-md bg-muted/40 p-2">
-					<span class="text-xs font-medium text-muted-foreground">Baseline:</span>
+					<span class="text-xs font-medium text-muted-foreground"
+						>{m.profiles_baseline_label()}</span
+					>
 					<TimeRangePicker
 						bind:fromDate={baseFromDate}
 						bind:toDate={baseToDate}
@@ -727,10 +741,10 @@
 						}}
 					>
 						<Select.Trigger size="sm" class="w-40" data-testid="base-app-version">
-							{baseAppVersion || 'All versions'}
+							{baseAppVersion || m.profiles_all_versions()}
 						</Select.Trigger>
 						<Select.Content>
-							<Select.Item value="">All versions</Select.Item>
+							<Select.Item value="">{m.profiles_all_versions()}</Select.Item>
 							{#each dimensions.appVersions as v (v)}
 								<Select.Item value={v}>{v}</Select.Item>
 							{/each}
@@ -745,10 +759,10 @@
 						}}
 					>
 						<Select.Trigger size="sm" class="w-40" data-testid="base-server">
-							{baseServerName || 'All servers'}
+							{baseServerName || m.profiles_all_servers()}
 						</Select.Trigger>
 						<Select.Content>
-							<Select.Item value="">All servers</Select.Item>
+							<Select.Item value="">{m.profiles_all_servers()}</Select.Item>
 							{#each dimensions.serverNames as s (s)}
 								<Select.Item value={s}>{s}</Select.Item>
 							{/each}
@@ -761,22 +775,26 @@
 				<div class="flex items-center gap-4 text-xs text-muted-foreground">
 					<span class="inline-flex items-center gap-1.5">
 						<span class="h-2.5 w-3.5 rounded-sm" style="background: hsl(8, 70%, 55%)"></span>
-						hotter than baseline
+						{m.profiles_hotter_than_baseline()}
 					</span>
 					<span class="inline-flex items-center gap-1.5">
 						<span class="h-2.5 w-3.5 rounded-sm" style="background: hsl(140, 60%, 50%)"></span>
-						cooler than baseline
+						{m.profiles_cooler_than_baseline()}
 					</span>
 				</div>
 				<FlameGraph data={diffData} unit={activeUnit} diff={true} />
 			{:else if compareMode}
 				<div class="grid gap-4 lg:grid-cols-2">
 					<div>
-						<div class="mb-1 text-xs font-medium text-muted-foreground">Baseline</div>
+						<div class="mb-1 text-xs font-medium text-muted-foreground">
+							{m.profiles_baseline()}
+						</div>
 						<FlameGraph data={baseFlameData} unit={activeUnit} controls={false} />
 					</div>
 					<div>
-						<div class="mb-1 text-xs font-medium text-muted-foreground">Current</div>
+						<div class="mb-1 text-xs font-medium text-muted-foreground">
+							{m.profiles_current()}
+						</div>
 						<FlameGraph data={mainFlame} unit={activeUnit} controls={false} />
 					</div>
 				</div>
@@ -794,18 +812,25 @@
 			<div class="space-y-3 rounded-md border p-4">
 				<div class="flex items-center justify-between gap-2">
 					<div class="min-w-0">
-						<div class="text-sm font-medium">Function detail</div>
+						<div class="text-sm font-medium">{m.profiles_function_detail()}</div>
 						<div class="truncate font-mono text-xs text-muted-foreground" title={sandwich.fn}>
 							{sandwich.fn} · {formatValue(activeUnit, sandwich.total)}
 						</div>
 					</div>
-					<Button variant="ghost" size="sm" onclick={() => (selectedFrame = null)} title="Close">
+					<Button
+						variant="ghost"
+						size="sm"
+						onclick={() => (selectedFrame = null)}
+						title={m.profiles_close()}
+					>
 						<X class="h-4 w-4" />
 					</Button>
 				</div>
 				<div class="grid gap-4 lg:grid-cols-2">
 					<div>
-						<div class="mb-1 text-xs font-medium text-muted-foreground">Callers</div>
+						<div class="mb-1 text-xs font-medium text-muted-foreground">
+							{m.profiles_callers()}
+						</div>
 						<FlameGraph
 							data={sandwich.callers}
 							unit={activeUnit}
@@ -814,7 +839,9 @@
 						/>
 					</div>
 					<div>
-						<div class="mb-1 text-xs font-medium text-muted-foreground">Callees</div>
+						<div class="mb-1 text-xs font-medium text-muted-foreground">
+							{m.profiles_callees()}
+						</div>
 						<FlameGraph data={sandwich.callees} unit={activeUnit} controls={false} />
 					</div>
 				</div>

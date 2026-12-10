@@ -1,6 +1,7 @@
 // The Android steps of the Symbol Upload card (Connection page). The Traceway Gradle plugin uploads the build's R8
 // mapping.txt; it reads the project's upload token from the environment (CI) or local.properties, never from a literal
 // in build.gradle.kts, and needs the server only off Traceway Cloud, where it uploads by default.
+import * as m from '$lib/paraglide/messages';
 import { selfHostedBaseUrl } from './connection-string';
 import { SDK_VERSION, type StartConfigFile } from './sdk-start';
 
@@ -15,16 +16,14 @@ export function getAndroidSymbolUploadFiles(
 	return [
 		{
 			title: 'local.properties',
-			description:
-				'At the project root, next to TRACEWAY_TOKEN; Android Studio keeps it out of version control. On CI, set the TRACEWAY_UPLOAD_TOKEN environment variable instead.',
+			description: m.symbol_android_local_props_desc(),
 			code: `TRACEWAY_UPLOAD_TOKEN=${uploadToken || 'YOUR_UPLOAD_TOKEN'}`,
 			language: 'properties',
 			secret: true
 		},
 		{
 			title: 'app/build.gradle.kts',
-			description:
-				'Applies the plugin and reads the token from the environment, else local.properties. If the file already loads local.properties for the SDK token, keep one localProperties.',
+			description: m.symbol_android_gradle_desc(),
 			code: androidSymbolsGradle(selfHostedBaseUrl(backendUrl)),
 			language: 'kotlin',
 			secret: false

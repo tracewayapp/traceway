@@ -1,3 +1,5 @@
+import * as m from '$lib/paraglide/messages';
+
 export interface BrowserMetricPreset {
 	id: string;
 	label: string;
@@ -17,8 +19,12 @@ export interface BrowserMetricPreset {
 export const BROWSER_METRIC_PRESETS: BrowserMetricPreset[] = [
 	{
 		id: 'slow-lcp',
-		label: 'Slow LCP',
-		ruleName: 'Slow page loads (LCP)',
+		get label() {
+			return m.notif_preset_slow_lcp_label();
+		},
+		get ruleName() {
+			return m.notif_preset_slow_lcp_name();
+		},
 		metricName: 'browser.web_vital.lcp',
 		aggregation: 'p75',
 		operator: 'gt',
@@ -28,8 +34,12 @@ export const BROWSER_METRIC_PRESETS: BrowserMetricPreset[] = [
 	},
 	{
 		id: 'slow-inp',
-		label: 'Slow interactions',
-		ruleName: 'Slow interactions (INP)',
+		get label() {
+			return m.notif_preset_slow_inp_label();
+		},
+		get ruleName() {
+			return m.notif_preset_slow_inp_name();
+		},
 		metricName: 'browser.web_vital.inp',
 		aggregation: 'p75',
 		operator: 'gt',
@@ -39,8 +49,12 @@ export const BROWSER_METRIC_PRESETS: BrowserMetricPreset[] = [
 	},
 	{
 		id: 'layout-shift',
-		label: 'Layout shift',
-		ruleName: 'Layout shift (CLS)',
+		get label() {
+			return m.notif_preset_layout_shift_label();
+		},
+		get ruleName() {
+			return m.notif_preset_layout_shift_name();
+		},
 		metricName: 'browser.web_vital.cls',
 		aggregation: 'p75',
 		operator: 'gt',
@@ -50,8 +64,12 @@ export const BROWSER_METRIC_PRESETS: BrowserMetricPreset[] = [
 	},
 	{
 		id: 'slow-route',
-		label: 'Slow route change',
-		ruleName: 'Slow route change',
+		get label() {
+			return m.notif_preset_slow_route_label();
+		},
+		get ruleName() {
+			return m.notif_preset_slow_route_name();
+		},
 		metricName: 'browser.route_timing.duration',
 		aggregation: 'p75',
 		operator: 'gt',
@@ -61,8 +79,12 @@ export const BROWSER_METRIC_PRESETS: BrowserMetricPreset[] = [
 	},
 	{
 		id: 'frozen-page',
-		label: 'Frozen page',
-		ruleName: 'Page froze for a second or more',
+		get label() {
+			return m.notif_preset_frozen_page_label();
+		},
+		get ruleName() {
+			return m.notif_preset_frozen_page_name();
+		},
 		metricName: 'browser.long_task.duration',
 		aggregation: 'max',
 		operator: 'gte',
@@ -72,8 +94,12 @@ export const BROWSER_METRIC_PRESETS: BrowserMetricPreset[] = [
 	},
 	{
 		id: 'few-good-loads',
-		label: 'Few good page loads',
-		ruleName: 'Fewer than 75% of page loads have a good LCP',
+		get label() {
+			return m.notif_preset_few_good_loads_label();
+		},
+		get ruleName() {
+			return m.notif_preset_few_good_loads_name();
+		},
 		metricName: 'browser.web_vital.lcp',
 		aggregation: 'good_ratio',
 		operator: 'lt',
@@ -87,8 +113,12 @@ export const BROWSER_METRIC_PRESETS: BrowserMetricPreset[] = [
 export const MOBILE_METRIC_PRESETS: BrowserMetricPreset[] = [
 	{
 		id: 'slow-start',
-		label: 'Slow app start',
-		ruleName: 'Slow app start',
+		get label() {
+			return m.notif_preset_slow_start_label();
+		},
+		get ruleName() {
+			return m.notif_preset_slow_start_name();
+		},
 		metricName: 'app.start.duration',
 		aggregation: 'p75',
 		operator: 'gt',
@@ -98,8 +128,12 @@ export const MOBILE_METRIC_PRESETS: BrowserMetricPreset[] = [
 	},
 	{
 		id: 'slow-screen',
-		label: 'Slow screen',
-		ruleName: 'Slow screen display',
+		get label() {
+			return m.notif_preset_slow_screen_label();
+		},
+		get ruleName() {
+			return m.notif_preset_slow_screen_name();
+		},
 		metricName: 'app.screen.ttid',
 		aggregation: 'p75',
 		operator: 'gt',
@@ -109,8 +143,12 @@ export const MOBILE_METRIC_PRESETS: BrowserMetricPreset[] = [
 	},
 	{
 		id: 'long-hangs',
-		label: 'Long hangs',
-		ruleName: 'App hangs of two seconds or more',
+		get label() {
+			return m.notif_preset_long_hangs_label();
+		},
+		get ruleName() {
+			return m.notif_preset_long_hangs_name();
+		},
 		metricName: 'app.hang.duration',
 		aggregation: 'p95',
 		operator: 'gte',
@@ -133,8 +171,12 @@ export const MOBILE_METRIC_NAMES = [
 export const REACT_NATIVE_METRIC_PRESETS: BrowserMetricPreset[] = [
 	{
 		id: 'slow-requests',
-		label: 'Slow requests',
-		ruleName: 'Slow requests',
+		get label() {
+			return m.notif_preset_slow_requests_label();
+		},
+		get ruleName() {
+			return m.notif_preset_slow_requests_name();
+		},
 		metricName: 'app.request.duration',
 		aggregation: 'p75',
 		operator: 'gt',

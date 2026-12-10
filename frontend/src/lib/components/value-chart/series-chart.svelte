@@ -13,6 +13,7 @@
 </script>
 
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { DateTime } from 'luxon';
 	import { scaleLinear } from 'd3-scale';
 	import { line } from 'd3-shape';
@@ -32,7 +33,7 @@
 		loading = false,
 		height = 180,
 		format = formatChartNumber,
-		countLabel = 'Values',
+		countLabel,
 		onRangeSelect
 	}: {
 		buckets: ChartSeriesBucket[];
@@ -49,6 +50,8 @@
 		countLabel?: string;
 		onRangeSelect?: (from: Date, to: Date) => void;
 	} = $props();
+
+	const resolvedCountLabel = $derived(countLabel ?? m.metrics_values_label());
 
 	const PAD = { top: 8, right: 8, bottom: 4, left: 52 };
 
@@ -212,7 +215,7 @@
 		style:height="{height}px"
 		bind:clientWidth={width}
 		role="application"
-		aria-label="The charted values over the selected time range. Drag across the chart to zoom in."
+		aria-label={m.metrics_series_aria()}
 		onpointermove={handlePointerMove}
 		onpointerleave={() => (hoverIndex = null)}
 		onpointerdown={handlePointerDown}
@@ -323,7 +326,7 @@
 				{/each}
 				{#if !aggregations.includes('count')}
 					<div class="mt-1 flex justify-between border-t border-border pt-1">
-						<span class="text-muted-foreground">{countLabel}</span>
+						<span class="text-muted-foreground">{resolvedCountLabel}</span>
 						<span class="font-medium tabular-nums">{hovered.bucket.count.toLocaleString()}</span>
 					</div>
 				{/if}

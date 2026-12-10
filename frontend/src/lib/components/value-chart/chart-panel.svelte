@@ -6,6 +6,7 @@
 </script>
 
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { untrack, type Snippet } from 'svelte';
 	import { ChartColumn, ChartLine, X } from '@lucide/svelte';
 	import { api } from '$lib/api';
@@ -57,8 +58,8 @@
 		selection,
 		timezone,
 		format = formatChartNumber,
-		rows = { one: 'log', many: 'logs' },
-		values = { one: 'value', many: 'values' },
+		rows,
+		values,
 		emptyText,
 		class: className,
 		onChange,
@@ -86,6 +87,13 @@
 		onClose?: () => void;
 		onRangeSelect?: (from: Date, to: Date) => void;
 	} = $props();
+
+	const resolvedRows = $derived(
+		rows ?? { one: m.metrics_row_log_one(), many: m.metrics_row_log_many() }
+	);
+	const resolvedValues = $derived(
+		values ?? { one: m.metrics_value_one(), many: m.metrics_value_many() }
+	);
 
 	let width = $state(0);
 	let loading = $state(false);
@@ -122,7 +130,7 @@
 			}
 		} catch (e) {
 			if (gen !== generation) return;
-			error = getErrorMessage(e) || `Failed to chart ${label}`;
+			error = getErrorMessage(e) || m.metrics_error_chart_failed({ label });
 		} finally {
 			if (gen === generation) loading = false;
 		}
@@ -150,11 +158,11 @@
 		if (lines.view === 'distribution') {
 			if (!distribution || distribution.numeric === 0) return [];
 			return [
-				{ label: 'Min', value: distribution.min },
-				{ label: 'Avg', value: distribution.avg },
-				{ label: 'P50', value: distribution.p50 },
-				{ label: 'P95', value: distribution.p95 },
-				{ label: 'Max', value: distribution.max }
+				{ label: m.metrics_stat_min(), value: distribution.min },
+				{ label: m.metrics_stat_avg(), value: distribution.avg },
+				{ label: m.metrics_stat_p50(), value: distribution.p50 },
+				{ label: m.metrics_stat_p95(), value: distribution.p95 },
+				{ label: m.metrics_stat_max(), value: distribution.max }
 			];
 		}
 		if (!series || series.buckets.length === 0) return [];
@@ -169,24 +177,24 @@
 			hi = Math.max(hi, b.max);
 		}
 		return [
-			{ label: 'Min', value: lo },
-			{ label: 'Avg', value: sum / count },
-			{ label: 'Max', value: hi }
+			{ label: m.metrics_stat_min(), value: lo },
+			{ label: m.metrics_stat_avg(), value: sum / count },
+			{ label: m.metrics_stat_max(), value: hi }
 		];
 	});
 
 	const markers = $derived(
 		distribution
 			? [
-					{ label: 'P50', value: distribution.p50, color: 'var(--chart-2)' },
-					{ label: 'P95', value: distribution.p95, color: 'var(--chart-3)' },
-					{ label: 'P99', value: distribution.p99, color: 'var(--chart-4)' }
+					{ label: m.metrics_stat_p50(), value: distribution.p50, color: 'var(--chart-2)' },
+					{ label: m.metrics_stat_p95(), value: distribution.p95, color: 'var(--chart-3)' },
+					{ label: m.metrics_stat_p99(), value: distribution.p99, color: 'var(--chart-4)' }
 				]
 			: []
 	);
 
 	const skipped = $derived(counts ? counts.present - counts.numeric : 0);
-	const countLabel = $derived(values.many[0].toUpperCase() + values.many.slice(1));
+	const countLabel = $derived(m.metrics_values_label());
 
 	function setView(view: ChartView) {
 		if (view !== lines.view) onChange({ ...lines, view });
@@ -203,7 +211,11 @@
 				<span class="truncate font-mono text-xs font-medium" title={label}>{label}</span>
 			</div>
 		{/if}
-		<div class="inline-flex rounded-md border p-0.5 text-xs" role="group" aria-label="Chart view">
+		<div
+			class="inline-flex rounded-md border p-0.5 text-xs"
+			role="group"
+			aria-label={m.metrics_chart_view_aria()}
+		>
 			<button
 				type="button"
 				aria-pressed={lines.view === 'series'}
@@ -211,7 +223,7 @@
 				onclick={() => setView('series')}
 			>
 				<ChartLine class="h-3 w-3" />
-				Over time
+				{m.metrics_view_over_time()}
 			</button>
 			<button
 				type="button"
@@ -220,11 +232,15 @@
 				onclick={() => setView('distribution')}
 			>
 				<ChartColumn class="h-3 w-3" />
-				Distribution
+				{m.metrics_view_distribution()}
 			</button>
 		</div>
 		{#if lines.view === 'series'}
-			<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Lines">
+			<div
+				class="flex flex-wrap items-center gap-1"
+				role="group"
+				aria-label={m.metrics_lines_aria()}
+			>
 				{#each chartAggregations as agg (agg.value)}
 					{@const on = lines.aggregations.includes(agg.value)}
 					<button
@@ -254,7 +270,7 @@
 					{#if counts}
 						<span>
 							<span class="font-medium text-foreground">{counts.numeric.toLocaleString()}</span>
-							{counts.numeric === 1 ? values.one : values.many}
+							{counts.numeric === 1 ? resolvedValues.one : resolvedValues.many}
 						</span>
 					{/if}
 					{#each summary as s (s.label)}
@@ -268,8 +284,8 @@
 			{#if onClose}
 				<button
 					type="button"
-					aria-label="Close chart"
-					title="Close chart"
+					aria-label={m.metrics_close_chart()}
+					title={m.metrics_close_chart()}
 					class="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
 					onclick={onClose}
 				>
@@ -288,18 +304,28 @@
 			class="flex h-[180px] flex-col items-center justify-center gap-1 text-center text-xs text-muted-foreground"
 		>
 			<span class="font-medium text-foreground">
-				{counts.present === 0 && emptyText ? 'Nothing to chart' : 'No numbers to chart'}
+				{counts.present === 0 && emptyText
+					? m.metrics_nothing_to_chart()
+					: m.metrics_no_numbers_to_chart()}
 			</span>
 			{#if counts.present > 0}
 				<span>
-					{counts.present.toLocaleString()}
-					{counts.present === 1 ? `${rows.one} carries` : `${rows.many} carry`}
-					<span class="font-mono">{label}</span> in this range, but none of the values is a number.
+					{counts.present === 1
+						? m.metrics_no_numeric_values_one({
+								count: counts.present.toLocaleString(),
+								noun: resolvedRows.one,
+								label
+							})
+						: m.metrics_no_numeric_values_many({
+								count: counts.present.toLocaleString(),
+								noun: resolvedRows.many,
+								label
+							})}
 				</span>
 			{:else if emptyText}
 				<span>{emptyText}</span>
 			{:else}
-				<span>No {rows.one} in this range carries <span class="font-mono">{label}</span>.</span>
+				<span>{m.metrics_no_rows_carry_label({ noun: resolvedRows.one, label })}</span>
 			{/if}
 		</div>
 	{:else if lines.view === 'series' && series}
@@ -334,8 +360,10 @@
 
 	{#if skipped > 0 && counts && counts.numeric > 0}
 		<p class="text-[11px] text-muted-foreground">
-			{skipped.toLocaleString()} of {counts.present.toLocaleString()} values are not numbers and are left
-			out.
+			{m.metrics_skipped_non_numeric({
+				skipped: skipped.toLocaleString(),
+				present: counts.present.toLocaleString()
+			})}
 		</p>
 	{/if}
 </div>

@@ -16,6 +16,7 @@
 	import SetupLiveProjects from './setup-live-projects.svelte';
 	import ManualProjectsEditor from './manual-projects-editor.svelte';
 	import PartyIcon from './party-icon.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		organizationId,
@@ -114,11 +115,11 @@
 </script>
 
 <div class="space-y-4">
-	<SetupModeTabs {mode} onModeChange={(m) => (mode = m)} />
+	<SetupModeTabs {mode} onModeChange={(nextMode) => (mode = nextMode)} />
 
 	{#if mode === 'ai'}
 		{#if !draftLoaded}
-			<p class="text-sm text-muted-foreground">Loading the latest setup proposal...</p>
+			<p class="text-sm text-muted-foreground">{m.setup_loading_proposal()}</p>
 		{:else if draft?.status === 'pending'}
 			<SetupDraftReview {draft} onDecided={refresh} />
 		{:else}
@@ -127,8 +128,9 @@
 			{/if}
 			{#if draft?.status === 'rejected'}
 				<p class="text-sm text-muted-foreground">
-					You rejected the last proposal{draft.rejectReason ? ` (“${draft.rejectReason}”)` : ''}.
-					Your agent can revise it and submit a new one with the same setup token.
+					{draft.rejectReason
+						? m.setup_rejected_last_proposal_reason({ reason: draft.rejectReason })
+						: m.setup_rejected_last_proposal()}
 				</p>
 			{/if}
 			{#if newProjects.length === 0}
@@ -139,7 +141,7 @@
 			<SetupLiveProjects
 				projects={orgProjects}
 				{initialProjectIds}
-				waitingText="Your assistant's proposal will appear here for your approval, and created projects show up live."
+				waitingText={m.setup_waiting_for_proposal()}
 			/>
 		{/if}
 	{:else}
@@ -152,7 +154,7 @@
 	{#if holdsPage && newProjects.length > 0 && !celebrating}
 		<div class="flex justify-end pt-2">
 			<Button onclick={finish}>
-				Continue to Dashboard
+				{m.setup_continue_to_dashboard()}
 				<ArrowRight class="ml-2 h-4 w-4" />
 			</Button>
 		</div>

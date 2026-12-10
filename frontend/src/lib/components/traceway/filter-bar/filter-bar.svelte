@@ -34,6 +34,7 @@
 		type FilterValues,
 		type SelectField
 	} from './fields';
+	import * as m from '$lib/paraglide/messages';
 
 	type Props = {
 		// The applied search text. Go (or Enter) runs what is typed.
@@ -62,14 +63,14 @@
 
 	let {
 		search = '',
-		searchPlaceholder = 'Search...',
+		searchPlaceholder = m.shell_search_placeholder(),
 		showSearch = true,
 		fields = [],
 		values = {},
 		attributes,
 		onApply,
 		disabled = false,
-		noun = 'results',
+		noun = m.shell_filter_default_noun(),
 		rangeLabel,
 		actions,
 		children
@@ -113,10 +114,6 @@
 	let loadingOptions = $state<Record<string, boolean>>({});
 	let failedOptions = $state<Record<string, boolean>>({});
 	let loadRound = 0;
-
-	const rangeText = $derived(
-		!rangeLabel ? '' : rangeLabel.startsWith('the ') ? ` in ${rangeLabel}` : ` in the ${rangeLabel}`
-	);
 
 	// Fields whose values come from the data are asked again on every open, so a drawer
 	// opened after the time range changed offers what that range holds.
@@ -330,7 +327,7 @@
 				onclick={go}
 				{disabled}
 			>
-				Go
+				{m.shell_filter_go()}
 			</Button>
 		</div>
 		{#if !hasFilters && actions}
@@ -348,14 +345,16 @@
 			onclick={() => openDrawer()}
 		>
 			<Plus class="h-3 w-3" />
-			Add filter
+			{m.shell_filter_add()}
 		</button>
 		{#each defaultFields as field (field.key)}
 			<button
 				type="button"
 				class="inline-flex h-6 items-center gap-1 rounded-full bg-muted px-2 text-xs hover:text-primary"
-				title="Default. Change it in the filters."
-				aria-label="Edit filter {field.label} = {namedDefault(field)}"
+				title={m.shell_filter_default_title()}
+				aria-label={m.shell_filter_edit_aria({
+					filter: `${field.label} = ${namedDefault(field)}`
+				})}
 				data-filter-pill
 				onclick={() => openDrawer({ field: field.key })}
 			>
@@ -377,10 +376,10 @@
 				<button
 					type="button"
 					class="inline-flex h-6 min-w-0 items-center gap-1 hover:text-primary"
-					title="Edit filter"
-					aria-label={own
-						? `Edit filter ${own}`
-						: `Edit filter ${field.label} ${op || '='} ${pillValue(field, values)}`}
+					title={m.shell_filter_edit()}
+					aria-label={m.shell_filter_edit_aria({
+						filter: own ? own : `${field.label} ${op || '='} ${pillValue(field, values)}`
+					})}
 					data-filter-pill
 					onclick={() => openDrawer({ field: field.key })}
 				>
@@ -394,7 +393,7 @@
 				</button>
 				<button
 					type="button"
-					aria-label="Remove {field.label} filter"
+					aria-label={m.shell_filter_remove_field_aria({ label: field.label })}
 					class="-mr-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
 					{disabled}
 					onclick={() => removeField(field)}
@@ -416,7 +415,7 @@
 				type="button"
 				class="h-6 px-1 text-xs text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
 				{disabled}
-				onclick={clearFilters}>Clear all</button
+				onclick={clearFilters}>{m.shell_clear_all()}</button
 			>
 		{/if}
 		{#if actions}<div class="ml-auto flex items-center gap-2">{@render actions()}</div>{/if}
@@ -434,9 +433,13 @@
 	>
 		<Sheet.Content side="right" class="w-full gap-0 sm:max-w-md" onOpenAutoFocus={focusTarget}>
 			<Sheet.Header class="border-b">
-				<Sheet.Title>Filters</Sheet.Title>
+				<Sheet.Title>{m.shell_filters_title()}</Sheet.Title>
 				<Sheet.Description>
-					Applied to {noun}{rangeText}
+					{!rangeLabel
+						? m.shell_filters_applied_to({ noun })
+						: rangeLabel.startsWith('the ')
+							? m.shell_filters_applied_to_range({ noun, range: rangeLabel })
+							: m.shell_filters_applied_to_range_the({ noun, range: rangeLabel })}
 				</Sheet.Description>
 			</Sheet.Header>
 			<div class="flex-1 space-y-5 overflow-y-auto p-4">
@@ -461,7 +464,7 @@
 							? 'ring-2 ring-primary/40 ring-offset-4 ring-offset-background'
 							: ''}"
 					>
-						<span class="text-xs font-medium">Attributes</span>
+						<span class="text-xs font-medium">{m.shell_attributes()}</span>
 						{#if attributes.hint}
 							<p class="text-xs text-muted-foreground">{attributes.hint}</p>
 						{/if}
@@ -489,14 +492,16 @@
 									}}
 								>
 									<Plus class="h-3 w-3" />
-									Add attribute filter
+									{m.shell_filter_add_attribute()}
 								</button>
 							{/if}
 						</div>
 						{#if attrEditor}
 							<div class="rounded-md border bg-muted/30 p-3">
 								<p class="mb-2 text-xs text-muted-foreground">
-									{editIndex !== null ? 'Edit attribute filter' : 'New attribute filter'}
+									{editIndex !== null
+										? m.shell_filter_edit_attribute()
+										: m.shell_filter_new_attribute()}
 								</p>
 								<!-- A fresh editor per filter, so an error shown for one does not stay on the next. -->
 								{#key editIndex}
@@ -520,12 +525,16 @@
 			</div>
 			<Sheet.Footer class="flex-row items-center justify-between gap-2 border-t">
 				{#if draftCount > 0}
-					<Button variant="ghost" class="h-9" onclick={clearDrafts}>Clear all</Button>
+					<Button variant="ghost" class="h-9" onclick={clearDrafts}>{m.shell_clear_all()}</Button>
 				{:else}
 					<span></span>
 				{/if}
 				<Button class="h-9" onclick={apply} {disabled}>
-					{changeCount > 0 ? `Apply ${changeCount} change${changeCount === 1 ? '' : 's'}` : 'Apply'}
+					{changeCount > 0
+						? changeCount === 1
+							? m.shell_filter_apply_change_one({ count: changeCount })
+							: m.shell_filter_apply_change_other({ count: changeCount })
+						: m.shell_apply()}
 				</Button>
 			</Sheet.Footer>
 		</Sheet.Content>

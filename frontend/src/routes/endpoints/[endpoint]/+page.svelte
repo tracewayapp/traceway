@@ -66,6 +66,7 @@
 		parseAttributeFilter,
 		type AttributeFilter
 	} from '$lib/utils/attribute-filters';
+	import * as m from '$lib/paraglide/messages';
 
 	const timezone = $derived(getTimezone());
 	const initialTimezone = getTimezone();
@@ -156,7 +157,9 @@
 
 	let searchQuery = $state('');
 	let attributeFilters = $state<AttributeFilter[]>([]);
-	const attributeRules = storedValueRules('user.id', 'u_42', 'traces');
+	const attributeRules = $derived(
+		storedValueRules('user.id', 'u_42', m.endpoints_traces_filter_noun())
+	);
 
 	function handleFilterApply(next: FilterApply) {
 		searchQuery = next.search;
@@ -305,7 +308,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load data';
+				error = getErrorMessage(e) || m.endpoints_error_load_data();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -370,9 +373,9 @@
 			offsetMs = Math.max(0, value);
 			reason = reasonInput;
 			showSlowDialog = false;
-			toast.success('Successfully updated the Expected Performance', { position: 'top-center' });
+			toast.success(m.endpoints_toast_updated_expected_perf(), { position: 'top-center' });
 		} catch (e) {
-			slowError = getErrorMessage(e) || 'Failed to save';
+			slowError = getErrorMessage(e) || m.endpoints_error_save();
 		} finally {
 			slowLoading = false;
 		}
@@ -435,47 +438,46 @@
 	{#if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Endpoint Not Found"
-			description="The endpoint you're looking for doesn't exist or has no recorded traces."
+			title={m.endpoints_not_found_title()}
+			description={m.endpoints_not_found_description()}
 			onBack={goBackToEndpoints}
-			backLabel="Back to Endpoints"
+			backLabel={m.endpoints_back_to_endpoints()}
 			onRetry={() => loadData(false)}
 			identifier={decodeURIComponent(data.endpoint)}
 		/>
 	{:else if error && !loading}
 		<ErrorDisplay
 			status={errorStatus === 400 ? 400 : errorStatus === 422 ? 422 : 400}
-			title="Failed to Load Traces"
+			title={m.endpoints_error_load_traces_title()}
 			description={error}
 			onBack={goBackToEndpoints}
-			backLabel="Back to Endpoints"
+			backLabel={m.endpoints_back_to_endpoints()}
 			onRetry={() => loadData(false)}
 		/>
 	{:else}
 		<PageHeader
 			title={decodeURIComponent(data.endpoint)}
-			subtitle="Trace instances for this endpoint"
+			subtitle={m.endpoints_detail_subtitle()}
 			onBack={goBackToEndpoints}
 		>
 			{#snippet trailing()}
 				{#if stats?.isStream}
 					<Tooltip.Root>
 						<Tooltip.Trigger>
-							<Badge variant="outline" class="font-sans">Stream</Badge>
+							<Badge variant="outline" class="font-sans">{m.endpoints_badge_stream()}</Badge>
 						</Tooltip.Trigger>
 						<Tooltip.Content side="bottom" class="max-w-xs">
-							Streaming endpoint. Latency metrics aren't tracked.
+							{m.endpoints_stream_detail_tooltip()}
 						</Tooltip.Content>
 					</Tooltip.Root>
 				{/if}
 				{#if (projectsState.currentProject?.dropHealthyHealthchecks ?? false) && isHealthcheckEndpoint(decodeURIComponent(data.endpoint), projectsState.currentProject?.healthcheckPaths)}
 					<Tooltip.Root>
 						<Tooltip.Trigger>
-							<Badge variant="outline" class="font-sans">Healthcheck</Badge>
+							<Badge variant="outline" class="font-sans">{m.endpoints_badge_healthcheck()}</Badge>
 						</Tooltip.Trigger>
 						<Tooltip.Content side="bottom" class="max-w-xs">
-							Only failed requests (status 400+) are stored for this endpoint, so counts and error
-							rates reflect failures only. Configure in project settings.
+							{m.endpoints_healthcheck_detail_tooltip()}
 						</Tooltip.Content>
 					</Tooltip.Root>
 				{/if}
@@ -492,7 +494,9 @@
 						}}
 					>
 						<Snail class="h-4 w-4" />
-						{offsetMs > 0 ? `+${offsetMs}ms offset` : 'Expected Performance'}
+						{offsetMs > 0
+							? m.endpoints_offset_button({ ms: offsetMs })
+							: m.endpoints_expected_performance()}
 					</Button>
 				{/if}
 				<TimeRangePicker
@@ -512,7 +516,8 @@
 			>
 				<Snail class="h-4 w-4 shrink-0 text-muted-foreground" />
 				<span>
-					<span class="font-medium">Expected Performance:</span> +{offsetMs}ms offset applied.
+					<span class="font-medium">{m.endpoints_expected_performance_banner()}</span>
+					{m.endpoints_expected_performance_applied({ ms: offsetMs })}
 					{#if reason}
 						{reason}
 					{/if}
@@ -524,19 +529,37 @@
 		{#if stats}
 			{#if stats.isStream}
 				<StatRow columns={3}>
-					<StatTile label="Connections" value={stats.count.toLocaleString()} />
-					<StatTile label="Average error rate" value={`${stats.errorRate.toFixed(2)} %`} />
-					<StatTile label="Average throughput" value={`${stats.throughput.toFixed(0)} rpm`} />
+					<StatTile label={m.endpoints_stat_connections()} value={stats.count.toLocaleString()} />
+					<StatTile
+						label={m.endpoints_stat_error_rate()}
+						value={`${stats.errorRate.toFixed(2)} %`}
+					/>
+					<StatTile
+						label={m.endpoints_stat_throughput()}
+						value={`${stats.throughput.toFixed(0)} rpm`}
+					/>
 				</StatRow>
 			{:else}
 				<StatRow columns={4}>
-					<StatTile label="Average response time" value={formatDurationMs(stats.avgDuration)} />
-					<StatTile label="Median response time" value={formatDurationMs(stats.medianDuration)} />
-					<StatTile label="95th percentile" value={formatDurationMs(stats.p95Duration)} />
-					<StatTile label="99th percentile" value={formatDurationMs(stats.p99Duration)} />
-					<StatTile label="Apdex score" value={stats.apdex.toFixed(2)} />
-					<StatTile label="Average error rate" value={`${stats.errorRate.toFixed(2)} %`} />
-					<StatTile label="Average throughput" value={`${stats.throughput.toFixed(0)} rpm`} />
+					<StatTile
+						label={m.endpoints_stat_avg_response()}
+						value={formatDurationMs(stats.avgDuration)}
+					/>
+					<StatTile
+						label={m.endpoints_stat_median_response()}
+						value={formatDurationMs(stats.medianDuration)}
+					/>
+					<StatTile label={m.endpoints_stat_p95()} value={formatDurationMs(stats.p95Duration)} />
+					<StatTile label={m.endpoints_stat_p99()} value={formatDurationMs(stats.p99Duration)} />
+					<StatTile label={m.endpoints_stat_apdex()} value={stats.apdex.toFixed(2)} />
+					<StatTile
+						label={m.endpoints_stat_error_rate()}
+						value={`${stats.errorRate.toFixed(2)} %`}
+					/>
+					<StatTile
+						label={m.endpoints_stat_throughput()}
+						value={`${stats.throughput.toFixed(0)} rpm`}
+					/>
 				</StatRow>
 			{/if}
 		{:else if loading}
@@ -547,11 +570,11 @@
 
 		<FilterBar
 			search={searchQuery}
-			searchPlaceholder="Search attribute values..."
+			searchPlaceholder={m.endpoints_search_attributes_placeholder()}
 			attributes={attributeConfig(attributeFilters, attributeRules)}
 			onApply={handleFilterApply}
 			disabled={loading}
-			noun="traces"
+			noun={m.endpoints_traces_filter_noun()}
 			rangeLabel={timeRangeLabel}
 		>
 			<!-- Traces Table -->
@@ -561,7 +584,7 @@
 						<Table.Header>
 							<Table.Row>
 								<TracewayTableHeader
-									label="Recorded At"
+									label={m.endpoints_col_recorded_at()}
 									sortField="recorded_at"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -569,7 +592,7 @@
 									class="w-[180px]"
 								/>
 								<TracewayTableHeader
-									label="Duration"
+									label={m.endpoints_col_duration()}
 									sortField="duration"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -577,7 +600,7 @@
 									class="w-[120px]"
 								/>
 								<TracewayTableHeader
-									label="Status"
+									label={m.endpoints_col_status()}
 									sortField="status_code"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -585,17 +608,17 @@
 									class="w-[100px]"
 								/>
 								<TracewayTableHeader
-									label="Body Size"
+									label={m.endpoints_col_body_size()}
 									sortField="body_size"
 									currentSortField={orderBy}
 									{sortDirection}
 									onSort={(field) => handleSort(field as SortField)}
 									class="w-[100px]"
 								/>
-								<TracewayTableHeader label="Client IP" class="w-[140px]" />
-								<TracewayTableHeader label="Server" class="w-[120px]" />
-								<TracewayTableHeader label="Version" class="w-[100px]" />
-								<TracewayTableHeader label="Attributes" />
+								<TracewayTableHeader label={m.endpoints_col_client_ip()} class="w-[140px]" />
+								<TracewayTableHeader label={m.endpoints_col_server()} class="w-[120px]" />
+								<TracewayTableHeader label={m.endpoints_col_version()} class="w-[100px]" />
+								<TracewayTableHeader label={m.endpoints_col_attributes()} />
 							</Table.Row>
 						</Table.Header>
 					{/if}
@@ -612,8 +635,8 @@
 							<TableEmptyState
 								colspan={8}
 								message={searchQuery.trim() || attributeFilters.length
-									? 'No traces match your search and filters.'
-									: 'No traces found in this time range.'}
+									? m.endpoints_empty_filtered()
+									: m.endpoints_empty_range()}
 							/>
 						{:else}
 							{#each transactions as transaction, __index (__index)}
@@ -666,7 +689,7 @@
 				onPageChange={handlePageChange}
 				onPageSizeChange={handlePageSizeChange}
 				{loading}
-				itemLabel="trace"
+				itemLabel={m.endpoints_trace_item_label()}
 			/>
 		</FilterBar>
 	{/if}
@@ -675,48 +698,46 @@
 <AlertDialog.Root bind:open={showSlowDialog}>
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Expected Performance</AlertDialog.Title>
+			<AlertDialog.Title>{m.endpoints_expected_performance()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Set a time offset for endpoints that are expected to be slow (e.g., report generation, data
-				exports). The offset adjusts impact score thresholds so the endpoint isn't flagged as
-				unhealthy.
+				{m.endpoints_slow_dialog_description()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<div class="space-y-4">
 			<FormField
-				label="Offset (ms)"
+				label={m.endpoints_slow_offset_label()}
 				for="offset-input"
-				hint="How many extra milliseconds above the default 750ms threshold are acceptable for this endpoint. Set to 0 to remove the offset."
+				hint={m.endpoints_slow_offset_hint()}
 			>
 				<Input
 					id="offset-input"
 					type="number"
 					bind:value={offsetInput}
-					placeholder="e.g., 2000"
+					placeholder={m.endpoints_slow_offset_placeholder()}
 					min="0"
 				/>
 			</FormField>
 			<FormField
-				label="Reason"
+				label={m.endpoints_slow_reason_label()}
 				for="reason-input"
-				hint="Explain why this endpoint is expected to be slow."
+				hint={m.endpoints_slow_reason_hint()}
 			>
 				<Input
 					id="reason-input"
 					type="text"
 					bind:value={reasonInput}
-					placeholder="e.g., generates large PDF reports"
+					placeholder={m.endpoints_slow_reason_placeholder()}
 				/>
 			</FormField>
 			<ErrorAlert error={slowError} />
 		</div>
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showSlowDialog = false)} disabled={slowLoading}
-				>Cancel</Button
+				>{m.endpoints_cancel()}</Button
 			>
 			<Button onclick={saveSlowEndpoint} disabled={slowLoading}>
 				<Check class="mr-2 h-4 w-4" />
-				{slowLoading ? 'Updating...' : 'Update Expected Performance'}
+				{slowLoading ? m.endpoints_updating() : m.endpoints_update_expected_performance()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

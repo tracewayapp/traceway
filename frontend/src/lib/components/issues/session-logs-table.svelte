@@ -3,6 +3,7 @@
 	import { TracewayTableHeader } from '$lib/components/ui/traceway-table-header';
 	import { TableEmptyState } from '$lib/components/ui/table-empty-state';
 	import type { SessionLogEvent, SessionLogLevel } from '$lib/types/exceptions';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		logs: SessionLogEvent[];
@@ -81,22 +82,25 @@
 			<Table.Header class="sticky top-0 z-10 bg-background">
 				<Table.Row>
 					<TracewayTableHeader
-						label="Time"
-						tooltip="Offset from the start of the session recording"
+						label={m.issues_col_time()}
+						tooltip={m.issues_col_time_tooltip()}
 						class="w-[110px]"
 					/>
 					<TracewayTableHeader
-						label="Level"
-						tooltip="Console severity (debug / info / warn / error)"
+						label={m.issues_col_level()}
+						tooltip={m.issues_col_level_tooltip()}
 						class="w-[80px]"
 					/>
-					<TracewayTableHeader label="Message" tooltip="The console line as captured" />
+					<TracewayTableHeader
+						label={m.issues_col_message()}
+						tooltip={m.issues_col_message_tooltip()}
+					/>
 				</Table.Row>
 			</Table.Header>
 		{/if}
 		<Table.Body>
 			{#if logs.length === 0}
-				<TableEmptyState colspan={3} message="No logs captured for this session." />
+				<TableEmptyState colspan={3} message={m.issues_no_logs()} />
 			{:else}
 				{#each logs as entry, i (i)}
 					<Table.Row

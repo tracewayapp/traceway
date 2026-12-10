@@ -16,6 +16,7 @@
 	import { isBrowserFramework, projectsState } from '$lib/state/projects.svelte';
 	import LogTriggerBuilder from './log-trigger-builder.svelte';
 	import SequenceTriggerBuilder from './sequence-trigger-builder.svelte';
+	import * as m from '$lib/paraglide/messages';
 	import {
 		BROWSER_ONLY_SIGNALS,
 		BUILT_IN_ERROR_TRIGGER,
@@ -84,25 +85,25 @@
 	type Choice = 'inherit' | Mode;
 	type Step = 'record' | 'upload' | 'who' | 'review';
 
-	const STEPS: Array<{ key: Step; label: string }> = [
-		{ key: 'record', label: 'What to record' },
-		{ key: 'upload', label: 'When to upload' },
-		{ key: 'who', label: 'Who' },
-		{ key: 'review', label: 'Review' }
-	];
-	const CHOICES: Array<{ value: Choice; label: string }> = [
-		{ value: 'inherit', label: 'Unchanged' },
-		{ value: 'off', label: 'Off' },
-		{ value: 'buffer', label: 'Kept' },
-		{ value: 'stream', label: 'Sent' }
-	];
-	const QUICK_CONDITIONS: Array<{ label: string; key: string; op: ConditionOp }> = [
-		{ label: 'App version', key: 'service.version', op: 'eq' },
-		{ label: 'User', key: 'user.id', op: 'eq' },
-		{ label: 'Environment', key: 'deployment.environment.name', op: 'eq' },
-		{ label: 'Operating system', key: 'os.name', op: 'eq' },
-		{ label: 'Any attribute', key: '', op: 'eq' }
-	];
+	const STEPS = $derived<Array<{ key: Step; label: string }>>([
+		{ key: 'record', label: m.sdk_step_record() },
+		{ key: 'upload', label: m.sdk_step_upload() },
+		{ key: 'who', label: m.sdk_step_who() },
+		{ key: 'review', label: m.sdk_step_review() }
+	]);
+	const CHOICES = $derived<Array<{ value: Choice; label: string }>>([
+		{ value: 'inherit', label: m.sdk_choice_inherit() },
+		{ value: 'off', label: m.sdk_choice_off() },
+		{ value: 'buffer', label: m.sdk_choice_buffer() },
+		{ value: 'stream', label: m.sdk_choice_stream() }
+	]);
+	const QUICK_CONDITIONS = $derived<Array<{ label: string; key: string; op: ConditionOp }>>([
+		{ label: m.sdk_quick_app_version(), key: 'service.version', op: 'eq' },
+		{ label: m.sdk_quick_user(), key: 'user.id', op: 'eq' },
+		{ label: m.sdk_quick_environment(), key: 'deployment.environment.name', op: 'eq' },
+		{ label: m.sdk_quick_os(), key: 'os.name', op: 'eq' },
+		{ label: m.sdk_quick_any_attr(), key: '', op: 'eq' }
+	]);
 
 	let step = $state<Step>('record');
 	let preset = $state<RecordPreset | null>(null);
@@ -135,52 +136,56 @@
 	let saving = $state(false);
 	let dialogError = $state('');
 
-	const toggleLabels = { inherit: 'Unchanged', on: 'On', off: 'Off' };
-	const captureModeLabels: Record<'inherit' | CaptureMode, string> = {
-		inherit: 'Unchanged',
-		video: 'Video',
-		wireframe: 'Wireframe'
-	};
-	const imagesLabels: Record<'inherit' | ReplayImages, string> = {
-		inherit: 'Unchanged',
+	const toggleLabels = $derived({
+		inherit: m.sdk_choice_inherit(),
+		on: m.sdk_choice_on(),
+		off: m.sdk_choice_off()
+	});
+	const captureModeLabels = $derived<Record<'inherit' | CaptureMode, string>>({
+		inherit: m.sdk_choice_inherit(),
+		video: m.sdk_capture_mode_video(),
+		wireframe: m.sdk_capture_mode_wireframe()
+	});
+	const imagesLabels = $derived<Record<'inherit' | ReplayImages, string>>({
+		inherit: m.sdk_choice_inherit(),
 		...REPLAY_IMAGES_LABELS
-	};
+	});
 
 	let replayHint = $derived(
 		flutter
-			? 'Screen recording or wireframe'
+			? m.sdk_replay_hint_flutter()
 			: recordsNativeWireframe(platform)
-				? 'Wireframe of the view hierarchy'
-				: 'rrweb recording'
+				? m.sdk_replay_hint_native()
+				: m.sdk_replay_hint_browser()
 	);
 
 	let presets = $derived<Array<{ value: RecordPreset; label: string; hint: string; tag?: string }>>(
 		[
 			{
 				value: 'everything',
-				label: 'Every session, in full',
-				hint: `Every error, log line, request, ${app ? 'screen change and tap' : 'page change and click'}, and the whole replay, as they happen.`
+				label: m.sdk_preset_everything_label(),
+				hint: app ? m.sdk_preset_everything_hint_app() : m.sdk_preset_everything_hint_browser()
 			},
 			{
 				value: 'context',
-				label: 'Errors with context',
-				tag: 'App default',
-				hint: 'Errors as they happen. The rest waits on the device and is uploaded with an error: up to 10 minutes of it and a replay clip.'
+				label: m.sdk_preset_context_label(),
+				tag: m.sdk_preset_context_tag(),
+				hint: m.sdk_preset_context_hint()
 			},
 			{
 				value: 'errors',
-				label: 'Errors only',
-				hint: 'Errors and messages, without what led up to them. No replay.'
+				label: m.sdk_preset_errors_label(),
+				hint: m.sdk_preset_errors_hint()
 			},
 			{
 				value: 'custom',
-				label: 'Signal by signal',
-				hint: 'Choose sent, kept or off for each signal.'
+				label: m.sdk_preset_custom_label(),
+				hint: m.sdk_preset_custom_hint()
 			},
 			{
 				value: 'unchanged',
-				label: 'No change',
-				hint: 'Keep what earlier rules and the app set. Pick this to only add upload moments or other settings.'
+				label: m.sdk_preset_unchanged_label(),
+				hint: m.sdk_preset_unchanged_hint()
 			}
 		]
 	);
@@ -348,12 +353,11 @@
 		try {
 			parsed = JSON.parse(settingsJson);
 		} catch {
-			dialogError = 'The JSON does not parse; fix it before going back to the steps.';
+			dialogError = m.sdk_json_parse_error();
 			return;
 		}
 		if (!fitsForm(parsed)) {
-			dialogError =
-				'The settings must be an object whose sections are objects and whose triggers are a list.';
+			dialogError = m.sdk_json_shape_error();
 			return;
 		}
 		dialogError = '';
@@ -375,14 +379,14 @@
 
 	function suggestedName(): string {
 		const base: Record<RecordPreset, string> = {
-			everything: 'Record every session',
-			context: 'Errors with context',
-			errors: 'Errors only',
-			custom: 'Custom collection',
-			unchanged: 'Upload moments'
+			everything: m.sdk_suggested_everything(),
+			context: m.sdk_suggested_context(),
+			errors: m.sdk_suggested_errors(),
+			custom: m.sdk_suggested_custom(),
+			unchanged: m.sdk_suggested_unchanged()
 		};
 		const label = base[preset ?? 'custom'];
-		return audience === 'some' ? `${label} for some devices` : label;
+		return audience === 'some' ? m.sdk_suggested_for_some({ label }) : label;
 	}
 
 	function goTo(target: Step) {
@@ -393,7 +397,7 @@
 			showJson = false;
 		}
 		if (preset === null && target !== 'record') {
-			dialogError = 'Pick what these devices should record.';
+			dialogError = m.sdk_pick_record_error();
 			step = 'record';
 			return;
 		}
@@ -409,52 +413,51 @@
 		goTo(target);
 	}
 
-	let whoSummary = $derived(
-		audience === 'all'
-			? 'Every device'
-			: summarizeConditions(buildRuleConditions(rows, rolloutPercent, rolloutBy)).replace(
-					/^All clients$/,
-					'Every device'
-				)
-	);
+	let whoSummary = $derived.by(() => {
+		if (audience === 'all') return m.sdk_who_every_device();
+		const cond = buildRuleConditions(rows, rolloutPercent, rolloutBy);
+		if (!cond.all?.length && !cond.rollout) return m.sdk_who_every_device();
+		return summarizeConditions(cond);
+	});
 
 	let recordSummary = $derived.by(() => {
 		switch (preset) {
 			case 'everything':
-				return 'Every session in full: every signal and the whole replay, as they happen.';
+				return m.sdk_record_summary_everything();
 			case 'context':
-				return 'Errors as they happen. The rest waits on the device and is uploaded with an error, with a replay clip.';
+				return m.sdk_record_summary_context();
 			case 'errors':
-				return 'Only errors and messages. Nothing around them, no replay.';
+				return m.sdk_record_summary_errors();
 			case 'unchanged':
-				return 'No change: what earlier rules and the app set.';
+				return m.sdk_record_summary_unchanged();
 			default: {
 				const groups: Record<Mode, string[]> = { stream: [], buffer: [], off: [] };
 				for (const signal of shownSignals) {
 					const choice = signalChoices[signal.key];
 					if (choice && choice !== 'inherit') groups[choice].push(signal.label);
 				}
-				if (replayChoice !== 'inherit') groups[replayChoice].push('Replay');
+				if (replayChoice !== 'inherit') groups[replayChoice].push(m.sdk_replay_label());
 				const parts: string[] = [];
-				if (groups.stream.length) parts.push(`Sent as it happens: ${groups.stream.join(', ')}`);
-				if (groups.buffer.length) parts.push(`Kept on the device: ${groups.buffer.join(', ')}`);
-				if (groups.off.length) parts.push(`Off: ${groups.off.join(', ')}`);
-				return parts.length ? parts.join('. ') + '.' : 'No change to any signal.';
+				if (groups.stream.length)
+					parts.push(m.sdk_record_summary_stream({ signals: groups.stream.join(', ') }));
+				if (groups.buffer.length)
+					parts.push(m.sdk_record_summary_buffer({ signals: groups.buffer.join(', ') }));
+				if (groups.off.length)
+					parts.push(m.sdk_record_summary_off({ signals: groups.off.join(', ') }));
+				return parts.length ? parts.join('. ') + '.' : m.sdk_record_summary_none();
 			}
 		}
 	});
 
 	let uploadSummary = $derived.by(() => {
-		if (everythingSent) return 'Not needed: nothing waits on the device.';
+		if (everythingSent) return m.sdk_upload_summary_not_needed();
 		const moments: string[] = [];
-		if (errorClipOn) moments.push('An error happens');
+		if (errorClipOn) moments.push(m.sdk_upload_error_happens());
 		for (const trigger of formTriggers) {
 			if ((trigger as { id?: unknown })?.id === BUILT_IN_ERROR_TRIGGER) continue;
 			moments.push(triggerLabel(trigger));
 		}
-		return moments.length
-			? moments.join(' · ')
-			: 'Only when someone starts a capture. Kept data is otherwise deleted on the device.';
+		return moments.length ? moments.join(' · ') : m.sdk_upload_summary_capture_only();
 	});
 
 	let otherSummary = $derived.by(() => {
@@ -467,7 +470,7 @@
 		delete replay.mode;
 		if (Object.keys(replay).length > 0) extras.replay = replay;
 		const text = summarizeSettings(extras);
-		return text === 'No changes' ? '' : text;
+		return text === m.sdk_summary_no_changes() ? '' : text;
 	});
 
 	async function save() {
@@ -478,7 +481,7 @@
 			try {
 				settings = JSON.parse(settingsJson);
 			} catch {
-				dialogError = 'Settings must be valid JSON.';
+				dialogError = m.sdk_json_invalid_error();
 				return;
 			}
 		} else {
@@ -496,16 +499,16 @@
 		try {
 			if (rule) {
 				await api.put(`/sdk-config/rules/${rule.id}`, body, { projectId });
-				toast.success('Successfully updated the Rule', { position: 'top-center' });
+				toast.success(m.sdk_rule_updated_toast(), { position: 'top-center' });
 			} else {
 				await api.post('/sdk-config/rules', body, { projectId });
-				toast.success('Successfully created the Rule', { position: 'top-center' });
+				toast.success(m.sdk_rule_created_toast(), { position: 'top-center' });
 			}
 			open = false;
 			onSaved();
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				dialogError = getErrorMessage(e) || 'Failed to save the rule';
+				dialogError = getErrorMessage(e) || m.sdk_rule_save_error();
 			}
 		} finally {
 			saving = false;
@@ -572,9 +575,9 @@
 		interactOutsideBehavior={saving ? 'ignore' : 'close'}
 	>
 		<Sheet.Header class="border-b px-6 pb-4">
-			<Sheet.Title>{rule ? 'Edit Rule' : 'New Rule'}</Sheet.Title>
+			<Sheet.Title>{rule ? m.sdk_edit_rule() : m.sdk_new_rule()}</Sheet.Title>
 			<Sheet.Description>
-				Pick what devices record, when they upload what they kept, and which devices this is for.
+				{m.sdk_rule_sheet_desc()}
 			</Sheet.Description>
 		</Sheet.Header>
 
@@ -604,7 +607,9 @@
 							<span
 								class="block text-xs {step === item.key ? 'text-primary' : 'text-muted-foreground'}"
 							>
-								Step {index + 1}{skipped ? ' · not needed' : ''}
+								{skipped
+									? m.sdk_step_number_not_needed({ number: index + 1 })
+									: m.sdk_step_number({ number: index + 1 })}
 							</span>
 							<span
 								class="block text-sm font-medium {step === item.key || index < stepIndex
@@ -624,10 +629,10 @@
 				<p class="flex gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
 					<Info class="mt-px h-3.5 w-3.5 shrink-0" />
 					<span>
-						This rule also sets <span class="font-mono">{jsonOnly.join(', ')}</span>, which only the
-						JSON editor shows. Saving keeps {jsonOnly.length === 1
-							? 'it as it is'
-							: 'them as they are'}.
+						{m.sdk_json_only_prefix()}
+						<span class="font-mono">{jsonOnly.join(', ')}</span>{jsonOnly.length === 1
+							? m.sdk_json_only_suffix_one()
+							: m.sdk_json_only_suffix_many()}
 					</span>
 				</p>
 			{/if}
@@ -635,12 +640,12 @@
 			{#if step === 'record'}
 				<section class="space-y-4">
 					<div>
-						<h3 class="text-lg font-semibold">What should these devices record?</h3>
+						<h3 class="text-lg font-semibold">{m.sdk_record_heading()}</h3>
 						<p class="text-sm text-muted-foreground">
-							To record every session, pick the first option.
+							{m.sdk_record_subheading()}
 						</p>
 					</div>
-					<div role="radiogroup" aria-label="What to record" class="grid gap-2">
+					<div role="radiogroup" aria-label={m.sdk_step_record()} class="grid gap-2">
 						{#each presets as option (option.value)}
 							<button
 								type="button"
@@ -679,13 +684,17 @@
 					{#if preset === 'custom'}
 						<div class="space-y-3 rounded-lg border p-4">
 							<p class="text-xs text-muted-foreground">
-								<strong>Sent</strong> goes to Traceway as it happens. <strong>Kept</strong> stays on
-								the device for up to 10 minutes and is uploaded by the moments of the next step.
-								<strong>Off</strong> is dropped on the device. <strong>Unchanged</strong> leaves it to
-								earlier rules and the app.
+								<strong>{m.sdk_choice_stream()}</strong>
+								{m.sdk_custom_legend_sent_desc()}
+								<strong>{m.sdk_choice_buffer()}</strong>
+								{m.sdk_custom_legend_kept_desc()}
+								<strong>{m.sdk_choice_off()}</strong>
+								{m.sdk_custom_legend_off_desc()}
+								<strong>{m.sdk_choice_inherit()}</strong>
+								{m.sdk_custom_legend_unchanged_desc()}
 							</p>
 							<div class="flex flex-wrap items-center gap-2">
-								<span class="text-sm text-muted-foreground">Set every signal to</span>
+								<span class="text-sm text-muted-foreground">{m.sdk_set_every_signal_to()}</span>
 								{#each [...CHOICES].reverse() as choice (choice.value)}
 									<Button
 										type="button"
@@ -712,10 +721,14 @@
 								{/each}
 								<div class="flex items-center justify-between gap-3 py-2">
 									<div class="min-w-0">
-										<div class="text-sm">Replay</div>
+										<div class="text-sm">{m.sdk_replay_label()}</div>
 										<div class="text-xs text-muted-foreground">{replayHint}</div>
 									</div>
-									{@render modePicker('Replay', replayChoice, (choice) => (replayChoice = choice))}
+									{@render modePicker(
+										m.sdk_replay_label(),
+										replayChoice,
+										(choice) => (replayChoice = choice)
+									)}
 								</div>
 							</div>
 						</div>
@@ -723,60 +736,60 @@
 
 					<details class="group rounded-lg border">
 						<summary class="cursor-pointer px-4 py-3 text-sm font-medium">
-							More settings
+							{m.sdk_more_settings()}
 							<span class="ml-1 font-normal text-muted-foreground"
-								>(replay images, sessions, metrics, sampling, kill switch)</span
+								>{m.sdk_more_settings_hint()}</span
 							>
 						</summary>
 						<div class="space-y-4 border-t px-4 py-4">
 							{#if showCaptureMode}
 								{@render selectRow(
-									'Replay type',
+									m.sdk_replay_type_label(),
 									flutter
-										? 'A wireframe of the widget tree, or video with the traceway_video add-on (a wireframe without it)'
-										: 'Flutter SDK only',
+										? m.sdk_replay_type_hint_flutter()
+										: m.sdk_replay_type_hint_flutter_only(),
 									captureModeLabels,
 									captureModeChoice,
 									(value) => (captureModeChoice = value as 'inherit' | CaptureMode)
 								)}
 							{/if}
 							{@render selectRow(
-								'Replay images',
+								m.sdk_replay_images_label(),
 								REPLAY_IMAGES_HINTS[platform],
 								imagesLabels,
 								imagesChoice,
 								(value) => (imagesChoice = value as 'inherit' | ReplayImages)
 							)}
 							{@render selectRow(
-								'Sessions',
-								'Session start and end',
+								m.sdk_sessions(),
+								m.sdk_sessions_hint(),
 								toggleLabels,
 								sessionsChoice,
 								(value) => (sessionsChoice = value as 'inherit' | 'on' | 'off')
 							)}
 							{@render selectRow(
-								'Performance metrics',
-								'Aggregated on the device, one small upload per flush',
+								m.sdk_perf_metrics_label(),
+								m.sdk_perf_metrics_hint(),
 								toggleLabels,
 								metricsChoice,
 								(value) => (metricsChoice = value as 'inherit' | 'on' | 'off')
 							)}
 							{@render selectRow(
-								'All collection',
-								'Off sends nothing at all, captures included',
+								m.sdk_all_collection_label(),
+								m.sdk_all_collection_hint(),
 								toggleLabels,
 								collectionChoice,
 								(value) => (collectionChoice = value as 'inherit' | 'on' | 'off')
 							)}
 							<div class="space-y-2">
 								<div class="flex items-center justify-between gap-3">
-									<Label for="sdk-rule-baseline">Healthy session sample (%)</Label>
+									<Label for="sdk-rule-baseline">{m.sdk_baseline_sample_label()}</Label>
 									<Button
 										type="button"
 										variant="outline"
 										size="sm"
 										disabled={saving}
-										onclick={() => (baselinePercent = 1)}>Use 1% baseline</Button
+										onclick={() => (baselinePercent = 1)}>{m.sdk_use_1_percent_baseline()}</Button
 									>
 								</div>
 								<Input
@@ -786,16 +799,15 @@
 									max="100"
 									step="0.1"
 									bind:value={baselinePercent}
-									placeholder="Unchanged (0% by default)"
+									placeholder={m.sdk_baseline_placeholder()}
 									disabled={saving}
 								/>
 								<p class="text-xs text-muted-foreground">
-									Breadcrumbs and request spans of this share of sessions are sent even without an
-									error. Replay is not included.
+									{m.sdk_baseline_hint()}
 								</p>
 							</div>
 							<div class="space-y-2">
-								<Label for="sdk-rule-metrics-sample">Sessions that record metrics (%)</Label>
+								<Label for="sdk-rule-metrics-sample">{m.sdk_metrics_sample_label()}</Label>
 								<Input
 									id="sdk-rule-metrics-sample"
 									type="number"
@@ -803,12 +815,11 @@
 									max="100"
 									step="0.1"
 									bind:value={metricsSamplePercent}
-									placeholder="Unchanged (100% by default)"
+									placeholder={m.sdk_metrics_sample_placeholder()}
 									disabled={saving}
 								/>
 								<p class="text-xs text-muted-foreground">
-									Counts are scaled back up by the sample rate, so charts stay comparable. Use 0 for
-									none, or at least 0.1.
+									{m.sdk_metrics_sample_hint()}
 								</p>
 							</div>
 						</div>
@@ -817,22 +828,20 @@
 			{:else if step === 'upload'}
 				<section class="space-y-4">
 					<div>
-						<h3 class="text-lg font-semibold">When should they upload what they kept?</h3>
+						<h3 class="text-lg font-semibold">{m.sdk_upload_heading()}</h3>
 						<p class="text-sm text-muted-foreground">
-							Kept data leaves the device only at these moments, and only from the device where it
-							happened.
+							{m.sdk_upload_subheading()}
 						</p>
 					</div>
 					{#if everythingSent}
 						<p class="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-							Every session is already sent in full, so nothing waits on the device. You can skip
-							this step.
+							{m.sdk_upload_skip_notice()}
 						</p>
 					{/if}
 
 					<div class="flex items-start gap-3 rounded-lg border p-3">
 						<Checkbox
-							aria-label="An error happens"
+							aria-label={m.sdk_upload_error_happens()}
 							checked={errorClipOn}
 							onCheckedChange={(checked) =>
 								(formTriggers = withErrorClip(formTriggers, checked === true))}
@@ -844,10 +853,10 @@
 								class="cursor-pointer text-sm font-medium"
 								onclick={() => {
 									if (!saving) formTriggers = withErrorClip(formTriggers, !errorClipOn);
-								}}>An error happens</Label
+								}}>{m.sdk_upload_error_happens()}</Label
 							>
 							<p class="text-xs text-muted-foreground">
-								Built in. Uploads up to 10 minutes of kept data and a 30-second replay clip.
+								{m.sdk_upload_error_desc()}
 							</p>
 						</div>
 					</div>
@@ -861,7 +870,7 @@
 										type="button"
 										variant="ghost"
 										size="icon"
-										aria-label="Remove {triggerLabel(moment)}"
+										aria-label={m.sdk_remove_moment_aria({ name: triggerLabel(moment) })}
 										onclick={() => removeMoment(moment)}
 										disabled={saving}
 									>
@@ -873,7 +882,7 @@
 					{/if}
 
 					<div class="space-y-2">
-						<div class="text-sm font-medium">Add a moment</div>
+						<div class="text-sm font-medium">{m.sdk_add_moment()}</div>
 						<div class="flex flex-wrap gap-2">
 							<Button
 								type="button"
@@ -883,7 +892,7 @@
 								onclick={() => (showLogBuilder = !showLogBuilder)}
 							>
 								<Plus class="mr-1 h-3.5 w-3.5" />
-								A log line appears
+								{m.sdk_log_line_appears()}
 							</Button>
 							{#each momentTemplates as template (template.label)}
 								<Button
@@ -915,14 +924,13 @@
 			{:else if step === 'who'}
 				<section class="space-y-4">
 					<div>
-						<h3 class="text-lg font-semibold">Which devices is this for?</h3>
+						<h3 class="text-lg font-semibold">{m.sdk_who_heading()}</h3>
 						<p class="text-sm text-muted-foreground">
-							A device that matches gets this rule. When two rules disagree, the lower one in the
-							list wins.
+							{m.sdk_who_subheading()}
 						</p>
 					</div>
-					<div role="radiogroup" aria-label="Which devices" class="grid gap-2 sm:grid-cols-2">
-						{#each [{ value: 'all', label: 'Every device', hint: 'Every install of the app' }, { value: 'some', label: 'Only some devices', hint: 'By version, user, environment or any attribute' }] as option (option.value)}
+					<div role="radiogroup" aria-label={m.sdk_who_aria()} class="grid gap-2 sm:grid-cols-2">
+						{#each [{ value: 'all', label: m.sdk_who_every_device(), hint: m.sdk_who_every_device_hint() }, { value: 'some', label: m.sdk_who_some_devices(), hint: m.sdk_who_some_devices_hint() }] as option (option.value)}
 							<button
 								type="button"
 								role="radio"
@@ -942,7 +950,7 @@
 					{#if audience === 'some'}
 						<div class="space-y-3 rounded-lg border p-4">
 							<div class="flex flex-wrap items-center gap-2">
-								<span class="text-sm text-muted-foreground">Match by</span>
+								<span class="text-sm text-muted-foreground">{m.sdk_match_by()}</span>
 								{#each QUICK_CONDITIONS as quick (quick.label)}
 									<Button
 										type="button"
@@ -962,12 +970,12 @@
 										class="min-w-0 flex-[3]"
 										list="sdk-config-keys"
 										placeholder="user.id"
-										aria-label="Attribute"
+										aria-label={m.sdk_attribute_label()}
 										bind:value={row.key}
 										disabled={saving}
 									/>
 									<Select.Root type="single" bind:value={row.op} disabled={saving}>
-										<Select.Trigger class="w-40 shrink-0" aria-label="Operator">
+										<Select.Trigger class="w-40 shrink-0" aria-label={m.sdk_operator_aria()}>
 											{CONDITION_OPS.find((o) => o.value === row.op)?.label ?? row.op}
 										</Select.Trigger>
 										<Select.Content>
@@ -979,14 +987,14 @@
 									{#if CONDITION_OPS.find((o) => o.value === row.op)?.needsValue !== 'none'}
 										<Input
 											class="min-w-0 flex-[2]"
-											aria-label="Value"
+											aria-label={m.sdk_value_label()}
 											placeholder={row.op === 'version'
 												? '>=2.4 <3'
 												: row.op === 'in' || row.op === 'not_in'
 													? 'a, b, c'
 													: isNumericOp(row.op)
-														? 'number'
-														: 'value'}
+														? m.sdk_placeholder_number()
+														: m.sdk_placeholder_value()}
 											bind:value={row.value}
 											disabled={saving}
 										/>
@@ -995,7 +1003,7 @@
 										type="button"
 										variant="ghost"
 										size="icon"
-										aria-label="Remove condition"
+										aria-label={m.sdk_remove_condition_aria()}
 										onclick={() => (rows = rows.filter((_, i) => i !== index))}
 										disabled={saving}
 									>
@@ -1004,11 +1012,11 @@
 								</div>
 							{/each}
 							{#if rows.length > 1}
-								<p class="text-xs text-muted-foreground">A device has to match every condition.</p>
+								<p class="text-xs text-muted-foreground">{m.sdk_match_all_conditions()}</p>
 							{/if}
 							<div class="flex flex-wrap items-center gap-2">
 								<Label for="sdk-rule-rollout" class="text-sm font-normal text-muted-foreground"
-									>Only</Label
+									>{m.sdk_rollout_only()}</Label
 								>
 								<Input
 									id="sdk-rule-rollout"
@@ -1020,14 +1028,14 @@
 									bind:value={rolloutPercent}
 									disabled={saving}
 								/>
-								<span class="text-sm text-muted-foreground">% of the matching devices</span>
+								<span class="text-sm text-muted-foreground">{m.sdk_rollout_percent_suffix()}</span>
 							</div>
 							{#if optionalNumber(rolloutPercent) !== undefined}
 								<div class="space-y-2">
-									<Label for="sdk-rule-rollout-by">Keep the same devices by</Label>
+									<Label for="sdk-rule-rollout-by">{m.sdk_rollout_by_label()}</Label>
 									<Input
 										id="sdk-rule-rollout-by"
-										placeholder="Device (default), or user.id"
+										placeholder={m.sdk_rollout_by_placeholder()}
 										bind:value={rolloutBy}
 										disabled={saving}
 									/>
@@ -1040,62 +1048,64 @@
 				<section class="space-y-5">
 					<div class="flex items-end gap-4">
 						<div class="flex-1 space-y-2">
-							<Label for="sdk-rule-name">Name</Label>
+							<Label for="sdk-rule-name">{m.sdk_name_label()}</Label>
 							<Input
 								id="sdk-rule-name"
 								bind:value={name}
-								placeholder="Record every session"
+								placeholder={m.sdk_suggested_everything()}
 								disabled={saving}
 							/>
 						</div>
 						<div class="flex items-center gap-2 pb-2">
 							<Switch id="sdk-rule-enabled" bind:checked={enabled} disabled={saving} />
-							<Label for="sdk-rule-enabled">Enabled</Label>
+							<Label for="sdk-rule-enabled">{m.sdk_enabled_label()}</Label>
 						</div>
 					</div>
 
 					<dl class="divide-y rounded-lg border">
 						{#if !showJson}
 							<div class="grid grid-cols-[140px_1fr_auto] items-start gap-3 px-4 py-3">
-								<dt class="text-sm text-muted-foreground">Records</dt>
+								<dt class="text-sm text-muted-foreground">{m.sdk_review_records()}</dt>
 								<dd class="text-sm">{recordSummary}</dd>
 								<button
 									type="button"
 									class="text-sm text-primary hover:underline"
-									onclick={() => goTo('record')}>Edit</button
+									onclick={() => goTo('record')}>{m.sdk_edit()}</button
 								>
 							</div>
 							<div class="grid grid-cols-[140px_1fr_auto] items-start gap-3 px-4 py-3">
-								<dt class="text-sm text-muted-foreground">Uploads when</dt>
+								<dt class="text-sm text-muted-foreground">{m.sdk_review_uploads_when()}</dt>
 								<dd class="text-sm">
 									{uploadSummary}{sequenceCount > 0
-										? ` (${sequenceCount} recording trigger${sequenceCount === 1 ? '' : 's'})`
+										? sequenceCount === 1
+											? m.sdk_recording_triggers_count_one({ count: sequenceCount })
+											: m.sdk_recording_triggers_count_many({ count: sequenceCount })
 										: ''}
 								</dd>
 								<button
 									type="button"
 									class="text-sm text-primary hover:underline"
-									onclick={() => goTo('upload')}>Edit</button
+									onclick={() => goTo('upload')}>{m.sdk_edit()}</button
 								>
 							</div>
 						{/if}
 						<div class="grid grid-cols-[140px_1fr_auto] items-start gap-3 px-4 py-3">
-							<dt class="text-sm text-muted-foreground">For</dt>
+							<dt class="text-sm text-muted-foreground">{m.sdk_review_for()}</dt>
 							<dd class="text-sm">{whoSummary}</dd>
 							<button
 								type="button"
 								class="text-sm text-primary hover:underline"
-								onclick={() => goTo('who')}>Edit</button
+								onclick={() => goTo('who')}>{m.sdk_edit()}</button
 							>
 						</div>
 						{#if !showJson && otherSummary}
 							<div class="grid grid-cols-[140px_1fr_auto] items-start gap-3 px-4 py-3">
-								<dt class="text-sm text-muted-foreground">Also</dt>
+								<dt class="text-sm text-muted-foreground">{m.sdk_review_also()}</dt>
 								<dd class="text-sm">{otherSummary}</dd>
 								<button
 									type="button"
 									class="text-sm text-primary hover:underline"
-									onclick={() => goTo('record')}>Edit</button
+									onclick={() => goTo('record')}>{m.sdk_edit()}</button
 								>
 							</div>
 						{/if}
@@ -1109,12 +1119,11 @@
 							onclick={toggleJson}
 							disabled={saving}
 						>
-							{showJson ? 'Back to the steps' : 'Edit as JSON'}
+							{showJson ? m.sdk_back_to_steps() : m.sdk_edit_as_json()}
 						</Button>
 						{#if showJson}
 							<p class="text-xs text-muted-foreground">
-								The whole settings document. Sample rates, buffer sizes and triggers the steps
-								cannot build are edited here.
+								{m.sdk_json_editor_hint()}
 							</p>
 							<CodeEditor bind:value={settingsJson} minHeight="260px" />
 						{/if}
@@ -1124,29 +1133,31 @@
 		</form>
 
 		<div class="sticky bottom-0 flex items-center gap-2 border-t bg-background px-6 py-4">
-			<Button variant="outline" onclick={() => (open = false)} disabled={saving}>Cancel</Button>
+			<Button variant="outline" onclick={() => (open = false)} disabled={saving}>
+				{m.sdk_cancel()}
+			</Button>
 			<div class="ml-auto flex gap-2">
 				{#if stepIndex > 0}
 					<Button variant="outline" onclick={() => move(-1)} disabled={saving}>
 						<ArrowLeft class="mr-2 h-4 w-4" />
-						Back
+						{m.sdk_back()}
 					</Button>
 				{/if}
 				{#if step !== 'review'}
 					<Button variant={rule ? 'outline' : 'default'} onclick={() => move(1)} disabled={saving}>
-						Next
+						{m.sdk_next()}
 						<ArrowRight class="ml-2 h-4 w-4" />
 					</Button>
 				{/if}
 				{#if rule}
 					<Button onclick={save} disabled={saving}>
 						<Check class="mr-2 h-4 w-4" />
-						{saving ? 'Saving...' : 'Update Rule'}
+						{saving ? m.sdk_saving() : m.sdk_update_rule()}
 					</Button>
 				{:else if step === 'review'}
 					<Button variant="success" onclick={save} disabled={saving}>
 						<Plus class="mr-2 h-4 w-4" />
-						{saving ? 'Creating...' : 'New Rule'}
+						{saving ? m.sdk_creating() : m.sdk_new_rule()}
 					</Button>
 				{/if}
 			</div>

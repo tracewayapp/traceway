@@ -24,6 +24,7 @@
 	import DistributedTraceCard from '$lib/components/distributed-trace/distributed-trace-card.svelte';
 	import TraceLogsPanel from '$lib/components/trace-logs/trace-logs-panel.svelte';
 	import type { Span, SpanGraphStatus, TraceIdentity } from '$lib/types/spans';
+	import * as m from '$lib/paraglide/messages';
 
 	const pageProjectId = projectsState.currentProjectId;
 
@@ -87,7 +88,7 @@
 			if (err.status === 404) {
 				notFound = true;
 			} else {
-				error = err.message || 'Failed to load task details';
+				error = err.message || m.tasks_error_load_details();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -110,7 +111,7 @@
 <div class="space-y-6">
 	<PageHeader
 		title={decodeURIComponent(data.task)}
-		subtitle={`Task ID: ${data.taskId}`}
+		subtitle={m.tasks_id_subtitle({ id: data.taskId })}
 		onBack={createSmartBackHandler({
 			fallbackPath: resolve('/tasks/[task]', { task: encodeURIComponent(data.task) })
 		})}
@@ -123,50 +124,55 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Task Not Found"
-			description="The task instance you're looking for doesn't exist or may have expired."
+			title={m.tasks_not_found_title()}
+			description={m.tasks_instance_not_found_description()}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/tasks/[task]', { task: encodeURIComponent(data.task) })
 			})}
-			backLabel="Back to Task"
+			backLabel={m.tasks_back_to_task()}
 			onRetry={loadData}
 			identifier={data.taskId}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Failed to Load Task"
+			title={m.tasks_error_load_title()}
 			description={error}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/tasks/[task]', { task: encodeURIComponent(data.task) })
 			})}
-			backLabel="Back to Task"
+			backLabel={m.tasks_back_to_task()}
 			onRetry={loadData}
 		/>
 	{:else if response}
 		<!-- Task Details Card -->
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Task Details</Card.Title>
-				<Card.Description>Details of this specific task execution</Card.Description>
+				<Card.Title>{m.tasks_details_title()}</Card.Title>
+				<Card.Description>{m.tasks_details_description()}</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-6">
 				<div class="grid grid-cols-2 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-					<LabelValue label="Task" value={decodeURIComponent(data.task)} mono />
-					<LabelValue label="Duration" value={formatDuration(response.task.duration)} mono large />
+					<LabelValue label={m.tasks_col_task()} value={decodeURIComponent(data.task)} mono />
 					<LabelValue
-						label="Recorded At"
+						label={m.tasks_col_duration()}
+						value={formatDuration(response.task.duration)}
+						mono
+						large
+					/>
+					<LabelValue
+						label={m.tasks_col_recorded_at()}
 						value={formatDateTime(response.task.recordedAt, { timezone })}
 						mono
 					/>
-					<LabelValue label="Server" value={response.task.serverName} mono />
-					<LabelValue label="Version" value={response.task.appVersion || '-'} mono />
+					<LabelValue label={m.tasks_col_server()} value={response.task.serverName} mono />
+					<LabelValue label={m.tasks_col_version()} value={response.task.appVersion || '-'} mono />
 				</div>
 
 				{#if response.task.attributes && Object.keys(response.task.attributes).length > 0}
 					<hr class="border-border" />
 					<div>
-						<p class="mb-3 text-sm font-medium">Attributes</p>
+						<p class="mb-3 text-sm font-medium">{m.tasks_col_attributes()}</p>
 						<AttributesGrid attributes={response.task.attributes} />
 					</div>
 				{/if}
@@ -179,9 +185,11 @@
 				<Card.Header>
 					<div class="flex items-center gap-2">
 						<TriangleAlert class="h-5 w-5 text-red-500" />
-						<Card.Title class="text-red-600 dark:text-red-400">Exception Occurred</Card.Title>
+						<Card.Title class="text-red-600 dark:text-red-400"
+							>{m.tasks_exception_title()}</Card.Title
+						>
 					</div>
-					<Card.Description>This task execution resulted in an exception</Card.Description>
+					<Card.Description>{m.tasks_exception_description()}</Card.Description>
 				</Card.Header>
 				<Card.Content>
 					<div class="mb-4 max-h-32 overflow-x-auto rounded-md bg-muted p-3">
@@ -197,7 +205,7 @@
 						size="sm"
 						onclick={() => goto(resolve(`/issues/${response!.exception!.exceptionHash}`))}
 					>
-						View Full Exception
+						{m.tasks_view_full_exception()}
 						<ArrowRight class="ml-2 h-4 w-4" />
 					</Button>
 				</Card.Content>
@@ -210,11 +218,12 @@
 				<Card.Header>
 					<div class="flex items-center gap-2">
 						<ClipboardList class="h-5 w-5 text-muted-foreground" />
-						<Card.Title>Messages</Card.Title>
+						<Card.Title>{m.tasks_messages_title()}</Card.Title>
 					</div>
 					<Card.Description>
-						{response.messages.length} message{response.messages.length === 1 ? '' : 's'} logged during
-						this task
+						{response.messages.length === 1
+							? m.tasks_messages_logged_one({ count: response.messages.length })
+							: m.tasks_messages_logged_many({ count: response.messages.length })}
 					</Card.Description>
 				</Card.Header>
 				<Card.Content class="px-0 pb-0">
@@ -222,9 +231,9 @@
 						<Table.Root>
 							<Table.Header>
 								<Table.Row>
-									<Table.Head class="pl-6">Message</Table.Head>
-									<Table.Head class="w-[180px]">Recorded At</Table.Head>
-									<Table.Head class="w-[100px] pr-6">Attributes</Table.Head>
+									<Table.Head class="pl-6">{m.tasks_col_message()}</Table.Head>
+									<Table.Head class="w-[180px]">{m.tasks_col_recorded_at()}</Table.Head>
+									<Table.Head class="w-[100px] pr-6">{m.tasks_col_attributes()}</Table.Head>
 								</Table.Row>
 							</Table.Header>
 							<Table.Body>
@@ -245,12 +254,11 @@
 										</Table.Cell>
 										<Table.Cell class="pr-6">
 											{#if message.attributes && Object.keys(message.attributes).length > 0}
+												{@const keyCount = Object.keys(message.attributes).length}
 												<span class="text-xs text-muted-foreground">
-													{Object.keys(message.attributes).length} key{Object.keys(
-														message.attributes
-													).length === 1
-														? ''
-														: 's'}
+													{keyCount === 1
+														? m.tasks_attr_keys_one({ count: keyCount })
+														: m.tasks_attr_keys_many({ count: keyCount })}
 												</span>
 											{:else}
 												<span class="text-xs text-muted-foreground">-</span>
@@ -268,12 +276,12 @@
 		<!-- Spans Section -->
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Spans</Card.Title>
+				<Card.Title>{m.tasks_spans_title()}</Card.Title>
 				<Card.Description>
 					{#if response.hasSpans}
-						Timing breakdown of operations within this task
+						{m.tasks_spans_description()}
 					{:else}
-						No spans recorded for this task
+						{m.tasks_spans_empty_description()}
 					{/if}
 				</Card.Description>
 			</Card.Header>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import type { SloStatus } from '$lib/state/slos.svelte';
 	import StatusPill from '$lib/components/traceway/status-pill.svelte';
 
@@ -11,11 +12,11 @@
 </script>
 
 {#if !enabled}
-	<StatusPill tone="neutral" dot label="Paused" />
+	<StatusPill tone="neutral" dot label={m.slos_status_paused()} />
 {:else if status === 'ok'}
-	<StatusPill tone="success" dot label="Meeting" />
+	<StatusPill tone="success" dot label={m.slos_status_meeting()} />
 {:else if status === 'breached'}
-	<StatusPill tone="danger" dot label="Breached" />
+	<StatusPill tone="danger" dot label={m.slos_status_breached()} />
 {:else}
-	<StatusPill tone="neutral" dot label="No data" />
+	<StatusPill tone="neutral" dot label={m.slos_status_no_data()} />
 {/if}

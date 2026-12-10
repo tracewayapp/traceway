@@ -2,6 +2,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Check, Copy } from '@lucide/svelte';
 	import { cn } from '$lib/utils.js';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		text: string | (() => string);
@@ -17,12 +18,12 @@
 	let {
 		text,
 		label,
-		copiedLabel = 'Copied!',
+		copiedLabel = m.shell_copied(),
 		size = 'sm',
 		bare = false,
 		class: className,
 		iconClass = 'h-4 w-4',
-		title = 'Copy to clipboard'
+		title = m.shell_copy_to_clipboard()
 	}: Props = $props();
 
 	let copied = $state(false);

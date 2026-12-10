@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import { dashboardStorage } from '$lib/utils/dashboard-embed';
 import { api } from '$lib/api';
 import { authState } from './auth.svelte';
@@ -126,26 +127,22 @@ export function defaultClientDashboard(fw: Framework | undefined): {
 } {
 	if (fw && isBrowserFramework(fw))
 		return {
-			name: 'Web Performance',
-			description:
-				"Web Performance charts the web vitals, route changes and main-thread blocking this project's SDK reports, as percentiles over every page view."
+			name: m.state_projects_default_dash_web_name(),
+			description: m.state_projects_default_dash_web_desc()
 		};
 	if (fw === 'flutter')
 		return {
-			name: 'Flutter Performance',
-			description:
-				'Flutter Performance charts the app start, screen display times, frames, hangs, unhandled errors, memory and requests the Flutter SDK measures, over every session.'
+			name: m.state_projects_default_dash_flutter_name(),
+			description: m.state_projects_default_dash_flutter_desc()
 		};
 	if (fw === 'react-native')
 		return {
-			name: 'React Native Performance',
-			description:
-				'React Native Performance charts the sessions, users, crashes and requests the React Native SDK measures, by release, operating system, host and country.'
+			name: m.state_projects_default_dash_rn_name(),
+			description: m.state_projects_default_dash_rn_desc()
 		};
 	return {
-		name: 'Mobile Performance',
-		description:
-			'Mobile Performance charts app start, screen display times, frames, hangs and crashes, as percentiles over every session.'
+		name: m.state_projects_default_dash_mobile_name(),
+		description: m.state_projects_default_dash_mobile_desc()
 	};
 }
 
@@ -291,7 +288,7 @@ class ProjectsState {
 			const response = await api.get('/projects');
 			this.setProjects(response);
 		} catch (e: unknown) {
-			const errorMessage = e instanceof Error ? e.message : 'Failed to load projects';
+			const errorMessage = e instanceof Error ? e.message : m.state_projects_load_failed();
 			this.error = errorMessage;
 
 			// Try to load from cache
@@ -321,7 +318,7 @@ class ProjectsState {
 	): Promise<ProjectWithToken> {
 		const targetOrgId = organizationId ?? this.currentProject?.organizationId;
 		if (!targetOrgId) {
-			throw new Error('No organization selected');
+			throw new Error(m.state_projects_no_org_selected());
 		}
 		const created = await this.createProjects(targetOrgId, [{ name, framework }]);
 		return created[0];

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as Popover from '$lib/components/ui/popover';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		attributes: Record<string, string> | null | undefined;
@@ -32,12 +33,12 @@
 					<span
 						class="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
 					>
-						+{hiddenCount} more
+						{m.shell_attributes_more({ count: hiddenCount })}
 					</span>
 				</Popover.Trigger>
 				<Popover.Content class="w-80">
 					<div class="space-y-2">
-						<h4 class="text-sm font-medium">All Attributes Tags</h4>
+						<h4 class="text-sm font-medium">{m.shell_attributes_all_tags()}</h4>
 						<div class="grid gap-2">
 							{#each entries as [key, value], __index (__index)}
 								<div class="flex items-start gap-2 text-sm">

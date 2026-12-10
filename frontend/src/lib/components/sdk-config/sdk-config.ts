@@ -1,3 +1,5 @@
+import * as m from '$lib/paraglide/messages';
+
 export type Mode = 'off' | 'buffer' | 'stream';
 
 /** Video is MP4 from the device's hardware encoder; a wireframe is the widget tree as rrweb HTML. */
@@ -10,9 +12,15 @@ export type CaptureMode = 'video' | 'wireframe';
 export type ReplayImages = 'off' | 'wifi' | 'always';
 
 export const REPLAY_IMAGES_LABELS: Record<ReplayImages, string> = {
-	off: 'Off',
-	wifi: 'Wi‑Fi only',
-	always: 'Always'
+	get off() {
+		return m.sdk_choice_off();
+	},
+	get wifi() {
+		return m.sdk_replay_images_wifi();
+	},
+	get always() {
+		return m.sdk_replay_images_always();
+	}
 };
 
 export type ConditionOp =
@@ -86,17 +94,105 @@ export interface SdkCapture {
 }
 
 export const SIGNALS: Array<{ key: string; label: string; hint: string }> = [
-	{ key: 'errors', label: 'Errors', hint: 'Uncaught errors and captureException' },
-	{ key: 'messages', label: 'Messages', hint: 'captureMessage' },
-	{ key: 'network', label: 'Network', hint: 'fetch and XHR spans' },
-	{ key: 'console', label: 'Console', hint: 'console.* calls' },
-	{ key: 'navigation', label: 'Navigation', hint: 'Route changes' },
-	{ key: 'userActions', label: 'User actions', hint: 'Clicks' },
-	{ key: 'webVitals', label: 'Web vitals', hint: 'LCP, INP, CLS, ...' },
-	{ key: 'resourceTiming', label: 'Resource timing', hint: 'Page and asset load timings' },
-	{ key: 'longTasks', label: 'Long tasks', hint: 'Main-thread blocks of 50 ms or more' },
-	{ key: 'routeTiming', label: 'Route timing', hint: 'How long route changes take to render' },
-	{ key: 'custom', label: 'Custom events', hint: 'track() and recordAction()' }
+	{
+		key: 'errors',
+		get label() {
+			return m.sdk_signal_errors();
+		},
+		get hint() {
+			return m.sdk_signal_errors_hint();
+		}
+	},
+	{
+		key: 'messages',
+		get label() {
+			return m.sdk_signal_messages();
+		},
+		get hint() {
+			return m.sdk_signal_messages_hint();
+		}
+	},
+	{
+		key: 'network',
+		get label() {
+			return m.sdk_signal_network();
+		},
+		get hint() {
+			return m.sdk_signal_network_hint();
+		}
+	},
+	{
+		key: 'console',
+		get label() {
+			return m.sdk_signal_console();
+		},
+		get hint() {
+			return m.sdk_signal_console_hint();
+		}
+	},
+	{
+		key: 'navigation',
+		get label() {
+			return m.sdk_signal_navigation();
+		},
+		get hint() {
+			return m.sdk_signal_navigation_hint();
+		}
+	},
+	{
+		key: 'userActions',
+		get label() {
+			return m.sdk_signal_user_actions();
+		},
+		get hint() {
+			return m.sdk_signal_user_actions_hint();
+		}
+	},
+	{
+		key: 'webVitals',
+		get label() {
+			return m.sdk_signal_web_vitals();
+		},
+		get hint() {
+			return m.sdk_signal_web_vitals_hint();
+		}
+	},
+	{
+		key: 'resourceTiming',
+		get label() {
+			return m.sdk_signal_resource_timing();
+		},
+		get hint() {
+			return m.sdk_signal_resource_timing_hint();
+		}
+	},
+	{
+		key: 'longTasks',
+		get label() {
+			return m.sdk_signal_long_tasks();
+		},
+		get hint() {
+			return m.sdk_signal_long_tasks_hint();
+		}
+	},
+	{
+		key: 'routeTiming',
+		get label() {
+			return m.sdk_signal_route_timing();
+		},
+		get hint() {
+			return m.sdk_signal_route_timing_hint();
+		}
+	},
+	{
+		key: 'custom',
+		get label() {
+			return m.sdk_signal_custom();
+		},
+		get hint() {
+			return m.sdk_signal_custom_hint();
+		}
+	}
 ];
 
 /**
@@ -151,33 +247,33 @@ export const SDK_PLATFORM_NAMES: Record<SdkPlatform, string> = {
  */
 export function sdkGenerations(platform: SdkPlatform): { current: string; legacy: string } {
 	return platform === 'react-native'
-		? { current: '2.1', legacy: '2.0 or older' }
+		? { current: '2.1', legacy: m.sdk_legacy_rn_version() }
 		: { current: 'v2', legacy: 'v1' };
 }
 
-const APP_SIGNAL_HINTS: Record<Exclude<SdkPlatform, 'browser'>, Record<string, string>> = {
+const APP_SIGNAL_HINTS: Record<Exclude<SdkPlatform, 'browser'>, Record<string, () => string>> = {
 	flutter: {
-		network: 'HTTP client spans',
-		console: 'print and debugPrint lines',
-		userActions: 'Taps'
+		network: () => m.sdk_signal_network_hint_flutter(),
+		console: () => m.sdk_signal_console_hint_flutter(),
+		userActions: () => m.sdk_signal_user_actions_hint_app()
 	},
 	ios: {
-		network: 'URLSession requests',
+		network: () => m.sdk_signal_network_hint_ios(),
 		// The record's log.source: `oslog` (iOS 15+, on by default), `stdout` (opt-in captureStdout) and `api`.
-		console: 'os_log, Logger and NSLog lines, Traceway.log, and print with captureStdout',
-		userActions: 'Taps'
+		console: () => m.sdk_signal_console_hint_ios(),
+		userActions: () => m.sdk_signal_user_actions_hint_app()
 	},
 	android: {
-		network: 'OkHttp calls and startRequest/endRequest',
+		network: () => m.sdk_signal_network_hint_android(),
 		// The record's log.source: `logcat` (Gradle plugin), `stdout`/`stderr` and `api`.
-		console: 'Logcat lines with the Gradle plugin, System.out/err and Traceway.log',
-		userActions: 'Taps'
+		console: () => m.sdk_signal_console_hint_android(),
+		userActions: () => m.sdk_signal_user_actions_hint_app()
 	},
 	'react-native': {
-		network: 'XMLHttpRequest spans, which fetch and axios are built on',
-		console: 'console.* calls and log()',
-		navigation: 'recordNavigation calls',
-		userActions: 'Taps'
+		network: () => m.sdk_signal_network_hint_rn(),
+		console: () => m.sdk_signal_console_hint_rn(),
+		navigation: () => m.sdk_signal_navigation_hint_rn(),
+		userActions: () => m.sdk_signal_user_actions_hint_app()
 	}
 };
 
@@ -186,11 +282,21 @@ const APP_SIGNAL_HINTS: Record<Exclude<SdkPlatform, 'browser'>, Record<string, s
  * URL references on a metered connection); the browser blocks pictures when off and adds small copies on Always.
  */
 export const REPLAY_IMAGES_HINTS: Record<SdkPlatform, string> = {
-	browser: 'Off hides pictures; Always adds small copies',
-	flutter: 'Small pictures of images, never a screenshot',
-	ios: 'Pictures of image views, never a screenshot',
-	android: 'Pictures of image views, never a screenshot',
-	'react-native': 'Pictures of image views, never a screenshot'
+	get browser() {
+		return m.sdk_replay_images_hint_browser();
+	},
+	get flutter() {
+		return m.sdk_replay_images_hint_flutter();
+	},
+	get ios() {
+		return m.sdk_replay_images_hint_native();
+	},
+	get android() {
+		return m.sdk_replay_images_hint_native();
+	},
+	get 'react-native'() {
+		return m.sdk_replay_images_hint_native();
+	}
 };
 
 /** The signals a project's SDK reports, described in its terms. */
@@ -201,15 +307,21 @@ export function signalsFor(
 	const hints = APP_SIGNAL_HINTS[platform];
 	return SIGNALS.filter((signal) => !BROWSER_ONLY_SIGNALS.has(signal.key)).map((signal) => ({
 		...signal,
-		hint: hints[signal.key] ?? signal.hint
+		hint: hints[signal.key] ? hints[signal.key]() : signal.hint
 	}));
 }
 
 /** The modes as the dashboard names them: a buffered signal is kept on the device, a streamed one is sent. */
 export const MODE_LABELS: Record<Mode, string> = {
-	off: 'Off',
-	buffer: 'Kept',
-	stream: 'Sent'
+	get off() {
+		return m.sdk_choice_off();
+	},
+	get buffer() {
+		return m.sdk_choice_buffer();
+	},
+	get stream() {
+		return m.sdk_choice_stream();
+	}
 };
 
 export const CONDITION_OPS: Array<{
@@ -217,21 +329,87 @@ export const CONDITION_OPS: Array<{
 	label: string;
 	needsValue: 'one' | 'many' | 'none';
 }> = [
-	{ value: 'eq', label: 'equals', needsValue: 'one' },
-	{ value: 'neq', label: 'does not equal', needsValue: 'one' },
-	{ value: 'in', label: 'is one of', needsValue: 'many' },
-	{ value: 'not_in', label: 'is none of', needsValue: 'many' },
-	{ value: 'contains', label: 'contains', needsValue: 'one' },
-	{ value: 'icontains', label: 'contains (any case)', needsValue: 'one' },
-	{ value: 'starts_with', label: 'starts with', needsValue: 'one' },
-	{ value: 'glob', label: 'matches pattern (* ?)', needsValue: 'one' },
-	{ value: 'version', label: 'version matches', needsValue: 'one' },
+	{
+		value: 'eq',
+		get label() {
+			return m.sdk_op_eq();
+		},
+		needsValue: 'one'
+	},
+	{
+		value: 'neq',
+		get label() {
+			return m.sdk_op_neq();
+		},
+		needsValue: 'one'
+	},
+	{
+		value: 'in',
+		get label() {
+			return m.sdk_op_in();
+		},
+		needsValue: 'many'
+	},
+	{
+		value: 'not_in',
+		get label() {
+			return m.sdk_op_not_in();
+		},
+		needsValue: 'many'
+	},
+	{
+		value: 'contains',
+		get label() {
+			return m.sdk_op_contains();
+		},
+		needsValue: 'one'
+	},
+	{
+		value: 'icontains',
+		get label() {
+			return m.sdk_log_op_icontains();
+		},
+		needsValue: 'one'
+	},
+	{
+		value: 'starts_with',
+		get label() {
+			return m.sdk_log_op_starts_with();
+		},
+		needsValue: 'one'
+	},
+	{
+		value: 'glob',
+		get label() {
+			return m.sdk_log_op_glob();
+		},
+		needsValue: 'one'
+	},
+	{
+		value: 'version',
+		get label() {
+			return m.sdk_op_version();
+		},
+		needsValue: 'one'
+	},
 	{ value: 'gt', label: '>', needsValue: 'one' },
 	{ value: 'gte', label: '≥', needsValue: 'one' },
 	{ value: 'lt', label: '<', needsValue: 'one' },
 	{ value: 'lte', label: '≤', needsValue: 'one' },
-	{ value: 'exists', label: 'is set', needsValue: 'none' },
-	{ value: 'not_exists', label: 'is not set', needsValue: 'none' }
+	{
+		value: 'exists',
+		get label() {
+			return m.sdk_op_exists();
+		},
+		needsValue: 'none'
+	},
+	{
+		value: 'not_exists',
+		get label() {
+			return m.sdk_op_not_exists();
+		},
+		needsValue: 'none'
+	}
 ];
 
 const CLIENT_KEYS: Record<'browser' | 'app', string[]> = {
@@ -264,10 +442,14 @@ export const TRIGGER_TEMPLATES: Array<{
 	{
 		// The SDK already runs this trigger under this id. Adding it to a rule replaces the built-in one for
 		// the clients the rule matches; under another id both would fire and every error would upload two clips.
-		label: 'Error clip (change the built-in)',
+		get label() {
+			return m.sdk_trigger_tpl_error_clip_label();
+		},
 		trigger: {
 			id: BUILT_IN_ERROR_TRIGGER,
-			name: 'Upload the last 30 seconds on an error',
+			get name() {
+				return m.sdk_trigger_tpl_error_clip_name();
+			},
 			cooldownSeconds: 5,
 			maxPerSession: 20,
 			steps: [{ match: { key: 'event.name', op: 'eq', value: 'exception' } }],
@@ -278,10 +460,14 @@ export const TRIGGER_TEMPLATES: Array<{
 		}
 	},
 	{
-		label: 'Failed requests',
+		get label() {
+			return m.sdk_trigger_tpl_failed_requests_label();
+		},
 		trigger: {
 			id: 'failed-requests',
-			name: '3 failed requests within a minute',
+			get name() {
+				return m.sdk_trigger_tpl_failed_requests_name();
+			},
 			cooldownSeconds: 300,
 			steps: [
 				{
@@ -297,63 +483,83 @@ export const TRIGGER_TEMPLATES: Array<{
 		}
 	},
 	{
-		label: 'Log line → capture',
+		get label() {
+			return m.sdk_trigger_tpl_log_line_label();
+		},
 		logLine: true,
-		trigger: logLineTrigger({
-			text: 'payment failed',
-			op: 'icontains',
-			minSeverity: 0,
-			count: 1,
-			periodSeconds: 60,
-			durationMinutes: 30,
-			lookbackSeconds: 120,
-			replay: true
-		})
-	},
-	{
-		label: 'Error log burst → capture',
-		trigger: {
-			...logLineTrigger({
-				text: '*',
-				op: 'glob',
-				minSeverity: 17,
-				count: 5,
+		get trigger() {
+			return logLineTrigger({
+				text: 'payment failed',
+				op: 'icontains',
+				minSeverity: 0,
+				count: 1,
 				periodSeconds: 60,
-				durationMinutes: 15,
-				lookbackSeconds: 300,
+				durationMinutes: 30,
+				lookbackSeconds: 120,
 				replay: true
-			}),
-			id: 'error-log-burst',
-			name: '5 error logs within a minute'
+			});
 		}
 	},
 	{
-		label: 'Frozen page → capture',
-		browserOnly: true,
-		trigger: performanceTrigger({
-			id: 'frozen-page',
-			name: 'The page froze for a second or more',
-			signal: 'longTasks',
-			attribute: 'browser.long_task.duration',
-			thresholdMs: 1000
-		})
+		get label() {
+			return m.sdk_trigger_tpl_error_log_burst_label();
+		},
+		get trigger() {
+			return {
+				...logLineTrigger({
+					text: '*',
+					op: 'glob',
+					minSeverity: 17,
+					count: 5,
+					periodSeconds: 60,
+					durationMinutes: 15,
+					lookbackSeconds: 300,
+					replay: true
+				}),
+				id: 'error-log-burst',
+				name: m.sdk_trigger_tpl_error_log_burst_name()
+			};
+		}
 	},
 	{
-		label: 'Slow route change → capture',
+		get label() {
+			return m.sdk_trigger_tpl_frozen_page_label();
+		},
 		browserOnly: true,
-		trigger: performanceTrigger({
-			id: 'slow-route-change',
-			name: 'A route change took 3 seconds or more',
-			signal: 'routeTiming',
-			attribute: 'browser.route_timing.duration',
-			thresholdMs: 3000
-		})
+		get trigger() {
+			return performanceTrigger({
+				id: 'frozen-page',
+				name: m.sdk_trigger_tpl_frozen_page_name(),
+				signal: 'longTasks',
+				attribute: 'browser.long_task.duration',
+				thresholdMs: 1000
+			});
+		}
 	},
 	{
-		label: 'Custom event',
+		get label() {
+			return m.sdk_trigger_tpl_slow_route_label();
+		},
+		browserOnly: true,
+		get trigger() {
+			return performanceTrigger({
+				id: 'slow-route-change',
+				name: m.sdk_trigger_tpl_slow_route_name(),
+				signal: 'routeTiming',
+				attribute: 'browser.route_timing.duration',
+				thresholdMs: 3000
+			});
+		}
+	},
+	{
+		get label() {
+			return m.sdk_trigger_tpl_custom_event_label();
+		},
 		trigger: {
 			id: 'checkout-failed',
-			name: 'The app tracks checkout_failed',
+			get name() {
+				return m.sdk_trigger_tpl_custom_event_name();
+			},
 			steps: [{ match: { key: 'event.name', op: 'eq', value: 'checkout_failed' } }],
 			actions: [{ type: 'flush', lookbackSeconds: 300, signals: ['*'], replay: true }]
 		}
@@ -435,10 +641,17 @@ export function logLineTrigger(o: LogLineTriggerOptions): Record<string, unknown
 		step.count = o.count;
 		step.periodSeconds = o.periodSeconds;
 	}
-	const times = o.count > 1 ? ` ${o.count} times in ${o.periodSeconds} s` : '';
+	const name =
+		o.count > 1
+			? m.sdk_log_trigger_name_times({
+					text: o.text,
+					count: o.count,
+					periodSeconds: o.periodSeconds
+				})
+			: m.sdk_log_trigger_name_once({ text: o.text });
 	return {
 		id: `log-${slug(o.text) || 'line'}`,
-		name: `Capture when "${o.text}" is logged${times}`,
+		name,
 		steps: [step],
 		actions: [
 			{
@@ -491,10 +704,10 @@ export function presetModes(preset: 'everything' | 'context' | 'errors'): Record
 	return modes;
 }
 
-const PRESET_SUMMARIES: Partial<Record<RecordPreset, string>> = {
-	everything: 'every session in full',
-	context: 'errors with context',
-	errors: 'errors only'
+const PRESET_SUMMARIES: Partial<Record<RecordPreset, () => string>> = {
+	everything: () => m.sdk_summary_preset_everything(),
+	context: () => m.sdk_summary_preset_context(),
+	errors: () => m.sdk_summary_preset_errors()
 };
 
 /** The preset a rule's settings match, judged only by the modes they set. */
@@ -559,7 +772,7 @@ export function isRecordingSequence(value: unknown): boolean {
 export function triggerLabel(trigger: unknown): string {
 	const t = trigger as TriggerLike;
 	if (typeof t?.name === 'string' && t.name.trim()) return t.name;
-	return typeof t?.id === 'string' ? t.id : 'Trigger';
+	return typeof t?.id === 'string' ? t.id : m.sdk_trigger_fallback();
 }
 
 /**
@@ -613,47 +826,70 @@ export function summarizeConditions(conditions: Conditions): string {
 		const operator = CONDITION_OPS.find((operator) => operator.value === c.op)?.label ?? c.op;
 		return `${c.key} ${operator}${value ? ` ${value}` : ''}`;
 	});
-	if (conditions.rollout) parts.push(`${conditions.rollout.percent}% of clients`);
-	return parts.length > 0 ? parts.join(' and ') : 'All clients';
+	if (conditions.rollout)
+		parts.push(m.sdk_summary_rollout({ percent: conditions.rollout.percent }));
+	return parts.length > 0 ? parts.join(m.sdk_summary_and()) : m.sdk_all_clients();
 }
 
-const REPLAY_IMAGES_SUMMARY: Record<ReplayImages, string> = {
-	off: 'replay images off',
-	wifi: 'replay images on Wi‑Fi only',
-	always: 'replay images always'
+const REPLAY_IMAGES_SUMMARY: Record<ReplayImages, () => string> = {
+	off: () => m.sdk_summary_replay_images_off(),
+	wifi: () => m.sdk_summary_replay_images_wifi(),
+	always: () => m.sdk_summary_replay_images_always()
 };
 
 export function summarizeSettings(settings: SettingsDocument): string {
 	const parts: string[] = [];
-	if (settings.enabled === false) parts.push('collection off');
+	if (settings.enabled === false) parts.push(m.sdk_summary_collection_off());
 	// A rule made from a preset is named by it instead of listing the eight modes it sets.
-	const preset = PRESET_SUMMARIES[presetOf(settings)];
+	const presetSummary = PRESET_SUMMARIES[presetOf(settings)];
+	const preset = presetSummary ? presetSummary() : undefined;
 	if (preset) parts.push(preset);
 	for (const signal of SIGNALS) {
 		const mode = preset ? undefined : settings.signals?.[signal.key]?.mode;
 		const severity = settings.signals?.[signal.key]?.minSeverity;
 		const label = signal.label.toLowerCase();
 		if (mode && severity)
-			parts.push(`${label}: ${MODE_LABELS[mode].toLowerCase()} (${severity} or worse)`);
-		else if (mode) parts.push(`${label}: ${MODE_LABELS[mode].toLowerCase()}`);
-		else if (severity) parts.push(`${label}: ${severity} or worse`);
+			parts.push(
+				m.sdk_summary_signal_mode_severity({
+					label,
+					mode: MODE_LABELS[mode].toLowerCase(),
+					severity
+				})
+			);
+		else if (mode)
+			parts.push(m.sdk_summary_signal_mode({ label, mode: MODE_LABELS[mode].toLowerCase() }));
+		else if (severity) parts.push(m.sdk_summary_signal_severity({ label, severity }));
 	}
 	if (settings.replay?.mode && !preset)
-		parts.push(`replay: ${MODE_LABELS[settings.replay.mode].toLowerCase()}`);
-	if (settings.replay?.captureMode) parts.push(`replay as ${settings.replay.captureMode}`);
-	if (settings.replay?.images)
 		parts.push(
-			REPLAY_IMAGES_SUMMARY[settings.replay.images] ?? `replay images ${settings.replay.images}`
+			m.sdk_summary_replay_mode({ mode: MODE_LABELS[settings.replay.mode].toLowerCase() })
 		);
+	if (settings.replay?.captureMode)
+		parts.push(m.sdk_summary_replay_capture_mode({ mode: settings.replay.captureMode }));
+	if (settings.replay?.images) {
+		const imageSummary = REPLAY_IMAGES_SUMMARY[settings.replay.images];
+		parts.push(
+			imageSummary
+				? imageSummary()
+				: m.sdk_summary_replay_images_other({ policy: settings.replay.images })
+		);
+	}
 	if (settings.sessions?.baselineSampleRate !== undefined)
-		parts.push(`${settings.sessions.baselineSampleRate * 100}% healthy session sample`);
-	if (settings.sessions?.enabled === false) parts.push('sessions off');
-	if (settings.metrics?.enabled === false) parts.push('metrics off');
+		parts.push(
+			m.sdk_summary_baseline_sample({ percent: settings.sessions.baselineSampleRate * 100 })
+		);
+	if (settings.sessions?.enabled === false) parts.push(m.sdk_summary_sessions_off());
+	if (settings.metrics?.enabled === false) parts.push(m.sdk_summary_metrics_off());
 	else if (settings.metrics?.sampleRate !== undefined)
-		parts.push(`metrics from ${settings.metrics.sampleRate * 100}% of sessions`);
+		parts.push(m.sdk_summary_metrics_sample({ percent: settings.metrics.sampleRate * 100 }));
 	const triggers = settings.triggers?.length ?? 0;
-	if (triggers > 0) parts.push(`${triggers} trigger${triggers === 1 ? '' : 's'}`);
-	return parts.length > 0 ? parts.join(', ') : 'No changes';
+	if (triggers > 0)
+		parts.push(
+			triggers === 1
+				? m.sdk_summary_triggers_one({ count: triggers })
+				: m.sdk_summary_triggers_many({ count: triggers })
+		);
+	return parts.length > 0 ? parts.join(', ') : m.sdk_summary_no_changes();
 }
 
 type JsonObject = Record<string, unknown>;

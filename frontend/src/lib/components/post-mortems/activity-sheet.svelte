@@ -7,6 +7,7 @@
 	import { formatDateTime } from '$lib/utils/formatters';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface ActivityEvent {
 		id: number;
@@ -48,24 +49,42 @@
 			events = res.events || [];
 		} catch (e) {
 			if (seq !== loadSeq) return;
-			error = e instanceof Error ? getErrorMessage(e) : 'Failed to load activity';
+			error = e instanceof Error ? getErrorMessage(e) : m.monitors_pm_activity_load_error();
 		} finally {
 			if (seq === loadSeq) loading = false;
 		}
 	}
 
+	function localizeField(field: string): string {
+		switch (field) {
+			case 'title':
+				return m.monitors_pm_activity_field_title();
+			case 'content':
+				return m.monitors_pm_activity_field_content();
+			case 'tags':
+				return m.monitors_pm_activity_field_tags();
+			case 'incident link':
+				return m.monitors_pm_activity_field_incident_link();
+			default:
+				return field;
+		}
+	}
+
 	function describe(event: ActivityEvent): string {
-		if (event.action === 'created') return 'created this post-mortem';
-		if (event.changes.length > 0) return `edited the ${event.changes.join(', ')}`;
-		return 'edited this post-mortem';
+		if (event.action === 'created') return m.monitors_pm_activity_created();
+		if (event.changes.length > 0)
+			return m.monitors_pm_activity_edited_fields({
+				fields: event.changes.map(localizeField).join(m.monitors_pm_activity_list_separator())
+			});
+		return m.monitors_pm_activity_edited();
 	}
 </script>
 
 <Sheet.Root bind:open>
 	<Sheet.Content side="right" class="flex w-full flex-col gap-0 overflow-y-auto sm:max-w-md">
 		<Sheet.Header class="border-b px-6 pb-4">
-			<Sheet.Title>Activity</Sheet.Title>
-			<Sheet.Description>Every edit made to this post-mortem.</Sheet.Description>
+			<Sheet.Title>{m.monitors_pm_activity_title()}</Sheet.Title>
+			<Sheet.Description>{m.monitors_pm_activity_description()}</Sheet.Description>
 		</Sheet.Header>
 
 		<div class="flex-1 px-6 py-5">
@@ -76,7 +95,7 @@
 			{:else if error}
 				<p class="text-sm text-red-500">{error}</p>
 			{:else if events.length === 0}
-				<p class="text-sm text-muted-foreground">No activity recorded yet.</p>
+				<p class="text-sm text-muted-foreground">{m.monitors_pm_activity_empty()}</p>
 			{:else}
 				<div class="space-y-5">
 					{#each events as event (event.id)}
@@ -92,7 +111,9 @@
 							</div>
 							<div class="min-w-0">
 								<p class="text-sm">
-									<span class="font-medium">{event.userName || 'Someone'}</span>
+									<span class="font-medium"
+										>{event.userName || m.monitors_pm_activity_someone()}</span
+									>
 									{describe(event)}
 								</p>
 								<p class="text-xs text-muted-foreground">

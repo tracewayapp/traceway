@@ -20,6 +20,7 @@
 	import { toast } from 'svelte-sonner';
 	import { formatDateTime } from '$lib/utils/formatters';
 	import { organizationState, type AgentWriteEvent } from '$lib/state/organization.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { organizationId }: { organizationId: number } = $props();
 
@@ -44,7 +45,7 @@
 			total = res.pagination.total;
 			totalPages = res.pagination.totalPages;
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to load agent activity';
+			error = e instanceof Error ? e.message : m.settings_agent_error_load();
 		} finally {
 			loading = false;
 		}
@@ -65,12 +66,15 @@
 		saving = true;
 		try {
 			await organizationState.setAgentWriteEnabled(organizationId, enabled);
-			toast.success(enabled ? 'Agent write access turned on' : 'Agent write access turned off', {
-				position: 'top-center'
-			});
+			toast.success(
+				enabled ? m.settings_agent_toast_enabled() : m.settings_agent_toast_disabled(),
+				{
+					position: 'top-center'
+				}
+			);
 		} catch (e: unknown) {
 			writeEnabled = organizationState.agentWriteEnabled;
-			toast.error(e instanceof Error ? e.message : 'Failed to update agent access');
+			toast.error(e instanceof Error ? e.message : m.settings_agent_error_update());
 		} finally {
 			saving = false;
 		}
@@ -82,39 +86,38 @@
 
 	function credentialLabel(event: AgentWriteEvent): string {
 		if (event.credentialKind === 'pat') {
-			return event.credentialName ? `Token "${event.credentialName}"` : 'Personal access token';
+			return event.credentialName
+				? m.settings_agent_cred_token_named({ name: event.credentialName })
+				: m.settings_agent_cred_pat();
 		}
-		if (event.credentialRef === 'traceway-cli-write') return 'Write CLI';
-		return event.credentialName ? `MCP client "${event.credentialName}"` : 'MCP client';
+		if (event.credentialRef === 'traceway-cli-write') return m.settings_agent_cred_write_cli();
+		return event.credentialName
+			? m.settings_agent_cred_mcp_named({ name: event.credentialName })
+			: m.settings_agent_cred_mcp();
 	}
 </script>
 
 <Card>
 	<CardHeader>
-		<CardTitle>Agent Access</CardTitle>
+		<CardTitle>{m.settings_agent_title()}</CardTitle>
 		<CardDescription>
-			Control whether write tokens, the traceway-write CLI and the write MCP server can change data
-			in this organization. Read access is always available to members.
+			{m.settings_agent_desc()}
 		</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-6">
 		<div class="flex items-start justify-between gap-4">
 			<div class="space-y-1">
-				<Label for="agent-write-toggle">Allow agent writes</Label>
+				<Label for="agent-write-toggle">{m.settings_agent_allow_writes()}</Label>
 				<div class="space-y-1 text-sm text-muted-foreground">
-					<p>When this is on, agents can:</p>
+					<p>{m.settings_agent_when_on()}</p>
 					<ul class="list-disc space-y-0.5 pl-5">
-						<li>archive and unarchive issues, and acknowledge and resolve pages</li>
-						<li>snooze and enable or disable alert rules</li>
-						<li>run monitors and mark endpoints as expected to be slow</li>
-						<li>create and edit post-mortems</li>
-						<li>
-							create, edit, reorder and delete a project's Data Collection rules, which change what
-							its browser apps send: an agent can stream full session replay of every visitor with
-							form inputs unmasked, or switch collection off
-						</li>
+						<li>{m.settings_agent_cap_issues()}</li>
+						<li>{m.settings_agent_cap_alerts()}</li>
+						<li>{m.settings_agent_cap_monitors()}</li>
+						<li>{m.settings_agent_cap_postmortems()}</li>
+						<li>{m.settings_agent_cap_data_collection()}</li>
 					</ul>
-					<p>They never get more access than the person who created the token.</p>
+					<p>{m.settings_agent_scope_note()}</p>
 				</div>
 			</div>
 			<Switch
@@ -129,31 +132,30 @@
 		</div>
 
 		{#if organizationState.agentWriteEnabled}
-			<WarningCallout title="Agent writes are on">
-				Anyone in this organization with a write token can let an AI agent change shared data. Every
-				write is listed below.
+			<WarningCallout title={m.settings_agent_warning_title()}>
+				{m.settings_agent_warning_desc()}
 			</WarningCallout>
 		{/if}
 
 		<div class="space-y-3">
-			<h3 class="text-sm font-medium">Agent activity</h3>
+			<h3 class="text-sm font-medium">{m.settings_agent_activity_title()}</h3>
 			{#if loading}
 				<div class="flex justify-center py-8"><LoadingCircle size="lg" /></div>
 			{:else if error}
 				<ErrorRetryBox message={error} onRetry={loadActivity} />
 			{:else if events.length === 0}
-				<EmptyState message="No agent writes yet." />
+				<EmptyState message={m.settings_agent_activity_empty()} />
 			{:else}
 				<TableContainer>
 					<Table.Root>
 						<Table.Header>
 							<Table.Row class="hover:bg-transparent">
-								<Table.Head>When</Table.Head>
-								<Table.Head>Who</Table.Head>
-								<Table.Head>Credential</Table.Head>
-								<Table.Head>Project</Table.Head>
-								<Table.Head>Action</Table.Head>
-								<Table.Head>Result</Table.Head>
+								<Table.Head>{m.settings_agent_col_when()}</Table.Head>
+								<Table.Head>{m.settings_agent_col_who()}</Table.Head>
+								<Table.Head>{m.settings_agent_col_credential()}</Table.Head>
+								<Table.Head>{m.settings_agent_col_project()}</Table.Head>
+								<Table.Head>{m.settings_agent_col_action()}</Table.Head>
+								<Table.Head>{m.settings_agent_col_result()}</Table.Head>
 							</Table.Row>
 						</Table.Header>
 						<Table.Body>
@@ -197,7 +199,7 @@
 						loadActivity();
 					}}
 					{loading}
-					itemLabel="write"
+					itemLabel={m.settings_agent_item_label()}
 				/>
 			{/if}
 		</div>

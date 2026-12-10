@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { onMount } from 'svelte';
 	import WidgetGrid from '$lib/components/dashboard/widget-grid.svelte';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
@@ -32,7 +33,7 @@
 		error = '';
 		if (!uuid || !token) {
 			view = null;
-			error = 'This dashboard link is incomplete.';
+			error = m.dashboards_embed_incomplete();
 			return;
 		}
 		const endpoint = `/api/embedded-dashboards/${encodeURIComponent(uuid)}`;
@@ -51,8 +52,8 @@
 				signal: controller.signal
 			});
 			if (!response.ok) {
-				if (response.status === 401) fail('This dashboard link is invalid or has expired.');
-				throw Object.assign(new Error('Could not load the shared dashboard.'), {
+				if (response.status === 401) fail(m.dashboards_embed_invalid());
+				throw Object.assign(new Error(m.dashboards_embed_load_error()), {
 					status: response.status
 				});
 			}
@@ -73,11 +74,7 @@
 			})
 			.catch((e: { status?: number }) => {
 				if (e.status === 401) return;
-				fail(
-					e.status === 404
-						? 'This dashboard is no longer shared.'
-						: 'Could not load the shared dashboard.'
-				);
+				fail(e.status === 404 ? m.dashboards_embed_not_shared() : m.dashboards_embed_load_error());
 			});
 		return () => controller.abort();
 	});
@@ -86,14 +83,17 @@
 		if (!view) return;
 		return scheduleEmbedExpiry(view.dashboard.expiresInSeconds, () => {
 			view = null;
-			error = 'This dashboard link has expired.';
+			error = m.dashboards_embed_expired();
 		});
 	});
 </script>
 
 <svelte:window onhashchange={() => (href = window.location.href)} />
 
-<svelte:head><title>{view?.dashboard.name ?? 'Shared Dashboard'} · Traceway</title></svelte:head>
+<svelte:head
+	><title>{view?.dashboard.name ?? m.dashboards_embed_title_fallback()} · Traceway</title
+	></svelte:head
+>
 
 <div class="min-h-full bg-background p-4 text-foreground">
 	{#if error}
@@ -117,7 +117,7 @@
 				/>
 			{/key}
 		{:else}
-			<p class="text-sm text-muted-foreground">This dashboard has no widgets.</p>
+			<p class="text-sm text-muted-foreground">{m.dashboards_embed_no_widgets()}</p>
 		{/if}
 	{:else}
 		<LoadingCircle size="md" />

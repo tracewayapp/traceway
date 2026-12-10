@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Wrench, ChevronRight } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 	import {
 		tryParseJson,
 		getMessageText,
@@ -46,7 +47,7 @@
 	{#if showArguments && formattedArguments}
 		<div class="border-t px-3 py-2">
 			<p class="mb-1 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-				Arguments
+				{m.ai_tool_arguments()}
 			</p>
 			<pre
 				class="max-h-64 overflow-auto font-mono text-xs break-words whitespace-pre-wrap">{formattedArguments}</pre>
@@ -60,7 +61,7 @@
 				onclick={() => (showResult = !showResult)}
 			>
 				<p class="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-					Result
+					{m.ai_tool_result()}
 				</p>
 				<ChevronRight
 					class="h-3 w-3 text-muted-foreground transition-transform {showResult ? 'rotate-90' : ''}"

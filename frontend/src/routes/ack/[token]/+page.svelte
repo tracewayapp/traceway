@@ -13,6 +13,7 @@
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { Check, CircleCheck } from '@lucide/svelte';
 	import { themeState } from '$lib/state/theme.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface AckPage {
 		subject: string;
@@ -58,14 +59,14 @@
 			}
 			if (!res.ok) {
 				status = 'error';
-				error = 'We could not load this page. Please try again.';
+				error = m.auth_ack_load_error();
 				return;
 			}
 			info = await res.json();
 			status = 'ready';
 		} catch {
 			status = 'error';
-			error = 'We could not reach the server. Please try again.';
+			error = m.auth_network_error();
 		}
 	}
 
@@ -80,13 +81,13 @@
 			}
 			if (!res.ok) {
 				status = 'ready';
-				error = 'We could not acknowledge the page. Please try again.';
+				error = m.auth_ack_action_error();
 				return;
 			}
 			status = 'justAcknowledged';
 		} catch {
 			status = 'ready';
-			error = 'We could not reach the server. Please try again.';
+			error = m.auth_network_error();
 		}
 	}
 
@@ -101,13 +102,13 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
-			<CardDescription class="text-center">On-call page</CardDescription>
+			<CardDescription class="text-center">{m.auth_ack_title()}</CardDescription>
 		</CardHeader>
 		<CardContent>
 			{#if status === 'loading'}
@@ -115,23 +116,23 @@
 					<div class="h-8 w-8 animate-spin rounded-full border-b-2 border-primary"></div>
 				</div>
 			{:else if status === 'invalid'}
-				<WarningCallout variant="destructive" title="Link no longer valid">
-					This link is no longer valid. The page may have been resolved.
+				<WarningCallout variant="destructive" title={m.auth_ack_invalid_title()}>
+					{m.auth_ack_invalid_desc()}
 				</WarningCallout>
 			{:else if status === 'justAcknowledged'}
 				<div class="flex flex-col items-center justify-center gap-4 py-8">
 					<div class="rounded-full bg-green-100 p-3">
 						<Check class="h-8 w-8 text-green-600" />
 					</div>
-					<p class="text-center text-lg font-medium">Acknowledged</p>
-					<p class="text-center text-muted-foreground">The on-call escalation has stopped.</p>
+					<p class="text-center text-lg font-medium">{m.auth_ack_done_title()}</p>
+					<p class="text-center text-muted-foreground">{m.auth_ack_done_desc()}</p>
 				</div>
 			{:else if (status === 'ready' || status === 'acknowledging') && info}
 				<div class="space-y-4">
 					<ErrorAlert {error} />
 
 					<div class="space-y-2">
-						<h2 class="text-lg font-semibold">{info.subject || 'Page'}</h2>
+						<h2 class="text-lg font-semibold">{info.subject || m.auth_ack_default_subject()}</h2>
 						<div class="flex flex-wrap items-center gap-2">
 							<PageBadges severity={info.severity} urgency={info.urgency} longUrgency />
 						</div>
@@ -139,19 +140,19 @@
 
 					<div class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
 						<div>
-							<div class="text-xs text-muted-foreground">Project</div>
+							<div class="text-xs text-muted-foreground">{m.auth_ack_project_label()}</div>
 							<div>{info.projectName || '—'}</div>
 						</div>
 						<div>
-							<div class="text-xs text-muted-foreground">Rule</div>
+							<div class="text-xs text-muted-foreground">{m.auth_ack_rule_label()}</div>
 							<div>{info.ruleName || '—'}</div>
 						</div>
 						<div>
-							<div class="text-xs text-muted-foreground">Events</div>
+							<div class="text-xs text-muted-foreground">{m.auth_ack_events_label()}</div>
 							<div>{info.eventCount}</div>
 						</div>
 						<div>
-							<div class="text-xs text-muted-foreground">Opened</div>
+							<div class="text-xs text-muted-foreground">{m.auth_ack_opened_label()}</div>
 							<div>{formatTime(info.createdAt)}</div>
 						</div>
 					</div>
@@ -167,8 +168,18 @@
 							class="flex items-center justify-center gap-2 rounded-md bg-muted py-3 text-sm text-muted-foreground"
 						>
 							<CircleCheck class="h-4 w-4 text-green-600" />
-							Acknowledged{info.acknowledgedByName ? ` by ${info.acknowledgedByName}` : ''}
-							{info.acknowledgedAt ? ` at ${formatTime(info.acknowledgedAt)}` : ''}
+							{#if info.acknowledgedByName && info.acknowledgedAt}
+								{m.auth_ack_acknowledged_by_at({
+									name: info.acknowledgedByName,
+									time: formatTime(info.acknowledgedAt)
+								})}
+							{:else if info.acknowledgedByName}
+								{m.auth_ack_acknowledged_by({ name: info.acknowledgedByName })}
+							{:else if info.acknowledgedAt}
+								{m.auth_ack_acknowledged_at({ time: formatTime(info.acknowledgedAt) })}
+							{:else}
+								{m.auth_ack_done_title()}
+							{/if}
 						</div>
 					{:else}
 						<Button
@@ -178,12 +189,15 @@
 							onclick={acknowledge}
 						>
 							<Check class="mr-2 h-5 w-5" />
-							{status === 'acknowledging' ? 'Acknowledging...' : 'Acknowledge'}
+							{status === 'acknowledging' ? m.auth_ack_acknowledging() : m.auth_ack_button()}
 						</Button>
 					{/if}
 				</div>
 			{:else}
-				<ErrorAlert title="Something went wrong" error={error || 'Please try again.'} />
+				<ErrorAlert
+					title={m.auth_something_went_wrong()}
+					error={error || m.auth_please_try_again()}
+				/>
 			{/if}
 		</CardContent>
 	</Card>

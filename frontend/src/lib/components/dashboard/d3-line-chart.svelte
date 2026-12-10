@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { scaleUtc, scaleLinear } from 'd3-scale';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { line, area } from 'd3-shape';
@@ -474,7 +475,7 @@
 	onmousedown={handleMouseDown}
 	onmouseup={handleMouseUp}
 	role="application"
-	aria-label="Chart with drag-to-zoom"
+	aria-label={m.dashboards_line_chart_aria()}
 >
 	{#if hasData && chartWidth > 0}
 		{@const clipId = `chart-clip-${Math.random().toString(36).slice(2, 9)}`}
@@ -629,7 +630,7 @@
 		</svg>
 	{:else}
 		<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-			No data in this period
+			{m.dashboards_no_data_period()}
 		</div>
 	{/if}
 

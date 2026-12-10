@@ -34,6 +34,7 @@
 		type PendingInvitation
 	} from '$lib/components/invitations/pending-invitations';
 	import { getErrorMessage } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 
 	let phase = $state<
 		'loading' | 'lookup-failed' | 'invitations' | 'no-access' | 'organization' | 'projects'
@@ -75,7 +76,7 @@
 				phase = canCreateOrganization ? 'organization' : 'no-access';
 			}
 		} catch (e) {
-			lookupError = getErrorMessage(e, 'Failed to load your invitations');
+			lookupError = getErrorMessage(e, m.auth_invitations_load_failed());
 			phase = 'lookup-failed';
 		}
 	}
@@ -107,7 +108,7 @@
 
 			if (!response.ok) {
 				const data = await response.json().catch(() => ({}));
-				throw new Error(data.error || 'Setup failed');
+				throw new Error(data.error || m.auth_finish_setup_failed());
 			}
 
 			const data = await response.json();
@@ -123,7 +124,7 @@
 			}
 			phase = 'projects';
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Setup failed';
+			error = e instanceof Error ? e.message : m.auth_finish_setup_failed();
 		} finally {
 			loading = false;
 		}
@@ -136,21 +137,21 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
 			<CardDescription class="text-center">
 				{#if phase === 'projects'}
-					Set up your projects
+					{m.auth_setup_projects_title()}
 				{:else if phase === 'invitations'}
-					You have been invited to join
+					{m.auth_finish_setup_invited_title()}
 				{:else if phase === 'no-access'}
-					You are not a member of an organization yet
+					{m.auth_finish_setup_no_access_title()}
 				{:else}
-					Finish setting up your account
+					{m.auth_finish_setup_title()}
 				{/if}
 			</CardDescription>
 		</CardHeader>
@@ -164,10 +165,10 @@
 					<ErrorAlert error={lookupError} />
 					<Button variant="outline" class="w-full" onclick={loadInvitations}>
 						<RotateCw class="mr-2 size-4" />
-						Try again
+						{m.auth_try_again()}
 					</Button>
 					<Button variant="ghost" class="w-full" onclick={() => (phase = 'organization')}>
-						Create a new organization instead
+						{m.auth_finish_setup_create_new_org()}
 					</Button>
 				</div>
 			{:else if phase === 'invitations'}
@@ -175,19 +176,18 @@
 					<PendingInvitations {invitations} onjoined={handleJoined} />
 					{#if canCreateOrganization}
 						<Button variant="ghost" class="w-full" onclick={() => (phase = 'organization')}>
-							Create a new organization instead
+							{m.auth_finish_setup_create_new_org()}
 						</Button>
 					{/if}
 				</div>
 			{:else if phase === 'no-access'}
 				<div class="space-y-4">
 					<p class="text-sm text-muted-foreground">
-						This instance already has an organization. Ask one of its admins to invite you, then
-						open the link in the invitation email.
+						{m.auth_finish_setup_no_access_desc()}
 					</p>
 					<Button variant="outline" class="w-full" onclick={handleLogout}>
 						<LogOut class="mr-2 size-4" />
-						Log out
+						{m.shell_logout()}
 					</Button>
 				</div>
 			{:else if phase === 'projects' && newOrgId !== null}
@@ -207,17 +207,17 @@
 					class="grid w-full items-center gap-4"
 				>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="organizationName">Organization Name</Label>
+						<Label for="organizationName">{m.auth_organization_name_label()}</Label>
 						<Input
 							id="organizationName"
 							type="text"
 							bind:value={organizationName}
-							placeholder="Your company or team"
+							placeholder={m.auth_organization_name_placeholder()}
 							required
 						/>
 					</div>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="timezone">Timezone</Label>
+						<Label for="timezone">{m.auth_timezone_label()}</Label>
 						<Select.Root type="single" bind:value={timezone}>
 							<Select.Trigger class="w-full">
 								<span>{timezone}</span>
@@ -239,9 +239,9 @@
 					<SignupExtensionSlot />
 					<Button type="submit" disabled={loading} class="mt-2 w-full">
 						{#if loading}
-							Finishing setup...
+							{m.auth_finishing_setup()}
 						{:else}
-							Finish setup
+							{m.auth_finish_setup_button()}
 						{/if}
 					</Button>
 					{#if invitations.length > 0}

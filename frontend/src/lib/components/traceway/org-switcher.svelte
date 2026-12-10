@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as Select from '$lib/components/ui/select';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		organizations: { id: number; name: string }[];
@@ -12,7 +13,7 @@
 </script>
 
 <div class="flex w-full items-center gap-2 sm:w-auto">
-	<span class="text-sm text-muted-foreground">Organization</span>
+	<span class="text-sm text-muted-foreground">{m.shell_organization()}</span>
 	<Select.Root
 		type="single"
 		value={currentOrganizationId !== null ? String(currentOrganizationId) : undefined}
@@ -21,7 +22,7 @@
 		}}
 	>
 		<Select.Trigger class="min-w-0 flex-1 sm:w-[220px] sm:flex-none">
-			{currentOrganizationName || 'Select organization'}
+			{currentOrganizationName || m.shell_select_organization()}
 		</Select.Trigger>
 		<Select.Content>
 			{#each organizations as org (org.id)}

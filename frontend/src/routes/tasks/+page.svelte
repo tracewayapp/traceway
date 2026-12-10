@@ -40,6 +40,7 @@
 		handleSortClick,
 		type SortDirection
 	} from '$lib/utils/sort-storage';
+	import * as m from '$lib/paraglide/messages';
 
 	const timezone = $derived(getTimezone());
 	const initialTimezone = getTimezone();
@@ -208,7 +209,7 @@
 		} catch (e) {
 			if (sequence !== loadSequence) return;
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.tasks_error_load_data();
 		} finally {
 			if (sequence === loadSequence) loading = false;
 		}
@@ -263,7 +264,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Tasks">
+	<PageHeader title={m.tasks_title()}>
 		{#snippet actions()}
 			<TimeRangePicker
 				bind:fromDate
@@ -278,12 +279,12 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search tasks..."
+		searchPlaceholder={m.tasks_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="tasks"
+		noun={m.tasks_filter_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		<!-- Tasks Table -->
@@ -309,17 +310,20 @@
 					</Table.Body>
 				{:else if tasks.length === 0}
 					<Table.Body>
-						<TableEmptyState colspan={4} message="No task data received yet">
+						<TableEmptyState colspan={4} message={m.tasks_empty()}>
 							<HolidayArt name="rocking-horse" class="mx-auto mb-2 size-20" />
 						</TableEmptyState>
 					</Table.Body>
 				{:else}
 					<Table.Header>
 						<Table.Row>
-							<TracewayTableHeader label="Task" tooltip="The background job or task name" />
 							<TracewayTableHeader
-								label="Runs"
-								tooltip="Total number of task executions"
+								label={m.tasks_col_task()}
+								tooltip={m.tasks_col_task_tooltip()}
+							/>
+							<TracewayTableHeader
+								label={m.tasks_col_runs()}
+								tooltip={m.tasks_col_runs_tooltip()}
 								sortField="count"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -327,8 +331,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Typical"
-								tooltip="Median duration (P50)"
+								label={m.tasks_col_typical()}
+								tooltip={m.tasks_col_typical_tooltip()}
 								sortField="p50_duration"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -336,8 +340,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Slow"
-								tooltip="95th percentile - slowest 5% of executions"
+								label={m.tasks_col_slow()}
+								tooltip={m.tasks_col_slow_tooltip()}
 								sortField="p95_duration"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -385,7 +389,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="task"
+			itemLabel={m.tasks_item_label()}
 		/>
 	</FilterBar>
 </div>

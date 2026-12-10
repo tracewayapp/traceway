@@ -14,6 +14,7 @@
 		looksLikeNative,
 		type StackFrame
 	} from '$lib/utils/stack-trace-parser';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		stackTrace: string;
@@ -58,7 +59,7 @@
 	const usePretty = $derived(
 		(isJavaScript || isFlutter || isIOS || isJava || isGo || isNative) && parsed.groups.length > 0
 	);
-	const groupNoun = $derived(isIOS || isJava || isNative ? 'system' : 'library');
+	const isSystemGroup = $derived(isIOS || isJava || isNative);
 
 	let viewMode = $state<'formatted' | 'raw'>('formatted');
 	let expandedGroups = $state<Set<number>>(new Set());
@@ -76,8 +77,8 @@
 	function formatFrame(frame: StackFrame) {
 		const fn = (frame.functionName ?? '').replace(/\(\)\s*$/, '').trim();
 		const withCol = frame.location.match(/^(.*):(\d+):(\d+)$/);
-		const m = withCol ?? frame.location.match(/^(.*):(\d+)$/);
-		if (!m) {
+		const match = withCol ?? frame.location.match(/^(.*):(\d+)$/);
+		if (!match) {
 			// A native library path has no line: show its file like a source file's.
 			const slash = /^[[<]/.test(frame.location) ? -1 : frame.location.lastIndexOf('/');
 			return {
@@ -88,8 +89,8 @@
 				raw: frame.location
 			};
 		}
-		const path = m[1];
-		const lineCol = withCol ? `${m[2]}:${m[3]}` : m[2];
+		const path = match[1];
+		const lineCol = withCol ? `${match[2]}:${match[3]}` : match[2];
 		const slash = path.lastIndexOf('/');
 		return {
 			fn,
@@ -106,12 +107,12 @@
 		<!-- Wraps on phones: the actions (AI SRE names its step while it works) can outgrow the row. -->
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<div class="flex min-w-0 items-center gap-2">
-				<Card.Title>Stack Trace</Card.Title>
+				<Card.Title>{m.issues_stack_trace_title()}</Card.Title>
 				{#if isMessage}
 					<span
 						class="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-blue-700/10 ring-inset dark:bg-blue-900/30 dark:text-blue-300 dark:ring-blue-400/30"
 					>
-						Message
+						{m.issues_badge_message()}
 					</span>
 				{/if}
 			</div>
@@ -125,17 +126,18 @@
 					class="shrink-0 gap-1.5"
 				>
 					<Archive class="h-4 w-4" />
-					Archive
+					{m.issues_archive()}
 				</Button>
 			</div>
 		</div>
 		{#if showStats}
 			<Card.Description>
 				<span class="tabular-nums"
-					>First seen: {formatDateTime(firstSeen!, { timezone: tz })} · Last seen: {formatDateTime(
-						lastSeen!,
-						{ timezone: tz }
-					)} · Total occurrences: {totalCount}</span
+					>{m.issues_stats_summary({
+						firstSeen: formatDateTime(firstSeen!, { timezone: tz }),
+						lastSeen: formatDateTime(lastSeen!, { timezone: tz }),
+						totalCount: String(totalCount)
+					})}</span
 				>
 			</Card.Description>
 		{/if}
@@ -159,8 +161,8 @@
 					<div class="shrink-0">
 						<Tabs.Root bind:value={viewMode}>
 							<Tabs.List>
-								<Tabs.Trigger value="formatted">Formatted</Tabs.Trigger>
-								<Tabs.Trigger value="raw">Raw</Tabs.Trigger>
+								<Tabs.Trigger value="formatted">{m.issues_tab_formatted()}</Tabs.Trigger>
+								<Tabs.Trigger value="raw">{m.issues_tab_raw()}</Tabs.Trigger>
 							</Tabs.List>
 						</Tabs.Root>
 					</div>
@@ -180,11 +182,11 @@
 										></span
 									>
 									{#if f.fn}
-										<span class="text-muted-foreground/70">in</span>
+										<span class="text-muted-foreground/70">{m.issues_frame_in()}</span>
 										<span class="min-w-0 font-medium break-all text-foreground">{f.fn}</span>
 									{/if}
 									{#if f.lineCol}
-										<span class="text-muted-foreground/70">at line</span>
+										<span class="text-muted-foreground/70">{m.issues_frame_at_line()}</span>
 										<span class="font-medium text-amber-600 dark:text-amber-400">{f.lineCol}</span>
 									{/if}
 									{#if group.frame.note}
@@ -206,9 +208,13 @@
 											<ChevronRight class="size-3.5 shrink-0" />
 										{/if}
 										<span class="tabular-nums"
-											>{group.frames.length}
-											{groupNoun}
-											{group.frames.length === 1 ? 'frame' : 'frames'}</span
+											>{isSystemGroup
+												? group.frames.length === 1
+													? m.issues_system_frames_one({ count: group.frames.length })
+													: m.issues_system_frames_many({ count: group.frames.length })
+												: group.frames.length === 1
+													? m.issues_library_frames_one({ count: group.frames.length })
+													: m.issues_library_frames_many({ count: group.frames.length })}</span
 										>
 										<span
 											class="rounded-md border bg-background px-1.5 py-0.5 font-mono text-foreground/70"
@@ -230,11 +236,11 @@
 														>{f.dir}<span class="text-foreground/70">{f.file}</span></span
 													>
 													{#if f.fn}
-														<span class="text-muted-foreground/60">in</span>
+														<span class="text-muted-foreground/60">{m.issues_frame_in()}</span>
 														<span class="min-w-0 break-all text-foreground/70">{f.fn}</span>
 													{/if}
 													{#if f.lineCol}
-														<span class="text-muted-foreground/60">at line</span>
+														<span class="text-muted-foreground/60">{m.issues_frame_at_line()}</span>
 														<span>{f.lineCol}</span>
 													{/if}
 													{#if frame.note}

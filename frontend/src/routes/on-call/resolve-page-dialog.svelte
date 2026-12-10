@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Checkbox } from '$lib/components/ui/checkbox';
@@ -56,16 +57,19 @@
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Resolve Page{pages.length > 1 ? 's' : ''}</AlertDialog.Title>
+			<AlertDialog.Title>
+				{pages.length > 1
+					? m.oncall_resolve_dialog_title_many()
+					: m.oncall_resolve_dialog_title_one()}
+			</AlertDialog.Title>
 			<AlertDialog.Description>
 				{#if pages.length > 1}
-					Are you sure you want to resolve {pages.length} pages?
+					{m.oncall_resolve_dialog_desc_many({ count: String(pages.length) })}
 				{:else if pages[0]?.subject}
-					Are you sure you want to resolve the page "{pages[0].subject}"?
+					{m.oncall_resolve_dialog_desc_subject({ subject: pages[0].subject })}
 				{:else}
-					Are you sure you want to resolve this page?
+					{m.oncall_resolve_dialog_desc_one()}
 				{/if}
-				Resolving stops all escalations for {pages.length > 1 ? 'them' : 'it'}.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		{#if canArchiveIssues}
@@ -74,18 +78,24 @@
 					checked={archiveIssues}
 					onCheckedChange={(checked) => (archiveIssues = checked === true)}
 					disabled={loading}
-					aria-label="Also archive the linked issues"
+					aria-label={m.oncall_resolve_archive_issues_aria()}
 				/>
 				{linkedIssueCount > 1
-					? `Also archive the ${linkedIssueCount} linked issues`
-					: 'Also archive the linked issue'}
+					? m.oncall_resolve_archive_issues_many({ count: String(linkedIssueCount) })
+					: m.oncall_resolve_archive_issue_one()}
 			</label>
 		{/if}
 		<AlertDialog.Footer>
-			<Button variant="outline" onclick={handleCancel} disabled={loading}>Cancel</Button>
+			<Button variant="outline" onclick={handleCancel} disabled={loading}
+				>{m.oncall_cancel()}</Button
+			>
 			<Button onclick={handleConfirm} disabled={loading}>
 				<CheckCheck class="h-4 w-4" />
-				{loading ? 'Resolving...' : `Resolve Page${pages.length > 1 ? 's' : ''}`}
+				{loading
+					? m.oncall_resolving()
+					: pages.length > 1
+						? m.oncall_resolve_dialog_title_many()
+						: m.oncall_resolve_dialog_title_one()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

@@ -14,6 +14,7 @@
 		personalAccessTokensState,
 		type TokenScope
 	} from '$lib/state/personal-access-tokens.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { open = $bindable() }: { open: boolean } = $props();
 
@@ -24,17 +25,17 @@
 	let error = $state('');
 	let createdToken = $state<string | null>(null);
 
-	const scopeOptions: { value: TokenScope; label: string }[] = [
-		{ value: 'traceway:read', label: 'Read only' },
-		{ value: 'traceway:write', label: 'Read and write' }
-	];
+	const scopeOptions = $derived<{ value: TokenScope; label: string }[]>([
+		{ value: 'traceway:read', label: m.account_token_scope_read() },
+		{ value: 'traceway:write', label: m.account_token_scope_write() }
+	]);
 
 	const expiryOptions = $derived([
-		{ value: '7', label: '7 days' },
-		{ value: '30', label: '30 days' },
-		{ value: '60', label: '60 days' },
-		{ value: '90', label: '90 days' },
-		...(scope === 'traceway:write' ? [] : [{ value: '0', label: 'No expiration' }])
+		{ value: '7', label: m.account_token_expiry_days({ days: 7 }) },
+		{ value: '30', label: m.account_token_expiry_days({ days: 30 }) },
+		{ value: '60', label: m.account_token_expiry_days({ days: 60 }) },
+		{ value: '90', label: m.account_token_expiry_days({ days: 90 }) },
+		...(scope === 'traceway:write' ? [] : [{ value: '0', label: m.account_token_expiry_never() }])
 	]);
 
 	$effect(() => {
@@ -54,9 +55,9 @@
 				scope
 			);
 			createdToken = res.token;
-			toast.success('Successfully created the Token', { position: 'top-center' });
+			toast.success(m.account_token_toast_created(), { position: 'top-center' });
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to create token';
+			error = e instanceof Error ? e.message : m.account_token_error_create();
 		} finally {
 			loading = false;
 		}
@@ -78,9 +79,9 @@
 	<AlertDialog.Content class="max-w-md">
 		{#if createdToken}
 			<AlertDialog.Header>
-				<AlertDialog.Title>Token created</AlertDialog.Title>
+				<AlertDialog.Title>{m.account_token_created_title()}</AlertDialog.Title>
 				<AlertDialog.Description>
-					Copy your token now. For security, you won't be able to see it again.
+					{m.account_token_created_desc()}
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<div class="space-y-3">
@@ -89,19 +90,19 @@
 				>
 					<TriangleAlert class="text-amber-600 dark:text-amber-400" />
 					<Alert.Description class="text-amber-800 dark:text-amber-300">
-						Store it somewhere safe. This is the only time it will be shown.
+						{m.account_token_created_warning()}
 					</Alert.Description>
 				</Alert.Root>
 				<CopyableInline value={createdToken} secret />
 			</div>
 			<AlertDialog.Footer>
-				<Button onclick={() => handleOpenChange(false)}>Done</Button>
+				<Button onclick={() => handleOpenChange(false)}>{m.account_done()}</Button>
 			</AlertDialog.Footer>
 		{:else}
 			<AlertDialog.Header>
-				<AlertDialog.Title>New Token</AlertDialog.Title>
+				<AlertDialog.Title>{m.account_new_token()}</AlertDialog.Title>
 				<AlertDialog.Description>
-					Use this token to authenticate the Traceway CLI, an MCP client or scripts.
+					{m.account_token_create_desc()}
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<form
@@ -113,11 +114,16 @@
 			>
 				<ErrorAlert {error} />
 				<div class="space-y-2">
-					<Label for="token-name">Name</Label>
-					<Input id="token-name" bind:value={name} placeholder="e.g. laptop CLI" required />
+					<Label for="token-name">{m.account_token_name_label()}</Label>
+					<Input
+						id="token-name"
+						bind:value={name}
+						placeholder={m.account_token_name_placeholder()}
+						required
+					/>
 				</div>
 				<div class="space-y-2">
-					<Label for="token-scope">Access</Label>
+					<Label for="token-scope">{m.account_token_access_label()}</Label>
 					<Select.Root type="single" bind:value={scope}>
 						<Select.Trigger id="token-scope" class="w-full">
 							{scopeOptions.find((o) => o.value === scope)?.label}
@@ -130,17 +136,15 @@
 					</Select.Root>
 				</div>
 				{#if scope === 'traceway:write'}
-					<WarningCallout title="Write tokens change shared data">
-						An agent holding this token can archive issues, resolve pages, snooze alerts and edit
-						post-mortems as you. It only works in organizations where an admin turned on agent
-						writes, and it must expire within 90 days.
+					<WarningCallout title={m.account_token_write_warning_title()}>
+						{m.account_token_write_warning_desc()}
 					</WarningCallout>
 				{/if}
 				<div class="space-y-2">
-					<Label for="token-expiry">Expiration</Label>
+					<Label for="token-expiry">{m.account_token_expiry_label()}</Label>
 					<Select.Root type="single" bind:value={expiry}>
 						<Select.Trigger class="w-full">
-							{expiryOptions.find((o) => o.value === expiry)?.label || 'Select'}
+							{expiryOptions.find((o) => o.value === expiry)?.label || m.account_select()}
 						</Select.Trigger>
 						<Select.Content>
 							{#each expiryOptions as option, __index (__index)}
@@ -151,10 +155,10 @@
 				</div>
 			</form>
 			<AlertDialog.Footer>
-				<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+				<AlertDialog.Cancel disabled={loading}>{m.account_cancel()}</AlertDialog.Cancel>
 				<Button variant="success" onclick={handleCreate} disabled={loading}>
 					<Plus class="mr-2 h-4 w-4" />
-					{loading ? 'Creating…' : 'New Token'}
+					{loading ? m.account_creating() : m.account_new_token()}
 				</Button>
 			</AlertDialog.Footer>
 		{/if}

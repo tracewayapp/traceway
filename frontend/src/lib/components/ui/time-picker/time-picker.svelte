@@ -3,6 +3,7 @@
 	import * as Select from '$lib/components/ui/select';
 	import { cn } from '$lib/utils';
 	import { Clock } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	type Period = 'AM' | 'PM';
 
@@ -22,7 +23,7 @@
 		disabled = false,
 		id,
 		class: className,
-		placeholder = 'Pick a time'
+		placeholder = m.shell_time_pick_placeholder()
 	}: Props = $props();
 
 	let open = $state(false);
@@ -145,7 +146,7 @@
 	<Popover.Content class="w-auto p-3" align="start">
 		<div class="flex items-end gap-2">
 			<div class="flex flex-col items-center gap-1">
-				<span class="text-xs text-muted-foreground">Hours</span>
+				<span class="text-xs text-muted-foreground">{m.shell_datetime_hours()}</span>
 				<input
 					type="text"
 					inputmode="numeric"
@@ -160,7 +161,7 @@
 			<span class="pb-1 text-sm font-medium text-muted-foreground">:</span>
 
 			<div class="flex flex-col items-center gap-1">
-				<span class="text-xs text-muted-foreground">Minutes</span>
+				<span class="text-xs text-muted-foreground">{m.shell_datetime_minutes()}</span>
 				<input
 					type="text"
 					inputmode="numeric"
@@ -173,7 +174,7 @@
 			</div>
 
 			<div class="flex flex-col items-center gap-1">
-				<span class="text-xs text-muted-foreground">Period</span>
+				<span class="text-xs text-muted-foreground">{m.shell_datetime_period()}</span>
 				<Select.Root type="single" value={period} onValueChange={handlePeriodChange}>
 					<Select.Trigger class="h-9 w-[60px] text-sm">
 						{period}

@@ -10,6 +10,7 @@
 	import CopyableCodeBlock from './copyable-code-block.svelte';
 	import CopyablePrompt from './copyable-prompt.svelte';
 	import SkillAgentSelect from './skill-agent-select.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { backendUrl, token }: { backendUrl: string; token: string } = $props();
 
@@ -28,11 +29,10 @@
 			>
 				1
 			</div>
-			<h3 class="font-semibold">Install the Traceway Skill</h3>
+			<h3 class="font-semibold">{m.setup_install_skill_title()}</h3>
 		</div>
 		<p class="mt-1 ml-9 text-sm text-muted-foreground">
-			Add the Traceway setup skill to your coding agent. Works with Claude Code, Cursor, and any
-			agent that supports agent skills.
+			{m.setup_install_skill_desc()}
 		</p>
 	</div>
 	<div class="p-4">
@@ -48,13 +48,13 @@
 			>
 				2
 			</div>
-			<h3 class="font-semibold">Run the Setup Prompt</h3>
+			<h3 class="font-semibold">{m.setup_run_prompt_title()}</h3>
 			<SkillAgentSelect class="ml-auto" />
 		</div>
 		<p class="mt-1 ml-9 text-sm text-muted-foreground">
-			Paste this prompt into your agent. Your instance URL and project token are already filled in{sourceMapToken
-				? `, along with your ${uploadTokenLabel(framework)}`
-				: ''}.
+			{sourceMapToken
+				? m.setup_run_prompt_desc_with_upload({ uploadTokenLabel: uploadTokenLabel(framework) })
+				: m.setup_run_prompt_desc()}
 		</p>
 	</div>
 	<div class="p-4">

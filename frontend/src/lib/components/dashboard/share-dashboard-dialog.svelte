@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { Check, Copy, Link2 } from '@lucide/svelte';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as Select from '$lib/components/ui/select';
@@ -24,14 +25,14 @@
 		onClose: () => void;
 	} = $props();
 
-	const timeframes: Record<string, string> = {
-		'30m': 'Last 30 minutes',
-		'6h': 'Last 6 hours',
-		'24h': 'Last 24 hours',
-		'42h': 'Last 42 hours',
-		'7d': 'Last 7 days',
-		'30d': 'Last 30 days'
-	};
+	const timeframes = $derived<Record<string, string>>({
+		'30m': m.dashboards_share_tf_30m(),
+		'6h': m.dashboards_share_tf_6h(),
+		'24h': m.dashboards_share_tf_24h(),
+		'42h': m.dashboards_share_tf_42h(),
+		'7d': m.dashboards_share_tf_7d(),
+		'30d': m.dashboards_share_tf_30d()
+	});
 	let days = $state<number | undefined>(1);
 	let timeframe = $state('42h');
 	let link = $state.raw<{ url: string; expiresAt: string; expiresInSeconds: number } | null>(null);
@@ -50,7 +51,7 @@
 		if (!link) return;
 		return scheduleEmbedExpiry(link.expiresInSeconds, () => {
 			reset();
-			error = 'This link has expired. Generate a new link to share.';
+			error = m.dashboards_share_expired();
 		});
 	});
 
@@ -70,7 +71,7 @@
 				expiresInSeconds: result.expiresInSeconds
 			};
 		} catch (e) {
-			error = getErrorMessage(e) || 'Could not generate a dashboard link.';
+			error = getErrorMessage(e) || m.dashboards_share_error_generate();
 		} finally {
 			loading = false;
 		}
@@ -82,7 +83,7 @@
 			await navigator.clipboard.writeText(link.url);
 			copied = true;
 		} catch {
-			error = 'Select the link and copy it manually.';
+			error = m.dashboards_share_error_copy();
 		}
 	}
 </script>
@@ -95,15 +96,12 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Share Dashboard</AlertDialog.Title>
-			<AlertDialog.Description
-				>Anyone with the link can view this dashboard and its selected filters until the link
-				expires.</AlertDialog.Description
-			>
+			<AlertDialog.Title>{m.dashboards_menu_share()}</AlertDialog.Title>
+			<AlertDialog.Description>{m.dashboards_share_description()}</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert {error} />
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-			<FormField label="Share for" for="share-days">
+			<FormField label={m.dashboards_share_for_label()} for="share-days">
 				<div class="relative">
 					<Input
 						id="share-days"
@@ -120,11 +118,11 @@
 					<span
 						id="share-days-unit"
 						class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground"
-						>{days === 1 ? 'day' : 'days'}</span
+						>{days === 1 ? m.dashboards_share_day_one() : m.dashboards_share_day_many()}</span
 					>
 				</div>
 			</FormField>
-			<FormField label="Timeframe" for="share-timeframe">
+			<FormField label={m.dashboards_share_timeframe_label()} for="share-timeframe">
 				<Select.Root
 					type="single"
 					value={timeframe}
@@ -147,10 +145,10 @@
 				</Select.Root>
 			</FormField>
 		</div>
-		<p class="text-sm text-muted-foreground">The timeframe ends when the viewer opens the link.</p>
+		<p class="text-sm text-muted-foreground">{m.dashboards_share_timeframe_hint()}</p>
 		{#if link}
 			<div class={REPLAY_BLOCK_CLASS}>
-				<FormField label="Share link" for="dashboard-embed-url">
+				<FormField label={m.dashboards_share_link_label()} for="dashboard-embed-url">
 					<Input
 						id="dashboard-embed-url"
 						readonly
@@ -159,7 +157,8 @@
 					/>
 				</FormField>
 				<p class="mt-2 text-sm text-muted-foreground">
-					Expires at <time datetime={link.expiresAt}
+					{m.dashboards_share_expires_at()}
+					<time datetime={link.expiresAt}
 						>{new Date(link.expiresAt).toLocaleString(undefined, {
 							dateStyle: 'medium',
 							timeStyle: 'long'
@@ -170,12 +169,12 @@
 		{/if}
 		<div class="space-y-2 border-t pt-4 text-sm text-muted-foreground">
 			<p>
-				To embed this dashboard in your application, request a link from your backend.
+				{m.dashboards_share_embed_hint()}
 				<a
 					href="https://docs.tracewayapp.com/learn/dashboards#share-and-embed-a-dashboard"
 					target="_blank"
 					rel="noopener noreferrer"
-					class="underline hover:text-foreground">Embedding guide</a
+					class="underline hover:text-foreground">{m.dashboards_share_embed_guide()}</a
 				>
 			</p>
 			<code class="block rounded bg-muted px-2 py-1.5 font-mono text-xs break-all select-all"
@@ -183,14 +182,16 @@
 			>
 		</div>
 		<AlertDialog.Footer>
-			<Button variant="outline" onclick={onClose}>Close</Button>
+			<Button variant="outline" onclick={onClose}>{m.dashboards_close()}</Button>
 			{#if link}
 				<Button onclick={copyLink}
-					>{#if copied}<Check />Copied{:else}<Copy />Copy Link{/if}</Button
+					>{#if copied}<Check />{m.dashboards_copied()}{:else}<Copy
+						/>{m.dashboards_copy_link()}{/if}</Button
 				>
 			{:else}
 				<Button onclick={generate} disabled={loading}
-					>{#if loading}<LoadingCircle size="sm" />Generating…{:else}<Link2 />Generate Link{/if}</Button
+					>{#if loading}<LoadingCircle size="sm" />{m.dashboards_generating()}{:else}<Link2
+						/>{m.dashboards_generate_link()}{/if}</Button
 				>
 			{/if}
 		</AlertDialog.Footer>

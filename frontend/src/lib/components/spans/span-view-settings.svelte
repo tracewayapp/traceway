@@ -11,6 +11,7 @@
 		spanViewerConfig,
 		type SpanViewerConfig
 	} from '$lib/state/span-viewer.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let open = $state(false);
 
@@ -20,39 +21,39 @@
 		if (open) draft = { ...spanViewerConfig };
 	});
 
-	const LAYOUTS = [
-		{ id: 'tree', label: 'Tree', icon: ListTree },
-		{ id: 'flame', label: 'Flame', icon: Flame }
-	] as const;
+	const LAYOUTS = $derived([
+		{ id: 'tree', label: m.spans_layout_tree(), icon: ListTree },
+		{ id: 'flame', label: m.spans_layout_flame(), icon: Flame }
+	] as const);
 
 	type Toggle = 'selfTime' | 'breakdown' | 'parentBox';
-	const TOGGLES: { key: Toggle; label: string; hint: string; treeOnly: boolean }[] = [
+	const TOGGLES = $derived<{ key: Toggle; label: string; hint: string; treeOnly: boolean }[]>([
 		{
 			key: 'selfTime',
-			label: 'Self time',
-			hint: 'Solid for own work, faded while waiting',
+			label: m.spans_toggle_self_time(),
+			hint: m.spans_toggle_self_time_hint(),
 			treeOnly: true
 		},
 		{
 			key: 'breakdown',
-			label: 'Time breakdown',
-			hint: 'Where the time went, by span type',
+			label: m.spans_toggle_breakdown(),
+			hint: m.spans_toggle_breakdown_hint(),
 			treeOnly: false
 		},
 		{
 			key: 'parentBox',
-			label: 'Parent box',
-			hint: 'A box behind everything a span contains',
+			label: m.spans_toggle_parent_box(),
+			hint: m.spans_toggle_parent_box_hint(),
 			treeOnly: true
 		}
-	];
+	]);
 	// An option that does nothing on the chosen layout is left out. Its value is kept for the way back.
 	const toggles = $derived(TOGGLES.filter((toggle) => !toggle.treeOnly || draft.layout === 'tree'));
 
 	function apply() {
 		saveSpanViewerConfig({ ...draft }).catch((e) => {
 			console.error(e);
-			toast.error('The view changed here, but it could not be saved to your account', {
+			toast.error(m.spans_settings_save_error(), {
 				position: 'top-center'
 			});
 		});
@@ -63,13 +64,17 @@
 <Popover.Root bind:open>
 	<Popover.Trigger
 		class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
-		aria-label="View settings"
-		title="View settings"
+		aria-label={m.spans_view_settings()}
+		title={m.spans_view_settings()}
 	>
 		<Settings class="h-4 w-4" />
 	</Popover.Trigger>
 	<Popover.Content align="end" class="w-[300px] max-w-[calc(100vw-2rem)] p-3 font-sans">
-		<div class="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-1" role="group" aria-label="Layout">
+		<div
+			class="grid grid-cols-2 gap-1 rounded-md bg-muted/60 p-1"
+			role="group"
+			aria-label={m.spans_layout_aria()}
+		>
 			{#each LAYOUTS as layout (layout.id)}
 				<button
 					type="button"
@@ -105,7 +110,7 @@
 		</div>
 
 		<div class="mt-2 flex justify-end border-t border-border pt-3">
-			<Button size="sm" class="h-7 px-3 text-xs" onclick={apply}>Apply</Button>
+			<Button size="sm" class="h-7 px-3 text-xs" onclick={apply}>{m.spans_apply()}</Button>
 		</div>
 	</Popover.Content>
 </Popover.Root>

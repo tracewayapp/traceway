@@ -6,6 +6,7 @@
 	import { projectsState, type Project } from '$lib/state/projects.svelte';
 	import { gotoHref } from '$lib/utils/navigation';
 	import FrameworkIcon from './framework-icon.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		onAddProject: () => void;
@@ -58,17 +59,18 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger
 		class="flex max-w-[min(70vw,32rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-lg font-semibold transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-		aria-label="Switch organization or project"
+		aria-label={m.shell_switcher_aria_label()}
 	>
 		{#if organizationContext.active}
 			<Building2 class="size-5 shrink-0 text-muted-foreground" />
-			<span class="truncate">{organizationContext.organization?.name || 'Select organization'}</span
+			<span class="truncate"
+				>{organizationContext.organization?.name || m.shell_select_organization()}</span
 			>
 		{:else}
 			{#if projectsState.currentProject}
 				<FrameworkIcon framework={projectsState.currentProject.framework} class="size-6 shrink-0" />
 			{/if}
-			<span class="truncate">{projectsState.currentProject?.name || 'Select project'}</span>
+			<span class="truncate">{projectsState.currentProject?.name || m.shell_select_project()}</span>
 		{/if}
 		<ChevronDown class="size-4 shrink-0" />
 	</DropdownMenu.Trigger>
@@ -87,7 +89,7 @@
 						<Building2 class="size-5 shrink-0" />
 						<div class="min-w-0 flex-1">
 							<div class="truncate font-semibold">{group.organization.name}</div>
-							<div class="text-xs text-muted-foreground">Organization overview</div>
+							<div class="text-xs text-muted-foreground">{m.shell_organization_overview()}</div>
 						</div>
 						{#if organizationContext.active && organizationContext.organizationId === group.organization.id}
 							<Check class="size-4 shrink-0" />
@@ -104,7 +106,7 @@
 					{@render projectItem(project)}
 				{/each}
 				{#if group.projects.length === 0}
-					<DropdownMenu.Item disabled class="pl-4">No projects yet</DropdownMenu.Item>
+					<DropdownMenu.Item disabled class="pl-4">{m.shell_no_projects_yet()}</DropdownMenu.Item>
 				{/if}
 			</DropdownMenu.Group>
 		{/each}
@@ -112,7 +114,9 @@
 		{#if groups.ungroupedProjects.length > 0}
 			<DropdownMenu.Separator />
 			<DropdownMenu.Group>
-				<DropdownMenu.Label class="text-muted-foreground">Other projects</DropdownMenu.Label>
+				<DropdownMenu.Label class="text-muted-foreground"
+					>{m.shell_other_projects()}</DropdownMenu.Label
+				>
 				{#each groups.ungroupedProjects as project (project.id)}
 					{@render projectItem(project)}
 				{/each}
@@ -120,19 +124,19 @@
 		{/if}
 
 		{#if projectsState.projects.length === 0}
-			<DropdownMenu.Item disabled>No projects yet</DropdownMenu.Item>
+			<DropdownMenu.Item disabled>{m.shell_no_projects_yet()}</DropdownMenu.Item>
 		{/if}
 
 		<DropdownMenu.Separator />
 		{#if !organizationContext.active && projectsState.canManageCurrentProject}
 			<DropdownMenu.Item onclick={onEditProject} class="cursor-pointer">
 				<Pencil class="size-4" />
-				Edit Project
+				{m.shell_edit_project()}
 			</DropdownMenu.Item>
 		{/if}
 		<DropdownMenu.Item onclick={onAddProject} class="cursor-pointer">
 			<Plus class="size-4" />
-			Add Project
+			{m.shell_add_project()}
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

@@ -5,6 +5,7 @@
 	import go from 'svelte-highlight/languages/go';
 	import { themeState } from '$lib/state/theme.svelte';
 	import 'svelte-highlight/styles/github-dark.css';
+	import * as m from '$lib/paraglide/messages';
 
 	type Props = {
 		framework: Framework;
@@ -50,15 +51,14 @@ span.End()`;
 	<div class="mb-4 rounded-full bg-muted p-3">
 		<Code class="h-6 w-6 text-muted-foreground" />
 	</div>
-	<h3 class="mb-2 text-lg font-semibold">No Spans Recorded</h3>
+	<h3 class="mb-2 text-lg font-semibold">{m.spans_empty_state_title()}</h3>
 	<p class="mb-4 max-w-md text-sm text-muted-foreground">
-		Spans allow you to track the timing of individual operations within a transaction, such as
-		database queries, HTTP calls, or cache operations.
+		{m.spans_empty_state_description()}
 	</p>
 
 	{#if isGoFramework}
 		<div class="mb-4 w-full max-w-xl text-left">
-			<p class="mb-2 text-xs text-muted-foreground">Example usage:</p>
+			<p class="mb-2 text-xs text-muted-foreground">{m.spans_empty_state_example()}</p>
 			<div
 				class="overflow-hidden rounded-md text-sm {themeState.isDark ? 'dark-code' : 'light-code'}"
 			>
@@ -74,7 +74,7 @@ span.End()`;
 		rel="noopener noreferrer"
 		class="text-primary inline-flex items-center gap-2 text-sm hover:underline"
 	>
-		View Documentation
+		{m.spans_empty_state_view_docs()}
 		<ExternalLink class="h-4 w-4" />
 	</a> -->
 </div>

@@ -19,6 +19,7 @@
 	import { authState } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface InvitationInfo {
 		email: string;
@@ -42,7 +43,7 @@
 
 	onMount(async () => {
 		if (!token) {
-			error = 'Invalid invitation link';
+			error = m.auth_invite_invalid_link();
 			loading = false;
 			return;
 		}
@@ -52,12 +53,12 @@
 
 			if (!response.ok) {
 				const data = await response.json();
-				throw new Error(data.error || 'Invalid or expired invitation');
+				throw new Error(data.error || m.auth_invite_invalid_or_expired());
 			}
 
 			invitationInfo = await response.json();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Failed to load invitation';
+			error = e instanceof Error ? e.message : m.auth_invite_load_failed();
 		} finally {
 			loading = false;
 		}
@@ -65,12 +66,12 @@
 
 	async function handleNewUserSubmit() {
 		if (password !== confirmPassword) {
-			error = 'Passwords do not match';
+			error = m.auth_error_passwords_mismatch();
 			return;
 		}
 
 		if (password.length < 8) {
-			error = 'Password must be at least 8 characters';
+			error = m.auth_error_password_min_length();
 			return;
 		}
 
@@ -86,7 +87,7 @@
 
 			if (!response.ok) {
 				const data = await response.json();
-				throw new Error(data.error || 'Failed to accept invitation');
+				throw new Error(data.error || m.auth_invite_accept_failed());
 			}
 
 			const data = await response.json();
@@ -98,7 +99,7 @@
 			success = true;
 			setTimeout(() => goto(resolve('/')), 1500);
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Failed to accept invitation';
+			error = e instanceof Error ? e.message : m.auth_invite_accept_failed();
 		} finally {
 			submitting = false;
 		}
@@ -119,7 +120,7 @@
 
 			if (!response.ok) {
 				const data = await response.json();
-				throw new Error(data.error || 'Failed to accept invitation');
+				throw new Error(data.error || m.auth_invite_accept_failed());
 			}
 
 			const data = await response.json();
@@ -127,7 +128,7 @@
 			success = true;
 			setTimeout(() => goto(resolve('/')), 1500);
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Failed to accept invitation';
+			error = e instanceof Error ? e.message : m.auth_invite_accept_failed();
 		} finally {
 			submitting = false;
 		}
@@ -141,11 +142,11 @@
 	function getRoleLabel(role: string): string {
 		switch (role) {
 			case 'admin':
-				return 'Admin';
+				return m.auth_role_admin();
 			case 'readonly':
-				return 'Read Only';
+				return m.auth_role_readonly();
 			default:
-				return 'Member';
+				return m.auth_role_member();
 		}
 	}
 </script>
@@ -156,15 +157,15 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
 			{#if invitationInfo && !success}
 				<CardDescription class="text-center">
-					You've been invited to join <strong>{invitationInfo.organizationName}</strong>
+					{m.auth_invite_heading()} <strong>{invitationInfo.organizationName}</strong>
 				</CardDescription>
 			{/if}
 		</CardHeader>
@@ -179,21 +180,25 @@
 						<Check class="h-8 w-8 text-green-600" />
 					</div>
 					<p class="text-center text-lg font-medium">
-						Welcome to {invitationInfo?.organizationName}!
+						{m.auth_invite_welcome({ orgName: invitationInfo?.organizationName ?? '' })}
 					</p>
-					<p class="text-center text-muted-foreground">Redirecting to dashboard...</p>
+					<p class="text-center text-muted-foreground">{m.auth_invite_redirecting()}</p>
 				</div>
 			{:else if error && !invitationInfo}
 				<ErrorAlert {error} />
 				<div class="mt-4 text-center">
-					<Button variant="outline" onclick={() => goto(resolve('/login'))}>Go to Login</Button>
+					<Button variant="outline" onclick={() => goto(resolve('/login'))}
+						>{m.auth_go_to_login()}</Button
+					>
 				</div>
 			{:else if invitationInfo}
 				<div class="space-y-4">
 					<div class="rounded-md bg-muted/50 p-4 text-sm">
 						<p>
-							<strong>{invitationInfo.inviterName}</strong> invited you to join as a
-							<strong>{getRoleLabel(invitationInfo.role)}</strong>
+							{m.auth_invite_by_as({
+								inviterName: invitationInfo.inviterName,
+								role: getRoleLabel(invitationInfo.role)
+							})}
 						</p>
 					</div>
 
@@ -203,27 +208,29 @@
 
 					{#if invitationInfo.existsAsUser}
 						{#if authState.isAuthenticated}
-							<p class="text-center text-muted-foreground">Click below to join the organization</p>
+							<p class="text-center text-muted-foreground">{m.auth_invite_click_to_join()}</p>
 							<Button class="w-full" onclick={handleExistingUserAccept} disabled={submitting}>
 								{#if submitting}
-									Joining...
+									{m.auth_invite_joining()}
 								{:else}
-									Accept Invitation
+									{m.auth_invite_accept_button()}
 								{/if}
 							</Button>
 							<div>
 								<p class="text-sm text-muted-foreground">
-									To go to the Login page <a
-										href={resolve('/login')}
-										class="text-primary hover:underline">Click Here</a
+									{m.auth_invite_go_to_login_prefix()}
+									<a href={resolve('/login')} class="text-primary hover:underline"
+										>{m.auth_invite_click_here()}</a
 									>
 								</p>
 							</div>
 						{:else}
 							<p class="text-center text-muted-foreground">
-								You already have an account. Please log in to accept this invitation.
+								{m.auth_invite_existing_account_desc()}
 							</p>
-							<Button class="w-full" onclick={handleLoginRedirect}>Login to Accept</Button>
+							<Button class="w-full" onclick={handleLoginRedirect}
+								>{m.auth_invite_login_to_accept()}</Button
+							>
 						{/if}
 					{:else}
 						<form
@@ -234,38 +241,44 @@
 							class="space-y-4"
 						>
 							<div class="space-y-2">
-								<Label for="email">Email</Label>
+								<Label for="email">{m.auth_email_label()}</Label>
 								<Input id="email" type="email" value={invitationInfo.email} disabled />
 							</div>
 							<div class="space-y-2">
-								<Label for="name">Your Name</Label>
-								<Input id="name" type="text" bind:value={name} placeholder="Your name" required />
-							</div>
-							<div class="space-y-2">
-								<Label for="password">Password</Label>
+								<Label for="name">{m.auth_your_name_label()}</Label>
 								<Input
-									id="password"
-									type="password"
-									bind:value={password}
-									placeholder="Min 8 characters"
+									id="name"
+									type="text"
+									bind:value={name}
+									placeholder={m.auth_name_placeholder()}
 									required
 								/>
 							</div>
 							<div class="space-y-2">
-								<Label for="confirmPassword">Confirm Password</Label>
+								<Label for="password">{m.auth_password_label()}</Label>
+								<Input
+									id="password"
+									type="password"
+									bind:value={password}
+									placeholder={m.auth_password_min_short_placeholder()}
+									required
+								/>
+							</div>
+							<div class="space-y-2">
+								<Label for="confirmPassword">{m.auth_confirm_password_label()}</Label>
 								<Input
 									id="confirmPassword"
 									type="password"
 									bind:value={confirmPassword}
-									placeholder="Confirm password"
+									placeholder={m.auth_confirm_password_placeholder()}
 									required
 								/>
 							</div>
 							<Button type="submit" class="w-full" disabled={submitting}>
 								{#if submitting}
-									Creating account...
+									{m.auth_creating_account()}
 								{:else}
-									Create Account & Join
+									{m.auth_invite_create_and_join()}
 								{/if}
 							</Button>
 						</form>

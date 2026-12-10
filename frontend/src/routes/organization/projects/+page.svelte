@@ -14,6 +14,7 @@
 	import { formatRelativeTimeAgo } from '$lib/utils/formatters';
 	import { resolveHref } from '$lib/utils/links';
 	import { createRowClickHandler } from '$lib/utils/navigation';
+	import * as m from '$lib/paraglide/messages';
 
 	const projects = $derived(organizationContext.projects);
 
@@ -36,22 +37,19 @@
 	function roleLabel(role: string): string {
 		switch (role) {
 			case 'owner':
-				return 'Owner';
+				return m.org_projects_role_owner();
 			case 'admin':
-				return 'Admin';
+				return m.org_projects_role_admin();
 			case 'readonly':
-				return 'Read only';
+				return m.org_projects_role_readonly();
 			default:
-				return 'Member';
+				return m.org_projects_role_member();
 		}
 	}
 </script>
 
 <div class="space-y-4">
-	<PageHeader
-		title="Projects"
-		description="Every project in the organization, with its framework and your effective access level."
-	>
+	<PageHeader title={m.org_projects_title()} description={m.org_projects_desc()}>
 		{#snippet trailing()}
 			<CountPill count={projects.length} />
 		{/snippet}
@@ -59,7 +57,7 @@
 			{#if agentSetupHref}
 				<Button variant="outline" size="sm" href={agentSetupHref}>
 					<Bot class="size-4" />
-					Add Projects with Your Agent
+					{m.org_projects_add_with_agent()}
 				</Button>
 			{/if}
 		{/snippet}
@@ -67,17 +65,21 @@
 
 	{#if projects.length === 0}
 		<div class="rounded-md border py-16 text-center text-sm text-muted-foreground">
-			No projects have been added to this organization yet.
+			{m.org_projects_empty()}
 		</div>
 	{:else}
 		<TableContainer minWidth="680px">
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<TracewayTableHeader label="Project" />
-						<TracewayTableHeader label="Framework" class="w-[200px]" />
-						<TracewayTableHeader label="Access" class="w-[130px]" />
-						<TracewayTableHeader label="Added" class="w-[150px]" align="right" />
+						<TracewayTableHeader label={m.org_projects_col_project()} />
+						<TracewayTableHeader label={m.org_projects_col_framework()} class="w-[200px]" />
+						<TracewayTableHeader label={m.org_projects_col_access()} class="w-[130px]" />
+						<TracewayTableHeader
+							label={m.org_projects_col_added()}
+							class="w-[150px]"
+							align="right"
+						/>
 						<TracewayTableHeader label="" class="w-[48px]" />
 					</Table.Row>
 				</Table.Header>

@@ -6,6 +6,7 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { ScrollText } from '@lucide/svelte';
 	import { logLineTrigger, type LogMatchOp, type SdkPlatform } from './sdk-config';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		disabled?: boolean;
@@ -16,21 +17,21 @@
 
 	let { disabled = false, platform = 'browser', onAdd }: Props = $props();
 
-	const opLabels: Record<LogMatchOp, string> = {
-		icontains: 'contains (any case)',
-		glob: 'matches pattern (* ?)',
-		starts_with: 'starts with'
-	};
-	const levelLabels: Record<string, string> = {
-		'0': 'any level',
-		'13': 'warn or worse',
-		'17': 'error or worse'
-	};
-	const lookbackLabels: Record<string, string> = {
-		'60': 'last minute',
-		'300': 'last 5 minutes',
-		'600': 'last 10 minutes'
-	};
+	const opLabels = $derived<Record<LogMatchOp, string>>({
+		icontains: m.sdk_log_op_icontains(),
+		glob: m.sdk_log_op_glob(),
+		starts_with: m.sdk_log_op_starts_with()
+	});
+	const levelLabels = $derived<Record<string, string>>({
+		'0': m.sdk_log_level_any(),
+		'13': m.sdk_log_level_warn(),
+		'17': m.sdk_log_level_error()
+	});
+	const lookbackLabels = $derived<Record<string, string>>({
+		'60': m.sdk_lookback_60(),
+		'300': m.sdk_lookback_300(),
+		'600': m.sdk_lookback_600()
+	});
 
 	let text = $state('');
 	let op = $state<LogMatchOp>('icontains');
@@ -47,11 +48,11 @@
 		const period = Number(periodSeconds);
 		const minutes = Number(durationMinutes);
 		if (!text.trim()) {
-			error = 'Enter the text or pattern of the log line.';
+			error = m.sdk_log_trigger_empty_error();
 			return;
 		}
 		if (!(n >= 1 && n <= 1000) || !(minutes >= 1 && minutes <= 1440) || (n > 1 && !(period >= 1))) {
-			error = 'Times must be 1-1000, the window at least 1 s, and the capture 1-1440 minutes.';
+			error = m.sdk_log_trigger_range_error();
 			return;
 		}
 		error = '';
@@ -74,12 +75,10 @@
 <div class="space-y-3 rounded-md border p-3">
 	<div class="flex items-center gap-2 text-sm font-medium">
 		<ScrollText class="h-4 w-4" />
-		Capture when a log line appears
+		{m.sdk_log_trigger_title()}
 	</div>
 	<p class="text-xs text-muted-foreground">
-		Matched on the device against every log record, including lines that are not collected. The
-		capture uploads what the device buffered and then streams everything, also on the following
-		{platform === 'browser' ? 'pages' : 'screens'}, until it ends.
+		{platform === 'browser' ? m.sdk_log_trigger_desc_browser() : m.sdk_log_trigger_desc_app()}
 	</p>
 	<div class="grid gap-2 sm:grid-cols-[auto_1fr]">
 		<Select.Root type="single" bind:value={op} {disabled}>
@@ -91,7 +90,7 @@
 			</Select.Content>
 		</Select.Root>
 		<Input
-			placeholder={op === 'glob' ? 'payment * failed for order *' : 'payment failed'}
+			placeholder={op === 'glob' ? m.sdk_log_placeholder_glob() : m.sdk_log_placeholder_text()}
 			bind:value={text}
 			{disabled}
 		/>
@@ -106,17 +105,17 @@
 			</Select.Content>
 		</Select.Root>
 		<Input class="w-20" type="number" min="1" max="1000" bind:value={count} {disabled} />
-		<span class="text-muted-foreground">time(s)</span>
+		<span class="text-muted-foreground">{m.sdk_log_times()}</span>
 		{#if Number(count) > 1}
-			<span class="text-muted-foreground">within</span>
+			<span class="text-muted-foreground">{m.sdk_log_within()}</span>
 			<Input class="w-20" type="number" min="1" bind:value={periodSeconds} {disabled} />
-			<span class="text-muted-foreground">s</span>
+			<span class="text-muted-foreground">{m.sdk_log_seconds_unit()}</span>
 		{/if}
 	</div>
 	<div class="flex flex-wrap items-center gap-2 text-sm">
-		<span class="text-muted-foreground">capture for</span>
+		<span class="text-muted-foreground">{m.sdk_log_capture_for()}</span>
 		<Input class="w-20" type="number" min="1" max="1440" bind:value={durationMinutes} {disabled} />
-		<span class="text-muted-foreground">min, including the</span>
+		<span class="text-muted-foreground">{m.sdk_log_min_including()}</span>
 		<Select.Root type="single" bind:value={lookback} {disabled}>
 			<Select.Trigger class="w-40">{lookbackLabels[lookback]}</Select.Trigger>
 			<Select.Content>
@@ -129,17 +128,19 @@
 			checked={replay}
 			onCheckedChange={(checked) => (replay = checked === true)}
 			{disabled}
-			aria-label="Record session replay"
+			aria-label={m.sdk_record_session_replay()}
 		/>
 		<Label
 			class="cursor-pointer font-normal"
 			onclick={() => {
 				if (!disabled) replay = !replay;
-			}}>with replay</Label
+			}}>{m.sdk_log_with_replay()}</Label
 		>
 	</div>
 	{#if error}
 		<p class="text-xs text-destructive">{error}</p>
 	{/if}
-	<Button type="button" variant="outline" size="sm" onclick={add} {disabled}>Add trigger</Button>
+	<Button type="button" variant="outline" size="sm" onclick={add} {disabled}>
+		{m.sdk_add_trigger()}
+	</Button>
 </div>

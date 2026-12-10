@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { browser } from '$app/environment';
@@ -292,27 +293,27 @@
 	// The applied filters as a query string, for the saved filters menu.
 	let appliedQuery = $state('');
 
-	const searchTypeOptions = [
-		{ value: 'body', label: 'Message' },
-		{ value: 'service', label: 'Service' },
-		{ value: 'trace', label: 'Trace ID' }
-	];
+	const searchTypeOptions = $derived([
+		{ value: 'body', label: m.logs_search_type_message() },
+		{ value: 'service', label: m.logs_search_type_service() },
+		{ value: 'trace', label: m.logs_search_type_trace_id() }
+	]);
 
-	const severityOptions = [
-		{ value: '1', label: 'TRACE+', pill: 'Level ≥ TRACE' },
-		{ value: '5', label: 'DEBUG+', pill: 'Level ≥ DEBUG' },
-		{ value: '9', label: 'INFO+', pill: 'Level ≥ INFO' },
-		{ value: '13', label: 'WARN+', pill: 'Level ≥ WARN' },
-		{ value: '17', label: 'ERROR+', pill: 'Level ≥ ERROR' },
-		{ value: '21', label: 'FATAL', pill: 'Level = FATAL' }
-	];
+	const severityOptions = $derived([
+		{ value: '1', label: 'TRACE+', pill: m.logs_severity_pill_gte({ level: 'TRACE' }) },
+		{ value: '5', label: 'DEBUG+', pill: m.logs_severity_pill_gte({ level: 'DEBUG' }) },
+		{ value: '9', label: 'INFO+', pill: m.logs_severity_pill_gte({ level: 'INFO' }) },
+		{ value: '13', label: 'WARN+', pill: m.logs_severity_pill_gte({ level: 'WARN' }) },
+		{ value: '17', label: 'ERROR+', pill: m.logs_severity_pill_gte({ level: 'ERROR' }) },
+		{ value: '21', label: 'FATAL', pill: m.logs_severity_pill_eq({ level: 'FATAL' }) }
+	]);
 
-	const filterFields: FilterField[] = [
+	const filterFields = $derived<FilterField[]>([
 		{
 			kind: 'select',
 			key: 'searchType',
-			label: 'Search in',
-			anyLabel: 'Message',
+			label: m.logs_search_in(),
+			anyLabel: m.logs_search_type_message(),
 			emptyValue: 'body',
 			options: searchTypeOptions,
 			inSearch: true
@@ -320,7 +321,7 @@
 		{
 			kind: 'select',
 			key: 'minSeverity',
-			label: 'Level',
+			label: m.logs_level(),
 			emptyValue: '0',
 			options: severityOptions,
 			inSearch: true
@@ -328,34 +329,34 @@
 		{
 			kind: 'text',
 			key: 'serviceName',
-			label: 'Service',
-			placeholder: 'Exact service name',
-			hint: 'The exact service name.'
+			label: m.logs_search_type_service(),
+			placeholder: m.logs_filter_service_placeholder(),
+			hint: m.logs_filter_service_hint()
 		},
-		traceIdField('traceId', 'Every log of one trace.'),
+		traceIdField('traceId', m.logs_filter_trace_hint()),
 		{
 			kind: 'text',
 			key: 'spanId',
-			label: 'Span ID',
-			placeholder: '16 hex characters',
+			label: m.logs_filter_span_id(),
+			placeholder: m.logs_filter_span_id_placeholder(),
 			mono: true
 		},
 		{
 			kind: 'text',
 			key: 'scopeName',
-			label: 'Scope',
-			placeholder: 'Instrumentation scope name',
-			hint: 'The exact scope name.'
+			label: m.logs_filter_scope(),
+			placeholder: m.logs_filter_scope_placeholder(),
+			hint: m.logs_filter_scope_hint()
 		},
 		{
 			kind: 'text',
 			key: 'body',
-			label: 'Exact message',
-			placeholder: 'The whole message',
+			label: m.logs_filter_exact_message(),
+			placeholder: m.logs_filter_exact_message_placeholder(),
 			multiline: true,
-			hint: 'Matches the whole message exactly. Set it from a log row.'
+			hint: m.logs_filter_exact_message_hint()
 		}
-	];
+	]);
 
 	const filterValues = $derived({
 		searchType,
@@ -612,7 +613,7 @@
 		} catch (e) {
 			if (gen !== requestGen) return;
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load logs';
+			error = getErrorMessage(e) || m.logs_error_load();
 		} finally {
 			if (gen === requestGen) loading = false;
 		}
@@ -704,7 +705,7 @@
 			total = response.pagination.total;
 		} catch (e) {
 			console.error(e);
-			loadMoreError = getErrorMessage(e) || 'Failed to load more logs';
+			loadMoreError = getErrorMessage(e) || m.logs_error_load_more();
 		} finally {
 			loadingMore = false;
 		}
@@ -900,7 +901,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Logs">
+	<PageHeader title={m.logs_title()}>
 		{#snippet actions()}
 			{#if selectedPreset === null}
 				<Tooltip.Root>
@@ -913,11 +914,10 @@
 						aria-disabled="true"
 					>
 						<Play class="h-4 w-4" />
-						Live
+						{m.logs_live()}
 					</Tooltip.Trigger>
 					<Tooltip.Content>
-						Live follows the current time, so it's unavailable with a custom time range. Pick a
-						preset like "24 hours" to tail logs.
+						{m.logs_live_unavailable_tooltip()}
 					</Tooltip.Content>
 				</Tooltip.Root>
 			{:else}
@@ -925,11 +925,11 @@
 					variant={live ? 'default' : 'outline'}
 					class="shrink-0"
 					aria-pressed={live}
-					title={live ? 'Stop live tail' : 'Tail new logs in realtime'}
+					title={live ? m.logs_live_stop_title() : m.logs_live_start_title()}
 					onclick={toggleLive}
 				>
 					<Play class="h-4 w-4 {live ? 'fill-current' : ''}" />
-					Live
+					{m.logs_live()}
 				</Button>
 			{/if}
 			<TimeRangePicker
@@ -945,13 +945,13 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search logs..."
+		searchPlaceholder={m.logs_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		attributes={attributeConfig(attributeFilters.map(toFlatLogFilter), LOG_ATTRIBUTE_RULES)}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="logs"
+		noun={m.logs_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		{#snippet actions()}
@@ -983,7 +983,7 @@
 						{#if volumeLoading}
 							<LoadingCircle size="sm" />
 						{:else}
-							Log volume is unavailable for this search.
+							{m.logs_volume_unavailable()}
 						{/if}
 					</div>
 				{/if}
@@ -1031,7 +1031,7 @@
 						</Table.Body>
 					{:else if logs.length === 0}
 						<Table.Body>
-							<TableEmptyState colspan={5} message="No logs found.">
+							<TableEmptyState colspan={5} message={m.logs_empty()}>
 								<HolidayArt name="candle-and-holly" class="mx-auto mb-2 size-20" />
 							</TableEmptyState>
 						</Table.Body>
@@ -1042,8 +1042,8 @@
 						<Table.Header class="sticky top-0 z-10 bg-background">
 							<Table.Row>
 								<TracewayTableHeader
-									label="Timestamp"
-									tooltip="Log event time"
+									label={m.logs_col_timestamp()}
+									tooltip={m.logs_col_timestamp_tooltip()}
 									class="w-[230px]"
 									sortField="timestamp"
 									currentSortField={sortField}
@@ -1051,18 +1051,21 @@
 									onSort={handleSort}
 								/>
 								<TracewayTableHeader
-									label="Level"
-									tooltip="Log severity"
+									label={m.logs_col_level()}
+									tooltip={m.logs_col_level_tooltip()}
 									class="w-[90px]"
 									sortField="severity_number"
 									currentSortField={sortField}
 									{sortDirection}
 									onSort={handleSort}
 								/>
-								<TracewayTableHeader label="Message" tooltip="Log body (click row to expand)" />
 								<TracewayTableHeader
-									label="Service"
-									tooltip="Emitting service"
+									label={m.logs_col_message()}
+									tooltip={m.logs_col_message_tooltip()}
+								/>
+								<TracewayTableHeader
+									label={m.logs_col_service()}
+									tooltip={m.logs_col_service_tooltip()}
 									class="w-[160px]"
 									sortField="service_name"
 									currentSortField={sortField}
@@ -1070,8 +1073,8 @@
 									onSort={handleSort}
 								/>
 								<TracewayTableHeader
-									label="Trace"
-									tooltip="Linked trace ID (if present)"
+									label={m.logs_col_trace()}
+									tooltip={m.logs_col_trace_tooltip()}
 									class="w-[110px]"
 								/>
 							</Table.Row>
@@ -1138,14 +1141,19 @@
 												onclick={loadMore}
 												disabled={loadingMore || loading}
 											>
-												{loadingMore ? 'Loading…' : `Load ${pageSize} more`}
+												{loadingMore
+													? m.logs_loading_ellipsis()
+													: m.logs_load_more({ count: String(pageSize) })}
 											</Button>
 										{/if}
 										{#if loadMoreError}
 											<span class="text-xs text-red-500">{loadMoreError}</span>
 										{/if}
 										<span class="text-xs text-muted-foreground">
-											Showing {logs.length.toLocaleString()} of {displayTotal.toLocaleString()} logs
+											{m.logs_showing_of({
+												shown: logs.length.toLocaleString(),
+												total: displayTotal.toLocaleString()
+											})}
 										</span>
 									</div>
 								</Table.Cell>

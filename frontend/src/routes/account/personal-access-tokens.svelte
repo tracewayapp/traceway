@@ -18,6 +18,7 @@
 		type PersonalAccessToken
 	} from '$lib/state/personal-access-tokens.svelte';
 	import CreateTokenDialog from './create-token-dialog.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let showCreate = $state(false);
 
@@ -46,11 +47,11 @@
 		revokeError = '';
 		try {
 			await personalAccessTokensState.revoke(tokenToRevoke.id);
-			toast.success('Successfully revoked the Token');
+			toast.success(m.account_token_toast_revoked());
 			revokeDialogOpen = false;
 			tokenToRevoke = null;
 		} catch (e: unknown) {
-			revokeError = e instanceof Error ? e.message : 'Failed to revoke token';
+			revokeError = e instanceof Error ? e.message : m.account_token_error_revoke();
 		} finally {
 			revoking = false;
 		}
@@ -58,8 +59,7 @@
 </script>
 
 <InfoCallout>
-	Authenticate the Traceway CLI, MCP clients or scripts without a browser. Tokens are read only
-	unless you create them with write access. Treat tokens like passwords.
+	{m.account_token_info()}
 </InfoCallout>
 
 {#if personalAccessTokensState.loading}
@@ -71,8 +71,8 @@
 	/>
 {:else if personalAccessTokensState.tokens.length === 0}
 	<EmptyState
-		message="No tokens yet. Create one to get started."
-		actionLabel="Create your first Token"
+		message={m.account_token_empty_message()}
+		actionLabel={m.account_token_empty_action()}
 		onAction={() => (showCreate = true)}
 	/>
 {:else}
@@ -80,12 +80,12 @@
 		<Table.Root>
 			<Table.Header>
 				<Table.Row class="hover:bg-transparent">
-					<Table.Head>Name</Table.Head>
-					<Table.Head>Prefix</Table.Head>
-					<Table.Head>Access</Table.Head>
-					<Table.Head>Created</Table.Head>
-					<Table.Head>Last used</Table.Head>
-					<Table.Head>Expires</Table.Head>
+					<Table.Head>{m.account_token_name_label()}</Table.Head>
+					<Table.Head>{m.account_token_col_prefix()}</Table.Head>
+					<Table.Head>{m.account_token_access_label()}</Table.Head>
+					<Table.Head>{m.account_token_col_created()}</Table.Head>
+					<Table.Head>{m.account_token_col_last_used()}</Table.Head>
+					<Table.Head>{m.account_token_col_expires()}</Table.Head>
 					<Table.Head class="w-[80px]"></Table.Head>
 				</Table.Row>
 			</Table.Header>
@@ -98,9 +98,9 @@
 						</Table.Cell>
 						<Table.Cell>
 							{#if token.scope === 'traceway:write'}
-								<StatusPill tone="warning" label="Read and write" />
+								<StatusPill tone="warning" label={m.account_token_scope_write()} />
 							{:else}
-								<Badge variant="outline">Read only</Badge>
+								<Badge variant="outline">{m.account_token_scope_read()}</Badge>
 							{/if}
 						</Table.Cell>
 						<Table.Cell>{formatDate(token.createdAt)}</Table.Cell>
@@ -108,14 +108,14 @@
 							{#if token.lastUsedAt}
 								{formatDate(token.lastUsedAt)}
 							{:else}
-								<Badge variant="outline">Never</Badge>
+								<Badge variant="outline">{m.account_token_never()}</Badge>
 							{/if}
 						</Table.Cell>
 						<Table.Cell>
 							{#if !token.expiresAt}
-								<span class="text-muted-foreground">Never</span>
+								<span class="text-muted-foreground">{m.account_token_never_expires()}</span>
 							{:else if isExpired(token.expiresAt)}
-								<StatusPill tone="warning" label="Expired" />
+								<StatusPill tone="warning" label={m.account_token_expired()} />
 							{:else}
 								{formatDate(token.expiresAt)}
 							{/if}
@@ -144,9 +144,11 @@
 
 <ConfirmDeleteDialog
 	bind:open={revokeDialogOpen}
-	entity="Token"
+	entity={m.account_token_entity()}
 	verb="Revoke"
-	description={`This permanently revokes ${tokenToRevoke?.name ? `"${tokenToRevoke.name}"` : 'this token'}. Any CLI or script using it will stop working immediately.`}
+	description={tokenToRevoke?.name
+		? m.account_token_revoke_desc_named({ name: tokenToRevoke.name })
+		: m.account_token_revoke_desc_unnamed()}
 	error={revokeError}
 	loading={revoking}
 	onConfirm={confirmRevoke}

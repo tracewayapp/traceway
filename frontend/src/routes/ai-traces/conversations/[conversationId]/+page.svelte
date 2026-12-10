@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import * as m from '$lib/paraglide/messages';
 	import { api } from '$lib/api';
 	import { formatDuration, formatDateTime } from '$lib/utils/formatters';
 	import { getTimezone } from '$lib/state/timezone.svelte';
@@ -128,7 +129,7 @@
 			if (err.status === 404) {
 				notFound = true;
 			} else {
-				error = err.message || 'Failed to load conversation';
+				error = err.message || m.ai_failed_to_load_conversation();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -149,7 +150,7 @@
 
 <div class="space-y-6">
 	<PageHeader
-		title="Conversation"
+		title={m.ai_label_conversation()}
 		subtitle={conversationId}
 		onBack={createSmartBackHandler({
 			fallbackPath: resolve('/ai-traces/conversations')
@@ -163,30 +164,30 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Conversation Not Found"
-			description="The conversation you're looking for doesn't exist or may have expired."
+			title={m.ai_conversation_not_found_title()}
+			description={m.ai_conversation_not_found_desc()}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/ai-traces/conversations') })}
-			backLabel="Back to Conversations"
+			backLabel={m.ai_back_to_conversations()}
 			onRetry={loadData}
 			identifier={conversationId}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Failed to Load Conversation"
+			title={m.ai_failed_to_load_conversation_title()}
 			description={error}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/ai-traces/conversations') })}
-			backLabel="Back to Conversations"
+			backLabel={m.ai_back_to_conversations()}
 			onRetry={loadData}
 		/>
 	{:else if stats}
 		<StatRow columns={3}>
-			<StatTile label="Turns" value={formatCount(stats.turns)} />
-			<StatTile label="Total cost" value={formatCost(stats.totalCost)} />
-			<StatTile label="Total tokens" value={formatTokens(stats.totalTokens)} />
-			<StatTile label="Tool calls" value={formatCount(stats.toolCallCount)} />
+			<StatTile label={m.ai_col_turns()} value={formatCount(stats.turns)} />
+			<StatTile label={m.ai_stat_total_cost()} value={formatCost(stats.totalCost)} />
+			<StatTile label={m.ai_stat_total_tokens()} value={formatTokens(stats.totalTokens)} />
+			<StatTile label={m.ai_stat_tool_calls()} value={formatCount(stats.toolCallCount)} />
 			<div class="min-w-0 px-6 py-4">
-				<div class="text-xs font-medium text-muted-foreground">User</div>
+				<div class="text-xs font-medium text-muted-foreground">{m.ai_filter_user()}</div>
 				{#if stats.userId}
 					<a
 						class="mt-1 block truncate font-mono text-sm text-primary hover:underline"
@@ -208,21 +209,22 @@
 					<div class="mt-1 text-sm text-muted-foreground">-</div>
 				{/if}
 			</div>
-			<StatTile label="Duration" value={conversationDurationLabel(stats)} />
+			<StatTile label={m.ai_col_duration()} value={conversationDurationLabel(stats)} />
 		</StatRow>
 
 		<Card.Root>
 			<Card.Header class="flex flex-row items-center justify-between">
 				<div>
 					<div class="flex items-center gap-2">
-						<Card.Title>Conversation</Card.Title>
+						<Card.Title>{m.ai_label_conversation()}</Card.Title>
 						{#if stats.flagged && stats.flaggedTerms?.length}
 							<FlaggedBadge terms={stats.flaggedTerms} />
 						{/if}
 					</div>
 					<Card.Description>
-						{formatDateTime(stats.firstSeen, { timezone })} to {formatDateTime(stats.lastSeen, {
-							timezone
+						{m.ai_date_range({
+							from: formatDateTime(stats.firstSeen, { timezone }),
+							to: formatDateTime(stats.lastSeen, { timezone })
 						})}
 					</Card.Description>
 				</div>
@@ -230,7 +232,7 @@
 					class="text-xs text-muted-foreground transition-colors hover:text-foreground"
 					onclick={() => (showRawJson = !showRawJson)}
 				>
-					{showRawJson ? 'Chat view' : 'Raw JSON'}
+					{showRawJson ? m.ai_chat_view() : m.ai_raw_json()}
 				</button>
 			</Card.Header>
 			<Card.Content>
@@ -239,7 +241,9 @@
 						{#each turns as turn, i (i)}
 							<div>
 								<p class="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-									Turn {i + 1} · {formatDateTime(turn.recordedAt, { timezone })}
+									{m.ai_turn_number({ number: String(i + 1) })} · {formatDateTime(turn.recordedAt, {
+										timezone
+									})}
 								</p>
 								{#if turn.input}
 									<div class="mb-2 max-h-96 overflow-auto rounded-md bg-muted p-4">
@@ -272,12 +276,12 @@
 								<div class="flex items-center gap-2 py-1 text-xs text-muted-foreground">
 									<div class="h-px flex-1 bg-border"></div>
 									<span class="whitespace-nowrap">
-										Turn {turnNumber}
+										{m.ai_turn_number({ number: String(turnNumber) })}
 										{#if entry.turn.model}
 											· <span class="font-mono">{entry.turn.model}</span>
 										{/if}
 										· {formatCost(entry.turn.totalCost)}
-										· {formatTokens(entry.turn.totalTokens)} tokens · {formatDuration(
+										· {m.ai_tokens_count({ tokens: formatTokens(entry.turn.totalTokens) })} · {formatDuration(
 											entry.turn.duration
 										)}
 										·
@@ -286,7 +290,7 @@
 											{...{ href: resolveHref(turnHref(entry.turn as ApiTurn)) }}
 											onclick={(e) => e.stopPropagation()}
 										>
-											View call →
+											{m.ai_view_call()}
 										</a>
 									</span>
 									<div class="h-px flex-1 bg-border"></div>
@@ -304,23 +308,25 @@
 								<div
 									class="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
 								>
-									<span class="font-medium">Turn {i + 1}</span>
+									<span class="font-medium">{m.ai_turn_number({ number: String(i + 1) })}</span>
 									{#if turn.model}
 										· <span class="font-mono">{turn.model}</span>
 									{/if}
 									· {formatCost(turn.totalCost)}
-									· {formatTokens(turn.totalTokens)} tokens · {formatDuration(turn.duration)}
+									· {m.ai_tokens_count({ tokens: formatTokens(turn.totalTokens) })} · {formatDuration(
+										turn.duration
+									)}
 									· {formatDateTime(turn.recordedAt, { timezone })}
 									·
 									<a class="text-primary hover:underline" {...{ href: resolveHref(turnHref(turn)) }}
-										>View call →</a
+										>{m.ai_view_call()}</a
 									>
 								</div>
 								{#if messages}
 									<ConversationMessages {messages} />
 								{:else}
 									<p class="text-sm text-muted-foreground">
-										No conversation payload was captured for this turn.
+										{m.ai_turn_no_payload()}
 									</p>
 								{/if}
 							</div>

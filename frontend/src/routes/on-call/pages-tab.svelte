@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Button } from '$lib/components/ui/button';
@@ -26,19 +27,19 @@
 
 	let { deepLinkPageId = null }: Props = $props();
 
-	const filters = [
-		{ value: 'active', label: 'All active' },
-		{ value: 'open', label: 'Open' },
-		{ value: 'acknowledged', label: 'Acknowledged' },
-		{ value: 'resolved', label: 'Resolved' }
-	];
+	const filters = $derived([
+		{ value: 'active', label: m.oncall_pages_filter_active() },
+		{ value: 'open', label: m.oncall_pages_filter_open() },
+		{ value: 'acknowledged', label: m.oncall_pages_filter_acknowledged() },
+		{ value: 'resolved', label: m.oncall_pages_filter_resolved() }
+	]);
 
-	const emptyMessages: Record<string, string> = {
-		active: 'No active pages. All quiet.',
-		open: 'No open pages.',
-		acknowledged: 'No acknowledged pages.',
-		resolved: 'No resolved pages yet.'
-	};
+	const emptyMessages = $derived<Record<string, string>>({
+		active: m.oncall_pages_empty_active(),
+		open: m.oncall_pages_empty_open(),
+		acknowledged: m.oncall_pages_empty_acknowledged(),
+		resolved: m.oncall_pages_empty_resolved()
+	});
 
 	let statusFilter = $state('active');
 	let pages = $state<OncallPage[]>([]);
@@ -75,15 +76,16 @@
 
 	function ackLabel(item: OncallPage): string {
 		if (item.acknowledgedBy !== null) {
-			const name = item.acknowledgedByName || `user #${item.acknowledgedBy}`;
-			return item.acknowledgedVia === 'link' ? `${name} (via link)` : name;
+			const name =
+				item.acknowledgedByName || m.oncall_user_fallback({ id: String(item.acknowledgedBy) });
+			return item.acknowledgedVia === 'link' ? m.oncall_ack_via_link_user({ name }) : name;
 		}
-		return 'Via ack link';
+		return m.oncall_ack_via_link();
 	}
 
 	function resolvedLabel(item: OncallPage): string {
 		if (item.resolvedByName) return item.resolvedByName;
-		return item.resolvedBy !== null ? `user #${item.resolvedBy}` : '—';
+		return item.resolvedBy !== null ? m.oncall_user_fallback({ id: String(item.resolvedBy) }) : '—';
 	}
 
 	let loadSeq = 0;
@@ -108,7 +110,7 @@
 			selectedIds = new Set();
 		} catch (e: unknown) {
 			if (seq !== loadSeq) return;
-			error = e instanceof Error ? e.message : 'Failed to load pages';
+			error = e instanceof Error ? e.message : m.oncall_pages_load_failed();
 			pages = [];
 			total = 0;
 			totalPages = 0;
@@ -140,15 +142,24 @@
 			// -1 = "next escalation starts at level 0", also how a page waiting
 			// for its next repeat is stored.
 			if (item.repeatIteration > 0) {
-				return `L${stepCount} of ${stepCount} · repeat ${item.repeatIteration}`;
+				return m.oncall_level_repeat({
+					level: String(stepCount),
+					total: String(stepCount),
+					repeat: String(item.repeatIteration)
+				});
 			}
 			return '—';
 		}
-		let label = `L${item.escalationLevel + 1} of ${stepCount}`;
 		if (item.status === 'open' && item.nextEscalationAt === null) {
-			label += ' · exhausted';
+			return m.oncall_level_exhausted({
+				level: String(item.escalationLevel + 1),
+				total: String(stepCount)
+			});
 		}
-		return label;
+		return m.oncall_level_of({
+			level: String(item.escalationLevel + 1),
+			total: String(stepCount)
+		});
 	}
 
 	async function acknowledge(item: OncallPage, e: Event) {
@@ -226,7 +237,7 @@
 	{#if selectable && selectedCount > 0}
 		<BulkActionsBar
 			count={selectedCount}
-			itemLabel="page"
+			itemLabel={m.oncall_item_label_page()}
 			onClear={() => (selectedIds = new Set())}
 		>
 			<!-- Reachable even though the bar needs a selection: on the active tab a
@@ -239,11 +250,11 @@
 				class="gap-1.5"
 			>
 				<Check class="h-4 w-4" />
-				Acknowledge
+				{m.oncall_action_acknowledge()}
 			</Button>
 			<Button variant="outline" size="sm" onclick={openBulkResolve} class="gap-1.5">
 				<CheckCheck class="h-4 w-4" />
-				Resolve
+				{m.oncall_action_resolve()}
 			</Button>
 		</BulkActionsBar>
 	{/if}
@@ -266,7 +277,9 @@
 						<Table.Cell colspan={colCount} class="h-48">
 							<div class="flex h-full flex-col items-center justify-center gap-3">
 								<p class="text-sm text-destructive">{error}</p>
-								<Button variant="outline" size="sm" onclick={() => loadPages()}>Retry</Button>
+								<Button variant="outline" size="sm" onclick={() => loadPages()}
+									>{m.oncall_retry()}</Button
+								>
 							</div>
 						</Table.Cell>
 					</Table.Row>
@@ -283,26 +296,26 @@
 								<Checkbox
 									checked={allSelected ? true : someSelected ? 'indeterminate' : false}
 									onCheckedChange={toggleSelectAll}
-									aria-label="Select all"
+									aria-label={m.oncall_select_all()}
 								/>
 							</Table.Head>
 						{/if}
-						<Table.Head>Severity</Table.Head>
-						<Table.Head>Subject</Table.Head>
-						<Table.Head>Level</Table.Head>
-						<Table.Head>Age</Table.Head>
-						<Table.Head>Events</Table.Head>
+						<Table.Head>{m.oncall_col_severity()}</Table.Head>
+						<Table.Head>{m.oncall_col_subject()}</Table.Head>
+						<Table.Head>{m.oncall_col_level()}</Table.Head>
+						<Table.Head>{m.oncall_col_age()}</Table.Head>
+						<Table.Head>{m.oncall_col_events()}</Table.Head>
 						{#if showStatus}
-							<Table.Head>Status</Table.Head>
+							<Table.Head>{m.oncall_col_status()}</Table.Head>
 						{/if}
 						{#if showAcknowledged}
-							<Table.Head>Acknowledged</Table.Head>
+							<Table.Head>{m.oncall_col_acknowledged()}</Table.Head>
 						{/if}
 						{#if showResolved}
-							<Table.Head>Resolved</Table.Head>
+							<Table.Head>{m.oncall_col_resolved()}</Table.Head>
 						{/if}
 						{#if showActions}
-							<Table.Head class="text-right">Actions</Table.Head>
+							<Table.Head class="text-right">{m.oncall_col_actions()}</Table.Head>
 						{/if}
 					</Table.Row>
 				</Table.Header>
@@ -318,7 +331,7 @@
 									<Checkbox
 										checked={isSelected(item.id)}
 										onCheckedChange={() => toggleSelect(item.id)}
-										aria-label="Select row"
+										aria-label={m.oncall_select_row()}
 									/>
 								</Table.Cell>
 							{/if}
@@ -374,7 +387,7 @@
 											<Button
 												variant="ghost"
 												size="icon"
-												title="Acknowledge"
+												title={m.oncall_action_acknowledge()}
 												onclick={(e) => acknowledge(item, e)}
 											>
 												<Check class="h-4 w-4" />
@@ -384,7 +397,7 @@
 											<Button
 												variant="ghost"
 												size="icon"
-												title="Resolve"
+												title={m.oncall_action_resolve()}
 												onclick={(e) => resolve(item, e)}
 											>
 												<CheckCheck class="h-4 w-4" />
@@ -407,7 +420,7 @@
 		totalItems={total}
 		onPageChange={handlePageChange}
 		onPageSizeChange={handlePageSizeChange}
-		itemLabel="page"
+		itemLabel={m.oncall_item_label_page()}
 	/>
 </div>
 

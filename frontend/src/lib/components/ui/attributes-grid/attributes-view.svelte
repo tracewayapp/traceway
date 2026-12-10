@@ -11,6 +11,7 @@
 		type FilterOperator,
 		type OperatorOption
 	} from '$lib/utils/attribute-filters';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		title,
@@ -45,10 +46,10 @@
 
 	const filterTitle = $derived(
 		!activeOption
-			? 'Filter by this value'
+			? m.shell_attributes_filter_by_value()
 			: onFilterOperator
-				? `Filter: ${activeOption.label.toLowerCase()} this value — click to change`
-				: 'Filtering by this value — click to clear'
+				? m.shell_attributes_filter_change({ operator: activeOption.label.toLowerCase() })
+				: m.shell_attributes_filter_clear()
 	);
 
 	const filterButtonClass = $derived(
@@ -100,7 +101,7 @@
 					<DropdownMenu.Item onclick={onChart}>
 						<ChartLine class="h-4 w-4" />
 						<span class="w-4"></span>
-						Chart values
+						{m.shell_attributes_chart_values()}
 					</DropdownMenu.Item>
 				{/snippet}
 				<FilterOperatorMenu
@@ -147,7 +148,7 @@
 				onclick={() => (showFull = !showFull)}
 				class="self-start text-xs text-muted-foreground transition-colors hover:text-foreground"
 			>
-				{showFull ? 'Show less' : 'Show more...'}
+				{showFull ? m.shell_show_less() : m.shell_show_more()}
 			</button>
 		{/if}
 	{/if}

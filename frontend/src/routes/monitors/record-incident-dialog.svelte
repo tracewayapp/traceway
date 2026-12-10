@@ -11,6 +11,7 @@
 	import { api } from '$lib/api';
 	import { toLocalInputValue } from '$lib/utils/formatters';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -56,11 +57,11 @@
 				},
 				{ skipProjectId: true }
 			);
-			toast.success('Successfully created the Incident', { position: 'top-center' });
+			toast.success(m.status_incident_toast_created(), { position: 'top-center' });
 			open = false;
 			onSaved();
 		} catch (e) {
-			dialogError = e instanceof Error ? e.message : 'Failed to record the incident';
+			dialogError = e instanceof Error ? e.message : m.status_incident_record_error();
 		} finally {
 			saving = false;
 		}
@@ -70,10 +71,9 @@
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content class="sm:max-w-lg" interactOutsideBehavior={saving ? 'ignore' : 'close'}>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Record Incident</AlertDialog.Title>
+			<AlertDialog.Title>{m.status_incident_record_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Publishes an incident on "{statusPage?.name}" for an outage the monitors did not catch. It
-				does not change any monitor's uptime numbers.
+				{m.status_incident_record_desc({ name: statusPage?.name ?? '' })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -86,33 +86,33 @@
 		>
 			<ErrorAlert error={dialogError} />
 			<div class="space-y-2">
-				<Label for="incident-title">Title</Label>
+				<Label for="incident-title">{m.monitors_pm_field_title()}</Label>
 				<Input
 					id="incident-title"
 					bind:value={title}
-					placeholder="Degraded performance for the API"
+					placeholder={m.status_incident_title_placeholder()}
 					disabled={saving}
 				/>
 			</div>
 			<div class="space-y-2">
-				<Label for="incident-message">First update (optional)</Label>
+				<Label for="incident-message">{m.status_incident_first_update()}</Label>
 				<textarea
 					id="incident-message"
 					bind:value={message}
 					rows="3"
-					placeholder="We are investigating reports of degraded performance."
+					placeholder={m.status_incident_message_placeholder()}
 					disabled={saving}
 					class="w-full resize-y rounded-md border border-input bg-transparent p-3 text-sm shadow-xs focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
 				></textarea>
 			</div>
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="space-y-2">
-					<Label for="incident-started">Started at</Label>
+					<Label for="incident-started">{m.status_incident_started_at()}</Label>
 					<DateTimePicker id="incident-started" bind:value={startedAt} disabled={saving} />
 				</div>
 				<div class="space-y-2">
 					<Label for="incident-resolved" class={alreadyResolved ? '' : 'text-muted-foreground'}>
-						Resolved at
+						{m.status_incident_resolved_at()}
 					</Label>
 					<DateTimePicker
 						id="incident-resolved"
@@ -127,15 +127,15 @@
 					onCheckedChange={(checked) => (alreadyResolved = checked === true)}
 					disabled={saving}
 				/>
-				Already resolved (recording it after the fact)
+				{m.status_incident_already_resolved()}
 			</label>
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={saving}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={saving}>{m.monitors_action_cancel()}</AlertDialog.Cancel>
 			<Button variant="success" onclick={save} disabled={saving}>
 				<Plus class="mr-2 h-4 w-4" />
-				{saving ? 'Creating...' : 'New Incident'}
+				{saving ? m.monitors_action_creating() : m.status_incident_action_new()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

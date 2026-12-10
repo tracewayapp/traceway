@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as Table from '$lib/components/ui/table';
 	import { AttributesGrid, AttributesView } from '$lib/components/ui/attributes-grid';
 	import { keyOperatorOptions, type FilterOperator } from '$lib/utils/attribute-filters';
@@ -85,18 +86,22 @@
 		<div bind:offsetHeight={contentHeight} class="space-y-3">
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
 				<div class="sm:col-span-2 md:col-span-3">
-					<AttributesView title="Body" value={log.body} {...metaTileProps('body', log.body)} />
+					<AttributesView
+						title={m.logs_attr_body()}
+						value={log.body}
+						{...metaTileProps('body', log.body)}
+					/>
 				</div>
 				{#if log.traceId}
 					<AttributesView
-						title="Trace ID"
+						title={m.logs_attr_trace_id()}
 						value={log.traceId}
 						{...metaTileProps('traceId', log.traceId)}
 					/>
 				{/if}
 				{#if log.spanId}
 					<AttributesView
-						title="Span ID"
+						title={m.logs_attr_span_id()}
 						value={log.spanId}
 						{...metaTileProps('spanId', log.spanId)}
 					/>
@@ -104,7 +109,7 @@
 				{#if log.scopeName}
 					<!-- The tile shows name@version, but the filter matches scope_name. -->
 					<AttributesView
-						title="Scope"
+						title={m.logs_attr_scope()}
 						value={log.scopeName + (log.scopeVersion ? `@${log.scopeVersion}` : '')}
 						{...metaTileProps('scopeName', log.scopeName)}
 					/>

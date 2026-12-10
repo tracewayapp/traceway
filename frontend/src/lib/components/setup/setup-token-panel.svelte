@@ -9,6 +9,7 @@
 	import type { SetupTokenResponse } from '$lib/utils/setup-plan';
 	import CopyableCodeBlock from './copyable-code-block.svelte';
 	import CopyablePrompt from './copyable-prompt.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { organizationId, autoMint = true }: { organizationId: number; autoMint?: boolean } =
 		$props();
@@ -25,8 +26,11 @@
 	const expired = $derived(setupToken !== null && minutesLeft <= 0);
 	const timeLeftLabel = $derived(
 		minutesLeft >= 90
-			? `${Math.floor(minutesLeft / 60)} h ${minutesLeft % 60} min`
-			: `${minutesLeft} min`
+			? m.setup_token_time_hours_minutes({
+					hours: Math.floor(minutesLeft / 60),
+					minutes: minutesLeft % 60
+				})
+			: m.setup_token_time_minutes({ minutes: minutesLeft })
 	);
 	const promptParts = $derived(
 		setupToken ? getSetupTokenPromptParts(setupToken.backendUrl, setupToken.token) : []
@@ -38,7 +42,7 @@
 		try {
 			setupToken = await api.post('/setup-tokens', { organizationId });
 		} catch (e) {
-			mintError = e instanceof Error ? e.message : 'Failed to generate a setup token';
+			mintError = e instanceof Error ? e.message : m.setup_token_mint_error();
 		} finally {
 			minting = false;
 		}
@@ -72,11 +76,10 @@
 				>
 					1
 				</div>
-				<h3 class="font-semibold">Install the Traceway Skill</h3>
+				<h3 class="font-semibold">{m.setup_install_skill_title()}</h3>
 			</div>
 			<p class="mt-1 ml-9 text-sm text-muted-foreground">
-				Add the Traceway setup skill to your coding agent. Works with Claude Code, Cursor, and any
-				agent that supports agent skills.
+				{m.setup_install_skill_desc()}
 			</p>
 		</div>
 		<div class="p-4">
@@ -92,11 +95,10 @@
 				>
 					2
 				</div>
-				<h3 class="font-semibold">Run the Setup Prompt</h3>
+				<h3 class="font-semibold">{m.setup_run_prompt_title()}</h3>
 			</div>
 			<p class="mt-1 ml-9 text-sm text-muted-foreground">
-				Paste this prompt into your agent. It analyzes your code and proposes the projects to
-				create; the proposal appears here for your approval.
+				{m.setup_token_prompt_desc()}
 			</p>
 		</div>
 		<div class="space-y-3 p-4">
@@ -104,31 +106,28 @@
 				<ErrorAlert error={mintError} />
 				<Button variant="outline" size="sm" onclick={mint} disabled={minting}>
 					<RefreshCw class="mr-2 h-4 w-4" />
-					Try Again
+					{m.setup_try_again()}
 				</Button>
 			{:else if minting}
-				<p class="text-sm text-muted-foreground">Generating a setup token...</p>
+				<p class="text-sm text-muted-foreground">{m.setup_generating_token()}</p>
 			{:else if !setupToken}
 				<p class="text-sm text-muted-foreground">
-					Generate a replacement only after the current agent has received the proposal decision. A
-					new token invalidates the previous one.
+					{m.setup_replace_token_hint()}
 				</p>
 				<Button variant="outline" size="sm" onclick={mint} disabled={minting}>
 					<RefreshCw class="mr-2 h-4 w-4" />
-					Generate New Token
+					{m.setup_generate_new_token()}
 				</Button>
 			{:else if expired}
-				<p class="text-sm text-muted-foreground">This setup token expired.</p>
+				<p class="text-sm text-muted-foreground">{m.setup_token_expired()}</p>
 				<Button variant="outline" size="sm" onclick={mint} disabled={minting}>
 					<RefreshCw class="mr-2 h-4 w-4" />
-					Generate New Token
+					{m.setup_generate_new_token()}
 				</Button>
 			{:else}
 				<CopyablePrompt parts={promptParts} />
 				<p class="text-xs text-muted-foreground">
-					The setup token lets your coding agent propose a setup plan for this organization for the
-					next {timeLeftLabel}. It is not an ingest token, and nothing is created until you approve
-					the proposal here.
+					{m.setup_token_footer({ timeLeft: timeLeftLabel })}
 				</p>
 			{/if}
 		</div>

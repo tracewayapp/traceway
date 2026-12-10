@@ -5,6 +5,7 @@
 	import { gotoHref } from '$lib/utils/navigation';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { children } = $props();
 
@@ -66,9 +67,9 @@
 		<LoadingCircle size="xlg" />
 	</div>
 {:else if organizationContext.organizationId === null}
-	<EmptyState message="You are not a member of any organization yet." />
+	<EmptyState message={m.org_layout_no_org()} />
 {:else if organizationContext.projects.length === 0}
-	<EmptyState message="This organization has no projects yet." />
+	<EmptyState message={m.org_layout_no_projects()} />
 {:else}
 	{@render children()}
 {/if}

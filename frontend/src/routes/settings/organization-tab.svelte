@@ -13,6 +13,7 @@
 	import { organizationState } from '$lib/state/organization.svelte';
 	import { authState } from '$lib/state/auth.svelte';
 	import { toast } from 'svelte-sonner';
+	import * as m from '$lib/paraglide/messages';
 
 	const organization = $derived(organizationState.currentOrganization);
 	const canManage = $derived(organizationState.canManage);
@@ -28,9 +29,9 @@
 
 	const hasChanges = $derived(selectedTimezone !== organization?.timezone);
 
-	const timezoneGroups = [
+	const timezoneGroups = $derived([
 		{
-			label: 'Common',
+			label: m.settings_org_tz_group_common(),
 			timezones: [
 				{ value: 'UTC', label: 'UTC (Coordinated Universal Time)' },
 				{ value: 'America/New_York', label: 'US Eastern (New York)' },
@@ -40,7 +41,7 @@
 			]
 		},
 		{
-			label: 'Europe',
+			label: m.settings_org_tz_group_europe(),
 			timezones: [
 				{ value: 'Europe/London', label: 'London (GMT/BST)' },
 				{ value: 'Europe/Paris', label: 'Paris (CET/CEST)' },
@@ -56,7 +57,7 @@
 			]
 		},
 		{
-			label: 'Asia & Pacific',
+			label: m.settings_org_tz_group_asia_pacific(),
 			timezones: [
 				{ value: 'Asia/Dubai', label: 'Dubai (GST)' },
 				{ value: 'Asia/Kolkata', label: 'India (IST)' },
@@ -71,7 +72,7 @@
 			]
 		},
 		{
-			label: 'Americas',
+			label: m.settings_org_tz_group_americas(),
 			timezones: [
 				{ value: 'America/Toronto', label: 'Toronto (EST/EDT)' },
 				{ value: 'America/Vancouver', label: 'Vancouver (PST/PDT)' },
@@ -80,7 +81,7 @@
 				{ value: 'America/Buenos_Aires', label: 'Buenos Aires (ART)' }
 			]
 		}
-	];
+	]);
 
 	function getTimezoneLabel(value: string): string {
 		for (const group of timezoneGroups) {
@@ -97,9 +98,9 @@
 		try {
 			await organizationState.updateTimezone(organization.id, selectedTimezone);
 			authState.updateOrganizationTimezone(organization.id, selectedTimezone);
-			toast.success('Successfully updated the Timezone', { position: 'top-center' });
+			toast.success(m.settings_org_toast_tz_updated(), { position: 'top-center' });
 		} catch (e: unknown) {
-			const errorMessage = e instanceof Error ? e.message : 'Failed to update timezone';
+			const errorMessage = e instanceof Error ? e.message : m.settings_org_error_tz_update();
 			toast.error(errorMessage);
 		} finally {
 			saving = false;
@@ -109,18 +110,18 @@
 
 <Card>
 	<CardHeader>
-		<CardTitle>Organization Details</CardTitle>
-		<CardDescription>Information about your organization</CardDescription>
+		<CardTitle>{m.settings_org_details_title()}</CardTitle>
+		<CardDescription>{m.settings_org_details_desc()}</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-4">
 		{#if organization}
 			<div class="grid gap-4">
 				<div class="grid grid-cols-4 items-center gap-4">
-					<Label class="text-right text-muted-foreground">Name</Label>
+					<Label class="text-right text-muted-foreground">{m.settings_org_name_label()}</Label>
 					<div class="col-span-3">{organization.name}</div>
 				</div>
 				<div class="grid grid-cols-4 items-center gap-4">
-					<Label class="text-right text-muted-foreground">Timezone</Label>
+					<Label class="text-right text-muted-foreground">{m.settings_org_timezone_label()}</Label>
 					<div class="col-span-3">
 						{#if canManage}
 							<div class="flex flex-wrap items-center gap-2">
@@ -142,12 +143,12 @@
 								{#if hasChanges}
 									<Button onclick={handleSave} disabled={saving} size="sm">
 										<Check class="mr-2 h-4 w-4" />
-										{saving ? 'Updating...' : 'Update Timezone'}
+										{saving ? m.settings_updating() : m.settings_org_update_tz()}
 									</Button>
 								{/if}
 							</div>
 							<p class="mt-1 text-xs text-muted-foreground">
-								All team members will see timestamps in this timezone
+								{m.settings_org_tz_hint()}
 							</p>
 						{:else}
 							<span>{getTimezoneLabel(organization.timezone)}</span>
@@ -156,7 +157,7 @@
 				</div>
 			</div>
 		{:else}
-			<p class="text-muted-foreground">Organization information not available</p>
+			<p class="text-muted-foreground">{m.settings_org_not_available()}</p>
 		{/if}
 	</CardContent>
 </Card>

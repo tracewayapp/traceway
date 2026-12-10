@@ -26,6 +26,7 @@
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import InviteUserDialog from './invite-user-dialog.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		organizationId: number;
@@ -54,19 +55,19 @@
 	const isOwner = $derived(organizationState.isOwner);
 	const currentUserRole = $derived(organizationState.userRole);
 
-	const roleOptions = [
-		{ value: 'admin', label: 'Admin' },
-		{ value: 'user', label: 'User' },
-		{ value: 'readonly', label: 'Read Only' }
-	];
+	const roleOptions = $derived([
+		{ value: 'admin', label: m.settings_role_admin() },
+		{ value: 'user', label: m.settings_role_user() },
+		{ value: 'readonly', label: m.settings_role_readonly() }
+	]);
 
 	async function handleRoleChange(userId: number, newRole: string) {
 		processingRoleChange = userId;
 		try {
 			await organizationState.updateMemberRole(organizationId, userId, newRole);
-			toast.success('Successfully updated the Role', { position: 'top-center' });
+			toast.success(m.settings_users_toast_role_updated(), { position: 'top-center' });
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Failed to update role');
+			toast.error(e instanceof Error ? e.message : m.settings_users_error_role_update());
 		} finally {
 			processingRoleChange = null;
 		}
@@ -79,11 +80,11 @@
 		removeError = '';
 		try {
 			await organizationState.removeMember(organizationId, memberToRemove.id);
-			toast.success('Successfully removed the Member');
+			toast.success(m.settings_users_toast_removed());
 			removeDialogOpen = false;
 			memberToRemove = null;
 		} catch (e) {
-			removeError = e instanceof Error ? e.message : 'Failed to remove member';
+			removeError = e instanceof Error ? e.message : m.settings_users_error_remove();
 		} finally {
 			removeLoading = false;
 		}
@@ -96,11 +97,11 @@
 		revokeError = '';
 		try {
 			await organizationState.revokeInvitation(organizationId, invitationToRevoke.id);
-			toast.success('Successfully revoked the Invitation');
+			toast.success(m.settings_users_toast_invite_revoked());
 			revokeDialogOpen = false;
 			invitationToRevoke = null;
 		} catch (e) {
-			revokeError = e instanceof Error ? e.message : 'Failed to revoke invitation';
+			revokeError = e instanceof Error ? e.message : m.settings_users_error_invite_revoke();
 		} finally {
 			revokeLoading = false;
 		}
@@ -131,16 +132,18 @@
 		} catch (e) {
 			if (expandedMemberId !== member.id) return;
 			loadingProjectRoles = false;
-			toast.error(e instanceof Error ? e.message : 'Failed to load project roles');
+			toast.error(e instanceof Error ? e.message : m.settings_users_error_project_roles());
 			expandedMemberId = null;
 		}
 	}
 
 	function projectRoleLabel(member: OrganizationMember, role: string | null): string {
 		if (!role || role === 'default') {
-			return `Default (${member.role === 'readonly' ? 'Read Only' : 'User'})`;
+			return m.settings_users_default_role({
+				role: member.role === 'readonly' ? m.settings_role_readonly() : m.settings_role_user()
+			});
 		}
-		return role === 'readonly' ? 'Read Only' : 'User';
+		return role === 'readonly' ? m.settings_role_readonly() : m.settings_role_user();
 	}
 
 	async function handleProjectRoleChange(
@@ -157,9 +160,9 @@
 				newRole
 			);
 			projectRole.role = newRole === 'default' ? null : newRole;
-			toast.success('Successfully updated the Project Role', { position: 'top-center' });
+			toast.success(m.settings_users_toast_project_role_updated(), { position: 'top-center' });
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Failed to update project role');
+			toast.error(e instanceof Error ? e.message : m.settings_users_error_project_role_update());
 		} finally {
 			processingProjectRole = null;
 		}
@@ -189,8 +192,8 @@
 			class="flex flex-row flex-wrap items-start justify-between gap-4 space-y-0 gap-y-2 pb-4"
 		>
 			<div class="min-w-0 space-y-1.5">
-				<CardTitle>Team Members</CardTitle>
-				<CardDescription>Manage your organization's team members</CardDescription>
+				<CardTitle>{m.settings_users_title()}</CardTitle>
+				<CardDescription>{m.settings_users_desc()}</CardDescription>
 			</div>
 			<Button
 				variant="success"
@@ -199,7 +202,7 @@
 				disabled={!canInvite}
 			>
 				<Plus class="mr-2 h-4 w-4" />
-				New Invitation
+				{m.settings_invite_title()}
 			</Button>
 		</CardHeader>
 		<CardContent class="p-0">
@@ -207,10 +210,10 @@
 				<Table.Root>
 					<Table.Header>
 						<Table.Row class="hover:bg-transparent">
-							<Table.Head>Name</Table.Head>
-							<Table.Head>Email</Table.Head>
-							<Table.Head>Role</Table.Head>
-							<Table.Head>Status</Table.Head>
+							<Table.Head>{m.settings_users_col_name()}</Table.Head>
+							<Table.Head>{m.settings_users_col_email()}</Table.Head>
+							<Table.Head>{m.settings_users_col_role()}</Table.Head>
+							<Table.Head>{m.settings_users_col_status()}</Table.Head>
 							<Table.Head class="w-[100px]"></Table.Head>
 						</Table.Row>
 					</Table.Header>
@@ -223,7 +226,7 @@
 											<button
 												type="button"
 												class="rounded p-0.5 hover:bg-accent"
-												title="Per-project access"
+												title={m.settings_users_per_project_access()}
 												onclick={() => toggleExpand(member)}
 											>
 												{#if expandedMemberId === member.id}
@@ -264,17 +267,17 @@
 									{:else}
 										<Badge variant={getRoleBadgeVariant(member.role)}>
 											{member.role === 'owner'
-												? 'Owner'
+												? m.settings_role_owner()
 												: member.role === 'admin'
-													? 'Admin'
+													? m.settings_role_admin()
 													: member.role === 'readonly'
-														? 'Read Only'
-														: 'User'}
+														? m.settings_role_readonly()
+														: m.settings_role_user()}
 										</Badge>
 									{/if}
 								</Table.Cell>
 								<Table.Cell>
-									<StatusPill tone="success" label="Active" />
+									<StatusPill tone="success" label={m.settings_users_status_active()} />
 								</Table.Cell>
 								<Table.Cell>
 									{#if canRemoveMember(member)}
@@ -322,18 +325,23 @@
 															</Select.Trigger>
 															<Select.Content>
 																<Select.Item value="default"
-																	>Default ({member.role === 'readonly'
-																		? 'Read Only'
-																		: 'User'})</Select.Item
+																	>{m.settings_users_default_role({
+																		role:
+																			member.role === 'readonly'
+																				? m.settings_role_readonly()
+																				: m.settings_role_user()
+																	})}</Select.Item
 																>
-																<Select.Item value="user">User</Select.Item>
-																<Select.Item value="readonly">Read Only</Select.Item>
+																<Select.Item value="user">{m.settings_role_user()}</Select.Item>
+																<Select.Item value="readonly"
+																	>{m.settings_role_readonly()}</Select.Item
+																>
 															</Select.Content>
 														</Select.Root>
 													</div>
 												{:else}
 													<div class="py-2 text-sm text-muted-foreground">
-														No projects in this organization yet
+														{m.settings_users_no_projects()}
 													</div>
 												{/each}
 											</div>
@@ -342,7 +350,7 @@
 								</Table.Row>
 							{/if}
 						{:else}
-							<TableEmptyState colspan={5} message="No members yet." />
+							<TableEmptyState colspan={5} message={m.settings_users_empty()} />
 						{/each}
 					</Table.Body>
 				</Table.Root>
@@ -352,18 +360,18 @@
 
 	<Card class="overflow-hidden pb-0">
 		<CardHeader>
-			<CardTitle>Pending Invitations</CardTitle>
-			<CardDescription>Invitations that have not yet been accepted</CardDescription>
+			<CardTitle>{m.settings_users_pending_title()}</CardTitle>
+			<CardDescription>{m.settings_users_pending_desc()}</CardDescription>
 		</CardHeader>
 		<CardContent class="p-0">
 			<TableContainer class="rounded-none border-0">
 				<Table.Root>
 					<Table.Header>
 						<Table.Row class="hover:bg-transparent">
-							<Table.Head>Email</Table.Head>
-							<Table.Head>Role</Table.Head>
-							<Table.Head>Invited By</Table.Head>
-							<Table.Head>Status</Table.Head>
+							<Table.Head>{m.settings_users_col_email()}</Table.Head>
+							<Table.Head>{m.settings_users_col_role()}</Table.Head>
+							<Table.Head>{m.settings_users_col_invited_by()}</Table.Head>
+							<Table.Head>{m.settings_users_col_status()}</Table.Head>
 							<Table.Head class="w-[100px]"></Table.Head>
 						</Table.Row>
 					</Table.Header>
@@ -374,15 +382,15 @@
 								<Table.Cell>
 									<Badge variant="outline">
 										{invitation.role === 'admin'
-											? 'Admin'
+											? m.settings_role_admin()
 											: invitation.role === 'readonly'
-												? 'Read Only'
-												: 'User'}
+												? m.settings_role_readonly()
+												: m.settings_role_user()}
 									</Badge>
 								</Table.Cell>
 								<Table.Cell>{invitation.inviterName}</Table.Cell>
 								<Table.Cell>
-									<StatusPill tone="warning" label="Invited" />
+									<StatusPill tone="warning" label={m.settings_users_status_invited()} />
 								</Table.Cell>
 								<Table.Cell>
 									<Button
@@ -399,7 +407,7 @@
 								</Table.Cell>
 							</Table.Row>
 						{:else}
-							<TableEmptyState colspan={5} message="No pending invitations." />
+							<TableEmptyState colspan={5} message={m.settings_users_pending_empty()} />
 						{/each}
 					</Table.Body>
 				</Table.Root>
@@ -412,10 +420,10 @@
 
 <ConfirmDeleteDialog
 	bind:open={removeDialogOpen}
-	entity="Member"
+	entity={m.settings_users_entity_member()}
 	verb="Remove"
-	title="Remove Team Member"
-	description={`Are you sure you want to remove ${memberToRemove?.name} from this organization? They will lose access to all projects.`}
+	title={m.settings_users_remove_title()}
+	description={m.settings_users_remove_desc({ name: memberToRemove?.name ?? '' })}
 	error={removeError}
 	loading={removeLoading}
 	onConfirm={handleRemoveMember}
@@ -423,9 +431,9 @@
 
 <ConfirmDeleteDialog
 	bind:open={revokeDialogOpen}
-	entity="Invitation"
+	entity={m.settings_users_entity_invitation()}
 	verb="Revoke"
-	description={`Are you sure you want to revoke the invitation for ${invitationToRevoke?.email}?`}
+	description={m.settings_users_revoke_desc({ email: invitationToRevoke?.email ?? '' })}
 	error={revokeError}
 	loading={revokeLoading}
 	onConfirm={handleRevokeInvitation}

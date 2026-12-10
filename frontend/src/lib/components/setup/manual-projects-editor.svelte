@@ -8,6 +8,7 @@
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { projectsState, type Framework, type ProjectWithToken } from '$lib/state/projects.svelte';
 	import FrameworkCombobox from '$lib/components/framework-combobox.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		organizationId,
@@ -43,14 +44,14 @@
 				organizationId,
 				rows.map((r) => ({ name: r.name.trim(), framework: r.framework }))
 			);
-			toast.success('Successfully created the Projects', { position: 'top-center' });
+			toast.success(m.setup_projects_created_toast(), { position: 'top-center' });
 			if (created.length > 0) {
 				projectsState.selectProject(created[0].id);
 			}
 			rows = [{ key: nextKey++, name: '', framework: 'opentelemetry' }];
 			onCreated(created);
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to create projects';
+			error = err instanceof Error ? err.message : m.setup_projects_create_error();
 		} finally {
 			loading = false;
 		}
@@ -59,10 +60,9 @@
 
 <form onsubmit={handleSubmit} class="rounded-md border bg-card">
 	<div class="border-b px-4 py-3">
-		<h3 class="font-semibold">Create Projects</h3>
+		<h3 class="font-semibold">{m.setup_create_projects_title()}</h3>
 		<p class="mt-1 text-sm text-muted-foreground">
-			One project per deployed application: a backend uses OpenTelemetry; each browser or mobile app
-			gets its own project.
+			{m.setup_create_projects_desc()}
 		</p>
 	</div>
 	<div class="space-y-4 p-4">
@@ -71,13 +71,18 @@
 		{/if}
 
 		<div class="hidden gap-3 sm:grid sm:grid-cols-[1fr_1fr_2rem]">
-			<Label>Project Name</Label>
-			<Label>Framework</Label>
+			<Label>{m.setup_project_name_label()}</Label>
+			<Label>{m.setup_framework_label()}</Label>
 			<span></span>
 		</div>
 		{#each rows as row (row.key)}
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_2rem] sm:items-center">
-				<Input type="text" placeholder="My Application" bind:value={row.name} disabled={loading} />
+				<Input
+					type="text"
+					placeholder={m.setup_project_name_placeholder()}
+					bind:value={row.name}
+					disabled={loading}
+				/>
 				<FrameworkCombobox bind:value={row.framework} disabled={loading} />
 				<div class="flex justify-end">
 					{#if rows.length > 1}
@@ -87,7 +92,7 @@
 							size="icon"
 							onclick={() => removeRow(row.key)}
 							disabled={loading}
-							title="Remove project"
+							title={m.setup_remove_project()}
 						>
 							<X class="h-4 w-4" />
 						</Button>
@@ -99,14 +104,14 @@
 		<div class="flex items-center justify-between pt-1">
 			<Button type="button" variant="ghost" size="sm" onclick={addRow} disabled={loading}>
 				<Plus class="mr-2 h-4 w-4" />
-				Add another project
+				{m.setup_add_another_project()}
 			</Button>
 			<Button type="submit" variant="success" disabled={loading}>
 				{#if loading}
-					Creating...
+					{m.setup_creating()}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
-					New Projects
+					{m.setup_new_projects()}
 				{/if}
 			</Button>
 		</div>

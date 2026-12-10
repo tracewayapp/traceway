@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import {
 	attributeFiltersEqual,
 	operatorFlags,
@@ -40,7 +41,7 @@ export function parseAttributeInput(
 ): AttributeFilter | string {
 	const flags = operatorFlags(operator);
 	const typedKey = key.trim();
-	if (!typedKey) return 'Enter an attribute key.';
+	if (!typedKey) return m.shell_filter_attr_error_empty_key();
 	const checked = rules.key ? rules.key(typedKey) : typedKey;
 	if (typeof checked !== 'string') return checked.error;
 
@@ -56,16 +57,18 @@ export function parseAttributeInput(
 					: value.trimEnd();
 	const filter: AttributeFilter = { key: checked, value: flags.exists ? '' : kept, ...flags };
 
-	if (rules.requireValue && !flags.exists && !filter.value) return 'Enter the value to match.';
+	if (rules.requireValue && !flags.exists && !filter.value) {
+		return m.shell_filter_attr_error_empty_value();
+	}
 	const others = existing.filter((_, i) => i !== editIndex);
 	if (others.some((other) => attributeFiltersEqual(other, filter))) {
-		return 'This filter is already applied.';
+		return m.shell_filter_attr_error_duplicate();
 	}
 	if (rules.uniqueKeys && others.some((other) => other.key === filter.key)) {
-		return `${filter.key} already has a filter. Edit that one instead.`;
+		return m.shell_filter_attr_error_unique_key({ key: filter.key });
 	}
 	if (rules.max !== undefined && editIndex === null && existing.length >= rules.max) {
-		return `A search takes at most ${rules.max} attribute filters.`;
+		return m.shell_filter_attr_error_max({ max: String(rules.max) });
 	}
 	return filter;
 }
@@ -96,7 +99,9 @@ export function storedValueRules(
 ): AttributeRules {
 	return {
 		operators: operatorOptions,
-		hint: `All filters must match. Contains ignores case; excluded filters also include ${noun} without the attribute.`,
+		get hint() {
+			return m.shell_filter_stored_value_hint({ noun });
+		},
 		keyPlaceholder,
 		valuePlaceholder,
 		value: 'as-typed'

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as Popover from '$lib/components/ui/popover';
 	import { resolve } from '$app/paths';
 	import { api } from '$lib/api';
@@ -61,20 +62,22 @@
 >
 	<Popover.Trigger
 		class="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-		title="Sessions behind the worst values in this range"
+		title={m.dashboards_exemplars_trigger_title()}
 	>
 		<Film class="h-3 w-3" />
-		Slow sessions
+		{m.dashboards_exemplars_trigger()}
 	</Popover.Trigger>
 	<Popover.Content class="w-80 p-0" align="end">
-		<div class="border-b px-3 py-2 text-xs font-medium">Worst values of {metric}</div>
+		<div class="border-b px-3 py-2 text-xs font-medium">
+			{m.dashboards_exemplars_header({ metric })}
+		</div>
 		{#if loading}
 			<div class="flex justify-center p-4"><LoadingCircle size="md" /></div>
 		{:else if failed}
-			<div class="p-3 text-xs text-destructive">The sessions could not be loaded.</div>
+			<div class="p-3 text-xs text-destructive">{m.dashboards_exemplars_error()}</div>
 		{:else if exemplars.length === 0}
 			<div class="p-3 text-xs text-muted-foreground">
-				No session was kept for this range. Sessions are kept for values rated poor.
+				{m.dashboards_exemplars_empty()}
 			</div>
 		{:else}
 			<ul class="max-h-64 overflow-auto py-1">
@@ -86,7 +89,9 @@
 						>
 							<span class="min-w-0 text-muted-foreground">
 								<span class="block truncate"
-									>{exemplar.dims['url.path'] ?? exemplar.dims['screen'] ?? 'Session'}</span
+									>{exemplar.dims['url.path'] ??
+										exemplar.dims['screen'] ??
+										m.dashboards_exemplars_session_fallback()}</span
 								>
 								{#if exemplar.target}
 									<span class="block truncate font-mono text-[11px]" title={exemplar.target}

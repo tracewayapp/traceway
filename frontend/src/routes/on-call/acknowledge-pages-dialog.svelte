@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Check } from '@lucide/svelte';
@@ -41,19 +42,26 @@
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Acknowledge Page{pages.length > 1 ? 's' : ''}</AlertDialog.Title>
+			<AlertDialog.Title>
+				{pages.length > 1 ? m.oncall_ack_dialog_title_many() : m.oncall_ack_dialog_title_one()}
+			</AlertDialog.Title>
 			<AlertDialog.Description>
-				Are you sure you want to acknowledge {pages.length === 1
-					? 'this page'
-					: `${pages.length} pages`}? Acknowledging pauses escalation until the
-				{pages.length > 1 ? 'pages are' : 'page is'} resolved.
+				{pages.length === 1
+					? m.oncall_ack_dialog_desc_one()
+					: m.oncall_ack_dialog_desc_many({ count: String(pages.length) })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<Button variant="outline" onclick={handleCancel} disabled={loading}>Cancel</Button>
+			<Button variant="outline" onclick={handleCancel} disabled={loading}
+				>{m.oncall_cancel()}</Button
+			>
 			<Button onclick={handleConfirm} disabled={loading}>
 				<Check class="h-4 w-4" />
-				{loading ? 'Acknowledging...' : `Acknowledge Page${pages.length > 1 ? 's' : ''}`}
+				{loading
+					? m.oncall_acknowledging()
+					: pages.length > 1
+						? m.oncall_ack_dialog_title_many()
+						: m.oncall_ack_dialog_title_one()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

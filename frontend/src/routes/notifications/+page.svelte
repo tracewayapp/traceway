@@ -45,6 +45,7 @@
 	import SnoozeDialog from './snooze-dialog.svelte';
 	import { ruleTypeLabels } from './rule-types';
 	import type { NotificationChannelConfig, NotificationRuleConfig } from '$lib/types/notifications';
+	import * as m from '$lib/paraglide/messages';
 
 	interface NotificationChannel {
 		id: number;
@@ -87,30 +88,27 @@
 		createdAt: string;
 	}
 
-	const channelTypeLabels: Record<string, string> = {
-		email: 'Email',
-		webhook: 'Webhook',
-		slack: 'Slack',
-		github: 'GitHub',
-		pushover: 'Pushover',
-		telegram: 'Telegram',
-		escalation: 'Escalation policy'
-	};
+	const channelTypeLabels = $derived<Record<string, string>>({
+		email: m.notif_channel_type_email(),
+		webhook: m.notif_channel_type_webhook(),
+		slack: m.notif_channel_type_slack(),
+		github: m.notif_channel_type_github(),
+		pushover: m.notif_channel_type_pushover(),
+		telegram: m.notif_channel_type_telegram(),
+		escalation: m.notif_channel_type_escalation()
+	});
 
-	const tabDescriptions: Record<string, string> = {
-		channels:
-			'Channels define where your notifications are delivered, such as Email, Slack, Webhooks, GitHub Issues, or Pushover. Create a channel first, then attach it to a rule.',
-		rules:
-			'Rules define when notifications are triggered. Each rule monitors a specific condition and sends an alert through the attached channel when that condition is met.',
-		history:
-			'A log of all notifications that have been sent, including their status and the rule that triggered them.'
-	};
+	const tabDescriptions = $derived<Record<string, string>>({
+		channels: m.notif_tab_desc_channels(),
+		rules: m.notif_tab_desc_rules(),
+		history: m.notif_tab_desc_history()
+	});
 
-	const TABS = [
-		{ value: 'channels', label: 'Channels' },
-		{ value: 'rules', label: 'Rules' },
-		{ value: 'history', label: 'History' }
-	];
+	const TABS = $derived([
+		{ value: 'channels', label: m.notif_tab_channels() },
+		{ value: 'rules', label: m.notif_tab_rules() },
+		{ value: 'history', label: m.notif_tab_history() }
+	]);
 
 	const activeTab = $derived(page.url.searchParams.get('tab') || 'channels');
 
@@ -219,7 +217,7 @@
 			channels = res.channels || [];
 		} catch (e: unknown) {
 			channels = [];
-			channelsError = e instanceof Error ? getErrorMessage(e) : 'Failed to load channels';
+			channelsError = e instanceof Error ? getErrorMessage(e) : m.notif_load_channels_error();
 		} finally {
 			channelsLoading = false;
 		}
@@ -235,7 +233,7 @@
 			rules = res.rules || [];
 		} catch (e: unknown) {
 			rules = [];
-			rulesError = e instanceof Error ? getErrorMessage(e) : 'Failed to load rules';
+			rulesError = e instanceof Error ? getErrorMessage(e) : m.notif_load_rules_error();
 		} finally {
 			rulesLoading = false;
 		}
@@ -273,7 +271,7 @@
 			history = [];
 			historyTotal = 0;
 			historyTotalPages = 0;
-			historyError = e instanceof Error ? getErrorMessage(e) : 'Failed to load history';
+			historyError = e instanceof Error ? getErrorMessage(e) : m.notif_load_history_error();
 		} finally {
 			historyLoading = false;
 		}
@@ -297,13 +295,13 @@
 			await api.delete(`/notification-channels/${deletingChannel.id}`, {
 				projectId: projectsState.currentProjectId ?? undefined
 			});
-			toast.success('Successfully deleted the Channel');
+			toast.success(m.notif_channel_toast_deleted());
 			showDeleteChannelDialog = false;
 			deletingChannel = null;
 			loadChannels();
 			loadRules();
 		} catch {
-			toast.error('Failed to delete channel');
+			toast.error(m.notif_channel_delete_error());
 		} finally {
 			deleteChannelLoading = false;
 		}
@@ -325,14 +323,14 @@
 				{},
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
-			toast.success('Test notification sent');
+			toast.success(m.notif_channel_test_sent());
 			showTestChannelDialog = false;
 			testingChannel = null;
 		} catch (e) {
 			if (getErrorStatus(e) === 422) {
-				testError = getErrorMessage(e) || 'Validation failed';
+				testError = getErrorMessage(e) || m.notif_validation_failed();
 			} else {
-				toast.error('An unexpected error has occurred');
+				toast.error(m.notif_unexpected_error());
 				showTestChannelDialog = false;
 				testingChannel = null;
 			}
@@ -353,12 +351,12 @@
 			await api.delete(`/notification-rules/${deletingRule.id}`, {
 				projectId: projectsState.currentProjectId ?? undefined
 			});
-			toast.success('Successfully deleted the Rule');
+			toast.success(m.notif_rule_toast_deleted());
 			showDeleteRuleDialog = false;
 			deletingRule = null;
 			loadRules();
 		} catch {
-			toast.error('Failed to delete rule');
+			toast.error(m.notif_rule_delete_error());
 		} finally {
 			deleteRuleLoading = false;
 		}
@@ -373,18 +371,18 @@
 		if (!togglingRule) return;
 		togglingLoading = true;
 		try {
-			const action = togglingRule.enabled ? 'disabled' : 'enabled';
+			const wasEnabled = togglingRule.enabled;
 			await api.post(
 				`/notification-rules/${togglingRule.id}/toggle`,
 				{},
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
-			toast.success(`Successfully ${action} the Rule`);
+			toast.success(wasEnabled ? m.notif_rule_toast_disabled() : m.notif_rule_toast_enabled());
 			showToggleRuleDialog = false;
 			togglingRule = null;
 			loadRules();
 		} catch {
-			toast.error('Failed to toggle rule');
+			toast.error(m.notif_rule_toggle_error());
 		} finally {
 			togglingLoading = false;
 		}
@@ -416,8 +414,9 @@
 	}
 
 	const newAction = $derived.by(() => {
-		if (activeTab === 'channels') return { label: 'New Channel', onclick: openNewChannel };
-		if (activeTab === 'rules') return { label: 'New Rule', onclick: openNewRule };
+		if (activeTab === 'channels')
+			return { label: m.notif_action_new_channel(), onclick: openNewChannel };
+		if (activeTab === 'rules') return { label: m.notif_action_new_rule(), onclick: openNewRule };
 		return null;
 	});
 
@@ -426,12 +425,12 @@
 		const now = new Date();
 		const diff = now.getTime() - date.getTime();
 		const minutes = Math.floor(diff / 60000);
-		if (minutes < 1) return 'just now';
-		if (minutes < 60) return `${minutes}m ago`;
+		if (minutes < 1) return m.notif_time_just_now();
+		if (minutes < 60) return m.notif_time_min_ago({ count: minutes });
 		const hours = Math.floor(minutes / 60);
-		if (hours < 24) return `${hours}h ago`;
+		if (hours < 24) return m.notif_time_hour_ago({ count: hours });
 		const days = Math.floor(hours / 24);
-		return `${days}d ago`;
+		return m.notif_time_day_ago({ count: days });
 	}
 
 	function isSnoozed(rule: NotificationRule) {
@@ -492,7 +491,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Alerts" />
+	<PageHeader title={m.notif_page_title()} />
 
 	<PageTabs
 		tabs={TABS}
@@ -511,8 +510,8 @@
 			<ErrorRetryBox message={channelsError} onRetry={() => loadChannels()} />
 		{:else if channels.length === 0}
 			<EmptyState
-				message="No channels yet. Create one to get started."
-				actionLabel="Create your first Channel"
+				message={m.notif_channels_empty()}
+				actionLabel={m.notif_channels_empty_action()}
 				onAction={openNewChannel}
 			/>
 		{:else}
@@ -520,11 +519,11 @@
 				<Table.Root>
 					<Table.Header>
 						<Table.Row>
-							<Table.Head>Name</Table.Head>
-							<Table.Head>Type</Table.Head>
-							<Table.Head>Enabled</Table.Head>
-							<Table.Head>Created</Table.Head>
-							<Table.Head class="text-right">Actions</Table.Head>
+							<Table.Head>{m.notif_col_name()}</Table.Head>
+							<Table.Head>{m.notif_col_type()}</Table.Head>
+							<Table.Head>{m.notif_col_enabled()}</Table.Head>
+							<Table.Head>{m.notif_col_created()}</Table.Head>
+							<Table.Head class="text-right">{m.notif_col_actions()}</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
@@ -538,9 +537,9 @@
 								</Table.Cell>
 								<Table.Cell>
 									{#if channel.enabled}
-										<Badge variant="default" class="bg-green-600">On</Badge>
+										<Badge variant="default" class="bg-green-600">{m.notif_status_on()}</Badge>
 									{:else}
-										<Badge variant="secondary">Off</Badge>
+										<Badge variant="secondary">{m.notif_status_off()}</Badge>
 									{/if}
 								</Table.Cell>
 								<Table.Cell class="text-muted-foreground"
@@ -552,7 +551,7 @@
 											variant="ghost"
 											size="icon"
 											onclick={() => openTestChannel(channel)}
-											title="Test"
+											title={m.notif_action_test()}
 										>
 											<Send class="h-4 w-4" />
 										</Button>
@@ -560,7 +559,7 @@
 											variant="ghost"
 											size="icon"
 											onclick={() => openEditChannel(channel)}
-											title="Edit"
+											title={m.notif_action_edit()}
 										>
 											<Pencil class="h-4 w-4" />
 										</Button>
@@ -568,7 +567,7 @@
 											variant="ghost"
 											size="icon"
 											onclick={() => openDeleteChannel(channel)}
-											title="Delete"
+											title={m.notif_action_delete()}
 										>
 											<Trash2 class="h-4 w-4" />
 										</Button>
@@ -587,8 +586,8 @@
 			<ErrorRetryBox message={rulesError} onRetry={() => loadRules()} />
 		{:else if rules.length === 0}
 			<EmptyState
-				message="No rules yet. Create one to get started."
-				actionLabel="Create your first Rule"
+				message={m.notif_rules_empty()}
+				actionLabel={m.notif_rules_empty_action()}
 				onAction={openNewRule}
 			/>
 		{:else}
@@ -596,11 +595,11 @@
 				<Table.Root>
 					<Table.Header>
 						<Table.Row>
-							<Table.Head>Name</Table.Head>
-							<Table.Head>Type</Table.Head>
-							<Table.Head>Channel</Table.Head>
-							<Table.Head>Status</Table.Head>
-							<Table.Head class="text-right">Actions</Table.Head>
+							<Table.Head>{m.notif_col_name()}</Table.Head>
+							<Table.Head>{m.notif_col_type()}</Table.Head>
+							<Table.Head>{m.notif_col_channel()}</Table.Head>
+							<Table.Head>{m.notif_col_status()}</Table.Head>
+							<Table.Head class="text-right">{m.notif_col_actions()}</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
@@ -613,11 +612,11 @@
 								</Table.Cell>
 								<Table.Cell>
 									{#if isSnoozed(rule)}
-										<Badge variant="secondary">Snoozed</Badge>
+										<Badge variant="secondary">{m.notif_status_snoozed()}</Badge>
 									{:else if rule.enabled}
-										<Badge variant="default" class="bg-green-600">On</Badge>
+										<Badge variant="default" class="bg-green-600">{m.notif_status_on()}</Badge>
 									{:else}
-										<Badge variant="secondary">Off</Badge>
+										<Badge variant="secondary">{m.notif_status_off()}</Badge>
 									{/if}
 								</Table.Cell>
 								<Table.Cell class="text-right">
@@ -626,7 +625,7 @@
 											variant="ghost"
 											size="icon"
 											onclick={() => openSnooze(rule.id)}
-											title="Snooze"
+											title={m.notif_action_snooze()}
 										>
 											<Clock class="h-4 w-4" />
 										</Button>
@@ -634,7 +633,7 @@
 											variant="ghost"
 											size="icon"
 											onclick={() => openToggleRule(rule)}
-											title={rule.enabled ? 'Disable' : 'Enable'}
+											title={rule.enabled ? m.notif_action_disable() : m.notif_action_enable()}
 										>
 											{#if rule.enabled}
 												<ZapOff class="h-4 w-4" />
@@ -646,7 +645,7 @@
 											variant="ghost"
 											size="icon"
 											onclick={() => openEditRule(rule)}
-											title="Edit"
+											title={m.notif_action_edit()}
 										>
 											<Pencil class="h-4 w-4" />
 										</Button>
@@ -654,7 +653,7 @@
 											variant="ghost"
 											size="icon"
 											onclick={() => openDeleteRule(rule)}
-											title="Delete"
+											title={m.notif_action_delete()}
 										>
 											<Trash2 class="h-4 w-4" />
 										</Button>
@@ -669,7 +668,7 @@
 	{:else if activeTab === 'history'}
 		<FilterBar
 			search={searchQuery}
-			searchPlaceholder="Search Historic Alerts..."
+			searchPlaceholder={m.notif_history_search_placeholder()}
 			onApply={handleHistoryFilterApply}
 			disabled={historyLoading}
 		>
@@ -701,19 +700,19 @@
 							</Table.Body>
 						{:else if history.length === 0}
 							<Table.Body>
-								<TableEmptyState colspan={6} message="No Historic Alerts found.">
+								<TableEmptyState colspan={6} message={m.notif_history_empty()}>
 									<HolidayArt name="carol-bells" class="mx-auto mb-2 size-20" />
 								</TableEmptyState>
 							</Table.Body>
 						{:else}
 							<Table.Header>
 								<Table.Row>
-									<Table.Head>Severity</Table.Head>
-									<Table.Head>Rule</Table.Head>
-									<Table.Head>Subject</Table.Head>
-									<Table.Head>Channel</Table.Head>
-									<Table.Head>Status</Table.Head>
-									<Table.Head>Sent At</Table.Head>
+									<Table.Head>{m.notif_col_severity()}</Table.Head>
+									<Table.Head>{m.notif_col_rule()}</Table.Head>
+									<Table.Head>{m.notif_col_subject()}</Table.Head>
+									<Table.Head>{m.notif_col_channel()}</Table.Head>
+									<Table.Head>{m.notif_col_status()}</Table.Head>
+									<Table.Head>{m.notif_col_sent_at()}</Table.Head>
 								</Table.Row>
 							</Table.Header>
 							<Table.Body>
@@ -736,15 +735,17 @@
 										<Table.Cell>{item.channelName}</Table.Cell>
 										<Table.Cell>
 											{#if item.status === 'sent'}
-												<Badge class="bg-green-600 text-white">Sent</Badge>
+												<Badge class="bg-green-600 text-white"
+													>{m.notif_history_status_sent()}</Badge
+												>
 											{:else if item.status === 'failed'}
-												<Badge variant="destructive">Failed</Badge>
+												<Badge variant="destructive">{m.notif_history_status_failed()}</Badge>
 											{:else if item.status === 'deduped'}
-												<Badge variant="secondary" title="Folded into a page that was already open">
-													Deduped
+												<Badge variant="secondary" title={m.notif_history_status_deduped_tooltip()}>
+													{m.notif_history_status_deduped()}
 												</Badge>
 											{:else}
-												<Badge variant="secondary">Skipped</Badge>
+												<Badge variant="secondary">{m.notif_history_status_skipped()}</Badge>
 											{/if}
 										</Table.Cell>
 										<Table.Cell class="text-muted-foreground"
@@ -765,7 +766,7 @@
 				totalItems={historyTotal}
 				onPageChange={handleHistoryPageChange}
 				onPageSizeChange={handleHistoryPageSizeChange}
-				itemLabel="notification"
+				itemLabel={m.notif_history_item_label()}
 				loading={historyLoading}
 			/>
 		</FilterBar>
@@ -802,16 +803,16 @@
 
 <ConfirmDeleteDialog
 	bind:open={showDeleteChannelDialog}
-	entity="Channel"
-	description={`Are you sure you want to delete "${deletingChannel?.name}"? This action cannot be undone.`}
+	entity={m.notif_entity_channel()}
+	description={m.notif_delete_confirm_desc({ name: deletingChannel?.name ?? '' })}
 	loading={deleteChannelLoading}
 	onConfirm={deleteChannel}
 />
 
 <ConfirmDeleteDialog
 	bind:open={showDeleteRuleDialog}
-	entity="Rule"
-	description={`Are you sure you want to delete "${deletingRule?.name}"? This action cannot be undone.`}
+	entity={m.notif_entity_rule()}
+	description={m.notif_delete_confirm_desc({ name: deletingRule?.name ?? '' })}
 	loading={deleteRuleLoading}
 	onConfirm={deleteRule}
 />
@@ -822,24 +823,30 @@
 		escapeKeydownBehavior={togglingLoading ? 'ignore' : 'close'}
 	>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{togglingRule?.enabled ? 'Disable' : 'Enable'} Rule</AlertDialog.Title>
+			<AlertDialog.Title
+				>{togglingRule?.enabled
+					? m.notif_toggle_disable_title()
+					: m.notif_toggle_enable_title()}</AlertDialog.Title
+			>
 			<AlertDialog.Description>
-				Are you sure you want to {togglingRule?.enabled ? 'disable' : 'enable'} "{togglingRule?.name}"?
+				{togglingRule?.enabled
+					? m.notif_toggle_disable_desc({ name: togglingRule?.name ?? '' })
+					: m.notif_toggle_enable_desc({ name: togglingRule?.name ?? '' })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<Button
 				variant="outline"
 				onclick={() => (showToggleRuleDialog = false)}
-				disabled={togglingLoading}>Cancel</Button
+				disabled={togglingLoading}>{m.notif_action_cancel()}</Button
 			>
 			<Button onclick={confirmToggleRule} disabled={togglingLoading}>
 				{#if togglingRule?.enabled}
 					<ZapOff class="mr-2 h-4 w-4" />
-					Disable Rule
+					{m.notif_toggle_disable_title()}
 				{:else}
 					<Zap class="mr-2 h-4 w-4" />
-					Enable Rule
+					{m.notif_toggle_enable_title()}
 				{/if}
 			</Button>
 		</AlertDialog.Footer>
@@ -852,14 +859,12 @@
 		escapeKeydownBehavior={testingLoading ? 'ignore' : 'close'}
 	>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Test Channel</AlertDialog.Title>
+			<AlertDialog.Title>{m.notif_test_dialog_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
 				{#if testingChannel?.channelType === 'escalation'}
-					Testing "{testingChannel?.name}" opens a real page and notifies whoever is on call,
-					exactly as a firing rule would. Resolve the page from On-Call when you are done.
+					{m.notif_test_dialog_escalation_desc({ name: testingChannel?.name ?? '' })}
 				{:else}
-					Send a test notification to "{testingChannel?.name}"? This will deliver a test message
-					through the configured channel.
+					{m.notif_test_dialog_desc({ name: testingChannel?.name ?? '' })}
 				{/if}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
@@ -868,11 +873,11 @@
 			<Button
 				variant="outline"
 				onclick={() => (showTestChannelDialog = false)}
-				disabled={testingLoading}>Cancel</Button
+				disabled={testingLoading}>{m.notif_action_cancel()}</Button
 			>
 			<Button onclick={confirmTestChannel} disabled={testingLoading}>
 				<Send class="h-4 w-4" />
-				{testingLoading ? 'Sending...' : 'Send Test'}
+				{testingLoading ? m.notif_action_sending() : m.notif_action_send_test()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

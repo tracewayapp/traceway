@@ -69,6 +69,7 @@
 	import CopyButton from '$lib/components/traceway/copy-button.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import type { DashboardWidgetConfig } from '$lib/types/dashboard';
+	import * as m from '$lib/paraglide/messages';
 
 	const timezone = $derived(getTimezone());
 
@@ -249,9 +250,9 @@ service:
 
 		// Show success toast if data was received
 		if (!hadDataBefore && data?.hasData) {
-			toast.success('Integration successful! Data received from your application.');
+			toast.success(m.shell_dashboard_integration_success());
 		} else if (!data?.hasData) {
-			toast.warning('No data received yet');
+			toast.warning(m.shell_dashboard_no_data_yet());
 		}
 	}
 
@@ -287,7 +288,7 @@ service:
 			}));
 		} catch (e) {
 			errorStatus = getErrorStatus(e) || 0;
-			error = getErrorMessage(e) || 'Failed to load dashboard data';
+			error = getErrorMessage(e) || m.shell_dashboard_load_failed();
 			console.error(e);
 		} finally {
 			if (showFullPageLoading) {
@@ -313,7 +314,7 @@ service:
 				w.position = previousPositions.get(w.id) ?? w.position;
 			}
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to reorder widgets');
+				toast.error(getErrorMessage(e) || m.shell_dashboard_reorder_failed());
 			}
 			await loadDashboard(false);
 		}
@@ -336,7 +337,7 @@ service:
 			target.config.colSpan = previous.colSpan;
 			target.config.size = previous.size;
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to resize widget');
+				toast.error(getErrorMessage(e) || m.shell_dashboard_resize_failed());
 			}
 		}
 	}
@@ -355,7 +356,7 @@ service:
 		} catch (e) {
 			starredWidgets = previous;
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to unstar widget');
+				toast.error(getErrorMessage(e) || m.shell_dashboard_unstar_failed());
 			}
 		}
 	}
@@ -370,7 +371,7 @@ service:
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Dashboard" />
+	<PageHeader title={m.shell_dashboard_title()} />
 
 	{#if error && !loading}
 		<ErrorDisplay
@@ -381,7 +382,7 @@ service:
 					: errorStatus === 422
 						? 422
 						: 400}
-			title="Failed to Load Dashboard"
+			title={m.shell_dashboard_load_failed_title()}
 			description={error}
 			onRetry={() => loadDashboard()}
 		/>
@@ -397,12 +398,12 @@ service:
 				<div class="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
 					<FolderPlus class="h-6 w-6 text-muted-foreground" />
 				</div>
-				<h3 class="mb-2 text-lg font-semibold">Create Your First Project</h3>
+				<h3 class="mb-2 text-lg font-semibold">{m.shell_dashboard_create_first_project()}</h3>
 				<p class="mb-4 max-w-md text-sm text-muted-foreground">
-					Let your coding agent propose the setup for your approval, or create projects manually.
+					{m.shell_dashboard_create_first_project_desc()}
 				</p>
 				<Button onclick={() => goto(resolve('/setup'))}>
-					Set Up Projects
+					{m.shell_dashboard_setup_projects()}
 					<ArrowRight class="ml-2 h-4 w-4" />
 				</Button>
 			</div>
@@ -415,10 +416,9 @@ service:
 					<div class="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
 						<Unplug class="h-6 w-6 text-muted-foreground" />
 					</div>
-					<h3 class="mb-2 text-lg font-semibold">Connect Your Application</h3>
+					<h3 class="mb-2 text-lg font-semibold">{m.shell_dashboard_connect_app()}</h3>
 					<p class="mb-4 max-w-md text-sm text-muted-foreground">
-						No data has been received yet. Follow the steps below to integrate Traceway into your
-						application.
+						{m.shell_dashboard_connect_app_desc()}
 					</p>
 					<Button variant="outline" onclick={checkAgain} disabled={checking}>
 						{#if checking}
@@ -426,7 +426,7 @@ service:
 						{:else}
 							<RefreshCw class="mr-2 h-4 w-4" />
 						{/if}
-						Check Again
+						{m.shell_dashboard_check_again()}
 					</Button>
 				</div>
 			</div>
@@ -445,20 +445,19 @@ service:
 								>
 									1
 								</div>
-								<h3 class="font-semibold">Create a Destination</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_cf_step1_title()}</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								In the Cloudflare dashboard, create an OTLP destination with the endpoint and
-								authorization header below.
+								{m.shell_dashboard_cf_step1_desc()}
 							</p>
 						</div>
 						<div class="space-y-4 p-4">
 							<div>
-								<p class="mb-2 text-sm font-medium">OTLP Traces Endpoint</p>
+								<p class="mb-2 text-sm font-medium">{m.shell_dashboard_cf_otlp_endpoint()}</p>
 								<CopyableInline value={cfOtelEndpoint} />
 							</div>
 							<div>
-								<p class="mb-2 text-sm font-medium">Authorization Header</p>
+								<p class="mb-2 text-sm font-medium">{m.shell_dashboard_cf_auth_header()}</p>
 								<CopyableInline value={cfAuthHeader} secret />
 							</div>
 						</div>
@@ -473,10 +472,10 @@ service:
 								>
 									2
 								</div>
-								<h3 class="font-semibold">Enable in wrangler.jsonc</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_cf_step2_title()}</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								Add the observability configuration to your wrangler.jsonc file.
+								{m.shell_dashboard_cf_step2_desc()}
 							</p>
 						</div>
 						<div class="p-4">
@@ -493,10 +492,10 @@ service:
 								>
 									3
 								</div>
-								<h3 class="font-semibold">Deploy</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_cf_step3_title()}</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								Deploy your worker to start sending traces.
+								{m.shell_dashboard_cf_step3_desc()}
 							</p>
 						</div>
 						<div class="p-4">
@@ -520,11 +519,10 @@ service:
 								>
 									1
 								</div>
-								<h3 class="font-semibold">Install an OpenTelemetry SDK</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_otel_step1_title()}</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								Choose the OTel SDK for your language. Any language that supports OTLP/HTTP export
-								will work.
+								{m.shell_dashboard_otel_step1_desc()}
 							</p>
 						</div>
 						<div class="space-y-2 p-4">
@@ -542,7 +540,8 @@ service:
 									href="https://opentelemetry.io/docs/languages/"
 									target="_blank"
 									rel="noopener noreferrer"
-									class="underline hover:text-foreground">View all supported languages</a
+									class="underline hover:text-foreground"
+									>{m.shell_dashboard_otel_view_languages()}</a
 								>
 							</p>
 						</div>
@@ -557,10 +556,10 @@ service:
 								>
 									2
 								</div>
-								<h3 class="font-semibold">Configure the OTLP Exporter</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_otel_step2_title()}</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								Point your OTLP/HTTP exporter at Traceway using the endpoint and token below.
+								{m.shell_dashboard_otel_step2_desc()}
 							</p>
 						</div>
 						<div class="p-4">
@@ -581,11 +580,10 @@ service:
 								>
 									3
 								</div>
-								<h3 class="font-semibold">Run Your Application</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_otel_step3_title()}</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								Start your application with OpenTelemetry instrumentation enabled. The SDK will
-								automatically export traces and metrics to Traceway via OTLP/HTTP.
+								{m.shell_dashboard_otel_step3_desc()}
 							</p>
 						</div>
 					</div>
@@ -599,7 +597,7 @@ service:
 								>
 									1
 								</div>
-								<h3 class="font-semibold">Install the SDK</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_sdk_step1_title()}</h3>
 							</div>
 						</div>
 						<div class="p-4">
@@ -617,11 +615,13 @@ service:
 									2
 								</div>
 								<h3 class="font-semibold">
-									{getFrameworkLabel(projectWithToken.framework)} Integration
+									{m.shell_dashboard_sdk_step2_title({
+										framework: getFrameworkLabel(projectWithToken.framework)
+									})}
 								</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								Add the Traceway middleware to your application.
+								{m.shell_dashboard_sdk_step2_desc()}
 							</p>
 						</div>
 						<div class="space-y-4 p-4">
@@ -640,19 +640,19 @@ service:
 								>
 									3
 								</div>
-								<h3 class="font-semibold">Add a Test Route</h3>
+								<h3 class="font-semibold">{m.shell_dashboard_sdk_step3_title()}</h3>
 							</div>
 							<p class="mt-1 ml-9 text-sm text-muted-foreground">
-								Add this route to verify your integration, then visit <code
-									class="rounded bg-muted px-1 py-0.5 font-mono text-xs">GET /testing</code
-								> in your browser.
+								{m.shell_dashboard_sdk_step3_desc_prefix()}
+								<code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">GET /testing</code>
+								{m.shell_dashboard_sdk_step3_desc_suffix()}
 							</p>
 						</div>
 						<div class="p-4">
 							<CopyableCodeBlock code={testingRouteCode} language={highlightLanguage} />
 
 							{#if testingRouteCode2}
-								<div class="flex justify-center p-2 italic">or</div>
+								<div class="flex justify-center p-2 italic">{m.shell_or()}</div>
 
 								<CopyableCodeBlock code={testingRouteCode2} language={highlightLanguage} />
 							{/if}
@@ -669,12 +669,11 @@ service:
 						</div>
 						<p class="mb-4 text-sm text-muted-foreground">
 							{#if setupMode === 'ai' || isOtel || isOtelGeneric || isCloudflare}
-								Once you've completed the steps above and sent some traffic through your
-								application, click below to verify.
+								{m.shell_dashboard_verify_traffic_desc()}
 							{:else}
-								Once you've completed the steps above and triggered the <code
-									class="rounded bg-muted px-1 py-0.5 font-mono text-xs">/testing</code
-								> endpoint, click below to verify.
+								{m.shell_dashboard_verify_testing_desc_prefix()}
+								<code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">/testing</code>
+								{m.shell_dashboard_verify_testing_desc_suffix()}
 							{/if}
 						</p>
 						<Button variant="outline" onclick={checkAgain} disabled={checking}>
@@ -683,7 +682,7 @@ service:
 							{:else}
 								<RefreshCw class="mr-2 h-4 w-4" />
 							{/if}
-							Check Again
+							{m.shell_dashboard_check_again()}
 						</Button>
 					</div>
 				</div>
@@ -697,13 +696,13 @@ service:
 						<div class="mr-2 flex h-8 w-8 items-center justify-center rounded-md bg-yellow-500/10">
 							<Star class="h-5 w-5 fill-yellow-400 text-yellow-400" />
 						</div>
-						<h2 class="text-2xl font-semibold tracking-tight">Starred</h2>
+						<h2 class="text-2xl font-semibold tracking-tight">{m.shell_dashboard_starred()}</h2>
 						<Tooltip.Root>
 							<Tooltip.Trigger class="pt-1">
 								<CircleQuestionMark class="h-4 w-4 text-muted-foreground/60" />
 							</Tooltip.Trigger>
 							<Tooltip.Content>
-								<p>Widgets you've starred from the Dashboards page (last 24h)</p>
+								<p>{m.shell_dashboard_starred_tooltip()}</p>
 							</Tooltip.Content>
 						</Tooltip.Root>
 					</div>
@@ -725,13 +724,13 @@ service:
 						<div class="mr-2 flex h-8 w-8 items-center justify-center rounded-md bg-brand/10">
 							<Gauge class="h-5 w-5 text-brand" />
 						</div>
-						<h2 class="text-2xl font-semibold tracking-tight">Endpoints</h2>
+						<h2 class="text-2xl font-semibold tracking-tight">{m.shell_dashboard_endpoints()}</h2>
 						<Tooltip.Root>
 							<Tooltip.Trigger class="pt-1">
 								<CircleQuestionMark class="h-4 w-4 text-muted-foreground/60" />
 							</Tooltip.Trigger>
 							<Tooltip.Content>
-								<p>Endpoints needing attention based on response time and error rates</p>
+								<p>{m.shell_dashboard_endpoints_tooltip()}</p>
 							</Tooltip.Content>
 						</Tooltip.Root>
 					</div>
@@ -741,30 +740,30 @@ service:
 								<Table.Header>
 									<Table.Row class="hover:bg-transparent">
 										<TracewayTableHeader
-											label="Endpoint"
-											tooltip="The API route or page being accessed"
+											label={m.shell_dashboard_col_endpoint()}
+											tooltip={m.shell_dashboard_col_endpoint_tooltip()}
 										/>
 										<TracewayTableHeader
-											label="Calls"
-											tooltip="Total number of requests"
+											label={m.shell_dashboard_col_calls()}
+											tooltip={m.shell_dashboard_col_calls_tooltip()}
 											align="right"
 											class="w-[70px]"
 										/>
 										<TracewayTableHeader
-											label="Typical"
-											tooltip="Median response time (P50)"
+											label={m.shell_dashboard_col_typical()}
+											tooltip={m.shell_dashboard_col_typical_tooltip()}
 											align="right"
 											class="w-[80px]"
 										/>
 										<TracewayTableHeader
-											label="Slow"
-											tooltip="95th percentile - slowest 5%"
+											label={m.shell_dashboard_col_slow()}
+											tooltip={m.shell_dashboard_col_slow_tooltip()}
 											align="right"
 											class="w-[70px]"
 										/>
 										<TracewayTableHeader
-											label="Impact"
-											tooltip="Priority based on response time and error rates"
+											label={m.shell_dashboard_col_impact()}
+											tooltip={m.shell_dashboard_col_impact_tooltip()}
 											align="right"
 											class="w-[80px]"
 										/>
@@ -801,7 +800,7 @@ service:
 									<ViewAllTableRow
 										colspan={5}
 										href="/endpoints"
-										label="View all endpoints"
+										label={m.shell_dashboard_view_all_endpoints()}
 										onBeforeNavigate={resetEndpointsSortToImpact}
 									/>
 								</Table.Body>
@@ -814,17 +813,18 @@ service:
 								<div class="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
 									<CircleCheck class="h-6 w-6 text-green-500 dark:text-green-400" />
 								</div>
-								<h3 class="mb-2 text-lg font-semibold">All Endpoints Healthy</h3>
+								<h3 class="mb-2 text-lg font-semibold">
+									{m.shell_dashboard_all_endpoints_healthy()}
+								</h3>
 								<p class="mb-4 max-w-sm text-sm text-muted-foreground">
-									No endpoints have been experiencing performance issues in the last 24h. Endpoints
-									with slow response times or high error rates will appear here when detected.
+									{m.shell_dashboard_all_endpoints_healthy_desc()}
 								</p>
 								<a
 									href={resolve('/endpoints')}
 									class="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
 									onclick={resetEndpointsSortToImpact}
 								>
-									View all endpoints
+									{m.shell_dashboard_view_all_endpoints()}
 									<ArrowRight class="h-4 w-4" />
 								</a>
 							</div>
@@ -839,13 +839,13 @@ service:
 					<div class="mr-2 flex h-8 w-8 items-center justify-center rounded-md bg-destructive/10">
 						<Bug class="h-5 w-5 text-destructive" />
 					</div>
-					<h2 class="text-2xl font-semibold tracking-tight">Issues</h2>
+					<h2 class="text-2xl font-semibold tracking-tight">{m.shell_dashboard_issues()}</h2>
 					<Tooltip.Root>
 						<Tooltip.Trigger class="pt-1">
 							<CircleQuestionMark class="h-4 w-4 text-muted-foreground/60" />
 						</Tooltip.Trigger>
 						<Tooltip.Content>
-							<p>Latest exceptions and errors to address from the last 24 hours</p>
+							<p>{m.shell_dashboard_issues_tooltip()}</p>
 						</Tooltip.Content>
 					</Tooltip.Root>
 				</div>
@@ -855,18 +855,18 @@ service:
 							<Table.Header>
 								<Table.Row class="hover:bg-transparent">
 									<TracewayTableHeader
-										label="Issue"
-										tooltip="The error message or exception that occurred"
+										label={m.shell_dashboard_col_issue()}
+										tooltip={m.shell_dashboard_col_issue_tooltip()}
 									/>
 									<TracewayTableHeader
-										label="Count"
-										tooltip="Number of times this issue occurred"
+										label={m.shell_dashboard_col_count()}
+										tooltip={m.shell_dashboard_col_count_tooltip()}
 										align="right"
 										class="w-[70px]"
 									/>
 									<TracewayTableHeader
-										label="When"
-										tooltip="When this issue last occurred"
+										label={m.shell_dashboard_col_when()}
+										tooltip={m.shell_dashboard_col_when_tooltip()}
 										align="right"
 										class="w-[70px]"
 									/>
@@ -900,7 +900,11 @@ service:
 										</Table.Cell>
 									</Table.Row>
 								{/each}
-								<ViewAllTableRow colspan={3} href="/issues" label="View all issues" />
+								<ViewAllTableRow
+									colspan={3}
+									href="/issues"
+									label={m.shell_dashboard_view_all_issues()}
+								/>
 							</Table.Body>
 						</Table.Root>
 					</div>
@@ -911,16 +915,15 @@ service:
 							<div class="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
 								<CircleCheck class="h-6 w-6 text-green-500 dark:text-green-400" />
 							</div>
-							<h3 class="mb-2 text-lg font-semibold">No Issues Found</h3>
+							<h3 class="mb-2 text-lg font-semibold">{m.shell_dashboard_no_issues()}</h3>
 							<p class="mb-4 max-w-sm text-sm text-muted-foreground">
-								No Issues have been recorded in the last 24 hours. When issues occur in your
-								application, they will appear here for quick triage.
+								{m.shell_dashboard_no_issues_desc()}
 							</p>
 							<a
 								href={resolve('/issues')}
 								class="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
 							>
-								View all issues
+								{m.shell_dashboard_view_all_issues()}
 								<ArrowRight class="h-4 w-4" />
 							</a>
 						</div>

@@ -79,6 +79,7 @@
 	} from '$lib/utils/span-explorer';
 	import { formatChartMs, formatChartNumber, type ChartLines } from '$lib/utils/value-chart';
 	import { paramsToApply, toQueryString, type SavedFilter } from '$lib/utils/saved-filters';
+	import * as m from '$lib/paraglide/messages';
 
 	const timezone = $derived(getTimezone());
 	const initialTimezone = getTimezone();
@@ -132,31 +133,31 @@
 		{
 			kind: 'select',
 			key: 'service',
-			label: 'Service',
+			label: m.spans_filter_service(),
 			options: valueOptions(services),
 			searchable: true
 		},
 		{
 			kind: 'select',
 			key: 'kind',
-			label: 'Kind',
+			label: m.spans_filter_kind(),
 			options: SPAN_KIND_OPTIONS
 		},
 		{
 			kind: 'select',
 			key: 'status',
-			label: 'Status',
+			label: m.spans_filter_status(),
 			options: SPAN_STATUS_OPTIONS
 		},
 		{
 			kind: 'range',
 			key: 'duration',
-			label: 'Duration',
+			label: m.spans_filter_duration(),
 			minKey: 'minMs',
 			maxKey: 'maxMs',
 			unit: 'ms'
 		},
-		traceIdField('traceId', 'Every span of one trace.')
+		traceIdField('traceId', m.spans_filter_trace_id_hint())
 	]);
 	const filterValues = $derived({
 		service: filters.service,
@@ -303,7 +304,7 @@
 			if (getErrorStatus(e) === 422) {
 				guidance = getErrorMessage(e);
 			} else {
-				error = getErrorMessage(e) || 'Failed to load spans';
+				error = getErrorMessage(e) || m.spans_error_load();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -381,11 +382,11 @@
 	function submitChartDialog() {
 		const key = chartDialogKey.trim();
 		if (!key) {
-			chartDialogError = 'Enter an attribute key.';
+			chartDialogError = m.spans_chart_dialog_error_empty();
 			return;
 		}
 		if (/["\\]/.test(key)) {
-			chartDialogError = 'Attribute keys cannot contain quotes or backslashes.';
+			chartDialogError = m.spans_chart_dialog_error_chars();
 			return;
 		}
 		chartDialogOpen = false;
@@ -405,7 +406,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Spans" description="Every OpenTelemetry span this project has received.">
+	<PageHeader title={m.spans_title()} description={m.spans_description()}>
 		{#snippet actions()}
 			<TimeRangePicker
 				bind:fromDate
@@ -420,13 +421,13 @@
 
 	<FilterBar
 		search={filters.name}
-		searchPlaceholder="Search span names..."
+		searchPlaceholder={m.spans_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		attributes={attributeConfig(filters.attributes, SPAN_ATTRIBUTE_RULES)}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="spans"
+		noun={m.spans_filter_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		{#snippet actions()}
@@ -438,14 +439,14 @@
 					onclick={() => setChartTarget({ kind: 'duration' })}
 				>
 					<ChartLine class="h-3.5 w-3.5" />
-					Chart
+					{m.spans_chart_button()}
 				</Button>
 			{/if}
 			<SavedFiltersMenu
 				page="spans"
 				currentQuery={appliedQuery}
 				{timeRangeLabel}
-				namePlaceholder="Slow checkout queries"
+				namePlaceholder={m.spans_saved_filter_placeholder()}
 				onApply={applySavedFilter}
 				disabled={loading}
 			/>
@@ -463,13 +464,11 @@
 				selection={chartSelection}
 				{timezone}
 				format={chart.target.kind === 'duration' ? formatChartMs : formatChartNumber}
-				rows={{ one: 'span', many: 'spans' }}
+				rows={{ one: m.spans_row_one(), many: m.spans_row_many() }}
 				values={chart.target.kind === 'duration'
-					? { one: 'span', many: 'spans' }
-					: { one: 'value', many: 'values' }}
-				emptyText={chart.target.kind === 'duration'
-					? 'No spans match in this time range.'
-					: undefined}
+					? { one: m.spans_row_one(), many: m.spans_row_many() }
+					: { one: m.spans_value_one(), many: m.spans_value_many() }}
+				emptyText={chart.target.kind === 'duration' ? m.spans_chart_empty() : undefined}
 				onChange={setChartLines}
 				onClose={closeChart}
 				onRangeSelect={handleChartRangeSelect}
@@ -477,7 +476,7 @@
 		{/if}
 
 		{#if guidance}
-			<WarningCallout title="Narrow the search">{guidance}</WarningCallout>
+			<WarningCallout title={m.spans_narrow_search_title()}>{guidance}</WarningCallout>
 		{/if}
 
 		<TableContainer minWidth="860px" empty={loading || !!error || spans.length === 0}>
@@ -504,32 +503,42 @@
 					<Table.Body>
 						<TableEmptyState
 							colspan={7}
-							message={guidance ? 'No results to show' : 'No spans match in this time range'}
+							message={guidance ? m.spans_empty_guidance() : m.spans_empty_range()}
 						/>
 					</Table.Body>
 				{:else}
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Started"
-								tooltip="When the span started"
+								label={m.spans_col_started()}
+								tooltip={m.spans_col_started_tooltip()}
 								sortField="start_time"
 								currentSortField={orderBy}
 								{sortDirection}
 								onSort={(field) => handleSort(field as SortField)}
 								class="w-[210px]"
 							/>
-							<TracewayTableHeader label="Service" tooltip="The service.name of the resource" />
-							<TracewayTableHeader label="Span" tooltip="The span name" />
 							<TracewayTableHeader
-								label="Kind"
-								tooltip="Server, client, producer, consumer or internal"
+								label={m.spans_col_service()}
+								tooltip={m.spans_col_service_tooltip()}
+							/>
+							<TracewayTableHeader
+								label={m.spans_col_span()}
+								tooltip={m.spans_col_span_tooltip()}
+							/>
+							<TracewayTableHeader
+								label={m.spans_col_kind()}
+								tooltip={m.spans_col_kind_tooltip()}
 								class="w-[100px]"
 							/>
-							<TracewayTableHeader label="Status" tooltip="The span status" class="w-[90px]" />
 							<TracewayTableHeader
-								label="Duration"
-								tooltip="How long the span took"
+								label={m.spans_col_status()}
+								tooltip={m.spans_col_status_tooltip()}
+								class="w-[90px]"
+							/>
+							<TracewayTableHeader
+								label={m.spans_col_duration()}
+								tooltip={m.spans_col_duration_tooltip()}
 								sortField="duration"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -537,8 +546,8 @@
 								class="w-[110px]"
 							/>
 							<TracewayTableHeader
-								label="Trace"
-								tooltip="Start of the trace ID. Open the row to see the whole trace"
+								label={m.spans_col_trace()}
+								tooltip={m.spans_col_trace_tooltip()}
 								class="w-[110px]"
 							/>
 						</Table.Row>
@@ -556,7 +565,7 @@
 								<Table.Cell class="max-w-[420px] truncate font-mono text-sm">
 									{#if isErrorSpan(span)}<CircleAlert
 											class="mr-1 inline h-3.5 w-3.5 align-[-2px] text-destructive"
-											aria-label="Error"
+											aria-label={m.spans_error_aria()}
 										/>{/if}{span.name}
 								</Table.Cell>
 								<Table.Cell class="text-sm text-muted-foreground">
@@ -586,21 +595,21 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="span"
+			itemLabel={m.spans_item_label()}
 		/>
 	</FilterBar>
 
 	<AlertDialog.Root open={chartDialogOpen} onOpenChange={(open) => (chartDialogOpen = open)}>
 		<AlertDialog.Content>
 			<AlertDialog.Header>
-				<AlertDialog.Title>Chart an attribute</AlertDialog.Title>
+				<AlertDialog.Title>{m.spans_chart_dialog_title()}</AlertDialog.Title>
 				<AlertDialog.Description>
-					Charts the numeric values of one attribute across the spans the filters match, such as
+					{m.spans_chart_dialog_desc_prefix()}
 					<code class="font-mono">db.response.returned_rows</code>.
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<div class="flex flex-col gap-3">
-				<FormField label="Attribute key">
+				<FormField label={m.spans_chart_dialog_attr_key()}>
 					<Input
 						placeholder="db.response.returned_rows"
 						bind:value={chartDialogKey}
@@ -617,8 +626,12 @@
 				{/if}
 			</div>
 			<AlertDialog.Footer>
-				<Button variant="outline" onclick={() => (chartDialogOpen = false)}>Cancel</Button>
-				<Button onclick={submitChartDialog}><ChartLine class="h-4 w-4" /> Chart values</Button>
+				<Button variant="outline" onclick={() => (chartDialogOpen = false)}
+					>{m.spans_cancel()}</Button
+				>
+				<Button onclick={submitChartDialog}
+					><ChartLine class="h-4 w-4" /> {m.spans_chart_values()}</Button
+				>
 			</AlertDialog.Footer>
 		</AlertDialog.Content>
 	</AlertDialog.Root>
@@ -627,25 +640,25 @@
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger
 				class="-ml-1 inline-flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-xs hover:bg-muted"
-				aria-label="What to chart"
-				title="What to chart"
+				aria-label={m.spans_chart_what_to_chart()}
+				title={m.spans_chart_what_to_chart()}
 			>
 				{#if chart?.target.kind === 'attribute'}
 					<ChartLine class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
 					<span class="truncate font-mono font-medium">{chart.target.key}</span>
 				{:else}
 					<Timer class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-					<span class="font-medium">Duration</span>
+					<span class="font-medium">{m.spans_col_duration()}</span>
 				{/if}
 				<ChevronDown class="h-3 w-3 shrink-0 opacity-60" />
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content align="start" class="min-w-52">
 				<DropdownMenu.Label class="text-xs font-normal text-muted-foreground"
-					>Chart</DropdownMenu.Label
+					>{m.spans_chart_button()}</DropdownMenu.Label
 				>
 				<DropdownMenu.Item onclick={() => setChartTarget({ kind: 'duration' })}>
 					<Check class="h-4 w-4 {chart?.target.kind === 'duration' ? '' : 'opacity-0'}" />
-					Duration
+					{m.spans_col_duration()}
 				</DropdownMenu.Item>
 				{#if chart?.target.kind === 'attribute'}
 					<DropdownMenu.Item onclick={openChartDialog}>
@@ -656,7 +669,7 @@
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item onclick={openChartDialog}>
 					<Plus class="h-4 w-4" />
-					A numeric attribute...
+					{m.spans_chart_numeric_attribute()}
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>

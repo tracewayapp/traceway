@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as Table from '$lib/components/ui/table';
 	import type { MetricTrendPoint } from '$lib/types/dashboard';
 	import { formatMetricLabel } from '$lib/utils/metric-format';
@@ -19,18 +20,18 @@
 		const values = s.data.map((d: MetricTrendPoint) => d.value);
 		if (values.length === 0) {
 			return [
-				{ label: 'Latest', value: 0 },
-				{ label: 'Min', value: 0 },
-				{ label: 'Max', value: 0 },
-				{ label: 'Avg', value: 0 }
+				{ label: m.dashboards_stat_latest(), value: 0 },
+				{ label: m.dashboards_stat_min(), value: 0 },
+				{ label: m.dashboards_stat_max(), value: 0 },
+				{ label: m.dashboards_stat_avg(), value: 0 }
 			];
 		}
 		const sum = values.reduce((a: number, b: number) => a + b, 0);
 		return [
-			{ label: 'Latest', value: values[values.length - 1] },
-			{ label: 'Min', value: Math.min(...values) },
-			{ label: 'Max', value: Math.max(...values) },
-			{ label: 'Avg', value: sum / values.length }
+			{ label: m.dashboards_stat_latest(), value: values[values.length - 1] },
+			{ label: m.dashboards_stat_min(), value: Math.min(...values) },
+			{ label: m.dashboards_stat_max(), value: Math.max(...values) },
+			{ label: m.dashboards_stat_avg(), value: sum / values.length }
 		];
 	});
 

@@ -2,6 +2,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Select from '$lib/components/ui/select';
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		currentPage,
@@ -12,7 +13,7 @@
 		onPageSizeChange,
 		loading = false,
 		pageSizeOptions = [10, 20, 50, 100],
-		itemLabel = 'item'
+		itemLabel = m.shell_pagination_item()
 	}: {
 		currentPage: number;
 		totalPages: number;
@@ -51,18 +52,18 @@
 	}
 
 	const displayedPages = $derived(totalPages || 1);
-	const plural = $derived(totalItems === 1 ? '' : 's');
 </script>
 
 {#if totalItems > 0}
 	<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-2">
 		<div class="text-sm whitespace-nowrap text-muted-foreground">
-			{totalItems}
-			{itemLabel}{plural} total
+			{totalItems === 1
+				? m.shell_pagination_total_one({ count: totalItems, label: itemLabel })
+				: m.shell_pagination_total_other({ count: totalItems, label: itemLabel })}
 		</div>
 		<div class="flex flex-wrap items-center gap-x-6 gap-y-2">
 			<div class="flex items-center space-x-2">
-				<p class="text-sm font-medium whitespace-nowrap">Rows per page</p>
+				<p class="text-sm font-medium whitespace-nowrap">{m.shell_pagination_rows_per_page()}</p>
 				<Select.Root
 					type="single"
 					value={pageSize.toString()}
@@ -80,7 +81,7 @@
 				</Select.Root>
 			</div>
 			<div class="text-sm font-medium whitespace-nowrap">
-				Page {currentPage} of {displayedPages}
+				{m.shell_pagination_page_of({ current: currentPage, total: displayedPages })}
 			</div>
 			<div class="flex items-center space-x-2">
 				<Button
@@ -90,7 +91,7 @@
 					onclick={handlePrevPage}
 					disabled={currentPage <= 1 || loading}
 				>
-					<span class="sr-only">Go to previous page</span>
+					<span class="sr-only">{m.shell_pagination_prev_page()}</span>
 					<ChevronLeft class="h-4 w-4" />
 				</Button>
 				<Button
@@ -100,7 +101,7 @@
 					onclick={handleNextPage}
 					disabled={currentPage >= totalPages || loading}
 				>
-					<span class="sr-only">Go to next page</span>
+					<span class="sr-only">{m.shell_pagination_next_page()}</span>
 					<ChevronRight class="h-4 w-4" />
 				</Button>
 			</div>

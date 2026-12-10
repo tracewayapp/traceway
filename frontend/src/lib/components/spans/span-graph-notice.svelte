@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SpanGraphStatus } from '$lib/types/spans';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
+	import * as m from '$lib/paraglide/messages';
 
 	let { status }: { status?: SpanGraphStatus | null } = $props();
 </script>
@@ -8,27 +9,27 @@
 {#if status && status.state !== 'complete'}
 	<WarningCallout
 		title={status.state === 'unavailable'
-			? 'Spans are temporarily unavailable'
+			? m.spans_notice_unavailable_title()
 			: status.reasons?.includes('row_limit')
-				? 'This trace is too large to show in full'
-				: 'Some trace details could not be loaded'}
+				? m.spans_notice_row_limit_title()
+				: m.spans_notice_partial_title()}
 	>
 		{#if status.state === 'unavailable'}
-			The trace could not be loaded within the read limits. Refresh to try again.
+			{m.spans_notice_unavailable_body()}
 		{:else if status.reasons?.includes('most_important')}
-			The available spans prioritize errors, entry points and slowest spans. Other spans may be
-			missing.
+			{m.spans_notice_most_important_body()}
 		{:else if status.reasons?.includes('row_limit')}
-			The spans shown are only part of the trace.
+			{m.spans_notice_row_limit_body()}
 		{:else}
-			The available spans are shown, but some attributes could not be loaded.
+			{m.spans_notice_partial_attrs_body()}
 		{/if}
 		{#if status.state === 'unavailable' || status.reasons?.includes('row_limit')}
-			Exceptions attached to missing spans may also be absent from this view.
+			{m.spans_notice_missing_exceptions()}
 		{/if}
 		{#if status.omittedAttributes}
-			Attributes are missing from {status.omittedAttributes}
-			{status.omittedAttributes === 1 ? 'span' : 'spans'}.
+			{status.omittedAttributes === 1
+				? m.spans_notice_omitted_attrs_one({ count: status.omittedAttributes })
+				: m.spans_notice_omitted_attrs_many({ count: status.omittedAttributes })}
 		{/if}
 	</WarningCallout>
 {/if}

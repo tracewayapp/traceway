@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { scaleLinear, scaleBand } from 'd3-scale';
 	import { max } from 'd3-array';
 	import { CHART_COLORS } from '$lib/utils/chart-colors';
@@ -166,7 +167,7 @@
 		{/if}
 	{:else}
 		<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-			No data available
+			{m.dashboards_no_data_available()}
 		</div>
 	{/if}
 </div>

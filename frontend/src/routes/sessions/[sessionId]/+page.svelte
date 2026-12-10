@@ -1,5 +1,6 @@
 <script lang="ts">
 	import SessionRecordingReasons from '$lib/components/issues/session-recording-reasons.svelte';
+	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
@@ -128,7 +129,7 @@
 			recordingTruncated = recording?.truncated ?? false;
 		} catch (e) {
 			if (generation !== loadGeneration) return;
-			recordingError = getErrorMessage(e) || 'Failed to load the replay';
+			recordingError = getErrorMessage(e) || m.sessions_failed_to_load_replay();
 		} finally {
 			if (generation === loadGeneration) recordingLoading = false;
 		}
@@ -181,7 +182,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load session';
+				error = getErrorMessage(e) || m.sessions_failed_to_load_session();
 			}
 			return;
 		} finally {
@@ -209,8 +210,11 @@
 		sdkVersion
 			? `${SDK_PLATFORM_NAMES[platform]} ${sdkVersion}`
 			: session?.attributes?.['traceway.sdk.generation'] === '1'
-				? `${SDK_PLATFORM_NAMES[platform]} ${sdkGenerations(platform).legacy} · legacy ingestion`
-				: 'Not reported'
+				? m.sessions_sdk_legacy({
+						platform: SDK_PLATFORM_NAMES[platform],
+						version: sdkGenerations(platform).legacy
+					})
+				: m.sessions_not_reported()
 	);
 	// The replay-image policy the SDK applied and the image data it sent, shown only when the session reported them.
 	const replayImages = $derived(replayImagesLabel(session?.attributes));
@@ -225,14 +229,16 @@
 
 <div class="space-y-6">
 	<PageHeader
-		title="Session"
+		title={m.sessions_col_session()}
 		onBack={createSmartBackHandler({ fallbackPath: resolve('/sessions') })}
 	>
 		{#snippet actions()}
 			{#if canCapture && session}
 				<Button variant="outline" size="sm" onclick={() => (captureOpen = true)}>
 					<Radar class="mr-2 h-4 w-4" />
-					Capture this {captureTarget.kind === 'instance' ? 'device' : 'session'}
+					{captureTarget.kind === 'instance'
+						? m.sessions_capture_device()
+						: m.sessions_capture_session()}
 				</Button>
 			{/if}
 		{/snippet}
@@ -253,51 +259,60 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Session not found"
-			description="This session does not exist or has been pruned."
+			title={m.sessions_not_found_title()}
+			description={m.sessions_not_found_desc()}
 			onRetry={loadAll}
 		/>
 	{:else if error}
-		<ErrorDisplay status={500} title="Error" description={error} onRetry={loadAll} />
+		<ErrorDisplay
+			status={500}
+			title={m.sessions_error_title()}
+			description={error}
+			onRetry={loadAll}
+		/>
 	{:else if session}
 		{#if projectsState.currentProject && SDK_CONFIG_FRAMEWORKS.includes(projectsState.currentProject.framework)}
 			<p
 				class="text-sm text-muted-foreground"
-				title="Error-triggered and targeted captures are diagnostic samples. They are excluded from endpoint performance aggregates. Do not interpret this session's request durations as an average across all visits; {platform ===
-				'browser'
-					? 'web vitals are'
-					: 'performance metrics are'} collected independently."
+				title={platform === 'browser'
+					? m.sessions_diagnostic_notice_title_browser()
+					: m.sessions_diagnostic_notice_title_mobile()}
 			>
-				Session requests are diagnostic samples, not overall performance statistics.
+				{m.sessions_diagnostic_notice()}
 			</p>
 		{/if}
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Overview</Card.Title>
+				<Card.Title>{m.sessions_overview_title()}</Card.Title>
 			</Card.Header>
 			<Card.Content class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-				<LabelValue label="Started" value={formatDateTime(session.startedAt, { timezone })} />
-				<LabelValue label="Duration" value={sessionDurationLabel(session)} />
-				<LabelValue label="App version" value={session.appVersion || '—'} />
+				<LabelValue
+					label={m.sessions_col_started()}
+					value={formatDateTime(session.startedAt, { timezone })}
+				/>
+				<LabelValue label={m.sessions_col_duration()} value={sessionDurationLabel(session)} />
+				<LabelValue label={m.sessions_label_app_version()} value={session.appVersion || '—'} />
 				{#if projectsState.currentProject && SDK_CONFIG_FRAMEWORKS.includes(projectsState.currentProject.framework)}
-					<LabelValue label="SDK" value={sdkLabel} />
+					<LabelValue label={m.sessions_label_sdk()} value={sdkLabel} />
 					<LabelValue
-						label="Failed replay uploads"
-						value={session.attributes?.['traceway.replay.failed_segments'] ?? 'Not reported'}
+						label={m.sessions_label_failed_replay_uploads()}
+						value={session.attributes?.['traceway.replay.failed_segments'] ??
+							m.sessions_not_reported()}
 					/>
 					<LabelValue
-						label="Suppressed errors"
-						value={session.attributes?.['traceway.error.suppressed_total'] ?? 'Not reported'}
+						label={m.sessions_label_suppressed_errors()}
+						value={session.attributes?.['traceway.error.suppressed_total'] ??
+							m.sessions_not_reported()}
 					/>
 					<LabelValue
-						label="Diagnostic events dropped"
-						value={session.attributes?.['traceway.collection.dropped'] ?? 'Not reported'}
+						label={m.sessions_label_diagnostic_events_dropped()}
+						value={session.attributes?.['traceway.collection.dropped'] ?? m.sessions_not_reported()}
 					/>
 					{#if replayImages}
-						<LabelValue label="Replay images" value={replayImages} />
+						<LabelValue label={m.sessions_label_replay_images()} value={replayImages} />
 					{/if}
 					{#if replayImageData}
-						<LabelValue label="Image data" value={replayImageData} />
+						<LabelValue label={m.sessions_label_image_data()} value={replayImageData} />
 					{/if}
 				{/if}
 			</Card.Content>
@@ -305,18 +320,18 @@
 
 		{#if session.recordingReasons?.length}
 			<Card.Root
-				><Card.Header><Card.Title>Recording triggers</Card.Title></Card.Header><Card.Content
+				><Card.Header><Card.Title>{m.sessions_recording_triggers_title()}</Card.Title></Card.Header
+				><Card.Content
 					><SessionRecordingReasons reasons={session.recordingReasons} detailed />
 					<p class="mt-2 text-xs text-muted-foreground">
-						Triggers that requested replay for this session. Each tag preserves the sequence at the
-						time it fired.
+						{m.sessions_recording_triggers_desc()}
 					</p></Card.Content
 				></Card.Root
 			>
 		{/if}
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Attributes</Card.Title>
+				<Card.Title>{m.sessions_col_attributes()}</Card.Title>
 			</Card.Header>
 			<Card.Content>
 				<AttributesGrid
@@ -329,7 +344,7 @@
 		{#if recordingLoading}
 			<Card.Root>
 				<Card.Header>
-					<Card.Title>Session Replay</Card.Title>
+					<Card.Title>{m.sessions_replay_title()}</Card.Title>
 				</Card.Header>
 				<Card.Content class="flex h-64 items-center justify-center">
 					<LoadingCircle size="lg" />
@@ -338,20 +353,20 @@
 		{:else if recordingError}
 			<Card.Root>
 				<Card.Header>
-					<Card.Title>Session Replay</Card.Title>
+					<Card.Title>{m.sessions_replay_title()}</Card.Title>
 				</Card.Header>
 				<Card.Content class="flex items-center justify-between gap-4 text-sm text-muted-foreground">
 					<span>{recordingError}</span>
-					<Button variant="outline" size="sm" onclick={retryRecording}>Retry</Button>
+					<Button variant="outline" size="sm" onclick={retryRecording}>{m.sessions_retry()}</Button>
 				</Card.Content>
 			</Card.Root>
 		{:else if recordingEvents && recordingEvents.length > 0}
 			<Card.Root class="pb-0">
 				<Card.Header class="gap-0">
-					<Card.Title>Session Replay</Card.Title>
+					<Card.Title>{m.sessions_replay_title()}</Card.Title>
 					{#if recordingTruncated}
 						<Card.Description>
-							This recording is longer than can be shown at once, so the replay stops early.
+							{m.sessions_replay_truncated()}
 						</Card.Description>
 					{/if}
 				</Card.Header>
@@ -369,10 +384,10 @@
 		{:else}
 			<Card.Root>
 				<Card.Header>
-					<Card.Title>Session Replay</Card.Title>
+					<Card.Title>{m.sessions_replay_title()}</Card.Title>
 				</Card.Header>
 				<Card.Content class="text-sm text-muted-foreground">
-					No replay data has been uploaded for this session yet.
+					{m.sessions_replay_empty()}
 				</Card.Content>
 			</Card.Root>
 		{/if}
@@ -380,22 +395,31 @@
 		{#if hasLogs || hasActions}
 			<Card.Root>
 				<Card.Header>
-					<Card.Title>Session Context</Card.Title>
+					<Card.Title>{m.sessions_context_title()}</Card.Title>
 					<Card.Description>
-						Console output, requests, navigation and app events across the session. Times are
-						offsets from session start.{#if breadcrumbs.truncated}
-							Showing the first {breadcrumbs.logs.length} log lines and
-							{breadcrumbs.actions.length} actions.{/if}
+						{m.sessions_context_desc()}
+						{#if breadcrumbs.truncated}
+							{m.sessions_context_truncated({
+								logs: String(breadcrumbs.logs.length),
+								actions: String(breadcrumbs.actions.length)
+							})}
+						{/if}
 					</Card.Description>
 				</Card.Header>
 				<Card.Content>
 					<Tabs.Root value={defaultTab}>
 						<Tabs.List class="mb-4">
 							{#if hasLogs}
-								<Tabs.Trigger value="logs">Logs ({breadcrumbs.logs.length})</Tabs.Trigger>
+								<Tabs.Trigger value="logs"
+									>{m.sessions_tab_logs({ count: String(breadcrumbs.logs.length) })}</Tabs.Trigger
+								>
 							{/if}
 							{#if hasActions}
-								<Tabs.Trigger value="actions">Actions ({breadcrumbs.actions.length})</Tabs.Trigger>
+								<Tabs.Trigger value="actions"
+									>{m.sessions_tab_actions({
+										count: String(breadcrumbs.actions.length)
+									})}</Tabs.Trigger
+								>
 							{/if}
 						</Tabs.List>
 						{#if hasLogs}
@@ -425,23 +449,20 @@
 
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Exceptions in this session</Card.Title>
+				<Card.Title>{m.sessions_exceptions_title()}</Card.Title>
 			</Card.Header>
 			<Card.Content>
 				<TableContainer>
 					<Table.Root>
 						{#if exceptions.length === 0}
 							<Table.Body>
-								<TableEmptyState
-									colspan={3}
-									message="No exceptions captured during this session."
-								/>
+								<TableEmptyState colspan={3} message={m.sessions_exceptions_empty()} />
 							</Table.Body>
 						{:else}
 							<Table.Header>
 								<Table.Row>
-									<Table.Head>When</Table.Head>
-									<Table.Head>Stack trace</Table.Head>
+									<Table.Head>{m.sessions_col_when()}</Table.Head>
+									<Table.Head>{m.sessions_col_stack_trace()}</Table.Head>
 									<Table.Head class="w-[60px]"></Table.Head>
 								</Table.Row>
 							</Table.Header>
@@ -458,7 +479,7 @@
 											{exc.stackTrace.split('\n')[0]}
 										</Table.Cell>
 										<Table.Cell>
-											<Button variant="ghost" size="icon" aria-label="Open issue">
+											<Button variant="ghost" size="icon" aria-label={m.sessions_open_issue_aria()}>
 												<ArrowRight class="size-4" />
 											</Button>
 										</Table.Cell>

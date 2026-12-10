@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { scaleUtc, scaleLinear } from 'd3-scale';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { stack, area, stackOrderReverse } from 'd3-shape';
@@ -364,7 +365,7 @@
 		onmousedown={handleMouseDown}
 		onmouseup={handleMouseUp}
 		role="application"
-		aria-label="Stacked area chart with drag-to-zoom"
+		aria-label={m.dashboards_stacked_area_aria()}
 	>
 		{#if hasData && chartWidth > 0}
 			<svg {width} {height}>
@@ -450,7 +451,7 @@
 			</svg>
 		{:else}
 			<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-				No data in this period
+				{m.dashboards_no_data_period()}
 			</div>
 		{/if}
 

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Badge } from '$lib/components/ui/badge';
 	import { X } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		tags: string[];
@@ -11,7 +12,7 @@
 	let {
 		tags = $bindable(),
 		disabled = false,
-		placeholder = 'Add a tag and press Enter'
+		placeholder = m.shell_tags_placeholder()
 	}: Props = $props();
 
 	let draft = $state('');
@@ -53,7 +54,7 @@
 					type="button"
 					class="cursor-pointer rounded-full opacity-60 hover:opacity-100"
 					onclick={() => removeTag(tag)}
-					aria-label={`Remove tag ${tag}`}
+					aria-label={m.shell_tags_remove_aria({ tag })}
 				>
 					<X class="size-3" />
 				</button>
@@ -70,6 +71,6 @@
 			class="min-w-[140px] flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
 		/>
 	{:else if tags.length === 0}
-		<span class="text-sm text-muted-foreground">No tags</span>
+		<span class="text-sm text-muted-foreground">{m.shell_tags_none()}</span>
 	{/if}
 </div>

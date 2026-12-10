@@ -25,6 +25,7 @@
 	} from '$lib/utils/setup-storage';
 	import CopyableCodeBlock from './copyable-code-block.svelte';
 	import SourceMapUploadCard from './source-map-upload-card.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		backendUrl,
@@ -83,7 +84,7 @@
 </script>
 
 <div class="space-y-2">
-	<p class="text-sm font-medium">Language</p>
+	<p class="text-sm font-medium">{m.setup_language_label()}</p>
 	<Tabs.Root value={target} onValueChange={handleTargetChange}>
 		<Tabs.List class="h-auto flex-wrap justify-start">
 			{#each OTEL_TARGETS as t (t.id)}
@@ -92,7 +93,7 @@
 		</Tabs.List>
 	</Tabs.Root>
 	{#if targetDef.frameworks.length > 1}
-		<p class="pt-1 text-sm font-medium">Framework</p>
+		<p class="pt-1 text-sm font-medium">{m.setup_framework_label()}</p>
 		<Tabs.Root value={activeFramework} onValueChange={handleFrameworkChange}>
 			<Tabs.List class="h-auto flex-wrap justify-start">
 				{#each targetDef.frameworks as f (f.id)}

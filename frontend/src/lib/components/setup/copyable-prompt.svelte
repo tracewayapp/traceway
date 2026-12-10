@@ -2,6 +2,7 @@
 	import CopyButton from '$lib/components/traceway/copy-button.svelte';
 	import type { PromptPart } from '$lib/utils/ai-setup';
 	import { REPLAY_BLOCK_CLASS } from '$lib/utils/self-monitoring';
+	import * as m from '$lib/paraglide/messages';
 
 	let { parts }: { parts: PromptPart[] } = $props();
 
@@ -20,5 +21,5 @@
 			{/if}
 		{/each}
 	</code>
-	<CopyButton {text} label="Copy" />
+	<CopyButton {text} label={m.setup_copy()} />
 </div>

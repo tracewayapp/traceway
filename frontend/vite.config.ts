@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { defineConfig, loadEnv } from 'vite';
 import type { Plugin } from 'vite';
 import { readFileSync, existsSync } from 'fs';
@@ -60,7 +61,16 @@ export default defineConfig(({ mode }) => {
 	const env = loadEnv(mode, process.cwd(), '');
 
 	return {
-		plugins: [stubBillingImports(), injectBillingSource(), tailwindcss(), sveltekit()],
+		plugins: [
+			paraglideVitePlugin({
+				project: './project.inlang',
+				outdir: './src/lib/paraglide'
+			}),
+			stubBillingImports(),
+			injectBillingSource(),
+			tailwindcss(),
+			sveltekit()
+		],
 		define: {
 			__APP_VERSION__: JSON.stringify(env.PUBLIC_APP_VERSION || pkg.version),
 			__CLOUD_MODE__: env.CLOUD_MODE,

@@ -17,6 +17,7 @@
 	import { formatValue, formatRate } from '$lib/utils/profile-format';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import { DateTime } from 'luxon';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		series?: SeriesPoint[];
@@ -165,7 +166,7 @@
 	>
 		{#if allPoints.length < 2}
 			<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-				Not enough data in this range.
+				{m.profiles_chart_empty()}
 			</div>
 		{:else}
 			<svg {width} {height} class="block {onSelectRange ? 'cursor-crosshair' : ''}">
@@ -260,7 +261,7 @@
 			{#each lines as line (line.key)}
 				<span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
 					<span class="inline-block h-2 w-2 rounded-sm" style="background: {line.color}"></span>
-					<span class="max-w-[12rem] truncate">{line.key || '(empty)'}</span>
+					<span class="max-w-[12rem] truncate">{line.key || m.profiles_chart_empty_key()}</span>
 				</span>
 			{/each}
 		</div>
@@ -268,7 +269,7 @@
 
 	{#if onSelectRange && allPoints.length >= 2}
 		<div class="mt-1 text-center text-[11px] text-muted-foreground">
-			Drag to zoom into a time range
+			{m.profiles_chart_drag_hint()}
 		</div>
 	{/if}
 </div>

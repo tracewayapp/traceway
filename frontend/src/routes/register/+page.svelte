@@ -25,6 +25,8 @@
 	import SetupProjectsStep from '$lib/components/setup/setup-projects-step.svelte';
 	import SignupExtensionSlot from '$lib/components/signup-extension-slot.svelte';
 	import HolidayArt from '$lib/components/holiday-art.svelte';
+	import LanguageSwitcher from '$lib/components/language-switcher.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	const DEFAULT_FRAMEWORK: Framework = 'opentelemetry';
 
@@ -78,7 +80,7 @@
 					loading = false;
 				})
 				.catch(() => {
-					toast.error('An unexpected error has occurred. The page will refresh in 5 seconds.');
+					toast.error(m.auth_error_unexpected_refresh());
 					setTimeout(() => {
 						window.location.reload();
 					}, 5000);
@@ -88,17 +90,17 @@
 
 	async function handleRegister() {
 		if (password !== confirmPassword) {
-			error = 'Passwords do not match';
+			error = m.auth_error_passwords_mismatch();
 			return;
 		}
 
 		if (password.length < 8) {
-			error = 'Password must be at least 8 characters';
+			error = m.auth_error_password_min_length();
 			return;
 		}
 
 		if (captchaEnabled && !captchaToken) {
-			error = 'Please complete the captcha';
+			error = m.auth_error_captcha_required();
 			return;
 		}
 
@@ -123,7 +125,7 @@
 
 			if (!response.ok) {
 				const data = await response.json();
-				throw new Error(data.error || 'Registration failed');
+				throw new Error(data.error || m.auth_error_registration_failed());
 			}
 
 			const data = await response.json();
@@ -139,13 +141,17 @@
 			}
 			step = 'projects';
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Registration failed';
+			error = e instanceof Error ? e.message : m.auth_error_registration_failed();
 			turnstileWidget?.reset();
 		} finally {
 			loading = false;
 		}
 	}
 </script>
+
+<div class="fixed top-4 right-4 z-10">
+	<LanguageSwitcher />
+</div>
 
 <div class="flex min-h-screen w-full items-center justify-center px-4 py-8">
 	<Card class={step === 'projects' ? 'relative w-full max-w-2xl' : 'relative w-[400px]'}>
@@ -154,17 +160,17 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
 			<CardDescription class="text-center">
 				{#if step === 'projects'}
-					Set up your projects
+					{m.auth_setup_projects_title()}
 				{:else}
-					Create your account
+					{m.auth_create_account_title()}
 				{/if}
 			</CardDescription>
 		</CardHeader>
@@ -185,58 +191,64 @@
 						class="grid w-full items-center gap-4"
 					>
 						<div class="flex flex-col space-y-1.5">
-							<Label for="email">Email</Label>
+							<Label for="email">{m.auth_email_label()}</Label>
 							<Input
 								id="email"
 								type="email"
 								bind:value={email}
-								placeholder="you@example.com"
+								placeholder={m.auth_email_placeholder()}
 								required
 							/>
 						</div>
 						<div class="flex flex-col space-y-1.5">
-							<Label for="name">Name</Label>
-							<Input id="name" type="text" bind:value={name} placeholder="Your name" required />
+							<Label for="name">{m.auth_name_label()}</Label>
+							<Input
+								id="name"
+								type="text"
+								bind:value={name}
+								placeholder={m.auth_name_placeholder()}
+								required
+							/>
 						</div>
 						<div class="flex flex-col space-y-1.5">
-							<Label for="password">Password</Label>
+							<Label for="password">{m.auth_password_label()}</Label>
 							<Input
 								id="password"
 								type="password"
 								bind:value={password}
-								placeholder="Password (min 8 characters)"
+								placeholder={m.auth_password_min_placeholder()}
 								required
 							/>
 						</div>
 						<div class="flex flex-col space-y-1.5">
-							<Label for="confirmPassword">Confirm Password</Label>
+							<Label for="confirmPassword">{m.auth_confirm_password_label()}</Label>
 							<Input
 								id="confirmPassword"
 								type="password"
 								bind:value={confirmPassword}
-								placeholder="Confirm password"
+								placeholder={m.auth_confirm_password_placeholder()}
 								required
 							/>
 						</div>
 
 						<div class="mt-2 flex items-center gap-3">
 							<div class="flex-1 border-t"></div>
-							<p class="text-sm text-muted-foreground">Organization</p>
+							<p class="text-sm text-muted-foreground">{m.auth_organization_divider()}</p>
 							<div class="flex-1 border-t"></div>
 						</div>
 
 						<div class="flex flex-col space-y-1.5">
-							<Label for="organizationName">Organization Name</Label>
+							<Label for="organizationName">{m.auth_organization_name_label()}</Label>
 							<Input
 								id="organizationName"
 								type="text"
 								bind:value={organizationName}
-								placeholder="Your company or team"
+								placeholder={m.auth_organization_name_placeholder()}
 								required
 							/>
 						</div>
 						<div class="flex flex-col space-y-1.5">
-							<Label for="timezone">Timezone</Label>
+							<Label for="timezone">{m.auth_timezone_label()}</Label>
 							<Select.Root type="single" bind:value={timezone}>
 								<Select.Trigger class="w-full">
 									<span>{timezone}</span>
@@ -275,28 +287,28 @@
 							class="mt-2 w-full"
 						>
 							{#if loading}
-								Creating account...
+								{m.auth_creating_account()}
 							{:else}
-								Create Account
+								{m.auth_create_account_button()}
 							{/if}
 						</Button>
 
 						{#if __CLOUD_MODE__}
 							<p class="mt-3 text-center text-xs text-muted-foreground">
-								By creating an account you agree to the
+								{m.auth_terms_prefix()}
 								<a
 									href="https://tracewayapp.com/terms-of-use"
 									target="_blank"
 									rel="noopener noreferrer"
-									class="underline hover:text-primary">Terms of Use</a
+									class="underline hover:text-primary">{m.auth_terms_of_use()}</a
 								>
-								and acknowledge the
+								{m.auth_terms_middle()}
 								<a
 									href="https://tracewayapp.com/privacy-policy"
 									target="_blank"
 									rel="noopener noreferrer"
-									class="underline hover:text-primary">Privacy Policy</a
-								>.
+									class="underline hover:text-primary">{m.auth_privacy_policy()}</a
+								>{m.auth_terms_suffix()}
 							</p>
 						{/if}
 					</form>
@@ -307,8 +319,9 @@
 		{#if __CLOUD_MODE__ && step === 'account'}
 			<CardFooter class="flex flex-col justify-center">
 				<p class="text-sm text-muted-foreground">
-					Already have an account? <a href={resolve('/login')} class="text-primary hover:underline"
-						>Login</a
+					{m.auth_already_have_account()}
+					<a href={resolve('/login')} class="text-primary hover:underline"
+						>{m.auth_login_button()}</a
 					>
 				</p>
 			</CardFooter>

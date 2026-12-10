@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as Table from '$lib/components/ui/table';
 	import type { BreakdownRow } from '$lib/utils/metric-widgets';
 	import { formatMetricLabel } from '$lib/utils/metric-format';
@@ -32,9 +33,9 @@
 					<Table.Head class="h-8 text-xs">{dimension}</Table.Head>
 					<Table.Head class="h-8 text-right text-xs whitespace-nowrap">{aggregation}</Table.Head>
 					{#if !additive}
-						<Table.Head class="h-8 text-right text-xs">Count</Table.Head>
+						<Table.Head class="h-8 text-right text-xs">{m.dashboards_col_count()}</Table.Head>
 					{/if}
-					<Table.Head class="h-8 text-right text-xs">Share</Table.Head>
+					<Table.Head class="h-8 text-right text-xs">{m.dashboards_col_share()}</Table.Head>
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
@@ -70,5 +71,7 @@
 		</Table.Root>
 	</div>
 {:else}
-	<div class="flex h-full items-center justify-center text-sm text-muted-foreground">No data</div>
+	<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
+		{m.dashboards_no_data()}
+	</div>
 {/if}

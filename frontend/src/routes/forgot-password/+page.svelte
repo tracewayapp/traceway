@@ -11,6 +11,7 @@
 	import { CircleCheck } from '@lucide/svelte';
 	import { themeState } from '$lib/state/theme.svelte';
 	import HolidayArt from '$lib/components/holiday-art.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let email = $state('');
 	let error = $state('');
@@ -47,12 +48,12 @@
 
 			if (!response.ok) {
 				const data = await response.json();
-				throw new Error(data.error || 'Failed to process request');
+				throw new Error(data.error || m.auth_forgot_error_failed());
 			}
 
 			success = true;
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'An unexpected error occurred';
+			error = e instanceof Error ? e.message : m.auth_error_unexpected();
 		} finally {
 			loading = false;
 		}
@@ -66,9 +67,9 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
@@ -77,9 +78,9 @@
 			{#if success}
 				<Alert class="mb-4 border-green-200 bg-green-50">
 					<CircleCheck class="h-4 w-4 text-green-700" />
-					<AlertTitle class="text-green-800">Check your email</AlertTitle>
+					<AlertTitle class="text-green-800">{m.auth_forgot_check_email_title()}</AlertTitle>
 					<AlertDescription class="text-green-700">
-						If an account exists with this email, a password reset link will be sent to it.
+						{m.auth_forgot_check_email_desc()}
 					</AlertDescription>
 				</Alert>
 			{:else}
@@ -87,7 +88,7 @@
 					<ErrorAlert {error} class="mb-4" />
 				{/if}
 				<p class="mb-4 text-sm text-muted-foreground">
-					Enter your email address and we'll send you a link to reset your password.
+					{m.auth_forgot_instructions()}
 				</p>
 				<form
 					onsubmit={(e) => {
@@ -97,20 +98,20 @@
 					class="grid w-full items-center gap-4"
 				>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="email">Email</Label>
+						<Label for="email">{m.auth_email_label()}</Label>
 						<Input
 							id="email"
 							type="email"
 							bind:value={email}
-							placeholder="you@example.com"
+							placeholder={m.auth_email_placeholder()}
 							required
 						/>
 					</div>
 					<Button type="submit" disabled={loading} class="w-full">
 						{#if loading}
-							Sending...
+							{m.auth_sending()}
 						{:else}
-							Send Reset Link
+							{m.auth_send_reset_link()}
 						{/if}
 					</Button>
 				</form>
@@ -118,7 +119,8 @@
 		</CardContent>
 		<CardFooter class="flex flex-col justify-center">
 			<p class="text-sm text-muted-foreground">
-				<a href={resolve('/login')} class="text-primary hover:underline">Back to Login</a>
+				<a href={resolve('/login')} class="text-primary hover:underline">{m.auth_back_to_login()}</a
+				>
 			</p>
 		</CardFooter>
 	</Card>

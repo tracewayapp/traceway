@@ -206,6 +206,7 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.POST("/me/invitations/:id/accept", middleware.UseAppAuth, middleware.Transactional, InvitationController.AcceptMine)
 	router.GET("/me/preferences", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.Get)
 	router.PUT("/me/preferences/span-viewer", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.PutSpanViewer)
+	router.PUT("/me/preferences/language", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.PutLanguage)
 
 	router.GET("/auth/providers", OAuthController.ListProviders)
 	router.GET("/auth/start/:provider", middleware.RateLimitPerIP(20, time.Minute), middleware.Transactional, OAuthController.Begin)

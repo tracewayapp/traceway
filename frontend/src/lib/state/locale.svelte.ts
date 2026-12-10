@@ -1,5 +1,5 @@
 import {
-	getLocale,
+	baseLocale,
 	setLocale,
 	overwriteGetLocale,
 	locales,
@@ -17,8 +17,6 @@ export const SUPPORTED_LOCALES: readonly LocaleOption[] = [
 	{ code: 'en', label: 'English', shortLabel: 'EN' },
 	{ code: 'zh-CN', label: '简体中文', shortLabel: '中文' }
 ];
-
-const readDefaultLocale = getLocale;
 
 export function matchBrowserLocale(languages: readonly string[]): Locale | null {
 	for (const raw of languages) {
@@ -38,7 +36,7 @@ export function matchBrowserLocale(languages: readonly string[]): Locale | null 
 	return null;
 }
 
-function readStoredLocale(): Locale | null {
+export function readStoredLocale(): Locale | null {
 	try {
 		if (typeof localStorage === 'undefined') return null;
 		const stored = localStorage.getItem(localStorageKey);
@@ -52,9 +50,10 @@ function readStoredLocale(): Locale | null {
 }
 
 function resolveInitialLocale(): Locale {
-	const stored = readStoredLocale();
-	if (stored) return stored;
+	return readStoredLocale() ?? browserLocale();
+}
 
+export function browserLocale(): Locale {
 	if (typeof navigator !== 'undefined') {
 		const browserLanguages =
 			navigator.languages && navigator.languages.length > 0
@@ -65,12 +64,7 @@ function resolveInitialLocale(): Locale {
 		const matched = matchBrowserLocale(browserLanguages);
 		if (matched) return matched;
 	}
-
-	try {
-		return readDefaultLocale();
-	} catch {
-		return 'en';
-	}
+	return baseLocale;
 }
 
 export const localeState = $state<{ current: Locale }>({
@@ -91,8 +85,9 @@ export function initLocale() {
 	applyDocumentLang(current);
 }
 
+// Persists even when the locale is already showing: a browser default made explicit must outlive a browser change.
 export function changeLocale(next: Locale) {
-	if (!locales.includes(next) || next === localeState.current) return;
+	if (!locales.includes(next)) return;
 	localeState.current = next;
 	applyDocumentLang(next);
 	try {
@@ -100,6 +95,17 @@ export function changeLocale(next: Locale) {
 	} catch {
 		// Persistence is best-effort; localeState remains the active source of truth.
 	}
+}
+
+export function followBrowserLocale() {
+	try {
+		localStorage.removeItem(localStorageKey);
+	} catch {
+		// Storage access may fail in restricted contexts.
+	}
+	const next = browserLocale();
+	localeState.current = next;
+	applyDocumentLang(next);
 }
 
 export function getCurrentLocale(): Locale {

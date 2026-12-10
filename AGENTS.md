@@ -352,6 +352,7 @@ $effect(() => { /* reactive code */ })
 | `src/lib/state/projects.svelte.ts` | Multi-project management | localStorage |
 | `src/lib/state/theme.svelte.ts` | Dark/light mode toggle | localStorage |
 | `src/lib/state/locale.svelte.ts` | Active UI locale (`en`, `zh-CN`) | localStorage (`traceway_locale`) |
+| `src/lib/state/locale-preference.svelte.ts` | The account's language (`''` = browser default) | Server, per user (`/api/me/preferences`); `traceway_locale` is its copy in this browser |
 | `src/lib/state/timezone.svelte.ts` | UTC/local timezone toggle | localStorage |
 | `src/lib/state/span-viewer.svelte.ts` | Span viewer view settings (layout, self time, time breakdown, parent box) | Server, per user (`/api/me/preferences`); a localStorage copy only spares a reload the default view |
 
@@ -375,6 +376,8 @@ export const authState = new AuthState()
 
 The frontend uses `@inlang/paraglide-js`. Locale resolution runs on the client in this order: `localStorage` (`traceway_locale`), `navigator.languages`, then `en`. URLs carry no locale prefix.
 
+The language is a user preference (`language` in `user_preferences`, `{locale}`, where `''` means the browser's language and is also what a user who never chose gets; `PUT /api/me/preferences/language`, the backend's `supportedLocales` mirrors `settings.json`). Signed in, it is set on the Preferences tab of `/account`; signed out, the `LanguageSwitcher` on `/login` and `/register` sets it for this browser only. The root layout loads the account's language once per session (`loadLocalePreference`): a stored language wins and is copied to `traceway_locale`; with none stored, a language picked on the sign-in pages in this tab (sessionStorage `traceway_locale_pick`) is saved to the account, otherwise the browser's language is used and `traceway_locale` is removed.
+
 - `frontend/project.inlang/settings.json` lists `baseLocale` (`"en"`), `locales`, and the message path (`./messages/{locale}.json`).
 - `frontend/project.inlang/paraglide.config.ts` sets the output directory (`./src/lib/paraglide`, gitignored) and strategy.
 - `frontend/messages/<locale>.json` holds the string catalogs. Keep keys sorted alphabetically and identical across locales, with matching `{param}` placeholders.
@@ -384,7 +387,7 @@ The frontend uses `@inlang/paraglide-js`. Locale resolution runs on the client i
 - Do not call `m.*()` at module load time in shared `.ts` files (such as `lib/utils/time-presets.ts`, `lib/components/traceway/filter-bar/presets.ts`, `lib/components/sdk-config/sdk-config.ts`). Use getters (`get label() { return m.foo(); }`) or functions so locale changes update those values.
 - Use `formatDateTime`, `formatRelativeTime`, and `formatRelativeTimeAgo` from `lib/utils/formatters.ts` instead of building relative time strings by hand.
 - Run `npm run i18n:compile` to regenerate `src/lib/paraglide` (`dev`, `check`, `test`, and `build` run it automatically).
-- To add a locale: add its code to `project.inlang/settings.json`, copy and translate `messages/en.json` to `messages/<locale>.json`, add it to `SUPPORTED_LOCALES` in `src/lib/state/locale.svelte.ts`, and run `npm run check && npm run test`.
+- To add a locale: add its code to `project.inlang/settings.json`, copy and translate `messages/en.json` to `messages/<locale>.json`, add it to `SUPPORTED_LOCALES` in `src/lib/state/locale.svelte.ts` and to `supportedLocales` in `backend/app/controllers/user_preference.controller.go`, and run `npm run check && npm run test`.
 
 ### API Client (`src/lib/api.ts`)
 
@@ -613,10 +616,11 @@ backend/
 | POST | `/api/forgot-password` | None | Request password reset email |
 | GET | `/api/password-reset/:token` | None | Validate reset token |
 | POST | `/api/password-reset/:token` | None | Reset password with token |
-| GET | `/api/me/preferences` | App | The signed-in user's dashboard preferences, `{spanViewer: {layout, selfTime, breakdown, parentBox}}`; defaults when nothing is stored or the stored value no longer reads |
+| GET | `/api/me/preferences` | App | The signed-in user's dashboard preferences, `{spanViewer: {layout, selfTime, breakdown, parentBox}, language: {locale}}`; defaults when nothing is stored or the stored value no longer reads |
 | PUT | `/api/me/preferences/span-viewer` | App | Save the span viewer's view settings for the user (`layout` is `tree` or `flame`, anything else is a 422) |
+| PUT | `/api/me/preferences/language` | App | Save the dashboard language for the user, `{locale}`: `''` (browser default) or a locale of `frontend/project.inlang/settings.json`, anything else is a 422 |
 
-User preferences (`user_preference.controller.go`, `user_preferences` in the main DB: `pg/0181`-`0182`, `sqlite/0100`) are per user, never per project or organization: one row per `(user_id, pref_key)` holding a JSON value whose shape belongs to the key, written with one upsert. A new preference needs a key, a struct that validates it and a route, not a migration. They are not agent routes.
+User preferences (`user_preference.controller.go`, `user_preferences` in the main DB: `pg/0181`-`0182`, `sqlite/0100`) are per user, never per project or organization: one row per `(user_id, pref_key)` (`span_viewer`, `language`) holding a JSON value whose shape belongs to the key, written with one upsert. A new preference needs a key, a struct that validates it and a route, not a migration. They are not agent routes.
 
 **CLI Device Auth & OAuth** (see the Authentication section above)
 | Method | Endpoint | Auth | Purpose |
@@ -950,7 +954,7 @@ Log filters and charts (`log.controller.go`, `saved_filter.controller.go`, `char
 | `sdk_config_rules` | Remote SDK config rules per project: ordered (`position`), `conditions` JSON (targeting) and `settings` JSON (the overlay), `enabled`; see "Remote SDK Config" |
 | `sdk_captures` | On-demand captures per project: UUID id, `conditions` (one attribute eq), `actions` (`{lookbackSeconds, signals, replay}`), `expires_at` (max 24h), `cancelled_at` |
 | `saved_filters` | Named filter sets of a dashboard page (`page` = `logs` or `spans`), per project: the page's URL query, unique `(project_id, page, name)` |
-| `user_preferences` | Settings a user keeps across browsers: a JSON `value` per `pref_key` (`span_viewer`), unique `(user_id, pref_key)`, ON DELETE CASCADE with the user |
+| `user_preferences` | Settings a user keeps across browsers: a JSON `value` per `pref_key` (`span_viewer`, `language`), unique `(user_id, pref_key)`, ON DELETE CASCADE with the user |
 | `synthetic_runners` | Liveness registry for self-registered runner fleet (unique name, version, first/last_seen_at; no credentials, no org scoping) |
 | `status_pages` | Public uptime pages (org-scoped slug + selected check ids + branding: description, logo_key, unique custom_domain) |
 | `widget_groups` / `widget_group_widgets` / `starred_widgets` | Legacy, unused. Do not read or write them |

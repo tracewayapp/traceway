@@ -10,7 +10,7 @@
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import { themeState, initTheme, toggleTheme } from '$lib/state/theme.svelte';
 	import { initLocale } from '$lib/state/locale.svelte';
-	import LanguageSwitcher from '$lib/components/language-switcher.svelte';
+	import { loadLocalePreference } from '$lib/state/locale-preference.svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import { DateTime } from 'luxon';
@@ -319,6 +319,11 @@
 		}
 	});
 
+	$effect(() => {
+		if (!authState.isAuthenticated || statusDomainSlug || page.url.pathname === embedPage) return;
+		loadLocalePreference();
+	});
+
 	onMount(() => {
 		document.getElementById('splash')?.remove();
 		if (page.url.pathname === embedPage) return;
@@ -395,7 +400,6 @@
 		{#if HeaderSlot}
 			<HeaderSlot />
 		{/if}
-		<LanguageSwitcher />
 		<Button
 			variant="ghost"
 			size="icon"

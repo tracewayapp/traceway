@@ -160,7 +160,7 @@ With Docker, a container keeps the environment it was created with. Recreate it 
 
 ## Step 3: Let your team in
 
-A self-hosted instance is invite-only once it has an organization, and SSO does not change that. You can sign in with SSO right away if your provider account has the same email address as your Traceway account. A colleague who has no Traceway account yet is sent back to the login page with:
+A self-hosted instance is invite-only once it has an organization, and SSO does not change that. You can sign in with SSO right away if your provider account has the same email address as your Traceway account. A colleague who has no Traceway account yet, and no pending invitation, is sent back to the login page with:
 
 ```
 This server is invite-only. Ask an admin to invite you.
@@ -177,6 +177,8 @@ Works with every provider.
 3. The person accepts the invitation from the email.
 
 From then on they can use the **Continue with ...** button, as long as their provider account has the email address you invited.
+
+An invited person can also skip the email and click **Continue with ...** on the login page, when the provider confirms their address: GitHub always does, Google and OpenID Connect providers through the `email_verified` claim. Traceway creates their account and shows the invitation on the setup page, where they accept it. A provider that does not confirm the address, such as Microsoft Entra ID, sends them back with `invite_required`, and they accept the invitation from the email instead.
 
 ### Auto-creating OIDC users
 
@@ -446,6 +448,6 @@ Traceway fetches the discovery document once, when it starts. If that fails, OID
 - The callback hands the session token back in the URL fragment (`#token=...`), so it never reaches the backend logs or a TLS-terminating proxy as a query string.
 - The cookie used during the round trip is `HttpOnly` and `SameSite=Lax`, lives for 10 minutes, and is marked `Secure` when `APP_BASE_URL` starts with `https://`. It holds a signed session ID only. The provider session itself is stored in the main database.
 - `OAUTH_SESSION_SECRET` is the signing key of that cookie. Changing it breaks sign-ins that are in progress at that moment and nothing else. Sessions that were already issued are signed with `JWT_SECRET`.
-- Accounts are matched by the email address the provider reports. For the OIDC provider Traceway does not check an `email_verified` claim, so connect only a provider whose email addresses you trust.
+- Accounts are matched by the email address the provider reports. Signing in links the provider identity to the account with that email without checking an `email_verified` claim, so connect only a provider whose email addresses you trust. Two things do need the provider to confirm the address (GitHub always does, Google and OpenID Connect providers through `email_verified`): creating an account for an invited email on an invite-only instance, and seeing or accepting invitations without the emailed link. A login to an account that has a password never counts as confirming it, since the password may not be the address owner's.
 - A user created through SSO has no password. Password login for that account fails until the person sets one with **Forgot password?** on the login page.
 - Role mapping never makes anyone an `owner`.

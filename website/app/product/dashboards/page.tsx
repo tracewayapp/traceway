@@ -122,6 +122,10 @@ export default function DashboardsPage() {
                   q: "How faithful is the Grafana import?",
                   a: "Prometheus queries are kept as PromQL, so a panel charts what it charted in Grafana. A matcher on one of the Grafana dashboard's own template variables, such as instance=~\"$instance\", is dropped, so the widget shows what the variable's All would, and the import dialog says so. Panel types Traceway has no widget for are reported too. You end up with a normal Traceway dashboard you can keep editing.",
                 },
+                {
+                  q: "Can my team use the dashboards in Chinese?",
+                  a: "Yes. The Traceway dashboard comes in English and Simplified Chinese (简体中文), from the widget editor to the import dialog. Each person picks a language on the sign-in page or under Account, Preferences. Dashboard and widget names stay as you wrote them, so one dashboard serves both.",
+                },
               ]}
             />
           </div>

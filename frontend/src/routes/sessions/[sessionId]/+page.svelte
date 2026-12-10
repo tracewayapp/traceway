@@ -44,7 +44,11 @@
 		type SessionBreadcrumbs
 	} from '$lib/utils/session-timeline';
 	import { cleanRecording } from '$lib/utils/session-recording';
-	import { replayImageDataLabel, replayImagesLabel } from '$lib/utils/session-overview';
+	import {
+		replayImageDataLabel,
+		replayImagesLabel,
+		sessionAttributesWithId
+	} from '$lib/utils/session-overview';
 
 	type Session = {
 		recordingReasons?: Array<{
@@ -310,16 +314,17 @@
 				></Card.Root
 			>
 		{/if}
-		{#if session.attributes && Object.keys(session.attributes).length > 0}
-			<Card.Root>
-				<Card.Header>
-					<Card.Title>Attributes</Card.Title>
-				</Card.Header>
-				<Card.Content>
-					<AttributesGrid attributes={session.attributes} collapsedCount={6} />
-				</Card.Content>
-			</Card.Root>
-		{/if}
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>Attributes</Card.Title>
+			</Card.Header>
+			<Card.Content>
+				<AttributesGrid
+					attributes={sessionAttributesWithId(session.id, session.attributes)}
+					collapsedCount={6}
+				/>
+			</Card.Content>
+		</Card.Root>
 
 		{#if recordingLoading}
 			<Card.Root>

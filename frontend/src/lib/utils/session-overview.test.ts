@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { replayImageDataLabel, replayImagesLabel } from './session-overview';
+import {
+	replayImageDataLabel,
+	replayImagesLabel,
+	sessionAttributesWithId
+} from './session-overview';
 
 describe('replayImagesLabel', () => {
 	it('names the policy the SDK applied', () => {
@@ -34,5 +38,25 @@ describe('replayImageDataLabel', () => {
 		expect(replayImageDataLabel({ 'traceway.replay.image_bytes': '' })).toBeNull();
 		expect(replayImageDataLabel({ 'traceway.replay.image_bytes': 'lots' })).toBeNull();
 		expect(replayImageDataLabel({ 'traceway.replay.image_bytes': '-1' })).toBeNull();
+	});
+});
+
+describe('sessionAttributesWithId', () => {
+	const id = '5b8e1a2f-3c4d-4e5f-8a9b-0c1d2e3f4a5b';
+
+	it('adds the session id to the attributes', () => {
+		expect(sessionAttributesWithId(id, { 'browser.name': 'Chrome' })).toEqual({
+			'browser.name': 'Chrome',
+			'session.id': id
+		});
+	});
+
+	it('lists the id when the session has no other attributes', () => {
+		expect(sessionAttributesWithId(id, null)).toEqual({ 'session.id': id });
+		expect(sessionAttributesWithId(id, undefined)).toEqual({ 'session.id': id });
+	});
+
+	it('shows the id of the row over a stored attribute', () => {
+		expect(sessionAttributesWithId(id, { 'session.id': 'other' })).toEqual({ 'session.id': id });
 	});
 });

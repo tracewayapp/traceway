@@ -20,7 +20,7 @@ import (
 )
 
 // An AI chat agent backed by OpenRouter, OrcaRouter, Cheaper Inference,
-// UberLLM or WorldRouter, instrumented with gen_ai.* span attributes so every LLM call lands
+// UberLLM, WorldRouter or Nodecode, instrumented with gen_ai.* span attributes so every LLM call lands
 // in Traceway's AI Traces / Conversations analytics: conversation grouping
 // (gen_ai.conversation.id), per-user stats (user.id), tool calls parsed from
 // the completion payload, and sub-agents as separate trace names inside the
@@ -28,13 +28,14 @@ import (
 //
 // Set one provider API key. If multiple keys are set, selection order is
 // ORCAROUTER_API_KEY, CHEAPER_INFERENCE_API_KEY, UBERLLM_API_KEY,
-// WORLDROUTER_API_KEY, then OPENROUTER_API_KEY.
+// WORLDROUTER_API_KEY, NODECODE_API_KEY, then OPENROUTER_API_KEY.
 
 const openRouterURL = "https://openrouter.ai/api/v1/chat/completions"
 const orcaRouterURL = "https://api.orcarouter.ai/v1/chat/completions"
 const cheaperInferenceURL = "https://api.cheaperinference.com/v1/chat/completions"
 const uberLLMURL = "https://api.uberllm.dev/v1/chat/completions"
 const worldRouterURL = "https://inference-api.worldrouter.ai/v1/chat/completions"
+const nodecodeURL = "https://api.nodecode.ai/v1/chat/completions"
 
 var aiHTTPClient = &http.Client{Timeout: 120 * time.Second}
 
@@ -208,6 +209,8 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		endpoint, apiKey, system = uberLLMURL, os.Getenv("UBERLLM_API_KEY"), "uberllm"
 	} else if os.Getenv("WORLDROUTER_API_KEY") != "" {
 		endpoint, apiKey, system = worldRouterURL, os.Getenv("WORLDROUTER_API_KEY"), "worldrouter"
+	} else if os.Getenv("NODECODE_API_KEY") != "" {
+		endpoint, apiKey, system = nodecodeURL, os.Getenv("NODECODE_API_KEY"), "nodecode"
 	}
 
 	reqBody := orRequest{Model: cc.model, Messages: messages, Tools: agent.Tools}
@@ -576,6 +579,12 @@ func defaultModel() string {
 		}
 		return "claude-sonnet-4-6:value-lite"
 	}
+	if os.Getenv("NODECODE_API_KEY") != "" {
+		if model := os.Getenv("NODECODE_MODEL"); model != "" {
+			return model
+		}
+		return "nodecode-cyber-v1"
+	}
 	if model := os.Getenv("OPENROUTER_MODEL"); model != "" {
 		return model
 	}
@@ -586,8 +595,8 @@ func registerAIChatRoutes(router *gin.Engine, svc *otelService) {
 	model := defaultModel()
 
 	router.POST("/api/ai/chat", func(c *gin.Context) {
-		if os.Getenv("ORCAROUTER_API_KEY") == "" && os.Getenv("CHEAPER_INFERENCE_API_KEY") == "" && os.Getenv("UBERLLM_API_KEY") == "" && os.Getenv("WORLDROUTER_API_KEY") == "" && os.Getenv("OPENROUTER_API_KEY") == "" {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ORCAROUTER_API_KEY, CHEAPER_INFERENCE_API_KEY, UBERLLM_API_KEY, WORLDROUTER_API_KEY or OPENROUTER_API_KEY is not set; add it to examples/devtesting-embedded/.env"})
+		if os.Getenv("ORCAROUTER_API_KEY") == "" && os.Getenv("CHEAPER_INFERENCE_API_KEY") == "" && os.Getenv("UBERLLM_API_KEY") == "" && os.Getenv("WORLDROUTER_API_KEY") == "" && os.Getenv("NODECODE_API_KEY") == "" && os.Getenv("OPENROUTER_API_KEY") == "" {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ORCAROUTER_API_KEY, CHEAPER_INFERENCE_API_KEY, UBERLLM_API_KEY, WORLDROUTER_API_KEY, NODECODE_API_KEY or OPENROUTER_API_KEY is not set; add it to examples/devtesting-embedded/.env"})
 			return
 		}
 

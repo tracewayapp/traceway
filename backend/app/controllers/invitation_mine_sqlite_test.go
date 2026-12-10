@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/markbates/goth"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
@@ -289,6 +291,42 @@ func TestOAuthLoginProvesEmailOnlyForPasswordlessAccounts(t *testing.T) {
 	for _, tc := range cases {
 		if got := oauthLoginProvesEmail(tc.provider, tc.rawData, &models.User{Password: tc.password}); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// An SSO login whose provider does not vouch for the email must not be linked to
+// the account that has that email: it would sign in as that account.
+func TestOAuthLinksAnExistingAccountOnlyWhenTheProviderVouches(t *testing.T) {
+	setCloudMode(t, false)
+	for _, tc := range []struct {
+		name    string
+		rawData map[string]interface{}
+		linked  bool
+	}{
+		{"no email_verified", map[string]interface{}{}, false},
+		{"email_verified false", map[string]interface{}{"email_verified": false}, false},
+		{"email_verified true", map[string]interface{}{"email_verified": true}, true},
+	} {
+		f := newInvitationFixture(t)
+		userId := f.passwordUser(t, "owner@example.com")
+		c, recorder := newControllerTestContext(t, f.tx, userId, "GET", "/auth/oidc/callback", "")
+
+		user, err := oauthController{}.findOrCreateUser(c, "oidc", goth.User{UserID: "subject-1", Email: "OWNER@example.com", RawData: tc.rawData})
+		if tc.linked {
+			if err != nil || user == nil || user.Id != userId {
+				t.Errorf("%s: expected the login linked to user %d, got %+v, %v", tc.name, userId, user, err)
+			}
+			continue
+		}
+		if err == nil || user != nil {
+			t.Errorf("%s: expected the link refused, got %+v", tc.name, user)
+		}
+		if location := recorder.Header().Get("Location"); !strings.Contains(location, "error=oauth_email_unverified") {
+			t.Errorf("%s: expected a redirect with oauth_email_unverified, got %q", tc.name, location)
+		}
+		if linked, err := transactional.UserRepository.FindByOAuth(f.tx, "oidc", "subject-1"); err != nil || linked != nil {
+			t.Errorf("%s: the provider identity must not be linked, got %+v, %v", tc.name, linked, err)
 		}
 	}
 }

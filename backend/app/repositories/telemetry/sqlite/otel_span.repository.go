@@ -44,21 +44,27 @@ func (r *otelSpanRepository) InsertAsync(ctx context.Context, spans []models.Ote
 }
 
 func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []models.OtelSpan) ([]shared.SpanOwner, error) {
+	return r.PrepareInsert(spans).InsertWithRejections(ctx)
+}
+
+func (r *otelSpanRepository) PrepareInsert(spans []models.OtelSpan) shared.SpanInsert {
 	groups := shared.OtelSpanGroups{}
 	var rejected []shared.SpanOwner
-	err := insertRows(ctx, spans, shared.SpansTable, shared.OtelTextStorageColumns, func(args []any, span *models.OtelSpan) []any {
-		values, err := appendSQLiteOtelValues(args, *span, groups)
+	rows := make([][]any, 0, len(spans))
+	for _, span := range spans {
+		values, err := appendSQLiteOtelValues(nil, span, groups)
 		if err != nil {
 			shared.RecordRejectedOtelSpan(err)
 			rejected = append(rejected, shared.SpanOwner{ProjectId: span.ProjectId, TraceId: span.TraceId, SpanId: span.SpanId})
-			return args
+			continue
 		}
-		return values
-	})
-	if err != nil {
-		return nil, err
+		rows = append(rows, values)
 	}
-	return rejected, nil
+	return shared.SpanInsert{Rejected: rejected, Write: func(ctx context.Context) ([]shared.SpanOwner, error) {
+		return nil, insertRows(ctx, rows, shared.SpansTable, shared.OtelTextStorageColumns, func(args []any, row *[]any) []any {
+			return append(args, *row...)
+		})
+	}}
 }
 
 var OtelSpanRepository = &otelSpanRepository{}

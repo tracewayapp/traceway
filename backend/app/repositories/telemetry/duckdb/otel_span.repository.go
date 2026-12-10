@@ -50,27 +50,47 @@ func (r *otelSpanRepository) InsertAsync(ctx context.Context, spans []models.Ote
 }
 
 func (r *otelSpanRepository) InsertWithRejections(ctx context.Context, spans []models.OtelSpan) ([]shared.SpanOwner, error) {
-	if len(spans) == 0 {
-		return nil, nil
-	}
+	return r.PrepareInsert(spans).InsertWithRejections(ctx)
+}
+
+type duckdbOtelRow struct {
+	owner  shared.SpanOwner
+	values []driver.Value
+}
+
+// PrepareInsert refuses the spans that cannot be encoded. The appender can still drop a row while writing,
+// and Write reports those.
+func (r *otelSpanRepository) PrepareInsert(spans []models.OtelSpan) shared.SpanInsert {
 	var rejected []shared.SpanOwner
-	err := withAppenderColumns(ctx, shared.SpansTable, strings.Split(shared.OtelTextStorageColumns+", trace_key", ", "), func(appender *duckdb.Appender) {
-		groups := shared.OtelSpanGroups{}
-		for _, span := range spans {
-			values, err := duckdbOtelValues(span, groups)
-			if err == nil {
-				err = appender.AppendRow(values...)
-			}
-			if err != nil {
-				captureDroppedRow(shared.SpansTable, err)
-				rejected = append(rejected, shared.SpanOwner{ProjectId: span.ProjectId, TraceId: span.TraceId, SpanId: span.SpanId})
-			}
+	groups, rows := shared.OtelSpanGroups{}, make([]duckdbOtelRow, 0, len(spans))
+	for _, span := range spans {
+		owner := shared.SpanOwner{ProjectId: span.ProjectId, TraceId: span.TraceId, SpanId: span.SpanId}
+		values, err := duckdbOtelValues(span, groups)
+		if err != nil {
+			captureDroppedRow(shared.SpansTable, err)
+			rejected = append(rejected, owner)
+			continue
 		}
-	})
-	if err != nil {
-		return nil, err
+		rows = append(rows, duckdbOtelRow{owner: owner, values: values})
 	}
-	return rejected, nil
+	if len(rows) == 0 {
+		return shared.SpanInsert{Rejected: rejected, Write: shared.NothingToWrite}
+	}
+	return shared.SpanInsert{Rejected: rejected, Write: func(ctx context.Context) ([]shared.SpanOwner, error) {
+		var dropped []shared.SpanOwner
+		err := withAppenderColumns(ctx, shared.SpansTable, strings.Split(shared.OtelTextStorageColumns+", trace_key", ", "), func(appender *duckdb.Appender) {
+			for _, row := range rows {
+				if err := appender.AppendRow(row.values...); err != nil {
+					captureDroppedRow(shared.SpansTable, err)
+					dropped = append(dropped, row.owner)
+				}
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+		return dropped, nil
+	}}
 }
 
 var OtelSpanRepository = &otelSpanRepository{}

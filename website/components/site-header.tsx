@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { MobileNav } from "@/components/mobile-nav";
 import { Holiday } from "@/components/holiday";
+import { HolidayOnRoute } from "@/components/holiday-on-route";
 import { DiscordIcon } from "@/components/discord-icon";
 import { cn } from "@/lib/utils";
 import { GITHUB_URL, DISCORD_URL } from "@/lib/links";
@@ -408,19 +409,21 @@ export function SiteHeader() {
         </div>
 
         <div className="hidden md:flex phone-landscape:hidden items-center gap-3">
-          <Link
-            href="/giving"
-            title="Your next coffee is on us"
-            className="holiday hidden xl:block rounded-md transition-transform hover:scale-110"
-          >
-            <Holiday
-              src="/holiday/peppermint-cocoa.svg"
-              width={100}
-              height={100}
-              className="size-9"
-            />
-            <span className="sr-only">Your next coffee is on us</span>
-          </Link>
+          <HolidayOnRoute>
+            <Link
+              href="/giving"
+              title="Your next coffee is on us"
+              className="holiday hidden xl:block rounded-md transition-transform hover:scale-110"
+            >
+              <Holiday
+                src="/holiday/peppermint-cocoa.svg"
+                width={100}
+                height={100}
+                className="size-9"
+              />
+              <span className="sr-only">Your next coffee is on us</span>
+            </Link>
+          </HolidayOnRoute>
           <Link
             href={GITHUB_URL}
             target="_blank"
@@ -450,7 +453,7 @@ export function SiteHeader() {
             href="https://cloud.tracewayapp.com/register"
             className="btn btn-accent btn-sm"
           >
-            Start for free
+            Get started
           </Link>
         </div>
 

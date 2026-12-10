@@ -22,7 +22,7 @@ const PLANS: Plan[] = [
     name: "Starter",
     blurb: "For side projects and trying Traceway out.",
     price: "Free",
-    cta: { label: "Start free", href: REGISTER_URL },
+    cta: { label: "Get started", href: REGISTER_URL },
     features: [
       "10k exceptions / mo",
       "1 GB data ingest / mo",

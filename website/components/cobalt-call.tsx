@@ -1,6 +1,5 @@
 import { ArrowRight } from "lucide-react";
 import { servicesPricing } from "@/lib/services-pricing";
-import { GITHUB_URL } from "@/lib/links";
 
 type CallLink = { label: string; text: string; href: string };
 
@@ -17,7 +16,7 @@ export function CobaltCall({
 }) {
   const items = links ?? [
     { label: "Start on Cloud", text: "cloud.tracewayapp.com", href: "https://cloud.tracewayapp.com/register" },
-    { label: "Run it yourself", text: "github.com/tracewayapp/traceway", href: GITHUB_URL },
+    { label: "See pricing", text: "tracewayapp.com/cloud", href: "/cloud" },
     { label: "Read the docs", text: "docs.tracewayapp.com", href: docsHref },
   ];
   return (

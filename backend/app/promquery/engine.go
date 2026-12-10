@@ -129,6 +129,7 @@ func Run(ctx context.Context, req Request, consume func(Result) error) error {
 	if len(req.TagFilters) > 0 {
 		injectFilters(expr, req.TagFilters)
 	}
+	expr = rewriteNegatedExtremes(expr)
 	store := req.Store
 	if store == nil {
 		store = DefaultStore
@@ -202,6 +203,61 @@ func injectFilters(expr parser.Expr, filters map[string]string) {
 	})
 }
 
+// rewriteNegatedExtremes rewrites max_over_time((-e)[r:s]) as
+// -min_over_time(e[r:s]), and min_over_time the other way, which is the same
+// result. The engine names the function a selector is read for by walking up past
+// a unary minus, so without the rewrite Select reads the bucket maxima of e where
+// the query needs its minima.
+func rewriteNegatedExtremes(expr parser.Expr) parser.Expr {
+	switch n := expr.(type) {
+	case *parser.AggregateExpr:
+		n.Expr = rewriteNegatedExtremes(n.Expr)
+		if n.Param != nil {
+			n.Param = rewriteNegatedExtremes(n.Param)
+		}
+	case *parser.BinaryExpr:
+		n.LHS = rewriteNegatedExtremes(n.LHS)
+		n.RHS = rewriteNegatedExtremes(n.RHS)
+	case *parser.ParenExpr:
+		n.Expr = rewriteNegatedExtremes(n.Expr)
+	case *parser.UnaryExpr:
+		n.Expr = rewriteNegatedExtremes(n.Expr)
+	case *parser.SubqueryExpr:
+		n.Expr = rewriteNegatedExtremes(n.Expr)
+	case *parser.StepInvariantExpr:
+		n.Expr = rewriteNegatedExtremes(n.Expr)
+	case *parser.Call:
+		for i := range n.Args {
+			n.Args[i] = rewriteNegatedExtremes(n.Args[i])
+		}
+		opposite := map[string]string{"max_over_time": "min_over_time", "min_over_time": "max_over_time"}[n.Func.Name]
+		if opposite == "" || len(n.Args) != 1 {
+			return n
+		}
+		sq, ok := n.Args[0].(*parser.SubqueryExpr)
+		if !ok {
+			return n
+		}
+		inner := sq.Expr
+		for {
+			p, ok := inner.(*parser.ParenExpr)
+			if !ok {
+				break
+			}
+			inner = p.Expr
+		}
+		neg, ok := inner.(*parser.UnaryExpr)
+		if !ok || neg.Op != parser.SUB {
+			return n
+		}
+		sq.Expr = neg.Expr
+		n.Func = parser.Functions[opposite]
+		// The flipped call may hold another negation, as in max_over_time((- -x)[1h:]).
+		return &parser.UnaryExpr{Op: parser.SUB, Expr: rewriteNegatedExtremes(n), StartPos: neg.StartPos}
+	}
+	return expr
+}
+
 var coarseSteps = []int{shared.SeriesStepDay, shared.SeriesStepHour, shared.SeriesStepMinute}
 
 // sampleCountingFuncs answer from every sample in their range, so a rollup's one
@@ -267,7 +323,9 @@ func readPlan(store Store, expr parser.Expr, start, end time.Time, step time.Dur
 			}
 		}
 	}
-	got := store.SeriesResolution(earliestRead(expr, start, end, step), want)
+	// The engine looks back max(DefaultLookback, 2*resolution); the resolution read
+	// is at least want, so the read reaches at least that far back.
+	got := store.SeriesResolution(earliestRead(expr, start, end, step, max(DefaultLookback, 2*time.Duration(want)*time.Second)), want)
 	resolution := time.Duration(got) * time.Second
 	lookback := max(DefaultLookback, 2*resolution)
 
@@ -284,17 +342,17 @@ func readPlan(store Store, expr parser.Expr, start, end time.Time, step time.Dur
 
 // earliestRead is the oldest time any selector of the query reads, with offsets,
 // @ modifiers and subqueries applied the way the engine applies them.
-func earliestRead(expr parser.Expr, start, end time.Time, step time.Duration) time.Time {
+func earliestRead(expr parser.Expr, start, end time.Time, step, lookback time.Duration) time.Time {
 	plan, err := promParser.ParseExpr(expr.String())
 	if err != nil {
-		return start.Add(-DefaultLookback)
+		return start.Add(-lookback)
 	}
 	if plan, err = promql.PreprocessExpr(plan, start, end, step); err != nil {
-		return start.Add(-DefaultLookback)
+		return start.Add(-lookback)
 	}
-	mint, _ := promql.FindMinMaxTime(&parser.EvalStmt{Expr: plan, Start: start, End: end, Interval: step, LookbackDelta: DefaultLookback})
+	mint, _ := promql.FindMinMaxTime(&parser.EvalStmt{Expr: plan, Start: start, End: end, Interval: step, LookbackDelta: lookback})
 	if mint == 0 {
-		return start.Add(-DefaultLookback)
+		return start.Add(-lookback)
 	}
 	return time.UnixMilli(mint)
 }

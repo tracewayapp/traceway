@@ -397,6 +397,65 @@ func TestAHistogramMatcherFindsEitherSpellingOfATag(t *testing.T) {
 	}
 }
 
+func TestANegatedSubqueryReadsTheOppositeExtreme(t *testing.T) {
+	s := memSeries{name: "queue.depth"}
+	for i := 0; i <= 360; i++ {
+		s.samples = append(s.samples, shared.SeriesSample{T: t0.Add(time.Duration(i) * 10 * time.Second).UnixMilli(), V: float64(1 + 4*(i%2))})
+	}
+	store := &memStore{points: []memSeries{s}, resolution: shared.SeriesStepMinute}
+	at := t0.Add(40 * time.Minute)
+	if v := instant(t, store, `max_over_time((-queue_depth)[30m:1m])`, at, nil); len(v) != 1 || v[0].F != -1 {
+		t.Fatalf("the largest of -x is minus the smallest x, -1: %v", v)
+	}
+	if v := instant(t, store, `min_over_time((-(-queue_depth))[30m:1m])`, at, nil); len(v) != 1 || v[0].F != 1 {
+		t.Fatalf("two negations cancel: %v", v)
+	}
+	if v := instant(t, store, `max_over_time(queue_depth[30m:1m])`, at, nil); len(v) != 1 || v[0].F != 5 {
+		t.Fatalf("got %v", v)
+	}
+}
+
+func TestSeriesThatShowTheSameLabelsAreReadAsOne(t *testing.T) {
+	store := &memStore{points: []memSeries{
+		gauge("queue.depth", map[string]string{"zone": ""}, 1),
+		gauge("queue.depth", nil, 3),
+		gauge("queue.depth", map[string]string{"__name__": "other", "zone": "eu"}, 7),
+		counter("http.server.requests", map[string]string{"zone": ""}, 2),
+		counter("http.server.requests", nil, 3),
+	}}
+	at := t0.Add(30 * time.Minute)
+	v := instant(t, store, `queue_depth`, at, nil)
+	if len(v) != 2 {
+		t.Fatalf("want the merged series and the eu one: %v", v)
+	}
+	for _, s := range v {
+		if s.Metric.Get(labels.MetricName) != "queue_depth" {
+			t.Fatalf("a tag named __name__ must not rename the metric: %v", s.Metric)
+		}
+		if s.Metric.Get("zone") == "" && s.F != 2 {
+			t.Fatalf("two gauges at one time are averaged: %v", s)
+		}
+	}
+	if v := instant(t, store, `rate(http_server_requests[5m])`, at, nil); len(v) != 1 || !near(v[0].F, 5) {
+		t.Fatalf("two counters with one label set add up: %v", v)
+	}
+}
+
+func TestHistogramsThatShowTheSameLabelsAddUp(t *testing.T) {
+	store := &memStore{}
+	for minute := 0; minute < 10; minute++ {
+		for _, tags := range []map[string]string{{"host.name": "a", "host_name": ""}, {"host.name": "", "host_name": "a"}} {
+			h := shared.NewHistogram()
+			h.Observe(10, 1)
+			store.histograms = append(store.histograms, memHistogram{name: "lat", tags: tags, at: t0.Add(time.Duration(minute) * time.Minute), hist: h})
+		}
+	}
+	v := instant(t, store, `increase(lat{host_name="a"}[10m])`, t0.Add(10*time.Minute), nil)
+	if len(v) != 1 || v[0].H == nil || v[0].H.Count < 15 {
+		t.Fatalf("both stored series are one series and add up: %v", v)
+	}
+}
+
 func TestNativeHistogramBucketsMatchTheStoredScale(t *testing.T) {
 	h := shared.NewHistogram()
 	h.Observe(3, 1)
@@ -488,7 +547,7 @@ func TestEarliestReadFollowsOffsetsAndAtModifiers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := earliestRead(expr, t0, t0, 0); got.After(tc.before) {
+		if got := earliestRead(expr, t0, t0, 0, DefaultLookback); got.After(tc.before) {
 			t.Fatalf("%s reads from %s, but needs %s", tc.query, got, tc.before)
 		}
 	}

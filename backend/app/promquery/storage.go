@@ -307,6 +307,7 @@ func (q *querier) selectSeries(ctx context.Context, from, to time.Time, step int
 		}
 		return set, nil
 	}
+	set.series = mergeDuplicateSeries(set.series, pick)
 	if len(set.series) > maxSeriesPerSelector {
 		return nil, &LimitError{fmt.Sprintf("the selector %s matches more than %d series; add label matchers", selectorString(matchers), maxSeriesPerSelector)}
 	}
@@ -354,7 +355,7 @@ func (q *querier) selectPoints(ctx context.Context, set *seriesSet, names []stri
 			}
 		}
 		read += len(row.Samples)
-		set.series = append(set.series, &series{lset: lset, floats: row.Samples})
+		set.series = append(set.series, &series{lset: lset, floats: row.Samples, counter: q.counters[row.Name]})
 	}
 	q.spend(read)
 	return nil
@@ -480,6 +481,136 @@ func histogramGroupTags(keys []string, groupKey string) map[string]string {
 	return tags
 }
 
+// mergeDuplicateSeries joins stored series that show the same label set, which
+// the engine refuses ("vector cannot contain metrics with the same labelset"):
+// two tag sets that differ only by an empty value ({a:""} and {}, as Prometheus
+// has no empty labels), or by two tags whose names escape to one label. Prometheus
+// would have stored them as one series, so they are read as one. Counters and
+// histograms are running totals, so they are added up, each carrying its last
+// value forward; gauges are interleaved, and two samples at one time are combined
+// the way the read picked its rollup value.
+func mergeDuplicateSeries(all []*series, pick shared.SeriesPick) []*series {
+	byKey := make(map[string][]*series, len(all))
+	order := make([]string, 0, len(all))
+	for _, s := range all {
+		key := s.lset.String()
+		if s.hists != nil {
+			key += "\x00h"
+		}
+		if _, ok := byKey[key]; !ok {
+			order = append(order, key)
+		}
+		byKey[key] = append(byKey[key], s)
+	}
+	if len(order) == len(all) {
+		return all
+	}
+	out := make([]*series, 0, len(order))
+	for _, key := range order {
+		group := byKey[key]
+		switch {
+		case len(group) == 1:
+			out = append(out, group[0])
+		case group[0].hists != nil:
+			out = append(out, &series{lset: group[0].lset, hists: sumHistograms(group)})
+		case group[0].counter:
+			out = append(out, &series{lset: group[0].lset, floats: sumCounters(group), counter: true})
+		default:
+			out = append(out, &series{lset: group[0].lset, floats: interleaveGauges(group, pick)})
+		}
+	}
+	return out
+}
+
+func sumCounters(group []*series) []shared.SeriesSample {
+	var times []int64
+	for _, s := range group {
+		for _, p := range s.floats {
+			times = append(times, p.T)
+		}
+	}
+	slices.Sort(times)
+	times = slices.Compact(times)
+	next := make([]int, len(group))
+	last := make([]float64, len(group))
+	out := make([]shared.SeriesSample, 0, len(times))
+	for _, t := range times {
+		sum := 0.0
+		for i, s := range group {
+			for next[i] < len(s.floats) && s.floats[next[i]].T <= t {
+				last[i] = s.floats[next[i]].V
+				next[i]++
+			}
+			sum += last[i]
+		}
+		out = append(out, shared.SeriesSample{T: t, V: sum})
+	}
+	return out
+}
+
+func interleaveGauges(group []*series, pick shared.SeriesPick) []shared.SeriesSample {
+	type acc struct {
+		v float64
+		n int
+	}
+	at := map[int64]*acc{}
+	for _, s := range group {
+		for _, p := range s.floats {
+			a, ok := at[p.T]
+			switch {
+			case !ok:
+				at[p.T] = &acc{v: p.V, n: 1}
+			case pick == shared.SeriesPickMax:
+				a.v = max(a.v, p.V)
+			case pick == shared.SeriesPickMin:
+				a.v = min(a.v, p.V)
+			default:
+				a.v += p.V
+				a.n++
+			}
+		}
+	}
+	out := make([]shared.SeriesSample, 0, len(at))
+	for t, a := range at {
+		out = append(out, shared.SeriesSample{T: t, V: a.v / float64(a.n)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].T < out[j].T })
+	return out
+}
+
+func sumHistograms(group []*series) []histPoint {
+	var times []int64
+	for _, s := range group {
+		for _, p := range s.hists {
+			times = append(times, p.t)
+		}
+	}
+	slices.Sort(times)
+	times = slices.Compact(times)
+	next := make([]int, len(group))
+	last := make([]*histogram.FloatHistogram, len(group))
+	out := make([]histPoint, 0, len(times))
+	for _, t := range times {
+		var sum *histogram.FloatHistogram
+		for i, s := range group {
+			for next[i] < len(s.hists) && s.hists[next[i]].t <= t {
+				last[i] = s.hists[next[i]].h
+				next[i]++
+			}
+			if last[i] == nil {
+				continue
+			}
+			if sum == nil {
+				sum = last[i].Copy()
+			} else if added, _, _, err := sum.Add(last[i]); err == nil {
+				sum = added
+			}
+		}
+		out = append(out, histPoint{t: t, h: sum})
+	}
+	return out
+}
+
 func (q *querier) seriesLabels(name string, tags map[string]string) labels.Labels {
 	keys := make([]string, 0, len(tags))
 	for key, value := range tags {
@@ -491,10 +622,11 @@ func (q *querier) seriesLabels(name string, tags map[string]string) labels.Label
 	b := labels.NewScratchBuilder(len(keys) + 1)
 	b.Add(labels.MetricName, q.refs.metricName(name))
 	// A tag spelled exactly as the label goes first, so a stored host_name is the
-	// host_name label even when host.name is stored too.
-	seen := map[string]bool{}
+	// host_name label even when host.name is stored too. A tag named __name__
+	// cannot replace the metric name.
+	seen := map[string]bool{labels.MetricName: true}
 	for _, key := range keys {
-		if slices.Contains(q.refs.labelNames(key), key) {
+		if !seen[key] && slices.Contains(q.refs.labelNames(key), key) {
 			seen[key] = true
 			b.Add(key, tags[key])
 		}
@@ -589,6 +721,8 @@ type series struct {
 	lset   labels.Labels
 	floats []shared.SeriesSample
 	hists  []histPoint
+	// counter marks floats that only grow, which are added up when merged.
+	counter bool
 }
 
 func (s *series) Labels() labels.Labels { return s.lset }

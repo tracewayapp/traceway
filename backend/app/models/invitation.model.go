@@ -30,6 +30,16 @@ type InvitationWithInviter struct {
 	CreatedAt      time.Time  `json:"createdAt"`
 }
 
+type PendingInvitation struct {
+	Id               int       `json:"id"`
+	OrganizationId   int       `json:"organizationId"`
+	OrganizationName string    `json:"organizationName" lit:"organization_name"`
+	InviterName      string    `json:"inviterName" lit:"inviter_name"`
+	Role             string    `json:"role"`
+	ExpiresAt        time.Time `json:"expiresAt"`
+	CreatedAt        time.Time `json:"createdAt"`
+}
+
 type InviteUserRequest struct {
 	Email string `json:"email" binding:"required,email"`
 	Role  string `json:"role" binding:"required,oneof=admin user readonly"`

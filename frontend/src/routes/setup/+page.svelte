@@ -3,7 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
-	import { ArrowLeft, Check, LogOut, Plus } from '@lucide/svelte';
+	import { ArrowLeft, Check, LogOut, Plus, RotateCw } from '@lucide/svelte';
+	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import * as Select from '$lib/components/ui/select';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -14,6 +15,13 @@
 	import { api } from '$lib/api';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import SetupProjectsStep from '$lib/components/setup/setup-projects-step.svelte';
+	import PendingInvitations from '$lib/components/invitations/pending-invitations.svelte';
+	import {
+		loadPendingInvitations,
+		type JoinedOrganization,
+		type PendingInvitation
+	} from '$lib/components/invitations/pending-invitations';
+	import { defaultAuthenticatedPath, gotoHref } from '$lib/utils/navigation';
 
 	import { setupOrganization } from './entry';
 
@@ -41,7 +49,29 @@
 
 	// The cached organization list can be stale after a mid-session removal.
 	let created = false;
+	let invitations = $state<PendingInvitation[]>([]);
+	let canCreateOrganization = $state(true);
+	let invitationsStatus = $state<'loading' | 'ready' | 'failed'>('loading');
+	let invitationsError = $state('');
+
+	// The choice waits for the lookup, so an invited user sees the invitation
+	// before the button that would start a second organization.
+	async function loadInvitations() {
+		invitationsStatus = 'loading';
+		invitationsError = '';
+		try {
+			const mine = await loadPendingInvitations();
+			invitations = mine.invitations;
+			canCreateOrganization = mine.canCreateOrganization;
+			invitationsStatus = 'ready';
+		} catch (e) {
+			invitationsError = getErrorMessage(e, 'Failed to load your invitations');
+			invitationsStatus = 'failed';
+		}
+	}
+
 	onMount(async () => {
+		loadInvitations();
 		try {
 			const bundle = (await api.get('/me/login-bundle')) as {
 				organizations?: UserOrganizationResponse[];
@@ -85,6 +115,14 @@
 		}
 	}
 
+	function handleJoined(joined: JoinedOrganization) {
+		created = true;
+		authState.setOrganizations(joined.organizations);
+		projectsState.setProjects(joined.projects);
+		toast.success('Successfully joined the Organization', { position: 'top-center' });
+		gotoHref(defaultAuthenticatedPath(joined.organizations, joined.projects));
+	}
+
 	function handleLogout() {
 		authState.logout('explicit');
 		projectsState.clear();
@@ -93,21 +131,65 @@
 
 <div class="mx-auto w-full max-w-2xl space-y-6">
 	{#if hasNoOrganizations}
-		{#if step === 'choice'}
+		{#if step === 'choice' && invitationsStatus === 'loading'}
+			<div class="flex justify-center py-12">
+				<LoadingCircle size="lg" />
+			</div>
+		{:else if step === 'choice' && invitations.length > 0}
 			<div>
-				<h1 class="text-2xl font-bold">You're not in an organization</h1>
+				<h1 class="text-2xl font-bold">You've been invited</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
-					Looks like you are not part of any organizations. Would you like to register for one? If
-					you were removed from one, an admin can also invite you back — logging out and returning
-					once the invitation arrives keeps you in that organization rather than starting a second.
+					Join an organization that invited you, or create a new one.
 				</p>
 			</div>
 
+			<PendingInvitations {invitations} onjoined={handleJoined} />
+
 			<div class="flex flex-wrap gap-2">
-				<Button variant="success" onclick={() => (step = 'organization')}>
-					<Plus class="mr-2 size-4" />
-					New Organization
+				{#if canCreateOrganization}
+					<Button variant="outline" onclick={() => (step = 'organization')}>
+						<Plus class="mr-2 size-4" />
+						New Organization
+					</Button>
+				{/if}
+				<Button variant="outline" onclick={handleLogout}>
+					<LogOut class="mr-2 size-4" />
+					Log out
 				</Button>
+			</div>
+		{:else if step === 'choice'}
+			<div>
+				<h1 class="text-2xl font-bold">You're not in an organization</h1>
+				<p class="mt-1 text-sm text-muted-foreground">
+					{#if canCreateOrganization}
+						Looks like you are not part of any organizations. Would you like to register for one? If
+						you were removed from one, an admin can also invite you back — logging out and returning
+						once the invitation arrives keeps you in that organization rather than starting a
+						second.
+					{:else}
+						Looks like you are not part of any organizations. Ask an admin to invite you, then open
+						the link in the invitation email.
+					{/if}
+				</p>
+			</div>
+
+			{#if invitationsStatus === 'failed'}
+				<div class="space-y-2">
+					<ErrorAlert error={invitationsError} />
+					<Button variant="outline" size="sm" onclick={loadInvitations}>
+						<RotateCw class="mr-2 size-4" />
+						Check for invitations again
+					</Button>
+				</div>
+			{/if}
+
+			<div class="flex flex-wrap gap-2">
+				{#if canCreateOrganization}
+					<Button variant="success" onclick={() => (step = 'organization')}>
+						<Plus class="mr-2 size-4" />
+						New Organization
+					</Button>
+				{/if}
 				<Button variant="outline" onclick={handleLogout}>
 					<LogOut class="mr-2 size-4" />
 					Log out

@@ -60,17 +60,44 @@ func (r *invitationRepository) FindByOrganization(tx *sql.Tx, organizationId int
 	)
 }
 
-func (r *invitationRepository) Update(tx *sql.Tx, invitation *models.Invitation) error {
-	return lit.UpdateNamed[models.Invitation](
-		tx,
-		invitation,
-		"id = :id",
-		lit.P{"id": invitation.Id},
+// MarkAccepted moves a pending invitation to accepted and reports whether it
+// did. A revoke or a second accept that got there first leaves no pending row,
+// so the caller must refuse the join instead of granting a membership for an
+// invitation that no longer exists.
+func (r *invitationRepository) MarkAccepted(tx *sql.Tx, id int) (bool, error) {
+	q, a, err := lit.ParseNamedQuery(
+		db.Driver,
+		"UPDATE invitations SET status = 'accepted', accepted_at = :now WHERE id = :id AND status = 'pending'",
+		lit.P{"now": time.Now().UTC(), "id": id},
 	)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(q, a...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
-func (r *invitationRepository) Delete(tx *sql.Tx, id int) error {
-	return lit.DeleteNamed(db.Driver, tx, "DELETE FROM invitations WHERE id = :id", lit.P{"id": id})
+// DeletePending revokes an invitation only while nobody has accepted it, so an
+// admin is told when the invitation already granted a membership.
+func (r *invitationRepository) DeletePending(tx *sql.Tx, id int) (bool, error) {
+	q, a, err := lit.ParseNamedQuery(
+		db.Driver,
+		"DELETE FROM invitations WHERE id = :id AND status = 'pending'",
+		lit.P{"id": id},
+	)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(q, a...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (r *invitationRepository) HasPendingInvitation(tx *sql.Tx, email string, organizationId int) (bool, error) {
@@ -94,6 +121,21 @@ func (r *invitationRepository) FindById(tx *sql.Tx, id int) (*models.Invitation,
 		FROM invitations
 		WHERE id = :id`,
 		lit.P{"id": id},
+	)
+}
+
+// FindPendingByEmail leaves expiry to the caller: expires_at is TEXT on SQLite
+// and a timestamp on PostgreSQL, so a bound time does not compare alike on both.
+func (r *invitationRepository) FindPendingByEmail(tx *sql.Tx, email string) ([]*models.PendingInvitation, error) {
+	return lit.SelectNamed[models.PendingInvitation](
+		tx,
+		`SELECT i.id, i.organization_id, o.name as organization_name, u.name as inviter_name, i.role, i.expires_at, i.created_at
+		FROM invitations i
+		JOIN organizations o ON i.organization_id = o.id
+		JOIN users u ON i.invited_by = u.id
+		WHERE LOWER(i.email) = LOWER(:email) AND i.status = 'pending'
+		ORDER BY i.created_at DESC`,
+		lit.P{"email": email},
 	)
 }
 

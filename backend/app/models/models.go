@@ -35,6 +35,7 @@ func Init(driver lit.Driver) {
 	lit.RegisterModel[MemberProjectRole](driver)
 	lit.RegisterModel[Invitation](driver)
 	lit.RegisterModel[InvitationWithInviter](driver)
+	lit.RegisterModel[PendingInvitation](driver)
 	lit.RegisterModel[UserOrganizationResponse](driver)
 	lit.RegisterModel[AgentGrantOrganization](driver)
 	lit.RegisterModel[CountResult](driver)

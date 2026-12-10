@@ -15,6 +15,7 @@ type User struct {
 	PasswordResetRequestedAt *time.Time `json:"-"`
 	OauthProvider            *string    `json:"-"`
 	OauthUserId              *string    `json:"-"`
+	EmailVerifiedAt          *time.Time `json:"-"`
 	AvatarUrl                *string    `json:"avatarUrl,omitempty"`
 }
 

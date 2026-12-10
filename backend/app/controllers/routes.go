@@ -202,6 +202,8 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.POST("/login", middleware.RateLimitPerIP(10, time.Minute), middleware.BufferAuthBody, middleware.Transactional, AuthController.Login)
 	router.POST("/register", middleware.RateLimitPerIP(10, time.Minute), middleware.BufferAuthBody, middleware.Transactional, AuthController.Register)
 	router.GET("/me/login-bundle", middleware.UseAppAuth, middleware.Transactional, AuthController.LoginBundle)
+	router.GET("/me/invitations", middleware.UseAppAuth, middleware.Transactional, InvitationController.ListMine)
+	router.POST("/me/invitations/:id/accept", middleware.UseAppAuth, middleware.Transactional, InvitationController.AcceptMine)
 	router.GET("/me/preferences", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.Get)
 	router.PUT("/me/preferences/span-viewer", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.PutSpanViewer)
 

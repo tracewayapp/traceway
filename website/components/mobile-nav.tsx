@@ -89,7 +89,7 @@ export function MobileNav({
               onClick={() => setOpen(false)}
               className="btn btn-accent w-full phone-landscape:flex-1 justify-center"
             >
-              Start for free
+              Get started
             </Link>
             <Link
               href="https://cloud.tracewayapp.com/login"

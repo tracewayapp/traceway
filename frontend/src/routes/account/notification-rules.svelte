@@ -10,6 +10,7 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
 	import { type ContactMethod, type UserNotificationRuleStep } from '$lib/state/oncall.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface StepDraft {
 		contactMethodId: number | null;
@@ -42,7 +43,7 @@
 		} catch (e: unknown) {
 			// Never render a failed load as "no steps": saving from that state
 			// would wipe the chains the server still holds.
-			loadError = e instanceof Error ? e.message : 'Failed to load notification rules';
+			loadError = e instanceof Error ? e.message : m.account_nr_error_load();
 			methods = [];
 			highSteps = [];
 			lowSteps = [];
@@ -61,38 +62,42 @@
 	function methodLabel(method: ContactMethod): string {
 		const config = method.config || {};
 		if (method.methodType === 'email') {
-			return `Email (${config.email || 'account'})`;
+			return m.account_nr_method_email({
+				target: config.email || m.account_nr_method_email_account()
+			});
 		}
 		if (method.methodType === 'slack') {
 			try {
-				return `Slack (${new URL(config.webhookUrl).host})`;
+				return m.account_nr_method_slack({ target: new URL(config.webhookUrl).host });
 			} catch {
-				return 'Slack (webhook)';
+				return m.account_nr_method_slack({ target: m.account_nr_method_slack_webhook() });
 			}
 		}
 		if (method.methodType === 'pushover') {
 			const key = config.userKey || '';
-			return `Pushover (${key.length > 4 ? `${key.slice(0, 4)}…` : key || '—'})`;
+			return m.account_nr_method_pushover({
+				target: key.length > 4 ? `${key.slice(0, 4)}…` : key || '—'
+			});
 		}
 		if (method.methodType === 'telegram') {
-			return `Telegram (chat ${config.chatId || '—'})`;
+			return m.account_nr_method_telegram({ target: config.chatId || '—' });
 		}
 		if (method.methodType === 'sms') {
-			return `SMS ${config.phoneNumber || ''}`.trim();
+			return m.account_nr_method_sms({ target: config.phoneNumber || '' }).trim();
 		}
 		return method.methodType;
 	}
 
 	function methodUnavailable(method: ContactMethod): string {
-		if (method.methodType === 'sms' && !method.verified) return '(verify first)';
-		if (!method.enabled) return '(disabled)';
+		if (method.methodType === 'sms' && !method.verified) return m.account_nr_verify_first();
+		if (!method.enabled) return m.account_nr_disabled();
 		return '';
 	}
 
 	function selectedLabel(step: StepDraft): string {
-		if (step.contactMethodId === null) return 'Select a method...';
-		const method = methods.find((m) => m.id === step.contactMethodId);
-		if (!method) return `Method #${step.contactMethodId}`;
+		if (step.contactMethodId === null) return m.account_nr_select_method();
+		const method = methods.find((item) => item.id === step.contactMethodId);
+		if (!method) return m.account_nr_method_fallback({ id: step.contactMethodId });
 		const unavailable = methodUnavailable(method);
 		return unavailable ? `${methodLabel(method)} ${unavailable}` : methodLabel(method);
 	}
@@ -132,9 +137,9 @@
 			});
 			highSteps = toDrafts(res.high);
 			lowSteps = toDrafts(res.low);
-			toast.success('Successfully updated the Notification Rules', { position: 'top-center' });
+			toast.success(m.account_nr_toast_updated(), { position: 'top-center' });
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to update notification rules';
+			error = e instanceof Error ? e.message : m.account_nr_error_update();
 		} finally {
 			saving = false;
 		}
@@ -146,14 +151,14 @@
 		<h3 class="text-sm font-medium">{title}</h3>
 		{#if steps.length === 0}
 			<p class="text-sm text-muted-foreground">
-				No steps — all your contact methods are notified immediately.
+				{m.account_nr_no_steps()}
 			</p>
 		{/if}
 		<div class="space-y-2">
 			{#each steps as step, index (index)}
 				<div class="flex flex-wrap items-center gap-2 rounded-md border p-2">
 					<span class="text-sm text-muted-foreground">{index + 1}.</span>
-					<span class="text-sm">Notify</span>
+					<span class="text-sm">{m.account_nr_step_notify()}</span>
 					<Select.Root
 						type="single"
 						value={step.contactMethodId !== null ? String(step.contactMethodId) : undefined}
@@ -176,22 +181,22 @@
 							{/each}
 						</Select.Content>
 					</Select.Root>
-					<span class="text-sm">after</span>
+					<span class="text-sm">{m.account_nr_step_after()}</span>
 					<Input
 						type="number"
 						min={0}
 						max={120}
 						class="w-20"
-						aria-label="Delay in minutes"
+						aria-label={m.account_nr_delay_aria()}
 						bind:value={step.delayMinutes}
 					/>
-					<span class="text-sm">minutes</span>
+					<span class="text-sm">{m.account_nr_step_minutes()}</span>
 					<div class="ml-auto flex gap-1">
 						<Button
 							variant="ghost"
 							size="icon"
 							type="button"
-							title="Move up"
+							title={m.account_nr_move_up()}
 							disabled={index === 0}
 							onclick={() => setSteps(moveStep(steps, index, -1))}
 						>
@@ -201,7 +206,7 @@
 							variant="ghost"
 							size="icon"
 							type="button"
-							title="Move down"
+							title={m.account_nr_move_down()}
 							disabled={index === steps.length - 1}
 							onclick={() => setSteps(moveStep(steps, index, 1))}
 						>
@@ -211,7 +216,7 @@
 							variant="ghost"
 							size="icon"
 							type="button"
-							title="Remove step"
+							title={m.account_nr_remove_step()}
 							onclick={() => setSteps(removeStep(steps, index))}
 						>
 							<Trash2 class="h-4 w-4" />
@@ -227,14 +232,14 @@
 			disabled={steps.length >= 10}
 			onclick={() => setSteps(addStep(steps))}
 		>
-			<Plus class="mr-1 h-3 w-3" /> Add step
+			<Plus class="mr-1 h-3 w-3" />
+			{m.account_nr_add_step()}
 		</Button>
 	</div>
 {/snippet}
 
 <p class="text-sm text-muted-foreground">
-	When a page targets you, these steps run for its urgency until you acknowledge. With no steps, all
-	your contact methods are notified immediately.
+	{m.account_nr_intro()}
 </p>
 
 {#if loading}
@@ -245,13 +250,13 @@
 	<div class="space-y-6">
 		<ErrorAlert {error} />
 
-		{@render chain('High urgency', highSteps, (next) => (highSteps = next))}
-		{@render chain('Low urgency', lowSteps, (next) => (lowSteps = next))}
+		{@render chain(m.account_nr_high_urgency(), highSteps, (next) => (highSteps = next))}
+		{@render chain(m.account_nr_low_urgency(), lowSteps, (next) => (lowSteps = next))}
 
 		<div>
 			<Button onclick={handleSubmit} disabled={saving}>
 				<Check class="mr-2 h-4 w-4" />
-				{saving ? 'Updating...' : 'Update Notification Rules'}
+				{saving ? m.account_updating() : m.account_nr_update_button()}
 			</Button>
 		</div>
 	</div>

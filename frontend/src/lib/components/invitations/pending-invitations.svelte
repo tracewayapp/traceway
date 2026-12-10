@@ -8,6 +8,7 @@
 		type JoinedOrganization,
 		type PendingInvitation
 	} from './pending-invitations';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		invitations,
@@ -26,7 +27,7 @@
 		try {
 			onjoined(await acceptPendingInvitation(invitation.id));
 		} catch (e) {
-			error = getErrorMessage(e, 'Failed to accept the invitation');
+			error = getErrorMessage(e, m.auth_invitations_accept_failed());
 		} finally {
 			acceptingId = null;
 		}
@@ -43,7 +44,10 @@
 					<div class="min-w-0">
 						<p class="truncate font-medium">{invitation.organizationName}</p>
 						<p class="text-sm text-muted-foreground">
-							{invitation.inviterName} invited you as {invitation.role}
+							{m.auth_invitations_invited_as({
+								inviter: invitation.inviterName,
+								role: invitation.role
+							})}
 						</p>
 					</div>
 				</div>
@@ -54,7 +58,9 @@
 					onclick={() => accept(invitation)}
 				>
 					<Check class="mr-2 size-4" />
-					{acceptingId === invitation.id ? 'Joining...' : 'Join Organization'}
+					{acceptingId === invitation.id
+						? m.auth_invitations_joining()
+						: m.auth_invitations_join_btn()}
 				</Button>
 			</li>
 		{/each}

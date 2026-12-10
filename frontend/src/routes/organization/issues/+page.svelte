@@ -33,6 +33,7 @@
 		handleSortClick,
 		type SortDirection
 	} from '$lib/utils/sort-storage';
+	import * as m from '$lib/paraglide/messages';
 
 	interface OrgIssueRow {
 		exceptionHash: string;
@@ -117,7 +118,7 @@
 			partial = response.partial === true;
 		} catch (e) {
 			if (generation !== loadGeneration) return;
-			error = getErrorMessage(e) || 'Failed to load issues';
+			error = getErrorMessage(e) || m.org_issues_error_load();
 		} finally {
 			if (generation === loadGeneration) loading = false;
 		}
@@ -202,10 +203,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader
-		title="Issues"
-		description="Issues from every project in the selected range, with the project each belongs to."
-	>
+	<PageHeader title={m.org_issues_title()} description={m.org_issues_desc()}>
 		{#snippet trailing()}
 			{#if !loading && !error}
 				<CountPill count={total} />
@@ -225,12 +223,12 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search issues..."
+		searchPlaceholder={m.org_issues_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="issues"
+		noun={m.org_issues_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		{#if partial}
@@ -257,24 +255,24 @@
 					</Table.Body>
 				{:else if issues.length === 0}
 					<Table.Body>
-						<TableEmptyState colspan={5} message="No issues found in the selected range." />
+						<TableEmptyState colspan={5} message={m.org_issues_empty()} />
 					</Table.Body>
 				{:else}
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Issue"
-								tooltip="The error message or exception that occurred"
+								label={m.org_issues_col_issue()}
+								tooltip={m.org_issues_col_issue_tooltip()}
 							/>
-							<TracewayTableHeader label="Project" class="w-[180px]" />
+							<TracewayTableHeader label={m.org_issues_col_project()} class="w-[180px]" />
 							<TracewayTableHeader
-								label="Trend"
-								tooltip="Hourly occurrence pattern over the last 24h"
+								label={m.org_issues_col_trend()}
+								tooltip={m.org_issues_col_trend_tooltip()}
 								class="w-[190px]"
 							/>
 							<TracewayTableHeader
-								label="Events"
-								tooltip="Total number of times this issue occurred in the selected range"
+								label={m.org_issues_col_events()}
+								tooltip={m.org_issues_col_events_tooltip()}
 								align="right"
 								class="w-[90px]"
 								sortField="count"
@@ -283,8 +281,8 @@
 								onSort={handleSort}
 							/>
 							<TracewayTableHeader
-								label="Last seen"
-								tooltip="When this issue last occurred"
+								label={m.org_issues_col_last_seen()}
+								tooltip={m.org_issues_col_last_seen_tooltip()}
 								class="w-[180px]"
 								sortField="last_seen"
 								currentSortField={sortField}
@@ -339,7 +337,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="issue"
+			itemLabel={m.org_issues_item_label()}
 		/>
 	</FilterBar>
 </div>

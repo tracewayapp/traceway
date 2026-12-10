@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getErrorMessage } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
 	import {
@@ -220,7 +221,7 @@
 			totalPages = response.pagination.totalPages;
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.ai_failed_to_load_data();
 		} finally {
 			loading = false;
 		}
@@ -248,7 +249,7 @@
 		loadData(false);
 	}
 
-	const filterFields: FilterField[] = [rootField('calls')];
+	const filterFields = $derived<FilterField[]>([rootField(m.ai_calls_noun())]);
 	const filterValues = $derived({ rootFilter });
 	const timeRangeLabel = $derived(describeTimeRange(selectedPreset));
 
@@ -275,7 +276,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="AI Traces">
+	<PageHeader title={m.ai_traces_title()}>
 		{#snippet actions()}
 			<TimeRangePicker
 				bind:fromDate
@@ -292,12 +293,12 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search traces..."
+		searchPlaceholder={m.ai_traces_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="AI traces"
+		noun={m.ai_traces_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		<!-- AI Traces Table -->
@@ -323,18 +324,18 @@
 					</Table.Body>
 				{:else if traces.length === 0}
 					<Table.Body>
-						<TableEmptyState
-							colspan={7}
-							message="No AI trace data available for your search parameters"
-						/>
+						<TableEmptyState colspan={7} message={m.ai_traces_empty()} />
 					</Table.Body>
 				{:else}
 					<Table.Header>
 						<Table.Row>
-							<TracewayTableHeader label="Trace Name" tooltip="The AI agent or workflow name" />
 							<TracewayTableHeader
-								label="Calls"
-								tooltip="Total number of AI calls"
+								label={m.ai_col_trace_name()}
+								tooltip={m.ai_col_trace_name_tooltip()}
+							/>
+							<TracewayTableHeader
+								label={m.ai_col_calls()}
+								tooltip={m.ai_col_calls_tooltip()}
 								sortField="count"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -342,8 +343,8 @@
 								class="w-[80px]"
 							/>
 							<TracewayTableHeader
-								label="Typical"
-								tooltip="Median duration (P50)"
+								label={m.ai_col_typical()}
+								tooltip={m.ai_col_typical_tooltip()}
 								sortField="p50_duration"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -351,8 +352,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Slow"
-								tooltip="95th percentile duration"
+								label={m.ai_col_slow()}
+								tooltip={m.ai_col_slow_tooltip()}
 								sortField="p95_duration"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -360,8 +361,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Total Tokens"
-								tooltip="Total tokens consumed"
+								label={m.ai_col_total_tokens()}
+								tooltip={m.ai_col_total_tokens_tooltip()}
 								sortField="total_tokens"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -369,8 +370,8 @@
 								class="w-[110px]"
 							/>
 							<TracewayTableHeader
-								label="Total Cost"
-								tooltip="Total cost across all calls"
+								label={m.ai_col_total_cost()}
+								tooltip={m.ai_col_total_cost_tooltip()}
 								sortField="total_cost"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -378,8 +379,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Last Seen"
-								tooltip="When the last call occurred"
+								label={m.ai_col_last_seen()}
+								tooltip={m.ai_col_last_seen_tooltip()}
 								sortField="last_seen"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -438,7 +439,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="trace"
+			itemLabel={m.ai_item_trace()}
 		/>
 	</FilterBar>
 </div>

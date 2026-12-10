@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { onMount } from 'svelte';
 	import { DateTime } from 'luxon';
 	import { Button } from '$lib/components/ui/button';
@@ -32,29 +33,29 @@
 	let loading = $state(false);
 	let error = $state('');
 
-	const dayOptions = [
-		{ value: 1, label: 'Monday' },
-		{ value: 2, label: 'Tuesday' },
-		{ value: 3, label: 'Wednesday' },
-		{ value: 4, label: 'Thursday' },
-		{ value: 5, label: 'Friday' },
-		{ value: 6, label: 'Saturday' },
-		{ value: 7, label: 'Sunday' }
-	];
+	const dayOptions = $derived([
+		{ value: 1, label: m.oncall_day_monday() },
+		{ value: 2, label: m.oncall_day_tuesday() },
+		{ value: 3, label: m.oncall_day_wednesday() },
+		{ value: 4, label: m.oncall_day_thursday() },
+		{ value: 5, label: m.oncall_day_friday() },
+		{ value: 6, label: m.oncall_day_saturday() },
+		{ value: 7, label: m.oncall_day_sunday() }
+	]);
 
-	const rotationOptions = [
-		{ value: 'daily', label: 'Daily' },
-		{ value: 'weekly', label: 'Weekly' },
-		{ value: 'custom', label: 'Custom interval' }
-	];
+	const rotationOptions = $derived([
+		{ value: 'daily', label: m.oncall_rotation_daily() },
+		{ value: 'weekly', label: m.oncall_rotation_weekly() },
+		{ value: 'custom', label: m.oncall_rotation_custom() }
+	]);
 
 	function dayLabel(day: number | undefined): string {
-		return dayOptions.find((d) => d.value === day)?.label ?? 'Select day';
+		return dayOptions.find((d) => d.value === day)?.label ?? m.oncall_select_day();
 	}
 
 	function memberLabel(userId: number): string {
 		const member = members.find((m) => m.id === userId);
-		return member ? member.name || member.email : `User #${userId}`;
+		return member ? member.name || member.email : m.oncall_user_fallback({ id: String(userId) });
 	}
 
 	// Today in the schedule's timezone, so the default rotation phase isn't off
@@ -69,7 +70,7 @@
 		layers = [
 			...layers,
 			{
-				name: `Layer ${layers.length + 1}`,
+				name: m.oncall_layer_default_name({ index: String(layers.length + 1) }),
 				rotationType: 'weekly',
 				handoffTime: '09:00',
 				handoffDay: 1,
@@ -149,10 +150,10 @@
 				timezone: schedule.timezone,
 				definition: { schemaVersion: 1, layers: cleaned }
 			});
-			toast.success('Successfully updated the Schedule', { position: 'top-center' });
+			toast.success(m.oncall_schedule_updated_toast(), { position: 'top-center' });
 			onSaved();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to save layers';
+			error = e instanceof Error ? e.message : m.oncall_layers_save_failed();
 		} finally {
 			loading = false;
 		}
@@ -170,10 +171,9 @@
 
 <div class="space-y-4 rounded-md border bg-muted/30 p-4">
 	<div class="space-y-1">
-		<h3 class="text-sm font-medium">Layers</h3>
+		<h3 class="text-sm font-medium">{m.oncall_layers_heading()}</h3>
 		<p class="text-xs text-muted-foreground">
-			Later layers take precedence over earlier ones. If a handoff falls inside a restriction
-			window, the person changes mid-window.
+			{m.oncall_layers_help()}
 		</p>
 	</div>
 
@@ -182,7 +182,11 @@
 	{#each layers as layer, layerIndex (layerIndex)}
 		<div class="space-y-3 rounded-md border bg-background p-3">
 			<div class="flex items-center gap-2">
-				<Input bind:value={layer.name} placeholder="Layer name" class="max-w-56" />
+				<Input
+					bind:value={layer.name}
+					placeholder={m.oncall_layer_name_placeholder()}
+					class="max-w-56"
+				/>
 				<div class="flex-1"></div>
 				<Button
 					variant="ghost"
@@ -206,7 +210,7 @@
 					variant="ghost"
 					size="icon"
 					class="h-7 w-7"
-					title="Remove layer"
+					title={m.oncall_remove_layer()}
 					onclick={() => removeLayer(layerIndex)}
 				>
 					<Trash2 class="h-4 w-4" />
@@ -215,7 +219,7 @@
 
 			<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
 				<div class="space-y-1">
-					<Label class="text-xs">Rotation</Label>
+					<Label class="text-xs">{m.oncall_field_rotation()}</Label>
 					<Select.Root
 						type="single"
 						value={layer.rotationType}
@@ -234,12 +238,12 @@
 					</Select.Root>
 				</div>
 				<div class="space-y-1">
-					<Label class="text-xs">Handoff time</Label>
+					<Label class="text-xs">{m.oncall_field_handoff_time()}</Label>
 					<TimePicker bind:value={layer.handoffTime} />
 				</div>
 				{#if layer.rotationType === 'weekly'}
 					<div class="space-y-1">
-						<Label class="text-xs">Handoff day</Label>
+						<Label class="text-xs">{m.oncall_field_handoff_day()}</Label>
 						<Select.Root
 							type="single"
 							value={layer.handoffDay !== undefined ? String(layer.handoffDay) : undefined}
@@ -257,18 +261,18 @@
 					</div>
 				{:else if layer.rotationType === 'custom'}
 					<div class="space-y-1">
-						<Label class="text-xs">Interval (days)</Label>
+						<Label class="text-xs">{m.oncall_field_interval_days()}</Label>
 						<Input type="number" min={1} bind:value={layer.intervalDays} />
 					</div>
 				{/if}
 				<div class="space-y-1">
-					<Label class="text-xs">Rotation start</Label>
+					<Label class="text-xs">{m.oncall_field_rotation_start()}</Label>
 					<DatePicker bind:value={layer.rotationStart} />
 				</div>
 			</div>
 
 			<div class="space-y-1">
-				<Label class="text-xs">Members (rotation order)</Label>
+				<Label class="text-xs">{m.oncall_field_members_order()}</Label>
 				{#each layer.userIds as userId, memberIndex (memberIndex)}
 					<div class="flex items-center gap-2">
 						<span class="w-5 text-xs text-muted-foreground">{memberIndex + 1}.</span>
@@ -301,7 +305,7 @@
 						</Button>
 					</div>
 				{:else}
-					<p class="text-xs text-muted-foreground">No members in this layer yet.</p>
+					<p class="text-xs text-muted-foreground">{m.oncall_layer_no_members()}</p>
 				{/each}
 				{#if members.filter((m) => !layer.userIds.includes(m.id)).length > 0}
 					<Select.Root
@@ -311,7 +315,7 @@
 							if (val) addLayerMember(layer, Number(val));
 						}}
 					>
-						<Select.Trigger class="w-64">Add member...</Select.Trigger>
+						<Select.Trigger class="w-64">{m.oncall_add_member_placeholder()}</Select.Trigger>
 						<Select.Content>
 							{#each members.filter((m) => !layer.userIds.includes(m.id)) as member (member.id)}
 								<Select.Item value={String(member.id)}>
@@ -324,7 +328,7 @@
 			</div>
 
 			<div class="space-y-1">
-				<Label class="text-xs">Restrictions</Label>
+				<Label class="text-xs">{m.oncall_field_restrictions()}</Label>
 				{#each layer.restrictions as restriction, restrictionIndex (restrictionIndex)}
 					<div class="flex flex-wrap items-center gap-2">
 						<Select.Root
@@ -335,11 +339,13 @@
 							}}
 						>
 							<Select.Trigger class="w-28">
-								{restriction.type === 'daily' ? 'Daily' : 'Weekly'}
+								{restriction.type === 'daily'
+									? m.oncall_rotation_daily()
+									: m.oncall_rotation_weekly()}
 							</Select.Trigger>
 							<Select.Content>
-								<Select.Item value="daily">Daily</Select.Item>
-								<Select.Item value="weekly">Weekly</Select.Item>
+								<Select.Item value="daily">{m.oncall_rotation_daily()}</Select.Item>
+								<Select.Item value="weekly">{m.oncall_rotation_weekly()}</Select.Item>
 							</Select.Content>
 						</Select.Root>
 						{#if restriction.type === 'weekly'}
@@ -361,7 +367,7 @@
 							</Select.Root>
 						{/if}
 						<TimePicker bind:value={restriction.startTime} class="w-32" />
-						<span class="text-xs text-muted-foreground">to</span>
+						<span class="text-xs text-muted-foreground">{m.oncall_restriction_to()}</span>
 						{#if restriction.type === 'weekly'}
 							<Select.Root
 								type="single"
@@ -389,10 +395,11 @@
 						</Button>
 					</div>
 				{:else}
-					<p class="text-xs text-muted-foreground">No restrictions. The layer covers all hours.</p>
+					<p class="text-xs text-muted-foreground">{m.oncall_no_restrictions()}</p>
 				{/each}
 				<Button variant="outline" size="sm" onclick={() => addRestriction(layer)}>
-					<Plus class="mr-1 h-3 w-3" /> Add Restriction
+					<Plus class="mr-1 h-3 w-3" />
+					{m.oncall_add_restriction()}
 				</Button>
 			</div>
 		</div>
@@ -400,13 +407,14 @@
 
 	<div class="flex items-center justify-between">
 		<Button variant="outline" size="sm" onclick={addLayer}>
-			<Plus class="mr-2 h-4 w-4" /> Add Layer
+			<Plus class="mr-2 h-4 w-4" />
+			{m.oncall_add_layer()}
 		</Button>
 		<div class="flex gap-2">
-			<Button variant="outline" onclick={onCancel} disabled={loading}>Cancel</Button>
+			<Button variant="outline" onclick={onCancel} disabled={loading}>{m.oncall_cancel()}</Button>
 			<Button onclick={handleSave} disabled={loading}>
 				<Check class="mr-2 h-4 w-4" />
-				{loading ? 'Updating...' : 'Update Schedule'}
+				{loading ? m.oncall_updating() : m.oncall_update_schedule()}
 			</Button>
 		</div>
 	</div>

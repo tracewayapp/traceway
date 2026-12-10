@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -106,7 +107,7 @@
 					memberUserIds: selectedUserIds,
 					projectIds: selectedProjectIds
 				});
-				toast.success('Successfully updated the Team', { position: 'top-center' });
+				toast.success(m.oncall_team_updated_toast(), { position: 'top-center' });
 			} else {
 				await oncallState.createTeam(organizationId, {
 					name,
@@ -114,11 +115,11 @@
 					memberUserIds: selectedUserIds,
 					projectIds: selectedProjectIds
 				});
-				toast.success('Successfully created the Team', { position: 'top-center' });
+				toast.success(m.oncall_team_created_toast(), { position: 'top-center' });
 			}
 			onSaved();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to save team';
+			error = e instanceof Error ? e.message : m.oncall_team_save_failed();
 		} finally {
 			loading = false;
 		}
@@ -143,11 +144,11 @@
 <AlertDialog.Root {open} onOpenChange={handleOpenChange}>
 	<AlertDialog.Content class="max-h-[90vh] max-w-lg overflow-y-auto">
 		<AlertDialog.Header>
-			<AlertDialog.Title>{isEditing ? 'Edit Team' : 'New Team'}</AlertDialog.Title>
+			<AlertDialog.Title
+				>{isEditing ? m.oncall_team_dialog_title_edit() : m.oncall_new_team()}</AlertDialog.Title
+			>
 			<AlertDialog.Description>
-				{isEditing
-					? 'Update the team, its members and owned projects'
-					: 'Create a team with members and owned projects'}
+				{isEditing ? m.oncall_team_dialog_desc_edit() : m.oncall_team_dialog_desc_new()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -161,21 +162,25 @@
 			<ErrorAlert {error} />
 
 			<div class="space-y-2">
-				<Label for="team-name">Name</Label>
-				<Input id="team-name" bind:value={name} placeholder="e.g. Platform" />
+				<Label for="team-name">{m.oncall_field_name()}</Label>
+				<Input id="team-name" bind:value={name} placeholder={m.oncall_team_name_placeholder()} />
 			</div>
 
 			<div class="space-y-2">
-				<Label for="team-description">Description</Label>
-				<Input id="team-description" bind:value={description} placeholder="What this team owns" />
+				<Label for="team-description">{m.oncall_field_description()}</Label>
+				<Input
+					id="team-description"
+					bind:value={description}
+					placeholder={m.oncall_team_desc_placeholder()}
+				/>
 			</div>
 
 			<div class="space-y-2">
-				<Label>Members</Label>
+				<Label>{m.oncall_team_members()}</Label>
 				{#if membersLoading}
-					<p class="text-sm text-muted-foreground">Loading members...</p>
+					<p class="text-sm text-muted-foreground">{m.oncall_loading_members()}</p>
 				{:else if members.length === 0}
-					<p class="text-sm text-muted-foreground">No members found.</p>
+					<p class="text-sm text-muted-foreground">{m.oncall_no_members_found()}</p>
 				{:else}
 					<div class="max-h-44 space-y-1 overflow-y-auto rounded-md border p-2">
 						{#each members as member (member.id)}
@@ -185,7 +190,7 @@
 								<Checkbox
 									checked={selectedUserIds.includes(member.id)}
 									onCheckedChange={(checked) => toggleMember(member.id, checked === true)}
-									aria-label="Select {member.name}"
+									aria-label={m.oncall_select_item({ name: member.name })}
 								/>
 								<span class="text-sm">{member.name}</span>
 								<span class="text-xs text-muted-foreground">{member.email}</span>
@@ -197,7 +202,7 @@
 
 			{#if selectedMembers.length > 0}
 				<div class="space-y-2">
-					<Label>Member order</Label>
+					<Label>{m.oncall_member_order()}</Label>
 					<div class="space-y-1 rounded-md border p-2">
 						{#each selectedMembers as member, index (member.id)}
 							<div class="flex items-center gap-2">
@@ -239,9 +244,9 @@
 			{/if}
 
 			<div class="space-y-2">
-				<Label>Owned projects</Label>
+				<Label>{m.oncall_owned_projects()}</Label>
 				{#if orgProjects.length === 0}
-					<p class="text-sm text-muted-foreground">No projects in this organization.</p>
+					<p class="text-sm text-muted-foreground">{m.oncall_no_projects_in_org()}</p>
 				{:else}
 					<div class="max-h-36 space-y-1 overflow-y-auto rounded-md border p-2">
 						{#each orgProjects as project (project.id)}
@@ -251,7 +256,7 @@
 								<Checkbox
 									checked={selectedProjectIds.includes(project.id)}
 									onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
-									aria-label="Select {project.name}"
+									aria-label={m.oncall_select_item({ name: project.name })}
 								/>
 								<span class="text-sm">{project.name}</span>
 							</label>
@@ -262,14 +267,14 @@
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.oncall_cancel()}</AlertDialog.Cancel>
 			<Button variant={isEditing ? 'default' : 'success'} onclick={handleSubmit} disabled={loading}>
 				{#if isEditing}
 					<Check class="mr-2 h-4 w-4" />
-					{loading ? 'Updating...' : 'Update Team'}
+					{loading ? m.oncall_updating() : m.oncall_update_team()}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
-					{loading ? 'Creating...' : 'New Team'}
+					{loading ? m.oncall_creating() : m.oncall_new_team()}
 				{/if}
 			</Button>
 		</AlertDialog.Footer>

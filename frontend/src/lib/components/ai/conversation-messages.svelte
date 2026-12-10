@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolveHref } from '$lib/utils/links';
 	import ToolCallBlock from './tool-call-block.svelte';
+	import * as m from '$lib/paraglide/messages';
 	import {
 		getMessageText,
 		getMessageImages,
@@ -47,7 +48,7 @@
 						<div class="mb-2 max-w-sm">
 							<img
 								src={image.src}
-								alt="Message attachment"
+								alt={m.ai_message_attachment_alt()}
 								class="max-h-64 rounded-md border object-contain"
 							/>
 						</div>
@@ -56,7 +57,8 @@
 							{...{ href: resolveHref(image.href) }}
 							target="_blank"
 							rel="external noreferrer noopener"
-							class="mb-2 block text-sm text-primary underline">Open image on {image.host}</a
+							class="mb-2 block text-sm text-primary underline"
+							>{m.ai_open_image_on_host({ host: image.host })}</a
 						>
 					{/if}
 				{/each}

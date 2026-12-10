@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
@@ -268,21 +269,21 @@
 	const scopeFields = $derived<FilterField[]>(
 		isClientProject
 			? [
-					dimensionField('release', 'Release', 'service.version'),
-					dimensionField('os', 'OS', 'os.name'),
+					dimensionField('release', m.dashboards_filter_release(), 'service.version'),
+					dimensionField('os', m.dashboards_filter_os(), 'os.name'),
 					...(countriesSeen || countryScope
-						? [dimensionField('country', 'Country', 'country')]
+						? [dimensionField('country', m.dashboards_filter_country(), 'country')]
 						: [])
 				]
 			: [
 					{
 						kind: 'select',
 						key: 'server',
-						label: 'Instance',
+						label: m.dashboards_filter_instance(),
 						options: [],
 						searchable: true,
 						mono: true,
-						hint: 'Instances that reported in the time range.',
+						hint: m.dashboards_filter_instance_hint(),
 						loadOptions: () =>
 							loadInstances(pageProjectId ?? '', getFromDateTimeUTC(), getToDateTimeUTC())
 					}
@@ -379,7 +380,7 @@
 			}
 		} catch (e) {
 			console.error('Failed to load dashboards:', e);
-			listError = getErrorMessage(e) || 'Failed to load dashboards';
+			listError = getErrorMessage(e) || m.dashboards_error_load_list();
 		} finally {
 			loading = false;
 		}
@@ -405,7 +406,7 @@
 			if (seq !== loadSeq) return;
 			console.error('Failed to load dashboard:', e);
 			activeDashboard = null;
-			loadError = 'Failed to load the dashboard.';
+			loadError = m.dashboards_error_load_one();
 		} finally {
 			if (seq === loadSeq) {
 				loadingDashboard = false;
@@ -481,11 +482,11 @@
 				{},
 				{ projectId: pageProjectId ?? undefined }
 			);
-			toast.success('Successfully created the Dashboard', { position: 'top-center' });
+			toast.success(m.dashboards_toast_created(), { position: 'top-center' });
 			await loadDashboards();
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to add the dashboard');
+				toast.error(getErrorMessage(e) || m.dashboards_error_add());
 			}
 		} finally {
 			installingDefaults = false;
@@ -507,7 +508,7 @@
 		} catch (e) {
 			dashboards = previous;
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to reorder dashboards');
+				toast.error(getErrorMessage(e) || m.dashboards_error_reorder());
 			}
 			await loadDashboards();
 		}
@@ -522,7 +523,7 @@
 				{ name: newName },
 				{ projectId: pageProjectId ?? undefined }
 			);
-			toast.success('Successfully created the Dashboard', { position: 'top-center' });
+			toast.success(m.dashboards_toast_created(), { position: 'top-center' });
 			showCreateDialog = false;
 			newName = '';
 			await loadDashboards();
@@ -554,7 +555,7 @@
 				{ name: renameName },
 				{ projectId: pageProjectId ?? undefined }
 			);
-			toast.success('Successfully updated the Dashboard', { position: 'top-center' });
+			toast.success(m.dashboards_toast_updated(), { position: 'top-center' });
 			showRenameDialog = false;
 			activeDashboard.name = renameName;
 			await loadDashboards();
@@ -643,11 +644,11 @@
 		try {
 			parsed = JSON.parse(jsonText);
 		} catch {
-			jsonError = 'The document is not valid JSON.';
+			jsonError = m.dashboards_error_invalid_json();
 			return;
 		}
 		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			jsonError = 'The document must contain a JSON object.';
+			jsonError = m.dashboards_error_json_object();
 			return;
 		}
 		const document = parsed as Record<string, unknown>;
@@ -662,7 +663,7 @@
 				},
 				{ projectId: pageProjectId ?? undefined }
 			);
-			toast.success('Successfully updated the Dashboard', { position: 'top-center' });
+			toast.success(m.dashboards_toast_updated(), { position: 'top-center' });
 			showJsonDialog = false;
 			await loadDashboards();
 			await loadDashboardWidgets(activeTabId);
@@ -696,7 +697,7 @@
 			const slug = activeDashboard.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 			downloadJson(`${slug || 'dashboard'}.dashboard.json`, doc);
 		} catch (e) {
-			toast.error(getErrorMessage(e) || 'Failed to export dashboard');
+			toast.error(getErrorMessage(e) || m.dashboards_error_export());
 		}
 	}
 
@@ -722,7 +723,7 @@
 				{ projectIds },
 				{ projectId: pageProjectId ?? undefined }
 			);
-			toast.success('Successfully updated the Dashboard', { position: 'top-center' });
+			toast.success(m.dashboards_toast_updated(), { position: 'top-center' });
 			showApplyDialog = false;
 			await loadDashboards();
 			if (activeTabId && dashboards.some((d) => String(d.id) === activeTabId)) {
@@ -732,7 +733,7 @@
 			if (getErrorStatus(e) === 422) {
 				applyError = getErrorMessage(e);
 			} else {
-				applyError = getErrorMessage(e) || 'Failed to apply dashboard';
+				applyError = getErrorMessage(e) || m.dashboards_error_apply();
 			}
 		} finally {
 			applying = false;
@@ -759,7 +760,7 @@
 		try {
 			parsed = JSON.parse(importText);
 		} catch {
-			importError = 'The document is not valid JSON.';
+			importError = m.dashboards_error_invalid_json();
 			return;
 		}
 		importing = true;
@@ -770,7 +771,11 @@
 				{ projectId: pageProjectId ?? undefined }
 			);
 			const count = (result.dashboards ?? []).length;
-			toast.success(`Successfully imported ${count} Dashboard${count === 1 ? '' : 's'}`);
+			toast.success(
+				count === 1
+					? m.dashboards_toast_imported_one({ count: String(count) })
+					: m.dashboards_toast_imported_many({ count: String(count) })
+			);
 			showImportDialog = false;
 			importText = '';
 			await loadDashboards();
@@ -781,7 +786,7 @@
 			if (getErrorStatus(e) === 422) {
 				importError = getErrorMessage(e);
 			} else {
-				importError = getErrorMessage(e) || 'Failed to import dashboards';
+				importError = getErrorMessage(e) || m.dashboards_error_import();
 			}
 		} finally {
 			importing = false;
@@ -794,7 +799,7 @@
 		try {
 			parsed = JSON.parse(grafanaText);
 		} catch {
-			grafanaError = 'The document is not valid JSON.';
+			grafanaError = m.dashboards_error_invalid_json();
 			return;
 		}
 		grafanaImporting = true;
@@ -804,7 +809,7 @@
 				{ grafana: parsed },
 				{ projectId: pageProjectId ?? undefined }
 			);
-			toast.success('Successfully imported the Dashboard');
+			toast.success(m.dashboards_toast_imported_grafana());
 			grafanaWarnings = result.warnings ?? [];
 			grafanaText = '';
 			await loadDashboards();
@@ -818,7 +823,7 @@
 			if (getErrorStatus(e) === 422) {
 				grafanaError = getErrorMessage(e);
 			} else {
-				grafanaError = getErrorMessage(e) || 'Failed to import the Grafana dashboard';
+				grafanaError = getErrorMessage(e) || m.dashboards_error_import_grafana();
 			}
 		} finally {
 			grafanaImporting = false;
@@ -955,7 +960,7 @@
 		} catch (e) {
 			target.isStarred = previous;
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to update star');
+				toast.error(getErrorMessage(e) || m.dashboards_error_star());
 			}
 		}
 	}
@@ -978,7 +983,7 @@
 				w.position = previousPositions.get(w.id) ?? w.position;
 			}
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to reorder widgets');
+				toast.error(getErrorMessage(e) || m.dashboards_error_reorder_widgets());
 			}
 			await loadDashboardWidgets(activeTabId);
 		}
@@ -990,17 +995,17 @@
 			await api.post(
 				`/dashboards/${activeDashboard.id}/widgets`,
 				{
-					title: `${widget.title} (copy)`,
+					title: m.dashboards_widget_copy_title({ title: widget.title }),
 					widgetType: widget.widgetType,
 					config: widget.config
 				},
 				{ projectId: pageProjectId ?? undefined }
 			);
-			toast.success('Successfully duplicated the Widget');
+			toast.success(m.dashboards_toast_widget_duplicated());
 			await loadDashboardWidgets(activeTabId);
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to duplicate widget');
+				toast.error(getErrorMessage(e) || m.dashboards_error_duplicate_widget());
 			}
 		}
 	}
@@ -1020,7 +1025,7 @@
 		} catch (e) {
 			target.config = previousConfig;
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to resize widget');
+				toast.error(getErrorMessage(e) || m.dashboards_error_resize_widget());
 			}
 		}
 	}
@@ -1038,12 +1043,12 @@
 				await api.put(`/dashboards/${activeDashboard.id}/widgets/${editingWidget.id}`, data, {
 					projectId: pageProjectId ?? undefined
 				});
-				toast.success('Successfully updated the Widget', { position: 'top-center' });
+				toast.success(m.dashboards_toast_widget_updated(), { position: 'top-center' });
 			} else {
 				await api.post(`/dashboards/${activeDashboard.id}/widgets`, data, {
 					projectId: pageProjectId ?? undefined
 				});
-				toast.success('Successfully created the Widget', { position: 'top-center' });
+				toast.success(m.dashboards_toast_widget_created(), { position: 'top-center' });
 			}
 			showWidgetConfig = false;
 			editingWidget = null;
@@ -1146,12 +1151,12 @@
 <svelte:window onkeydown={handlePageKeydown} />
 
 <div class="space-y-4">
-	<PageHeader title="Dashboards">
+	<PageHeader title={m.dashboards_title()}>
 		{#snippet actions()}
 			{#if pageProject && isBrowserFramework(pageProject.framework)}
 				<Button variant="outline" href={visitorPathsHref}>
 					<Route class="size-4" />
-					Visitor Paths
+					{m.dashboards_visitor_paths()}
 				</Button>
 			{/if}
 			{#if dashboards.length > 0}
@@ -1160,7 +1165,7 @@
 					onclick={() => (showPalette = true)}
 				>
 					<Search class="h-4 w-4 shrink-0" />
-					<span class="flex-1 truncate text-left">Add or find dashboards...</span>
+					<span class="flex-1 truncate text-left">{m.dashboards_search_placeholder()}</span>
 					<kbd
 						class="pointer-events-none hidden h-5 shrink-0 items-center gap-0.5 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium sm:inline-flex"
 					>
@@ -1186,7 +1191,7 @@
 			values={scopeValues}
 			onApply={handleScopeApply}
 			disabled={widgetLoads.pending > 0}
-			noun="every widget"
+			noun={m.dashboards_filter_noun()}
 			rangeLabel={describeTimeRange(selectedPreset)}
 		/>
 	{/if}
@@ -1198,14 +1203,16 @@
 	{:else if listError}
 		<ErrorDisplay
 			status={400}
-			title="Error"
+			title={m.dashboards_error_title()}
 			description={listError}
 			onRetry={() => loadDashboards()}
 		/>
 	{:else if dashboards.length === 0 && canInstallDefaultDashboard}
 		<EmptyState
-			message={`No dashboards yet. ${defaultDashboard.description}`}
-			actionLabel={installingDefaults ? 'Adding…' : `Add ${defaultDashboard.name} Dashboard`}
+			message={m.dashboards_empty_with_default({ description: defaultDashboard.description })}
+			actionLabel={installingDefaults
+				? m.dashboards_adding_default()
+				: m.dashboards_add_default_action({ name: defaultDashboard.name })}
 			onAction={() => {
 				if (!installingDefaults) void installDefaultDashboards();
 			}}
@@ -1216,8 +1223,8 @@
 		</EmptyState>
 	{:else if dashboards.length === 0}
 		<EmptyState
-			message="No dashboards yet."
-			actionLabel="Browse Dashboards & Templates"
+			message={m.dashboards_empty()}
+			actionLabel={m.dashboards_browse_templates()}
 			actionVariant="default"
 			onAction={() => (showPalette = true)}
 		>
@@ -1291,37 +1298,37 @@
 										<DropdownMenu.Content align="start">
 											<DropdownMenu.Item onclick={openRenameDialog}>
 												<Pencil class="mr-2 h-4 w-4" />
-												Rename Dashboard
+												{m.dashboards_menu_rename()}
 											</DropdownMenu.Item>
 											<DropdownMenu.Item onclick={openJsonDialog}>
 												<Braces class="mr-2 h-4 w-4" />
-												Edit as JSON
+												{m.dashboards_menu_edit_json()}
 											</DropdownMenu.Item>
 											<DropdownMenu.Item onclick={exportDashboard}>
 												<Download class="mr-2 h-4 w-4" />
-												Export JSON
+												{m.dashboards_menu_export_json()}
 											</DropdownMenu.Item>
 											{#if projectsState.canWriteCurrentProject}
 												<DropdownMenu.Item onclick={() => (showShareDialog = true)}>
 													<Link2 class="mr-2 h-4 w-4" />
-													Share Dashboard
+													{m.dashboards_menu_share()}
 												</DropdownMenu.Item>
 											{/if}
 											<DropdownMenu.Item onclick={openApplyDialog}>
 												<Share2 class="mr-2 h-4 w-4" />
-												Apply to Projects
+												{m.dashboards_menu_apply_projects()}
 											</DropdownMenu.Item>
 											<DropdownMenu.Separator />
 											<DropdownMenu.Item onclick={() => (showRemoveDialog = true)}>
 												<CircleMinus class="mr-2 h-4 w-4" />
-												Remove from this Project
+												{m.dashboards_menu_remove_project()}
 											</DropdownMenu.Item>
 											<DropdownMenu.Item
 												class="text-destructive"
 												onclick={() => (showDeleteDialog = true)}
 											>
 												<Trash2 class="mr-2 h-4 w-4" />
-												Delete Dashboard
+												{m.dashboards_menu_delete()}
 											</DropdownMenu.Item>
 										</DropdownMenu.Content>
 									</DropdownMenu.Root>
@@ -1333,7 +1340,7 @@
 				<button
 					bind:this={plusBtnEl}
 					class="inline-flex items-center justify-center rounded-md px-2 py-1 text-muted-foreground transition-all hover:bg-muted hover:text-foreground"
-					title="Add dashboard (⌘K)"
+					title={m.dashboards_add_tooltip()}
 					onclick={() => (showPalette = true)}
 				>
 					<Plus class="h-4 w-4" />
@@ -1348,34 +1355,34 @@
 						<DropdownMenu.Content align="end">
 							<DropdownMenu.Item onclick={openRenameDialog}>
 								<Pencil class="mr-2 h-4 w-4" />
-								Rename Dashboard
+								{m.dashboards_menu_rename()}
 							</DropdownMenu.Item>
 							<DropdownMenu.Item onclick={openJsonDialog}>
 								<Braces class="mr-2 h-4 w-4" />
-								Edit as JSON
+								{m.dashboards_menu_edit_json()}
 							</DropdownMenu.Item>
 							<DropdownMenu.Item onclick={exportDashboard}>
 								<Download class="mr-2 h-4 w-4" />
-								Export JSON
+								{m.dashboards_menu_export_json()}
 							</DropdownMenu.Item>
 							{#if projectsState.canWriteCurrentProject}
 								<DropdownMenu.Item onclick={() => (showShareDialog = true)}>
 									<Link2 class="mr-2 h-4 w-4" />
-									Share Dashboard
+									{m.dashboards_menu_share()}
 								</DropdownMenu.Item>
 							{/if}
 							<DropdownMenu.Item onclick={openApplyDialog}>
 								<Share2 class="mr-2 h-4 w-4" />
-								Apply to Projects
+								{m.dashboards_menu_apply_projects()}
 							</DropdownMenu.Item>
 							<DropdownMenu.Separator />
 							<DropdownMenu.Item onclick={() => (showRemoveDialog = true)}>
 								<CircleMinus class="mr-2 h-4 w-4" />
-								Remove from this Project
+								{m.dashboards_menu_remove_project()}
 							</DropdownMenu.Item>
 							<DropdownMenu.Item class="text-destructive" onclick={() => (showDeleteDialog = true)}>
 								<Trash2 class="mr-2 h-4 w-4" />
-								Delete Dashboard
+								{m.dashboards_menu_delete()}
 							</DropdownMenu.Item>
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
@@ -1386,13 +1393,13 @@
 						bind:this={updatedEl}
 					>
 						<span class="text-sm whitespace-nowrap text-muted-foreground">
-							Updated: {lastUpdatedFormatted}
+							{m.dashboards_updated_at({ time: lastUpdatedFormatted })}
 						</span>
 						<Button
 							variant="ghost"
 							size="sm"
 							onclick={reloadDashboardWidgets}
-							aria-label="Refresh dashboard"
+							aria-label={m.dashboards_refresh_aria()}
 							disabled={loadingDashboard}
 						>
 							<RefreshCw class="h-4 w-4 {loadingDashboard ? 'animate-spin' : ''}" />
@@ -1414,7 +1421,7 @@
 							<p class="text-muted-foreground">{loadError}</p>
 							<Button variant="outline" onclick={() => loadDashboardWidgets(activeTabId)}>
 								<RefreshCw class="mr-2 h-4 w-4" />
-								Retry
+								{m.dashboards_retry()}
 							</Button>
 						</div>
 					{:else if activeDashboard && activeDashboard.id === dashboard.id && activeTabId === String(dashboard.id)}
@@ -1471,23 +1478,24 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>New Dashboard</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_dialog_new_title()}</AlertDialog.Title>
 		</AlertDialog.Header>
 		<ErrorAlert error={createError} />
-		<FormField label="Name" for="new-dashboard-name">
+		<FormField label={m.dashboards_dialog_name_label()} for="new-dashboard-name">
 			<Input
 				id="new-dashboard-name"
 				bind:value={newName}
-				placeholder="My Dashboard"
+				placeholder={m.dashboards_dialog_name_placeholder()}
 				maxlength={100}
 			/>
 		</FormField>
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showCreateDialog = false)} disabled={creating}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 			<Button variant="success" onclick={createDashboard} disabled={creating}>
-				{#if creating}Creating...{:else}<Plus class="mr-2 h-4 w-4" /> New Dashboard{/if}
+				{#if creating}{m.dashboards_creating()}{:else}<Plus class="mr-2 h-4 w-4" />
+					{m.dashboards_dialog_new_title()}{/if}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
@@ -1501,23 +1509,24 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Rename Dashboard</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_menu_rename()}</AlertDialog.Title>
 		</AlertDialog.Header>
 		<ErrorAlert error={renameError} />
-		<FormField label="Name" for="rename-dashboard-name">
+		<FormField label={m.dashboards_dialog_name_label()} for="rename-dashboard-name">
 			<Input
 				id="rename-dashboard-name"
 				bind:value={renameName}
-				placeholder="My Dashboard"
+				placeholder={m.dashboards_dialog_name_placeholder()}
 				maxlength={100}
 			/>
 		</FormField>
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showRenameDialog = false)} disabled={renaming}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 			<Button onclick={renameDashboard} disabled={renaming}>
-				{#if renaming}Updating...{:else}<Check class="mr-2 h-4 w-4" /> Update Dashboard{/if}
+				{#if renaming}{m.dashboards_updating()}{:else}<Check class="mr-2 h-4 w-4" />
+					{m.dashboards_update_button()}{/if}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
@@ -1531,9 +1540,9 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close" class="sm:max-w-3xl">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Edit as JSON</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_menu_edit_json()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				The full dashboard definition. Widget order in the array is the display order.
+				{m.dashboards_dialog_json_description()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert error={jsonError} />
@@ -1546,10 +1555,11 @@
 		</div>
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showJsonDialog = false)} disabled={jsonSaving}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 			<Button onclick={saveJson} disabled={jsonSaving}>
-				{#if jsonSaving}Updating...{:else}<Check class="mr-2 h-4 w-4" /> Update Dashboard{/if}
+				{#if jsonSaving}{m.dashboards_updating()}{:else}<Check class="mr-2 h-4 w-4" />
+					{m.dashboards_update_button()}{/if}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
@@ -1572,16 +1582,13 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Apply to Projects</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_menu_apply_projects()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Choose which projects show "{activeDashboard?.name}" in their dashboard tabs.
+				{m.dashboards_dialog_apply_description({ name: activeDashboard?.name ?? '' })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
-		<WarningCallout title="Shared across projects">
-			This is a single shared dashboard. Checking a project shows it in that project's tabs. Nothing
-			is copied or overwritten, but edits made from any project apply to all of them. Unchecking a
-			project removes the dashboard from its tabs, including any of its widgets starred on that
-			project's homepage.
+		<WarningCallout title={m.dashboards_dialog_apply_warning_title()}>
+			{m.dashboards_dialog_apply_warning_body()}
 		</WarningCallout>
 		<ErrorAlert error={applyError} />
 		<div class="max-h-72 space-y-2 overflow-y-auto">
@@ -1595,17 +1602,18 @@
 					/>
 					<span class="text-sm">{project.name}</span>
 					{#if project.id === pageProjectId}
-						<span class="text-xs text-muted-foreground">(current)</span>
+						<span class="text-xs text-muted-foreground">{m.dashboards_current_project_tag()}</span>
 					{/if}
 				</label>
 			{/each}
 		</div>
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showApplyDialog = false)} disabled={applying}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 			<Button onclick={saveApply} disabled={applying}>
-				{#if applying}Applying...{:else}<Check class="mr-2 h-4 w-4" /> Update Dashboard{/if}
+				{#if applying}{m.dashboards_applying()}{:else}<Check class="mr-2 h-4 w-4" />
+					{m.dashboards_update_button()}{/if}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
@@ -1619,10 +1627,9 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close" class="sm:max-w-2xl">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Import Dashboards</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_dialog_import_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Paste an exported dashboard JSON document or bundle. Imported dashboards are applied to the
-				current project.
+				{m.dashboards_dialog_import_description()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert error={importError} />
@@ -1635,15 +1642,16 @@
 			></textarea>
 			<Button variant="outline" size="sm" onclick={() => readFileInto((t) => (importText = t))}>
 				<Upload class="mr-2 h-4 w-4" />
-				Load from file
+				{m.dashboards_load_from_file()}
 			</Button>
 		</div>
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showImportDialog = false)} disabled={importing}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 			<Button variant="success" onclick={importDashboards} disabled={importing}>
-				{#if importing}Importing...{:else}<Plus class="mr-2 h-4 w-4" /> Import Dashboards{/if}
+				{#if importing}{m.dashboards_importing()}{:else}<Plus class="mr-2 h-4 w-4" />
+					{m.dashboards_dialog_import_title()}{/if}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
@@ -1660,15 +1668,14 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close" class="sm:max-w-2xl">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Import from Grafana</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_dialog_grafana_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Paste a Grafana dashboard JSON export. Panels are converted on a best-effort basis, and
-				Prometheus queries are kept as PromQL.
+				{m.dashboards_dialog_grafana_description()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert error={grafanaError} />
 		{#if grafanaWarnings.length > 0}
-			<WarningCallout title="Imported with warnings">
+			<WarningCallout title={m.dashboards_dialog_grafana_warnings_title()}>
 				<div class="max-h-48 space-y-1 overflow-y-auto">
 					{#each grafanaWarnings as warning, __index (__index)}
 						<div class="text-xs">{warning}</div>
@@ -1685,14 +1692,15 @@
 				></textarea>
 				<Button variant="outline" size="sm" onclick={() => readFileInto((t) => (grafanaText = t))}>
 					<Upload class="mr-2 h-4 w-4" />
-					Load from file
+					{m.dashboards_load_from_file()}
 				</Button>
 			</div>
 		{/if}
 		<AlertDialog.Footer>
 			{#if grafanaWarnings.length > 0}
 				<Button onclick={() => (showGrafanaDialog = false)}>
-					<Check class="mr-2 h-4 w-4" /> Done
+					<Check class="mr-2 h-4 w-4" />
+					{m.dashboards_done()}
 				</Button>
 			{:else}
 				<Button
@@ -1700,10 +1708,11 @@
 					onclick={() => (showGrafanaDialog = false)}
 					disabled={grafanaImporting}
 				>
-					Cancel
+					{m.dashboards_cancel()}
 				</Button>
 				<Button variant="success" onclick={importGrafana} disabled={grafanaImporting}>
-					{#if grafanaImporting}Importing...{:else}<Plus class="mr-2 h-4 w-4" /> Import Dashboard{/if}
+					{#if grafanaImporting}{m.dashboards_importing()}{:else}<Plus class="mr-2 h-4 w-4" />
+						{m.dashboards_import_one_button()}{/if}
 				</Button>
 			{/if}
 		</AlertDialog.Footer>
@@ -1718,20 +1727,19 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Remove Dashboard</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_dialog_remove_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Remove "{activeDashboard?.name}" from this project's tabs? The dashboard itself is kept and
-				stays available in other projects and the library.
+				{m.dashboards_dialog_remove_description({ name: activeDashboard?.name ?? '' })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert error={removeError} />
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showRemoveDialog = false)} disabled={removing}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 			<Button variant="destructive" onclick={removeFromProject} disabled={removing}>
 				<Trash2 class="mr-2 h-4 w-4" />
-				{removing ? 'Removing...' : 'Remove Dashboard'}
+				{removing ? m.dashboards_removing() : m.dashboards_dialog_remove_title()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
@@ -1745,22 +1753,26 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Delete Dashboard</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_dialog_delete_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Are you sure you want to delete "{activeDashboard?.name}"? It will be removed from every
-				project it is applied to{activeDashboard && activeDashboard.appliedProjectIds.length > 1
-					? ` (${activeDashboard.appliedProjectIds.length} projects)`
-					: ''}, along with all of its widgets. This action cannot be undone.
+				{#if activeDashboard && activeDashboard.appliedProjectIds.length > 1}
+					{m.dashboards_dialog_delete_description_multi({
+						name: activeDashboard.name,
+						count: String(activeDashboard.appliedProjectIds.length)
+					})}
+				{:else}
+					{m.dashboards_dialog_delete_description({ name: activeDashboard?.name ?? '' })}
+				{/if}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert error={deleteError} />
 		<AlertDialog.Footer>
 			<Button variant="outline" onclick={() => (showDeleteDialog = false)} disabled={deleting}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 			<Button variant="destructive" onclick={deleteDashboard} disabled={deleting}>
 				<Trash2 class="mr-2 h-4 w-4" />
-				{deleting ? 'Deleting...' : 'Delete Dashboard'}
+				{deleting ? m.dashboards_deleting() : m.dashboards_dialog_delete_title()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
@@ -1774,9 +1786,9 @@
 >
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Delete Widget</AlertDialog.Title>
+			<AlertDialog.Title>{m.dashboards_dialog_delete_widget_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Are you sure you want to delete "{deletingWidget?.title}"? This action cannot be undone.
+				{m.dashboards_dialog_delete_widget_description({ title: deletingWidget?.title ?? '' })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert error={deleteWidgetError} />
@@ -1784,11 +1796,13 @@
 			<Button
 				variant="outline"
 				onclick={() => (showDeleteWidgetDialog = false)}
-				disabled={deletingWidgetLoading}>Cancel</Button
+				disabled={deletingWidgetLoading}>{m.dashboards_cancel()}</Button
 			>
 			<Button variant="destructive" onclick={confirmDeleteWidget} disabled={deletingWidgetLoading}>
 				<Trash2 class="mr-2 h-4 w-4" />
-				{deletingWidgetLoading ? 'Deleting...' : 'Delete Widget'}
+				{deletingWidgetLoading
+					? m.dashboards_deleting()
+					: m.dashboards_dialog_delete_widget_title()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

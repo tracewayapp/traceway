@@ -13,6 +13,7 @@
 		type SetupDraft
 	} from '$lib/utils/setup-plan';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { draft, onDecided }: { draft: SetupDraft; onDecided: () => void } = $props();
 
@@ -26,14 +27,14 @@
 		error = '';
 		try {
 			await api.post(`/setup/drafts/${draft.id}/approve`, {});
-			toast.success('Successfully created the Projects', { position: 'top-center' });
+			toast.success(m.setup_projects_created_toast(), { position: 'top-center' });
 			onDecided();
 		} catch (e: unknown) {
 			const err = e as Error & { status?: number };
 			if (err.status === 409) {
 				onDecided();
 			} else {
-				error = err.message || 'Failed to approve the proposal';
+				error = err.message || m.setup_approve_error();
 			}
 		} finally {
 			loading = false;
@@ -51,7 +52,7 @@
 			if (err.status === 409) {
 				onDecided();
 			} else {
-				error = err.message || 'Failed to reject the proposal';
+				error = err.message || m.setup_reject_error();
 			}
 		} finally {
 			loading = false;
@@ -63,10 +64,10 @@
 	<div class="border-b px-4 py-3">
 		<div class="flex items-center gap-3">
 			<Bot class="h-5 w-5 text-primary" />
-			<h3 class="font-semibold">Your AI assistant proposed this setup</h3>
+			<h3 class="font-semibold">{m.setup_proposal_title()}</h3>
 		</div>
 		<p class="mt-1 ml-8 text-sm text-muted-foreground">
-			Requested by {draft.requestedByEmail}. Nothing is created until you approve it.
+			{m.setup_proposal_desc({ email: draft.requestedByEmail })}
 		</p>
 	</div>
 	<div class="space-y-3 p-4">
@@ -92,29 +93,27 @@
 						<div class="mt-2 ml-8 space-y-1 text-xs text-muted-foreground">
 							{#if project.envFile}
 								<div>
-									Token written to <code class="rounded bg-muted px-1 py-0.5"
-										>{project.envFile}</code
-									>
-									as
+									{m.setup_token_written_to()}
+									<code class="rounded bg-muted px-1 py-0.5">{project.envFile}</code>
+									{m.setup_token_as()}
 									<code class="rounded bg-muted px-1 py-0.5">{project.envVar}</code>
 									{#if urlVar}
-										, this server's URL as
+										{m.setup_server_url_as()}
 										<code class="rounded bg-muted px-1 py-0.5">{urlVar}</code>
 									{/if}
 								</div>
 							{/if}
 							{#if uploadFile}
 								<div>
-									Upload token written to <code class="rounded bg-muted px-1 py-0.5"
-										>{uploadFile}</code
-									>
-									as
+									{m.setup_upload_token_written_to()}
+									<code class="rounded bg-muted px-1 py-0.5">{uploadFile}</code>
+									{m.setup_token_as()}
 									<code class="rounded bg-muted px-1 py-0.5">{uploadTokenEnvVar(project)}</code>
 								</div>
 							{/if}
 							{#if project.deployment}
 								<div>
-									Deployment: {project.deployment.platform} (instructions shown here after approval)
+									{m.setup_deployment_line({ platform: project.deployment.platform })}
 								</div>
 							{/if}
 						</div>
@@ -127,28 +126,30 @@
 			<div class="space-y-2">
 				<Input
 					type="text"
-					placeholder="Why? Your agent sees this and revises the plan (optional)"
+					placeholder={m.setup_reject_reason_placeholder()}
 					bind:value={rejectReason}
 					disabled={loading}
 				/>
 				<div class="flex justify-end gap-2">
 					<Button variant="outline" onclick={() => (rejecting = false)} disabled={loading}>
-						Back
+						{m.setup_back()}
 					</Button>
-					<Button variant="destructive" onclick={reject} disabled={loading}>Reject Proposal</Button>
+					<Button variant="destructive" onclick={reject} disabled={loading}>
+						{m.setup_reject_proposal()}
+					</Button>
 				</div>
 			</div>
 		{:else}
 			<div class="flex justify-end gap-2">
 				<Button variant="outline" onclick={() => (rejecting = true)} disabled={loading}>
-					Reject
+					{m.setup_reject()}
 				</Button>
 				<Button onclick={approve} disabled={loading}>
 					{#if loading}
-						Approving...
+						{m.setup_approving()}
 					{:else}
 						<Check class="mr-2 h-4 w-4" />
-						Approve Setup
+						{m.setup_approve_setup()}
 					{/if}
 				</Button>
 			</div>

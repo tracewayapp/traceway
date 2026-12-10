@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import {
 		Card,
 		CardContent,
@@ -52,8 +53,8 @@
 	/>
 {:else if overview.length === 0}
 	<EmptyState
-		message="Create a team to get started."
-		actionLabel="Go to Teams"
+		message={m.oncall_overview_empty()}
+		actionLabel={m.oncall_overview_go_to_teams()}
 		actionVariant="outline"
 		onAction={onGoToTeams}
 	/>
@@ -69,7 +70,7 @@
 				</CardHeader>
 				<CardContent class="space-y-4">
 					{#if entry.schedules.length === 0}
-						<p class="text-sm text-muted-foreground">No schedules yet.</p>
+						<p class="text-sm text-muted-foreground">{m.oncall_overview_no_schedules()}</p>
 					{:else}
 						{#each entry.schedules as schedule (schedule.id)}
 							<div class="space-y-2 rounded-md border p-3">
@@ -78,7 +79,7 @@
 									{schedule.name}
 								</div>
 								{#if schedule.oncall.length === 0}
-									<p class="text-sm text-muted-foreground">No one is on call right now.</p>
+									<p class="text-sm text-muted-foreground">{m.oncall_overview_no_one_oncall()}</p>
 								{:else}
 									<div class="flex flex-wrap items-center gap-2">
 										{#each schedule.oncall as user (user.userId)}
@@ -94,16 +95,23 @@
 										{/each}
 										{#if schedule.until}
 											<span class="text-xs text-muted-foreground">
-												until {formatDateTime(schedule.until, { format: 'short' })}
+												{m.oncall_overview_until({
+													time: formatDateTime(schedule.until, { format: 'short' })
+												})}
 											</span>
 										{/if}
 									</div>
 								{/if}
 								{#if schedule.nextUp}
 									<p class="text-xs text-muted-foreground">
-										Next: {schedule.nextUp.name || schedule.nextUp.email}{schedule.nextAt
-											? ` at ${formatDateTime(schedule.nextAt, { format: 'short' })}`
-											: ''}
+										{schedule.nextAt
+											? m.oncall_overview_next_at({
+													name: schedule.nextUp.name || schedule.nextUp.email,
+													time: formatDateTime(schedule.nextAt, { format: 'short' })
+												})
+											: m.oncall_overview_next({
+													name: schedule.nextUp.name || schedule.nextUp.email
+												})}
 									</p>
 								{/if}
 							</div>

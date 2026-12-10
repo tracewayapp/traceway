@@ -35,6 +35,7 @@
 		type IncidentUpdateStatus,
 		type OrgIncident
 	} from '$lib/state/monitors.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { data } = $props();
 
@@ -70,16 +71,20 @@
 	let deleting = $state(false);
 	let recordOpen = $state(false);
 
-	const statusOptions: { value: IncidentUpdateStatus; label: string }[] = [
-		{ value: 'investigating', label: 'Investigating' },
-		{ value: 'identified', label: 'Identified' },
-		{ value: 'monitoring', label: 'Monitoring' },
-		{ value: 'update', label: 'Update' },
-		{ value: 'resolved', label: 'Resolved' }
-	];
+	const statusOptions = $derived<{ value: IncidentUpdateStatus; label: string }[]>([
+		{ value: 'investigating', label: m.status_update_investigating() },
+		{ value: 'identified', label: m.status_update_identified() },
+		{ value: 'monitoring', label: m.status_update_monitoring() },
+		{ value: 'update', label: m.status_update_update() },
+		{ value: 'resolved', label: m.status_update_resolved() }
+	]);
+
+	function getUpdateStatusLabel(status: string): string {
+		return statusOptions.find((o) => o.value === status)?.label || status;
+	}
 
 	const statusLabel = $derived(
-		statusOptions.find((o) => o.value === updateStatus)?.label || 'Status'
+		statusOptions.find((o) => o.value === updateStatus)?.label || m.monitors_col_status()
 	);
 
 	let loadSeq = 0;
@@ -108,7 +113,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = e instanceof Error ? getErrorMessage(e) : 'Failed to load incidents';
+				error = e instanceof Error ? getErrorMessage(e) : m.status_incidents_load_error();
 			}
 		} finally {
 			if (seq === loadSeq) loading = false;
@@ -166,7 +171,7 @@
 			await Promise.all([loadUpdates(incident.id), loadIncidents()]);
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to post the update');
+				toast.error(getErrorMessage(e) || m.status_update_post_error());
 			}
 		} finally {
 			posting = false;
@@ -189,7 +194,7 @@
 			await loadUpdates(incident.id);
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to delete the update');
+				toast.error(getErrorMessage(e) || m.status_update_delete_error());
 			}
 		} finally {
 			deletingUpdate = false;
@@ -213,7 +218,7 @@
 			await loadIncidents();
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to update the title');
+				toast.error(getErrorMessage(e) || m.status_incident_title_update_error());
 			}
 		} finally {
 			savingTitle = false;
@@ -227,13 +232,13 @@
 			await api.delete(`/organizations/${organizationId}/incidents/${deleteTarget.id}`, {
 				skipProjectId: true
 			});
-			toast.success('Successfully deleted the Incident');
+			toast.success(m.status_incident_toast_deleted());
 			deleteTarget = null;
 			expandedId = null;
 			await loadIncidents();
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to delete the incident');
+				toast.error(getErrorMessage(e) || m.status_incident_delete_error());
 			}
 		} finally {
 			deleting = false;
@@ -258,23 +263,25 @@
 {#if notFound}
 	<ErrorDisplay
 		status={404}
-		title="Status page not found"
-		description="This status page does not exist or belongs to a different organization."
+		title={m.status_page_not_found_title()}
+		description={m.status_page_not_found_desc()}
 		onBack={backHandler}
-		backLabel="Back to Status Pages"
+		backLabel={m.status_back_to_status_pages()}
 	/>
 {:else}
 	<div class="space-y-4">
 		<PageHeader
-			title={statusPageName ? `Incidents · ${statusPageName}` : 'Incidents'}
-			description="Everything the public Past Incidents section of this status page shows. Post public timeline updates, name incidents, and attach post-mortems."
+			title={statusPageName
+				? m.status_incidents_header_with_name({ name: statusPageName })
+				: m.monitors_incidents_title()}
+			description={m.status_incidents_header_desc()}
 			onBack={backHandler}
 		>
 			{#snippet actions()}
 				{#if canManage}
 					<Button variant="success" size="sm" onclick={() => (recordOpen = true)}>
 						<Megaphone class="mr-2 h-4 w-4" />
-						Record Incident
+						{m.status_incident_record_title()}
 					</Button>
 				{/if}
 			{/snippet}
@@ -288,7 +295,7 @@
 			<div class="rounded-md border py-16 text-center text-red-500">{error}</div>
 		{:else if incidents.length === 0}
 			<div class="rounded-md border py-16 text-center text-sm text-muted-foreground">
-				No incidents recorded on this status page yet.
+				{m.status_incidents_empty()}
 			</div>
 		{:else}
 			<div class="space-y-3">
@@ -309,19 +316,21 @@
 								<div class="text-xs text-muted-foreground">
 									{formatDateTime(incident.startedAt, { format: 'short' })}
 									{#if incident.statusPageId}
-										· manual
+										· {m.status_incident_manual()}
 									{:else if incident.checkName}
 										· {incident.checkName}
 									{/if}
 									{#if incident.updatesCount}
-										· {incident.updatesCount} update{incident.updatesCount === 1 ? '' : 's'}
+										· {incident.updatesCount === 1
+											? m.status_incident_updates_count_one({ count: incident.updatesCount })
+											: m.status_incident_updates_count_other({ count: incident.updatesCount })}
 									{/if}
 								</div>
 							</div>
 							{#if incident.resolvedAt}
-								<StatusPill tone="success" label="Resolved" />
+								<StatusPill tone="success" label={m.monitors_incident_resolved()} />
 							{:else}
-								<StatusPill tone="danger" label="Ongoing" />
+								<StatusPill tone="danger" label={m.monitors_incident_ongoing()} />
 							{/if}
 						</button>
 
@@ -332,7 +341,7 @@
 										{#if editingTitle}
 											<Input
 												bind:value={titleDraft}
-												placeholder="Public incident title"
+												placeholder={m.status_incident_public_title_placeholder()}
 												class="h-8 w-full sm:w-auto sm:flex-1"
 												disabled={savingTitle}
 											/>
@@ -343,18 +352,22 @@
 												disabled={savingTitle}
 											>
 												<Check class="mr-2 h-4 w-4" />
-												Save
+												{m.status_incident_action_save()}
 											</Button>
 										{:else}
 											<Button size="sm" variant="outline" onclick={() => startTitleEdit(incident)}>
 												<Pencil class="mr-2 h-4 w-4" />
-												{incident.title ? 'Rename' : 'Set title'}
+												{incident.title
+													? m.status_incident_action_rename()
+													: m.status_incident_action_set_title()}
 											</Button>
 										{/if}
 									{/if}
 									<Button size="sm" variant="outline" onclick={() => openPostMortem(incident)}>
 										<FileText class="mr-2 h-4 w-4" />
-										{incident.postMortemId ? 'View post-mortem' : 'Write post-mortem'}
+										{incident.postMortemId
+											? m.status_incident_view_post_mortem()
+											: m.monitors_incident_write_post_mortem()}
 									</Button>
 									{#if canManage && incident.statusPageId && !incident.resolvedAt}
 										<Button
@@ -364,7 +377,7 @@
 											disabled={posting}
 										>
 											<Check class="mr-2 h-4 w-4" />
-											Resolve
+											{m.status_incident_action_resolve()}
 										</Button>
 									{/if}
 									{#if canManage && incident.statusPageId}
@@ -374,7 +387,7 @@
 											onclick={() => (deleteTarget = incident)}
 										>
 											<Trash2 class="mr-2 h-4 w-4" />
-											Delete
+											{m.monitors_detail_delete()}
 										</Button>
 									{/if}
 								</div>
@@ -394,7 +407,7 @@
 										<div class="flex min-w-0 flex-1 gap-2">
 											<Input
 												bind:value={updateMessage}
-												placeholder="Public update message..."
+												placeholder={m.status_update_message_placeholder()}
 												class="min-w-0 flex-1"
 												disabled={posting}
 												onkeydown={(e) => {
@@ -416,13 +429,13 @@
 								{#if updatesLoading}
 									<div class="flex justify-center py-4"><LoadingCircle size="md" /></div>
 								{:else if updates.length === 0}
-									<p class="text-sm text-muted-foreground">No updates yet.</p>
+									<p class="text-sm text-muted-foreground">{m.status_updates_empty()}</p>
 								{:else}
 									<div class="space-y-3">
 										{#each updates as update (update.id)}
 											<div class="group flex items-start gap-2 text-sm">
 												<div class="min-w-0 flex-1">
-													<span class="font-semibold capitalize">{update.status}</span>
+													<span class="font-semibold">{getUpdateStatusLabel(update.status)}</span>
 													{#if update.message}
 														<span class="text-foreground/90"> - {update.message}</span>
 													{/if}
@@ -435,7 +448,7 @@
 														variant="ghost"
 														size="icon-sm"
 														class="text-destructive opacity-60 hover:text-destructive hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-														title="Delete update"
+														title={m.status_update_delete_title()}
 														onclick={() => (deleteUpdateTarget = { incident, update })}
 													>
 														<Trash2 class="h-3.5 w-3.5" />
@@ -468,7 +481,7 @@
 					loadIncidents();
 				}}
 				{loading}
-				itemLabel="incident"
+				itemLabel={m.status_incident_item_label()}
 			/>
 		{/if}
 	</div>
@@ -487,16 +500,20 @@
 
 	<ConfirmDeleteDialog
 		bind:open={() => deleteUpdateTarget !== null, (v) => !v && (deleteUpdateTarget = null)}
-		entity="Update"
-		description={`This removes the "${deleteUpdateTarget?.update.status}" update from the public timeline.`}
+		entity={m.status_entity_update()}
+		description={m.status_update_delete_confirm_desc({
+			status: deleteUpdateTarget ? getUpdateStatusLabel(deleteUpdateTarget.update.status) : ''
+		})}
 		loading={deletingUpdate}
 		onConfirm={deleteUpdate}
 	/>
 
 	<ConfirmDeleteDialog
 		bind:open={() => deleteTarget !== null, (v) => !v && (deleteTarget = null)}
-		entity="Incident"
-		description={`This removes "${deleteTarget ? incidentDisplayTitle(deleteTarget) : ''}" and its updates from the status page. A linked post-mortem is kept.`}
+		entity={m.status_entity_incident()}
+		description={m.status_incident_delete_confirm_desc({
+			title: deleteTarget ? incidentDisplayTitle(deleteTarget) : ''
+		})}
 		loading={deleting}
 		onConfirm={deleteIncident}
 	/>

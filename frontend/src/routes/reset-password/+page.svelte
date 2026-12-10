@@ -10,6 +10,7 @@
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { CircleAlert, CircleCheck, Loader2 } from '@lucide/svelte';
 	import { themeState } from '$lib/state/theme.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let password = $state('');
 	let confirmPassword = $state('');
@@ -51,12 +52,12 @@
 
 	async function handleSubmit() {
 		if (password !== confirmPassword) {
-			error = 'Passwords do not match';
+			error = m.auth_error_passwords_mismatch();
 			return;
 		}
 
 		if (password.length < 8) {
-			error = 'Password must be at least 8 characters';
+			error = m.auth_error_password_min_length();
 			return;
 		}
 
@@ -74,7 +75,7 @@
 
 			if (!response.ok) {
 				const data = await response.json();
-				throw new Error(data.error || 'Failed to reset password');
+				throw new Error(data.error || m.auth_reset_error_failed());
 			}
 
 			success = true;
@@ -82,7 +83,7 @@
 				goto(resolve('/login'));
 			}, 2000);
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'An unexpected error occurred';
+			error = e instanceof Error ? e.message : m.auth_error_unexpected();
 		} finally {
 			loading = false;
 		}
@@ -95,9 +96,9 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
@@ -106,29 +107,29 @@
 			{#if validating}
 				<div class="flex flex-col items-center justify-center py-8">
 					<Loader2 class="h-8 w-8 animate-spin text-muted-foreground" />
-					<p class="mt-4 text-sm text-muted-foreground">Validating reset link...</p>
+					<p class="mt-4 text-sm text-muted-foreground">{m.auth_reset_validating()}</p>
 				</div>
 			{:else if !tokenValid}
 				<Alert variant="destructive">
 					<CircleAlert class="h-4 w-4" />
-					<AlertTitle>Invalid Link</AlertTitle>
+					<AlertTitle>{m.auth_reset_invalid_title()}</AlertTitle>
 					<AlertDescription>
-						This password reset link is invalid or has expired. Please request a new one.
+						{m.auth_reset_invalid_desc()}
 					</AlertDescription>
 				</Alert>
 			{:else if success}
 				<Alert class="border-green-200 bg-green-50">
 					<CircleCheck class="h-4 w-4 text-green-700" />
-					<AlertTitle class="text-green-800">Password Reset</AlertTitle>
+					<AlertTitle class="text-green-800">{m.auth_reset_success_title()}</AlertTitle>
 					<AlertDescription class="text-green-700">
-						Your password has been reset successfully. Redirecting to login...
+						{m.auth_reset_success_desc()}
 					</AlertDescription>
 				</Alert>
 			{:else}
 				{#if error}
 					<ErrorAlert {error} class="mb-4" />
 				{/if}
-				<p class="mb-4 text-sm text-muted-foreground">Enter a new password for your account.</p>
+				<p class="mb-4 text-sm text-muted-foreground">{m.auth_reset_instructions()}</p>
 				<form
 					onsubmit={(e) => {
 						e.preventDefault();
@@ -137,36 +138,36 @@
 					class="grid w-full items-center gap-4"
 				>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="email">Email</Label>
+						<Label for="email">{m.auth_email_label()}</Label>
 						<Input id="email" type="email" value={email} disabled class="bg-muted" />
 					</div>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="password">New Password</Label>
+						<Label for="password">{m.auth_new_password_label()}</Label>
 						<Input
 							id="password"
 							type="password"
 							bind:value={password}
-							placeholder="New password"
+							placeholder={m.auth_new_password_placeholder()}
 							required
 							minlength={8}
 						/>
 					</div>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="confirmPassword">Confirm Password</Label>
+						<Label for="confirmPassword">{m.auth_confirm_password_label()}</Label>
 						<Input
 							id="confirmPassword"
 							type="password"
 							bind:value={confirmPassword}
-							placeholder="Confirm password"
+							placeholder={m.auth_confirm_password_placeholder()}
 							required
 							minlength={8}
 						/>
 					</div>
 					<Button type="submit" disabled={loading} class="w-full">
 						{#if loading}
-							Resetting...
+							{m.auth_resetting()}
 						{:else}
-							Reset Password
+							{m.auth_reset_password_button()}
 						{/if}
 					</Button>
 				</form>
@@ -174,7 +175,8 @@
 		</CardContent>
 		<CardFooter class="flex flex-col justify-center">
 			<p class="text-sm text-muted-foreground">
-				<a href={resolve('/login')} class="text-primary hover:underline">Back to Login</a>
+				<a href={resolve('/login')} class="text-primary hover:underline">{m.auth_back_to_login()}</a
+				>
 			</p>
 		</CardFooter>
 	</Card>

@@ -8,6 +8,7 @@
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { sdkPlatform } from '$lib/components/sdk-config/sdk-config';
 	import { actionType, clickSummary, navigationSummary, tapSummary } from './session-actions';
+	import * as m from '$lib/paraglide/messages';
 	import type {
 		SessionActionEvent,
 		SessionNetworkEvent,
@@ -124,27 +125,25 @@
 			<Table.Header class="sticky top-0 z-10 bg-background">
 				<Table.Row>
 					<TracewayTableHeader
-						label="Time"
-						tooltip="Offset from the start of the session recording"
+						label={m.issues_col_time()}
+						tooltip={m.issues_col_time_tooltip()}
 						class="w-[110px]"
 					/>
 					<TracewayTableHeader
-						label="Type"
-						tooltip={app
-							? 'Network / navigation / tap / custom'
-							: 'Network / navigation / click / custom'}
+						label={m.issues_col_type()}
+						tooltip={app ? m.issues_col_type_tooltip_app() : m.issues_col_type_tooltip_browser()}
 						class="w-[110px]"
 					/>
 					<TracewayTableHeader
-						label="Details"
-						tooltip="One-line summary; full payload visible on hover"
+						label={m.issues_col_details()}
+						tooltip={m.issues_col_details_tooltip()}
 					/>
 				</Table.Row>
 			</Table.Header>
 		{/if}
 		<Table.Body>
 			{#if actions.length === 0}
-				<TableEmptyState colspan={3} message="No actions captured for this session." />
+				<TableEmptyState colspan={3} message={m.issues_no_actions()} />
 			{:else}
 				{#each actions as entry, i (i)}
 					{@const href = traceHref(entry)}
@@ -166,12 +165,12 @@
 								{#if href}
 									<a
 										class="ml-auto inline-flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
-										title="Open the request's trace"
+										title={m.issues_open_request_trace()}
 										onclick={(e) => e.stopPropagation()}
 										{...{ href: resolveHref(href) }}
 									>
 										<Waypoints class="size-3.5" />
-										Trace
+										{m.issues_col_trace()}
 									</a>
 								{/if}
 							</div>

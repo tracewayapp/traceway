@@ -26,6 +26,7 @@
 	} from '$lib/components/traceway/filter-bar';
 	import PageBadges from '$lib/components/traceway/page-badges.svelte';
 	import CountPill from '../count-pill.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface OrgPageRow extends OncallPage {
 		projectName: string;
@@ -33,31 +34,31 @@
 
 	const REFRESH_MS = 60 * 1000;
 
-	const statusOptions = [
-		{ value: 'open', label: 'Open' },
-		{ value: 'acknowledged', label: 'Acknowledged' },
-		{ value: 'resolved', label: 'Resolved' }
-	];
-	const statusValues = new Set(['active', ...statusOptions.map((option) => option.value)]);
-	const filterFields: FilterField[] = [
+	const statusOptions = $derived([
+		{ value: 'open', label: m.org_oncall_status_open() },
+		{ value: 'acknowledged', label: m.org_oncall_status_acknowledged() },
+		{ value: 'resolved', label: m.org_oncall_status_resolved() }
+	]);
+	const statusValues = new Set(['active', 'open', 'acknowledged', 'resolved']);
+	const filterFields = $derived<FilterField[]>([
 		{
 			kind: 'select',
 			key: 'status',
-			label: 'Status',
+			label: m.org_oncall_filter_status(),
 			emptyValue: 'active',
-			anyLabel: 'Active',
-			hint: 'Active pages are open or acknowledged.',
+			anyLabel: m.org_oncall_filter_active(),
+			hint: m.org_oncall_filter_active_hint(),
 			narrowsByDefault: true,
 			options: statusOptions
 		}
-	];
+	]);
 
-	const emptyMessages: Record<string, string> = {
-		active: 'No active pages opened in the selected range. All quiet.',
-		open: 'No open pages in the selected range.',
-		acknowledged: 'No acknowledged pages in the selected range.',
-		resolved: 'No resolved pages in the selected range.'
-	};
+	const emptyMessages = $derived<Record<string, string>>({
+		active: m.org_oncall_empty_active(),
+		open: m.org_oncall_empty_open(),
+		acknowledged: m.org_oncall_empty_acknowledged(),
+		resolved: m.org_oncall_empty_resolved()
+	});
 
 	const range = new TimeRangeState('1M');
 
@@ -122,7 +123,7 @@
 			openPagesCount = response.openPagesCount || 0;
 		} catch (e) {
 			if (generation !== loadGeneration) return;
-			error = getErrorMessage(e) || 'Failed to load on-call pages';
+			error = getErrorMessage(e) || m.org_oncall_error_load();
 		} finally {
 			if (generation === loadGeneration) loading = false;
 		}
@@ -193,15 +194,12 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader
-		title="On-Call"
-		description="Pages from every project, filtered by when they were opened. Acknowledged pages stay active until they are resolved."
-	>
+	<PageHeader title={m.org_oncall_title()} description={m.org_oncall_desc()}>
 		{#snippet trailing()}
 			{#if !loading && !error}
 				<CountPill count={total} />
 				{#if openPagesCount > 0}
-					<CountPill count={openPagesCount} label="open" tone="danger" />
+					<CountPill count={openPagesCount} label={m.org_oncall_open_label()} tone="danger" />
 				{/if}
 			{/if}
 		{/snippet}
@@ -219,12 +217,12 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search pages by subject or rule..."
+		searchPlaceholder={m.org_oncall_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="pages"
+		noun={m.org_oncall_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		<TableContainer minWidth="820px">
@@ -245,7 +243,8 @@
 							<Table.Cell colspan={5} class="h-48">
 								<div class="flex h-full flex-col items-center justify-center gap-3">
 									<p class="text-sm text-destructive">{error}</p>
-									<Button variant="outline" size="sm" onclick={() => loadPages(false)}>Retry</Button
+									<Button variant="outline" size="sm" onclick={() => loadPages(false)}
+										>{m.org_retry()}</Button
 									>
 								</div>
 							</Table.Cell>
@@ -258,11 +257,15 @@
 				{:else}
 					<Table.Header>
 						<Table.Row>
-							<TracewayTableHeader label="Page" />
-							<TracewayTableHeader label="Project" class="w-[180px]" />
-							<TracewayTableHeader label="Severity" class="w-[160px]" />
-							<TracewayTableHeader label="Status" class="w-[130px]" />
-							<TracewayTableHeader label="Opened" class="w-[170px]" align="right" />
+							<TracewayTableHeader label={m.org_oncall_col_page()} />
+							<TracewayTableHeader label={m.org_oncall_col_project()} class="w-[180px]" />
+							<TracewayTableHeader label={m.org_oncall_col_severity()} class="w-[160px]" />
+							<TracewayTableHeader label={m.org_oncall_col_status()} class="w-[130px]" />
+							<TracewayTableHeader
+								label={m.org_oncall_col_opened()}
+								class="w-[170px]"
+								align="right"
+							/>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
@@ -317,7 +320,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="page"
+			itemLabel={m.org_oncall_item_label()}
 		/>
 	</FilterBar>
 </div>

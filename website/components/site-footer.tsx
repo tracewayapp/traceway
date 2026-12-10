@@ -5,6 +5,7 @@ import { DiscordIcon } from "@/components/discord-icon";
 import { GITHUB_URL, DISCORD_URL } from "@/lib/links";
 import { CookieSettingsLink } from "@/components/cookie-settings-link";
 import { Holiday } from "@/components/holiday";
+import { HolidayOnRoute } from "@/components/holiday-on-route";
 
 type Column = {
   heading: string;
@@ -51,6 +52,7 @@ const COLUMNS: Column[] = [
       { label: "Blog", href: "/blog" },
       { label: "Releases", href: "/releases" },
       { label: "AI SRE Bench", href: "/benchmarks" },
+      { label: "Can't my AI just do this?", href: "/cant-my-ai-just-do-this" },
       { label: "Docs", href: "https://docs.tracewayapp.com", external: true },
       { label: "GitHub", href: GITHUB_URL, external: true },
       { label: "Discord", href: DISCORD_URL, external: true },
@@ -83,12 +85,14 @@ export function SiteFooter() {
     >
       {/* A snowy street that sits on the footer's top border. */}
       <div className="wrap relative">
-        <Holiday
-          src="/holiday/snowy-roofline.svg"
-          width={256}
-          height={60}
-          className="absolute right-7 -top-[94px] w-[208px]"
-        />
+        <HolidayOnRoute>
+          <Holiday
+            src="/holiday/snowy-roofline.svg"
+            width={256}
+            height={60}
+            className="absolute right-7 -top-[94px] w-[208px]"
+          />
+        </HolidayOnRoute>
       </div>
       <div className="wrap">
         <div className="footer-grid grid gap-10 md:gap-9 grid-cols-2 md:grid-cols-[1.2fr_repeat(5,1fr)]">

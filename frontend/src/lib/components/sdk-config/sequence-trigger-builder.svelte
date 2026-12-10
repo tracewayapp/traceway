@@ -9,6 +9,7 @@
 		recordsNativeWireframe,
 		type SdkPlatform
 	} from './sdk-config';
+	import * as m from '$lib/paraglide/messages';
 	type Step = {
 		match: {
 			event: {
@@ -59,7 +60,7 @@
 			...triggers,
 			{
 				id: newTriggerId(),
-				name: 'User journey',
+				name: m.sdk_seq_default_name(),
 				steps: [{ match: { event: { type: 'click', value: '' } } }],
 				actions: [
 					{
@@ -84,11 +85,9 @@
 
 <div class="space-y-4 rounded-lg border p-4" data-testid="sequence-builder">
 	<div>
-		<h3 class="font-medium">Recording triggers</h3>
+		<h3 class="font-medium">{m.sdk_seq_heading()}</h3>
 		<p class="text-xs text-muted-foreground">
-			Match events in order {app ? 'in the same app session' : 'on the same tab'}, then send
-			buffered replay and continue recording. Unrelated events are ignored, and the first step
-			happening again does not undo progress.
+			{app ? m.sdk_seq_desc_app() : m.sdk_seq_desc_browser()}
 		</p>
 	</div>
 	{#each triggers as item, index (item)}
@@ -96,7 +95,7 @@
 			<div class="space-y-3 rounded-md border p-3" data-testid="sequence-trigger">
 				<div class="flex items-end gap-2">
 					<div class="flex-1 space-y-1">
-						<Label for={`sequence-name-${index}`}>Trigger name</Label><Input
+						<Label for={`sequence-name-${index}`}>{m.sdk_seq_trigger_name()}</Label><Input
 							id={`sequence-name-${index}`}
 							bind:value={item.name}
 							{disabled}
@@ -106,7 +105,7 @@
 						type="button"
 						variant="ghost"
 						size="icon"
-						aria-label="Remove trigger"
+						aria-label={m.sdk_seq_remove_trigger_aria()}
 						onclick={() => (triggers = triggers.filter((_, i) => i !== index))}
 						{disabled}><Trash2 class="size-4" /></Button
 					>
@@ -114,13 +113,13 @@
 				{#each item.steps as step, i (step)}
 					<div class="space-y-2 rounded border bg-muted/20 p-3" data-testid="sequence-step">
 						<div class="flex items-center gap-2">
-							<span class="text-sm font-medium">Step {i + 1}</span>
+							<span class="text-sm font-medium">{m.sdk_step_number({ number: i + 1 })}</span>
 							<div class="ml-auto flex gap-1">
 								{#if i > 0}<Button
 										type="button"
 										variant="ghost"
 										size="icon"
-										aria-label={`Move step ${i + 1} up`}
+										aria-label={m.sdk_seq_move_step_up_aria({ number: i + 1 })}
 										onclick={() => move(item, i, -1)}
 										{disabled}><ArrowUp class="size-3" /></Button
 									>{/if}
@@ -128,7 +127,7 @@
 										type="button"
 										variant="ghost"
 										size="icon"
-										aria-label={`Move step ${i + 1} down`}
+										aria-label={m.sdk_seq_move_step_down_aria({ number: i + 1 })}
 										onclick={() => move(item, i, 1)}
 										{disabled}><ArrowDown class="size-3" /></Button
 									>{/if}
@@ -136,7 +135,7 @@
 										type="button"
 										variant="ghost"
 										size="icon"
-										aria-label={`Remove step ${i + 1}`}
+										aria-label={m.sdk_seq_remove_step_aria({ number: i + 1 })}
 										onclick={() => (item.steps = item.steps.filter((_, n) => n !== i))}
 										{disabled}><Trash2 class="size-3" /></Button
 									>{/if}
@@ -144,37 +143,38 @@
 						</div>
 						<div class="grid gap-2 sm:grid-cols-[140px_1fr]">
 							<div class="space-y-1">
-								<Label for={`seq-type-${index}-${i}`}>Event</Label><select
+								<Label for={`seq-type-${index}-${i}`}>{m.sdk_seq_event_label()}</Label><select
 									id={`seq-type-${index}-${i}`}
 									class="h-9 w-full rounded-md border bg-background px-2 text-sm"
 									bind:value={step.match.event.type}
 									{disabled}
-									><option value="click">{app ? 'Tap' : 'Click'}</option
+									><option value="click"
+										>{app ? m.sdk_seq_event_tap() : m.sdk_seq_event_click()}</option
 									>{#if reportsHover || step.match.event.type === 'hover'}<option value="hover"
-											>Hover</option
-										>{/if}<option value="navigation">Navigation</option><option value="log"
-										>Log</option
+											>{m.sdk_seq_event_hover()}</option
+										>{/if}<option value="navigation">{m.sdk_seq_event_navigation()}</option><option
+										value="log">{m.sdk_seq_event_log()}</option
 									></select
 								>
 							</div>
 							<div class="space-y-1">
 								<Label for={`seq-value-${index}-${i}`}
 									>{step.match.event.type === 'navigation'
-										? 'Route pattern'
+										? m.sdk_seq_route_pattern()
 										: step.match.event.type === 'log'
-											? 'Log message'
+											? m.sdk_seq_log_message()
 											: platform === 'flutter'
-												? 'Widget selector'
+												? m.sdk_seq_widget_selector()
 												: recordsNativeWireframe(platform)
-													? 'View selector'
-													: 'CSS selector'}</Label
+													? m.sdk_seq_view_selector()
+													: m.sdk_seq_css_selector()}</Label
 								><Input
 									id={`seq-value-${index}-${i}`}
 									bind:value={step.match.event.value}
 									placeholder={step.match.event.type === 'navigation'
 										? '/users/{id}'
 										: step.match.event.type === 'log'
-											? 'User loaded'
+											? m.sdk_seq_log_placeholder()
 											: platform === 'flutter'
 												? '#pay or ElevatedButton[text="Pay now"]'
 												: platform === 'ios'
@@ -189,21 +189,20 @@
 							</div>
 						</div>
 						{#if step.match.event.type === 'log'}<div class="space-y-1">
-								<Label for={`seq-mode-${index}-${i}`}>Message matching</Label><select
+								<Label for={`seq-mode-${index}-${i}`}>{m.sdk_seq_message_matching()}</Label><select
 									id={`seq-mode-${index}-${i}`}
-									class="h-9 rounded-md border bg-background px-2 text-sm"
+									class="h-9 w-full rounded-md border bg-background px-2 text-sm"
 									value={step.match.event.mode ?? 'exact'}
 									onchange={(e) =>
 										(step.match.event.mode = e.currentTarget.value as 'exact' | 'contains')}
 									{disabled}
-									><option value="exact">Exactly matches</option><option value="contains"
-										>Contains</option
+									><option value="exact">{m.sdk_seq_match_exact()}</option><option value="contains"
+										>{m.sdk_seq_match_contains()}</option
 									></select
 								>
 							</div>{/if}
 						{#if i > 0}<div class="space-y-1">
-								<Label for={`seq-within-${index}-${i}`}>Within seconds of previous step</Label
-								><Input
+								<Label for={`seq-within-${index}-${i}`}>{m.sdk_seq_within_seconds()}</Label><Input
 									id={`seq-within-${index}-${i}`}
 									type="number"
 									min="1"
@@ -223,11 +222,11 @@
 								...item.steps,
 								{ match: { event: { type: 'navigation', value: '' } }, withinSeconds: 30 }
 							])}
-						{disabled}><Plus class="size-3" /> Add step</Button
+						{disabled}><Plus class="size-3" /> {m.sdk_seq_add_step()}</Button
 					>{/if}
 				<div class="grid gap-3 sm:grid-cols-2">
 					<div class="space-y-1">
-						<Label for={`seq-before-${index}`}>Replay lookback (seconds)</Label><Input
+						<Label for={`seq-before-${index}`}>{m.sdk_seq_replay_lookback()}</Label><Input
 							id={`seq-before-${index}`}
 							type="number"
 							min="1"
@@ -237,7 +236,7 @@
 						/>
 					</div>
 					<div class="space-y-1">
-						<Label for={`seq-after-${index}`}>Continue recording (seconds)</Label><Input
+						<Label for={`seq-after-${index}`}>{m.sdk_seq_continue_recording()}</Label><Input
 							id={`seq-after-${index}`}
 							type="number"
 							min="1"
@@ -247,7 +246,7 @@
 						/>
 					</div>
 					<div class="space-y-1">
-						<Label for={`seq-cooldown-${index}`}>Cooldown (seconds)</Label><Input
+						<Label for={`seq-cooldown-${index}`}>{m.sdk_seq_cooldown()}</Label><Input
 							id={`seq-cooldown-${index}`}
 							type="number"
 							min="0"
@@ -256,7 +255,7 @@
 						/>
 					</div>
 					<div class="space-y-1">
-						<Label for={`seq-limit-${index}`}>Captures per session</Label><Input
+						<Label for={`seq-limit-${index}`}>{m.sdk_seq_captures_per_session()}</Label><Input
 							id={`seq-limit-${index}`}
 							type="number"
 							min="0"
@@ -267,83 +266,92 @@
 				</div>
 			</div>
 		{:else}<p class="text-xs text-muted-foreground">
-				An existing advanced trigger is preserved. Use the JSON editor to change it.
+				{m.sdk_seq_advanced_preserved()}
 			</p>{/if}
 	{/each}
 	{#if triggers.length < 20}<Button type="button" variant="outline" onclick={add} {disabled}
-			><Plus class="size-4" /> Add recording trigger</Button
+			><Plus class="size-4" /> {m.sdk_seq_add_recording_trigger()}</Button
 		>{/if}
+	{#snippet codeText(text: string)}
+		{#each text.split('`') as part, idx (idx)}
+			{#if idx % 2 === 1}<code>{part}</code>{:else}{part}{/if}
+		{/each}
+	{/snippet}
 	{#if !triggers.some(sequence)}
 		<!-- The selector reference only matters once there is a step to write. -->
 	{:else if platform === 'ios'}
-		<p class="text-xs text-muted-foreground">
-			Selectors name views with CSS syntax: a class such as <code>UIButton</code>;
-			<code>#pay</code> for an <code>accessibilityIdentifier</code>;
-			<code>[text="Pay now"]</code> for the text a label or button shows, or
-			<code>[text^="Pay"]</code> for its start; <code>[label="Delete"]</code> for an
-			<code>accessibilityLabel</code>; <code>[key="42"]</code> for a <code>tag</code>;
-			<code>[identifier="order.42"]</code> for an identifier <code>#</code> cannot spell;
-			<code>[type="_PayButton"]</code> for a class a tag cannot spell; <code>.button</code> for a
-			role from the accessibility traits; and combinators, such as <code>#cart UIButton</code>.
-			Pseudo-classes and selector lists are not supported. A tap matches the view under the finger
-			or any of its superviews; iOS has no hover. Route patterns match the screen path, such as
-			<code>/CheckoutViewController</code> or a path the app reports with
-			<code>.tracewayScreen</code> or <code>Traceway.recordNavigation</code>, like
-			<code>/users/&lbrace;id&rbrace;</code>; a parameter matches one path segment. Replay needs the
-			SDK's <code>screenCapture</code> option.
-		</p>
+		<div class="space-y-1.5 text-xs text-muted-foreground">
+			<p>{m.sdk_seq_help_ios_intro()}</p>
+			<ul class="list-disc space-y-0.5 pl-4">
+				<li><code>UIButton</code> — {m.sdk_seq_help_ios_class()}</li>
+				<li><code>#pay</code> — <code>accessibilityIdentifier</code></li>
+				<li>
+					<code>[text="Pay now"]</code>, <code>[text^="Pay"]</code> — {m.sdk_seq_help_ios_text()}
+				</li>
+				<li><code>[label="Delete"]</code> — <code>accessibilityLabel</code></li>
+				<li><code>[key="42"]</code> — <code>tag</code></li>
+				<li>
+					<code>[identifier="order.42"]</code> — {@render codeText(m.sdk_seq_help_ios_identifier())}
+				</li>
+				<li><code>[type="_PayButton"]</code> — {m.sdk_seq_help_ios_type()}</li>
+				<li><code>.button</code> — {m.sdk_seq_help_ios_role()}</li>
+				<li><code>#cart UIButton</code> — {m.sdk_seq_help_combinators()}</li>
+			</ul>
+			<p>{@render codeText(m.sdk_seq_help_ios_footer({ routeParam: '{id}' }))}</p>
+		</div>
 	{:else if platform === 'android'}
-		<p class="text-xs text-muted-foreground">
-			Selectors name views and Compose nodes with CSS syntax: a class such as
-			<code>MaterialButton</code> (subclasses match, so <code>Button</code> does too);
-			<code>#pay</code> for <code>R.id.pay</code> or <code>Modifier.testTag("pay")</code>;
-			<code>[text="Pay now"]</code> for the text a view shows, or <code>[text^="Pay"]</code> for its
-			start; <code>[label="Delete"]</code> for a content description;
-			<code>[key="42"]</code> for an <code>android:tag</code>;
-			<code>[identifier="order.42"]</code> for a tag, id or test tag <code>#</code> cannot spell;
-			<code>[type="com.example.PayButton"]</code> for a class by its full name;
-			<code>.button</code> for a role; and combinators, such as <code>#cart MaterialButton</code>.
-			Pseudo-classes and selector lists are not supported. A tap matches the view under the finger
-			or any of its parents. Hover fires when a mouse pointer enters a matching view. Route patterns
-			match the screen path: <code>/CheckoutActivity</code>,
-			<code>/CartFragment</code>, or a path the app reports with
-			<code>Traceway.recordNavigation</code>, like <code>/users/&lbrace;id&rbrace;</code>; a
-			parameter matches one path segment. Replay needs the SDK's <code>screenCapture</code> option.
-		</p>
+		<div class="space-y-1.5 text-xs text-muted-foreground">
+			<p>{m.sdk_seq_help_android_intro()}</p>
+			<ul class="list-disc space-y-0.5 pl-4">
+				<li>
+					<code>MaterialButton</code> — {@render codeText(m.sdk_seq_help_android_class())}
+				</li>
+				<li><code>#pay</code> — {@render codeText(m.sdk_seq_help_android_id())}</li>
+				<li>
+					<code>[text="Pay now"]</code>, <code>[text^="Pay"]</code> — {m.sdk_seq_help_android_text()}
+				</li>
+				<li><code>[label="Delete"]</code> — {m.sdk_seq_help_android_label()}</li>
+				<li><code>[key="42"]</code> — <code>android:tag</code></li>
+				<li>
+					<code>[identifier="order.42"]</code> — {@render codeText(
+						m.sdk_seq_help_android_identifier()
+					)}
+				</li>
+				<li><code>[type="com.example.PayButton"]</code> — {m.sdk_seq_help_android_type()}</li>
+				<li><code>.button</code> — {m.sdk_seq_help_android_role()}</li>
+				<li><code>#cart MaterialButton</code> — {m.sdk_seq_help_combinators()}</li>
+			</ul>
+			<p>{@render codeText(m.sdk_seq_help_android_footer({ routeParam: '{id}' }))}</p>
+		</div>
 	{:else if platform === 'react-native'}
 		<p class="text-xs text-muted-foreground">
-			A tap step is compared with the selector the SDK recorded for the tapped view, which a
-			session's actions show. It matches when it is that selector, its end, or one of its parts, so
-			copy it from a recorded tap, such as <code>ReactViewGroup[key="pay"]</code>; other CSS syntax
-			is not evaluated. Android and iOS name the same view differently, so give each platform its
-			own rule with an <code>os.name</code> condition. React Native has no hover. Route patterns
-			match the path the app reports with <code>recordNavigation</code>, like
-			<code>/orders/&lbrace;id&rbrace;</code>; a parameter matches one path segment. Replay needs
-			the SDK's native module, which Expo Go cannot load.
+			{@render codeText(m.sdk_seq_help_react_native_formatted({ routeParam: '{id}' }))}
 		</p>
 	{:else if platform === 'flutter'}
-		<p class="text-xs text-muted-foreground">
-			Selectors name widgets with CSS syntax: a widget type such as <code>ElevatedButton</code>;
-			<code>#pay</code> for <code>Key('pay')</code> or a semantics identifier;
-			<code>[text="Pay now"]</code> for the text a widget shows, or <code>[text^="Pay"]</code> for
-			its start; <code>[label="Delete"]</code> for a semantics label or tooltip;
-			<code>[key="42"]</code> for a <code>ValueKey(42)</code>;
-			<code>[identifier="order.42"]</code> for a <code>Semantics.identifier</code>
-			<code>#</code> cannot spell; <code>[type="_PayButton"]</code> for a type a tag cannot spell;
-			<code>.button</code>
-			for a semantics role; and combinators, such as
-			<code>#cart ElevatedButton</code>. Pseudo-classes and selector lists are not supported. A tap
-			matches the widget under the finger or any widget above it. Hover fires when a mouse pointer
-			enters a matching widget. Route patterns match the route name, such as
-			<code>/users/&lbrace;id&rbrace;</code>; a parameter matches one path segment. Replay needs the
-			SDK's <code>screenCapture</code> option and remains subject to developer limits and available buffer.
-		</p>
+		<div class="space-y-1.5 text-xs text-muted-foreground">
+			<p>{m.sdk_seq_help_flutter_intro()}</p>
+			<ul class="list-disc space-y-0.5 pl-4">
+				<li><code>ElevatedButton</code> — {m.sdk_seq_help_flutter_class()}</li>
+				<li><code>#pay</code> — {@render codeText(m.sdk_seq_help_flutter_id())}</li>
+				<li>
+					<code>[text="Pay now"]</code>, <code>[text^="Pay"]</code> — {m.sdk_seq_help_flutter_text()}
+				</li>
+				<li><code>[label="Delete"]</code> — {m.sdk_seq_help_flutter_label()}</li>
+				<li><code>[key="42"]</code> — <code>ValueKey(42)</code></li>
+				<li>
+					<code>[identifier="order.42"]</code> — {@render codeText(
+						m.sdk_seq_help_flutter_identifier()
+					)}
+				</li>
+				<li><code>[type="_PayButton"]</code> — {m.sdk_seq_help_flutter_type()}</li>
+				<li><code>.button</code> — {m.sdk_seq_help_flutter_role()}</li>
+				<li><code>#cart ElevatedButton</code> — {m.sdk_seq_help_combinators()}</li>
+			</ul>
+			<p>{@render codeText(m.sdk_seq_help_flutter_footer({ routeParam: '{id}' }))}</p>
+		</div>
 	{:else}
 		<p class="text-xs text-muted-foreground">
-			Selectors support tags, IDs, classes, attributes and combinators; pseudo-classes and selector
-			lists are not supported. Hover fires when the pointer enters a matching element. Route
-			parameters match one path segment. Replay remains subject to consent, developer limits and
-			available buffer.
+			{m.sdk_seq_help_browser()}
 		</p>
 	{/if}
 </div>

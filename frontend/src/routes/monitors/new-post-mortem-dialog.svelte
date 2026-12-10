@@ -12,6 +12,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -52,14 +53,14 @@
 				{ title, contentMd: '', tags: [], incidentId },
 				{ projectId: projectId ?? undefined }
 			);
-			toast.success('Successfully created the Post-Mortem', { position: 'top-center' });
+			toast.success(m.monitors_pm_toast_created(), { position: 'top-center' });
 			// Navigate only while the page that opened the dialog is still shown.
 			if (!mounted) return;
 			open = false;
 			goto(resolve(`/monitors/post-mortems/${created.id}`));
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				dialogError = e instanceof Error ? getErrorMessage(e) : 'Failed to create the post-mortem';
+				dialogError = e instanceof Error ? getErrorMessage(e) : m.monitors_pm_create_error();
 			}
 		} finally {
 			saving = false;
@@ -70,13 +71,14 @@
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content class="sm:max-w-md" interactOutsideBehavior={saving ? 'ignore' : 'close'}>
 		<AlertDialog.Header>
-			<AlertDialog.Title>New Post-Mortem</AlertDialog.Title>
+			<AlertDialog.Title>{m.monitors_action_new_post_mortem()}</AlertDialog.Title>
 			<AlertDialog.Description>
 				{#if incidentId}
-					Linked to: {incidentLabel || `incident #${incidentId}`}.
+					{m.monitors_pm_linked_to({
+						label: incidentLabel || m.monitors_pm_incident_fallback({ id: incidentId })
+					})}
 				{/if}
-				The post-mortem is created right away; you write the document, add tags, and manage the incident
-				link on the next screen.
+				{m.monitors_pm_new_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -89,21 +91,21 @@
 		>
 			<ErrorAlert error={dialogError} />
 			<div class="space-y-2">
-				<Label for="new-post-mortem-title">Title</Label>
+				<Label for="new-post-mortem-title">{m.monitors_pm_field_title()}</Label>
 				<Input
 					id="new-post-mortem-title"
 					bind:value={title}
-					placeholder="What went wrong, in one line"
+					placeholder={m.monitors_pm_title_placeholder()}
 					disabled={saving}
 				/>
 			</div>
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={saving}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={saving}>{m.monitors_action_cancel()}</AlertDialog.Cancel>
 			<Button variant="success" onclick={create} disabled={saving}>
 				<Plus class="mr-2 h-4 w-4" />
-				{saving ? 'Creating...' : 'New Post-Mortem'}
+				{saving ? m.monitors_action_creating() : m.monitors_action_new_post_mortem()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

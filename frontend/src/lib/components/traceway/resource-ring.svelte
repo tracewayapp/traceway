@@ -1,4 +1,6 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
+
 	interface Props {
 		label: string;
 		value: number | null;
@@ -19,7 +21,9 @@
 	const dimension = $derived(size === 'sm' ? 'size-11' : 'size-13');
 	const valueText = $derived(normalized === null ? '—' : `${Math.round(normalized)}`);
 	const accessibleValue = $derived(
-		normalized === null ? `${label}: no data` : `${label}: ${normalized.toFixed(1)} percent`
+		normalized === null
+			? m.shell_resource_ring_no_data({ label })
+			: m.shell_resource_ring_percent({ label, value: normalized.toFixed(1) })
 	);
 </script>
 

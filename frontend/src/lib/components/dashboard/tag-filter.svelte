@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui/button';
 	import * as Select from '$lib/components/ui/select';
 	import { X } from '@lucide/svelte';
@@ -71,9 +72,9 @@
 			>
 				<Select.Trigger class="h-7 w-[140px] text-xs">
 					{#if loadingValues}
-						Loading...
+						{m.dashboards_tag_loading()}
 					{:else}
-						Select value
+						{m.dashboards_tag_select_value()}
 					{/if}
 				</Select.Trigger>
 				<Select.Content>
@@ -83,7 +84,7 @@
 				</Select.Content>
 			</Select.Root>
 			<Button variant="ghost" size="sm" class="h-7 px-2 text-xs" onclick={() => (selectedKey = '')}>
-				Cancel
+				{m.dashboards_cancel()}
 			</Button>
 		{:else}
 			<Select.Root
@@ -92,7 +93,7 @@
 					if (v) handleKeySelect(v);
 				}}
 			>
-				<Select.Trigger class="h-7 w-[140px] text-xs">+ Filter by tag</Select.Trigger>
+				<Select.Trigger class="h-7 w-[140px] text-xs">{m.dashboards_tag_add()}</Select.Trigger>
 				<Select.Content>
 					{#each availableKeys as key, __index (__index)}
 						<Select.Item value={key}>{key}</Select.Item>

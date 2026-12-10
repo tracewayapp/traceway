@@ -29,6 +29,7 @@
 	import { cleanRecording, recordingOrigin } from '$lib/utils/session-recording';
 	import { formatElapsed, formatViewport, hangDetails, screenContext } from '$lib/utils/app-issue';
 	import { sdkPlatform } from '$lib/components/sdk-config/sdk-config';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		occurrence: ExceptionOccurrence;
@@ -48,23 +49,22 @@
 		linkedTrace,
 		sessionRecording = null,
 		sessionId = null,
-		title = 'Event',
-		description = 'Details for this specific occurrence',
+		title = m.issues_event_title(),
+		description = m.issues_event_description(),
 		timezone
 	}: Props = $props();
 
-	const RELATED_LABELS = {
-		endpoint: { label: 'Endpoint', route: 'endpoints' },
-		task: { label: 'Task', route: 'tasks' },
-		ai_trace: { label: 'AI Trace', route: 'ai-traces' }
-	} as const;
+	const RELATED_LABELS = $derived({
+		endpoint: { label: m.issues_related_endpoint(), route: 'endpoints' },
+		task: { label: m.issues_related_task(), route: 'tasks' },
+		ai_trace: { label: m.issues_related_ai_trace(), route: 'ai-traces' }
+	} as const);
 
 	const tz = $derived(timezone ?? getTimezone());
 	// Every SDK stamps where the app or page was; shown whenever the occurrence carries it.
 	const screen = $derived(screenContext(occurrence.attributes));
-	const screenNoun = $derived(
-		sdkPlatform(pageProject?.framework) === 'browser' ? 'Page' : 'Screen'
-	);
+	const isBrowserScreen = $derived(sdkPlatform(pageProject?.framework) === 'browser');
+	const screenNoun = $derived(isBrowserScreen ? m.issues_screen_page() : m.issues_screen_screen());
 	const hang = $derived(hangDetails(occurrence.stackTrace, occurrence.attributes));
 	const isFrontend = $derived(
 		pageProject?.framework ? isFrontendFramework(pageProject.framework) : false
@@ -78,22 +78,17 @@
 	const replayExplanation = $derived(
 		(
 			{
-				disabled: 'Replay recording was disabled by SDK settings, a remote rule, or plan limits.',
-				cooldown:
-					'This error occurred during the configured replay cooldown. Open the session to inspect the nearby clip.',
-				session_clip_limit:
-					'This session reached its replay clip limit. Breadcrumbs are still captured within collection limits.',
-				trigger_disabled: 'The error replay trigger was disabled.',
-				sampled_out: 'The replay trigger sampled out this occurrence.',
-				collection_limit:
-					'The session reached its diagnostic collection budget. Errors and web vitals continue.',
-				buffer_unavailable:
-					'No replay segment was available. Recording may not have started yet or the buffer may have been evicted.',
-				requested:
-					'The SDK requested a replay upload, but no recording is available here yet. The upload may be pending or may have failed.',
-				not_triggered: 'No replay trigger matched this error.'
+				disabled: m.issues_replay_reason_disabled(),
+				cooldown: m.issues_replay_reason_cooldown(),
+				session_clip_limit: m.issues_replay_reason_session_clip_limit(),
+				trigger_disabled: m.issues_replay_reason_trigger_disabled(),
+				sampled_out: m.issues_replay_reason_sampled_out(),
+				collection_limit: m.issues_replay_reason_collection_limit(),
+				buffer_unavailable: m.issues_replay_reason_buffer_unavailable(),
+				requested: m.issues_replay_reason_requested(),
+				not_triggered: m.issues_replay_reason_not_triggered()
 			} as Record<string, string>
-		)[replayStatus ?? ''] ?? 'No recording is available. This SDK did not report why.'
+		)[replayStatus ?? ''] ?? m.issues_replay_reason_unknown()
 	);
 	let timeline = $state<SessionBreadcrumbs | null>(null);
 	$effect(() => {
@@ -118,7 +113,7 @@
 		if (!timeline?.truncated || rows.length === 0) return '';
 		const earliest = rows.reduce((min, row) => Math.min(min, Date.parse(row.timestamp)), Infinity);
 		const from = formatDateTime(earliest, { timezone: tz, format: 'datetime-seconds' });
-		return `That window holds more than can be shown, so only the latest are listed, from ${from}.`;
+		return m.issues_breadcrumbs_truncated({ from });
 	});
 	const logs = $derived(breadcrumbs.logs);
 	const actions = $derived(breadcrumbs.actions);
@@ -156,10 +151,18 @@
 	const captureTarget = $derived.by(() => {
 		const attrs = occurrence.attributes ?? {};
 		if (attrs['service.instance.id']) {
-			return { kind: 'instance' as const, value: attrs['service.instance.id'], label: 'device' };
+			return {
+				kind: 'instance' as const,
+				value: attrs['service.instance.id'],
+				label: m.issues_capture_device()
+			};
 		}
-		if (attrs['user.id']) return { kind: 'user' as const, value: attrs['user.id'], label: 'user' };
-		return sessionId ? { kind: 'session' as const, value: sessionId, label: 'session' } : null;
+		if (attrs['user.id']) {
+			return { kind: 'user' as const, value: attrs['user.id'], label: m.issues_capture_user() };
+		}
+		return sessionId
+			? { kind: 'session' as const, value: sessionId, label: m.issues_capture_session() }
+			: null;
 	});
 </script>
 
@@ -169,11 +172,11 @@
 			{#if canCapture && captureTarget}
 				<Button variant="outline" size="sm" onclick={() => (captureOpen = true)}>
 					<Radar class="size-4" />
-					Capture {captureTarget.label}
+					{captureTarget.label}
 				</Button>
 			{/if}
 			<Button variant="outline" size="sm" onclick={() => goto(resolve(`/sessions/${sessionId}`))}>
-				View full session
+				{m.issues_view_full_session()}
 				<ArrowRight class="size-4" />
 			</Button>
 		</div>
@@ -186,20 +189,20 @@
 
 {#if hasFullSessions && (Number(occurrence.attributes?.['traceway.context.evicted']) > 0 || Number(occurrence.attributes?.['traceway.collection.dropped']) > 0)}
 	<p class="text-sm text-muted-foreground" role="status">
-		This context may be incomplete. The SDK reported {occurrence.attributes?.[
-			'traceway.context.evicted'
-		] ?? '0'} buffer evictions and {occurrence.attributes?.['traceway.collection.dropped'] ?? '0'} diagnostic
-		events dropped at its collection limit.
+		{m.issues_context_incomplete({
+			evicted: occurrence.attributes?.['traceway.context.evicted'] ?? '0',
+			dropped: occurrence.attributes?.['traceway.collection.dropped'] ?? '0'
+		})}
 	</p>
 {/if}
 
 {#if hasFullSessions && !hasReplay}
 	<div class="rounded-md border p-4 text-sm" role="status">
-		<p class="font-medium">Replay unavailable</p>
+		<p class="font-medium">{m.issues_replay_unavailable()}</p>
 		<p class="mt-1 text-muted-foreground">{replayExplanation}</p>
 		{#if sessionId && hasFullSessions}
 			<Button variant="link" class="px-0" onclick={() => goto(resolve(`/sessions/${sessionId}`))}
-				>Open session context</Button
+				>{m.issues_open_session_context()}</Button
 			>
 		{/if}
 	</div>
@@ -208,7 +211,7 @@
 {#if hasReplay}
 	<Card.Root class="pb-0">
 		<Card.Header class="flex flex-row items-center justify-between gap-2">
-			<Card.Title>Session Replay</Card.Title>
+			<Card.Title>{m.issues_session_replay_title()}</Card.Title>
 			{#if sessionId && hasFullSessions}
 				{@render sessionActions()}
 			{/if}
@@ -228,11 +231,11 @@
 {:else if sessionId}
 	<Card.Root>
 		<Card.Header class="flex flex-row items-center justify-between gap-2">
-			<Card.Title>Session</Card.Title>
+			<Card.Title>{m.issues_session_title()}</Card.Title>
 			{@render sessionActions()}
 		</Card.Header>
 		<Card.Content class="text-sm text-muted-foreground">
-			This exception is linked to a user session.
+			{m.issues_session_linked_description()}
 		</Card.Content>
 	</Card.Root>
 {/if}
@@ -241,10 +244,11 @@
 {#if showSessionContext}
 	<Card.Root>
 		<Card.Header>
-			<Card.Title>Session Context</Card.Title>
+			<Card.Title>{m.issues_session_context_title()}</Card.Title>
 			<Card.Description>
-				Console output, requests, navigation and app events in the 10 minutes before this exception.
-				Times are offsets from {recordingStart ? 'the start of the recording' : 'the exception'}.
+				{recordingStart
+					? m.issues_session_context_desc_recording()
+					: m.issues_session_context_desc_exception()}
 				{truncationNote}
 			</Card.Description>
 		</Card.Header>
@@ -252,10 +256,12 @@
 			<Tabs.Root value={defaultTab}>
 				<Tabs.List class="mb-4">
 					{#if hasLogs}
-						<Tabs.Trigger value="logs">Logs ({logs.length})</Tabs.Trigger>
+						<Tabs.Trigger value="logs">{m.issues_tab_logs({ count: logs.length })}</Tabs.Trigger>
 					{/if}
 					{#if hasActions}
-						<Tabs.Trigger value="actions">Actions ({actions.length})</Tabs.Trigger>
+						<Tabs.Trigger value="actions"
+							>{m.issues_tab_actions({ count: actions.length })}</Tabs.Trigger
+						>
 					{/if}
 				</Tabs.List>
 				{#if hasLogs}
@@ -292,22 +298,22 @@
 		<!-- Event Details -->
 		<div class="grid grid-cols-2 gap-4 {isFrontend ? 'md:grid-cols-2' : 'md:grid-cols-4'}">
 			<div class="min-w-0 space-y-1">
-				<p class="text-sm text-muted-foreground">Recorded At</p>
+				<p class="text-sm text-muted-foreground">{m.issues_col_recorded_at()}</p>
 				<p class="font-mono text-sm">{formatDateTime(occurrence.recordedAt, { timezone: tz })}</p>
 			</div>
 			{#if !isFrontend}
 				<div class="min-w-0 space-y-1">
-					<p class="text-sm text-muted-foreground">Server</p>
+					<p class="text-sm text-muted-foreground">{m.issues_col_server()}</p>
 					<p class="font-mono text-sm">{occurrence.serverName || '-'}</p>
 				</div>
 			{/if}
 			<div class="min-w-0 space-y-1">
-				<p class="text-sm text-muted-foreground">Version</p>
+				<p class="text-sm text-muted-foreground">{m.issues_field_version()}</p>
 				<p class="font-mono text-sm">{occurrence.appVersion || '-'}</p>
 			</div>
 			{#if !isFrontend}
 				<div class="min-w-0 space-y-1">
-					<p class="text-sm text-muted-foreground">Trace</p>
+					<p class="text-sm text-muted-foreground">{m.issues_col_trace()}</p>
 					<p class="font-mono text-sm break-all">{occurrence.traceId || '-'}</p>
 				</div>
 			{/if}
@@ -316,18 +322,16 @@
 		{#if hang}
 			<hr class="border-border" />
 			<div>
-				<p class="mb-3 text-sm font-medium">App Hang</p>
+				<p class="mb-3 text-sm font-medium">{m.issues_app_hang_title()}</p>
 				<div class="grid grid-cols-2 gap-4 md:grid-cols-4">
 					<LabelValue
-						label="Main thread blocked for"
+						label={m.issues_app_hang_blocked_for()}
 						value={hang.durationMs !== null ? formatElapsed(hang.durationMs) : null}
 						mono
 					/>
 					<LabelValue
-						label="Fatal"
-						value={hang.fatal
-							? 'Yes, the app was terminated during the hang'
-							: 'No, the app recovered'}
+						label={m.issues_app_hang_fatal()}
+						value={hang.fatal ? m.issues_app_hang_fatal_yes() : m.issues_app_hang_fatal_no()}
 						valueClass={hang.fatal ? 'font-medium text-rose-600 dark:text-rose-400' : ''}
 					/>
 				</div>
@@ -343,20 +347,32 @@
 						<LabelValue label={screenNoun} value={screen.name} mono />
 					{/if}
 					{#if screen.route}
-						<LabelValue label="Route" value={screen.route} mono />
+						<LabelValue label={m.issues_screen_route()} value={screen.route} mono />
 					{/if}
 					{#if screen.previous}
-						<LabelValue label="Previous {screenNoun.toLowerCase()}" value={screen.previous} mono />
+						<LabelValue
+							label={isBrowserScreen
+								? m.issues_screen_previous_page()
+								: m.issues_screen_previous_screen()}
+							value={screen.previous}
+							mono
+						/>
 					{/if}
 					{#if screen.durationMs !== undefined}
 						<LabelValue
-							label="Time on {screenNoun.toLowerCase()}"
+							label={isBrowserScreen
+								? m.issues_screen_time_on_page()
+								: m.issues_screen_time_on_screen()}
 							value={formatElapsed(screen.durationMs)}
 							mono
 						/>
 					{/if}
 					{#if screen.viewport}
-						<LabelValue label="Viewport" value={formatViewport(screen.viewport)} mono />
+						<LabelValue
+							label={m.issues_screen_viewport()}
+							value={formatViewport(screen.viewport)}
+							mono
+						/>
 					{/if}
 				</div>
 			</div>
@@ -366,7 +382,7 @@
 		{#if occurrence.attributes && Object.keys(occurrence.attributes).length > 0}
 			<hr class="border-border" />
 			<div>
-				<p class="mb-3 text-sm font-medium">Attributes</p>
+				<p class="mb-3 text-sm font-medium">{m.issues_attributes_title()}</p>
 				<AttributesGrid attributes={occurrence.attributes} />
 			</div>
 		{/if}
@@ -376,21 +392,26 @@
 			{@const related = RELATED_LABELS[linkedTrace.traceType]}
 			<hr class="border-border" />
 			<div>
-				<p class="mb-3 text-sm font-medium">Related {related.label}</p>
+				<p class="mb-3 text-sm font-medium">{m.issues_related_title({ label: related.label })}</p>
 				<div class="mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
 					<LabelValue label={related.label} value={linkedTrace.endpoint} mono />
 					{#if linkedTrace.traceType === 'endpoint'}
 						<LabelValue
-							label="Status"
+							label={m.issues_field_status()}
 							value={linkedTrace.statusCode}
 							mono
 							large
 							valueClass={getStatusColor(linkedTrace.statusCode)}
 						/>
 					{/if}
-					<LabelValue label="Duration" value={formatDuration(linkedTrace.duration)} mono large />
 					<LabelValue
-						label="Recorded At"
+						label={m.issues_field_duration()}
+						value={formatDuration(linkedTrace.duration)}
+						mono
+						large
+					/>
+					<LabelValue
+						label={m.issues_col_recorded_at()}
 						value={formatDateTime(linkedTrace.recordedAt, { timezone })}
 						mono
 					/>
@@ -405,7 +426,7 @@
 							)
 						)}
 				>
-					View {related.label} Details
+					{m.issues_view_related_details({ label: related.label })}
 					<ArrowRight class="ml-2 h-4 w-4" />
 				</Button>
 			</div>

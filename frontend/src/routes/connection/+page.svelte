@@ -46,6 +46,7 @@
 	import SourceMapUploadCard from '$lib/components/setup/source-map-upload-card.svelte';
 	import CopyableInline from '$lib/components/setup/copyable-inline.svelte';
 	import CopyableCodeBlock from '$lib/components/setup/copyable-code-block.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let projectWithToken = $derived(projectsState.currentProject);
 	let setupMode = $state(getSetupMode());
@@ -149,15 +150,14 @@ service:
 	const isJs = $derived(projectWithToken ? isJsFramework(projectWithToken.framework) : false);
 	const installDescription = $derived.by(() => {
 		const fw = projectWithToken?.framework;
-		let suffix = '';
-		if (fw === 'symfony' || fw === 'laravel') suffix = ' using composer';
-		else if (fw === 'django') suffix = ' using pip';
-		else if (fw === 'ios') suffix = ' using Swift Package Manager';
-		else if (fw === 'flutter') suffix = ' using pub';
-		else if (fw === 'android') suffix = ' using Gradle';
-		else if (fw === 'react-native') suffix = ' using npm, then the iOS pod';
-		else if (!isJs) suffix = ' using go get';
-		return `Install the required packages${suffix}.`;
+		if (fw === 'symfony' || fw === 'laravel') return m.conn_install_packages_composer();
+		if (fw === 'django') return m.conn_install_packages_pip();
+		if (fw === 'ios') return m.conn_install_packages_spm();
+		if (fw === 'flutter') return m.conn_install_packages_pub();
+		if (fw === 'android') return m.conn_install_packages_gradle();
+		if (fw === 'react-native') return m.conn_install_packages_rn();
+		if (!isJs) return m.conn_install_packages_go();
+		return m.conn_install_packages();
 	});
 	const installNote = $derived(projectWithToken ? getInstallNote(projectWithToken.framework) : '');
 	const showSymbolUpload = $derived(
@@ -166,10 +166,10 @@ service:
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Connection" description="Connect your application to Traceway using the SDK" />
+	<PageHeader title={m.conn_page_title()} description={m.conn_page_desc()} />
 
 	{#if projectWithToken}
-		<SetupModeTabs mode={setupMode} onModeChange={(m) => (setupMode = m)} />
+		<SetupModeTabs mode={setupMode} onModeChange={(mode) => (setupMode = mode)} />
 		{#if setupMode === 'ai'}
 			<AiSetupSteps backendUrl={projectWithToken.backendUrl} token={projectWithToken.token} />
 		{:else if isOtelGeneric}
@@ -184,10 +184,10 @@ service:
 				<CardHeader>
 					<CardTitle class="flex items-center gap-2">
 						<FrameworkIcon framework={projectWithToken.framework} />
-						Configure the OTLP Exporter
+						{m.conn_otel_exporter_title()}
 					</CardTitle>
 					<CardDescription>
-						Point your OTLP/HTTP exporter at Traceway using the endpoint and token below.
+						{m.conn_otel_exporter_desc()}
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
@@ -203,37 +203,37 @@ service:
 				<CardHeader>
 					<CardTitle class="flex items-center gap-2">
 						<FrameworkIcon framework={projectWithToken.framework} />
-						Cloudflare Workers Integration
+						{m.conn_cloudflare_title()}
 					</CardTitle>
 					<CardDescription>
-						Use Cloudflare's native Observability Destinations to send traces to Traceway
+						{m.conn_cloudflare_desc()}
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
 					<div class="space-y-6">
 						<div>
-							<p class="mb-2 text-sm font-medium">Step 1: OTLP Traces Endpoint</p>
+							<p class="mb-2 text-sm font-medium">{m.conn_cloudflare_step1_title()}</p>
 							<p class="mb-2 text-xs text-muted-foreground">
-								Enter this URL when creating your OTLP destination in the Cloudflare dashboard.
+								{m.conn_cloudflare_step1_desc()}
 							</p>
 							<CopyableInline value={cloudflareOtelEndpoint} />
 						</div>
 						<div>
-							<p class="mb-2 text-sm font-medium">Step 2: Authorization Header</p>
+							<p class="mb-2 text-sm font-medium">{m.conn_cloudflare_step2_title()}</p>
 							<p class="mb-2 text-xs text-muted-foreground">
-								Add this as an authorization header in your OTLP destination settings.
+								{m.conn_cloudflare_step2_desc()}
 							</p>
 							<CopyableInline value={cloudflareAuthHeader} secret />
 						</div>
 						<div>
-							<p class="mb-2 text-sm font-medium">Step 3: wrangler.jsonc</p>
+							<p class="mb-2 text-sm font-medium">{m.conn_cloudflare_step3_title()}</p>
 							<p class="mb-2 text-xs text-muted-foreground">
-								Enable observability traces in your wrangler.jsonc configuration file.
+								{m.conn_cloudflare_step3_desc()}
 							</p>
 							<CopyableCodeBlock code={wranglerConfig} language={javascript} />
 						</div>
 						<div>
-							<p class="mb-2 text-sm font-medium">Step 4: Deploy</p>
+							<p class="mb-2 text-sm font-medium">{m.conn_cloudflare_step4_title()}</p>
 							<CopyableInline value="npx wrangler deploy" />
 						</div>
 					</div>
@@ -244,10 +244,12 @@ service:
 				<CardHeader>
 					<CardTitle class="flex items-center gap-2">
 						<FrameworkIcon framework={projectWithToken.framework} />
-						{getFrameworkLabel(projectWithToken.framework)} Integration
+						{m.conn_framework_integration({
+							framework: getFrameworkLabel(projectWithToken.framework)
+						})}
 					</CardTitle>
 					<CardDescription>
-						Add Traceway to your application with just a few lines of code.
+						{m.conn_framework_desc()}
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
@@ -256,7 +258,7 @@ service:
 						<StartConfigFiles files={startConfig} />
 						<div>
 							{#if startConfig.length > 0}
-								<p class="mb-2 text-sm font-medium">Start the SDK</p>
+								<p class="mb-2 text-sm font-medium">{m.conn_start_sdk()}</p>
 							{/if}
 							<CopyableCodeBlock code={sdkCode} language={highlightLanguage} secret />
 						</div>
@@ -266,7 +268,7 @@ service:
 
 			<Card>
 				<CardHeader>
-					<CardTitle>Installation</CardTitle>
+					<CardTitle>{m.conn_installation_title()}</CardTitle>
 					<CardDescription>{installDescription}</CardDescription>
 				</CardHeader>
 				<CardContent>
@@ -284,10 +286,9 @@ service:
 		<Card>
 			<CardContent class="p-6 text-center">
 				<p class="mb-4 text-muted-foreground">
-					No project selected yet. Let your coding agent propose the setup, or create a project from
-					the dropdown above.
+					{m.conn_no_project_desc()}
 				</p>
-				<Button onclick={() => goto(resolve('/setup'))}>Set Up Projects</Button>
+				<Button onclick={() => goto(resolve('/setup'))}>{m.setup_setup_projects_title()}</Button>
 			</CardContent>
 		</Card>
 	{/if}

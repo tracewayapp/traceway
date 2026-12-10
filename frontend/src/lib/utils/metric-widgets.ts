@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import type { DashboardWidgetSource, TimeSeriesPoint } from '$lib/types/dashboard';
 
 export const PERCENTILE_AGGREGATIONS = ['p50', 'p75', 'p90', 'p95', 'p99'];
@@ -36,10 +37,10 @@ export type RatingShare = {
 	share: number;
 };
 
-const RATINGS: Array<Pick<RatingShare, 'key' | 'label'>> = [
-	{ key: 'good', label: 'Good' },
-	{ key: 'needs-improvement', label: 'Needs improvement' },
-	{ key: 'poor', label: 'Poor' }
+const RATINGS: Array<{ key: RatingShare['key']; label: () => string }> = [
+	{ key: 'good', label: () => m.dashboards_rating_good() },
+	{ key: 'needs-improvement', label: () => m.dashboards_rating_needs_improvement() },
+	{ key: 'poor', label: () => m.dashboards_rating_poor() }
 ];
 
 /** Counts grouped by `rating` as shares of the rated total. Unrated observations are left out. */
@@ -47,7 +48,10 @@ export function ratingShares(series: Record<string, TimeSeriesPoint[]>): RatingS
 	const counts = RATINGS.map((rating) => total(series[rating.key]));
 	const sum = counts.reduce((a, b) => a + b, 0);
 	return RATINGS.map((rating, i) => ({
-		...rating,
+		key: rating.key,
+		get label() {
+			return rating.label();
+		},
 		count: counts[i],
 		share: sum > 0 ? counts[i] / sum : 0
 	}));

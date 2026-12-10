@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { api } from '$lib/api';
@@ -57,12 +58,13 @@
 	let totalLogs = $state(0);
 
 	const spanNameByHex = $derived.by(() => {
-		const m = new SvelteMap<string, string>();
-		if (rootSpan) m.set(`${projectId}:${traceId}:${rootSpan.spanId.toLowerCase()}`, rootSpan.name);
+		const map = new SvelteMap<string, string>();
+		if (rootSpan)
+			map.set(`${projectId}:${traceId}:${rootSpan.spanId.toLowerCase()}`, rootSpan.name);
 		for (const s of spans) {
-			m.set(`${s.projectId}:${s.traceId}:${s.spanId.toLowerCase()}`, s.name);
+			map.set(`${s.projectId}:${s.traceId}:${s.spanId.toLowerCase()}`, s.name);
 		}
-		return m;
+		return map;
 	});
 
 	function resolveSpanName(log: LogRecord): string | null {
@@ -111,7 +113,7 @@
 		} catch (e: unknown) {
 			if (requestGeneration !== generation) return;
 			const err = e as { message?: string };
-			error = err.message || 'Failed to load logs';
+			error = err.message || m.logs_error_load();
 		} finally {
 			if (requestGeneration === generation) loading = false;
 		}
@@ -145,19 +147,25 @@
 		<div
 			class="flex items-center justify-between gap-3 border-t px-6 py-3 text-xs text-muted-foreground"
 		>
-			<span>Page {page} of {Math.ceil(total / 100)} · {total.toLocaleString()} logs</span>
+			<span>
+				{m.logs_trace_pagination({
+					page: String(page),
+					totalPages: String(Math.ceil(total / 100)),
+					total: total.toLocaleString()
+				})}
+			</span>
 			<div class="flex gap-2">
 				<Button
 					variant="outline"
 					size="sm"
 					disabled={busy || page <= 1}
-					onclick={() => onPage(page - 1)}>Previous</Button
+					onclick={() => onPage(page - 1)}>{m.logs_trace_previous()}</Button
 				>
 				<Button
 					variant="outline"
 					size="sm"
 					disabled={busy || page * 100 >= total}
-					onclick={() => onPage(page + 1)}>Next</Button
+					onclick={() => onPage(page + 1)}>{m.logs_trace_next()}</Button
 				>
 			</div>
 		</div>
@@ -166,7 +174,7 @@
 
 <Card.Root class="gap-0 overflow-hidden pb-0">
 	<Card.Header class="px-6 pb-4">
-		<Card.Title>Logs</Card.Title>
+		<Card.Title>{m.logs_title()}</Card.Title>
 	</Card.Header>
 	<Card.Content class="p-0">
 		{#if loading}
@@ -177,17 +185,17 @@
 			<div class="px-6 pt-2 pb-6 text-sm text-red-500">{error}</div>
 		{:else if logs.length === 0}
 			<div class="px-6 pt-2 pb-6 text-sm text-muted-foreground">
-				No logs for this trace in the surrounding time window
+				{m.logs_trace_empty()}
 			</div>
 		{:else}
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<Table.Head class="h-8 w-[220px] py-1.5 pl-6">Timestamp</Table.Head>
-						<Table.Head class="h-8 w-[80px] py-1.5">Level</Table.Head>
-						<Table.Head class="h-8 py-1.5">Message</Table.Head>
-						{#if wholeTrace}<Table.Head class="h-8 py-1.5">Service</Table.Head>{/if}
-						<Table.Head class="h-8 w-[220px] py-1.5 pr-6">Span</Table.Head>
+						<Table.Head class="h-8 w-[220px] py-1.5 pl-6">{m.logs_col_timestamp()}</Table.Head>
+						<Table.Head class="h-8 w-[80px] py-1.5">{m.logs_col_level()}</Table.Head>
+						<Table.Head class="h-8 py-1.5">{m.logs_col_message()}</Table.Head>
+						{#if wholeTrace}<Table.Head class="h-8 py-1.5">{m.logs_col_service()}</Table.Head>{/if}
+						<Table.Head class="h-8 w-[220px] py-1.5 pr-6">{m.logs_col_span()}</Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>

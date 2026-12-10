@@ -14,6 +14,7 @@ import { DemoVideo } from "@/components/agents/demo-video";
 import { BenchCard } from "@/components/agents/bench-card";
 import { SafeWrites } from "@/components/agents/safe-writes";
 import { ProductMarquee } from "@/components/product-marquee";
+import { AiCanSeeCard } from "@/components/ai-can-see-card";
 import { CLOUD_REGISTER_URL } from "@/lib/home-facts";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
 
@@ -64,6 +65,7 @@ export default function AgentsPage() {
               <p className="mt-6 font-mono text-[13px] text-fg-3">
                 Replaces Resolve AI · Traversal · Cleric · Datadog Bits AI SRE
               </p>
+              <AiCanSeeCard className="mt-8" />
             </div>
             <AgentDebugTerminal className="min-w-0 w-full" />
           </div>

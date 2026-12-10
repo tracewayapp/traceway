@@ -1,4 +1,6 @@
 <script lang="ts" module>
+	import * as m from '$lib/paraglide/messages';
+
 	export type LogVolumeBucket = {
 		start: string;
 		fatal: number;
@@ -15,13 +17,55 @@
 	// Most severe first: the order of the tooltip and legend, and of the stack from
 	// the baseline up, so errors sit on the axis where they are easiest to compare.
 	export const LOG_VOLUME_LEVELS: { key: LogVolumeLevel; label: string; color: string }[] = [
-		{ key: 'fatal', label: 'Fatal', color: 'var(--log-fatal)' },
-		{ key: 'error', label: 'Error', color: 'var(--log-error)' },
-		{ key: 'warn', label: 'Warn', color: 'var(--log-warn)' },
-		{ key: 'info', label: 'Info', color: 'var(--log-info)' },
-		{ key: 'debug', label: 'Debug', color: 'var(--log-debug)' },
-		{ key: 'trace', label: 'Trace', color: 'var(--log-trace)' },
-		{ key: 'unknown', label: 'No level', color: 'var(--log-unknown)' }
+		{
+			key: 'fatal',
+			get label() {
+				return m.logs_level_fatal();
+			},
+			color: 'var(--log-fatal)'
+		},
+		{
+			key: 'error',
+			get label() {
+				return m.logs_level_error();
+			},
+			color: 'var(--log-error)'
+		},
+		{
+			key: 'warn',
+			get label() {
+				return m.logs_level_warn();
+			},
+			color: 'var(--log-warn)'
+		},
+		{
+			key: 'info',
+			get label() {
+				return m.logs_level_info();
+			},
+			color: 'var(--log-info)'
+		},
+		{
+			key: 'debug',
+			get label() {
+				return m.logs_level_debug();
+			},
+			color: 'var(--log-debug)'
+		},
+		{
+			key: 'trace',
+			get label() {
+				return m.logs_level_trace();
+			},
+			color: 'var(--log-trace)'
+		},
+		{
+			key: 'unknown',
+			get label() {
+				return m.logs_level_unknown();
+			},
+			color: 'var(--log-unknown)'
+		}
 	];
 
 	export function bucketTotal(b: LogVolumeBucket): number {
@@ -31,6 +75,25 @@
 
 <script lang="ts">
 	import { DateTime } from 'luxon';
+
+	function levelLabel(key: LogVolumeLevel): string {
+		switch (key) {
+			case 'fatal':
+				return m.logs_level_fatal();
+			case 'error':
+				return m.logs_level_error();
+			case 'warn':
+				return m.logs_level_warn();
+			case 'info':
+				return m.logs_level_info();
+			case 'debug':
+				return m.logs_level_debug();
+			case 'trace':
+				return m.logs_level_trace();
+			case 'unknown':
+				return m.logs_level_unknown();
+		}
+	}
 
 	let {
 		buckets,
@@ -208,14 +271,14 @@
 		<span class="text-muted-foreground tabular-nums">
 			{#if buckets.length > 0}
 				<span class="font-medium text-foreground">{total.toLocaleString()}</span>
-				{total === 1 ? 'log' : 'logs'}
+				{total === 1 ? m.logs_count_one() : m.logs_count_many()}
 			{/if}
 		</span>
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
 			{#each levelTotals as level (level.key)}
 				<span class="inline-flex items-center gap-1.5">
 					<span class="h-2 w-2 rounded-full" style="background-color: {level.color};"></span>
-					{level.label}
+					{levelLabel(level.key)}
 					<span class="text-foreground tabular-nums">{level.count.toLocaleString()}</span>
 				</span>
 			{/each}
@@ -229,7 +292,7 @@
 		style:height="{height}px"
 		bind:clientWidth={width}
 		role="application"
-		aria-label="Log volume by level over the selected time range. Click a bar or drag across bars to zoom in."
+		aria-label={m.logs_volume_aria_label()}
 		onpointermove={handlePointerMove}
 		onpointerleave={() => (hoverIndex = null)}
 		onpointerdown={handlePointerDown}
@@ -310,12 +373,12 @@
 			>
 				<div class="mb-1 whitespace-nowrap text-muted-foreground">{rangeLabel(hoverIndex)}</div>
 				{#if rows.length === 0}
-					<div class="text-muted-foreground">No logs</div>
+					<div class="text-muted-foreground">{m.logs_volume_no_logs()}</div>
 				{:else}
 					{#each rows as level (level.key)}
 						<div class="flex items-center gap-1.5 whitespace-nowrap">
 							<span class="h-2 w-2 rounded-full" style="background-color: {level.color};"></span>
-							<span class="text-muted-foreground">{level.label}</span>
+							<span class="text-muted-foreground">{levelLabel(level.key)}</span>
 							<span class="ml-auto pl-3 font-medium tabular-nums">
 								{hovered[level.key].toLocaleString()}
 							</span>
@@ -323,7 +386,7 @@
 					{/each}
 					{#if rows.length > 1}
 						<div class="mt-1 flex justify-between border-t border-border pt-1">
-							<span class="text-muted-foreground">Total</span>
+							<span class="text-muted-foreground">{m.logs_volume_total()}</span>
 							<span class="font-medium tabular-nums">{bucketTotal(hovered).toLocaleString()}</span>
 						</div>
 					{/if}

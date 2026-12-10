@@ -11,6 +11,7 @@
 	import AgentAccessTab from './agent-access-tab.svelte';
 	import type { Component } from 'svelte';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
+	import * as m from '$lib/paraglide/messages';
 
 	let loading = $state(true);
 	let error = $state<string | null>(null);
@@ -78,7 +79,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Settings">
+	<PageHeader title={m.settings_page_title()}>
 		{#snippet actions()}
 			{#if manageableOrgs.length > 1}
 				<OrgSwitcher

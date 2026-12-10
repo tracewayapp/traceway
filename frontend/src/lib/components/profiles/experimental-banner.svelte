@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import { FlaskConical } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	const ISSUES_URL = 'https://github.com/tracewayapp/traceway/issues';
 </script>
@@ -10,8 +11,7 @@
 >
 	<FlaskConical class="size-4 shrink-0 text-blue-600 dark:text-blue-400" />
 	<span class="min-w-0 flex-1">
-		Profiles is experimental. We're actively building out continuous profiling and would love your
-		feedback.
+		{m.profiles_experimental_notice()}
 	</span>
 	<Button
 		href={ISSUES_URL}
@@ -21,6 +21,6 @@
 		size="sm"
 		class="shrink-0 bg-blue-100 text-blue-800 hover:bg-blue-200 hover:text-blue-900 dark:bg-blue-900/50 dark:text-blue-200 dark:hover:bg-blue-900/70"
 	>
-		Give Feedback
+		{m.profiles_give_feedback()}
 	</Button>
 </div>

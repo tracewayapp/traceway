@@ -10,6 +10,7 @@
 	import { api } from '$lib/api';
 	import { getCurrentUserFromToken, type ContactMethod } from '$lib/state/oncall.svelte';
 	import { REPLAY_BLOCK_CLASS } from '$lib/utils/self-monitoring';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -38,18 +39,20 @@
 	let smsPhoneNumber = $state('');
 
 	const accountEmail = getCurrentUserFromToken()?.email ?? '';
-	const emailPlaceholder = accountEmail
-		? `Account email (${accountEmail})`
-		: 'Leave empty to use your account email';
+	const emailPlaceholder = $derived(
+		accountEmail
+			? m.account_cm_email_placeholder_with_email({ email: accountEmail })
+			: m.account_cm_email_placeholder_empty()
+	);
 
 	// SMS is only offered when the server has Twilio credentials; without them
 	// the instance cannot send anything to a phone.
 	const methodTypeOptions = $derived([
-		{ value: 'email', label: 'Email' },
-		{ value: 'slack', label: 'Slack' },
-		{ value: 'pushover', label: 'Pushover' },
-		{ value: 'telegram', label: 'Telegram' },
-		...(smsEnabled ? [{ value: 'sms', label: 'SMS (Twilio)' }] : [])
+		{ value: 'email', label: m.account_cm_type_email() },
+		{ value: 'slack', label: m.account_cm_type_slack() },
+		{ value: 'pushover', label: m.account_cm_type_pushover() },
+		{ value: 'telegram', label: m.account_cm_type_telegram() },
+		...(smsEnabled ? [{ value: 'sms', label: m.account_cm_type_sms_twilio() }] : [])
 	]);
 
 	$effect(() => {
@@ -99,15 +102,15 @@
 					methodType,
 					config: buildConfig()
 				});
-				toast.success('Successfully updated the Contact Method', { position: 'top-center' });
+				toast.success(m.account_cm_toast_updated(), { position: 'top-center' });
 				onSaved(updated);
 			} else {
 				const created = await api.post('/contact-methods', { methodType, config: buildConfig() });
-				toast.success('Successfully created the Contact Method', { position: 'top-center' });
+				toast.success(m.account_cm_toast_created(), { position: 'top-center' });
 				onSaved(created);
 			}
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to save contact method';
+			error = e instanceof Error ? e.message : m.account_cm_error_save();
 		} finally {
 			loading = false;
 		}
@@ -118,12 +121,10 @@
 	<AlertDialog.Content class="max-h-[90vh] max-w-md overflow-y-auto">
 		<AlertDialog.Header>
 			<AlertDialog.Title
-				>{isEditing ? 'Edit Contact Method' : 'New Contact Method'}</AlertDialog.Title
+				>{isEditing ? m.account_cm_edit_title() : m.account_new_contact_method()}</AlertDialog.Title
 			>
 			<AlertDialog.Description>
-				{isEditing
-					? "Change where Traceway reaches you when you're paged"
-					: "Add a way for Traceway to reach you when you're paged"}
+				{isEditing ? m.account_cm_edit_desc() : m.account_cm_create_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -137,10 +138,11 @@
 			<ErrorAlert {error} />
 
 			<div class="space-y-2">
-				<Label>Type</Label>
+				<Label>{m.account_cm_type_label()}</Label>
 				<Select.Root type="single" bind:value={methodType}>
 					<Select.Trigger class="w-full">
-						{methodTypeOptions.find((o) => o.value === methodType)?.label || 'Select type'}
+						{methodTypeOptions.find((o) => o.value === methodType)?.label ||
+							m.account_cm_select_type()}
 					</Select.Trigger>
 					<Select.Content>
 						{#each methodTypeOptions as option (option.value)}
@@ -152,12 +154,12 @@
 
 			{#if methodType === 'email'}
 				<div class="space-y-2">
-					<Label for="cm-email">Email (optional)</Label>
+					<Label for="cm-email">{m.account_cm_email_optional_label()}</Label>
 					<Input id="cm-email" type="email" bind:value={email} placeholder={emailPlaceholder} />
 				</div>
 			{:else if methodType === 'slack'}
 				<div class="space-y-2">
-					<Label for="cm-slack-url">Webhook URL</Label>
+					<Label for="cm-slack-url">{m.account_cm_slack_url_label()}</Label>
 					<Input
 						id="cm-slack-url"
 						bind:value={slackWebhookUrl}
@@ -167,57 +169,57 @@
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label for="cm-slack-channel">Channel Override (optional)</Label>
+					<Label for="cm-slack-channel">{m.account_cm_slack_channel_label()}</Label>
 					<Input id="cm-slack-channel" bind:value={slackChannel} placeholder="#pages" />
 				</div>
 				<div class="space-y-2">
-					<Label for="cm-slack-username">Username (optional)</Label>
+					<Label for="cm-slack-username">{m.account_cm_slack_username_label()}</Label>
 					<Input id="cm-slack-username" bind:value={slackUsername} placeholder="Traceway" />
 				</div>
 			{:else if methodType === 'pushover'}
 				<div class="space-y-2">
-					<Label for="cm-po-user-key">User Key</Label>
+					<Label for="cm-po-user-key">{m.account_cm_pushover_user_key_label()}</Label>
 					<Input
 						id="cm-po-user-key"
 						bind:value={pushoverUserKey}
-						placeholder="Your Pushover user key"
+						placeholder={m.account_cm_pushover_user_key_placeholder()}
 						class={REPLAY_BLOCK_CLASS}
 						required
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label for="cm-po-app-token">App Token</Label>
+					<Label for="cm-po-app-token">{m.account_cm_pushover_app_token_label()}</Label>
 					<Input
 						id="cm-po-app-token"
 						type="password"
 						bind:value={pushoverAppToken}
-						placeholder="Your Pushover application token"
+						placeholder={m.account_cm_pushover_app_token_placeholder()}
 						required
 					/>
 				</div>
 			{:else if methodType === 'telegram'}
 				<div class="space-y-2">
-					<Label for="cm-tg-bot-token">Bot Token</Label>
+					<Label for="cm-tg-bot-token">{m.account_cm_telegram_bot_token_label()}</Label>
 					<Input
 						id="cm-tg-bot-token"
 						type="password"
 						bind:value={telegramBotToken}
-						placeholder="Token from @BotFather"
+						placeholder={m.account_cm_telegram_bot_token_placeholder()}
 						required
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label for="cm-tg-chat-id">Chat ID</Label>
+					<Label for="cm-tg-chat-id">{m.account_cm_telegram_chat_id_label()}</Label>
 					<Input
 						id="cm-tg-chat-id"
 						bind:value={telegramChatId}
-						placeholder="Destination user or group ID"
+						placeholder={m.account_cm_telegram_chat_id_placeholder()}
 						required
 					/>
 				</div>
 			{:else if methodType === 'sms'}
 				<div class="space-y-2">
-					<Label for="cm-sms-phone">Phone Number</Label>
+					<Label for="cm-sms-phone">{m.account_cm_sms_phone_label()}</Label>
 					<Input
 						id="cm-sms-phone"
 						bind:value={smsPhoneNumber}
@@ -225,21 +227,21 @@
 						required
 					/>
 					<p class="text-xs text-muted-foreground">
-						International format with country code (E.164)
+						{m.account_cm_sms_phone_hint()}
 					</p>
 				</div>
 			{/if}
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.account_cancel()}</AlertDialog.Cancel>
 			<Button variant={isEditing ? 'default' : 'success'} onclick={handleSubmit} disabled={loading}>
 				{#if isEditing}
 					<Check class="mr-2 h-4 w-4" />
-					{loading ? 'Updating...' : 'Update Contact Method'}
+					{loading ? m.account_updating() : m.account_cm_update_button()}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
-					{loading ? 'Creating...' : 'New Contact Method'}
+					{loading ? m.account_creating() : m.account_new_contact_method()}
 				{/if}
 			</Button>
 		</AlertDialog.Footer>

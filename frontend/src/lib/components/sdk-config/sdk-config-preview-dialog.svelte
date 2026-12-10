@@ -10,6 +10,7 @@
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { sdkPlatform } from './sdk-config';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -73,7 +74,7 @@
 			)) as PreviewResult;
 			resultJson = JSON.stringify(result.settings, null, 2);
 		} catch (e) {
-			dialogError = getErrorMessage(e) || 'Failed to preview the settings';
+			dialogError = getErrorMessage(e) || m.sdk_preview_error();
 		} finally {
 			loading = false;
 		}
@@ -83,16 +84,16 @@
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-xl">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Preview Settings</AlertDialog.Title>
+			<AlertDialog.Title>{m.sdk_preview_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				See which rules a client with these attributes matches and the settings it receives.
+				{m.sdk_preview_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
 		<div class="space-y-4">
 			<ErrorAlert error={dialogError} />
 			<div class="space-y-2">
-				<Label for="sdk-preview-attributes">Attributes, one key=value per line</Label>
+				<Label for="sdk-preview-attributes">{m.sdk_preview_attributes_label()}</Label>
 				<textarea
 					id="sdk-preview-attributes"
 					class="min-h-28 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm"
@@ -100,10 +101,10 @@
 				></textarea>
 			</div>
 			<div class="space-y-2">
-				<Label for="sdk-preview-instance">Instance id (optional)</Label>
+				<Label for="sdk-preview-instance">{m.sdk_preview_instance_label()}</Label>
 				<Input
 					id="sdk-preview-instance"
-					placeholder="from getInstanceId()"
+					placeholder={m.sdk_preview_instance_placeholder()}
 					bind:value={instanceUid}
 				/>
 			</div>
@@ -111,22 +112,25 @@
 			{#if result}
 				<div class="space-y-2 text-sm">
 					<div>
-						<span class="text-muted-foreground">Matched rules:</span>
+						<span class="text-muted-foreground">{m.sdk_preview_matched_rules()}</span>
 						{result.matchedRules.length > 0
 							? result.matchedRules.map((r) => r.name).join(', ')
-							: 'none (the SDK defaults apply)'}
+							: m.sdk_preview_no_matched_rules()}
 					</div>
 					{#if result.matchedCaptures.length > 0}
 						<div>
-							<span class="text-muted-foreground">Active captures:</span>
+							<span class="text-muted-foreground">{m.sdk_preview_active_captures()}</span>
 							{result.matchedCaptures.length}
 						</div>
 					{/if}
 					<div class="text-muted-foreground">
-						Polls every {Math.round(result.heartbeatIntervalSeconds / 60)} min, and when {platform !==
-						'browser'
-							? 'the app comes back to the foreground'
-							: 'the tab regains focus'}.
+						{platform !== 'browser'
+							? m.sdk_preview_polls_app({
+									minutes: Math.round(result.heartbeatIntervalSeconds / 60)
+								})
+							: m.sdk_preview_polls_browser({
+									minutes: Math.round(result.heartbeatIntervalSeconds / 60)
+								})}
 					</div>
 					<CodeEditor value={resultJson} readOnly minHeight="160px" />
 				</div>
@@ -134,10 +138,10 @@
 		</div>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel>Close</AlertDialog.Cancel>
+			<AlertDialog.Cancel>{m.sdk_close()}</AlertDialog.Cancel>
 			<Button onclick={preview} disabled={loading}>
 				<Eye class="mr-2 h-4 w-4" />
-				{loading ? 'Previewing...' : 'Preview'}
+				{loading ? m.sdk_previewing() : m.sdk_preview()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

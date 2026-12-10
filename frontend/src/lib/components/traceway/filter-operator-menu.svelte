@@ -7,6 +7,7 @@
 		type FilterOperator,
 		type OperatorOption
 	} from '$lib/utils/attribute-filters';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		active,
@@ -70,7 +71,7 @@
 			<DropdownMenu.Separator />
 			<DropdownMenu.Item variant="destructive" onclick={onClear}>
 				<X class="h-4 w-4" />
-				Clear filter
+				{m.shell_filter_clear()}
 			</DropdownMenu.Item>
 		{/if}
 	</DropdownMenu.Content>

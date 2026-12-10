@@ -22,6 +22,7 @@
 	} from '$lib/types/exceptions';
 	import { createSmartBackHandler } from '$lib/utils/back-navigation';
 	import { resolve } from '$app/paths';
+	import * as m from '$lib/paraglide/messages';
 
 	// Cloud's issue actions (AI SRE); the open-source build resolves this to null.
 	let IssueActions = $state<Component<{
@@ -62,7 +63,7 @@
 	);
 	const hasMoreOccurrences = $derived(total > 10);
 	const firstLineOfStackTrace = $derived(
-		latestOccurrence?.stackTrace.split('\n')[0] || 'Exception'
+		latestOccurrence?.stackTrace.split('\n')[0] || m.issues_default_exception_title()
 	);
 
 	let loadSequence = 0;
@@ -102,7 +103,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load exception details';
+				error = getErrorMessage(e) || m.issues_error_load_details();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -117,7 +118,7 @@
 				{ hashes: [exceptionHash], resolvePages },
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
-			toast.success('Successfully archived the Issue');
+			toast.success(m.issues_toast_archived_one());
 			goto(resolve('/issues'));
 		} catch (e) {
 			console.error('Archive failed:', e);
@@ -144,7 +145,7 @@
 <div class="space-y-6">
 	<PageHeader
 		title={firstLineOfStackTrace}
-		subtitle="Exception Hash: {exceptionHash}"
+		subtitle={m.issues_exception_hash_subtitle({ hash: exceptionHash })}
 		onBack={createSmartBackHandler({ fallbackPath: resolve('/issues') })}
 	>
 		{#snippet actions()}
@@ -159,20 +160,20 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Exception Not Found"
-			description="The exception you're looking for doesn't exist or may have been removed. It's possible the data has expired or the link is incorrect."
+			title={m.issues_not_found_title()}
+			description={m.issues_not_found_description()}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/issues') })}
-			backLabel="Back to Issues"
+			backLabel={m.issues_back_to_issues()}
 			onRetry={() => loadData()}
 			identifier={exceptionHash}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Something Went Wrong"
+			title={m.issues_error_title()}
 			description={error}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/issues') })}
-			backLabel="Back to Issues"
+			backLabel={m.issues_back_to_issues()}
 			onRetry={() => loadData()}
 		/>
 	{:else if group}
@@ -205,8 +206,8 @@
 				{linkedTrace}
 				{sessionRecording}
 				{sessionId}
-				title="Last Event"
-				description="Details from the most recent occurrence of this exception"
+				title={m.issues_last_event_title()}
+				description={m.issues_last_event_description()}
 			/>
 		{/if}
 

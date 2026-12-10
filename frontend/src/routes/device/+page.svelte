@@ -21,6 +21,7 @@
 	} from '$lib/components/traceway/agent-grantee.svelte';
 	import { authState } from '$lib/state/auth.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	type Status =
 		| 'loading'
@@ -89,7 +90,7 @@
 			}
 			if (!res.ok) {
 				status = 'error';
-				error = 'We could not look up that code.';
+				error = m.auth_device_lookup_error();
 				return;
 			}
 			const data = await res.json();
@@ -103,14 +104,14 @@
 			}
 			info = {
 				userCode: data.user_code,
-				clientName: data.clientName || 'a device',
+				clientName: data.clientName || m.auth_device_default_client(),
 				write: data.scope === 'traceway:write',
 				grantee: data.grantee ?? null
 			};
 			status = 'confirm';
 		} catch {
 			status = 'error';
-			error = 'We could not reach the server. Please try again.';
+			error = m.auth_network_error();
 		}
 	}
 
@@ -142,13 +143,13 @@
 					return;
 				}
 				status = 'error';
-				error = 'We could not complete the request.';
+				error = m.auth_request_error();
 				return;
 			}
 			status = approve ? 'approved' : 'denied';
 		} catch {
 			status = 'error';
-			error = 'We could not reach the server. Please try again.';
+			error = m.auth_network_error();
 		}
 	}
 
@@ -177,13 +178,13 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
-			<CardDescription class="text-center">Device login</CardDescription>
+			<CardDescription class="text-center">{m.auth_device_title()}</CardDescription>
 		</CardHeader>
 		<CardContent>
 			{#if status === 'loading' || status === 'approving'}
@@ -193,23 +194,29 @@
 			{:else if status === 'needLogin'}
 				<div class="space-y-4">
 					<p class="text-center text-muted-foreground">
-						Log in to confirm a device login on your account.
+						{m.auth_device_need_login()}
 					</p>
-					<Button class="w-full" onclick={loginRedirect}>Log in to continue</Button>
+					<Button class="w-full" onclick={loginRedirect}>{m.auth_log_in_to_continue()}</Button>
 				</div>
 			{:else if status === 'needCode'}
 				<form onsubmit={submitManual} class="space-y-4">
 					<div class="space-y-2">
-						<Label for="code">Enter the code shown in your terminal</Label>
+						<Label for="code">{m.auth_device_code_label()}</Label>
 						<Input id="code" bind:value={manualCode} placeholder="XXXX-XXXX" autocomplete="off" />
 					</div>
-					<Button type="submit" class="w-full" disabled={!manualCode.trim()}>Continue</Button>
+					<Button type="submit" class="w-full" disabled={!manualCode.trim()}
+						>{m.auth_continue_button()}</Button
+					>
 				</form>
 			{:else if status === 'confirm' && info}
 				<div class="space-y-4">
 					<p class="text-center text-muted-foreground">
-						<strong>{info.clientName}</strong> is requesting
-						{info.write ? 'read and write' : 'read-only'} access to your Traceway account.
+						{m.auth_device_requesting_access({
+							clientName: info.clientName,
+							access: info.write
+								? m.auth_device_access_read_write()
+								: m.auth_device_access_read_only()
+						})}
 					</p>
 					{#if info.grantee}
 						<AgentGranteePanel
@@ -219,23 +226,24 @@
 						/>
 					{/if}
 					{#if info.write}
-						<WarningCallout title="This login can change data">
-							Where the list says read and write, it can archive issues, acknowledge and resolve
-							pages, snooze alerts and edit post-mortems as you.
+						<WarningCallout title={m.auth_device_write_warning_title()}>
+							{m.auth_device_write_warning_scoped_desc()}
 						</WarningCallout>
 					{/if}
 					<div class="py-4 text-center font-mono text-4xl font-semibold tracking-[0.3em]">
 						{info.userCode}
 					</div>
 					<p class="text-center text-sm text-muted-foreground">
-						Only approve if this matches the code shown in your terminal.
+						{m.auth_device_match_code_hint()}
 					</p>
 					<div class="flex gap-2">
 						<Button class="flex-1" onclick={() => resolve(true)}>
 							<ShieldCheck class="mr-2 h-4 w-4" />
-							Approve
+							{m.auth_approve_button()}
 						</Button>
-						<Button variant="outline" class="flex-1" onclick={() => resolve(false)}>Deny</Button>
+						<Button variant="outline" class="flex-1" onclick={() => resolve(false)}
+							>{m.auth_deny_button()}</Button
+						>
 					</div>
 				</div>
 			{:else if status === 'approved'}
@@ -243,31 +251,34 @@
 					<div class="rounded-full bg-green-100 p-3">
 						<Check class="h-8 w-8 text-green-600" />
 					</div>
-					<p class="text-center text-lg font-medium">Device approved</p>
-					<p class="text-center text-muted-foreground">You can return to your terminal.</p>
+					<p class="text-center text-lg font-medium">{m.auth_device_approved_title()}</p>
+					<p class="text-center text-muted-foreground">{m.auth_device_approved_desc()}</p>
 				</div>
 			{:else if status === 'denied'}
 				<Alert>
 					<CircleAlert class="h-4 w-4" />
-					<AlertTitle>Request denied</AlertTitle>
-					<AlertDescription>The device login was denied. You can close this page.</AlertDescription>
+					<AlertTitle>{m.auth_device_denied_title()}</AlertTitle>
+					<AlertDescription>{m.auth_device_denied_desc()}</AlertDescription>
 				</Alert>
 			{:else if status === 'notFound'}
-				<WarningCallout variant="destructive" title="Code not found">
-					We couldn't find that code. Start a new login from your terminal.
+				<WarningCallout variant="destructive" title={m.auth_device_not_found_title()}>
+					{m.auth_device_not_found_desc()}
 				</WarningCallout>
 			{:else if status === 'expired'}
-				<WarningCallout variant="destructive" title="Code expired">
-					This login request has expired. Start a new login from your terminal.
+				<WarningCallout variant="destructive" title={m.auth_device_expired_title()}>
+					{m.auth_device_expired_desc()}
 				</WarningCallout>
 			{:else if status === 'alreadyHandled'}
 				<Alert>
 					<CircleAlert class="h-4 w-4" />
-					<AlertTitle>Already handled</AlertTitle>
-					<AlertDescription>This login request was already approved or denied.</AlertDescription>
+					<AlertTitle>{m.auth_device_already_handled_title()}</AlertTitle>
+					<AlertDescription>{m.auth_device_already_handled_desc()}</AlertDescription>
 				</Alert>
 			{:else}
-				<ErrorAlert title="Something went wrong" error={error || 'Please try again.'} />
+				<ErrorAlert
+					title={m.auth_something_went_wrong()}
+					error={error || m.auth_please_try_again()}
+				/>
 			{/if}
 		</CardContent>
 	</Card>

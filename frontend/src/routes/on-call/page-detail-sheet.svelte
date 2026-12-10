@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { resolveHref } from '$lib/utils/links';
 	import * as Sheet from '$lib/components/ui/sheet';
 	import { Button } from '$lib/components/ui/button';
@@ -88,7 +89,7 @@
 		} catch (e: unknown) {
 			if (seq !== loadSeq) return;
 			const status = (e as { status?: number }).status;
-			toast.error(status === 404 ? 'Page not found' : 'Failed to load page');
+			toast.error(status === 404 ? m.oncall_page_not_found() : m.oncall_page_load_failed());
 			open = false;
 		} finally {
 			if (seq === loadSeq) loading = false;
@@ -96,8 +97,23 @@
 	}
 
 	function userName(userId: number | null): string {
-		if (userId === null) return 'unknown';
-		return detail?.users?.[String(userId)] ?? `user #${userId}`;
+		if (userId === null) return m.oncall_status_unknown();
+		return detail?.users?.[String(userId)] ?? m.oncall_user_fallback({ id: String(userId) });
+	}
+
+	function notifStatusLabel(status: string): string {
+		switch (status) {
+			case 'sent':
+				return m.oncall_notif_status_sent();
+			case 'failed':
+				return m.oncall_notif_status_failed();
+			case 'cancelled':
+				return m.oncall_notif_status_cancelled();
+			case 'pending':
+				return m.oncall_notif_status_pending();
+			default:
+				return status;
+		}
 	}
 
 	function formatTime(value: string | null): string {
@@ -144,7 +160,7 @@
 			</div>
 		{:else if pageData}
 			<Sheet.Header class="border-b px-6">
-				<Sheet.Title class="pr-8">{pageData.subject || 'Page'}</Sheet.Title>
+				<Sheet.Title class="pr-8">{pageData.subject || m.oncall_page_default_title()}</Sheet.Title>
 				<div class="flex flex-wrap items-center gap-2">
 					<PageBadges
 						severity={pageData.severity}
@@ -158,19 +174,19 @@
 			<div class="space-y-6 px-6 py-4">
 				<div class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
 					<div>
-						<div class="text-xs text-muted-foreground">Rule</div>
+						<div class="text-xs text-muted-foreground">{m.oncall_detail_rule()}</div>
 						<div>{pageData.ruleName || '—'}</div>
 					</div>
 					<div>
-						<div class="text-xs text-muted-foreground">Rule type</div>
+						<div class="text-xs text-muted-foreground">{m.oncall_detail_rule_type()}</div>
 						<div>{pageData.ruleType || '—'}</div>
 					</div>
 					<div>
-						<div class="text-xs text-muted-foreground">Events</div>
+						<div class="text-xs text-muted-foreground">{m.oncall_detail_events()}</div>
 						<div>{pageData.eventCount}</div>
 					</div>
 					<div>
-						<div class="text-xs text-muted-foreground">Last event</div>
+						<div class="text-xs text-muted-foreground">{m.oncall_detail_last_event()}</div>
 						<div>{pageData.lastEventAt ? formatRelativeTimeAgo(pageData.lastEventAt) : '—'}</div>
 					</div>
 				</div>
@@ -181,13 +197,13 @@
 						class="inline-flex items-center gap-1 text-sm text-blue-600 hover:underline dark:text-blue-400"
 					>
 						<ExternalLink class="h-3.5 w-3.5" />
-						View in dashboard
+						{m.oncall_detail_view_in_dashboard()}
 					</a>
 				{/if}
 
 				{#if pageData.body}
 					<div class="space-y-1">
-						<div class="text-xs text-muted-foreground">Details</div>
+						<div class="text-xs text-muted-foreground">{m.oncall_detail_details()}</div>
 						<p class="text-sm whitespace-pre-wrap {bodyExpanded ? '' : 'line-clamp-6'}">
 							{pageData.body}
 						</p>
@@ -198,14 +214,14 @@
 								class="h-auto p-0 text-xs"
 								onclick={() => (bodyExpanded = !bodyExpanded)}
 							>
-								{bodyExpanded ? 'Show less' : 'Show more'}
+								{bodyExpanded ? m.oncall_show_less() : m.oncall_show_more()}
 							</Button>
 						{/if}
 					</div>
 				{/if}
 
 				<div class="space-y-2">
-					<div class="text-xs text-muted-foreground">Escalation chain</div>
+					<div class="text-xs text-muted-foreground">{m.oncall_detail_escalation_chain()}</div>
 					<EscalationChain
 						definition={pageData.policySnapshot}
 						labels={targetLabels}
@@ -213,19 +229,19 @@
 					/>
 					{#if pageData.status === 'open' && pageData.nextEscalationAt === null && pageData.escalationLevel >= 0}
 						<p class="text-xs text-muted-foreground">
-							Escalation exhausted — no further steps will be notified.
+							{m.oncall_detail_escalation_exhausted()}
 						</p>
 					{:else if pageData.status === 'open' && pageData.nextEscalationAt}
 						<p class="text-xs text-muted-foreground">
-							Next escalation at {formatTime(pageData.nextEscalationAt)}
+							{m.oncall_detail_next_escalation({ time: formatTime(pageData.nextEscalationAt) })}
 						</p>
 					{/if}
 				</div>
 
 				<div class="space-y-2">
-					<div class="text-xs text-muted-foreground">Delivery timeline</div>
+					<div class="text-xs text-muted-foreground">{m.oncall_detail_delivery_timeline()}</div>
 					{#if (detail?.notifications ?? []).length === 0}
-						<p class="text-sm text-muted-foreground">No notifications sent yet.</p>
+						<p class="text-sm text-muted-foreground">{m.oncall_detail_no_notifications()}</p>
 					{:else}
 						<div class="space-y-2">
 							{#each detail?.notifications ?? [] as notification (notification.id)}
@@ -235,7 +251,7 @@
 									class="flex items-start gap-2 text-sm {scheduled || cancelled
 										? 'text-muted-foreground'
 										: ''}"
-									title={cancelled ? 'Cancelled because the page was acknowledged' : undefined}
+									title={cancelled ? m.oncall_detail_cancelled_tooltip() : undefined}
 								>
 									<span
 										class="mt-1.5 h-2 w-2 shrink-0 rounded-full {scheduled
@@ -264,13 +280,16 @@
 															? 'text-green-600 dark:text-green-400'
 															: notification.status === 'failed'
 																? 'text-destructive'
-																: 'text-muted-foreground'}>{notification.status}</span
+																: 'text-muted-foreground'}
+														>{notifStatusLabel(notification.status)}</span
 													>
 												{/if}
 											</div>
 											{#if scheduled && notification.scheduledFor}
 												<span class="shrink-0 text-xs text-muted-foreground">
-													scheduled for {formatClock(notification.scheduledFor)}
+													{m.oncall_detail_scheduled_for({
+														time: formatClock(notification.scheduledFor)
+													})}
 												</span>
 											{/if}
 										</div>
@@ -295,12 +314,12 @@
 							<div>
 								{#if pageData.acknowledgedVia === 'link'}
 									{#if pageData.acknowledgedBy !== null}
-										Acknowledged by {userName(pageData.acknowledgedBy)} (via link)
+										{m.oncall_detail_ack_by_link({ name: userName(pageData.acknowledgedBy) })}
 									{:else}
-										Acknowledged via ack link
+										{m.oncall_detail_ack_via_link()}
 									{/if}
 								{:else}
-									Acknowledged by {userName(pageData.acknowledgedBy)}
+									{m.oncall_detail_ack_by({ name: userName(pageData.acknowledgedBy) })}
 								{/if}
 								<div class="text-xs text-muted-foreground">
 									{formatTime(pageData.acknowledgedAt)}
@@ -312,7 +331,7 @@
 						<div class="flex items-start gap-2 text-sm">
 							<span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-green-500"></span>
 							<div>
-								Resolved by {userName(pageData.resolvedBy)}
+								{m.oncall_detail_resolved_by({ name: userName(pageData.resolvedBy) })}
 								<div class="text-xs text-muted-foreground">{formatTime(pageData.resolvedAt)}</div>
 							</div>
 						</div>
@@ -324,11 +343,13 @@
 				<Sheet.Footer class="flex-row justify-end border-t px-6">
 					{#if pageData.status === 'open'}
 						<Button variant="outline" onclick={acknowledge} disabled={actionLoading}>
-							<Check class="mr-2 h-4 w-4" /> Acknowledge
+							<Check class="mr-2 h-4 w-4" />
+							{m.oncall_action_acknowledge()}
 						</Button>
 					{/if}
 					<Button onclick={() => (resolveDialogOpen = true)} disabled={actionLoading}>
-						<CheckCheck class="mr-2 h-4 w-4" /> Resolve
+						<CheckCheck class="mr-2 h-4 w-4" />
+						{m.oncall_action_resolve()}
 					</Button>
 				</Sheet.Footer>
 			{/if}

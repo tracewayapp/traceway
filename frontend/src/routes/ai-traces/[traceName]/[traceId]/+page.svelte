@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import * as m from '$lib/paraglide/messages';
 	import SpanWaterfall from '$lib/components/spans/span-waterfall.svelte';
 	import SpanGraphNotice from '$lib/components/spans/span-graph-notice.svelte';
 	import type { Span, SpanGraphStatus, TraceIdentity } from '$lib/types/spans';
@@ -99,7 +100,7 @@
 			if (err.status === 404) {
 				notFound = true;
 			} else {
-				error = err.message || 'Failed to load AI trace details';
+				error = err.message || m.ai_failed_to_load_trace_details();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -123,7 +124,7 @@
 <div class="space-y-6">
 	<PageHeader
 		title={decodeURIComponent(data.traceName)}
-		subtitle={`Trace ID: ${data.traceId}`}
+		subtitle={m.ai_trace_id_subtitle({ traceId: data.traceId })}
 		onBack={createSmartBackHandler({
 			fallbackPath: resolve('/ai-traces/[traceName]', {
 				traceName: encodeURIComponent(data.traceName)
@@ -138,28 +139,28 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="AI Trace Not Found"
-			description="The AI trace you're looking for doesn't exist or may have expired."
+			title={m.ai_trace_not_found_title()}
+			description={m.ai_trace_detail_not_found_desc()}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/ai-traces/[traceName]', {
 					traceName: encodeURIComponent(data.traceName)
 				})
 			})}
-			backLabel="Back to Trace"
+			backLabel={m.ai_back_to_trace()}
 			onRetry={loadData}
 			identifier={data.traceId}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Failed to Load AI Trace"
+			title={m.ai_failed_to_load_trace_title()}
 			description={error}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/ai-traces/[traceName]', {
 					traceName: encodeURIComponent(data.traceName)
 				})
 			})}
-			backLabel="Back to Trace"
+			backLabel={m.ai_back_to_trace()}
 			onRetry={loadData}
 		/>
 	{:else if response}
@@ -168,50 +169,80 @@
 		<Card.Root>
 			<Card.Header>
 				<div class="flex items-center gap-2">
-					<Card.Title>Trace Details</Card.Title>
+					<Card.Title>{m.ai_trace_details_title()}</Card.Title>
 					{#if trace.flagged && trace.flaggedTerms?.length}
 						<FlaggedBadge terms={trace.flaggedTerms} />
 					{/if}
 				</div>
-				<Card.Description>Details of this specific AI trace</Card.Description>
+				<Card.Description>{m.ai_trace_details_desc()}</Card.Description>
 			</Card.Header>
 			<Card.Content>
 				<div class="grid grid-cols-2 gap-4 md:grid-cols-4">
-					<LabelValue label="Model" value={trace.model || '-'} mono />
-					<LabelValue label="Provider" value={trace.provider || '-'} mono />
-					<LabelValue label="Duration" value={formatDuration(trace.duration)} mono large />
+					<LabelValue label={m.ai_col_model()} value={trace.model || '-'} mono />
+					<LabelValue label={m.ai_col_provider()} value={trace.provider || '-'} mono />
 					<LabelValue
-						label="Recorded At"
+						label={m.ai_col_duration()}
+						value={formatDuration(trace.duration)}
+						mono
+						large
+					/>
+					<LabelValue
+						label={m.ai_col_recorded_at()}
 						value={formatDateTime(trace.recordedAt, { timezone })}
 						mono
 					/>
-					<LabelValue label="Input Tokens" value={trace.inputTokens.toLocaleString()} mono />
-					<LabelValue label="Output Tokens" value={trace.outputTokens.toLocaleString()} mono />
-					<LabelValue label="Total Tokens" value={trace.totalTokens.toLocaleString()} mono />
-					<LabelValue label="Total Cost" value={formatCost(trace.totalCost)} mono large />
-					<LabelValue label="Input Cost" value={formatCost(trace.inputCost)} mono />
-					<LabelValue label="Output Cost" value={formatCost(trace.outputCost)} mono />
-					<LabelValue label="Finish Reason" value={trace.finishReason || '-'} mono />
-					<LabelValue label="Operation" value={trace.operation || '-'} mono />
+					<LabelValue
+						label={m.ai_label_input_tokens()}
+						value={trace.inputTokens.toLocaleString()}
+						mono
+					/>
+					<LabelValue
+						label={m.ai_label_output_tokens()}
+						value={trace.outputTokens.toLocaleString()}
+						mono
+					/>
+					<LabelValue
+						label={m.ai_col_total_tokens()}
+						value={trace.totalTokens.toLocaleString()}
+						mono
+					/>
+					<LabelValue
+						label={m.ai_col_total_cost()}
+						value={formatCost(trace.totalCost)}
+						mono
+						large
+					/>
+					<LabelValue label={m.ai_label_input_cost()} value={formatCost(trace.inputCost)} mono />
+					<LabelValue label={m.ai_label_output_cost()} value={formatCost(trace.outputCost)} mono />
+					<LabelValue label={m.ai_label_finish_reason()} value={trace.finishReason || '-'} mono />
+					<LabelValue label={m.ai_label_operation()} value={trace.operation || '-'} mono />
 					{#if trace.cachedTokens > 0}
-						<LabelValue label="Cached Tokens" value={trace.cachedTokens.toLocaleString()} mono />
+						<LabelValue
+							label={m.ai_label_cached_tokens()}
+							value={trace.cachedTokens.toLocaleString()}
+							mono
+						/>
 					{/if}
 					{#if trace.reasoningTokens > 0}
 						<LabelValue
-							label="Reasoning Tokens"
+							label={m.ai_label_reasoning_tokens()}
 							value={trace.reasoningTokens.toLocaleString()}
 							mono
 						/>
 					{/if}
 					{#if trace.userId}
-						<LabelValue label="User ID" value={trace.userId} mono />
+						<LabelValue label={m.ai_label_user_id()} value={trace.userId} mono />
 					{/if}
 					{#if trace.toolCallCount}
-						<LabelValue label="Tool Calls" value={trace.toolCallCount.toLocaleString()} mono />
+						<LabelValue
+							label={m.ai_label_tool_calls()}
+							value={trace.toolCallCount.toLocaleString()}
+							mono
+						/>
 					{/if}
 					{#if trace.conversationId}
 						<div class="space-y-1">
-							<p class="text-sm text-muted-foreground">Conversation</p>
+							<p class="text-sm text-muted-foreground">{m.ai_label_conversation()}</p>
 							<a
 								class="block truncate font-mono text-sm text-primary hover:underline"
 								href={resolve(
@@ -230,8 +261,8 @@
 							</a>
 						</div>
 					{/if}
-					<LabelValue label="Server" value={trace.serverName || '-'} mono />
-					<LabelValue label="Version" value={trace.appVersion || '-'} mono />
+					<LabelValue label={m.ai_label_server()} value={trace.serverName || '-'} mono />
+					<LabelValue label={m.ai_label_version()} value={trace.appVersion || '-'} mono />
 				</div>
 			</Card.Content>
 		</Card.Root>
@@ -239,8 +270,8 @@
 		{#if trace.attributes && Object.keys(trace.attributes).length > 0}
 			<Card.Root>
 				<Card.Header>
-					<Card.Title>Attributes</Card.Title>
-					<Card.Description>Additional metadata attached to this trace</Card.Description>
+					<Card.Title>{m.ai_attributes_title()}</Card.Title>
+					<Card.Description>{m.ai_attributes_desc()}</Card.Description>
 				</Card.Header>
 				<Card.Content>
 					<AttributesGrid attributes={trace.attributes} />
@@ -250,7 +281,7 @@
 
 		{#if response.spans?.length || (response.spanGraphStatus && response.spanGraphStatus.state !== 'complete')}
 			<Card.Root>
-				<Card.Header><Card.Title>Spans</Card.Title></Card.Header>
+				<Card.Header><Card.Title>{m.ai_spans_title()}</Card.Title></Card.Header>
 				<Card.Content class="space-y-3">
 					<SpanGraphNotice status={response.spanGraphStatus} />
 					{#if response.spans?.length}
@@ -273,14 +304,14 @@
 			<Card.Root>
 				<Card.Header class="flex flex-row items-center justify-between">
 					<div>
-						<Card.Title>Conversation</Card.Title>
-						<Card.Description>Messages exchanged with the model</Card.Description>
+						<Card.Title>{m.ai_label_conversation()}</Card.Title>
+						<Card.Description>{m.ai_conversation_desc()}</Card.Description>
 					</div>
 					<button
 						class="text-xs text-muted-foreground transition-colors hover:text-foreground"
 						onclick={() => (showRawJson = !showRawJson)}
 					>
-						{showRawJson ? 'Chat view' : 'Raw JSON'}
+						{showRawJson ? m.ai_chat_view() : m.ai_raw_json()}
 					</button>
 				</Card.Header>
 				<Card.Content>
@@ -289,7 +320,7 @@
 							{#if conv.input}
 								<div>
 									<p class="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-										Input
+										{m.ai_label_input()}
 									</p>
 									<div class="max-h-96 overflow-auto rounded-md bg-muted p-4">
 										<pre
@@ -302,7 +333,7 @@
 							{#if conv.output}
 								<div>
 									<p class="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-										Output
+										{m.ai_label_output()}
 									</p>
 									<div class="max-h-96 overflow-auto rounded-md bg-muted p-4">
 										<pre

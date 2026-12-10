@@ -40,6 +40,7 @@
 		handleSortClick,
 		type SortDirection
 	} from '$lib/utils/sort-storage';
+	import * as m from '$lib/paraglide/messages';
 
 	interface OrgMonitorRow extends CheckOverview {
 		projectName: string;
@@ -110,7 +111,7 @@
 			checksPartial = response.partial === true;
 		} catch (e) {
 			if (generation !== checksGeneration) return;
-			checksError = getErrorMessage(e) || 'Failed to load monitors';
+			checksError = getErrorMessage(e) || m.org_monitors_error_load();
 		} finally {
 			if (generation === checksGeneration) checksLoading = false;
 		}
@@ -135,7 +136,7 @@
 			incidentsTotalPages = response.pagination?.totalPages || 0;
 		} catch (e) {
 			if (generation !== incidentsGeneration) return;
-			incidentsError = getErrorMessage(e) || 'Failed to load incidents';
+			incidentsError = getErrorMessage(e) || m.org_monitors_error_incidents();
 		} finally {
 			if (generation === incidentsGeneration) incidentsLoading = false;
 		}
@@ -237,7 +238,7 @@
 		if (check.checkType === 'http')
 			return `${check.config?.method || 'GET'} ${check.config?.url ?? ''}`;
 		if (check.checkType === 'tcp') return `${check.config?.host ?? ''}:${check.config?.port ?? ''}`;
-		return 'Playwright script';
+		return m.org_monitors_playwright_script();
 	}
 
 	const statusRank: Record<string, number> = { down: 0, unknown: 1, up: 2 };
@@ -284,15 +285,12 @@
 
 <div class="space-y-8">
 	<section class="space-y-4">
-		<PageHeader
-			title="Monitors"
-			description="Every monitor in the organization with its current status, 30-day uptime, and average latency."
-		>
+		<PageHeader title={m.org_monitors_title()} description={m.org_monitors_desc()}>
 			{#snippet trailing()}
 				{#if !checksLoading && !checksError}
 					<CountPill count={checks.length} />
 					{#if downCount > 0}
-						<CountPill count={downCount} label="down" tone="danger" />
+						<CountPill count={downCount} label={m.org_monitors_down_label()} tone="danger" />
 					{/if}
 				{/if}
 			{/snippet}
@@ -300,12 +298,12 @@
 
 		<FilterBar
 			search={searchQuery}
-			searchPlaceholder="Search monitors..."
+			searchPlaceholder={m.org_monitors_search_placeholder()}
 			fields={checkFilterFields}
 			values={checkFilterValues}
 			onApply={handleCheckFilterApply}
 			disabled={checksLoading}
-			noun="monitors"
+			noun={m.org_monitors_noun()}
 		>
 			{#if checksPartial}
 				<PartialNotice />
@@ -318,11 +316,11 @@
 				<ErrorRetryBox message={checksError} onRetry={retryChecks} />
 			{:else if checks.length === 0}
 				<div class="rounded-md border py-16 text-center text-sm text-muted-foreground">
-					No monitors in this organization yet. Create monitors from a project's Monitors page.
+					{m.org_monitors_empty()}
 				</div>
 			{:else if visibleChecks.length === 0}
 				<div class="rounded-md border py-16 text-center text-sm text-muted-foreground">
-					No monitors match the search.
+					{m.org_monitors_no_match()}
 				</div>
 			{:else}
 				<TableContainer minWidth="920px">
@@ -330,15 +328,15 @@
 						<Table.Header>
 							<Table.Row>
 								<TracewayTableHeader
-									label="Name"
+									label={m.org_monitors_col_name()}
 									sortField="name"
 									currentSortField={orderBy}
 									{sortDirection}
 									onSort={(field) => handleSort(field as SortField)}
 								/>
-								<TracewayTableHeader label="Type" class="w-[100px]" />
+								<TracewayTableHeader label={m.org_monitors_col_type()} class="w-[100px]" />
 								<TracewayTableHeader
-									label="Project"
+									label={m.org_monitors_col_project()}
 									sortField="project"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -346,8 +344,8 @@
 									class="w-[160px]"
 								/>
 								<TracewayTableHeader
-									label="Status"
-									tooltip="Current state from the most recent probes"
+									label={m.org_monitors_col_status()}
+									tooltip={m.org_monitors_col_status_tooltip()}
 									sortField="status"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -355,8 +353,8 @@
 									class="w-[110px]"
 								/>
 								<TracewayTableHeader
-									label="Uptime"
-									tooltip="Share of successful probes over the last 30 days (missed probes excluded)"
+									label={m.org_monitors_col_uptime()}
+									tooltip={m.org_monitors_col_uptime_tooltip()}
 									sortField="uptime"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -364,8 +362,8 @@
 									class="w-[160px]"
 								/>
 								<TracewayTableHeader
-									label="Avg latency"
-									tooltip="Average probe latency over the last 30 days"
+									label={m.org_monitors_col_avg_latency()}
+									tooltip={m.org_monitors_col_avg_latency_tooltip()}
 									sortField="latency"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -373,7 +371,7 @@
 									class="w-[120px]"
 								/>
 								<TracewayTableHeader
-									label="Last run"
+									label={m.org_monitors_col_last_run()}
 									sortField="last_run"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -436,7 +434,9 @@
 											: '—'}
 									</Table.Cell>
 									<Table.Cell class="text-right text-sm text-muted-foreground">
-										{check.lastRunAt ? formatRelativeTimeAgo(check.lastRunAt) : 'never'}
+										{check.lastRunAt
+											? formatRelativeTimeAgo(check.lastRunAt)
+											: m.org_monitors_never()}
 									</Table.Cell>
 								</Table.Row>
 							{/each}
@@ -451,13 +451,13 @@
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
 			<div>
 				<div class="flex items-center gap-2">
-					<h2 class="text-lg font-semibold">Incidents</h2>
+					<h2 class="text-lg font-semibold">{m.org_incidents_title()}</h2>
 					{#if !incidentsLoading && !incidentsError}
 						<CountPill count={incidentsTotal} />
 					{/if}
 				</div>
 				<p class="mt-0.5 text-sm text-muted-foreground">
-					Across monitors and status pages, for incidents open at any point in the selected range.
+					{m.org_incidents_desc()}
 				</p>
 			</div>
 			<TimeRangePicker
@@ -472,7 +472,7 @@
 
 		<FilterBar
 			search={incidentSearch}
-			searchPlaceholder="Search incidents by title, monitor, or status page..."
+			searchPlaceholder={m.org_incidents_search_placeholder()}
 			onApply={handleIncidentFilterApply}
 			disabled={incidentsLoading}
 		>
@@ -496,7 +496,7 @@
 										<p class="text-sm text-destructive">{incidentsError}</p>
 										<button
 											class="text-sm font-medium text-primary hover:underline"
-											onclick={() => reloadIncidents(false)}>Retry</button
+											onclick={() => reloadIncidents(false)}>{m.org_retry()}</button
 										>
 									</div>
 								</Table.Cell>
@@ -504,15 +504,23 @@
 						</Table.Body>
 					{:else if incidents.length === 0}
 						<Table.Body>
-							<TableEmptyState colspan={4} message="No incidents in the selected range." />
+							<TableEmptyState colspan={4} message={m.org_incidents_empty()} />
 						</Table.Body>
 					{:else}
 						<Table.Header>
 							<Table.Row>
-								<TracewayTableHeader label="Incident" />
-								<TracewayTableHeader label="Monitor" class="w-[200px]" />
-								<TracewayTableHeader label="Started" class="w-[150px]" align="right" />
-								<TracewayTableHeader label="Resolved" class="w-[150px]" align="right" />
+								<TracewayTableHeader label={m.org_incidents_col_incident()} />
+								<TracewayTableHeader label={m.org_incidents_col_monitor()} class="w-[200px]" />
+								<TracewayTableHeader
+									label={m.org_incidents_col_started()}
+									class="w-[150px]"
+									align="right"
+								/>
+								<TracewayTableHeader
+									label={m.org_incidents_col_resolved()}
+									class="w-[150px]"
+									align="right"
+								/>
 							</Table.Row>
 						</Table.Header>
 						<Table.Body>
@@ -545,7 +553,7 @@
 									</Table.Cell>
 									<Table.Cell class="text-right text-sm">
 										{#if incident.resolvedAt === null}
-											<Badge variant="destructive">ongoing</Badge>
+											<Badge variant="destructive">{m.org_incidents_ongoing()}</Badge>
 										{:else}
 											<span class="text-muted-foreground">
 												{formatRelativeTimeAgo(incident.resolvedAt)}
@@ -567,7 +575,7 @@
 				onPageChange={handleIncidentsPageChange}
 				onPageSizeChange={handleIncidentsPageSizeChange}
 				loading={incidentsLoading}
-				itemLabel="incident"
+				itemLabel={m.org_incidents_item_label()}
 			/>
 		</FilterBar>
 	</section>

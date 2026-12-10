@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import { api } from '$lib/api';
 
 export type TokenScope = 'traceway:read' | 'traceway:write';
@@ -33,7 +34,7 @@ class PersonalAccessTokensState {
 		try {
 			this.tokens = (await api.get('/personal-access-tokens')) as PersonalAccessToken[];
 		} catch (e: unknown) {
-			this.error = e instanceof Error ? e.message : 'Failed to load tokens';
+			this.error = e instanceof Error ? e.message : m.state_tokens_load_failed();
 		} finally {
 			this.loading = false;
 		}

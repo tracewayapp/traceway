@@ -18,6 +18,7 @@
 		ANDROID_SYMBOL_UPLOAD_COMMAND,
 		getAndroidSymbolUploadFiles
 	} from '$lib/utils/symbol-upload';
+	import * as m from '$lib/paraglide/messages';
 
 	type Bundler = 'vite' | 'rollup' | 'webpack';
 
@@ -91,7 +92,11 @@ module.exports = {
 	const isFlutter = $derived(project?.framework === 'flutter');
 	const isIOS = $derived(project?.framework === 'ios');
 	const isAndroid = $derived(project?.framework === 'android');
-	const artifactLabel = $derived(isFlutter || isIOS || isAndroid ? 'debug symbols' : 'source maps');
+	const artifactLabel = $derived(
+		isFlutter || isIOS || isAndroid
+			? m.shell_sourcemap_artifact_debug_symbols()
+			: m.shell_sourcemap_artifact_source_maps()
+	);
 
 	const showBundlerSetup = $derived(project?.framework !== 'react-native');
 
@@ -147,7 +152,7 @@ module.exports = {
 		try {
 			await projectsState.generateSourceMapToken();
 			regenerateDialogOpen = false;
-			toast.success('Successfully regenerated the Upload Token');
+			toast.success(m.shell_sourcemap_token_regenerated_toast());
 		} finally {
 			generatingToken = false;
 		}
@@ -157,7 +162,7 @@ module.exports = {
 {#if sourceMapToken}
 	<div class="space-y-6">
 		<div>
-			<p class="mb-2 text-sm font-medium">Upload Token</p>
+			<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_upload_token()}</p>
 			<div class="flex items-center gap-2">
 				<code
 					class="flex-1 rounded-md bg-muted px-3 py-2 font-mono text-sm break-all {REPLAY_BLOCK_CLASS}"
@@ -170,75 +175,72 @@ module.exports = {
 					onclick={() => (regenerateDialogOpen = true)}
 				>
 					<RefreshCw class="mr-2 h-4 w-4" />
-					Regenerate
+					{m.shell_sourcemap_regenerate()}
 				</Button>
 			</div>
 		</div>
 		{#if isFlutter}
 			<div>
-				<p class="mb-2 text-sm font-medium">Step 1: Build with obfuscation enabled</p>
+				<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_flutter_step1_title()}</p>
 				<CopyableCodeBlock code={flutterBuildCommand} language={bash} />
 				<p class="mt-2 text-xs text-muted-foreground">
-					This writes a per-architecture .symbols file into build/symbols. The example builds an
-					Android APK; other targets emit their own symbol files in the same directory.
+					{m.shell_sourcemap_flutter_step1_desc()}
 				</p>
 			</div>
 			<div>
-				<p class="mb-2 text-sm font-medium">Step 2: Upload the symbols after each release build</p>
+				<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_flutter_step2_title()}</p>
 				<CopyableCodeBlock code={flutterUploadCommand} language={bash} secret />
 				<p class="mt-2 text-xs text-muted-foreground">
-					Run from your project root after each release. The uploader auto-discovers build/symbols
-					and pushes every architecture in one go; symbols are unique per build, so re-upload on
-					each release. In CI, pass the token as <code class="font-mono">TRACEWAY_UPLOAD_TOKEN</code
-					>
-					instead of the flag.
+					{m.shell_sourcemap_flutter_step2_desc_prefix()}
+					<code class="font-mono">TRACEWAY_UPLOAD_TOKEN</code>
+					{m.shell_sourcemap_flutter_step2_desc_suffix()}
 				</p>
 			</div>
 		{:else if isIOS}
 			<div>
-				<p class="mb-2 text-sm font-medium">Step 1: Build an archive with dSYMs</p>
+				<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_ios_step1_title()}</p>
 				<CopyableCodeBlock code={iosBuildCommand} language={bash} />
 				<p class="mt-2 text-xs text-muted-foreground">
-					Release builds emit a .dSYM bundle per architecture under the archive's dSYMs directory.
-					Replace MyApp with your scheme name.
+					{m.shell_sourcemap_ios_step1_desc()}
 				</p>
 			</div>
 			<div>
-				<p class="mb-2 text-sm font-medium">Step 2: Upload the dSYM after each release build</p>
+				<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_ios_step2_title()}</p>
 				<CopyableCodeBlock code={iosUploadCommand} language={bash} secret />
 				<p class="mt-2 text-xs text-muted-foreground">
-					Upload the Mach-O DWARF inside the .dSYM bundle. Symbols are keyed by build UUID, so
-					re-upload on each release.
+					{m.shell_sourcemap_ios_step2_desc()}
 				</p>
 			</div>
 		{:else if isAndroid}
 			<div>
-				<p class="mb-2 text-sm font-medium">Step 1: Apply the Traceway symbols Gradle plugin</p>
+				<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_android_step1_title()}</p>
 				<div class="space-y-4">
 					<StartConfigFiles files={androidSetupFiles} />
 				</div>
 				<p class="mt-2 text-xs text-muted-foreground">
-					The plugin gives each release build a ProGuard UUID, which the SDK reports with every
-					crash, and uploads the build's R8 mapping under that UUID.
+					{m.shell_sourcemap_android_step1_desc()}
 				</p>
 			</div>
 			<div>
-				<p class="mb-2 text-sm font-medium">Step 2: Build and upload after each release</p>
+				<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_android_step2_title()}</p>
 				<CopyableCodeBlock code={ANDROID_SYMBOL_UPLOAD_COMMAND} language={bash} />
 				<p class="mt-2 text-xs text-muted-foreground">
-					Uploads the R8 <code class="font-mono">mapping.txt</code>. The UUID comes from the app
-					version, so bump <code class="font-mono">versionCode</code> or
-					<code class="font-mono">versionName</code> for each release to keep every build's mapping.
+					{m.shell_sourcemap_android_step2_desc_part1()}
+					<code class="font-mono">mapping.txt</code>{m.shell_sourcemap_android_step2_desc_part2()}
+					<code class="font-mono">versionCode</code>
+					{m.shell_or()}
+					<code class="font-mono">versionName</code>
+					{m.shell_sourcemap_android_step2_desc_part3()}
 				</p>
 			</div>
 		{:else}
 			{#if showBundlerSetup}
 				<div>
-					<p class="mb-2 text-sm font-medium">Step 1: Install the bundler plugin</p>
+					<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_bundler_step1_title()}</p>
 					<CopyableCodeBlock code={pluginInstallCommand} language={bash} />
 				</div>
 				<div>
-					<p class="mb-2 text-sm font-medium">Step 2: Add the plugin to your bundler</p>
+					<p class="mb-2 text-sm font-medium">{m.shell_sourcemap_bundler_step2_title()}</p>
 					<Tabs.Root
 						value={bundler}
 						onValueChange={(v) => {
@@ -262,7 +264,7 @@ module.exports = {
 			{/if}
 			<div>
 				<p class="mb-2 text-sm font-medium">
-					{showBundlerSetup ? 'Step 3: Upload after your production build' : 'Usage'}
+					{showBundlerSetup ? m.shell_sourcemap_bundler_step3_title() : m.shell_sourcemap_usage()}
 				</p>
 				<CopyableCodeBlock code={uploadCommand} language={bash} secret />
 			</div>
@@ -270,61 +272,60 @@ module.exports = {
 	</div>
 {:else if isReadonly}
 	<p class="text-sm text-muted-foreground">
-		An upload token is required to upload {artifactLabel}. Ask an organization admin to generate one
-		from the Connection page.
+		{m.shell_sourcemap_readonly_notice({ artifact: artifactLabel })}
 	</p>
 {:else}
 	<div class="flex items-center justify-between gap-4">
 		{#if isFlutter}
 			<p class="text-sm text-muted-foreground">
-				Plain release builds already report readable traces. Only obfuscated builds (<code
+				{m.shell_sourcemap_flutter_intro_part1()}<code
 					class="rounded bg-muted px-1 py-0.5 font-mono text-xs">--obfuscate</code
-				>) need this: generate a token, then upload your
+				>{m.shell_sourcemap_flutter_intro_part2()}
 				<code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">.symbols</code>
-				after each release to resolve their stack traces.
+				{m.shell_sourcemap_flutter_intro_part3()}
 				<a
 					href="https://docs.tracewayapp.com/client/flutter"
 					target="_blank"
 					rel="noopener noreferrer"
-					class="underline hover:text-foreground">Flutter docs</a
+					class="underline hover:text-foreground">{m.shell_sourcemap_flutter_docs()}</a
 				>
 			</p>
 		{:else if isIOS}
 			<p class="text-sm text-muted-foreground">
-				Release crashes report against stripped machine code. Generate a token, then upload your
-				<code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">.dSYM</code> after each release
-				to resolve their stack traces.
+				{m.shell_sourcemap_ios_intro_part1()}
+				<code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">.dSYM</code>
+				{m.shell_sourcemap_ios_intro_part2()}
 				<a
 					href="https://docs.tracewayapp.com/client/ios"
 					target="_blank"
 					rel="noopener noreferrer"
-					class="underline hover:text-foreground">iOS docs</a
+					class="underline hover:text-foreground">{m.shell_sourcemap_ios_docs()}</a
 				>
 			</p>
 		{:else if isAndroid}
 			<p class="text-sm text-muted-foreground">
-				Release builds obfuscate Kotlin and Java with R8. Generate a token, then upload your
-				<code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">mapping.txt</code> after each
-				release to resolve their stack traces.
+				{m.shell_sourcemap_android_intro_part1()}
+				<code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">mapping.txt</code>
+				{m.shell_sourcemap_android_intro_part2()}
 				<a
 					href="https://docs.tracewayapp.com/symbolicator/android"
 					target="_blank"
 					rel="noopener noreferrer"
-					class="underline hover:text-foreground">Android docs</a
+					class="underline hover:text-foreground">{m.shell_sourcemap_android_docs()}</a
 				>
 			</p>
 		{:else}
 			<p class="text-sm text-muted-foreground">
-				Generate an upload token to start uploading {artifactLabel} as part of your build process.
+				{m.shell_sourcemap_generate_intro({ artifact: artifactLabel })}
 			</p>
 		{/if}
 		<Button variant="outline" size="sm" onclick={generateToken} disabled={generatingToken}>
 			{#if generatingToken}
 				<LoadingCircle class="mr-2 h-4 w-4" />
-				Generating...
+				{m.shell_sourcemap_generating()}
 			{:else}
 				<KeyRound class="mr-2 h-4 w-4" />
-				Generate Upload Token
+				{m.shell_sourcemap_generate_token()}
 			{/if}
 		</Button>
 	</div>
@@ -333,20 +334,16 @@ module.exports = {
 <AlertDialog.Root bind:open={regenerateDialogOpen}>
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Regenerate Upload Token</AlertDialog.Title>
+			<AlertDialog.Title>{m.shell_sourcemap_regenerate_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				A new upload token will be issued for this project and the current one will stop working
-				immediately.
+				{m.shell_sourcemap_regenerate_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
 		<div class="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2">
 			<p class="text-sm">
-				<span class="font-semibold text-destructive">Warning:</span>
-				<span class="text-destructive/90"
-					>Any build pipeline or CI job still using the current token will fail to upload source
-					maps until it is updated with the new token.</span
-				>
+				<span class="font-semibold text-destructive">{m.shell_warning_prefix()}</span>
+				<span class="text-destructive/90">{m.shell_sourcemap_regenerate_warning()}</span>
 			</p>
 		</div>
 
@@ -356,10 +353,10 @@ module.exports = {
 				onclick={() => (regenerateDialogOpen = false)}
 				disabled={generatingToken}
 			>
-				Cancel
+				{m.shell_cancel()}
 			</Button>
 			<Button variant="destructive" onclick={confirmRegenerate} disabled={generatingToken}>
-				{generatingToken ? 'Regenerating...' : 'Regenerate Token'}
+				{generatingToken ? m.shell_sourcemap_regenerating() : m.shell_sourcemap_regenerate_token()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

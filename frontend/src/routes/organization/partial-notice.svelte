@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { TriangleAlert } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
-	let {
-		message = 'Some projects could not be read. The data shown is still current.'
-	}: { message?: string } = $props();
+	let { message = m.org_partial_notice_default() }: { message?: string } = $props();
 </script>
 
 <div

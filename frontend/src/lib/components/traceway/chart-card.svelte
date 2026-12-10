@@ -3,6 +3,7 @@
 	import * as Card from '$lib/components/ui/card';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import { cn } from '$lib/utils.js';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		title: string;
@@ -22,7 +23,7 @@
 		controls,
 		loading = false,
 		empty = false,
-		emptyMessage = 'No data in this period',
+		emptyMessage = m.shell_chart_no_data(),
 		height = 220,
 		class: className,
 		children

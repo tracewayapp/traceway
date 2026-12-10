@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -63,20 +64,46 @@
 	let loading = $state(false);
 	let error = $state('');
 
-	const urgencyOptions: { value: 'auto' | 'high' | 'low'; label: string }[] = [
-		{ value: 'auto', label: 'Auto — critical pages are high urgency (default)' },
-		{ value: 'high', label: 'Always high' },
-		{ value: 'low', label: 'Always low' }
-	];
+	const urgencyOptions = $derived<{ value: 'auto' | 'high' | 'low'; label: string }[]>([
+		{ value: 'auto', label: m.oncall_urgency_auto() },
+		{ value: 'high', label: m.oncall_urgency_high() },
+		{ value: 'low', label: m.oncall_urgency_low() }
+	]);
 
 	const isEditing = $derived(policy !== null);
 
-	const typeLabels: Record<PolicyTargetType, string> = {
-		schedule: 'Schedule',
-		user: 'User',
-		team: 'Team',
-		channel: 'Channel'
-	};
+	const typeLabels = $derived<Record<PolicyTargetType, string>>({
+		schedule: m.oncall_target_schedule(),
+		user: m.oncall_target_user(),
+		team: m.oncall_target_team(),
+		channel: m.oncall_target_channel()
+	});
+
+	function addTargetPlaceholder(type: PolicyTargetType, hasOptions: boolean): string {
+		if (hasOptions) {
+			switch (type) {
+				case 'schedule':
+					return m.oncall_add_target_schedule();
+				case 'user':
+					return m.oncall_add_target_user();
+				case 'team':
+					return m.oncall_add_target_team();
+				case 'channel':
+					return m.oncall_add_target_channel();
+			}
+		} else {
+			switch (type) {
+				case 'schedule':
+					return m.oncall_no_target_schedule();
+				case 'user':
+					return m.oncall_no_target_user();
+				case 'team':
+					return m.oncall_no_target_team();
+				case 'channel':
+					return m.oncall_no_target_channel();
+			}
+		}
+	}
 
 	const typeIcons = {
 		schedule: Calendar,
@@ -162,14 +189,14 @@
 			const body = { name, definition: previewDefinition };
 			if (isEditing && policy) {
 				await oncallState.updatePolicy(organizationId, policy.id, body);
-				toast.success('Successfully updated the Policy', { position: 'top-center' });
+				toast.success(m.oncall_policy_updated_toast(), { position: 'top-center' });
 			} else {
 				await oncallState.createPolicy(organizationId, body);
-				toast.success('Successfully created the Policy', { position: 'top-center' });
+				toast.success(m.oncall_policy_created_toast(), { position: 'top-center' });
 			}
 			onSaved();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to save policy';
+			error = e instanceof Error ? e.message : m.oncall_policy_save_failed();
 		} finally {
 			loading = false;
 		}
@@ -179,11 +206,13 @@
 <AlertDialog.Root {open} onOpenChange={(isOpen) => (open = isOpen)}>
 	<AlertDialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
 		<AlertDialog.Header>
-			<AlertDialog.Title>{isEditing ? 'Edit Policy' : 'New Policy'}</AlertDialog.Title>
+			<AlertDialog.Title
+				>{isEditing
+					? m.oncall_policy_dialog_title_edit()
+					: m.oncall_new_policy()}</AlertDialog.Title
+			>
 			<AlertDialog.Description>
-				{isEditing
-					? 'Update the escalation policy steps and targets'
-					: 'Define who gets paged, and in what order'}
+				{isEditing ? m.oncall_policy_dialog_desc_edit() : m.oncall_policy_dialog_desc_new()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -197,23 +226,29 @@
 			<ErrorAlert {error} />
 
 			<div class="space-y-2">
-				<Label for="policy-name">Name</Label>
-				<Input id="policy-name" bind:value={name} placeholder="e.g. Backend escalation" />
+				<Label for="policy-name">{m.oncall_field_name()}</Label>
+				<Input
+					id="policy-name"
+					bind:value={name}
+					placeholder={m.oncall_policy_name_placeholder()}
+				/>
 			</div>
 
 			<div class="space-y-2">
-				<Label>Steps</Label>
+				<Label>{m.oncall_policy_steps()}</Label>
 				<div class="space-y-3">
 					{#each steps as step, index (index)}
 						<div class="space-y-3 rounded-md border p-3">
 							<div class="flex items-center justify-between">
-								<span class="text-sm font-medium">Level {index + 1}</span>
+								<span class="text-sm font-medium"
+									>{m.oncall_policy_level({ level: String(index + 1) })}</span
+								>
 								<div class="flex gap-1">
 									<Button
 										variant="ghost"
 										size="icon"
 										type="button"
-										title="Move up"
+										title={m.oncall_move_up()}
 										disabled={index === 0}
 										onclick={() => moveStep(index, -1)}
 									>
@@ -223,7 +258,7 @@
 										variant="ghost"
 										size="icon"
 										type="button"
-										title="Move down"
+										title={m.oncall_move_down()}
 										disabled={index === steps.length - 1}
 										onclick={() => moveStep(index, 1)}
 									>
@@ -233,7 +268,7 @@
 										variant="ghost"
 										size="icon"
 										type="button"
-										title="Remove step"
+										title={m.oncall_remove_step()}
 										onclick={() => removeStep(index)}
 									>
 										<Trash2 class="h-4 w-4" />
@@ -253,7 +288,7 @@
 											<button
 												type="button"
 												class="ml-0.5 cursor-pointer text-muted-foreground hover:text-foreground"
-												title="Remove target"
+												title={m.oncall_remove_target()}
 												onclick={() => removeTarget(index, target)}
 											>
 												<X class="h-3 w-3" />
@@ -292,9 +327,7 @@
 										}}
 									>
 										<Select.Trigger class="flex-1">
-											{availableOptions(step).length > 0
-												? `Add ${typeLabels[step.addType].toLowerCase()}...`
-												: `No ${typeLabels[step.addType].toLowerCase()}s available`}
+											{addTargetPlaceholder(step.addType, availableOptions(step).length > 0)}
 										</Select.Trigger>
 										<Select.Content class="max-h-64 overflow-y-auto">
 											{#each availableOptions(step) as option (option.id)}
@@ -307,7 +340,7 @@
 
 							<div class="flex items-center gap-2">
 								<Label for="step-delay-{index}" class="text-xs font-normal whitespace-nowrap">
-									Escalate after
+									{m.oncall_escalate_after()}
 								</Label>
 								<Input
 									id="step-delay-{index}"
@@ -317,18 +350,19 @@
 									class="w-20"
 									bind:value={step.delayMinutes}
 								/>
-								<span class="text-xs text-muted-foreground">minutes if not acknowledged</span>
+								<span class="text-xs text-muted-foreground">{m.oncall_minutes_if_unack()}</span>
 							</div>
 						</div>
 					{/each}
 				</div>
 				<Button variant="outline" size="sm" type="button" onclick={addStep}>
-					<Plus class="mr-1 h-3 w-3" /> Add Step
+					<Plus class="mr-1 h-3 w-3" />
+					{m.oncall_add_step()}
 				</Button>
 			</div>
 
 			<div class="space-y-2">
-				<Label for="policy-repeat">Repeat</Label>
+				<Label for="policy-repeat">{m.oncall_policy_repeat()}</Label>
 				<Input
 					id="policy-repeat"
 					type="number"
@@ -338,12 +372,12 @@
 					bind:value={repeatCount}
 				/>
 				<p class="text-xs text-muted-foreground">
-					After the last step, repeat the chain N more times.
+					{m.oncall_policy_repeat_help()}
 				</p>
 			</div>
 
 			<div class="space-y-2">
-				<Label>Urgency</Label>
+				<Label>{m.oncall_policy_urgency()}</Label>
 				<Select.Root
 					type="single"
 					value={urgency}
@@ -352,7 +386,8 @@
 					}}
 				>
 					<Select.Trigger class="w-full">
-						{urgencyOptions.find((o) => o.value === urgency)?.label ?? 'Auto'}
+						{urgencyOptions.find((o) => o.value === urgency)?.label ??
+							m.oncall_urgency_auto_short()}
 					</Select.Trigger>
 					<Select.Content>
 						{#each urgencyOptions as option (option.value)}
@@ -361,12 +396,12 @@
 					</Select.Content>
 				</Select.Root>
 				<p class="text-xs text-muted-foreground">
-					Urgency picks which of each responder's notification rule chains runs.
+					{m.oncall_policy_urgency_help()}
 				</p>
 			</div>
 
 			<div class="space-y-2">
-				<Label>Preview</Label>
+				<Label>{m.oncall_policy_preview()}</Label>
 				<div class="rounded-md bg-muted/50 p-3">
 					<EscalationChain definition={previewDefinition} {labels} compact />
 				</div>
@@ -374,14 +409,14 @@
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.oncall_cancel()}</AlertDialog.Cancel>
 			<Button variant={isEditing ? 'default' : 'success'} onclick={handleSubmit} disabled={loading}>
 				{#if isEditing}
 					<Check class="mr-2 h-4 w-4" />
-					{loading ? 'Updating...' : 'Update Policy'}
+					{loading ? m.oncall_updating() : m.oncall_update_policy()}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
-					{loading ? 'Creating...' : 'New Policy'}
+					{loading ? m.oncall_creating() : m.oncall_new_policy()}
 				{/if}
 			</Button>
 		</AlertDialog.Footer>

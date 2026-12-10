@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import {
 	attributeFiltersEqual,
 	formatAttributeFilter,
@@ -110,7 +111,9 @@ export function fromFlatLogFilter(f: AttributeFilter): LogAttributeFilter[] {
 
 export const LOG_ATTRIBUTE_RULES: AttributeRules = {
 	operators: keyOperatorOptions,
-	hint: 'Keys start with resource., scope. or log.',
+	get hint() {
+		return m.log_filter_attr_hint();
+	},
 	keyPlaceholder: 'resource.service.name',
 	valuePlaceholder: 'backend-service',
 	value: 'trim-end',
@@ -118,6 +121,6 @@ export const LOG_ATTRIBUTE_RULES: AttributeRules = {
 		const target = parseLogAttributeTarget(key);
 		return target && target.key.trim()
 			? formatLogAttributeTarget(target)
-			: { error: 'Key must start with resource., scope., or log.' };
+			: { error: m.log_filter_attr_key_prefix_required() };
 	}
 };

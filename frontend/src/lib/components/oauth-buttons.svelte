@@ -2,6 +2,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { onMount } from 'svelte';
 	import { stashSsoReturnTo } from '$lib/utils/navigation';
+	import * as m from '$lib/paraglide/messages';
 
 	let { passwordLoginEnabled = $bindable(true), loaded = $bindable(false) } = $props();
 
@@ -30,11 +31,11 @@
 	}
 
 	function getLabel(provider: string): string {
-		if (provider === 'google') return 'Continue with Google';
-		if (provider === 'github') return 'Continue with GitHub';
+		if (provider === 'google') return m.shell_oauth_continue_with({ provider: 'Google' });
+		if (provider === 'github') return m.shell_oauth_continue_with({ provider: 'GitHub' });
 		const custom = providerLabels[provider];
-		if (provider === 'oidc') return `Continue with ${custom ?? 'SSO'}`;
-		return `Continue with ${custom ?? provider}`;
+		if (provider === 'oidc') return m.shell_oauth_continue_with({ provider: custom ?? 'SSO' });
+		return m.shell_oauth_continue_with({ provider: custom ?? provider });
 	}
 </script>
 
@@ -74,7 +75,7 @@
 		{#if passwordLoginEnabled}
 			<div class="my-2 flex items-center gap-3">
 				<div class="flex-1 border-t"></div>
-				<p class="text-xs text-muted-foreground">or</p>
+				<p class="text-xs text-muted-foreground">{m.shell_or()}</p>
 				<div class="flex-1 border-t"></div>
 			</div>
 		{/if}

@@ -29,12 +29,13 @@
 		type SavedFilter,
 		type SavedFilterPage
 	} from '$lib/utils/saved-filters';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		page,
 		currentQuery,
 		timeRangeLabel,
-		namePlaceholder = 'Slow telegrams on node 7',
+		namePlaceholder = m.shell_saved_filters_name_placeholder(),
 		onApply,
 		disabled = false
 	}: {
@@ -78,7 +79,7 @@
 			filters = response.data ?? [];
 			loadError = '';
 		} catch (e) {
-			loadError = getErrorMessage(e) || 'Failed to load saved filters';
+			loadError = getErrorMessage(e) || m.shell_saved_filters_load_failed();
 		}
 	}
 
@@ -122,19 +123,19 @@
 				await api.put(`/saved-filters/${editing.id}`, body, {
 					projectId: projectsState.currentProjectId ?? undefined
 				});
-				toast.success('Successfully updated the Saved Filter', { position: 'top-center' });
+				toast.success(m.shell_saved_filters_updated_toast(), { position: 'top-center' });
 			} else {
 				await api.post(
 					'/saved-filters',
 					{ page, name, query: normalizeQuery(currentQuery, page, includeTime) },
 					{ projectId: projectsState.currentProjectId ?? undefined }
 				);
-				toast.success('Successfully created the Saved Filter', { position: 'top-center' });
+				toast.success(m.shell_saved_filters_created_toast(), { position: 'top-center' });
 			}
 			saveOpen = false;
 			await loadFilters();
 		} catch (e) {
-			dialogError = getErrorMessage(e) || 'Failed to save the filter';
+			dialogError = getErrorMessage(e) || m.shell_saved_filters_save_failed();
 		} finally {
 			busy = false;
 		}
@@ -148,11 +149,11 @@
 			await api.delete(`/saved-filters/${deleting.id}`, {
 				projectId: projectsState.currentProjectId ?? undefined
 			});
-			toast.success('Successfully deleted the Saved Filter', { position: 'top-center' });
+			toast.success(m.shell_saved_filters_deleted_toast(), { position: 'top-center' });
 			deleteOpen = false;
 			await loadFilters();
 		} catch (e) {
-			dialogError = getErrorMessage(e) || 'Failed to delete the filter';
+			dialogError = getErrorMessage(e) || m.shell_saved_filters_delete_failed();
 		} finally {
 			busy = false;
 		}
@@ -177,14 +178,14 @@
 		class="inline-flex h-8 max-w-64 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium shadow-xs transition-colors {active
 			? 'border-primary/40 bg-primary/10 text-primary'
 			: 'text-muted-foreground hover:border-foreground/40 hover:text-foreground'}"
-		aria-label="Saved filters"
+		aria-label={m.shell_saved_filters_title()}
 	>
 		{#if active}
 			<BookmarkCheck class="h-3 w-3 shrink-0" />
 			<span class="truncate">{active.name}</span>
 		{:else}
 			<Bookmark class="h-3 w-3 shrink-0" />
-			Saved filters
+			{m.shell_saved_filters_title()}
 			{#if filters.length > 0}
 				<span class="text-muted-foreground tabular-nums">{filters.length}</span>
 			{/if}
@@ -193,14 +194,14 @@
 	</Popover.Trigger>
 	<Popover.Content align="end" class="w-96 p-0">
 		<div class="border-b px-3 py-2">
-			<p class="text-sm font-medium">Saved filters</p>
-			<p class="text-xs text-muted-foreground">Shared with everyone in this project.</p>
+			<p class="text-sm font-medium">{m.shell_saved_filters_title()}</p>
+			<p class="text-xs text-muted-foreground">{m.shell_saved_filters_shared_hint()}</p>
 		</div>
 		{#if loadError}
 			<p class="px-3 py-4 text-xs text-red-500">{loadError}</p>
 		{:else if filters.length === 0}
 			<p class="px-3 py-4 text-xs text-muted-foreground">
-				No saved filters yet. Save the filters you use often to get back to them in one click.
+				{m.shell_saved_filters_empty()}
 			</p>
 		{:else}
 			<ul class="max-h-80 overflow-y-auto py-1">
@@ -228,7 +229,7 @@
 								</span>
 								{#if filter.createdByName}
 									<span class="block text-[11px] text-muted-foreground/80">
-										by {filter.createdByName}
+										{m.shell_saved_filters_by({ name: filter.createdByName })}
 									</span>
 								{/if}
 							</span>
@@ -240,8 +241,8 @@
 								<button
 									type="button"
 									class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-									aria-label="Edit {filter.name}"
-									title="Rename or replace"
+									aria-label={m.shell_saved_filters_edit_aria({ name: filter.name })}
+									title={m.shell_saved_filters_rename_or_replace()}
 									onclick={() => openEdit(filter)}
 								>
 									<Pencil class="h-3.5 w-3.5" />
@@ -249,8 +250,8 @@
 								<button
 									type="button"
 									class="rounded p-1 text-muted-foreground hover:bg-muted hover:text-red-500"
-									aria-label="Delete {filter.name}"
-									title="Delete"
+									aria-label={m.shell_saved_filters_delete_aria({ name: filter.name })}
+									title={m.shell_delete()}
 									onclick={() => openDelete(filter)}
 								>
 									<Trash2 class="h-3.5 w-3.5" />
@@ -269,10 +270,10 @@
 					class="w-full justify-start"
 					onclick={openSave}
 					disabled={nothingToSave}
-					title={nothingToSave ? 'Add a filter, a search or a chart first' : undefined}
+					title={nothingToSave ? m.shell_saved_filters_nothing_to_save() : undefined}
 				>
 					<Plus class="h-4 w-4" />
-					Save current filters
+					{m.shell_saved_filters_save_current()}
 				</Button>
 			</div>
 		{/if}
@@ -282,13 +283,17 @@
 <AlertDialog.Root open={saveOpen} onOpenChange={(o) => (saveOpen = o)}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{editing ? 'Edit saved filter' : 'Save filters'}</AlertDialog.Title>
+			<AlertDialog.Title
+				>{editing
+					? m.shell_saved_filters_edit_title()
+					: m.shell_saved_filters_save_title()}</AlertDialog.Title
+			>
 			<AlertDialog.Description>
-				Saved filters are shared with everyone in this project.
+				{m.shell_saved_filters_dialog_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<div class="flex flex-col gap-3">
-			<FormField label="Name">
+			<FormField label={m.shell_name()}>
 				<Input placeholder={namePlaceholder} bind:value={name} onkeydown={handleNameKeydown} />
 			</FormField>
 			{#if editing}
@@ -299,9 +304,9 @@
 						class="mt-0.5"
 					/>
 					<span>
-						Replace its filters with the current ones
+						{m.shell_saved_filters_replace_label()}
 						<span class="block text-xs text-muted-foreground">
-							Otherwise only the name changes.
+							{m.shell_saved_filters_replace_hint()}
 						</span>
 					</span>
 				</label>
@@ -314,14 +319,16 @@
 						class="mt-0.5"
 					/>
 					<span>
-						Include the time range ({timeRangeLabel})
+						{m.shell_saved_filters_include_time({ range: timeRangeLabel })}
 						<span class="block text-xs text-muted-foreground">
-							Without it, the filter applies to whatever range is selected.
+							{m.shell_saved_filters_include_time_hint()}
 						</span>
 					</span>
 				</label>
 				<div class="rounded-md bg-muted px-3 py-2">
-					<p class="mb-1 text-xs font-medium text-muted-foreground">Saves</p>
+					<p class="mb-1 text-xs font-medium text-muted-foreground">
+						{m.shell_saved_filters_saves()}
+					</p>
 					<div class="flex flex-wrap gap-1">
 						{#each savePreview as part, i (i)}
 							<span class="rounded-full bg-background px-2 py-0.5 font-mono text-xs">{part}</span>
@@ -332,14 +339,18 @@
 			<ErrorAlert error={dialogError || null} />
 		</div>
 		<AlertDialog.Footer>
-			<Button variant="outline" onclick={() => (saveOpen = false)} disabled={busy}>Cancel</Button>
+			<Button variant="outline" onclick={() => (saveOpen = false)} disabled={busy}
+				>{m.shell_cancel()}</Button
+			>
 			{#if editing}
 				<Button onclick={submit} disabled={busy}>
-					<Check class="h-4 w-4" /> Update Saved Filter
+					<Check class="h-4 w-4" />
+					{m.shell_saved_filters_update_btn()}
 				</Button>
 			{:else}
 				<Button variant="success" onclick={submit} disabled={busy}>
-					<Plus class="h-4 w-4" /> New Saved Filter
+					<Plus class="h-4 w-4" />
+					{m.shell_saved_filters_new_btn()}
 				</Button>
 			{/if}
 		</AlertDialog.Footer>
@@ -348,9 +359,9 @@
 
 <ConfirmDeleteDialog
 	bind:open={deleteOpen}
-	entity="Saved Filter"
+	entity={m.shell_saved_filters_entity()}
 	description={deleting
-		? `"${deleting.name}" will be removed for everyone in this project.`
+		? m.shell_saved_filters_delete_confirm_desc({ name: deleting.name })
 		: undefined}
 	error={dialogError || null}
 	loading={busy}

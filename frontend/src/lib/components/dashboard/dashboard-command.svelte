@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import * as Command from '$lib/components/ui/command';
 	import { api } from '$lib/api';
@@ -132,7 +133,7 @@
 
 	async function selectDashboard(org: LibraryOrganization, dashboard: LibraryDashboard) {
 		if (!currentProjectId) {
-			toast.error('Select a project first');
+			toast.error(m.dashboards_cmd_select_project_first());
 			return;
 		}
 		if (dashboard.appliedProjectIds.includes(currentProjectId)) {
@@ -147,7 +148,7 @@
 					{ organizationId: currentOrgId, applyToProjectIds: [currentProjectId] },
 					{ projectId: currentProjectId }
 				);
-				toast.success('Successfully copied the Dashboard');
+				toast.success(m.dashboards_cmd_toast_copied());
 				finishWithDashboard(copy.id);
 			} else {
 				const current = await api.get(`/dashboards/${dashboard.id}`, {
@@ -161,12 +162,12 @@
 						{ projectId: currentProjectId }
 					);
 				}
-				toast.success('Successfully applied the Dashboard');
+				toast.success(m.dashboards_cmd_toast_applied());
 				finishWithDashboard(dashboard.id);
 			}
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to add the dashboard');
+				toast.error(getErrorMessage(e) || m.dashboards_error_add());
 			}
 		} finally {
 			busy = false;
@@ -175,7 +176,7 @@
 
 	async function installTemplate(template: Template) {
 		if (!currentProjectId) {
-			toast.error('Select a project first');
+			toast.error(m.dashboards_cmd_select_project_first());
 			return;
 		}
 		busy = true;
@@ -185,11 +186,11 @@
 				{},
 				{ projectId: currentProjectId }
 			);
-			toast.success('Successfully installed the Dashboard');
+			toast.success(m.dashboards_cmd_toast_installed());
 			finishWithDashboard(dashboard.id);
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to install the template');
+				toast.error(getErrorMessage(e) || m.dashboards_cmd_error_install_template());
 			}
 		} finally {
 			busy = false;
@@ -208,41 +209,45 @@
 
 <Command.Dialog
 	bind:open
-	title="Add Dashboard"
-	description="Search dashboards, templates and metrics"
+	title={m.dashboards_cmd_title()}
+	description={m.dashboards_cmd_description()}
 >
-	<Command.Input placeholder="Search dashboards, templates, metrics..." />
+	<Command.Input placeholder={m.dashboards_cmd_placeholder()} />
 	<Command.List>
-		<Command.Empty>No results found.</Command.Empty>
-		<Command.Group heading="Actions">
+		<Command.Empty>{m.dashboards_cmd_empty()}</Command.Empty>
+		<Command.Group heading={m.dashboards_cmd_group_actions()}>
 			<Command.Item
 				value="action-new-dashboard"
-				keywords={['new', 'create', 'dashboard']}
+				keywords={['new', 'create', 'dashboard', m.dashboards_dialog_new_title()]}
 				onSelect={() => runAction('create')}
 			>
 				<Plus />
-				<span>New Dashboard</span>
+				<span>{m.dashboards_dialog_new_title()}</span>
 			</Command.Item>
 			<Command.Item
 				value="action-import-json"
-				keywords={['import', 'json', 'file']}
+				keywords={['import', 'json', 'file', m.dashboards_cmd_import_json()]}
 				onSelect={() => runAction('import')}
 			>
 				<Upload />
-				<span>Import JSON</span>
+				<span>{m.dashboards_cmd_import_json()}</span>
 			</Command.Item>
 			<Command.Item
 				value="action-import-grafana"
-				keywords={['import', 'grafana', 'convert']}
+				keywords={['import', 'grafana', 'convert', m.dashboards_dialog_grafana_title()]}
 				onSelect={() => runAction('grafana')}
 			>
 				<FolderInput />
-				<span>Import from Grafana</span>
+				<span>{m.dashboards_dialog_grafana_title()}</span>
 			</Command.Item>
 		</Command.Group>
 		{#each organizations as org (org.id)}
 			{#if org.dashboards.length > 0}
-				<Command.Group heading={multiOrg ? `Dashboards: ${org.name}` : 'Your Dashboards'}>
+				<Command.Group
+					heading={multiOrg
+						? m.dashboards_cmd_group_org({ name: org.name })
+						: m.dashboards_cmd_group_yours()}
+				>
 					{#each org.dashboards as dashboard (dashboard.id)}
 						{@const applied = currentProjectId
 							? dashboard.appliedProjectIds.includes(currentProjectId)
@@ -257,17 +262,21 @@
 							<div class="flex min-w-0 flex-1 flex-col">
 								<span class="truncate">{dashboard.name}</span>
 								<span class="truncate text-xs text-muted-foreground">
-									{dashboard.widgetCount} widget{dashboard.widgetCount === 1 ? '' : 's'}
+									{dashboard.widgetCount === 1
+										? m.dashboards_cmd_widget_count_one({ count: String(dashboard.widgetCount) })
+										: m.dashboards_cmd_widget_count_many({ count: String(dashboard.widgetCount) })}
 									{#if dashboard.description}&middot; {dashboard.description}{/if}
 								</span>
 							</div>
 							{#if currentOrgId !== null && org.id !== currentOrgId}
 								<span class="flex items-center gap-1 text-xs text-muted-foreground">
-									<Building2 class="h-3 w-3" /> will copy
+									<Building2 class="h-3 w-3" />
+									{m.dashboards_cmd_will_copy()}
 								</span>
 							{:else if applied}
 								<span class="flex items-center gap-1 text-xs text-muted-foreground">
-									<Check class="h-3 w-3" /> applied
+									<Check class="h-3 w-3" />
+									{m.dashboards_cmd_applied()}
 								</span>
 							{/if}
 						</Command.Item>
@@ -276,7 +285,7 @@
 			{/if}
 		{/each}
 		{#if templates.length > 0}
-			<Command.Group heading="Templates">
+			<Command.Group heading={m.dashboards_cmd_group_templates()}>
 				{#each templates as template (template.key)}
 					<Command.Item
 						value={`template-${template.key}`}
@@ -288,10 +297,9 @@
 						<div class="flex min-w-0 flex-1 flex-col">
 							<span class="truncate">{template.name}</span>
 							<span class="truncate text-xs text-muted-foreground">
-								{template.category} &middot; {template.widgetCount} widget{template.widgetCount ===
-								1
-									? ''
-									: 's'}
+								{template.category} &middot; {template.widgetCount === 1
+									? m.dashboards_cmd_widget_count_one({ count: String(template.widgetCount) })
+									: m.dashboards_cmd_widget_count_many({ count: String(template.widgetCount) })}
 								{#if template.description}&middot; {template.description}{/if}
 							</span>
 						</div>
@@ -300,7 +308,7 @@
 			</Command.Group>
 		{/if}
 		{#if metrics.length > 0}
-			<Command.Group heading="Metrics">
+			<Command.Group heading={m.dashboards_cmd_group_metrics()}>
 				{#each metrics as metric (metric.name)}
 					<Command.Item
 						value={`metric-${metric.name}`}
@@ -312,9 +320,11 @@
 						<div class="flex min-w-0 flex-1 flex-col">
 							<span class="truncate">{metric.name}</span>
 							<span class="truncate text-xs text-muted-foreground">
-								Add as a widget
+								{m.dashboards_cmd_add_as_widget()}
 								{#if metric.projectIds.length > 1}
-									&middot; seen in {metric.projectIds.length} projects
+									&middot; {m.dashboards_cmd_seen_in_projects({
+										count: String(metric.projectIds.length)
+									})}
 								{/if}
 							</span>
 						</div>
@@ -325,7 +335,7 @@
 	</Command.List>
 	{#if metricsTruncated && metrics.length > 0}
 		<div class="border-t px-3 py-2 text-xs text-muted-foreground">
-			Metrics from your 25 most recent projects
+			{m.dashboards_cmd_metrics_truncated()}
 		</div>
 	{/if}
 </Command.Dialog>

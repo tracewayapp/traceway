@@ -16,6 +16,7 @@
 		type SpanModel,
 		type SpanNode
 	} from '$lib/utils/span-model';
+	import * as m from '$lib/paraglide/messages';
 
 	// Flame layout: one band per nesting depth, the whole trace across the width.
 	type Props = {
@@ -118,7 +119,9 @@
 				)}%; width: calc({share}% - 1px); min-width: 2px; background: {spanBarFill(
 					node
 				)}; color: {spanBarInk(node)}"
-				aria-label="{node.error ? 'Error: ' : ''}{node.label}, {formatSpanMs(node.durMs)}"
+				aria-label="{node.error ? m.spans_error_prefix() : ''}{node.label}, {formatSpanMs(
+					node.durMs
+				)}"
 				aria-current={selectedKey === node.key ? 'true' : undefined}
 				data-span-key={node.key}
 				onmouseenter={() => (hovered = node)}
@@ -161,14 +164,17 @@
 			{/if}
 			{#if shown.service}<span class="text-muted-foreground">{shown.service}</span>{/if}
 			<span class="ml-auto font-mono text-muted-foreground"
-				>+{formatSpanMs(shown.startMs)} · {formatSpanMs(shown.durMs)} · {formatSpanMs(shown.selfMs)} self</span
+				>+{formatSpanMs(shown.startMs)} · {formatSpanMs(shown.durMs)} · {formatSpanMs(shown.selfMs)}
+				{m.spans_self_suffix()}</span
 			>
 		</div>
 	{/if}
 	{#if drawn.length < model.nodes.length}
 		<p class="mt-2 font-sans text-[11px] text-muted-foreground">
-			The {drawn.length.toLocaleString()} longest of {model.nodes.length.toLocaleString()} spans are drawn.
-			The tree lists every one.
+			{m.spans_flame_truncated({
+				drawn: drawn.length.toLocaleString(),
+				total: model.nodes.length.toLocaleString()
+			})}
 		</p>
 	{/if}
 </div>

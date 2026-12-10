@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { scaleLinear, scaleLog } from 'd3-scale';
 	import { formatChartNumber } from '$lib/utils/value-chart';
 
@@ -15,7 +16,7 @@
 		loading = false,
 		height = 180,
 		format = formatChartNumber,
-		countLabel = 'Values'
+		countLabel
 	}: {
 		bins: ChartBin[];
 		binWidth: number;
@@ -28,6 +29,8 @@
 		format?: (value: number) => string;
 		countLabel?: string;
 	} = $props();
+
+	const resolvedCountLabel = $derived(countLabel ?? m.metrics_values_label());
 
 	const PAD = { top: 18, right: 8, bottom: 4, left: 52 };
 	const RADIUS = 2;
@@ -109,18 +112,18 @@
 	const placedMarkers = $derived.by(() => {
 		const sorted = [...markers].sort((a, b) => a.value - b.value);
 		const out: ((typeof markers)[number] & { mx: number; row: number })[] = [];
-		for (const m of sorted) {
-			const mx = x(m.value);
+		for (const marker of sorted) {
+			const mx = x(marker.value);
 			const prev = out[out.length - 1];
 			const row = prev && mx - prev.mx < 30 && prev.row === 0 ? 1 : 0;
-			out.push({ ...m, mx, row });
+			out.push({ ...marker, mx, row });
 		}
-		return out.filter((m) => m.mx >= 0 && m.mx <= plotW);
+		return out.filter((marker) => marker.mx >= 0 && marker.mx <= plotW);
 	});
 
 	function binLabel(b: ChartBin): string {
 		if (singleValueBins) return format(b.start);
-		return `${format(b.start)} to ${format(b.end)}`;
+		return m.metrics_distribution_bin_range({ start: format(b.start), end: format(b.end) });
 	}
 </script>
 
@@ -130,7 +133,7 @@
 		style:height="{height}px"
 		bind:clientWidth={width}
 		role="img"
-		aria-label="How the charted values are distributed"
+		aria-label={m.metrics_distribution_aria()}
 		onpointermove={handlePointerMove}
 		onpointerleave={() => (hoverIndex = null)}
 	>
@@ -171,25 +174,25 @@
 							/>
 						{/if}
 					{/each}
-					{#each placedMarkers as m (m.label)}
+					{#each placedMarkers as marker (marker.label)}
 						<line
-							x1={m.mx}
-							x2={m.mx}
+							x1={marker.mx}
+							x2={marker.mx}
 							y1={-4}
 							y2={plotH}
-							stroke={m.color}
+							stroke={marker.color}
 							stroke-width="1.5"
 							stroke-dasharray="4 3"
 						/>
 						<text
-							x={m.row === 0 ? m.mx : m.mx + 4}
-							y={m.row === 0 ? -8 : 8}
-							text-anchor={m.row === 0 ? 'middle' : 'start'}
+							x={marker.row === 0 ? marker.mx : marker.mx + 4}
+							y={marker.row === 0 ? -8 : 8}
+							text-anchor={marker.row === 0 ? 'middle' : 'start'}
 							font-size="10"
 							font-weight="500"
-							fill={m.color}
+							fill={marker.color}
 						>
-							{m.label}
+							{marker.label}
 						</text>
 					{/each}
 				</g>
@@ -205,11 +208,11 @@
 			>
 				<div class="mb-1 whitespace-nowrap text-muted-foreground">{binLabel(hovered)}</div>
 				<div class="flex justify-between gap-3 whitespace-nowrap">
-					<span class="text-muted-foreground">{countLabel}</span>
+					<span class="text-muted-foreground">{resolvedCountLabel}</span>
 					<span class="font-medium tabular-nums">{hovered.count.toLocaleString()}</span>
 				</div>
 				<div class="flex justify-between gap-3 whitespace-nowrap">
-					<span class="text-muted-foreground">Share</span>
+					<span class="text-muted-foreground">{m.metrics_distribution_share()}</span>
 					<span class="font-medium tabular-nums">
 						{total > 0 ? ((hovered.count / total) * 100).toFixed(1) : '0'}%
 					</span>

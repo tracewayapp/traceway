@@ -3,6 +3,7 @@
 	import { skillAgentState } from '$lib/state/skill-agent.svelte';
 	import { SKILL_AGENTS, type SkillAgent } from '$lib/utils/skill-agents';
 	import { cn } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 
 	let { class: className }: { class?: string } = $props();
 </script>
@@ -24,7 +25,11 @@
 	value={skillAgentState.id}
 	onValueChange={(id) => skillAgentState.select(id)}
 >
-	<Select.Trigger size="sm" class={cn('shrink-0', className)} aria-label="Coding agent">
+	<Select.Trigger
+		size="sm"
+		class={cn('shrink-0', className)}
+		aria-label={m.setup_coding_agent_aria()}
+	>
 		<span class="flex items-center gap-2">
 			{@render agentIcon(skillAgentState.agent)}
 			{skillAgentState.agent.name}

@@ -4,6 +4,7 @@
 	import { cn } from '$lib/utils';
 	import { Calendar as CalendarIcon } from '@lucide/svelte';
 	import { CalendarDateTime, getLocalTimeZone, parseDateTime } from '@internationalized/date';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		// Same wire format as <input type="datetime-local">: yyyy-MM-ddTHH:mm
@@ -21,7 +22,7 @@
 		disabled = false,
 		id,
 		class: className,
-		placeholder = 'Pick a date & time'
+		placeholder = m.shell_datetime_pick_placeholder()
 	}: Props = $props();
 
 	let open = $state(false);

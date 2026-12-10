@@ -21,6 +21,7 @@
 	import { formatRelativeTimeAgo } from '$lib/utils/formatters';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { type PostMortemListItem } from '$lib/state/monitors.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let items = $state<PostMortemListItem[]>([]);
 	let loading = $state(true);
@@ -61,7 +62,7 @@
 			totalPages = res.pagination?.totalPages || 0;
 		} catch (e) {
 			if (seq !== loadSeq) return;
-			error = e instanceof Error ? e.message : 'Failed to load post-mortems';
+			error = e instanceof Error ? e.message : m.monitors_pm_load_error();
 		} finally {
 			if (seq === loadSeq) loading = false;
 		}
@@ -70,15 +71,15 @@
 	onMount(load);
 
 	// Tags never contain a comma (the backend strips it on save), so a comma list round-trips.
-	const filterFields: FilterField[] = [
+	const filterFields = $derived<FilterField[]>([
 		{
 			kind: 'text',
 			key: 'tags',
-			label: 'Tags',
-			placeholder: 'database, deploy',
-			hint: 'Post-mortems carrying every tag listed, separated by commas.'
+			label: m.monitors_pm_filter_tags(),
+			placeholder: m.monitors_pm_filter_tags_placeholder(),
+			hint: m.monitors_pm_filter_tags_hint()
 		}
-	];
+	]);
 	const filterValues = $derived({ tags: tagFilters.join(', ') });
 
 	function parseTags(value: string): string[] {
@@ -110,12 +111,12 @@
 <div class="space-y-4">
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search post-mortems..."
+		searchPlaceholder={m.monitors_pm_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="post-mortems"
+		noun={m.monitors_pm_filter_noun()}
 	>
 		{#if loading}
 			<div class="flex h-48 items-center justify-center">
@@ -126,27 +127,27 @@
 		{:else if items.length === 0 && !hasFilters}
 			{#if canWrite}
 				<EmptyState
-					message="No post-mortems yet. Write one after your next incident so the lessons stick around."
-					actionLabel="Write your first Post-Mortem"
+					message={m.monitors_pm_empty_write()}
+					actionLabel={m.monitors_pm_empty_action()}
 					onAction={openCreate}
 				/>
 			{:else}
-				<EmptyState message="No post-mortems yet." />
+				<EmptyState message={m.monitors_pm_empty_readonly()} />
 			{/if}
 		{:else}
 			<TableContainer>
 				<Table.Root>
 					<Table.Header>
 						<Table.Row>
-							<Table.Head>Title</Table.Head>
-							<Table.Head>Tags</Table.Head>
-							<Table.Head class="w-[110px]">Incident</Table.Head>
-							<Table.Head class="w-[140px]">Updated</Table.Head>
+							<Table.Head>{m.monitors_pm_field_title()}</Table.Head>
+							<Table.Head>{m.monitors_pm_filter_tags()}</Table.Head>
+							<Table.Head class="w-[110px]">{m.monitors_pm_col_incident()}</Table.Head>
+							<Table.Head class="w-[140px]">{m.monitors_pm_col_updated()}</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
 						{#if items.length === 0}
-							<TableEmptyState colspan={4} message="No post-mortems match your search." />
+							<TableEmptyState colspan={4} message={m.monitors_pm_empty_search()} />
 						{:else}
 							{#each items as item (item.id)}
 								<Table.Row
@@ -166,7 +167,7 @@
 													<button
 														type="button"
 														class="cursor-pointer"
-														title={`Filter by tag "${tag}"`}
+														title={m.monitors_pm_filter_by_tag({ tag })}
 														onclick={(e) => {
 															e.stopPropagation();
 															toggleTag(tag);
@@ -185,7 +186,8 @@
 									<Table.Cell>
 										{#if item.incidentId}
 											<span class="flex items-center gap-1 text-sm text-muted-foreground">
-												<Link2 class="size-3.5" /> Linked
+												<Link2 class="size-3.5" />
+												{m.monitors_pm_linked()}
 											</span>
 										{:else}
 											<span class="text-muted-foreground">—</span>
@@ -194,7 +196,11 @@
 									<Table.Cell class="text-muted-foreground">
 										<div>{formatRelativeTimeAgo(item.updatedAt)}</div>
 										{#if item.updatedByName || item.createdByName}
-											<div class="text-xs">by {item.updatedByName || item.createdByName}</div>
+											<div class="text-xs">
+												{m.monitors_pm_by_author({
+													name: item.updatedByName || item.createdByName || ''
+												})}
+											</div>
 										{/if}
 									</Table.Cell>
 								</Table.Row>
@@ -219,7 +225,7 @@
 					load();
 				}}
 				{loading}
-				itemLabel="post-mortem"
+				itemLabel={m.monitors_pm_item_label()}
 			/>
 		{/if}
 	</FilterBar>

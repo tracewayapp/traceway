@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import {
 	operatorOption,
 	filterOperator,
@@ -117,7 +118,10 @@ export function labelInSentence(label: string): string {
 }
 
 export function anyLabelOf(field: FilterField): string {
-	return (field.kind === 'select' && field.anyLabel) || `Any ${labelInSentence(field.label)}`;
+	return (
+		(field.kind === 'select' && field.anyLabel) ||
+		m.shell_filter_any_label({ label: labelInSentence(field.label) })
+	);
 }
 
 // The applied option's own pill text, when it has one.

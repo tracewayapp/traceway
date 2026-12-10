@@ -4,6 +4,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { Trash2 } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open?: boolean;
@@ -28,12 +29,20 @@
 		onConfirm,
 		children
 	}: Props = $props();
+
+	const actionLabel = $derived(
+		verb === 'Revoke'
+			? m.shell_confirm_revoke({ entity })
+			: verb === 'Remove'
+				? m.shell_confirm_remove({ entity })
+				: m.shell_confirm_delete({ entity })
+	);
 </script>
 
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{title ?? `${verb} ${entity}`}</AlertDialog.Title>
+			<AlertDialog.Title>{title ?? actionLabel}</AlertDialog.Title>
 			{#if description}
 				<AlertDialog.Description>{description}</AlertDialog.Description>
 			{/if}
@@ -41,11 +50,10 @@
 		{#if children}{@render children()}{/if}
 		<ErrorAlert {error} />
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.shell_cancel()}</AlertDialog.Cancel>
 			<Button variant="destructive" onclick={onConfirm} disabled={loading}>
 				<Trash2 class="mr-2 h-4 w-4" />
-				{verb}
-				{entity}
+				{actionLabel}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

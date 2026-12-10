@@ -1,6 +1,7 @@
 <script module lang="ts">
 	import { formatValue } from '$lib/utils/profile-format';
 	import type { FlameGraphNode } from 'd3-flame-graph';
+	import * as m from '$lib/paraglide/messages';
 
 	function trimPct(pct: number): string {
 		return Number(pct.toFixed(1)).toString();
@@ -15,12 +16,15 @@
 		unit: string
 	): string {
 		const pctTotal = total > 0 ? (value / total) * 100 : 0;
-		const parts = [name, `${formatValue(unit, value)} (${trimPct(pctTotal)}% of total)`];
+		const parts = [
+			name,
+			m.profiles_flame_of_total({ value: formatValue(unit, value), pct: trimPct(pctTotal) })
+		];
 		if (parentValue > 0 && parentValue !== value) {
-			parts.push(`${trimPct((value / parentValue) * 100)}% of parent`);
+			parts.push(m.profiles_flame_of_parent({ pct: trimPct((value / parentValue) * 100) }));
 		}
 		if (self > 0 && self !== value) {
-			parts.push(`self ${formatValue(unit, self)}`);
+			parts.push(m.profiles_flame_self({ value: formatValue(unit, self) }));
 		}
 		return parts.join(' · ');
 	}
@@ -174,14 +178,14 @@
 	<div
 		class="flex h-48 items-center justify-center rounded-md border text-sm text-muted-foreground"
 	>
-		No flame graph data for this range.
+		{m.profiles_flame_empty()}
 	</div>
 {:else}
 	<div class="mb-3 flex flex-wrap items-center gap-2">
 		{#if controls}
 			<Input
 				type="text"
-				placeholder="Search frames…"
+				placeholder={m.profiles_flame_search_placeholder()}
 				bind:value={searchTerm}
 				data-testid="flame-search"
 				class="h-8 w-56"
@@ -193,10 +197,10 @@
 			size="sm"
 			onclick={resetZoom}
 			data-testid="flame-reset"
-			title="Reset zoom"
+			title={m.profiles_flame_reset_title()}
 		>
 			<RotateCcw class="h-4 w-4" />
-			Reset
+			{m.profiles_flame_reset()}
 		</Button>
 		{#if controls}
 			<Button
@@ -205,10 +209,10 @@
 				aria-pressed={inverted}
 				onclick={() => (inverted = !inverted)}
 				data-testid="flame-icicle"
-				title="Toggle icicle (top-down) view"
+				title={m.profiles_flame_icicle_title()}
 			>
 				<FlipVertical2 class="h-4 w-4" />
-				Icicle
+				{m.profiles_flame_icicle()}
 			</Button>
 		{/if}
 	</div>

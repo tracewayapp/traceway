@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { Badge } from '$lib/components/ui/badge';
 	import * as Table from '$lib/components/ui/table';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
@@ -51,8 +52,8 @@
 		/>
 	{:else if schedules.length === 0}
 		<EmptyState
-			message="No schedules yet. Create one to get started."
-			actionLabel={canManage ? 'Create your first Schedule' : undefined}
+			message={m.oncall_schedules_empty()}
+			actionLabel={canManage ? m.oncall_schedules_create_first() : undefined}
 			onAction={openNew}
 		/>
 	{:else}
@@ -60,10 +61,10 @@
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<Table.Head>Name</Table.Head>
-						<Table.Head>Team</Table.Head>
-						<Table.Head>Timezone</Table.Head>
-						<Table.Head>Layers</Table.Head>
+						<Table.Head>{m.oncall_col_name()}</Table.Head>
+						<Table.Head>{m.oncall_col_team()}</Table.Head>
+						<Table.Head>{m.oncall_col_timezone()}</Table.Head>
+						<Table.Head>{m.oncall_col_layers()}</Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>

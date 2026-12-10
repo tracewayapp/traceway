@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Checkbox } from '$lib/components/ui/checkbox';
@@ -196,7 +197,7 @@
 			});
 		const first = validSources[0];
 		const displayTitle =
-			title.trim() || (isPromQLSource(first) ? first?.label || 'PromQL query' : first?.name) || '';
+			title.trim() || (isPromQLSource(first) ? first?.label || m.dashboards_widget_promql_default_title() : first?.name) || '';
 		const config: DashboardWidgetConfig = { sources: validSources };
 		if (unit) config.unit = unit;
 		if (widget?.config?.colSpan != null) config.colSpan = widget.config.colSpan;
@@ -224,6 +225,23 @@
 		});
 	}
 
+	function colorLabel(colorName: string): string {
+		switch (colorName) {
+			case 'green':
+				return m.dashboards_color_green();
+			case 'yellow':
+				return m.dashboards_color_yellow();
+			case 'orange':
+				return m.dashboards_color_orange();
+			case 'red':
+				return m.dashboards_color_red();
+			case 'blue':
+				return m.dashboards_color_blue();
+			default:
+				return colorName;
+		}
+	}
+
 	function handleClose() {
 		open = false;
 		onCancel();
@@ -238,17 +256,27 @@
 >
 	<Sheet.Content side="right" class="w-full gap-0 sm:max-w-[520px]">
 		<Sheet.Header class="border-b px-6">
-			<Sheet.Title>{widget?.id ? 'Edit Widget' : 'New Widget'}</Sheet.Title>
+			<Sheet.Title
+				>{widget?.id
+					? m.dashboards_widget_edit_title()
+					: m.dashboards_widget_new_title()}</Sheet.Title
+			>
 		</Sheet.Header>
 		<div class="flex-1 space-y-4 overflow-y-auto px-6 py-4">
 			<ErrorAlert {error} />
 			<div>
-				<label class="text-sm font-medium" for="widget-title">Title (optional)</label>
-				<Input id="widget-title" bind:value={title} placeholder="Defaults to metric name" />
+				<label class="text-sm font-medium" for="widget-title"
+					>{m.dashboards_widget_title_label()}</label
+				>
+				<Input
+					id="widget-title"
+					bind:value={title}
+					placeholder={m.dashboards_widget_title_placeholder()}
+				/>
 			</div>
 
 			<div>
-				<label class="text-sm font-medium">Widget Type</label>
+				<label class="text-sm font-medium">{m.dashboards_widget_type_label()}</label>
 				<Select.Root
 					type="single"
 					value={widgetType}
@@ -259,35 +287,39 @@
 					<Select.Trigger>
 						{(
 							{
-								line_chart: 'Line Chart',
-								area_chart: 'Area Chart',
-								stacked_area: 'Stacked Area',
-								bar_chart: 'Bar Chart',
-								single_value: 'Single Value',
-								gauge: 'Gauge',
-								table: 'Table',
-								rating_bar: 'Rating Bar',
-								breakdown_table: 'Breakdown Table'
+								line_chart: m.dashboards_widget_type_line_chart(),
+								area_chart: m.dashboards_widget_type_area_chart(),
+								stacked_area: m.dashboards_widget_type_stacked_area(),
+								bar_chart: m.dashboards_widget_type_bar_chart(),
+								single_value: m.dashboards_widget_type_single_value(),
+								gauge: m.dashboards_widget_type_gauge(),
+								table: m.dashboards_widget_type_table(),
+								rating_bar: m.dashboards_widget_type_rating_bar(),
+								breakdown_table: m.dashboards_widget_type_breakdown_table()
 							} as Record<string, string>
 						)[widgetType] ?? widgetType}
 					</Select.Trigger>
 					<Select.Content>
-						<Select.Item value="line_chart">Line Chart</Select.Item>
-						<Select.Item value="area_chart">Area Chart</Select.Item>
-						<Select.Item value="stacked_area">Stacked Area</Select.Item>
-						<Select.Item value="bar_chart">Bar Chart</Select.Item>
-						<Select.Item value="single_value">Single Value</Select.Item>
-						<Select.Item value="gauge">Gauge</Select.Item>
-						<Select.Item value="table">Table</Select.Item>
-						<Select.Item value="rating_bar">Rating Bar</Select.Item>
-						<Select.Item value="breakdown_table">Breakdown Table</Select.Item>
+						<Select.Item value="line_chart">{m.dashboards_widget_type_line_chart()}</Select.Item>
+						<Select.Item value="area_chart">{m.dashboards_widget_type_area_chart()}</Select.Item>
+						<Select.Item value="stacked_area">{m.dashboards_widget_type_stacked_area()}</Select.Item
+						>
+						<Select.Item value="bar_chart">{m.dashboards_widget_type_bar_chart()}</Select.Item>
+						<Select.Item value="single_value">{m.dashboards_widget_type_single_value()}</Select.Item
+						>
+						<Select.Item value="gauge">{m.dashboards_widget_type_gauge()}</Select.Item>
+						<Select.Item value="table">{m.dashboards_widget_type_table()}</Select.Item>
+						<Select.Item value="rating_bar">{m.dashboards_widget_type_rating_bar()}</Select.Item>
+						<Select.Item value="breakdown_table"
+							>{m.dashboards_widget_type_breakdown_table()}</Select.Item
+						>
 					</Select.Content>
 				</Select.Root>
 			</div>
 
 			{#if CHART_TYPES.includes(widgetType)}
 				<div>
-					<label class="text-sm font-medium">Legend</label>
+					<label class="text-sm font-medium">{m.dashboards_widget_legend_label()}</label>
 					<Select.Root
 						type="single"
 						value={legend}
@@ -297,16 +329,17 @@
 					>
 						<Select.Trigger>
 							{(
-								{ auto: 'Auto (when multiple series)', on: 'Always', off: 'Never' } as Record<
-									string,
-									string
-								>
+								{
+									auto: m.dashboards_widget_legend_auto(),
+									on: m.dashboards_widget_legend_on(),
+									off: m.dashboards_widget_legend_off()
+								} as Record<string, string>
 							)[legend]}
 						</Select.Trigger>
 						<Select.Content>
-							<Select.Item value="auto">Auto (when multiple series)</Select.Item>
-							<Select.Item value="on">Always</Select.Item>
-							<Select.Item value="off">Never</Select.Item>
+							<Select.Item value="auto">{m.dashboards_widget_legend_auto()}</Select.Item>
+							<Select.Item value="on">{m.dashboards_widget_legend_on()}</Select.Item>
+							<Select.Item value="off">{m.dashboards_widget_legend_off()}</Select.Item>
 						</Select.Content>
 					</Select.Root>
 				</div>
@@ -317,14 +350,14 @@
 					<Checkbox
 						checked={showSparkline}
 						onCheckedChange={(c) => (showSparkline = c === true)}
-						aria-label="Show sparkline"
+						aria-label={m.dashboards_widget_show_sparkline()}
 					/>
 					<button
 						type="button"
 						class="cursor-pointer text-sm font-medium"
 						onclick={() => (showSparkline = !showSparkline)}
 					>
-						Show sparkline
+						{m.dashboards_widget_show_sparkline()}
 					</button>
 				</div>
 			{/if}
@@ -332,11 +365,11 @@
 			{#if widgetType === 'gauge'}
 				<div class="grid grid-cols-2 gap-2">
 					<div>
-						<label class="text-sm font-medium" for="gauge-min">Min</label>
+						<label class="text-sm font-medium" for="gauge-min">{m.dashboards_stat_min()}</label>
 						<Input id="gauge-min" type="number" bind:value={gaugeMin} />
 					</div>
 					<div>
-						<label class="text-sm font-medium" for="gauge-max">Max</label>
+						<label class="text-sm font-medium" for="gauge-max">{m.dashboards_stat_max()}</label>
 						<Input id="gauge-max" type="number" bind:value={gaugeMax} />
 					</div>
 				</div>
@@ -344,9 +377,9 @@
 
 			{#if widgetType === 'gauge' || widgetType === 'single_value'}
 				<div>
-					<span class="text-sm font-medium">Thresholds</span>
+					<span class="text-sm font-medium">{m.dashboards_widget_thresholds_label()}</span>
 					<p class="mb-2 text-xs text-muted-foreground">
-						The value takes the color of the highest threshold it crosses
+						{m.dashboards_widget_thresholds_hint()}
 					</p>
 					<div class="space-y-2">
 						{#each thresholds as threshold, i (i)}
@@ -361,8 +394,8 @@
 												? 'ring-2 ring-ring ring-offset-2 ring-offset-background'
 												: 'opacity-50 hover:opacity-100'}"
 											style="background-color: {resolveThresholdColor(colorName)};"
-											aria-label={colorName}
-											title={colorName}
+											aria-label={colorLabel(colorName)}
+											title={colorLabel(colorName)}
 											onclick={() => (thresholds[i].color = colorName)}
 										></button>
 									{/each}
@@ -371,7 +404,7 @@
 									variant="ghost"
 									size="icon"
 									class="h-8 w-8"
-									aria-label="Remove threshold"
+									aria-label={m.dashboards_widget_remove_threshold()}
 									onclick={() => removeThreshold(i)}
 								>
 									<X class="h-4 w-4" />
@@ -379,7 +412,9 @@
 							</div>
 						{/each}
 						<div class="flex items-center gap-2">
-							<span class="w-28 px-3 text-xs text-muted-foreground">Base</span>
+							<span class="w-28 px-3 text-xs text-muted-foreground"
+								>{m.dashboards_widget_threshold_base()}</span
+							>
 							<div class="flex items-center gap-1.5">
 								{#each THRESHOLD_COLOR_NAMES as colorName, __index (__index)}
 									<button
@@ -389,8 +424,8 @@
 											? 'ring-2 ring-ring ring-offset-2 ring-offset-background'
 											: 'opacity-50 hover:opacity-100'}"
 										style="background-color: {resolveThresholdColor(colorName)};"
-										aria-label={colorName}
-										title={colorName}
+										aria-label={colorLabel(colorName)}
+										title={colorLabel(colorName)}
 										onclick={() => (baseColor = colorName)}
 									></button>
 								{/each}
@@ -398,17 +433,20 @@
 						</div>
 					</div>
 					<Button variant="outline" size="sm" class="mt-2" onclick={addThreshold}>
-						<Plus class="mr-1 h-3.5 w-3.5" /> Add Threshold
+						<Plus class="mr-1 h-3.5 w-3.5" />
+						{m.dashboards_widget_add_threshold()}
 					</Button>
 				</div>
 			{/if}
 
 			<div>
-				<label class="text-sm font-medium" for="widget-unit">Unit (optional)</label>
+				<label class="text-sm font-medium" for="widget-unit"
+					>{m.dashboards_widget_unit_label()}</label
+				>
 				<Input
 					id="widget-unit"
 					bind:value={unit}
-					placeholder="Auto-detected from metric"
+					placeholder={m.dashboards_widget_unit_placeholder()}
 					oninput={() => {
 						unitManuallySet = unit.length > 0;
 					}}
@@ -422,9 +460,9 @@
 						<div
 							class="inline-flex rounded-md border p-0.5 text-xs"
 							role="radiogroup"
-							aria-label="Source type"
+							aria-label={m.dashboards_widget_source_type_aria()}
 						>
-							{#each [{ value: 'metric', label: 'Metric' }, { value: 'promql', label: 'PromQL' }] as option (option.value)}
+							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: 'PromQL' }] as option (option.value)}
 								<button
 									type="button"
 									role="radio"
@@ -446,18 +484,20 @@
 							bind:value={sources[i].query}
 							rows="3"
 							spellcheck="false"
-							aria-label="PromQL query"
+							aria-label={m.dashboards_widget_promql_aria()}
 							placeholder="histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))"
 							class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						></textarea>
 						<p class="text-xs text-muted-foreground">
-							Metric and label names work as stored (<code>{'{"host.name"="a"}'}</code>) or with
-							underscores (<code>host_name</code>). <code>$__rate_interval</code>,
-							<code>$__interval</code> and <code>$__range</code> follow the dashboard's range.
+							{m.dashboards_widget_promql_hint({
+								stored: '{"host.name"="a"}',
+								escaped: 'host_name',
+								variables: '$__rate_interval, $__interval, $__range'
+							})}
 						</p>
 						<Input
 							bind:value={sources[i].label}
-							placeholder="Label (optional, defaults to the series labels)"
+							placeholder={m.dashboards_widget_promql_label_placeholder()}
 							class="h-8 text-xs"
 						/>
 					{:else}
@@ -469,10 +509,12 @@
 									if (v) handleMetricChange(i, v);
 								}}
 							>
-								<Select.Trigger class="flex-1">{source.name || 'Select metric'}</Select.Trigger>
+								<Select.Trigger class="flex-1"
+									>{source.name || m.dashboards_widget_select_metric()}</Select.Trigger
+								>
 								<Select.Content>
-									{#each availableMetrics as m, __index (__index)}
-										<Select.Item value={m.name}>{m.name}</Select.Item>
+									{#each availableMetrics as metric, __index (__index)}
+										<Select.Item value={metric.name}>{metric.name}</Select.Item>
 									{/each}
 								</Select.Content>
 							</Select.Root>
@@ -484,7 +526,11 @@
 									if (v) sources[i].aggregation = v;
 								}}
 							>
-								<Select.Trigger class="w-28">{source.aggregation}</Select.Trigger>
+								<Select.Trigger class="w-28"
+									>{source.aggregation === GOOD_RATIO
+										? m.dashboards_widget_agg_good_ratio()
+										: source.aggregation}</Select.Trigger
+								>
 								<Select.Content>
 									{#if !isDistribution(source.name)}
 										<Select.Item value="last">last</Select.Item>
@@ -499,7 +545,9 @@
 										{#each PERCENTILE_AGGREGATIONS as percentile (percentile)}
 											<Select.Item value={percentile}>{percentile}</Select.Item>
 										{/each}
-										<Select.Item value={GOOD_RATIO}>good ratio</Select.Item>
+										<Select.Item value={GOOD_RATIO}
+											>{m.dashboards_widget_agg_good_ratio()}</Select.Item
+										>
 									{/if}
 								</Select.Content>
 							</Select.Root>
@@ -513,14 +561,14 @@
 									const value = parseFloat(e.currentTarget.value);
 									sources[i].threshold = Number.isFinite(value) ? value : undefined;
 								}}
-								placeholder="Good at or under (web vitals have a default)"
+								placeholder={m.dashboards_widget_good_threshold_placeholder()}
 								class="h-8 text-xs"
 							/>
 						{/if}
 
 						<Input
 							bind:value={sources[i].label}
-							placeholder="Label (optional, defaults to metric name)"
+							placeholder={m.dashboards_widget_label_placeholder()}
 							class="h-8 text-xs"
 						/>
 
@@ -530,14 +578,15 @@
 								onCheckedChange={(checked) => {
 									sources[i].complement = checked === true ? true : undefined;
 								}}
-								aria-label="Invert value"
+								aria-label={m.dashboards_widget_invert_aria()}
 							/>
-							Invert: chart 1 &minus; value (turns CPU idle into CPU busy)
+							{m.dashboards_widget_invert_label()}
 						</label>
 
 						{#if source.name && getMetricTagKeys(source.name).length > 0}
 							<div class="space-y-1">
-								<span class="text-xs text-muted-foreground">Tag Filters</span>
+								<span class="text-xs text-muted-foreground">{m.dashboards_widget_tag_filters()}</span
+								>
 								<TagFilter
 									tagKeys={getMetricTagKeys(source.name)}
 									activeFilters={source.tagFilters ?? {}}
@@ -550,7 +599,7 @@
 							</div>
 
 							<div>
-								<span class="text-xs text-muted-foreground">Group By</span>
+								<span class="text-xs text-muted-foreground">{m.dashboards_widget_group_by()}</span>
 								<Select.Root
 									type="single"
 									value={source.groupBy ?? ''}
@@ -559,10 +608,10 @@
 									}}
 								>
 									<Select.Trigger class="h-7 w-[160px] text-xs"
-										>{source.groupBy || 'None'}</Select.Trigger
+										>{source.groupBy || m.dashboards_widget_none()}</Select.Trigger
 									>
 									<Select.Content>
-										<Select.Item value="">None</Select.Item>
+										<Select.Item value="">{m.dashboards_widget_none()}</Select.Item>
 										{#each getMetricTagKeys(source.name) as key, __index (__index)}
 											<Select.Item value={key}>{key}</Select.Item>
 										{/each}
@@ -575,11 +624,11 @@
 			{/each}
 		</div>
 		<Sheet.Footer class="flex-row justify-end border-t px-6">
-			<Button variant="outline" onclick={handleClose}>Cancel</Button>
+			<Button variant="outline" onclick={handleClose}>{m.dashboards_cancel()}</Button>
 			<Button variant={widget?.id ? 'default' : 'success'} onclick={handleSave}>
-				{#if widget?.id}<Check class="mr-2 h-4 w-4" /> Update Widget{:else}<Plus
-						class="mr-2 h-4 w-4"
-					/> New Widget{/if}
+				{#if widget?.id}<Check class="mr-2 h-4 w-4" />
+					{m.dashboards_widget_update_button()}{:else}<Plus class="mr-2 h-4 w-4" />
+					{m.dashboards_widget_new_title()}{/if}
 			</Button>
 		</Sheet.Footer>
 	</Sheet.Content>

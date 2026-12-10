@@ -5,6 +5,7 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -16,13 +17,13 @@
 
 	let loading = $state(false);
 
-	const presets = [
-		{ label: '30 minutes', minutes: 30 },
-		{ label: '1 hour', minutes: 60 },
-		{ label: '4 hours', minutes: 240 },
-		{ label: '8 hours', minutes: 480 },
-		{ label: '24 hours', minutes: 1440 }
-	];
+	const presets = $derived([
+		{ label: m.notif_snooze_30m(), minutes: 30 },
+		{ label: m.notif_snooze_1h(), minutes: 60 },
+		{ label: m.notif_snooze_4h(), minutes: 240 },
+		{ label: m.notif_snooze_8h(), minutes: 480 },
+		{ label: m.notif_snooze_24h(), minutes: 1440 }
+	]);
 
 	async function snooze(durationMinutes: number) {
 		if (!ruleId) return;
@@ -34,10 +35,10 @@
 				{ durationMinutes },
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
-			toast.success('Rule snoozed');
+			toast.success(m.notif_snooze_toast_success());
 			onSaved();
 		} catch {
-			toast.error('Failed to snooze rule');
+			toast.error(m.notif_snooze_toast_error());
 		} finally {
 			loading = false;
 		}
@@ -53,10 +54,10 @@
 				{ durationMinutes: 0 },
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
-			toast.success('Snooze cleared');
+			toast.success(m.notif_snooze_clear_success());
 			onSaved();
 		} catch {
-			toast.error('Failed to clear snooze');
+			toast.error(m.notif_snooze_clear_error());
 		} finally {
 			loading = false;
 		}
@@ -70,9 +71,9 @@
 <AlertDialog.Root {open} onOpenChange={handleOpenChange}>
 	<AlertDialog.Content class="max-w-sm">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Snooze Rule</AlertDialog.Title>
+			<AlertDialog.Title>{m.notif_snooze_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Temporarily silence this rule for a set duration
+				{m.notif_snooze_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -94,12 +95,12 @@
 				disabled={loading}
 				onclick={clearSnooze}
 			>
-				Clear snooze
+				{m.notif_snooze_clear()}
 			</Button>
 		</div>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.notif_action_cancel()}</AlertDialog.Cancel>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

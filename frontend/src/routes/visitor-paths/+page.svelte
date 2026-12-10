@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import * as m from '$lib/paraglide/messages';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { ClockArrowDown, DatabaseZap, FunnelX, RefreshCw, Route } from '@lucide/svelte';
 	import { api } from '$lib/api';
@@ -37,17 +38,21 @@
 	import type { CalendarDate } from '@internationalized/date';
 	import VisitorPathsChart, { type VisitorPaths } from './visitor-paths-chart.svelte';
 
-	const depths = [
-		{ value: '5', label: '5 steps' },
-		{ value: '10', label: '10 steps' },
-		{ value: '20', label: '20 steps' },
-		{ value: 'all', label: 'All steps' }
-	];
-	const rules = {
-		...storedValueRules('e.g. user.id or event.name', 'Value', 'sessions'),
+	const depths = $derived([
+		{ value: '5', label: m.visitor_depth_steps({ count: '5' }) },
+		{ value: '10', label: m.visitor_depth_steps({ count: '10' }) },
+		{ value: '20', label: m.visitor_depth_steps({ count: '20' }) },
+		{ value: 'all', label: m.visitor_depth_all() }
+	]);
+	const rules = $derived({
+		...storedValueRules(
+			m.visitor_attr_key_placeholder(),
+			m.visitor_attr_value_placeholder(),
+			m.sessions_noun()
+		),
 		max: 16,
-		hint: 'All filters apply to the same session in the selected period. Contains ignores case. Excluded filters also include sessions without the attribute.'
-	};
+		hint: m.visitor_attr_hint()
+	});
 	const timezone = $derived(getTimezone());
 	const timeParams = $derived(parseTimeRangeFromUrl(timezone, '24h', page.url.searchParams));
 	const depth = $derived(
@@ -73,7 +78,7 @@
 				result.key !== 'event.name' &&
 				existing.some((filter, index) => index !== editing && filter.key === result.key)
 			) {
-				return `${result.key} already has a filter. Edit that one instead.`;
+				return m.visitor_attr_duplicate_error({ key: result.key });
 			}
 			return result;
 		}
@@ -101,19 +106,19 @@
 	const limitCopy = $derived.by(() => {
 		if (error?.kind === 'range') {
 			return {
-				title: 'Visitor Paths covers up to 90 days',
-				text: 'Choose a period of 90 days or less.'
+				title: m.visitor_limit_range_title(),
+				text: m.visitor_limit_range_text()
 			};
 		}
 		if (filters.length) {
 			return {
-				title: 'Too much data with these filters',
-				text: 'Filters check every record of each session, not just page views, so this period is too much to read. Clear them or try a shorter period.'
+				title: m.visitor_limit_filtered_title(),
+				text: m.visitor_limit_filtered_text()
 			};
 		}
 		return {
-			title: 'Too much data in this period',
-			text: 'This period has more page views than Visitor Paths can read at once. Try a shorter period.'
+			title: m.visitor_limit_period_title(),
+			text: m.visitor_limit_period_text()
 		};
 	});
 
@@ -206,7 +211,7 @@
 		paths = null;
 		error = null;
 		if (range.from >= range.to) {
-			error = { status: 400, message: 'Choose an end time after the start time.' };
+			error = { status: 400, message: m.visitor_invalid_range_error() };
 			return;
 		}
 		if (range.to.getTime() - range.from.getTime() > maxRangeMs) {
@@ -249,10 +254,7 @@
 </script>
 
 <div class="space-y-4 pb-4">
-	<PageHeader
-		title="Visitor Paths"
-		description="Follow the recorded page views of browser sessions that entered during this period."
-	>
+	<PageHeader title={m.visitor_title()} description={m.visitor_description()}>
 		{#snippet actions()}
 			{#key timeParams}
 				<TimeRangePicker
@@ -269,7 +271,7 @@
 				value={depth.value}
 				onValueChange={(value) => updateView(filters, value)}
 			>
-				<Select.Trigger aria-label="Path depth">{depth.label}</Select.Trigger>
+				<Select.Trigger aria-label={m.visitor_path_depth_aria()}>{depth.label}</Select.Trigger>
 				<Select.Content>
 					{#each depths as option (option.value)}
 						<Select.Item value={option.value} label={option.label}>{option.label}</Select.Item>
@@ -278,7 +280,7 @@
 			</Select.Root>
 			<Button variant="outline" onclick={() => revision++}>
 				<RefreshCw class="size-4" />
-				Refresh
+				{m.visitor_refresh()}
 			</Button>
 		{/snippet}
 	</PageHeader>
@@ -286,14 +288,13 @@
 	<FilterBar
 		showSearch={false}
 		attributes={filterConfig}
-		noun="sessions"
+		noun={m.sessions_noun()}
 		onApply={({ attributes }) => updateView(attributes, depth.value)}
 	/>
 
 	{#if filters.length && !error?.kind}
-		<WarningCallout title="Filters search the full session">
-			Filters check every record of each session, not only its page views, so a filtered report
-			searches much more data. It can take longer, and a long period may need to be shortened.
+		<WarningCallout title={m.visitor_warning_title()}>
+			{m.visitor_warning_body()}
 		</WarningCallout>
 	{/if}
 
@@ -314,13 +315,13 @@
 					{#if canClearFilters}
 						<Button onclick={clearFilters}>
 							<FunnelX class="size-4" />
-							Clear filters
+							{m.visitor_clear_filters()}
 						</Button>
 					{/if}
 					{#if canShorten}
 						<Button variant={canClearFilters ? 'outline' : 'default'} onclick={tryShorterPeriod}>
 							<ClockArrowDown class="size-4" />
-							Try last 30min
+							{m.visitor_try_shorter()}
 						</Button>
 					{/if}
 				</div>
@@ -329,32 +330,29 @@
 	{:else if error}
 		<ErrorDisplay
 			status={error.status}
-			title="Could not load visitor paths"
+			title={m.visitor_load_error_title()}
 			description={error.message}
 			onRetry={() => revision++}
 		/>
 	{:else if !paths}
 		<div class="flex justify-center py-20"><LoadingCircle size="xlg" /></div>
 	{:else if paths.sessions === 0}
-		<EmptyState
-			message={filters.length
-				? 'No visitor paths match these filters in this period.'
-				: 'No visitor paths in this period. Page views need a page_view event with http.route and session.id.'}
-		>
+		<EmptyState message={filters.length ? m.visitor_empty_filtered() : m.visitor_empty()}>
 			{#snippet icon()}<Route class="size-6 text-muted-foreground" />{/snippet}
 		</EmptyState>
 	{:else}
 		<p class="text-sm text-muted-foreground">
 			<strong class="font-medium text-foreground"
-				>{paths.sessions.toLocaleString()} {paths.sessions === 1 ? 'session' : 'sessions'}</strong
+				>{paths.sessions === 1
+					? m.visitor_session_count_one({ count: paths.sessions.toLocaleString() })
+					: m.visitor_session_count_other({ count: paths.sessions.toLocaleString() })}</strong
 			>
 			<span class="mx-1">·</span>
-			Band widths show session counts. Other groups less common routes at each step.
+			{m.visitor_chart_summary()}
 		</p>
 		<VisitorPathsChart {paths} />
 		<p class="text-xs text-muted-foreground">
-			Exit marks a recorded session end inside the period. Paths stop at the period boundary or the
-			selected depth.
+			{m.visitor_chart_footnote()}
 		</p>
 	{/if}
 </div>

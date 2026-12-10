@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import { Input } from '$lib/components/ui/input';
@@ -118,7 +119,7 @@
 	<Popover.Trigger>
 		<Button variant="outline" size="sm" class="h-auto min-h-8 border-dashed py-1.5">
 			<CirclePlus class="mr-2 h-4 w-4 flex-shrink-0" />
-			<span class="flex-shrink-0">Servers</span>
+			<span class="flex-shrink-0">{m.dashboards_servers_label()}</span>
 			{#if displayServers().length > 0}
 				<Separator orientation="vertical" class="mx-2 h-4" />
 				<div class="flex flex-wrap gap-1">
@@ -136,7 +137,7 @@
 				</div>
 			{:else if isNoneSelected}
 				<Separator orientation="vertical" class="mx-2 h-4" />
-				<span class="text-xs text-muted-foreground">None selected</span>
+				<span class="text-xs text-muted-foreground">{m.dashboards_servers_none_selected()}</span>
 			{/if}
 		</Button>
 	</Popover.Trigger>
@@ -144,17 +145,17 @@
 	<Popover.Content class="w-[200px] p-0" align="start">
 		<!-- Search Input -->
 		<div class="p-2">
-			<Input placeholder="Servers" bind:value={searchQuery} class="h-8" />
+			<Input placeholder={m.dashboards_servers_label()} bind:value={searchQuery} class="h-8" />
 		</div>
 
 		<!-- Quick Actions -->
 		{#if availableServers.length > 0}
 			<div class="flex items-center justify-between border-t px-2 py-1.5">
 				<button class="text-xs text-muted-foreground hover:text-foreground" onclick={selectAll}>
-					Select all
+					{m.dashboards_servers_select_all()}
 				</button>
 				<button class="text-xs text-muted-foreground hover:text-foreground" onclick={selectNone}>
-					Deselect all
+					{m.dashboards_servers_deselect_all()}
 				</button>
 			</div>
 		{/if}
@@ -184,7 +185,9 @@
 			{/each}
 
 			{#if filteredServers.length === 0}
-				<div class="py-6 text-center text-sm text-muted-foreground">No servers found.</div>
+				<div class="py-6 text-center text-sm text-muted-foreground">
+					{m.dashboards_servers_empty()}
+				</div>
 			{/if}
 		</div>
 
@@ -192,7 +195,7 @@
 		{#if hasActiveFilters}
 			<Separator />
 			<button class="w-full py-2 text-center text-sm hover:bg-accent" onclick={clearFilters}>
-				Clear filters
+				{m.dashboards_servers_clear_filters()}
 			</button>
 		{/if}
 	</Popover.Content>

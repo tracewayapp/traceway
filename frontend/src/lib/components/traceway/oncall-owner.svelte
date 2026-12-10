@@ -34,6 +34,7 @@
 	import { onMount } from 'svelte';
 	import { PhoneCall } from '@lucide/svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let oncall = $state<ProjectOncall | null>(null);
 
@@ -51,11 +52,12 @@
 {#if oncall?.team}
 	<div
 		class="inline-flex max-w-full items-center gap-1.5 self-start rounded-md border bg-muted/50 px-2 py-1 text-xs text-muted-foreground"
-		title={names ? `On call for ${oncall.team.name}: ${names}` : oncall.team.name}
+		title={names ? m.shell_oncall_owner_title({ team: oncall.team.name, names }) : oncall.team.name}
 	>
 		<PhoneCall class="h-3.5 w-3.5 shrink-0" />
 		<span class="min-w-0 truncate">
-			On-call: <span class="font-medium text-foreground">{oncall.team.name}</span>{#if names}
+			{m.shell_oncall_owner_prefix()}
+			<span class="font-medium text-foreground">{oncall.team.name}</span>{#if names}
 				<span>{` — ${names}`}</span>{/if}
 		</span>
 	</div>

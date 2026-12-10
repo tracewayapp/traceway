@@ -18,6 +18,7 @@ Traceway Cloud, the cloud-hosted version, is a separate repository: `../traceway
 - **No pointless comments**: Do not add comments that simply describe what the code does. The code should be self-explanatory. Only add comments when explaining non-obvious "why" decisions.
 - **No `py-4` in dialog form content**: Do not add `py-4` on the content wrapper inside `AlertDialog` or `Dialog` components — it creates too much blank space between the form and the action buttons.
 - **Dialog button labels & toasts**: For form dialogs, use descriptive button labels with icons instead of generic "Create"/"Update". The `{Entity}` is always a platform entity, capitalized (Project, Widget, Dashboard, Channel, Rule, Token, Invitation, ...). Create actions: `<Plus icon> New {Entity}` with `variant="success"`. Update actions: `<Check icon> Update {Entity}` with the default (primary) variant. Delete/revoke/remove confirm buttons: `<Trash2 icon> Delete {Entity}` (or `Revoke {Entity}` / `Remove {Entity}`) with `variant="destructive"`. After success, show `toast.success('Successfully created the {Entity}', { position: 'top-center' })` for creates and `'Successfully updated the {Entity}'` for updates. The button should only be `disabled` during the loading state — never disable it to enforce validation; let the backend return 422 and show the error in the dialog instead.
+- **Internationalization (i18n)**: Do not hardcode user-visible strings in frontend `.svelte` or `.ts` files. Put them in `frontend/messages/en.json` and every other file in `frontend/messages/` under lowercase `snake_case` domain-prefixed keys with matching `{param}` placeholders, then call `m.<key>()` from `$lib/paraglide/messages` (see Frontend -> Internationalization).
 
 ---
 
@@ -28,8 +29,9 @@ Traceway Cloud, the cloud-hosted version, is a separate repository: `../traceway
 |-----------|---------|-------------|
 | Frontend | `cd frontend && npm run dev` | Dev server (port 5173) |
 | Frontend | `npm run build` | Production build |
-| Frontend | `npm run check` | TypeScript checking |
+| Frontend | `npm run check` | Runs `paraglide-js compile`, `svelte-kit sync`, and `svelte-check` |
 | Frontend | `npm run lint` | `prettier --check . && eslint .` (CI gate; `npm run format` fixes the prettier half) |
+| Frontend | `npm run i18n:compile` | Compiles `frontend/messages/*.json` into `frontend/src/lib/paraglide` |
 | Backend | `cd backend && go run ./cmd/traceway` | API server (port 8082) |
 | Backend | `cd backend && govulncheck ./...` | Vulnerability scan (default tags only); CI also scans the other storage build-tag combos (`.github/workflows/backend-vulncheck.yml`) |
 | CLI | `cd cli && just build` | Builds `bin/traceway` |
@@ -349,6 +351,7 @@ $effect(() => { /* reactive code */ })
 | `src/lib/state/auth.svelte.ts` | Token auth, login/logout | localStorage |
 | `src/lib/state/projects.svelte.ts` | Multi-project management | localStorage |
 | `src/lib/state/theme.svelte.ts` | Dark/light mode toggle | localStorage |
+| `src/lib/state/locale.svelte.ts` | Active UI locale (`en`, `zh-CN`) | localStorage (`traceway_locale`) |
 | `src/lib/state/timezone.svelte.ts` | UTC/local timezone toggle | localStorage |
 | `src/lib/state/span-viewer.svelte.ts` | Span viewer view settings (layout, self time, time breakdown, parent box) | Server, per user (`/api/me/preferences`); a localStorage copy only spares a reload the default view |
 
@@ -367,6 +370,21 @@ class AuthState {
 }
 export const authState = new AuthState()
 ```
+
+### Internationalization
+
+The frontend uses `@inlang/paraglide-js`. Locale resolution runs on the client in this order: `localStorage` (`traceway_locale`), `navigator.languages`, then `en`. URLs carry no locale prefix.
+
+- `frontend/project.inlang/settings.json` lists `baseLocale` (`"en"`), `locales`, and the message path (`./messages/{locale}.json`).
+- `frontend/project.inlang/paraglide.config.ts` sets the output directory (`./src/lib/paraglide`, gitignored) and strategy.
+- `frontend/messages/<locale>.json` holds the string catalogs. Keep keys sorted alphabetically and identical across locales, with matching `{param}` placeholders.
+- Name keys in lowercase `snake_case` (`^[a-z][a-z0-9_]*$`) with a domain prefix (`shell_`, `auth_`, `account_`, `settings_`, `org_`, `issues_`, `endpoints_`, `tasks_`, `spans_`, `dashboards_`, `metrics_`, `logs_`, `monitors_`, `notif_`, `status_`, `oncall_`, `slos_`, `ai_`, `sessions_`, `visitor_`, `profiles_`, `setup_`, `conn_`, `sdk_`, `time_`).
+- Call `m.<key>()` or `m.<key>({ count: String(n) })` after `import * as m from '$lib/paraglide/messages'`.
+- `src/lib/state/locale.svelte.ts` overrides Paraglide's `getLocale()` via `overwriteGetLocale(() => localeState.current)`, so `changeLocale()` updates `{m.<key>()}` and `$derived` expressions in place without remounting routes or losing unsaved form state.
+- Do not call `m.*()` at module load time in shared `.ts` files (such as `lib/utils/time-presets.ts`, `lib/components/traceway/filter-bar/presets.ts`, `lib/components/sdk-config/sdk-config.ts`). Use getters (`get label() { return m.foo(); }`) or functions so locale changes update those values.
+- Use `formatDateTime`, `formatRelativeTime`, and `formatRelativeTimeAgo` from `lib/utils/formatters.ts` instead of building relative time strings by hand.
+- Run `npm run i18n:compile` to regenerate `src/lib/paraglide` (`dev`, `check`, `test`, and `build` run it automatically).
+- To add a locale: add its code to `project.inlang/settings.json`, copy and translate `messages/en.json` to `messages/<locale>.json`, add it to `SUPPORTED_LOCALES` in `src/lib/state/locale.svelte.ts`, and run `npm run check && npm run test`.
 
 ### API Client (`src/lib/api.ts`)
 
@@ -1491,6 +1509,8 @@ type PaginationParams struct {
    ```
 
 4. **Add navigation** in `src/lib/components/app-sidebar.svelte`
+
+5. **Add i18n keys**: Put user-visible text in `frontend/messages/en.json` and every other file in `frontend/messages/`, import `* as m from '$lib/paraglide/messages'`, and run `npm run i18n:compile`.
 
 ### Adding a New Framework
 

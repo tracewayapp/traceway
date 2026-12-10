@@ -18,6 +18,7 @@
 	import FrameworkCombobox from './framework-combobox.svelte';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -42,19 +43,19 @@
 	let loading = $state(false);
 
 	// Must match contentflag.AvailableLanguages() on the backend.
-	const FLAGGED_LANGUAGE_OPTIONS = [
-		{ code: 'en', label: 'English' },
-		{ code: 'de', label: 'German' },
-		{ code: 'es', label: 'Spanish' },
-		{ code: 'fr', label: 'French' },
-		{ code: 'it', label: 'Italian' },
-		{ code: 'pt', label: 'Portuguese' },
-		{ code: 'sr', label: 'Serbian' }
-	];
+	const FLAGGED_LANGUAGE_OPTIONS = $derived([
+		{ code: 'en', label: m.shell_lang_en() },
+		{ code: 'de', label: m.shell_lang_de() },
+		{ code: 'es', label: m.shell_lang_es() },
+		{ code: 'fr', label: m.shell_lang_fr() },
+		{ code: 'it', label: m.shell_lang_it() },
+		{ code: 'pt', label: m.shell_lang_pt() },
+		{ code: 'sr', label: m.shell_lang_sr() }
+	]);
 
 	const flaggedLanguagesLabel = $derived(
 		aiFlaggedLanguages.length === 0
-			? 'None (custom terms only)'
+			? m.shell_edit_project_flagged_langs_none()
 			: FLAGGED_LANGUAGE_OPTIONS.filter((o) => aiFlaggedLanguages.includes(o.code))
 					.map((o) => o.label)
 					.join(', ')
@@ -88,13 +89,13 @@
 
 	let subtitle = $derived(
 		activeTab === 'healthchecks'
-			? 'Control which healthcheck requests are stored.'
+			? m.shell_edit_project_subtitle_healthchecks()
 			: activeTab === 'profiles'
-				? 'Choose which pprof sample labels are recorded and searchable.'
+				? m.shell_edit_project_subtitle_profiles()
 				: activeTab === 'ai'
-					? 'Flag AI conversations that contain specific terms.'
+					? m.shell_edit_project_subtitle_ai()
 					: activeTab === 'danger'
-						? 'Irreversible and destructive actions.'
+						? m.shell_edit_project_subtitle_danger()
 						: ''
 	);
 
@@ -108,15 +109,15 @@
 	let profileLabelError = $derived.by(() => {
 		const keys = profileLabelKeys;
 		if (keys.length > 20) {
-			return 'At most 20 profile label keys are allowed.';
+			return m.shell_edit_project_profile_labels_max();
 		}
 		for (const key of keys) {
 			if (key.toLowerCase() === 'endpoint') continue;
 			if (key.length > 100) {
-				return 'Profile label keys must be at most 100 characters.';
+				return m.shell_edit_project_profile_label_max_len();
 			}
 			if (!PROFILE_LABEL_KEY_REGEX.test(key)) {
-				return `"${key}" may only contain letters, numbers, and . _ : -`;
+				return m.shell_edit_project_profile_label_invalid({ key });
 			}
 		}
 		return '';
@@ -131,11 +132,11 @@
 
 	let aiFlaggedTermsError = $derived.by(() => {
 		if (aiFlaggedTerms.length > 200) {
-			return 'At most 200 flagged terms are allowed.';
+			return m.shell_edit_project_flagged_terms_max();
 		}
 		for (const term of aiFlaggedTerms) {
 			if (term.length > 100) {
-				return 'Flagged terms must be at most 100 characters.';
+				return m.shell_edit_project_flagged_term_max_len();
 			}
 		}
 		return '';
@@ -144,7 +145,7 @@
 	async function handleSubmit(e: Event) {
 		e.preventDefault();
 		if (!projectName.trim()) {
-			error = 'Project name is required';
+			error = m.shell_edit_project_name_required();
 			return;
 		}
 		if (!project) return;
@@ -173,10 +174,10 @@
 				aiFlaggedTerms,
 				aiFlaggedLanguages
 			);
-			toast.success('Successfully updated the Project', { position: 'top-center' });
+			toast.success(m.shell_edit_project_updated_toast(), { position: 'top-center' });
 			onOpenChange(false);
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to update project';
+			error = err instanceof Error ? err.message : m.shell_edit_project_update_failed();
 		} finally {
 			loading = false;
 		}
@@ -188,12 +189,12 @@
 		deleting = true;
 		try {
 			await projectsState.deleteProject(project.id, project.name);
-			toast.success('Successfully deleted the Project');
+			toast.success(m.shell_edit_project_deleted_toast());
 			showDeleteConfirm = false;
 			onOpenChange(false);
 			goto(resolve('/'));
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : 'Failed to delete project');
+			toast.error(err instanceof Error ? err.message : m.shell_edit_project_delete_failed());
 		} finally {
 			deleting = false;
 		}
@@ -209,7 +210,7 @@
 <Sheet.Root {open} onOpenChange={handleClose}>
 	<Sheet.Content side="right" class="w-full overflow-y-auto sm:w-[680px] sm:max-w-[680px]">
 		<Sheet.Header class="px-6 pb-0">
-			<Sheet.Title>Edit Project</Sheet.Title>
+			<Sheet.Title>{m.shell_edit_project()}</Sheet.Title>
 		</Sheet.Header>
 
 		<Tabs.Root
@@ -219,13 +220,21 @@
 			}}
 		>
 			<Tabs.List class={cn(underlineTabListClass, 'flex-nowrap overflow-x-auto px-6')}>
-				<Tabs.Trigger value="project" class={underlineTabTriggerClass}>Project</Tabs.Trigger>
-				<Tabs.Trigger value="healthchecks" class={underlineTabTriggerClass}
-					>Healthchecks</Tabs.Trigger
+				<Tabs.Trigger value="project" class={underlineTabTriggerClass}
+					>{m.shell_edit_project_tab_project()}</Tabs.Trigger
 				>
-				<Tabs.Trigger value="profiles" class={underlineTabTriggerClass}>Profiles</Tabs.Trigger>
-				<Tabs.Trigger value="ai" class={underlineTabTriggerClass}>AI</Tabs.Trigger>
-				<Tabs.Trigger value="danger" class={underlineTabTriggerClass}>Danger Zone</Tabs.Trigger>
+				<Tabs.Trigger value="healthchecks" class={underlineTabTriggerClass}
+					>{m.shell_edit_project_tab_healthchecks()}</Tabs.Trigger
+				>
+				<Tabs.Trigger value="profiles" class={underlineTabTriggerClass}
+					>{m.shell_edit_project_tab_profiles()}</Tabs.Trigger
+				>
+				<Tabs.Trigger value="ai" class={underlineTabTriggerClass}
+					>{m.shell_edit_project_tab_ai()}</Tabs.Trigger
+				>
+				<Tabs.Trigger value="danger" class={underlineTabTriggerClass}
+					>{m.shell_edit_project_tab_danger()}</Tabs.Trigger
+				>
 			</Tabs.List>
 		</Tabs.Root>
 
@@ -236,8 +245,7 @@
 		{#if activeTab === 'danger'}
 			<div class="space-y-3 px-6 pb-6">
 				<p class="text-sm text-muted-foreground">
-					Permanently delete this project along with all of its data, including transactions,
-					exceptions, logs, metrics, and dashboards.
+					{m.shell_edit_project_danger_desc()}
 				</p>
 				<Button
 					type="button"
@@ -245,7 +253,7 @@
 					onclick={() => (showDeleteConfirm = true)}
 				>
 					<Trash2 class="mr-2 h-4 w-4" />
-					Delete Project
+					{m.shell_delete_project()}
 				</Button>
 			</div>
 		{:else}
@@ -254,24 +262,24 @@
 
 				{#if activeTab === 'project'}
 					<div class="space-y-2">
-						<Label for="edit-project-name">Project Name</Label>
+						<Label for="edit-project-name">{m.shell_project_name()}</Label>
 						<Input
 							id="edit-project-name"
 							type="text"
-							placeholder="My Application"
+							placeholder={m.shell_project_name_placeholder()}
 							bind:value={projectName}
 							disabled={loading}
 						/>
 						<p class="text-xs text-muted-foreground">
-							A unique name for your project (letters, numbers, spaces, hyphens)
+							{m.shell_project_name_hint()}
 						</p>
 					</div>
 
 					<div class="space-y-2">
-						<Label for="edit-framework">Framework</Label>
+						<Label for="edit-framework">{m.shell_framework()}</Label>
 						<FrameworkCombobox bind:value={selectedFramework} disabled={loading} />
 						<p class="text-xs text-muted-foreground">
-							Select your framework for tailored integration code
+							{m.shell_framework_hint()}
 						</p>
 					</div>
 				{:else if activeTab === 'healthchecks'}
@@ -281,24 +289,25 @@
 							onCheckedChange={(checked) => (dropHealthyHealthchecks = checked === true)}
 							disabled={loading}
 							class="mt-0.5"
-							aria-label="Drop healthy healthcheck requests"
+							aria-label={m.shell_edit_project_drop_healthchecks()}
 						/>
 						<div class="space-y-1">
 							<Label
 								class="cursor-pointer"
 								onclick={() => {
 									if (!loading) dropHealthyHealthchecks = !dropHealthyHealthchecks;
-								}}>Drop healthy healthcheck requests</Label
+								}}>{m.shell_edit_project_drop_healthchecks()}</Label
 							>
 							<p class="text-xs text-muted-foreground">
-								Requests to common healthcheck endpoints (GET/HEAD) are only stored when they fail
-								with status 400 or higher.
+								{m.shell_edit_project_drop_healthchecks_desc()}
 								<button
 									type="button"
 									class="underline hover:text-foreground"
 									onclick={() => (showDefaultHealthcheckPaths = !showDefaultHealthcheckPaths)}
 								>
-									{showDefaultHealthcheckPaths ? 'Hide' : 'Show'} built-in paths
+									{showDefaultHealthcheckPaths
+										? m.shell_edit_project_hide_builtin_paths()
+										: m.shell_edit_project_show_builtin_paths()}
 								</button>
 							</p>
 							{#if showDefaultHealthcheckPaths}
@@ -313,7 +322,9 @@
 
 					{#if dropHealthyHealthchecks}
 						<div class="space-y-2">
-							<Label for="edit-healthcheck-paths">Additional healthcheck paths</Label>
+							<Label for="edit-healthcheck-paths"
+								>{m.shell_edit_project_additional_healthcheck_paths()}</Label
+							>
 							<textarea
 								id="edit-healthcheck-paths"
 								bind:value={healthcheckPathsText}
@@ -323,25 +334,27 @@
 								class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
 							></textarea>
 							<p class="text-xs text-muted-foreground">
-								One path per line. Use a trailing * to match a prefix or a leading * to match a
-								suffix.
+								{m.shell_edit_project_additional_healthcheck_paths_hint()}
 							</p>
 						</div>
 					{/if}
 				{:else if activeTab === 'profiles'}
 					<div class="space-y-2">
-						<Label>Built-in label</Label>
+						<Label>{m.shell_edit_project_builtin_label()}</Label>
 						<div class="flex flex-wrap gap-1">
 							<code class="rounded bg-muted px-1.5 py-0.5 text-xs">endpoint</code>
 						</div>
 						<p class="text-xs text-muted-foreground">
-							The <code class="rounded bg-muted px-1 py-0.5 text-[0.7rem]">endpoint</code> label is always
-							recorded and searchable.
+							{m.shell_edit_project_builtin_label_desc_prefix()}
+							<code class="rounded bg-muted px-1 py-0.5 text-[0.7rem]">endpoint</code>
+							{m.shell_edit_project_builtin_label_desc_suffix()}
 						</p>
 					</div>
 
 					<div class="space-y-2">
-						<Label for="edit-profile-labels">Additional profile labels</Label>
+						<Label for="edit-profile-labels"
+							>{m.shell_edit_project_additional_profile_labels()}</Label
+						>
 						<textarea
 							id="edit-profile-labels"
 							bind:value={profileLabelsText}
@@ -357,21 +370,19 @@
 							</p>
 						{/if}
 						<p class="text-xs text-muted-foreground">
-							One label key per line. These pprof sample labels are recorded at ingest and become
-							searchable on the flame-graph page. Added keys only apply to profiles ingested
-							afterward.
+							{m.shell_edit_project_additional_profile_labels_hint()}
 						</p>
 						<p class="text-xs text-muted-foreground">
-							Avoid high-cardinality keys like <code
-								class="rounded bg-muted px-1 py-0.5 text-[0.7rem]">user_id</code
-							>
-							or <code class="rounded bg-muted px-1 py-0.5 text-[0.7rem]">request_id</code>: every
-							distinct value is stored as a separate sample, which bloats storage and slows queries.
+							{m.shell_edit_project_cardinality_warning_prefix()}
+							<code class="rounded bg-muted px-1 py-0.5 text-[0.7rem]">user_id</code>
+							{m.shell_or()}
+							<code class="rounded bg-muted px-1 py-0.5 text-[0.7rem]">request_id</code
+							>{m.shell_edit_project_cardinality_warning_suffix()}
 						</p>
 					</div>
 				{:else if activeTab === 'ai'}
 					<div class="space-y-2">
-						<Label>Flagged term languages</Label>
+						<Label>{m.shell_edit_project_flagged_term_languages()}</Label>
 						<Select.Root type="multiple" bind:value={aiFlaggedLanguages} disabled={loading}>
 							<Select.Trigger class="w-full">
 								<span class="truncate">{flaggedLanguagesLabel}</span>
@@ -385,20 +396,18 @@
 							</Select.Content>
 						</Select.Root>
 						<p class="text-xs text-muted-foreground">
-							Built-in profanity lists to scan conversations with. Deselect all to rely on custom
-							terms only. Matching is per whole word, so these packs only cover languages with
-							space-separated words.
+							{m.shell_edit_project_flagged_term_languages_hint()}
 						</p>
 					</div>
 
 					<div class="space-y-2">
-						<Label for="edit-ai-flagged-terms">Custom flagged terms</Label>
+						<Label for="edit-ai-flagged-terms">{m.shell_edit_project_custom_flagged_terms()}</Label>
 						<textarea
 							id="edit-ai-flagged-terms"
 							bind:value={aiFlaggedTermsText}
 							disabled={loading}
 							rows="4"
-							placeholder="competitor name&#10;refund"
+							placeholder={m.shell_edit_project_custom_flagged_terms_placeholder()}
 							class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
 						></textarea>
 						{#if aiFlaggedTermsError}
@@ -408,24 +417,21 @@
 							</p>
 						{/if}
 						<p class="text-xs text-muted-foreground">
-							One term per line. AI conversations containing these terms, in addition to the
-							selected language packs, are marked as flagged and filterable on the Conversations
-							page. Terms match whole words, case-insensitively, and only apply to calls ingested
-							afterward.
+							{m.shell_edit_project_custom_flagged_terms_hint()}
 						</p>
 					</div>
 				{/if}
 
 				<div class="flex justify-end gap-2 pt-2">
 					<Button type="button" variant="outline" onclick={handleClose} disabled={loading}>
-						Cancel
+						{m.shell_cancel()}
 					</Button>
 					<Button type="submit" disabled={loading}>
 						{#if loading}
-							Updating...
+							{m.shell_updating()}
 						{:else}
 							<Check class="mr-2 h-4 w-4" />
-							Update Project
+							{m.shell_update_project()}
 						{/if}
 					</Button>
 				</div>
@@ -437,17 +443,16 @@
 <AlertDialog.Root bind:open={showDeleteConfirm}>
 	<AlertDialog.Content interactOutsideBehavior="close">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Delete Project</AlertDialog.Title>
+			<AlertDialog.Title>{m.shell_delete_project()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				This project will be permanently deleted along with all of its data, including transactions,
-				exceptions, logs, metrics, and dashboards.
+				{m.shell_edit_project_delete_confirm_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
 		<div class="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2">
 			<p class="text-sm">
-				<span class="font-semibold text-destructive">Warning:</span>
-				<span class="text-destructive/90">This action is not reversible. Please be certain.</span>
+				<span class="font-semibold text-destructive">{m.shell_warning_prefix()}</span>
+				<span class="text-destructive/90">{m.shell_action_not_reversible()}</span>
 			</p>
 		</div>
 
@@ -456,14 +461,15 @@
 				for="delete-confirm-name"
 				class="text-sm leading-relaxed font-normal text-muted-foreground"
 			>
-				Enter the project name <span class="font-semibold text-foreground">{project?.name}</span
-				><CopyButton
+				{m.shell_edit_project_enter_name_prefix()}
+				<span class="font-semibold text-foreground">{project?.name}</span><CopyButton
 					bare
 					text={() => project?.name ?? ''}
-					title="Copy project name"
+					title={m.shell_copy_project_name()}
 					iconClass="h-3.5 w-3.5"
 					class="ml-1 inline-flex items-center p-0.5 align-middle hover:bg-accent"
-				/> to continue:
+				/>
+				{m.shell_edit_project_enter_name_suffix()}
 			</Label>
 			<Input
 				id="delete-confirm-name"
@@ -475,14 +481,14 @@
 			{#if deleteConfirmName.length > 0 && !deleteConfirmMatches}
 				<p class="flex items-center gap-1 text-xs text-destructive">
 					<CircleAlert class="h-3.5 w-3.5" />
-					The project name does not match
+					{m.shell_edit_project_name_mismatch()}
 				</p>
 			{/if}
 		</div>
 
 		<AlertDialog.Footer class="sm:justify-between">
 			<Button variant="outline" onclick={() => (showDeleteConfirm = false)} disabled={deleting}>
-				Cancel
+				{m.shell_cancel()}
 			</Button>
 			<Button
 				variant="destructive"
@@ -490,7 +496,7 @@
 				disabled={deleting || !deleteConfirmMatches}
 			>
 				<Trash2 class="mr-2 h-4 w-4" />
-				{deleting ? 'Deleting...' : 'Delete Project'}
+				{deleting ? m.shell_deleting() : m.shell_delete_project()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

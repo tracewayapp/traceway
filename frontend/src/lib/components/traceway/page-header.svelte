@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { ArrowLeft } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		title: string;
@@ -25,7 +26,7 @@
 			{#if onBack}
 				<Button variant="ghost" size="sm" onclick={onBack} class="mt-1 h-8 w-8 shrink-0 p-0">
 					<ArrowLeft class="h-4 w-4" />
-					<span class="sr-only">Back</span>
+					<span class="sr-only">{m.shell_back()}</span>
 				</Button>
 			{/if}
 			<div class="min-w-0">

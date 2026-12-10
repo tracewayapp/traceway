@@ -9,6 +9,7 @@
 	import { formatDateTime, truncateStackTrace } from '$lib/utils/formatters';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import { projectsState, isFrontendFramework } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		occurrences: ExceptionOccurrence[];
@@ -48,8 +49,8 @@
 
 <Card.Root>
 	<Card.Header>
-		<Card.Title>Events</Card.Title>
-		<Card.Description>All occurrences of this exception ({total} total)</Card.Description>
+		<Card.Title>{m.issues_events_title()}</Card.Title>
+		<Card.Description>{m.issues_events_description({ total })}</Card.Description>
 	</Card.Header>
 	<Card.Content>
 		<div class="overflow-hidden rounded-md border">
@@ -58,22 +59,22 @@
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Recorded At"
-								tooltip="When this occurrence was recorded"
+								label={m.issues_col_recorded_at()}
+								tooltip={m.issues_col_recorded_at_tooltip()}
 							/>
 							{#if isFrontend}
 								<TracewayTableHeader
-									label="Title"
-									tooltip="Exception message from the first line of the stack trace"
+									label={m.issues_col_title()}
+									tooltip={m.issues_col_title_tooltip()}
 								/>
 							{:else}
 								<TracewayTableHeader
-									label="Server"
-									tooltip="Server instance where error occurred"
+									label={m.issues_col_server()}
+									tooltip={m.issues_col_server_tooltip()}
 								/>
 								<TracewayTableHeader
-									label="Trace"
-									tooltip="Trace ID if this occurred during a request"
+									label={m.issues_col_trace()}
+									tooltip={m.issues_col_trace_tooltip()}
 								/>
 							{/if}
 						</Table.Row>
@@ -81,7 +82,7 @@
 				{/if}
 				<Table.Body>
 					{#if occurrences.length === 0}
-						<TableEmptyState colspan={isFrontend ? 2 : 3} message="No occurrences found." />
+						<TableEmptyState colspan={isFrontend ? 2 : 3} message={m.issues_no_occurrences()} />
 					{:else}
 						{#each occurrences as occurrence, __index (__index)}
 							<Table.Row
@@ -91,7 +92,9 @@
 								<Table.Cell>
 									{formatDateTime(occurrence.recordedAt, { timezone: tz })}
 									{#if isCurrentEvent(occurrence)}
-										<span class="ml-2 text-xs text-muted-foreground">(current)</span>
+										<span class="ml-2 text-xs text-muted-foreground"
+											>{m.issues_current_event_tag()}</span
+										>
 									{/if}
 								</Table.Cell>
 								{#if isFrontend}
@@ -115,7 +118,7 @@
 							<ViewAllTableRow
 								colspan={isFrontend ? 2 : 3}
 								href={`/issues/${exceptionHash}/events`}
-								label={`View all ${total} events`}
+								label={m.issues_view_all_events({ total })}
 							/>
 						{/if}
 					{/if}

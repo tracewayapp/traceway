@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { Alert, AlertDescription, AlertTitle } from '$lib/components/ui/alert';
 	import { CircleAlert } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		error,
-		title = 'Error',
+		title = m.shell_error_title(),
 		class: className
 	}: {
 		error: string | string[] | null | undefined;

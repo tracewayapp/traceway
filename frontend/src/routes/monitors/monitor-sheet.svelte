@@ -16,6 +16,7 @@
 	import type { SyntheticCheck, CheckConfig, CheckType } from '$lib/state/monitors.svelte';
 	import { Check, Plus } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -69,33 +70,33 @@
 	let browserScript = $state('');
 	let envRows = $state<{ key: string; value: string }[]>([]);
 
-	const checkTypeOptions = [
-		{ value: 'http', label: 'HTTP' },
-		{ value: 'tcp', label: 'TCP' },
-		{ value: 'browser', label: 'Browser (Playwright)' }
-	];
+	const checkTypeOptions = $derived([
+		{ value: 'http', label: m.monitors_type_http() },
+		{ value: 'tcp', label: m.monitors_type_tcp() },
+		{ value: 'browser', label: m.monitors_type_browser_playwright() }
+	]);
 
-	const intervalOptions = [
-		{ value: '30', label: 'Every 30 seconds' },
-		{ value: '60', label: 'Every minute' },
-		{ value: '120', label: 'Every 2 minutes' },
-		{ value: '300', label: 'Every 5 minutes' },
-		{ value: '600', label: 'Every 10 minutes' },
-		{ value: '900', label: 'Every 15 minutes' },
-		{ value: '1800', label: 'Every 30 minutes' },
-		{ value: '3600', label: 'Every hour' },
-		{ value: '21600', label: 'Every 6 hours' },
-		{ value: '86400', label: 'Every 24 hours' }
-	];
+	const intervalOptions = $derived([
+		{ value: '30', label: m.monitors_interval_30s() },
+		{ value: '60', label: m.monitors_interval_1m() },
+		{ value: '120', label: m.monitors_interval_2m() },
+		{ value: '300', label: m.monitors_interval_5m() },
+		{ value: '600', label: m.monitors_interval_10m() },
+		{ value: '900', label: m.monitors_interval_15m() },
+		{ value: '1800', label: m.monitors_interval_30m() },
+		{ value: '3600', label: m.monitors_interval_1h() },
+		{ value: '21600', label: m.monitors_interval_6h() },
+		{ value: '86400', label: m.monitors_interval_24h() }
+	]);
 
 	const methodOptions = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-	const authOptions = [
-		{ value: 'none', label: 'No auth' },
-		{ value: 'basic', label: 'Basic auth' },
-		{ value: 'bearer', label: 'Bearer token' },
-		{ value: 'header', label: 'Custom header' }
-	];
+	const authOptions = $derived([
+		{ value: 'none', label: m.monitors_auth_none() },
+		{ value: 'basic', label: m.monitors_auth_basic() },
+		{ value: 'bearer', label: m.monitors_auth_bearer() },
+		{ value: 'header', label: m.monitors_auth_header() }
+	]);
 
 	const methodHasBody = $derived(['POST', 'PUT', 'PATCH', 'DELETE'].includes(httpMethod));
 
@@ -276,30 +277,32 @@ test('page loads', async ({ page }) => {
 				await api.put(`/synthetics/checks/${check.id}`, payload, {
 					projectId: projectsState.currentProjectId ?? undefined
 				});
-				toast.success('Successfully updated the Monitor', { position: 'top-center' });
+				toast.success(m.monitors_toast_updated(), { position: 'top-center' });
 			} else {
 				await api.post('/synthetics/checks', payload, {
 					projectId: projectsState.currentProjectId ?? undefined
 				});
-				toast.success('Successfully created the Monitor', { position: 'top-center' });
+				toast.success(m.monitors_toast_created(), { position: 'top-center' });
 			}
 			open = false;
 			onSaved();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Failed to save the monitor';
+			error = e instanceof Error ? e.message : m.monitors_save_error();
 		} finally {
 			loading = false;
 		}
 	}
 
 	const checkTypeLabel = $derived(
-		checkTypeOptions.find((o) => o.value === checkType)?.label || 'Select type'
+		checkTypeOptions.find((o) => o.value === checkType)?.label || m.monitors_select_type()
 	);
 	const intervalLabel = $derived(
 		intervalOptions.find((o) => o.value === intervalSeconds)?.label ||
-			`Every ${intervalSeconds} seconds`
+			m.monitors_interval_custom_seconds({ seconds: intervalSeconds })
 	);
-	const authLabel = $derived(authOptions.find((o) => o.value === authType)?.label || 'No auth');
+	const authLabel = $derived(
+		authOptions.find((o) => o.value === authType)?.label || m.monitors_auth_none()
+	);
 	const headerCount = $derived(headerRows.filter((r) => r.key.trim()).length);
 </script>
 
@@ -309,11 +312,11 @@ test('page loads', async ({ page }) => {
 		class="flex w-full flex-col gap-0 overflow-y-auto sm:w-[760px] sm:max-w-[min(760px,100vw)]"
 	>
 		<Sheet.Header class="border-b px-6 pb-4">
-			<Sheet.Title>{isEditing ? 'Edit Monitor' : 'New Monitor'}</Sheet.Title>
+			<Sheet.Title
+				>{isEditing ? m.monitors_sheet_edit_title() : m.monitors_action_new_monitor()}</Sheet.Title
+			>
 			<Sheet.Description>
-				{isEditing
-					? 'Update how this monitor probes your service.'
-					: 'Probe a URL, port, or browser flow on a schedule and track its uptime.'}
+				{isEditing ? m.monitors_sheet_edit_desc() : m.monitors_sheet_new_desc()}
 			</Sheet.Description>
 		</Sheet.Header>
 
@@ -328,16 +331,16 @@ test('page loads', async ({ page }) => {
 
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="space-y-2">
-					<Label for="monitor-name">Name</Label>
+					<Label for="monitor-name">{m.monitors_col_name()}</Label>
 					<Input
 						id="monitor-name"
 						bind:value={name}
-						placeholder="Marketing site"
+						placeholder={m.monitors_field_name_placeholder()}
 						disabled={loading}
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label>Type</Label>
+					<Label>{m.monitors_col_type()}</Label>
 					<Select.Root type="single" bind:value={checkType} disabled={loading || isEditing}>
 						<Select.Trigger class="w-full">{checkTypeLabel}</Select.Trigger>
 						<Select.Content>
@@ -351,7 +354,7 @@ test('page loads', async ({ page }) => {
 
 			<div class="grid gap-4 sm:grid-cols-3">
 				<div class="space-y-2">
-					<Label>Interval</Label>
+					<Label>{m.monitors_stat_interval()}</Label>
 					<Select.Root type="single" bind:value={intervalSeconds} disabled={loading}>
 						<Select.Trigger class="w-full">{intervalLabel}</Select.Trigger>
 						<Select.Content class="max-h-64 overflow-y-auto">
@@ -362,7 +365,7 @@ test('page loads', async ({ page }) => {
 					</Select.Root>
 				</div>
 				<div class="space-y-2">
-					<Label for="monitor-timeout">Timeout (seconds)</Label>
+					<Label for="monitor-timeout">{m.monitors_field_timeout()}</Label>
 					<Input
 						id="monitor-timeout"
 						type="number"
@@ -373,7 +376,7 @@ test('page loads', async ({ page }) => {
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label for="monitor-threshold">Failures before down</Label>
+					<Label for="monitor-threshold">{m.monitors_field_failure_threshold()}</Label>
 					<Input
 						id="monitor-threshold"
 						type="number"
@@ -388,7 +391,7 @@ test('page loads', async ({ page }) => {
 			{#if checkType === 'http'}
 				<!-- Postman-style request bar: method and URL joined -->
 				<div class="space-y-2">
-					<Label>Request</Label>
+					<Label>{m.monitors_field_request()}</Label>
 					<div class="flex">
 						<Select.Root type="single" bind:value={httpMethod} disabled={loading}>
 							<Select.Trigger
@@ -414,14 +417,18 @@ test('page loads', async ({ page }) => {
 				<Tabs.Root bind:value={requestTab}>
 					<Tabs.List class={underlineTabListClass}>
 						<Tabs.Trigger value="headers" class={underlineTabTriggerClass}>
-							Headers{headerCount > 0 ? ` (${headerCount})` : ''}
+							{headerCount > 0
+								? m.monitors_tab_headers_count({ count: headerCount })
+								: m.monitors_tab_headers()}
 						</Tabs.Trigger>
 						<Tabs.Trigger value="auth" class={underlineTabTriggerClass}>
-							Auth{authType !== 'none' ? ' •' : ''}
+							{m.monitors_tab_auth()}{authType !== 'none' ? ' •' : ''}
 						</Tabs.Trigger>
-						<Tabs.Trigger value="body" class={underlineTabTriggerClass}>Body</Tabs.Trigger>
+						<Tabs.Trigger value="body" class={underlineTabTriggerClass}
+							>{m.monitors_tab_body()}</Tabs.Trigger
+						>
 						<Tabs.Trigger value="expected" class={underlineTabTriggerClass}>
-							Expected results
+							{m.monitors_tab_expected()}
 						</Tabs.Trigger>
 					</Tabs.List>
 				</Tabs.Root>
@@ -429,9 +436,9 @@ test('page loads', async ({ page }) => {
 				{#if requestTab === 'headers'}
 					<KeyValueRows
 						bind:rows={headerRows}
-						keyPlaceholder="Header name"
-						valuePlaceholder="Value"
-						addLabel="Add Header"
+						keyPlaceholder={m.monitors_header_name_placeholder()}
+						valuePlaceholder={m.monitors_kv_value_placeholder()}
+						addLabel={m.monitors_add_header()}
 						disabled={loading}
 						secretValues
 					/>
@@ -447,11 +454,15 @@ test('page loads', async ({ page }) => {
 						</Select.Root>
 						{#if authType === 'basic'}
 							<div class="grid grid-cols-2 gap-2">
-								<Input bind:value={authUsername} placeholder="Username" disabled={loading} />
+								<Input
+									bind:value={authUsername}
+									placeholder={m.monitors_auth_username_placeholder()}
+									disabled={loading}
+								/>
 								<Input
 									bind:value={authPassword}
 									type="password"
-									placeholder="Password"
+									placeholder={m.monitors_auth_password_placeholder()}
 									disabled={loading}
 								/>
 							</div>
@@ -459,7 +470,7 @@ test('page loads', async ({ page }) => {
 							<Input
 								bind:value={authToken}
 								type="password"
-								placeholder="Token"
+								placeholder={m.monitors_auth_token_placeholder()}
 								disabled={loading}
 							/>
 						{:else if authType === 'header'}
@@ -468,13 +479,13 @@ test('page loads', async ({ page }) => {
 								<Input
 									bind:value={authHeaderValue}
 									type="password"
-									placeholder="Value"
+									placeholder={m.monitors_kv_value_placeholder()}
 									disabled={loading}
 								/>
 							</div>
 						{:else}
 							<p class="text-sm text-muted-foreground">
-								The request is sent without authentication.
+								{m.monitors_auth_none_hint()}
 							</p>
 						{/if}
 					</div>
@@ -491,7 +502,7 @@ test('page loads', async ({ page }) => {
 							></textarea>
 							<div class="flex items-center gap-2">
 								<Label for="monitor-content-type" class="text-xs text-muted-foreground"
-									>Content-Type</Label
+									>{m.monitors_field_content_type()}</Label
 								>
 								<Input
 									id="monitor-content-type"
@@ -503,8 +514,7 @@ test('page loads', async ({ page }) => {
 						</div>
 					{:else}
 						<p class="text-sm text-muted-foreground">
-							{httpMethod} requests are sent without a body. Switch the method to POST, PUT, PATCH, or
-							DELETE to add one.
+							{m.monitors_body_not_supported({ method: httpMethod })}
 						</p>
 					{/if}
 				{:else}
@@ -512,7 +522,7 @@ test('page loads', async ({ page }) => {
 						<div class="grid gap-3 sm:grid-cols-2">
 							<div class="space-y-1">
 								<Label for="monitor-status-codes" class="text-xs text-muted-foreground"
-									>Status codes (default: any &lt; 400)</Label
+									>{m.monitors_field_status_codes()}</Label
 								>
 								<Input
 									id="monitor-status-codes"
@@ -523,39 +533,39 @@ test('page loads', async ({ page }) => {
 							</div>
 							<div class="space-y-1">
 								<Label for="monitor-max-time" class="text-xs text-muted-foreground"
-									>Max response time (ms)</Label
+									>{m.monitors_field_max_response_time()}</Label
 								>
 								<Input
 									id="monitor-max-time"
 									type="number"
 									min="0"
 									bind:value={maxResponseTimeMs}
-									placeholder="No limit"
+									placeholder={m.monitors_placeholder_no_limit()}
 									disabled={loading}
 								/>
 							</div>
 							<div class="space-y-1">
 								<Label for="monitor-body-contains" class="text-xs text-muted-foreground"
-									>Body contains</Label
+									>{m.monitors_field_body_contains()}</Label
 								>
 								<Input id="monitor-body-contains" bind:value={bodyContains} disabled={loading} />
 							</div>
 							<div class="space-y-1">
 								<Label for="monitor-body-regex" class="text-xs text-muted-foreground"
-									>Body matches regex</Label
+									>{m.monitors_field_body_regex()}</Label
 								>
 								<Input id="monitor-body-regex" bind:value={bodyRegex} disabled={loading} />
 							</div>
 							<div class="space-y-1">
 								<Label for="monitor-tls-days" class="text-xs text-muted-foreground"
-									>Min TLS days remaining</Label
+									>{m.monitors_field_tls_min_days()}</Label
 								>
 								<Input
 									id="monitor-tls-days"
 									type="number"
 									min="0"
 									bind:value={tlsMinDaysRemaining}
-									placeholder="Off"
+									placeholder={m.monitors_placeholder_off()}
 									disabled={loading}
 								/>
 							</div>
@@ -567,7 +577,7 @@ test('page loads', async ({ page }) => {
 									onCheckedChange={(checked) => (followRedirects = checked === true)}
 									disabled={loading}
 								/>
-								Follow redirects
+								{m.monitors_field_follow_redirects()}
 							</label>
 							<label class="flex cursor-pointer items-center gap-2 text-sm">
 								<Checkbox
@@ -575,14 +585,14 @@ test('page loads', async ({ page }) => {
 									onCheckedChange={(checked) => (skipTlsVerify = checked === true)}
 									disabled={loading}
 								/>
-								Skip TLS verification
+								{m.monitors_field_skip_tls_verify()}
 							</label>
 						</div>
 					</div>
 				{/if}
 			{:else if checkType === 'tcp'}
 				<div class="space-y-2">
-					<Label>Target</Label>
+					<Label>{m.monitors_field_target()}</Label>
 					<div class="flex">
 						<span
 							class="inline-flex items-center rounded-l-md border border-r-0 border-input px-3 font-mono text-xs font-semibold text-muted-foreground"
@@ -611,26 +621,26 @@ test('page loads', async ({ page }) => {
 				<div class="grid gap-3 sm:grid-cols-2">
 					<div class="space-y-1">
 						<Label for="monitor-send" class="text-xs text-muted-foreground"
-							>Send payload (optional)</Label
+							>{m.monitors_field_tcp_send_payload()}</Label
 						>
 						<Input id="monitor-send" bind:value={tcpSendPayload} disabled={loading} />
 					</div>
 					<div class="space-y-1">
 						<Label for="monitor-expect" class="text-xs text-muted-foreground"
-							>Expect response containing</Label
+							>{m.monitors_field_tcp_expect_contains()}</Label
 						>
 						<Input id="monitor-expect" bind:value={tcpExpectContains} disabled={loading} />
 					</div>
 					<div class="space-y-1">
 						<Label for="monitor-tcp-tls-days" class="text-xs text-muted-foreground"
-							>Min TLS days remaining</Label
+							>{m.monitors_field_tls_min_days()}</Label
 						>
 						<Input
 							id="monitor-tcp-tls-days"
 							type="number"
 							min="0"
 							bind:value={tcpTlsMinDaysRemaining}
-							placeholder="Off"
+							placeholder={m.monitors_placeholder_off()}
 							disabled={loading}
 						/>
 					</div>
@@ -641,11 +651,11 @@ test('page loads', async ({ page }) => {
 						onCheckedChange={(checked) => (tcpUseTls = checked === true)}
 						disabled={loading}
 					/>
-					Use TLS
+					{m.monitors_field_use_tls()}
 				</label>
 			{:else}
 				<div class="space-y-2">
-					<Label>Playwright test script</Label>
+					<Label>{m.monitors_field_playwright_script()}</Label>
 					<CodeEditor
 						bind:value={browserScript}
 						readOnly={loading}
@@ -653,17 +663,16 @@ test('page loads', async ({ page }) => {
 						class={REPLAY_BLOCK_CLASS}
 					/>
 					<p class="text-xs text-muted-foreground">
-						A full @playwright/test spec. It runs in headless Chromium on the server (the :browser
-						image) or on a connected runner.
+						{m.monitors_playwright_hint()}
 					</p>
 				</div>
 				<div class="space-y-2">
-					<Label>Environment variables (optional)</Label>
+					<Label>{m.monitors_field_env_vars()}</Label>
 					<KeyValueRows
 						bind:rows={envRows}
 						keyPlaceholder="NAME"
-						valuePlaceholder="Value"
-						addLabel="Add Variable"
+						valuePlaceholder={m.monitors_kv_value_placeholder()}
+						addLabel={m.monitors_add_variable()}
 						disabled={loading}
 						secretValues
 					/>
@@ -673,15 +682,15 @@ test('page loads', async ({ page }) => {
 
 		<div class="flex justify-end gap-2 border-t px-6 py-4">
 			<Button variant="outline" onclick={() => handleOpenChange(false)} disabled={loading}>
-				Cancel
+				{m.monitors_action_cancel()}
 			</Button>
 			<Button variant={isEditing ? 'default' : 'success'} onclick={handleSubmit} disabled={loading}>
 				{#if isEditing}
 					<Check class="mr-2 h-4 w-4" />
-					{loading ? 'Updating...' : 'Update Monitor'}
+					{loading ? m.monitors_action_updating() : m.monitors_action_update_monitor()}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
-					{loading ? 'Creating...' : 'New Monitor'}
+					{loading ? m.monitors_action_creating() : m.monitors_action_new_monitor()}
 				{/if}
 			</Button>
 		</div>

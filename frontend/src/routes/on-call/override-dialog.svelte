@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Label } from '$lib/components/ui/label';
@@ -35,7 +36,10 @@
 		}));
 		const currentUser = getCurrentUserFromToken();
 		if (currentUser && !list.some((c) => c.userId === currentUser.userId)) {
-			list.push({ userId: currentUser.userId, label: `You (${currentUser.email})` });
+			list.push({
+				userId: currentUser.userId,
+				label: m.oncall_override_you({ email: currentUser.email })
+			});
 		}
 		return list;
 	});
@@ -60,10 +64,10 @@
 				startAt: startAt ? new Date(startAt).toISOString() : '',
 				endAt: endAt ? new Date(endAt).toISOString() : ''
 			});
-			toast.success('Successfully created the Override', { position: 'top-center' });
+			toast.success(m.oncall_override_created_toast(), { position: 'top-center' });
 			onSaved();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to create override';
+			error = e instanceof Error ? e.message : m.oncall_override_create_failed();
 		} finally {
 			loading = false;
 		}
@@ -73,9 +77,9 @@
 <AlertDialog.Root {open} onOpenChange={(isOpen) => (open = isOpen)}>
 	<AlertDialog.Content class="max-w-md">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Add Override</AlertDialog.Title>
+			<AlertDialog.Title>{m.oncall_add_override()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Temporarily put someone on call for "{schedule.name}". Overrides can cover up to 30 days.
+				{m.oncall_override_dialog_desc({ name: schedule.name })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -89,7 +93,7 @@
 			<ErrorAlert {error} />
 
 			<div class="space-y-2">
-				<Label>User</Label>
+				<Label>{m.oncall_target_user()}</Label>
 				<Select.Root
 					type="single"
 					value={userId !== null ? String(userId) : undefined}
@@ -98,7 +102,7 @@
 					}}
 				>
 					<Select.Trigger class="w-full">
-						{candidates.find((c) => c.userId === userId)?.label ?? 'Select user'}
+						{candidates.find((c) => c.userId === userId)?.label ?? m.oncall_select_user()}
 					</Select.Trigger>
 					<Select.Content>
 						{#each candidates as candidate (candidate.userId)}
@@ -109,29 +113,29 @@
 			</div>
 
 			<div class="space-y-2">
-				<Label for="override-start">Start</Label>
+				<Label for="override-start">{m.oncall_field_start()}</Label>
 				<DateTimePicker id="override-start" bind:value={startAt} />
 			</div>
 
 			<div class="space-y-2">
-				<Label for="override-end">End</Label>
+				<Label for="override-end">{m.oncall_field_end()}</Label>
 				<DateTimePicker id="override-end" bind:value={endAt} />
 			</div>
 
 			<p class="text-xs text-muted-foreground">
 				{#if schedule.timezone && schedule.timezone !== browserTz}
-					Times are in your local timezone ({browserTz}). This schedule uses {schedule.timezone}.
+					{m.oncall_override_tz_diff({ localTz: browserTz, scheduleTz: schedule.timezone })}
 				{:else}
-					Times are in your local timezone ({browserTz}).
+					{m.oncall_override_tz_same({ localTz: browserTz })}
 				{/if}
 			</p>
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.oncall_cancel()}</AlertDialog.Cancel>
 			<Button variant="success" onclick={handleSubmit} disabled={loading}>
 				<Plus class="mr-2 h-4 w-4" />
-				{loading ? 'Creating...' : 'New Override'}
+				{loading ? m.oncall_creating() : m.oncall_new_override()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

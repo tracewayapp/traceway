@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
@@ -24,9 +25,9 @@
 	import { projectsState, isFrontendFramework } from '$lib/state/projects.svelte';
 	import {
 		slosState,
-		SLI_KIND_LABELS,
 		BACKEND_SLI_KINDS,
 		FRONTEND_SLI_KINDS,
+		type SliKind,
 		type SLO
 	} from '$lib/state/slos.svelte';
 	import { createRowClickHandler } from '$lib/utils/navigation';
@@ -68,14 +69,31 @@
 	const isFrontendProject = $derived(
 		!!projectsState.currentProject && isFrontendFramework(projectsState.currentProject.framework)
 	);
+	function sliKindLabel(kind: SliKind): string {
+		switch (kind) {
+			case 'endpoint':
+				return m.slos_kind_endpoint();
+			case 'span':
+				return m.slos_kind_span();
+			case 'task':
+				return m.slos_kind_task();
+			case 'monitor':
+				return m.slos_kind_monitor();
+			case 'metric':
+				return m.slos_kind_metric();
+			case 'session':
+				return m.slos_kind_session();
+		}
+	}
+
 	const filterFields = $derived<FilterField[]>([
 		{
 			kind: 'select',
 			key: 'kind',
-			label: 'SLI kind',
+			label: m.slos_filter_sli_kind(),
 			options: (isFrontendProject ? FRONTEND_SLI_KINDS : BACKEND_SLI_KINDS).map((kind) => ({
 				value: kind,
-				label: SLI_KIND_LABELS[kind]
+				label: sliKindLabel(kind)
 			}))
 		}
 	]);
@@ -115,7 +133,7 @@
 			slosState.refreshBreachedCount();
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load SLOs';
+			error = getErrorMessage(e) || m.slos_load_failed();
 		} finally {
 			loading = false;
 		}
@@ -192,31 +210,29 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="SLOs">
+	<PageHeader title={m.slos_page_title()}>
 		{#snippet actions()}
 			{#if projectsState.canWriteCurrentProject}
 				<Button variant="success" size="sm" onclick={() => (sheetOpen = true)}>
 					<Plus class="mr-2 h-4 w-4" />
-					New SLO
+					{m.slos_new_slo()}
 				</Button>
 			{/if}
 		{/snippet}
 	</PageHeader>
 
 	<InfoCallout>
-		A service level objective holds an indicator, the share of good requests, spans, task runs,
-		probes, metric slices or crash-free sessions, to a target over a rolling window. The error
-		budget is what the target leaves over, and the burn rate says how fast it is being spent.
+		{m.slos_info_callout()}
 	</InfoCallout>
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search SLOs..."
+		searchPlaceholder={m.slos_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="SLOs"
+		noun={m.slos_filter_noun()}
 	>
 		{#if loading}
 			<div class="flex h-48 items-center justify-center">
@@ -225,41 +241,39 @@
 		{:else if error}
 			<ErrorDisplay
 				status={400}
-				title="Error"
+				title={m.slos_error_title()}
 				description={error}
 				onRetry={() => loadData(false)}
 			/>
 		{:else if slos.length === 0}
 			{#if projectsState.canWriteCurrentProject}
 				<EmptyState
-					message={isFrontendProject
-						? 'No SLOs yet. Define a crash-free sessions target to start tracking its error budget.'
-						: 'No SLOs yet. Define a target for an endpoint, span, task, monitor or metric to start tracking its error budget.'}
-					actionLabel="Create your first SLO"
+					message={isFrontendProject ? m.slos_empty_frontend() : m.slos_empty_backend()}
+					actionLabel={m.slos_create_first()}
 					onAction={() => (sheetOpen = true)}
 				/>
 			{:else}
-				<EmptyState message="No SLOs yet." />
+				<EmptyState message={m.slos_empty_readonly()} />
 			{/if}
 		{:else}
 			<TableContainer minWidth="960px" empty={visibleSlos.length === 0}>
 				<Table.Root>
 					{#if visibleSlos.length === 0}
 						<Table.Body>
-							<TableEmptyState colspan={8} message="No SLOs match your search." />
+							<TableEmptyState colspan={8} message={m.slos_empty_search()} />
 						</Table.Body>
 					{:else}
 						<Table.Header>
 							<Table.Row>
 								<TracewayTableHeader
-									label="Name"
+									label={m.slos_col_name()}
 									sortField="name"
 									currentSortField={orderBy}
 									{sortDirection}
 									onSort={(field) => handleSort(field as SortField)}
 								/>
 								<TracewayTableHeader
-									label="SLI"
+									label={m.slos_col_sli()}
 									sortField="kind"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -267,7 +281,7 @@
 									class="w-[110px]"
 								/>
 								<TracewayTableHeader
-									label="Target"
+									label={m.slos_col_target()}
 									sortField="target"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -275,7 +289,7 @@
 									class="w-[90px]"
 								/>
 								<TracewayTableHeader
-									label="Window"
+									label={m.slos_col_window()}
 									sortField="window"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -283,8 +297,8 @@
 									class="w-[90px]"
 								/>
 								<TracewayTableHeader
-									label="Current SLI"
-									tooltip="Share of good events over the whole window"
+									label={m.slos_col_current_sli()}
+									tooltip={m.slos_col_current_sli_tooltip()}
 									sortField="current_sli"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -292,8 +306,8 @@
 									class="w-[120px]"
 								/>
 								<TracewayTableHeader
-									label="Budget left"
-									tooltip="Share of the error budget not yet spent; negative once the target is missed"
+									label={m.slos_col_budget_left()}
+									tooltip={m.slos_col_budget_left_tooltip()}
 									sortField="budget"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -301,8 +315,8 @@
 									class="w-[170px]"
 								/>
 								<TracewayTableHeader
-									label="Burn 1h"
-									tooltip="How fast the budget burned over the last hour; 1x spends it exactly over the window"
+									label={m.slos_col_burn_1h()}
+									tooltip={m.slos_col_burn_1h_tooltip()}
 									sortField="burn_1h"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -310,7 +324,7 @@
 									class="w-[100px]"
 								/>
 								<TracewayTableHeader
-									label="Status"
+									label={m.slos_col_status()}
 									sortField="status"
 									currentSortField={orderBy}
 									{sortDirection}
@@ -348,7 +362,9 @@
 									<Table.Cell class="font-mono text-sm tabular-nums"
 										>{slo.targetPercent}%</Table.Cell
 									>
-									<Table.Cell class="text-sm text-muted-foreground">{slo.windowDays}d</Table.Cell>
+									<Table.Cell class="text-sm text-muted-foreground"
+										>{m.slos_window_days_short({ days: String(slo.windowDays) })}</Table.Cell
+									>
 									<Table.Cell class="font-mono text-sm tabular-nums {toneTextClass(tone)}">
 										{formatSloPercent(slo.currentSli, slo.targetPercent)}
 									</Table.Cell>

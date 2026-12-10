@@ -19,6 +19,7 @@
 	} from '$lib/components/traceway/agent-grantee.svelte';
 	import { authState } from '$lib/state/auth.svelte';
 	import { themeState } from '$lib/state/theme.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	type Status =
 		| 'loading'
@@ -119,16 +120,16 @@
 			}
 			if (!res.ok) {
 				status = 'error';
-				error = 'We could not look up the requesting application.';
+				error = m.auth_oauth_lookup_error();
 				return;
 			}
 			const data = await res.json();
-			clientName = data.clientName || 'An application';
+			clientName = data.clientName || m.auth_oauth_default_client();
 			grantee = data.grantee ?? null;
 			status = 'confirm';
 		} catch {
 			status = 'error';
-			error = 'We could not reach the server. Please try again.';
+			error = m.auth_network_error();
 		}
 	}
 
@@ -162,8 +163,7 @@
 			}
 			if (!res.ok) {
 				status = 'error';
-				error =
-					'The authorization request was rejected. Restart the connection from your application.';
+				error = m.auth_oauth_rejected_error();
 				return;
 			}
 			const data = await res.json();
@@ -176,7 +176,7 @@
 			window.location.href = redirectTo;
 		} catch {
 			status = 'error';
-			error = 'We could not reach the server. Please try again.';
+			error = m.auth_network_error();
 		}
 	}
 
@@ -205,13 +205,13 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
-			<CardDescription class="text-center">Connect an AI agent</CardDescription>
+			<CardDescription class="text-center">{m.auth_oauth_connect_agent_title()}</CardDescription>
 		</CardHeader>
 		<CardContent>
 			{#if status === 'loading' || status === 'redirecting'}
@@ -221,40 +221,43 @@
 			{:else if status === 'needLogin'}
 				<div class="space-y-4">
 					<p class="text-center text-muted-foreground">
-						Log in to review an application's access request.
+						{m.auth_oauth_need_login()}
 					</p>
-					<Button class="w-full" onclick={loginRedirect}>Log in to continue</Button>
+					<Button class="w-full" onclick={loginRedirect}>{m.auth_log_in_to_continue()}</Button>
 				</div>
 			{:else if status === 'confirm'}
 				<div class="space-y-4">
 					<p class="text-center">
 						<strong>{clientName}</strong>
 						<span class="text-muted-foreground">
-							wants {wantsWrite ? 'read and write' : 'read-only'} access to Traceway on your behalf.
+							{wantsWrite
+								? m.auth_oauth_wants_read_write_access()
+								: m.auth_oauth_wants_read_only_access()}
 						</span>
 					</p>
 					{#if grantee}
 						<AgentGranteePanel {grantee} write={wantsWrite} onSwitchAccount={switchAccount} />
 					{/if}
 					{#if wantsWrite}
-						<WarningCallout title="It can change data">
-							Where the list says read and write, it can archive issues, acknowledge and resolve
-							pages, snooze alerts and edit post-mortems as you. Every change is recorded in the
-							organization's activity log.
+						<WarningCallout title={m.auth_oauth_can_change_data_title()}>
+							{m.auth_oauth_can_change_data_desc()}
 						</WarningCallout>
 					{/if}
 					<p class="text-center text-xs text-muted-foreground">
-						The application named itself. Only approve if you just started connecting it.
+						{m.auth_oauth_self_named_note()}
 						{#if !loopback}
-							Approving sends you back to <strong>{redirectHost}</strong>.
+							{m.auth_oauth_approving_redirects_prefix()}<strong>{redirectHost}</strong
+							>{m.auth_oauth_approving_redirects_suffix()}
 						{/if}
 					</p>
 					<div class="flex gap-2">
 						<Button class="flex-1" onclick={() => resolve(true)}>
 							<ShieldCheck class="mr-2 h-4 w-4" />
-							Approve
+							{m.auth_approve_button()}
 						</Button>
-						<Button variant="outline" class="flex-1" onclick={() => resolve(false)}>Deny</Button>
+						<Button variant="outline" class="flex-1" onclick={() => resolve(false)}
+							>{m.auth_deny_button()}</Button
+						>
 					</div>
 				</div>
 			{:else if status === 'approved'}
@@ -263,12 +266,11 @@
 						<div class="rounded-full bg-green-100 p-2 dark:bg-green-950">
 							<Check class="h-6 w-6 text-green-600" />
 						</div>
-						<p class="text-lg font-medium">Approved. One step left</p>
+						<p class="text-lg font-medium">{m.auth_oauth_approved_one_step_title()}</p>
 						<p class="text-sm text-muted-foreground">
-							Copy this redirect URL and paste it into the terminal where <strong
-								>{clientName}</strong
-							>
-							{isClaudeCode ? 'asks "Or paste the redirect URL here:"' : 'asks for it'}.
+							{m.auth_oauth_approved_paste_prefix()}<strong>{clientName}</strong>{isClaudeCode
+								? m.auth_oauth_approved_paste_claude_suffix()
+								: m.auth_oauth_approved_paste_generic_suffix()}
 						</p>
 					</div>
 					<div class="relative rounded-md border bg-muted/40">
@@ -277,14 +279,14 @@
 							readonly
 							rows="3"
 							class="block w-full resize-none bg-transparent py-2 pr-11 pl-3 font-mono text-xs break-all focus:outline-none"
-							aria-label="Redirect URL to paste into the agent's terminal"
+							aria-label={m.auth_oauth_redirect_textarea_aria()}
 							onfocus={(e) => e.currentTarget.select()}>{redirectTo}</textarea
 						>
 						<Button
 							variant="outline"
 							size="icon"
 							class="absolute top-1.5 right-1.5 size-8 bg-background"
-							title={copied ? 'Copied' : 'Copy redirect URL'}
+							title={copied ? m.auth_oauth_copied() : m.auth_oauth_copy_redirect_url()}
 							onclick={copyRedirect}
 						>
 							{#if copied}
@@ -292,16 +294,18 @@
 							{:else}
 								<Copy class="h-4 w-4" />
 							{/if}
-							<span class="sr-only">{copied ? 'Copied' : 'Copy redirect URL'}</span>
+							<span class="sr-only"
+								>{copied ? m.auth_oauth_copied() : m.auth_oauth_copy_redirect_url()}</span
+							>
 						</Button>
 					</div>
 					<Button class="w-full" href={redirectTo}>
 						<ExternalLink class="mr-2 h-4 w-4" />
-						Finish in browser
+						{m.auth_oauth_finish_in_browser()}
 					</Button>
 					{#if copySelected}
 						<p class="text-center text-xs text-muted-foreground">
-							Your browser blocked the copy button, so the text is selected: copy it by hand.
+							{m.auth_oauth_copy_blocked_hint()}
 						</p>
 					{/if}
 				</div>
@@ -309,42 +313,42 @@
 				<div class="space-y-4">
 					<Alert>
 						<CircleAlert class="h-4 w-4" />
-						<AlertTitle>Access denied</AlertTitle>
+						<AlertTitle>{m.auth_oauth_denied_title()}</AlertTitle>
 						<AlertDescription>
-							{clientName} gets no access. You can close this page; the login in your terminal stops waiting
-							after a few minutes.
+							{m.auth_oauth_denied_desc({ clientName })}
 						</AlertDescription>
 					</Alert>
 					<p class="text-center text-xs text-muted-foreground">
-						Agent running on this computer?
+						{m.auth_oauth_agent_same_computer()}
 						<Button
 							variant="link"
 							href={redirectTo}
 							class="h-auto p-0 text-xs text-muted-foreground underline hover:text-foreground"
-							>Tell it here</Button
+							>{m.auth_oauth_tell_it_here()}</Button
 						>
 					</p>
 				</div>
 			{:else if status === 'invalid'}
 				<Alert variant="destructive">
 					<CircleAlert class="h-4 w-4" />
-					<AlertTitle>Invalid authorization request</AlertTitle>
+					<AlertTitle>{m.auth_oauth_invalid_title()}</AlertTitle>
 					<AlertDescription>
-						The request is missing required parameters or uses an unsupported flow. Restart the
-						connection from your application.
+						{m.auth_oauth_invalid_desc()}
 					</AlertDescription>
 				</Alert>
 			{:else if status === 'unknownClient'}
 				<Alert variant="destructive">
 					<CircleAlert class="h-4 w-4" />
-					<AlertTitle>Unknown application</AlertTitle>
+					<AlertTitle>{m.auth_oauth_unknown_title()}</AlertTitle>
 					<AlertDescription>
-						We don't recognize the application making this request. Restart the connection from your
-						application.
+						{m.auth_oauth_unknown_desc()}
 					</AlertDescription>
 				</Alert>
 			{:else}
-				<ErrorAlert title="Something went wrong" error={error || 'Please try again.'} />
+				<ErrorAlert
+					title={m.auth_something_went_wrong()}
+					error={error || m.auth_please_try_again()}
+				/>
 			{/if}
 		</CardContent>
 	</Card>

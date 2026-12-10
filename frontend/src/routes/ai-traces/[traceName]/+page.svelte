@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 	import { untrack } from 'svelte';
 	import { api } from '$lib/api';
 	import {
@@ -194,7 +195,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load data';
+				error = getErrorMessage(e) || m.ai_failed_to_load_data();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -247,26 +248,26 @@
 	{#if notFound}
 		<ErrorDisplay
 			status={404}
-			title="AI Trace Not Found"
-			description="The AI trace you're looking for doesn't exist or has no recorded calls."
+			title={m.ai_trace_not_found_title()}
+			description={m.ai_trace_not_found_desc()}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/ai-traces') })}
-			backLabel="Back to AI Traces"
+			backLabel={m.ai_back_to_traces()}
 			onRetry={() => loadData(false)}
 			identifier={decodeURIComponent(data.traceName)}
 		/>
 	{:else if error && !loading}
 		<ErrorDisplay
 			status={errorStatus === 400 ? 400 : 400}
-			title="Failed to Load AI Traces"
+			title={m.ai_failed_to_load_traces_title()}
 			description={error}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/ai-traces') })}
-			backLabel="Back to AI Traces"
+			backLabel={m.ai_back_to_traces()}
 			onRetry={() => loadData(false)}
 		/>
 	{:else}
 		<PageHeader
 			title={decodeURIComponent(data.traceName)}
-			subtitle="AI trace instances"
+			subtitle={m.ai_trace_instances_subtitle()}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/ai-traces') })}
 		>
 			{#snippet actions()}
@@ -283,11 +284,14 @@
 
 		{#if stats}
 			<StatRow columns={5}>
-				<StatTile label="Average duration" value={formatDurationMs(stats.avgDuration)} />
-				<StatTile label="Median duration" value={formatDurationMs(stats.medianDuration)} />
-				<StatTile label="95th percentile" value={formatDurationMs(stats.p95Duration)} />
-				<StatTile label="Total cost" value={formatCost(stats.totalCost)} />
-				<StatTile label="Total tokens" value={formatTokens(stats.totalTokens)} />
+				<StatTile label={m.ai_stat_avg_duration()} value={formatDurationMs(stats.avgDuration)} />
+				<StatTile
+					label={m.ai_stat_median_duration()}
+					value={formatDurationMs(stats.medianDuration)}
+				/>
+				<StatTile label={m.ai_stat_p95_duration()} value={formatDurationMs(stats.p95Duration)} />
+				<StatTile label={m.ai_stat_total_cost()} value={formatCost(stats.totalCost)} />
+				<StatTile label={m.ai_stat_total_tokens()} value={formatTokens(stats.totalTokens)} />
 			</StatRow>
 		{:else if loading}
 			<div class="flex items-center justify-center py-8">
@@ -301,7 +305,7 @@
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Recorded At"
+								label={m.ai_col_recorded_at()}
 								sortField="recorded_at"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -309,25 +313,25 @@
 								class="w-[180px]"
 							/>
 							<TracewayTableHeader
-								label="Duration"
+								label={m.ai_col_duration()}
 								sortField="duration"
 								currentSortField={orderBy}
 								{sortDirection}
 								onSort={(field) => handleSort(field as SortField)}
 								class="w-[100px]"
 							/>
-							<TracewayTableHeader label="Model" class="w-[200px]" />
-							<TracewayTableHeader label="Tokens In" class="w-[90px]" />
-							<TracewayTableHeader label="Tokens Out" class="w-[90px]" />
+							<TracewayTableHeader label={m.ai_col_model()} class="w-[200px]" />
+							<TracewayTableHeader label={m.ai_col_tokens_in()} class="w-[90px]" />
+							<TracewayTableHeader label={m.ai_col_tokens_out()} class="w-[90px]" />
 							<TracewayTableHeader
-								label="Cost"
+								label={m.ai_col_cost()}
 								sortField="total_cost"
 								currentSortField={orderBy}
 								{sortDirection}
 								onSort={(field) => handleSort(field as SortField)}
 								class="w-[90px]"
 							/>
-							<TracewayTableHeader label="Provider" class="w-[100px]" />
+							<TracewayTableHeader label={m.ai_col_provider()} class="w-[100px]" />
 						</Table.Row>
 					</Table.Header>
 				{/if}
@@ -341,7 +345,7 @@
 							</Table.Cell>
 						</Table.Row>
 					{:else if traces.length === 0}
-						<TableEmptyState colspan={7} message="No AI traces found in this time range." />
+						<TableEmptyState colspan={7} message={m.ai_trace_instances_empty()} />
 					{:else}
 						{#each traces as trace, __index (__index)}
 							<Table.Row
@@ -389,7 +393,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="trace"
+			itemLabel={m.ai_item_trace()}
 		/>
 	{/if}
 </div>

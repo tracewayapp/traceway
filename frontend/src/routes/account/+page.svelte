@@ -6,12 +6,13 @@
 	import PersonalAccessTokens from './personal-access-tokens.svelte';
 	import ContactMethods from './contact-methods.svelte';
 	import NotificationRules from './notification-rules.svelte';
+	import * as m from '$lib/paraglide/messages';
 
-	const TABS = [
-		{ value: 'tokens', label: 'Personal Access Tokens' },
-		{ value: 'contact-methods', label: 'Contact Methods' },
-		{ value: 'notification-rules', label: 'Notification Rules' }
-	];
+	const TABS = $derived([
+		{ value: 'tokens', label: m.account_tab_tokens() },
+		{ value: 'contact-methods', label: m.account_tab_contact_methods() },
+		{ value: 'notification-rules', label: m.account_tab_notification_rules() }
+	]);
 
 	const activeTab = $derived.by(() => {
 		const tab = page.url.searchParams.get('tab') || 'tokens';
@@ -24,17 +25,17 @@
 
 	const newAction = $derived.by(() => {
 		if (activeTab === 'tokens') {
-			return { label: 'New Token', onclick: () => tokensSection?.openCreate() };
+			return { label: m.account_new_token(), onclick: () => tokensSection?.openCreate() };
 		}
 		if (activeTab === 'contact-methods') {
-			return { label: 'New Contact Method', onclick: () => methodsSection?.openCreate() };
+			return { label: m.account_new_contact_method(), onclick: () => methodsSection?.openCreate() };
 		}
 		return undefined;
 	});
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Account" />
+	<PageHeader title={m.account_page_title()} />
 
 	<PageTabs
 		tabs={TABS}

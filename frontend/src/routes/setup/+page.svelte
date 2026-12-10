@@ -14,6 +14,7 @@
 	import { projectsState, type Project } from '$lib/state/projects.svelte';
 	import { api } from '$lib/api';
 	import { getErrorMessage } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 	import SetupProjectsStep from '$lib/components/setup/setup-projects-step.svelte';
 	import PendingInvitations from '$lib/components/invitations/pending-invitations.svelte';
 	import {
@@ -65,7 +66,7 @@
 			canCreateOrganization = mine.canCreateOrganization;
 			invitationsStatus = 'ready';
 		} catch (e) {
-			invitationsError = getErrorMessage(e, 'Failed to load your invitations');
+			invitationsError = getErrorMessage(e, m.auth_invitations_load_failed());
 			invitationsStatus = 'failed';
 		}
 	}
@@ -107,9 +108,9 @@
 			created = true;
 			authState.setOrganizations([...authState.organizations, organization]);
 			newOrgName = '';
-			toast.success('Successfully created the Organization', { position: 'top-center' });
+			toast.success(m.setup_org_created_toast(), { position: 'top-center' });
 		} catch (e) {
-			createError = getErrorMessage(e, 'Failed to create the organization');
+			createError = getErrorMessage(e, m.setup_org_create_error());
 		} finally {
 			creating = false;
 		}
@@ -137,9 +138,9 @@
 			</div>
 		{:else if step === 'choice' && invitations.length > 0}
 			<div>
-				<h1 class="text-2xl font-bold">You've been invited</h1>
+				<h1 class="text-2xl font-bold">{m.setup_invited_title()}</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
-					Join an organization that invited you, or create a new one.
+					{m.setup_invited_desc()}
 				</p>
 			</div>
 
@@ -149,26 +150,22 @@
 				{#if canCreateOrganization}
 					<Button variant="outline" onclick={() => (step = 'organization')}>
 						<Plus class="mr-2 size-4" />
-						New Organization
+						{m.setup_new_org()}
 					</Button>
 				{/if}
 				<Button variant="outline" onclick={handleLogout}>
 					<LogOut class="mr-2 size-4" />
-					Log out
+					{m.shell_logout()}
 				</Button>
 			</div>
 		{:else if step === 'choice'}
 			<div>
-				<h1 class="text-2xl font-bold">You're not in an organization</h1>
+				<h1 class="text-2xl font-bold">{m.setup_no_org_title()}</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
 					{#if canCreateOrganization}
-						Looks like you are not part of any organizations. Would you like to register for one? If
-						you were removed from one, an admin can also invite you back — logging out and returning
-						once the invitation arrives keeps you in that organization rather than starting a
-						second.
+						{m.setup_no_org_desc()}
 					{:else}
-						Looks like you are not part of any organizations. Ask an admin to invite you, then open
-						the link in the invitation email.
+						{m.setup_no_org_no_create_desc()}
 					{/if}
 				</p>
 			</div>
@@ -178,7 +175,7 @@
 					<ErrorAlert error={invitationsError} />
 					<Button variant="outline" size="sm" onclick={loadInvitations}>
 						<RotateCw class="mr-2 size-4" />
-						Check for invitations again
+						{m.setup_check_invitations_again()}
 					</Button>
 				</div>
 			{/if}
@@ -187,36 +184,35 @@
 				{#if canCreateOrganization}
 					<Button variant="success" onclick={() => (step = 'organization')}>
 						<Plus class="mr-2 size-4" />
-						New Organization
+						{m.setup_new_org()}
 					</Button>
 				{/if}
 				<Button variant="outline" onclick={handleLogout}>
 					<LogOut class="mr-2 size-4" />
-					Log out
+					{m.setup_log_out()}
 				</Button>
 			</div>
 		{:else}
 			<div>
-				<h1 class="text-2xl font-bold">Create an Organization</h1>
+				<h1 class="text-2xl font-bold">{m.setup_create_org_title()}</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
-					Name it and pick the timezone its on-call schedules should follow. You'll own it, and can
-					invite the rest of your team afterwards.
+					{m.setup_create_org_desc()}
 				</p>
 			</div>
 
 			<form class="space-y-4" onsubmit={createOrganization}>
 				<div class="flex max-w-sm flex-col space-y-1.5">
-					<Label for="organization-name">Organization name</Label>
+					<Label for="organization-name">{m.setup_org_name_label()}</Label>
 					<Input
 						id="organization-name"
 						bind:value={newOrgName}
-						placeholder="Acme Inc."
+						placeholder={m.setup_org_name_placeholder()}
 						autocomplete="organization"
 					/>
 				</div>
 
 				<div class="flex max-w-sm flex-col space-y-1.5">
-					<Label for="timezone">Timezone</Label>
+					<Label for="timezone">{m.setup_timezone_label()}</Label>
 					<Select.Root type="single" bind:value={timezone}>
 						<Select.Trigger id="timezone" class="w-full">
 							<span>{timezone}</span>
@@ -241,7 +237,7 @@
 				<div class="flex flex-wrap gap-2">
 					<Button type="submit" variant="success" disabled={creating}>
 						<Plus class="mr-2 size-4" />
-						New Organization
+						{m.setup_new_org()}
 					</Button>
 					<Button
 						type="button"
@@ -249,7 +245,7 @@
 						disabled={creating}
 						onclick={() => (step = 'choice')}
 					>
-						Back
+						{m.setup_back()}
 					</Button>
 				</div>
 			</form>
@@ -258,29 +254,28 @@
 		<div class="flex items-start justify-between gap-4">
 			<div class="min-w-0">
 				<h1 class="text-2xl font-bold">
-					{data.existingAccount ? 'Add Projects' : 'Set Up Projects'}
+					{data.existingAccount ? m.setup_add_projects_title() : m.setup_setup_projects_title()}
 				</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
-					Let your coding agent propose the project setup for your approval, or create projects
-					manually.
+					{m.setup_projects_desc()}
 				</p>
 			</div>
 			{#if data.existingAccount}
 				<Button variant="outline" size="sm" class="shrink-0" onclick={() => goto(resolve('/'))}>
 					<ArrowLeft class="mr-2 size-4" />
-					Back to Dashboard
+					{m.setup_back_to_dashboard()}
 				</Button>
 			{/if}
 		</div>
 
 		{#if writableOrgs.length === 0}
 			<p class="text-sm text-muted-foreground">
-				You need an owner, admin, or user role in an organization to create projects.
+				{m.setup_role_required()}
 			</p>
 		{:else}
 			{#if writableOrgs.length > 1 || selectedOrgId === null}
 				<div class="flex max-w-xs flex-col space-y-1.5">
-					<Label>Organization</Label>
+					<Label>{m.setup_org_label()}</Label>
 					<Select.Root
 						type="single"
 						value={selectedOrgId !== null ? String(selectedOrgId) : undefined}
@@ -289,7 +284,7 @@
 						}}
 					>
 						<Select.Trigger class="w-full">
-							{selectedOrgName || 'Select organization'}
+							{selectedOrgName || m.setup_select_org()}
 						</Select.Trigger>
 						<Select.Content>
 							{#each writableOrgs as org (org.id)}

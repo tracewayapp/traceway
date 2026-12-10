@@ -1,12 +1,17 @@
 "use client";
 
 import { useState, FormEvent } from "react";
-import { ChevronDown } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import Link from "next/link";
-import { Eyebrow } from "@/components/eyebrow";
-import { Holiday } from "@/components/holiday";
+import { AuroraBackground } from "@/components/aurora-background";
+import { TopShade } from "@/components/band-decor";
+import { FaqList } from "@/components/faq-list";
+import { SectionHead } from "@/components/section-head";
+import { CancelReceipt } from "@/components/proposals/contact/cancel-receipt";
+import { ContactCloudOrServer } from "@/components/proposals/contact/cloud-or-server";
 import { getCalendlyUrl, hasCalendly } from "@/lib/calendly";
 import { withReferral } from "@/lib/referral";
+import { servicesPricing } from "@/lib/services-pricing";
 
 const COMPANY_SIZES = [
   "Just me",
@@ -54,7 +59,10 @@ export default function Contact() {
     let url: string;
     if (hasCalendly) {
       const fullName = `${payload.firstName} ${payload.lastName}`.trim();
-      url = getCalendlyUrl({ email: trimmed || undefined, name: fullName || undefined });
+      url = getCalendlyUrl({
+        email: trimmed || undefined,
+        name: fullName || undefined,
+      });
     } else {
       url = trimmed
         ? `${REGISTER_URL}?email=${encodeURIComponent(trimmed)}`
@@ -82,140 +90,253 @@ export default function Contact() {
 
   return (
     <main className="relative">
-      <section className="hero relative overflow-hidden pt-20 pb-24">
-        <div className="wrap relative z-10 max-w-3xl mx-auto">
-          <div className="text-center mb-10">
-            <Holiday
-              src="/holiday/reindeer-post.svg"
-              width={100}
-              height={100}
-              className="mx-auto mb-3 size-20"
-            />
-            <Eyebrow>Get started</Eyebrow>
-            <h1 className="mt-4">
-              We&apos;d love to hear from you.{" "}
-              <em>Start your free account.</em>
-            </h1>
-            <p
-              className="mt-5 text-[17px] max-w-[560px] mx-auto"
-              style={{ color: "var(--fg-2)" }}
-            >
-              Tell us a bit about you and your team. On submit we&apos;ll take
-              you to sign-up with your email pre-filled.
-            </p>
-          </div>
-
-          <form
-            onSubmit={handleSubmit}
-            className="rounded-[14px] p-6 md:p-8"
+      <section
+        data-proposal="contact-hero"
+        data-code="C01"
+        data-title="Black call band"
+        className="hero relative isolate"
+      >
+        <AuroraBackground variant="hero" />
+        <div className="wrap relative z-10 pt-10 pb-8 md:pt-16 md:pb-12">
+          <h1
             style={{
-              background:
-                "linear-gradient(180deg, color-mix(in oklab, var(--ink-2) 80%, transparent), color-mix(in oklab, var(--ink-1) 60%, transparent))",
-              border: "1px solid var(--hair-2)",
-              boxShadow: "0 30px 60px -30px rgba(0, 0, 0, 0.5)",
+              fontSize: "clamp(44px, 6.4vw, 96px)",
+              lineHeight: 1,
+              letterSpacing: "-0.04em",
+              fontWeight: 700,
+              maxWidth: "14ch",
             }}
           >
-            {/* Name row */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <input
-                type="text"
-                required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                placeholder="First name"
-                aria-label="First name"
-                className="w-full px-4 py-3.5 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
-                style={inputStyle}
-              />
-              <input
-                type="text"
-                required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                placeholder="Last name"
-                aria-label="Last name"
-                className="w-full px-4 py-3.5 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
-                style={inputStyle}
-              />
-            </div>
+            Talk to the people <em>who build Traceway.</em>
+          </h1>
+          <p className="hero-sub max-w-xl text-pretty">
+            Bring your stack to a 30-minute call. We show you the parts of
+            Traceway you would use and which tools they replace.
+          </p>
+          <a
+            href={servicesPricing.bookingUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-accent mt-10"
+            style={{ fontSize: 16, padding: "16px 24px" }}
+          >
+            Book a 30-minute call <ArrowRight className="h-4 w-4" />
+          </a>
+          <div className="mt-14 grid gap-8 sm:grid-cols-3">
+            {[
+              {
+                label: "Start on Cloud",
+                text: "cloud.tracewayapp.com",
+                href: REGISTER_URL,
+              },
+              {
+                label: "See pricing",
+                text: "Starter, Premium and Enterprise",
+                href: "/cloud",
+              },
+              {
+                label: "Write to us",
+                text: "Use the form below",
+                href: "#contact-form",
+              },
+            ].map((l) => (
+              <a
+                key={l.label}
+                href={l.href}
+                className="group block"
+                {...(l.href.startsWith("http")
+                  ? { target: "_blank", rel: "noopener noreferrer" }
+                  : {})}
+              >
+                <span className="block text-sm font-semibold text-fg-0">
+                  {l.label}
+                </span>
+                <span className="mt-1 block break-words text-base text-fg-2 group-hover:underline">
+                  {l.text}
+                </span>
+              </a>
+            ))}
+          </div>
+        </div>
+      </section>
 
-            {/* Email */}
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email*"
-              aria-label="Email address"
-              className="mt-4 w-full px-4 py-3.5 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
-              style={inputStyle}
+      <CancelReceipt />
+
+      <div className="band-light">
+        <div className="relative">
+          <TopShade />
+          <ContactCloudOrServer />
+        </div>
+      </div>
+
+      <section
+        data-proposal="contact-faq"
+        data-code="SITE"
+        data-title="Questions about the call"
+        className="wrap pt-20 pb-24"
+      >
+        <div className="mx-auto max-w-3xl">
+          <SectionHead align="center" title="Questions about the call" />
+          <div className="mt-4">
+            <FaqList
+              items={[
+                {
+                  q: "Who will I talk to?",
+                  a: "You talk to someone from the team that builds Traceway.",
+                },
+                {
+                  q: "What happens on the call?",
+                  a: "We spend 30 minutes on your stack and show you the parts of Traceway you would use. If you want help rolling it out, you leave with a quote.",
+                },
+                {
+                  q: "Can you help us move off the tools we use today?",
+                  a: "Yes. Consulting covers an architecture review, a rollout plan and hands-on help, as one project of 30 to 60 days.",
+                },
+                {
+                  q: "Do I need a call to start?",
+                  a: "No. Get started on Traceway Cloud, and your coding agent can set it up with our AI skills.",
+                },
+              ]}
             />
-
-            {/* Company size */}
-            <div className="mt-8">
-              <label
-                htmlFor="company-size"
-                className="block text-[15px] font-medium"
-                style={labelStyle}
-              >
-                How many employees work at your company?{" "}
-                <span style={{ color: "var(--crit)" }}>*</span>
-              </label>
-              <p className="mt-1 text-[13px]" style={helperStyle}>
-                This info will help us connect you to the right person.
-              </p>
-              <div className="mt-3 relative">
-                <select
-                  id="company-size"
-                  required
-                  value={companySize}
-                  onChange={(e) => setCompanySize(e.target.value)}
-                  className="w-full appearance-none px-4 py-3.5 pr-10 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
-                  style={inputStyle}
-                >
-                  <option value="" disabled>
-                    Select an option
-                  </option>
-                  {COMPANY_SIZES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                  size={18}
-                  style={{ color: "var(--fg-3)" }}
-                />
-              </div>
-            </div>
-
-            <div className="mt-8 flex justify-center">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="btn btn-accent px-10 py-3 min-w-[200px] justify-center disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                {submitting ? "Redirecting…" : "Submit"}
-              </button>
-            </div>
-
-            <p
-              className="mt-5 text-center text-[12px]"
+          </div>
+        </div>
+      </section>
+      <section
+        id="contact-form"
+        data-proposal="contact-form"
+        data-code="NEW"
+        data-title="The form, lower down"
+        className="wrap scroll-mt-20 pb-28"
+      >
+        <div className="grid items-start gap-12 lg:grid-cols-[minmax(0,10fr)_minmax(0,11fr)] lg:gap-14">
+          <div className="min-w-0 lg:pt-4">
+            <h2>
+              Rather write to us? <em>Leave your details.</em>
+            </h2>
+            <p className="muted mt-4 max-w-[440px] text-pretty">
+              {hasCalendly
+                ? "Tell us who you are and pick a time for a 30-minute call on the next page."
+                : "Tell us who you are and we take you to sign-up with your email filled in."}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <form
+              onSubmit={handleSubmit}
+              className="rounded-[14px] p-6 md:p-8"
               style={{
-                color: "var(--fg-3)",
-                fontFamily: "var(--font-mono)",
+                background:
+                  "linear-gradient(180deg, color-mix(in oklab, var(--ink-2) 80%, transparent), color-mix(in oklab, var(--ink-1) 60%, transparent))",
+                border: "1px solid var(--hair-2)",
+                boxShadow: "0 30px 60px -30px rgba(0, 0, 0, 0.5)",
               }}
             >
-              We&apos;ll take you to sign-up with your email pre-filled. We
-              use what you enter here only to reply to you, as described in
-              our{" "}
-              <Link href="/privacy-policy" className="underline underline-offset-4">
-                Privacy Policy
-              </Link>
-              .
-            </p>
-          </form>
+              {/* Name row */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <input
+                  type="text"
+                  required
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  placeholder="First name"
+                  aria-label="First name"
+                  className="w-full px-4 py-3.5 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
+                  style={inputStyle}
+                />
+                <input
+                  type="text"
+                  required
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  placeholder="Last name"
+                  aria-label="Last name"
+                  className="w-full px-4 py-3.5 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
+                  style={inputStyle}
+                />
+              </div>
+
+              {/* Email */}
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email*"
+                aria-label="Email address"
+                className="mt-4 w-full px-4 py-3.5 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
+                style={inputStyle}
+              />
+
+              {/* Company size */}
+              <div className="mt-8">
+                <label
+                  htmlFor="company-size"
+                  className="block text-[15px] font-medium"
+                  style={labelStyle}
+                >
+                  How many employees work at your company?{" "}
+                  <span style={{ color: "var(--crit)" }}>*</span>
+                </label>
+                <p className="mt-1 text-[13px]" style={helperStyle}>
+                  This info will help us connect you to the right person.
+                </p>
+                <div className="mt-3 relative">
+                  <select
+                    id="company-size"
+                    required
+                    value={companySize}
+                    onChange={(e) => setCompanySize(e.target.value)}
+                    className="w-full appearance-none px-4 py-3.5 pr-10 rounded-md text-[15px] outline-none focus:border-[color:var(--a1)] transition-colors"
+                    style={inputStyle}
+                  >
+                    <option value="" disabled>
+                      Select an option
+                    </option>
+                    {COMPANY_SIZES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    size={18}
+                    style={{ color: "var(--fg-3)" }}
+                  />
+                </div>
+              </div>
+
+              <div className="mt-8 flex justify-center">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="btn btn-accent px-10 py-3 min-w-[200px] justify-center disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {submitting ? "Redirecting…" : "Submit"}
+                </button>
+              </div>
+
+              <p
+                className="mt-5 text-center text-[12px]"
+                style={{
+                  color: "var(--fg-3)",
+                  fontFamily: "var(--font-mono)",
+                }}
+              >
+                {hasCalendly
+                  ? "We'll take you to our calendar with your name and email filled in. "
+                  : "We'll take you to sign-up with your email pre-filled. "}
+                We use what you enter here only to reply to you, as described in
+                our{" "}
+                <Link
+                  href="/privacy-policy"
+                  className="underline underline-offset-4"
+                >
+                  Privacy Policy
+                </Link>
+                .
+              </p>
+            </form>
+          </div>
         </div>
       </section>
     </main>

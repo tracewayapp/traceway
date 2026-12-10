@@ -5,6 +5,7 @@ import { DiscordIcon } from "@/components/discord-icon";
 import { GITHUB_URL, DISCORD_URL } from "@/lib/links";
 import { CookieSettingsLink } from "@/components/cookie-settings-link";
 import { Holiday } from "@/components/holiday";
+import { HolidayOnRoute } from "@/components/holiday-on-route";
 
 type Column = {
   heading: string;
@@ -83,12 +84,14 @@ export function SiteFooter() {
     >
       {/* A snowy street that sits on the footer's top border. */}
       <div className="wrap relative">
-        <Holiday
-          src="/holiday/snowy-roofline.svg"
-          width={256}
-          height={60}
-          className="absolute right-7 -top-[94px] w-[208px]"
-        />
+        <HolidayOnRoute>
+          <Holiday
+            src="/holiday/snowy-roofline.svg"
+            width={256}
+            height={60}
+            className="absolute right-7 -top-[94px] w-[208px]"
+          />
+        </HolidayOnRoute>
       </div>
       <div className="wrap">
         <div className="footer-grid grid gap-10 md:gap-9 grid-cols-2 md:grid-cols-[1.2fr_repeat(5,1fr)]">

@@ -881,6 +881,21 @@ func TestBuildAiTraceCachedAndReasoningTokens(t *testing.T) {
 	}
 }
 
+func TestBuildAiTraceAlternateUsageTokenNames(t *testing.T) {
+	attrs := []*commonpb.KeyValue{
+		intKV("gen_ai.usage.prompt_tokens", 100),
+		intKV("gen_ai.usage.completion_tokens", 30),
+		intKV("gen_ai.usage.reasoning_tokens", 15),
+	}
+	trace := buildAiTrace(uuid.New(), testProjectId, &tracepb.Span{Name: "chat", Status: &tracepb.Status{}}, indexAIAttributes(attrs), nil, time.Now(), time.Second, "", "")
+	if trace.InputTokens != 100 || trace.OutputTokens != 30 || trace.TotalTokens != 130 {
+		t.Errorf("tokens = %d/%d/%d, want 100/30/130", trace.InputTokens, trace.OutputTokens, trace.TotalTokens)
+	}
+	if trace.ReasoningTokens != 15 {
+		t.Errorf("ReasoningTokens = %d, want 15", trace.ReasoningTokens)
+	}
+}
+
 func makeAttrs(key, val string) []*commonpb.KeyValue {
 	return []*commonpb.KeyValue{strKV(key, val)}
 }

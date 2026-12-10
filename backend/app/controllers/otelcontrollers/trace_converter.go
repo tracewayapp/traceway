@@ -649,14 +649,14 @@ func buildAiTrace(
 	provider := attrs.text("gen_ai.system", "gen_ai.provider.name", "llm.provider", "llm.system")
 	operation := attrs.text("gen_ai.operation.name")
 
-	inputTokens, _ := attrs.integer("gen_ai.usage.input_tokens", "llm.token_count.prompt")
-	outputTokens, _ := attrs.integer("gen_ai.usage.output_tokens", "llm.token_count.completion")
+	inputTokens, _ := attrs.integer("gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt")
+	outputTokens, _ := attrs.integer("gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion")
 	totalTokens, hasTotalTokens := attrs.integer("gen_ai.usage.total_tokens", "llm.token_count.total")
 	if !hasTotalTokens {
 		totalTokens = inputTokens + outputTokens
 	}
 	cachedTokens, _ := attrs.integer("gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.input_tokens.cached", "llm.token_count.prompt_details.cache_read", "llm.token_count.prompt_details.cache_input")
-	reasoningTokens, _ := attrs.integer("gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.output_tokens.reasoning", "llm.token_count.completion_details.reasoning")
+	reasoningTokens, _ := attrs.integer("gen_ai.usage.reasoning.output_tokens", "gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning_tokens", "llm.token_count.completion_details.reasoning")
 
 	inputCost, _ := attrs.cost("gen_ai.usage.input_cost", "llm.cost.prompt")
 	outputCost, _ := attrs.cost("gen_ai.usage.output_cost", "llm.cost.completion")

@@ -48,7 +48,8 @@ UI strings live in `messages/*.json` and compile into `src/lib/paraglide` with `
 - `project.inlang/settings.json`: locale list and message path pattern
 - `project.inlang/paraglide.config.ts`: compiler output dir and locale strategy
 - `src/lib/state/locale.svelte.ts`: locale state (`SUPPORTED_LOCALES`, `changeLocale`, `initLocale`)
-- `src/lib/components/language-switcher.svelte`: language menu
+- `src/lib/state/locale-preference.svelte.ts`: the account's language, saved on the server (`''` follows the browser)
+- `src/lib/components/language-switcher.svelte`: language menu of `/login` and `/register`; signed-in users choose on the Preferences tab of `/account`
 
 ### Add or edit a string
 
@@ -71,5 +72,5 @@ UI strings live in `messages/*.json` and compile into `src/lib/paraglide` with `
 
 1. Add the locale code (for example `"ja"`) to `locales` in `project.inlang/settings.json`.
 2. Copy `messages/en.json` to `messages/<locale>.json` and translate the values. Keep `{param}` placeholder names unchanged.
-3. Add an entry to `SUPPORTED_LOCALES` in `src/lib/state/locale.svelte.ts`.
+3. Add an entry to `SUPPORTED_LOCALES` in `src/lib/state/locale.svelte.ts`, and the code to `supportedLocales` in `backend/app/controllers/user_preference.controller.go`.
 4. Run `npm run i18n:compile && npm run check && npm run test`.

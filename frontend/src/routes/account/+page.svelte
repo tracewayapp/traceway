@@ -6,12 +6,14 @@
 	import PersonalAccessTokens from './personal-access-tokens.svelte';
 	import ContactMethods from './contact-methods.svelte';
 	import NotificationRules from './notification-rules.svelte';
+	import Preferences from './preferences.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	const TABS = $derived([
 		{ value: 'tokens', label: m.account_tab_tokens() },
 		{ value: 'contact-methods', label: m.account_tab_contact_methods() },
-		{ value: 'notification-rules', label: m.account_tab_notification_rules() }
+		{ value: 'notification-rules', label: m.account_tab_notification_rules() },
+		{ value: 'preferences', label: m.account_tab_preferences() }
 	]);
 
 	const activeTab = $derived.by(() => {
@@ -49,9 +51,11 @@
 		<PersonalAccessTokens bind:this={tokensSection} />
 	{:else if activeTab === 'contact-methods'}
 		<ContactMethods bind:this={methodsSection} onMethodsChanged={() => (methodsVersion += 1)} />
-	{:else}
+	{:else if activeTab === 'notification-rules'}
 		{#key methodsVersion}
 			<NotificationRules />
 		{/key}
+	{:else}
+		<Preferences />
 	{/if}
 </div>

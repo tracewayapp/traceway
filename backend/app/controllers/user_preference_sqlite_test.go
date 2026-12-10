@@ -55,6 +55,7 @@ func newUserPreferenceFixture(t *testing.T) *userPreferenceFixture {
 	api := f.router.Group("/api", scope, middleware.Transactional)
 	api.GET("/me/preferences", UserPreferenceController.Get)
 	api.PUT("/me/preferences/span-viewer", UserPreferenceController.PutSpanViewer)
+	api.PUT("/me/preferences/language", UserPreferenceController.PutLanguage)
 	return f
 }
 
@@ -207,6 +208,89 @@ func TestUserPreferenceRequiresUser(t *testing.T) {
 	for _, userId := range []int{f.user, f.other} {
 		if n := f.rows(userId); n != 0 {
 			t.Errorf("a put without a user stored %d rows for user %d, want none", n, userId)
+		}
+	}
+}
+
+func (f *userPreferenceFixture) locale(path string) any {
+	f.t.Helper()
+	code, out := f.do("GET", path, "")
+	if code != http.StatusOK {
+		f.t.Fatalf("GET %s = %d %v", path, code, out)
+	}
+	language, ok := out["language"].(map[string]any)
+	if !ok {
+		f.t.Fatalf("GET %s = %v, want a language object", path, out)
+	}
+	return language["locale"]
+}
+
+func TestUserPreferenceLanguageRoundTrip(t *testing.T) {
+	f := newUserPreferenceFixture(t)
+
+	if got := f.locale("/api/me/preferences"); got != "" {
+		t.Errorf("nothing stored: locale = %v, want the browser default", got)
+	}
+	for _, locale := range []string{"zh-CN", "en", ""} {
+		code, saved := f.do("PUT", "/api/me/preferences/language", `{"locale":"`+locale+`"}`)
+		if code != http.StatusOK || saved["locale"] != locale {
+			t.Fatalf("put %q = %d %v", locale, code, saved)
+		}
+		if got := f.locale("/api/me/preferences"); got != locale {
+			t.Errorf("after putting %q: locale = %v", locale, got)
+		}
+	}
+	if n := f.rows(f.user); n != 1 {
+		t.Errorf("puts left %d rows for the user, want 1", n)
+	}
+
+	if code, out := f.do("PUT", "/api/me/preferences/span-viewer", `{"layout":"flame"}`); code != http.StatusOK {
+		t.Fatalf("span viewer put = %d %v", code, out)
+	}
+	if code, out := f.do("PUT", "/api/me/preferences/language", `{"locale":"zh-CN"}`); code != http.StatusOK {
+		t.Fatalf("language put = %d %v", code, out)
+	}
+	wantSpanViewer(t, "span viewer beside a language", f.spanViewer("/api/me/preferences"), "flame", false, false, false)
+	if got := f.locale("/api/me/preferences?as=" + strconv.Itoa(f.other)); got != "" {
+		t.Errorf("another user: locale = %v, want the browser default", got)
+	}
+}
+
+func TestUserPreferenceLanguageRejectsInvalidInput(t *testing.T) {
+	f := newUserPreferenceFixture(t)
+
+	for name, body := range map[string]string{
+		"unknown locale": `{"locale":"fr"}`,
+		"other case":     `{"locale":"zh-cn"}`,
+	} {
+		if code, out := f.do("PUT", "/api/me/preferences/language", body); code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: got %d %v, want 422", name, code, out)
+		}
+	}
+	if code, out := f.do("PUT", "/api/me/preferences/language", `{"locale":3}`); code != http.StatusBadRequest {
+		t.Errorf("number for a locale: got %d %v, want 400", code, out)
+	}
+	if n := f.rows(f.user); n != 0 {
+		t.Errorf("rejected puts stored %d rows, want none", n)
+	}
+}
+
+func TestUserPreferenceLanguageCorruptStoredValueAnswersBrowserDefault(t *testing.T) {
+	f := newUserPreferenceFixture(t)
+
+	for name, value := range map[string]string{
+		"not json":       `{not json`,
+		"unknown locale": `{"locale":"fr"}`,
+		"not an object":  `"zh-CN"`,
+	} {
+		_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
+			return struct{}{}, transactional.UserPreferenceRepository.Upsert(tx, f.user, languagePreferenceKey, value, ruleTimestamp())
+		})
+		if err != nil {
+			t.Fatalf("store %q: %v", value, err)
+		}
+		if got := f.locale("/api/me/preferences"); got != "" {
+			t.Errorf("%s: locale = %v, want the browser default", name, got)
 		}
 	}
 }

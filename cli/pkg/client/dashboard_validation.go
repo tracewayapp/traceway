@@ -77,6 +77,7 @@ func validateDashboard(raw json.RawMessage) error {
 			Sources []struct {
 				Type        string            `json:"type"`
 				Name        string            `json:"name"`
+				Query       string            `json:"query"`
 				Aggregation string            `json:"aggregation"`
 				TagFilters  map[string]string `json:"tagFilters"`
 				GroupBy     string            `json:"groupBy"`
@@ -87,8 +88,18 @@ func validateDashboard(raw json.RawMessage) error {
 			return fmt.Errorf("widget %d needs config.sources with at least one metric", i+1)
 		}
 		for j, s := range cfg.Sources {
+			if s.Type == "promql" {
+				if w.WidgetType == "rating_bar" || w.WidgetType == "breakdown_table" {
+					return fmt.Errorf("widget %d source %d: %s widgets take metric sources only", i+1, j+1, w.WidgetType)
+				}
+				// The server parses the query; a client only checks there is one.
+				if strings.TrimSpace(s.Query) == "" {
+					return fmt.Errorf("widget %d source %d: a promql source needs a query", i+1, j+1)
+				}
+				continue
+			}
 			if s.Type != "metric" || strings.TrimSpace(s.Name) == "" {
-				return fmt.Errorf("widget %d source %d needs type metric and a name", i+1, j+1)
+				return fmt.Errorf("widget %d source %d needs type metric and a name, or type promql and a query", i+1, j+1)
 			}
 			if s.Aggregation != "" && !slices.Contains(MetricAggregations, s.Aggregation) {
 				return fmt.Errorf("widget %d source %d: unsupported aggregation %q; use one of %s", i+1, j+1, s.Aggregation, strings.Join(MetricAggregations, ", "))

@@ -12,7 +12,8 @@ import (
 )
 
 type metricQueryIn struct {
-	Name        string            `json:"name" jsonschema:"Metric name, e.g. system.cpu.utilization, system.memory.utilization, jvm.memory.used, go.memory.used, browser.web_vital.inp. An OTLP histogram is stored under its own name as a distribution; an explicit-bound one also keeps <name>.avg and <name>.count."`
+	Promql      string            `json:"promql,omitempty" jsonschema:"A PromQL query to evaluate instead of name and aggregation, as a dashboard's PromQL source does, e.g. sum by (host_name) (rate(http_server_requests[5m])). Names work dotted in quotes or with underscores. Pass promql or name, not both; aggregation, group_by and threshold do not apply."`
+	Name        string            `json:"name,omitempty" jsonschema:"Metric name, e.g. system.cpu.utilization, system.memory.utilization, jvm.memory.used, go.memory.used, browser.web_vital.inp. An OTLP histogram is stored under its own name as a distribution; an explicit-bound one also keeps <name>.avg and <name>.count."`
 	Aggregation string            `json:"aggregation,omitempty" jsonschema:"avg (default), sum, count, min, max, rate or last. A distribution metric (browser web vitals, app.* metrics, OTLP histograms) also takes p50, p75, p90, p95, p99 and good_ratio, and not last; the server answers 422 when the metric does not fit the aggregation. Request latency percentiles of endpoints still come from list_endpoints."`
 	TagFilters  map[string]string `json:"tag_filters,omitempty" jsonschema:"Exact-match tag filters, e.g. {host: web-1}."`
 	GroupBy     string            `json:"group_by,omitempty" jsonschema:"Tag key to split the series by; without it the series key is __all__."`
@@ -44,8 +45,15 @@ func (s *server) queryMetrics(ctx context.Context, req *mcp.CallToolRequest, in 
 	}
 	items := make([]client.MetricQueryItem, 0, len(in.Queries))
 	for _, q := range in.Queries {
+		if q.Promql != "" {
+			if q.Name != "" || q.Aggregation != "" || q.GroupBy != "" || q.Threshold != nil {
+				return nil, nil, usageErrf("queries[].promql replaces name, aggregation, group_by and threshold; write them in the query")
+			}
+			items = append(items, client.MetricQueryItem{Type: "promql", Query: q.Promql, TagFilters: q.TagFilters})
+			continue
+		}
 		if q.Name == "" {
-			return nil, nil, usageErrf("queries[].name is required")
+			return nil, nil, usageErrf("queries[].name or queries[].promql is required")
 		}
 		if q.Aggregation != "" && !slices.Contains(client.MetricAggregations, q.Aggregation) {
 			return nil, nil, usageErrf("aggregation must be one of: %s", strings.Join(client.MetricAggregations, ", "))

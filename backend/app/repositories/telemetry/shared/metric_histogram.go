@@ -1,6 +1,8 @@
 package shared
 
 import (
+	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -324,4 +326,114 @@ func DiscoveredHistogramMetrics(keys map[string]map[string]struct{}) []models.Di
 		metrics = append(metrics, models.DiscoveredMetric{Name: name, TagKeys: tagKeys, MetricType: "histogram"})
 	}
 	return metrics
+}
+
+// HistogramGroupSelect asks for one histogram per group per interval, where a group
+// is identified by its exact values of GroupBy, unlike the display keys of Query
+// ("(empty)", values joined by GroupKeySeparator), which two tag sets can share.
+type HistogramGroupSelect struct {
+	Name            string
+	From            time.Time
+	To              time.Time
+	IntervalMinutes int
+	GroupBy         []string
+	// Matchers keep the rows whose tags match all of them, before the busiest
+	// MaxGroups groups are chosen. A missing tag has the empty value.
+	Matchers []TagMatcher
+	// Keep, when set, decides which groups are kept from all of a group's tags. The
+	// embedded backends apply it before choosing the busiest groups; ClickHouse,
+	// which chooses them in SQL, after.
+	Keep      func(tags map[string]string) bool
+	MaxGroups int
+}
+
+type TagMatchType int
+
+const (
+	TagEqual TagMatchType = iota
+	TagNotEqual
+	// TagRegexp is a fully anchored RE2 pattern, as in PromQL.
+	TagRegexp
+	TagNotRegexp
+)
+
+type TagMatcher struct {
+	Key   string
+	Type  TagMatchType
+	Value string
+}
+
+// AnchoredPattern is the pattern a regexp matcher matches the whole value with;
+// Prometheus anchors it the same way and lets . match a newline.
+func (m TagMatcher) AnchoredPattern() string {
+	return "^(?s:" + m.Value + ")$"
+}
+
+// CompileTagMatchers returns a function that applies matchers to a tag set.
+func CompileTagMatchers(matchers []TagMatcher) (func(tags map[string]string) bool, error) {
+	regexps := make([]*regexp.Regexp, len(matchers))
+	for i, m := range matchers {
+		if m.Type == TagRegexp || m.Type == TagNotRegexp {
+			re, err := regexp.Compile(m.AnchoredPattern())
+			if err != nil {
+				return nil, err
+			}
+			regexps[i] = re
+		}
+	}
+	return func(tags map[string]string) bool {
+		for i, m := range matchers {
+			v := tags[m.Key]
+			var ok bool
+			switch m.Type {
+			case TagEqual:
+				ok = v == m.Value
+			case TagNotEqual:
+				ok = v != m.Value
+			case TagRegexp:
+				ok = regexps[i].MatchString(v)
+			case TagNotRegexp:
+				ok = !regexps[i].MatchString(v)
+			}
+			if !ok {
+				return false
+			}
+		}
+		return true
+	}, nil
+}
+
+type HistogramGroup struct {
+	// Tags holds the group's value of every GroupBy key, empty ones included.
+	Tags   map[string]string
+	Points []HistogramSeriesPoint
+}
+
+// HistogramGroupIdentity is a key of a group's values that no other values share.
+func HistogramGroupIdentity(values []string) string {
+	b, _ := json.Marshal(values)
+	return string(b)
+}
+
+// HistogramGroups turns a HistogramSeries keyed by HistogramGroupIdentity into
+// groups, in identity order.
+func HistogramGroups(result map[string][]HistogramSeriesPoint, groupBy []string) []HistogramGroup {
+	identities := make([]string, 0, len(result))
+	for identity := range result {
+		identities = append(identities, identity)
+	}
+	sort.Strings(identities)
+	groups := make([]HistogramGroup, 0, len(identities))
+	for _, identity := range identities {
+		var values []string
+		_ = json.Unmarshal([]byte(identity), &values)
+		tags := make(map[string]string, len(groupBy))
+		for i, key := range groupBy {
+			if i < len(values) {
+				tags[key] = values[i]
+			}
+		}
+		groups = append(groups, HistogramGroup{Tags: tags, Points: result[identity]})
+	}
+	return groups
 }

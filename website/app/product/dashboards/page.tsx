@@ -6,13 +6,14 @@ import { CobaltCall } from "@/components/cobalt-call";
 import { BandOrnaments } from "@/components/band-decor";
 import { DashboardsHero } from "@/components/dashboards/dashboards-hero";
 import { PrDiff } from "@/components/dashboards/pr-diff";
+import { PromqlCompatible } from "@/components/dashboards/promql-compatible";
 import { ApplyToProjects } from "@/components/dashboards/apply-to-projects";
 import { StackDefaults } from "@/components/dashboards/stack-defaults";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
 
 const TITLE = "Dashboards as Code · Traceway";
 const DESCRIPTION =
-  "Every Traceway dashboard is one JSON document: edit it in the UI, keep it in your repository, sync it from CI, apply it to every project and import Grafana dashboards.";
+  "Every Traceway dashboard is one JSON document: edit it in the UI, keep it in your repository, sync it from CI and apply it to every project. PromQL compatible, so Grafana can query it and Grafana dashboards import with their queries.";
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -37,6 +38,7 @@ export default function DashboardsPage() {
           <BandOrnaments />
           <PrDiff />
         </div>
+        <PromqlCompatible />
         <ApplyToProjects />
         <StackDefaults />
       </div>
@@ -65,10 +67,11 @@ export default function DashboardsPage() {
                         <code>schemaVersion</code>, a name, and a{" "}
                         <code>widgets</code> array. Each widget carries its
                         type (line chart, area, stacked area, bar, single
-                        value, gauge, table) and one or more sources: a metric
-                        name, an aggregation, optional tag filters, and an
-                        optional group-by that splits the chart into one
-                        series per tag value. Array order is display order.
+                        value, gauge, table) and one or more sources. A source
+                        is either a metric name with an aggregation, optional
+                        tag filters and an optional group-by that splits the
+                        chart into one series per tag value, or a PromQL
+                        query. Array order is display order.
                       </p>
                     </>
                   ),
@@ -94,8 +97,30 @@ export default function DashboardsPage() {
                   a: "The UI edits the exact same JSON document the API serves. There is no separate representation. If you treat your repo as the source of truth, the next CI upsert brings the dashboard back to the committed state; if you prefer UI-first, just export after editing and commit the result.",
                 },
                 {
+                  q: "Is Traceway PromQL compatible?",
+                  a: (
+                    <>
+                      <p>
+                        Yes. Every project answers the Prometheus HTTP API at{" "}
+                        <code>/api/prometheus/&lt;project id&gt;</code>, and
+                        queries run on the Prometheus engine itself. Add it to
+                        Grafana as a Prometheus data source with a read-only
+                        token, or write PromQL straight into a Traceway widget.
+                      </p>
+                      <p>
+                        OpenTelemetry names work as written with dots or with
+                        underscores, and histograms are native histograms, so{" "}
+                        <code>histogram_quantile()</code> works without{" "}
+                        <code>_bucket</code> series. The API is read-only:
+                        metrics still arrive over OpenTelemetry, not{" "}
+                        <code>remote_write</code>.
+                      </p>
+                    </>
+                  ),
+                },
+                {
                   q: "How faithful is the Grafana import?",
-                  a: "Panels and Prometheus queries are converted on a best-effort basis, and every compromise is reported in the import dialog: rate() approximations, dropped regex matchers, unsupported panel types. You end up with a normal Traceway dashboard you can keep editing, never a black box.",
+                  a: "Prometheus queries are kept as PromQL, so a panel charts what it charted in Grafana. A matcher on one of the Grafana dashboard's own template variables, such as instance=~\"$instance\", is dropped, so the widget shows what the variable's All would, and the import dialog says so. Panel types Traceway has no widget for are reported too. You end up with a normal Traceway dashboard you can keep editing.",
                 },
               ]}
             />

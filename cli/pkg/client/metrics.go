@@ -9,6 +9,9 @@ import (
 
 // MetricQueryItem is one query within a QueryMetricsRequest.
 type MetricQueryItem struct {
+	// Type "promql" evaluates Query instead of reading Name with Aggregation.
+	Type        string            `json:"type,omitempty"`
+	Query       string            `json:"query,omitempty"`
 	Name        string            `json:"name"`
 	Aggregation string            `json:"aggregation,omitempty"`
 	TagFilters  map[string]string `json:"tagFilters,omitempty"`

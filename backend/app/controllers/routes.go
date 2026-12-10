@@ -109,6 +109,19 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.GET("/metrics/discover/org", middleware.UseAppAuth, MetricQueryController.DiscoverOrg)
 	router.PUT("/metrics/registry", middleware.UseAppAuth, middleware.RequireProjectAccess, middleware.RequireWriteAccess, MetricQueryController.UpdateRegistry)
 
+	prometheus := router.Group("/prometheus/:projectId/api/v1", middleware.PrometheusErrors, middleware.PrometheusBasicAuth, middleware.UseAppAuth, middleware.RequireProjectAccess)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		prometheus.Handle(method, "/query", PrometheusAPIController.Query)
+		prometheus.Handle(method, "/query_range", PrometheusAPIController.QueryRange)
+		prometheus.Handle(method, "/series", PrometheusAPIController.Series)
+		prometheus.Handle(method, "/labels", PrometheusAPIController.Labels)
+		prometheus.Handle(method, "/query_exemplars", PrometheusAPIController.QueryExemplars)
+		prometheus.Handle(method, "/format_query", PrometheusAPIController.FormatQuery)
+	}
+	prometheus.GET("/label/:name/values", PrometheusAPIController.LabelValues)
+	prometheus.GET("/metadata", PrometheusAPIController.Metadata)
+	prometheus.GET("/status/buildinfo", PrometheusAPIController.BuildInfo)
+
 	router.GET("/dashboards", middleware.UseAppAuth, middleware.RequireProjectAccess, middleware.Transactional, DashboardsController.List)
 	router.POST("/dashboards", middleware.UseAppAuth, middleware.Transactional, DashboardsController.Create)
 	router.GET("/dashboards/library", middleware.UseAppAuth, middleware.Transactional, DashboardsController.Library)

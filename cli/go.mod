@@ -2,7 +2,7 @@ module github.com/tracewayapp/traceway/cli/v2
 
 go 1.26.2
 
-toolchain go1.26.11
+toolchain go1.27.5
 
 require (
 	github.com/google/jsonschema-go v0.4.3

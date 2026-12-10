@@ -83,6 +83,8 @@ func TestTranslateCommand(t *testing.T) {
 		{"exceptions list --since 7d --search \"<text>\" --include-archived", `list_exceptions {"since": "7d", "search": "<text>", "include_archived": true}`},
 		{"traceway logs query --service checkout-api --min-severity 17 --output json", `query_logs {"service_name": "checkout-api", "min_severity": 17}`},
 		{"traceway metrics query --name system.cpu.utilization --tag state=idle --aggregation min --since 24h", `query_metrics {"since": "24h", "queries": [{"name": "system.cpu.utilization", "tag_filters": {"state": "idle"}, "aggregation": "min"}]}`},
+		{"traceway metrics query --promql 1 --since 1h", `query_metrics {"since": "1h", "queries": [{"promql": "1"}]}`},
+		{"traceway metrics query --name m --threshold 200", `query_metrics {"queries": [{"name": "m", "threshold": 200}]}`},
 		{"traceway-write exceptions archive <hash>... --yes", `archive_exceptions {"hashes": ["<hash>"]}`},
 		{"alerts disable 7", `set_notification_rule_enabled {"id": 7, "enabled": false}`},
 		{"alerts snooze <id> --minutes 60", `snooze_notification_rule {"id": "<id>", "duration_minutes": 60}`},

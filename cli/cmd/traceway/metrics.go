@@ -28,7 +28,8 @@ func newMetricsQueryCmd() *cobra.Command {
 		RunE:  runMetricsQuery,
 	}
 	addTimeRangeFlags(cmd)
-	cmd.Flags().String("name", "", "Metric name (required)")
+	cmd.Flags().String("name", "", "Metric name (this or --promql is required)")
+	cmd.Flags().String("promql", "", "A PromQL query to evaluate instead of a metric and aggregation, as a dashboard's PromQL source does")
 	cmd.Flags().String("aggregation", "avg", "Aggregation: "+strings.Join(client.MetricAggregations, ", ")+". Use percentiles and good_ratio with distribution metrics. Use last with point metrics.")
 	cmd.Flags().Float64("threshold", 0, "good_ratio only: the share of observations at or under this value (rated web vitals have a default)")
 	cmd.Flags().Bool("whole-range", false, "One value per series for the whole range, as an alert over that window computes it, instead of a time series")
@@ -52,9 +53,19 @@ func runMetricsQuery(cmd *cobra.Command, _ []string) error {
 	}
 
 	name, _ := cmd.Flags().GetString("name")
-	if name == "" {
-		return renderUsageError(cmd.ErrOrStderr(), mode, "--name is required",
-			"traceway metrics query --name <metric-name>")
+	promql, _ := cmd.Flags().GetString("promql")
+	promql = strings.TrimSpace(promql)
+	if (name == "") == (promql == "") {
+		return renderUsageError(cmd.ErrOrStderr(), mode, "pass --name or --promql",
+			appdir.Binary+" metrics query --name <metric-name>  or  "+appdir.Binary+" metrics query --promql '<query>'")
+	}
+	if promql != "" {
+		for _, flag := range []string{"aggregation", "threshold", "group-by"} {
+			if cmd.Flags().Changed(flag) {
+				return renderUsageError(cmd.ErrOrStderr(), mode, "--"+flag+" does not apply to --promql: write it in the query",
+					appdir.Binary+" metrics query --promql 'sum by (host_name) (rate(http_server_requests[5m]))'")
+			}
+		}
 	}
 	agg, _ := cmd.Flags().GetString("aggregation")
 	if err := validateEnumFlag("--aggregation", agg, client.MetricAggregations); err != nil {
@@ -86,9 +97,7 @@ func runMetricsQuery(cmd *cobra.Command, _ []string) error {
 		TimeRange:       tr,
 		IntervalMinutes: intervalMin,
 		WholeRange:      wholeRange,
-		Queries: []client.MetricQueryItem{
-			{Name: name, Aggregation: agg, TagFilters: tagFilters, GroupBy: groupBy, Threshold: threshold},
-		},
+		Queries:         []client.MetricQueryItem{metricQueryItem(name, promql, agg, tagFilters, groupBy, threshold)},
 	})
 	if err != nil {
 		return renderAPIError(cmd.ErrOrStderr(), mode, err, false)
@@ -144,4 +153,11 @@ func parseTagFilters(in []string) (map[string]string, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+func metricQueryItem(name, promql, agg string, tagFilters map[string]string, groupBy string, threshold *float64) client.MetricQueryItem {
+	if promql != "" {
+		return client.MetricQueryItem{Type: "promql", Query: promql, TagFilters: tagFilters}
+	}
+	return client.MetricQueryItem{Name: name, Aggregation: agg, TagFilters: tagFilters, GroupBy: groupBy, Threshold: threshold}
 }

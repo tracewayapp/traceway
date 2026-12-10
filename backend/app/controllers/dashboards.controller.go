@@ -102,10 +102,16 @@ func validateDashboardName(name string) (string, string) {
 	return name, ""
 }
 
-func validateWidgetConfig(raw json.RawMessage) string {
+// metricOnlyWidgetTypes read a distribution's buckets per group, which a PromQL
+// result does not have.
+var metricOnlyWidgetTypes = map[string]bool{"rating_bar": true, "breakdown_table": true}
+
+func validateWidgetConfig(widgetType string, raw json.RawMessage) string {
 	var cfg struct {
 		Sources []struct {
-			Name string `json:"name"`
+			Type  string `json:"type"`
+			Name  string `json:"name"`
+			Query string `json:"query"`
 		} `json:"sources"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
@@ -113,9 +119,18 @@ func validateWidgetConfig(raw json.RawMessage) string {
 	}
 	hasMetric := false
 	for _, s := range cfg.Sources {
+		if s.Type == MetricSourcePromQL {
+			if metricOnlyWidgetTypes[widgetType] {
+				return "Rating Bar and Breakdown Table widgets take metric sources only."
+			}
+			if msg := validPromQLSource(s.Query); msg != "" {
+				return msg
+			}
+			hasMetric = true
+			continue
+		}
 		if strings.TrimSpace(s.Name) != "" {
 			hasMetric = true
-			break
 		}
 	}
 	if !hasMetric {
@@ -147,7 +162,7 @@ func validateDefinitionWidgets(def *models.DashboardDefinition) string {
 		if len(w.Config) > dashboardsvc.MaxWidgetConfigBytes {
 			return "Widget configuration is too large."
 		}
-		if msg := validateWidgetConfig(w.Config); msg != "" {
+		if msg := validateWidgetConfig(w.WidgetType, w.Config); msg != "" {
 			return msg
 		}
 	}

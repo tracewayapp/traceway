@@ -60,6 +60,15 @@ func validateMetricQuery(req *MetricQueryRequest) string {
 		if len(q.TagFilters) > metricQueryMaxTagFilters {
 			return fmt.Sprintf("a maximum of %d tag filters can be applied per query", metricQueryMaxTagFilters)
 		}
+		if q.Type == MetricSourcePromQL {
+			if msg := validPromQLSource(q.Query); msg != "" {
+				return msg
+			}
+			continue
+		}
+		if q.Name == "" {
+			return "every query needs a metric name"
+		}
 		if q.Aggregation != "" && !pointAggregations[q.Aggregation] && !shared.IsHistogramOnlyAggregation(q.Aggregation) {
 			return fmt.Sprintf("unknown aggregation %q; use one of avg, min, max, sum, count, last, rate, p50, p75, p90, p95, p99, good_ratio", q.Aggregation)
 		}
@@ -181,10 +190,16 @@ type MetricQueryRequest struct {
 	// time series: what a stat, a rating bar or a breakdown table shows. A percentile
 	// of the range cannot be put together from the percentiles of its buckets.
 	WholeRange bool `json:"wholeRange,omitempty"`
+	// hideQueryText leaves a PromQL source's query out of its result, for viewers
+	// of a shared dashboard.
+	hideQueryText bool
 }
 
 type MetricQueryItem struct {
-	Name        string            `json:"name" binding:"required"`
+	// Type MetricSourcePromQL evaluates Query; any other reads the metric Name.
+	Type        string            `json:"type,omitempty"`
+	Query       string            `json:"query,omitempty"`
+	Name        string            `json:"name"`
 	Aggregation string            `json:"aggregation"`
 	TagFilters  map[string]string `json:"tagFilters"`
 	GroupBy     string            `json:"groupBy"`
@@ -233,10 +248,8 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 	unitMap := make(map[string]string)
 	histogramMetrics := make(map[string]bool)
 	registered := make(map[string]bool)
-	registry, regErr := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) ([]*models.MetricRegistry, error) {
-		return transactional.MetricRegistryRepository.FindByProject(tx, projectId)
-	})
-	if regErr != nil {
+	registry, regErr := loadMetricRegistry(queryCtx, projectId)
+	if regErr != nil && queryCtx.Err() == nil {
 		traceway.CaptureException(fmt.Errorf("failed to load metric registry for query: %w", regErr))
 	}
 	if regErr == nil {
@@ -251,6 +264,28 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 
 	var results []MetricQueryResult
 	for _, q := range req.Queries {
+		if q.Type == MetricSourcePromQL {
+			spanCtx, span := traceway.StartSpan(queryCtx, "query promql")
+			series, truncated, status, problem, err := queryPromQLSeries(spanCtx, projectId, q, req, registryCounters(registry))
+			span.End()
+			if err != nil {
+				ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to evaluate PromQL %q: %w", q.Query, err))
+				return
+			}
+			if problem != "" {
+				if req.hideQueryText && status == http.StatusUnprocessableEntity {
+					problem = "This widget's query could not be evaluated."
+				}
+				ctx.JSON(status, gin.H{"error": problem})
+				return
+			}
+			name := q.Query
+			if req.hideQueryText {
+				name = "PromQL"
+			}
+			results = append(results, MetricQueryResult{Name: name, Series: series, TruncatedGroups: truncated})
+			continue
+		}
 		agg := q.Aggregation
 		if agg == "" {
 			agg = "avg"

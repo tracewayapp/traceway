@@ -102,7 +102,8 @@ export default function MetricsPage() {
             bullets={[
               "One dashboard, applied across projects",
               "Template marketplace: OTel host agent, Go runtime, ClickHouse, DuckDB",
-              "Import existing Grafana dashboards",
+              "PromQL in widgets, and a Prometheus API for Grafana",
+              "Import existing Grafana dashboards with their queries",
               "Search and add anything with ⌘K",
             ]}
             image={{ src: "/images/metrics-dashboards.png", alt: "Traceway dashboards" }}
@@ -169,6 +170,24 @@ export default function MetricsPage() {
                 {
                   q: "Do custom metrics count toward my event limit?",
                   a: "No. Metrics are included at no additional event cost. Only issues, HTTP requests, and background tasks count toward your event limit. This means you can emit thousands of custom metrics without worrying about billing.",
+                },
+                {
+                  q: "Can I query metrics with PromQL or from Grafana?",
+                  a: (
+                    <>
+                      <p>
+                        Yes. Each project answers the Prometheus HTTP API, so
+                        Grafana can add it as a Prometheus data source with a
+                        read-only token, and any dashboard widget can take a
+                        PromQL query instead of a metric. Queries run on the
+                        Prometheus engine over the same OpenTelemetry metrics,
+                        with nothing to send twice.{" "}
+                        <Link href="https://docs.tracewayapp.com/learn/promql" style={{ color: "var(--a2)", textDecoration: "underline" }}>
+                          How to connect Grafana
+                        </Link>
+                      </p>
+                    </>
+                  ),
                 },
                 {
                   q: "Can I query metrics by tag or dimension?",

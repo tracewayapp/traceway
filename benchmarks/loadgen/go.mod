@@ -2,7 +2,7 @@ module bench-loadgen
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.27.5
 
 require (
 	go.opentelemetry.io/proto/otlp v1.5.0

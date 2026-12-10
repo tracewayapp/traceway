@@ -186,3 +186,35 @@ func TestMetricsQuery_thresholdNeedsGoodRatio(t *testing.T) {
 		t.Fatalf("expected a usage error naming good_ratio, got err=%v stderr=%s", err, stderr.String())
 	}
 }
+
+func TestMetricsQuery_promql(t *testing.T) {
+	var body map[string]any
+	srv := newTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"results":[{"name":"sum(up)","unit":"","series":{"__all__":[{"timestamp":"2026-05-13T12:00:00Z","value":3}]}}]}`))
+	}))
+	defer srv.Close()
+	seedSessionFor(t, srv.URL)
+
+	if _, _, err := runCmd(t, "", "metrics", "query", "--promql", "sum(up)", "--output", "json"); err != nil {
+		t.Fatal(err)
+	}
+	q := body["queries"].([]any)[0].(map[string]any)
+	if q["type"] != "promql" || q["query"] != "sum(up)" || q["aggregation"] != nil {
+		t.Fatalf("sent %v", q)
+	}
+
+	_, stderr, err := runCmd(t, "", "metrics", "query", "--promql", "sum(up)", "--group-by", "host", "--output", "json")
+	if err == nil || !strings.Contains(stderr.String(), "does not apply to --promql") {
+		t.Fatalf("expected a usage error: %v %s", err, stderr.String())
+	}
+
+	body = nil
+	if _, _, err := runCmd(t, "", "metrics", "query", "--name", "queue.depth", "--promql", " ", "--output", "json"); err != nil {
+		t.Fatal(err)
+	}
+	q = body["queries"].([]any)[0].(map[string]any)
+	if q["type"] == "promql" || q["name"] != "queue.depth" {
+		t.Fatalf("a blank --promql must be treated as absent, sent %v", q)
+	}
+}

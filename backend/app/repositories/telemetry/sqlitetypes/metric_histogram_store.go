@@ -154,6 +154,73 @@ func (s *HistogramStore) Query(ctx context.Context, projectId uuid.UUID, name st
 	return result, series.Truncated, nil
 }
 
+// QueryGroups is Query with exact group identities, and with the matchers and Keep
+// applied before the busiest groups are chosen. Equality matchers are pushed down to
+// SQL, the others are applied to each distinct dims object once.
+func (s *HistogramStore) QueryGroups(ctx context.Context, projectId uuid.UUID, sel shared.HistogramGroupSelect) ([]shared.HistogramGroup, bool, error) {
+	equal := map[string]string{}
+	var rest []shared.TagMatcher
+	for _, m := range sel.Matchers {
+		if _, dup := equal[m.Key]; m.Type == shared.TagEqual && !dup {
+			equal[m.Key] = m.Value
+		} else {
+			rest = append(rest, m)
+		}
+	}
+	matches, err := shared.CompileTagMatchers(rest)
+	if err != nil {
+		return nil, false, err
+	}
+	filter, filterArgs := s.filterClause(equal)
+	args := append([]any{projectId.String(), sel.Name, s.TimeArg(sel.From), s.TimeArg(sel.To)}, filterArgs...)
+	rows, err := db.TelemetryDB.QueryContext(ctx,
+		"SELECT grain_seconds, "+histogramColumns+" FROM metric_histograms WHERE project_id = ? AND name = ? AND recorded_at >= ? AND recorded_at <= ?"+filter, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+
+	type kept struct {
+		identity string
+		ok       bool
+	}
+	seen := map[string]kept{}
+	series := shared.NewHistogramSeries(sel.IntervalMinutes, sel.GroupBy, sel.MaxGroups)
+	for rows.Next() {
+		var recordedAt SQLiteTime
+		var dims, buckets string
+		var grain int
+		h := &shared.Histogram{}
+		if err := rows.Scan(append([]any{&grain}, scanHistogram(&recordedAt, &dims, h, &buckets)...)...); err != nil {
+			return nil, false, err
+		}
+		group, ok := seen[dims]
+		if !ok {
+			decoded := decodeDims(dims)
+			values := make([]string, len(sel.GroupBy))
+			tags := make(map[string]string, len(sel.GroupBy))
+			for i, key := range sel.GroupBy {
+				values[i] = decoded[key]
+				tags[key] = decoded[key]
+			}
+			group = kept{identity: shared.HistogramGroupIdentity(values), ok: matches(decoded) && (sel.Keep == nil || sel.Keep(tags))}
+			seen[dims] = group
+		}
+		if !group.ok {
+			continue
+		}
+		if h.Buckets, err = shared.DecodeBuckets(buckets); err != nil {
+			return nil, false, fmt.Errorf("metric_histograms buckets: %w", err)
+		}
+		series.AddGrain(recordedAt.Time, group.identity, h, grain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	result := series.Result()
+	return shared.HistogramGroups(result, sel.GroupBy), series.Truncated, nil
+}
+
 // Discover lists the histogram metrics of a project with the dimension keys they carry.
 func (s *HistogramStore) Discover(ctx context.Context, projectId uuid.UUID, from, to time.Time) ([]models.DiscoveredMetric, error) {
 	rows, err := db.TelemetryDB.QueryContext(ctx,

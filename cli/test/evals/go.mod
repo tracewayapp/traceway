@@ -2,7 +2,7 @@ module github.com/tracewayapp/traceway/cli/test/evals
 
 go 1.26.2
 
-toolchain go1.26.11
+toolchain go1.27.5
 
 require (
 	github.com/google/uuid v1.6.0

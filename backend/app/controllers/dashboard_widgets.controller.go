@@ -39,7 +39,7 @@ func (c *dashboardsController) AddWidget(ctx *gin.Context) {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Widget configuration is too large."})
 		return
 	}
-	if msg := validateWidgetConfig(req.Config); msg != "" {
+	if msg := validateWidgetConfig(strings.TrimSpace(req.WidgetType), req.Config); msg != "" {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg})
 		return
 	}
@@ -106,7 +106,7 @@ func (c *dashboardsController) UpdateWidget(ctx *gin.Context) {
 			ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Widget configuration is too large."})
 			return
 		}
-		if msg := validateWidgetConfig(req.Config); msg != "" {
+		if msg := validateWidgetConfig(strings.TrimSpace(req.WidgetType), req.Config); msg != "" {
 			ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg})
 			return
 		}
@@ -139,6 +139,13 @@ func (c *dashboardsController) UpdateWidget(ctx *gin.Context) {
 		return
 	}
 
+	if req.Config == nil && req.WidgetType != def.Widgets[index].WidgetType {
+		// The stored sources must suit the new type, as a rating bar takes no PromQL.
+		if msg := validateWidgetConfig(req.WidgetType, def.Widgets[index].Config); msg != "" {
+			ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg})
+			return
+		}
+	}
 	def.Widgets[index].Title = req.Title
 	def.Widgets[index].WidgetType = req.WidgetType
 	if req.Config != nil {

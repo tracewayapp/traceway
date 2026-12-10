@@ -90,3 +90,29 @@ export function breakdownRows(
 		.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
 		.slice(0, Math.max(1, limit));
 }
+
+export function isPromQLSource(source: DashboardWidgetSource | undefined): boolean {
+	return source?.type === 'promql';
+}
+
+/** Widgets that read a distribution's buckets per group, which a PromQL result does not have. */
+export const METRIC_ONLY_WIDGETS = ['rating_bar', 'breakdown_table'];
+
+/** Whether saving would lose a written PromQL query, because the widget takes metric sources only. */
+export function dropsPromQLQuery(widgetType: string, sources: DashboardWidgetSource[]): boolean {
+	return (
+		METRIC_ONLY_WIDGETS.includes(widgetType) &&
+		sources.some((s) => isPromQLSource(s) && !!s.query?.trim())
+	);
+}
+
+/** The legend text of one series of a PromQL result, as Grafana writes it: the metric name, then its other labels in braces. */
+export function promqlSeriesLabel(key: string): string {
+	if (key === '__all__') return '';
+	if (!key.startsWith('{') || !key.endsWith('}')) return key;
+	const inner = key.slice(1, -1);
+	const name = /(?:^|, )__name__="((?:[^"\\]|\\.)*)"/.exec(inner);
+	if (!name) return inner;
+	const rest = inner.replace(name[0], '').replace(/^, /, '');
+	return rest ? `${name[1]}{${rest}}` : name[1];
+}

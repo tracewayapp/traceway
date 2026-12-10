@@ -45,7 +45,7 @@ Tags come from the data-point attributes you pass when recording a value, plus t
 
 Server metrics also drive the Servers page of the [Organization Overview](/learn/organization-overview), which reads `system.cpu.utilization`, `system.memory.utilization`, `system.filesystem.utilization` and `system.network.io` per `server_name`.
 
-Metrics are visualized on [Dashboards](/learn/dashboards): organization-owned, JSON-defined tabs of chart widgets that you can apply to any of your projects, install from the built-in template marketplace (host metrics, Go runtime, Traceway self-monitoring), or import from Grafana.
+Metrics are visualized on [Dashboards](/learn/dashboards): organization-owned, JSON-defined tabs of chart widgets that you can apply to any of your projects, install from the built-in template marketplace (host metrics, Go runtime, Traceway self-monitoring), or import from Grafana. A widget can chart a PromQL query instead of a single metric.
 
 <img src="/dashboards/dashboards-page.png" alt="Dashboards page" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
@@ -67,11 +67,15 @@ This keeps queries fast regardless of the time window.
 ## Creating Your First Dashboard
 
 1. **Open the Dashboards page** and press <kbd>⌘K</kbd> (or click **Add or find dashboards...**) to install a template, pick up a dashboard from another project, or create a blank one
-2. **Add a widget**: Click **Add Metric Widget**, pick a metric from the dropdown, choose an aggregation, and optionally add tag filters or a group-by
+2. **Add a widget**: Click **Add Metric Widget**, pick a metric from the dropdown, choose an aggregation, and optionally add tag filters or a group-by. To chart a ratio, a sum across metrics or anything else one metric and aggregation cannot express, switch the source to **PromQL** and write a query instead
 3. **Adjust the time range**: Use the preset buttons or select a custom range to see the data window you need
 4. **Interact**: Hover over data points for exact values, drag-select a region to zoom in, and use the widget menu to move, edit, or delete widgets
 
 See [Dashboards](/learn/dashboards) for applying dashboards across projects, editing them as JSON, and importing from Grafana.
+
+## Querying with PromQL
+
+Traceway is PromQL compatible. Every project answers the Prometheus HTTP API, so Grafana can add it as a Prometheus data source, and any tool that speaks to Prometheus can query it. Queries run on the Prometheus engine over the metrics described on this page: OpenTelemetry names work with dots or underscores, and histograms are native histograms that `histogram_quantile()` reads. See [PromQL and Grafana](/learn/promql) to connect Grafana and for the details.
 
 ## Host-level metrics
 

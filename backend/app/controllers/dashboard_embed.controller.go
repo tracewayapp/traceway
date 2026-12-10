@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/gin-gonic/gin"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
@@ -69,6 +71,11 @@ func validateEmbedView(view *services.DashboardEmbedView, timeframes []string) s
 	for key, value := range view.TagFilters {
 		if key == "" || value == "" {
 			return "tag filters need a non-empty tag and value"
+		}
+		// PromQL reads __name__ as the metric name, so the filter would pick a metric
+		// instead of restricting by a tag.
+		if key == model.MetricNameLabel {
+			return fmt.Sprintf("%s cannot be a tag filter", model.MetricNameLabel)
 		}
 	}
 	return ""
@@ -243,6 +250,8 @@ func (c *dashboardsController) GetEmbed(ctx *gin.Context) {
 // metric, saved filters and threshold) stays on the server, which runs the query:
 // a saved filter can name an account other than the viewer's.
 type embedWidgetSource struct {
+	// Type tells the page how to label a PromQL source's series; the query is not sent.
+	Type        string `json:"type,omitempty"`
 	Aggregation string `json:"aggregation,omitempty"`
 	GroupBy     string `json:"groupBy,omitempty"`
 	Label       string `json:"label,omitempty"`
@@ -307,12 +316,17 @@ func embedWidgetQuery(widget models.DashboardWidget, view services.DashboardEmbe
 	if err := json.Unmarshal(widget.Config, &config); err != nil {
 		return MetricQueryRequest{}, err
 	}
-	req := MetricQueryRequest{From: view.From, To: view.To, Queries: config.Sources}
+	req := MetricQueryRequest{From: view.From, To: view.To, Queries: config.Sources, hideQueryText: true}
 	if len(req.Queries) == 0 {
 		return req, nil
 	}
 	for i := range req.Queries {
 		q := &req.Queries[i]
+		if q.Type == MetricSourcePromQL {
+			// The dashboard page sends a PromQL source with the scope filters only;
+			// its matchers are its filters.
+			q.TagFilters = nil
+		}
 		if q.TagFilters == nil && len(view.TagFilters) > 0 {
 			q.TagFilters = make(map[string]string)
 		}

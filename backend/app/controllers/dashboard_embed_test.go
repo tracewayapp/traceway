@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/google/uuid"
+	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
@@ -287,8 +290,14 @@ func TestEmbedWidgetQueryMatchesTheDashboardPage(t *testing.T) {
 			}
 		}
 	}
+	promql := models.DashboardWidget{WidgetType: "line_chart", Config: json.RawMessage(`{"sources":[{"type":"promql","query":"sum(rate(x[5m]))","label":"Rate"}]}`)}
+	req, err := embedWidgetQuery(promql, view)
+	if err != nil || len(req.Queries) != 1 || req.Queries[0].Type != MetricSourcePromQL || req.Queries[0].Query != "sum(rate(x[5m]))" ||
+		req.Queries[0].TagFilters["account"] != "one" || !req.hideQueryText {
+		t.Fatalf("a PromQL source runs on the server with the signed filters, its text hidden: %+v (%v)", req, err)
+	}
 	saved := models.DashboardWidget{WidgetType: "line_chart", Config: json.RawMessage(`{"sources":[{"name":"a","tagFilters":{"account":"two","state":"paid"}}]}`)}
-	req, err := embedWidgetQuery(saved, view)
+	req, err = embedWidgetQuery(saved, view)
 	if err != nil || req.Queries[0].TagFilters["account"] != "one" || req.Queries[0].TagFilters["state"] != "paid" {
 		t.Fatalf("signed filter must win over a saved one: %+v (%v)", req, err)
 	}
@@ -303,7 +312,7 @@ func TestEmbedWidgetsKeepOnlyWhatThePageDraws(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"sources":[{"aggregation":"p95","groupBy":"region","label":"Checkout","complement":true}],"thresholds":[{"value":1,"color":"red"}],"unit":"ms"}`
+	want := `{"sources":[{"type":"metric","aggregation":"p95","groupBy":"region","label":"Checkout","complement":true}],"thresholds":[{"value":1,"color":"red"}],"unit":"ms"}`
 	if string(shown[0].Config) != want || shown[0].Title != "Checkout" || string(shown[1].Config) != `{}` {
 		t.Fatalf("shown widgets: %s, %s", shown[0].Config, shown[1].Config)
 	}
@@ -330,5 +339,63 @@ func TestEmbeddedDashboardReadsAreRateLimited(t *testing.T) {
 		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
 			t.Fatalf("GET %s past the limit: %d", tc.path, rec.Code)
 		}
+	}
+}
+
+func TestEmbedPromQLSourceIgnoresStoredTagFilters(t *testing.T) {
+	view := services.DashboardEmbedView{TagFilters: map[string]string{"account": "one"}}
+	widget := models.DashboardWidget{WidgetType: "line_chart", Config: json.RawMessage(`{"sources":[{"type":"promql","query":"sum(x)","tagFilters":{"state":"paid"}}]}`)}
+	req, err := embedWidgetQuery(widget, view)
+	if err != nil || len(req.Queries) != 1 || req.Queries[0].TagFilters["state"] != "" || req.Queries[0].TagFilters["account"] != "one" {
+		t.Fatalf("the dashboard page sends a PromQL source with the scope filters only: %+v (%v)", req, err)
+	}
+}
+
+func TestSharedPromQLSeriesAreNamedByTheLabelsThatVary(t *testing.T) {
+	series := map[string][]models.TimeSeriesPoint{}
+	lsets := map[string]labels.Labels{}
+	for _, lset := range []labels.Labels{
+		labels.FromStrings("__name__", "http_requests", "account", "acme", "host", "a"),
+		labels.FromStrings("__name__", "http_requests", "account", "acme", "host", "b", "zone", "eu"),
+	} {
+		key := promSeriesKey(lset)
+		series[key] = []models.TimeSeriesPoint{{Value: 1}}
+		lsets[key] = lset
+	}
+	got := keyByVaryingLabels(series, lsets)
+	if _, ok := got[`{host="a"}`]; !ok || len(got) != 2 {
+		t.Fatalf("got %v", got)
+	}
+	if _, ok := got[`{host="b", zone="eu"}`]; !ok {
+		t.Fatalf("got %v", got)
+	}
+	one := map[string][]models.TimeSeriesPoint{promSeriesKey(lsets[`{__name__="http_requests", account="acme", host="a"}`]): {{Value: 1}}}
+	if got := keyByVaryingLabels(one, lsets); got["__all__"] == nil {
+		t.Fatalf("a single series shows none of its labels: %v", got)
+	}
+}
+
+func TestChangingAWidgetTypeChecksItsStoredSources(t *testing.T) {
+	f := setupAgentFixture(t)
+	_, _, session := f.member(t, "widget-editor@example.com", "user")
+	doc := json.RawMessage(`{"schemaVersion":1,"name":"PromQL","widgets":[{"id":"rate","title":"Rate","widgetType":"line_chart","config":{"sources":[{"type":"promql","query":"sum(up)"}]}}]}`)
+	rec := f.do(t, session, http.MethodPost, "/api/dashboards/import?projectId="+f.project.Id.String(), map[string]any{"data": doc})
+	var imported struct{ Dashboards []DashboardListItem }
+	if err := json.Unmarshal(rec.Body.Bytes(), &imported); rec.Code != 201 || err != nil || len(imported.Dashboards) != 1 {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body)
+	}
+	path := "/api/dashboards/" + itoa(imported.Dashboards[0].Id) + "/widgets/rate?projectId=" + f.project.Id.String()
+	if rec := f.do(t, session, http.MethodPut, path, map[string]any{"title": "Rate", "widgetType": "rating_bar"}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "metric sources only") {
+		t.Fatalf("a rating bar must not keep a PromQL source: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(t, session, http.MethodPut, path, map[string]any{"title": "Renamed", "widgetType": "line_chart"}); rec.Code != http.StatusOK {
+		t.Fatalf("a rename keeps the type: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAnEmbedCannotFilterOnTheMetricName(t *testing.T) {
+	view := services.DashboardEmbedView{TagFilters: map[string]string{model.MetricNameLabel: "secret"}}
+	if msg := validateEmbedView(&view, nil); !strings.Contains(msg, "__name__") {
+		t.Fatalf("got %q", msg)
 	}
 }

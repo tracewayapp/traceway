@@ -14,6 +14,10 @@ import (
 // instances add up bucket by bucket.
 const HistogramScale = 3
 
+// HistogramZeroThreshold is the width of the zero bucket: observations at or under
+// it are counted in Zero.
+const HistogramZeroThreshold = histogramZeroThreshold
+
 const (
 	histogramBucketsPerDoubling = 1 << HistogramScale
 	histogramZeroThreshold      = 1e-6

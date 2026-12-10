@@ -31,7 +31,12 @@ const DOC = [
   '      "id": "w_b2e4d610",',
   '      "title": "Orders per second",',
   '      "widgetType": "single_value",',
-  '      "config": { "sources": [{ "type": "metric", "name": "orders.created", "aggregation": "rate" }] }',
+  '      "config": {',
+  '        "sources": [{',
+  '          "type": "promql",',
+  '          "query": "sum(rate(orders_created[$__rate_interval]))"',
+  "        }]",
+  "      }",
   "    }",
   "  ]",
   "}",
@@ -86,8 +91,8 @@ export function DashboardsHero() {
             Every dashboard is one JSON file <em>you can edit, share and keep in git.</em>
           </h1>
           <p className="hero-sub">
-            Build it in the UI or edit the JSON directly. Share it with every project, send a read-only link, and
-            commit the file next to your code.
+            Build it in the UI or edit the JSON directly, with metrics or PromQL. Share it with every project, send a
+            read-only link, and commit the file next to your code.
           </p>
           <div className="hero-cta-row">
             <Link href="https://cloud.tracewayapp.com/register" className="btn btn-accent">
@@ -97,7 +102,7 @@ export function DashboardsHero() {
               How dashboards as code work
             </Link>
           </div>
-          <p className="mt-6 font-mono text-[12px] text-fg-3">Replaces Grafana Cloud</p>
+          <p className="mt-6 font-mono text-[12px] text-fg-3">Replaces Grafana Cloud · PromQL compatible</p>
         </div>
         <div className="min-w-0">
           <FileWindow />

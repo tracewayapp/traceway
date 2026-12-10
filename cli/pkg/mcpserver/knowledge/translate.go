@@ -484,7 +484,7 @@ func translateMetricsQuery(rest []string) (string, bool) {
 		i++
 		value := rest[i]
 		switch name {
-		case "name", "aggregation", "group-by", "threshold":
+		case "name", "aggregation", "group-by", "threshold", "promql":
 			query.set(strings.ReplaceAll(name, "-", "_"), renderValue(value))
 		case "tag":
 			k, v, found := strings.Cut(value, "=")

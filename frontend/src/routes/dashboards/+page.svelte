@@ -1662,8 +1662,8 @@
 		<AlertDialog.Header>
 			<AlertDialog.Title>Import from Grafana</AlertDialog.Title>
 			<AlertDialog.Description>
-				Paste a Grafana dashboard JSON export. Panels and Prometheus queries are converted on a
-				best-effort basis.
+				Paste a Grafana dashboard JSON export. Panels are converted on a best-effort basis, and
+				Prometheus queries are kept as PromQL.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<ErrorAlert error={grafanaError} />

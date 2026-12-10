@@ -33,7 +33,7 @@ type discoverMetricsIn struct {
 }
 type importDashboardsIn struct {
 	projectIn
-	Data map[string]any `json:"data" jsonschema:"Dashboard document with schemaVersion 1, name, optional description and widgets; or bundle with schemaVersion 1 and dashboards array. Widgets have id, title, widgetType and config.sources (type metric, name, aggregation, optional tagFilters/groupBy/label/complement)."`
+	Data map[string]any `json:"data" jsonschema:"Dashboard document with schemaVersion 1, name, optional description and widgets; or bundle with schemaVersion 1 and dashboards array. Widgets have id, title, widgetType and config.sources (type metric, name, aggregation, optional tagFilters/groupBy/label/complement; or type promql with a PromQL query and optional label/complement)."`
 	Mode string         `json:"mode,omitempty" jsonschema:"create (default) or upsert. Upsert replaces organization-wide matching names."`
 }
 

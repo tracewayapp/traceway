@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	promqlSeriesLabel,
 	breakdownRows,
 	isDistributionAggregation,
 	needsWholeRange,
@@ -83,5 +84,19 @@ describe('breakdownRows of a counter', () => {
 		expect(isAdditiveAggregation('count')).toBe(true);
 		expect(isAdditiveAggregation('p75')).toBe(false);
 		expect(isAdditiveAggregation(undefined)).toBe(false);
+	});
+});
+
+describe('promqlSeriesLabel', () => {
+	it('names a series by its labels', () => {
+		expect(promqlSeriesLabel('{host_name="a", state="idle"}')).toBe('host_name="a", state="idle"');
+		expect(promqlSeriesLabel('__all__')).toBe('');
+	});
+
+	it('puts the metric name in front of the other labels, as Grafana does', () => {
+		expect(promqlSeriesLabel('{__name__="node_load1", instance="web-1"}')).toBe(
+			'node_load1{instance="web-1"}'
+		);
+		expect(promqlSeriesLabel('{__name__="http.server.requests"}')).toBe('http.server.requests');
 	});
 });

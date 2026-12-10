@@ -14,6 +14,8 @@
 		isDistributionAggregation,
 		needsWholeRange,
 		isAdditiveAggregation,
+		isPromQLSource,
+		promqlSeriesLabel,
 		ratingShares,
 		type BreakdownRow,
 		type RatingShare
@@ -159,16 +161,20 @@
 			const newSeries: Array<{ key: string; data: MetricTrendPoint[]; color: string }> = [];
 			let colorIdx = 0;
 
-			const queries = sources.map((s: DashboardWidgetSource) => ({
-				name: s.name,
-				aggregation: s.aggregation || 'avg',
-				tagFilters: { ...(s.tagFilters ?? {}), ...scopeTagFilters },
-				groupBy: s.groupBy,
-				threshold: s.threshold
-			}));
+			const queries = sources.map((s: DashboardWidgetSource) =>
+				isPromQLSource(s)
+					? { type: 'promql', query: s.query ?? '', tagFilters: { ...scopeTagFilters } }
+					: {
+							name: s.name,
+							aggregation: s.aggregation || 'avg',
+							tagFilters: { ...(s.tagFilters ?? {}), ...scopeTagFilters },
+							groupBy: s.groupBy,
+							threshold: s.threshold
+						}
+			);
 			const wholeRange = needsWholeRange(widget.widgetType, sources);
 			// A breakdown ranks by how many observations a group has, which is a second query.
-			const additive = isAdditiveAggregation(queries[0]?.aggregation);
+			const additive = isAdditiveAggregation(sources[0]?.aggregation || 'avg');
 			if (widget.widgetType === 'breakdown_table') {
 				queries.splice(1, queries.length - 1);
 				if (!additive) queries.push({ ...queries[0], aggregation: 'count' });
@@ -205,10 +211,17 @@
 			const usedKeys = new SvelteSet<string>();
 			for (const [idx, result] of response.results.entries()) {
 				if (result.unit) units.add(result.unit);
-				const baseName = sources[idx]?.label?.trim() || result.name;
+				const promql = isPromQLSource(sources[idx]);
+				const customLabel = sources[idx]?.label?.trim();
+				const baseName = customLabel || result.name;
 				const complement = sources[idx]?.complement === true;
+				const multiple = Object.keys(result.series).length > 1;
 				for (const [key, points] of Object.entries(result.series)) {
-					const label = Object.keys(result.series).length > 1 ? `${baseName} (${key})` : baseName;
+					// A PromQL series is named by its labels, as Grafana's legend does.
+					const seriesLabel = promql ? promqlSeriesLabel(key) : key;
+					let label = multiple ? `${baseName} (${seriesLabel})` : baseName;
+					if (promql && !customLabel) label = seriesLabel || result.name;
+					else if (promql && multiple && !seriesLabel) label = baseName;
 					let uniqueKey = label;
 					for (let n = 2; usedKeys.has(uniqueKey); n++) {
 						uniqueKey = `${label} (${n})`;
@@ -230,7 +243,8 @@
 			series = newSeries;
 
 			if (widget.widgetType === 'single_value' || widget.widgetType === 'gauge') {
-				const aggregation = widget.config.sources?.[0]?.aggregation || 'avg';
+				const first = widget.config.sources?.[0];
+				const aggregation = isPromQLSource(first) ? 'last' : first?.aggregation || 'avg';
 				singleValue = newSeries.length > 0 ? reduceSeries(newSeries[0].data, aggregation) : null;
 			}
 		} catch (e) {

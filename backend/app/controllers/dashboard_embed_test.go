@@ -287,8 +287,14 @@ func TestEmbedWidgetQueryMatchesTheDashboardPage(t *testing.T) {
 			}
 		}
 	}
+	promql := models.DashboardWidget{WidgetType: "line_chart", Config: json.RawMessage(`{"sources":[{"type":"promql","query":"sum(rate(x[5m]))","label":"Rate"}]}`)}
+	req, err := embedWidgetQuery(promql, view)
+	if err != nil || len(req.Queries) != 1 || req.Queries[0].Type != MetricSourcePromQL || req.Queries[0].Query != "sum(rate(x[5m]))" ||
+		req.Queries[0].TagFilters["account"] != "one" || !req.hideQueryText {
+		t.Fatalf("a PromQL source runs on the server with the signed filters, its text hidden: %+v (%v)", req, err)
+	}
 	saved := models.DashboardWidget{WidgetType: "line_chart", Config: json.RawMessage(`{"sources":[{"name":"a","tagFilters":{"account":"two","state":"paid"}}]}`)}
-	req, err := embedWidgetQuery(saved, view)
+	req, err = embedWidgetQuery(saved, view)
 	if err != nil || req.Queries[0].TagFilters["account"] != "one" || req.Queries[0].TagFilters["state"] != "paid" {
 		t.Fatalf("signed filter must win over a saved one: %+v (%v)", req, err)
 	}
@@ -303,7 +309,7 @@ func TestEmbedWidgetsKeepOnlyWhatThePageDraws(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"sources":[{"aggregation":"p95","groupBy":"region","label":"Checkout","complement":true}],"thresholds":[{"value":1,"color":"red"}],"unit":"ms"}`
+	want := `{"sources":[{"type":"metric","aggregation":"p95","groupBy":"region","label":"Checkout","complement":true}],"thresholds":[{"value":1,"color":"red"}],"unit":"ms"}`
 	if string(shown[0].Config) != want || shown[0].Title != "Checkout" || string(shown[1].Config) != `{}` {
 		t.Fatalf("shown widgets: %s, %s", shown[0].Config, shown[1].Config)
 	}

@@ -29,6 +29,13 @@ const nodeExporterFixture = `{
       ]
     },
     {
+      "type": "timeseries",
+      "title": "Requests",
+      "targets": [
+        {"expr": "sum by (instance) (rate(http_requests_total{instance=~\"$instance\",job=\"api\"}[$__rate_interval]))"}
+      ]
+    },
+    {
       "type": "stat",
       "title": "Load 1m",
       "gridPos": {"h": 4, "w": 6},
@@ -62,6 +69,7 @@ const nodeExporterFixture = `{
 
 type sourceShape struct {
 	Type        string            `json:"type"`
+	Query       string            `json:"query"`
 	Name        string            `json:"name"`
 	Aggregation string            `json:"aggregation"`
 	TagFilters  map[string]string `json:"tagFilters"`
@@ -103,12 +111,12 @@ func TestConvertNodeExporterDashboard(t *testing.T) {
 		t.Errorf("unexpected name/description: %q / %q", result.Name, result.Description)
 	}
 
-	if len(result.Definition.Widgets) != 3 {
+	if len(result.Definition.Widgets) != 4 {
 		names := []string{}
 		for _, w := range result.Definition.Widgets {
 			names = append(names, w.Title)
 		}
-		t.Fatalf("expected 3 widgets, got %d: %v", len(result.Definition.Widgets), names)
+		t.Fatalf("expected 4 widgets, got %d: %v", len(result.Definition.Widgets), names)
 	}
 
 	network := result.Definition.Widgets[0]
@@ -119,21 +127,8 @@ func TestConvertNodeExporterDashboard(t *testing.T) {
 	if len(cfg.Sources) != 1 {
 		t.Fatalf("expected 1 source, got %d", len(cfg.Sources))
 	}
-	src := cfg.Sources[0]
-	if src.Name != "node_network_receive_bytes_total" {
-		t.Errorf("metric name = %q", src.Name)
-	}
-	if src.Aggregation != "sum" {
-		t.Errorf("aggregation = %q", src.Aggregation)
-	}
-	if src.GroupBy != "instance" {
-		t.Errorf("groupBy = %q", src.GroupBy)
-	}
-	if src.TagFilters["job"] != "node" {
-		t.Errorf("tagFilters = %v", src.TagFilters)
-	}
-	if _, hasDevice := src.TagFilters["device"]; hasDevice {
-		t.Errorf("negative matcher should be dropped, got %v", src.TagFilters)
+	if src := cfg.Sources[0]; src.Type != "promql" || src.Query != `sum by (instance) (rate(node_network_receive_bytes_total{device!="lo",job="node"}[5m]))` {
+		t.Errorf("a Prometheus query must be kept as PromQL: %+v", src)
 	}
 	if cfg.Unit != "By" {
 		t.Errorf("unit = %q", cfg.Unit)
@@ -142,22 +137,25 @@ func TestConvertNodeExporterDashboard(t *testing.T) {
 		t.Errorf("layout = colSpan %d size %q", cfg.ColSpan, cfg.Size)
 	}
 
-	stat := result.Definition.Widgets[1]
+	// A matcher on a template variable is dropped; the query stays PromQL.
+	requests := parseConfig(t, result.Definition.Widgets[1].Config).Sources[0]
+	if requests.Type != "promql" || requests.Query != `sum by (instance) (rate(http_requests_total{job="api"}[$__rate_interval]))` {
+		t.Errorf("source = %+v", requests)
+	}
+
+	stat := result.Definition.Widgets[2]
 	if stat.WidgetType != "single_value" {
 		t.Errorf("stat widget type = %q", stat.WidgetType)
 	}
 	statCfg := parseConfig(t, stat.Config)
-	if statCfg.Sources[0].Name != "node_load1" || statCfg.Sources[0].Aggregation != "last" {
-		t.Errorf("stat source = %+v", statCfg.Sources[0])
-	}
-	if statCfg.Sources[0].TagFilters["instance"] != "web-1" {
-		t.Errorf("stat tagFilters = %v", statCfg.Sources[0].TagFilters)
+	if src := statCfg.Sources[0]; src.Type != "promql" || src.Query != `node_load1{instance="web-1"}` || src.Aggregation != "" {
+		t.Errorf("stat source = %+v", src)
 	}
 	if statCfg.ColSpan != 1 || statCfg.Size != "sm" {
 		t.Errorf("stat layout = colSpan %d size %q", statCfg.ColSpan, statCfg.Size)
 	}
 
-	gauge := result.Definition.Widgets[2]
+	gauge := result.Definition.Widgets[3]
 	if gauge.WidgetType != "gauge" {
 		t.Errorf("gauge widget type = %q", gauge.WidgetType)
 	}
@@ -165,7 +163,7 @@ func TestConvertNodeExporterDashboard(t *testing.T) {
 	if len(gaugeCfg.Sources) != 1 {
 		t.Fatalf("hidden target should be skipped, got %d sources", len(gaugeCfg.Sources))
 	}
-	if gaugeCfg.Sources[0].Name != "node_memory_MemAvailable_percent" || gaugeCfg.Sources[0].Aggregation != "last" {
+	if gaugeCfg.Sources[0].Query != "avg(node_memory_MemAvailable_percent)" {
 		t.Errorf("gauge source = %+v", gaugeCfg.Sources[0])
 	}
 	if gaugeCfg.Unit != "%" || gaugeCfg.ColSpan != 3 {
@@ -180,8 +178,8 @@ func TestConvertNodeExporterDashboard(t *testing.T) {
 		seen[w.Id] = true
 	}
 
-	if !hasWarningContaining(result.Warnings, "rate") {
-		t.Errorf("expected a rate() warning, got %v", result.Warnings)
+	if !hasWarningContaining(result.Warnings, `Dropped instance=~"$instance"`) {
+		t.Errorf("expected the dropped variable matcher to be named, got %v", result.Warnings)
 	}
 	if !hasWarningContaining(result.Warnings, "Prometheus") {
 		t.Errorf("expected a non-Prometheus warning, got %v", result.Warnings)
@@ -189,8 +187,28 @@ func TestConvertNodeExporterDashboard(t *testing.T) {
 	if !hasWarningContaining(result.Warnings, "unsupported panel type") {
 		t.Errorf("expected an unsupported panel warning, got %v", result.Warnings)
 	}
-	if !hasWarningContaining(result.Warnings, "only exact matches") {
-		t.Errorf("expected a dropped matcher warning, got %v", result.Warnings)
+}
+
+// A variable used anywhere but a label matcher cannot be dropped, so the query is
+// unwrapped into a metric source.
+func TestConvertUnwrapsAQueryWhoseVariableIsNotAMatcher(t *testing.T) {
+	doc := `{"title": "Vars", "panels": [{"type": "timeseries", "title": "Requests", "targets": [
+		{"expr": "sum by (instance) (rate(http_requests_total{job=\"api\", instance=~\"$instance\"}[$interval]))"}]}]}`
+	result, err := Convert([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := parseConfig(t, result.Definition.Widgets[0].Config).Sources[0]
+	if src.Type != "metric" || src.Name != "http_requests_total" || src.Aggregation != "sum" || src.GroupBy != "instance" || src.TagFilters["job"] != "api" {
+		t.Errorf("fallback source = %+v", src)
+	}
+	if _, hasInstance := src.TagFilters["instance"]; hasInstance {
+		t.Errorf("a regex matcher should be dropped, got %v", src.TagFilters)
+	}
+	for _, want := range []string{"is not a variable", "rate", "only exact matches"} {
+		if !hasWarningContaining(result.Warnings, want) {
+			t.Errorf("expected a warning about %q, got %v", want, result.Warnings)
+		}
 	}
 }
 
@@ -208,5 +226,35 @@ func TestConvertApiWrappedDashboard(t *testing.T) {
 func TestConvertRejectsInvalidJSON(t *testing.T) {
 	if _, err := Convert([]byte("not json")); err == nil {
 		t.Fatal("expected an error for invalid JSON")
+	}
+}
+
+func TestConvertKeepsLegendsAndDataSourcesOfNewerExports(t *testing.T) {
+	doc := `{"title": "Newer", "panels": [
+		{"type": "timeseries", "title": "Auto legend", "targets": [{"expr": "up", "legendFormat": "__auto"}]},
+		{"type": "timeseries", "title": "Loki panel", "datasource": {"type": "loki", "uid": "l"}, "targets": [{"expr": "rate({job=\"x\"}[5m])"}]},
+		{"type": "timeseries", "title": "Old variables", "targets": [{"expr": "up{instance=~\"[[instance]]\"}"}]}
+	]}`
+	result, err := Convert([]byte(doc))
+	if err != nil {
+		t.Fatalf("Convert: %v", err)
+	}
+	cfg := parseConfig(t, result.Definition.Widgets[0].Config)
+	if raw := string(result.Definition.Widgets[0].Config); strings.Contains(raw, "__auto") {
+		t.Fatalf("__auto is Grafana's default legend, not a label: %s", raw)
+	}
+	if cfg.Sources[0].Type != "promql" {
+		t.Fatalf("%+v", cfg.Sources)
+	}
+	if !hasWarningContaining(result.Warnings, "Skipped a query of panel") && !hasWarningContaining(result.Warnings, "only Prometheus queries") {
+		t.Fatalf("a target of a Loki panel must be skipped: %v", result.Warnings)
+	}
+	for _, w := range result.Definition.Widgets {
+		if w.Title == "Loki panel" {
+			t.Fatalf("the Loki panel was converted: %s", w.Config)
+		}
+	}
+	if !hasWarningContaining(result.Warnings, `Dropped instance=~"[[instance]]"`) {
+		t.Fatalf("a [[var]] matcher must be dropped and reported: %v", result.Warnings)
 	}
 }

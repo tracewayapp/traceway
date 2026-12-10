@@ -54,7 +54,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Span explorer**: filter every span by any attribute
 - **Endpoints**: P50/P95/P99, Apdex, impact score
 - **Metrics**: host, runtime, custom
-- **Dashboards**: templates, Grafana import, embeddable
+- **Dashboards**: templates, PromQL, Grafana import, embeddable
 - **Exceptions**: grouped into ranked issues
 - **Symbolication**: source maps, dSYM, R8, Dart
 - **Mobile crashes**: native crashes, ANRs, app hangs
@@ -157,7 +157,7 @@ Open `http://localhost:8082`, log in, and hit your app to see traces appear. Ful
 
 ## Supported Integrations
 
-Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps are OpenTelemetry too, through a custom Traceway SDK that adds remote capture balancing: what each client collects is tuned from the dashboard, without a new build.
+Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps are OpenTelemetry too, through a custom Traceway SDK that adds remote capture balancing: what each client collects is tuned from the dashboard, without a new build. Metrics can be read back with PromQL: every project answers the Prometheus HTTP API, so Grafana can use it as a Prometheus data source ([PromQL and Grafana](https://docs.tracewayapp.com/learn/promql)).
 
 > View the full list in the [documentation](https://docs.tracewayapp.com/client). Missing a framework? [Open an issue](https://github.com/tracewayapp/traceway/issues) to request it.
 

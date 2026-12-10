@@ -31,6 +31,18 @@ func TestValidateDashboardImport(t *testing.T) {
 	if err := ValidateDashboardImport(json.RawMessage(valid), "replace"); err == nil {
 		t.Fatal("accepted invalid mode")
 	}
+
+	promql := strings.Replace(valid, `{"type":"metric","name":"queue.depth","aggregation":"max"}`, `{"type":"promql","query":"sum(rate(http_server_requests[$__rate_interval]))"}`, 1)
+	if err := ValidateDashboardImport(json.RawMessage(promql), "create"); err != nil {
+		t.Fatalf("rejected a promql source: %v", err)
+	}
+	if err := ValidateDashboardImport(json.RawMessage(strings.Replace(promql, `"query":"sum(rate(http_server_requests[$__rate_interval]))"`, `"query":" "`, 1)), "create"); err == nil {
+		t.Fatal("accepted a promql source without a query")
+	}
+	rating := `{"name":"D","widgets":[{"title":"R","widgetType":"rating_bar","config":{"sources":[{"type":"promql","query":"up"}]}}]}`
+	if err := ValidateDashboardImport(json.RawMessage(rating), "create"); err == nil || !strings.Contains(err.Error(), "metric sources only") {
+		t.Fatalf("accepted a promql source in a rating_bar: %v", err)
+	}
 }
 
 func TestValidateDashboardImportLimitsAndChartTypes(t *testing.T) {

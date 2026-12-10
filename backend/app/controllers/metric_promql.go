@@ -1,0 +1,168 @@
+package controllers
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/prometheus/prometheus/promql"
+	"github.com/prometheus/prometheus/promql/parser"
+	"github.com/tracewayapp/traceway/backend/v2/app/db"
+	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
+)
+
+// MetricSourcePromQL is the source type of a widget source that holds a PromQL
+// query instead of a metric name and aggregation.
+const MetricSourcePromQL = "promql"
+
+func loadMetricRegistry(ctx context.Context, projectId uuid.UUID) ([]*models.MetricRegistry, error) {
+	return db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) ([]*models.MetricRegistry, error) {
+		return transactional.MetricRegistryRepository.FindByProject(tx, projectId)
+	})
+}
+
+func registryCounters(registry []*models.MetricRegistry) map[string]bool {
+	counters := make(map[string]bool)
+	for _, r := range registry {
+		if r.MetricType == models.MetricTypeCounter {
+			counters[r.Name] = true
+		}
+	}
+	return counters
+}
+
+// promSeriesKey names a series of a PromQL result in a widget's legend.
+func promSeriesKey(lset labels.Labels) string {
+	if lset.IsEmpty() {
+		return "__all__"
+	}
+	return lset.String()
+}
+
+// queryPromQLSeries evaluates a widget's PromQL source over the request's range,
+// one point per interval, or once at the end of the range for wholeRange. It
+// reports a problem to show the user, or an error.
+func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryItem, req MetricQueryRequest, counters map[string]bool) (map[string][]models.TimeSeriesPoint, bool, int, string, error) {
+	interval := time.Duration(req.IntervalMinutes) * time.Minute
+	query := promquery.ExpandVariables(q.Query, interval, req.To.Sub(req.From))
+	preq := promquery.Request{ProjectId: projectId, Query: query, TagFilters: q.TagFilters, Counters: counters, End: req.To}
+	if !req.WholeRange {
+		preq.Step = interval
+		preq.Start = truncateUnix(req.From, interval)
+		preq.End = truncateUnix(req.To, interval)
+		if preq.End.Before(preq.Start) {
+			preq.End = preq.Start
+		}
+	}
+
+	series := make(map[string][]models.TimeSeriesPoint)
+	var problem string
+	err := promquery.Run(ctx, preq, func(res promquery.Result) error {
+		switch v := res.Value.(type) {
+		case promql.Matrix:
+			if req.WholeRange {
+				problem = rangeVectorProblem
+				return nil
+			}
+			for _, s := range v {
+				if len(s.Histograms) > 0 {
+					problem = histogramResultProblem
+					return nil
+				}
+				points := make([]models.TimeSeriesPoint, len(s.Floats))
+				for i, p := range s.Floats {
+					points[i] = models.TimeSeriesPoint{Timestamp: time.UnixMilli(p.T).UTC(), Value: p.F}
+				}
+				series[promSeriesKey(s.Metric)] = points
+			}
+		case promql.Vector:
+			for _, s := range v {
+				if s.H != nil {
+					problem = histogramResultProblem
+					return nil
+				}
+				series[promSeriesKey(s.Metric)] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(s.T).UTC(), Value: s.F}}
+			}
+		case promql.Scalar:
+			series["__all__"] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(v.T).UTC(), Value: v.V}}
+		default:
+			problem = fmt.Sprintf("the query returns a %s; a widget needs a number per series", res.Value.Type())
+		}
+		return nil
+	})
+	if err != nil {
+		var perr *promquery.Error
+		if !errors.As(err, &perr) {
+			return nil, false, http.StatusInternalServerError, "", err
+		}
+		switch perr.Type {
+		case promquery.ErrorBadData, promquery.ErrorExecution:
+			return nil, false, http.StatusUnprocessableEntity, "PromQL: " + perr.Error(), nil
+		case promquery.ErrorTimeout:
+			return nil, false, http.StatusGatewayTimeout, perr.Error(), nil
+		case promquery.ErrorCanceled:
+			return nil, false, statusClientClosedRequest, "the request was canceled", nil
+		default:
+			return nil, false, http.StatusInternalServerError, "", perr
+		}
+	}
+	if problem != "" {
+		return nil, false, http.StatusUnprocessableEntity, problem, nil
+	}
+
+	truncated := false
+	if len(series) > metricQueryMaxGroups {
+		keys := make([]string, 0, len(series))
+		for k := range series {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys[metricQueryMaxGroups:] {
+			delete(series, k)
+		}
+		truncated = true
+	}
+	return series, truncated, 0, "", nil
+}
+
+// truncateUnix aligns a time to the interval counted from the Unix epoch, as the
+// metric queries bucket their charts.
+func truncateUnix(t time.Time, interval time.Duration) time.Time {
+	ms := interval.Milliseconds()
+	return time.UnixMilli(t.UnixMilli() / ms * ms).UTC()
+}
+
+// statusClientClosedRequest is the status Prometheus and nginx answer a request
+// whose client went away with.
+const statusClientClosedRequest = 499
+
+const rangeVectorProblem = "the query returns a range vector; a widget needs a number per series, for example rate(metric[5m]) instead of metric[5m]"
+
+const histogramResultProblem = "the query returns native histograms; reduce them to numbers, for example with histogram_quantile(0.95, sum(rate(metric[$__rate_interval])))"
+
+// validPromQLSource reports why a widget's PromQL source cannot be saved.
+func validPromQLSource(query string) string {
+	if strings.TrimSpace(query) == "" {
+		return "a PromQL source needs a query"
+	}
+	expr, err := promquery.ParseDashboardQuery(query)
+	if err != nil {
+		return "PromQL: " + err.Error()
+	}
+	if t := expr.Type(); t != parser.ValueTypeVector && t != parser.ValueTypeScalar {
+		if t == parser.ValueTypeMatrix {
+			return "PromQL: " + rangeVectorProblem
+		}
+		return fmt.Sprintf("PromQL: the query returns a %s; a widget needs a number per series", t)
+	}
+	return ""
+}

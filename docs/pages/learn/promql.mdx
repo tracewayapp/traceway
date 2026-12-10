@@ -1,0 +1,132 @@
+---
+title: "PromQL and Grafana"
+description: "Query Traceway metrics with PromQL: connect Grafana as a Prometheus data source, call the Prometheus HTTP API, and write PromQL in dashboard widgets."
+---
+
+# PromQL and Grafana
+
+Traceway is PromQL compatible. It evaluates [PromQL](https://prometheus.io/docs/prometheus/latest/querying/basics/) over the [metrics](/learn/metrics) of a project with the query engine of Prometheus 3.11. You can use it in two places:
+
+- **The Prometheus HTTP API.** Every project answers the read side of the Prometheus API, so Grafana, or any other tool that speaks to Prometheus, can use Traceway as its data source.
+- **Dashboard widgets.** A widget source can be a PromQL query instead of a metric and an aggregation, for ratios, sums across metrics and anything else one metric cannot chart on its own.
+
+Both read the same data as the rest of Traceway. Nothing has to be sent twice.
+
+## Connect Grafana
+
+You need the project's ID and a token.
+
+1. Find the project's ID with `traceway projects list` (see [CLI](/learn/cli#step-3-pick-a-project)).
+2. Create a [personal access token](/learn/cli-auth#personal-access-tokens). **Read only** is enough.
+3. In Grafana, open **Connections**, then **Data sources**, then **Add data source**, and pick **Prometheus**.
+4. Set **Prometheus server URL** to your instance followed by `/api/prometheus/` and the project ID:
+
+   ```
+   https://cloud.tracewayapp.com/api/prometheus/1e5b3c0f-0e8e-4652-b917-dfe3ce55ed11
+   ```
+
+   A self-hosted instance uses its own address, such as `https://traceway.mycompany.com/api/prometheus/<project id>`.
+5. Under **Authentication**, choose **Basic authentication**, enter any user name, and paste the token as the password. A custom HTTP header `Authorization` with the value `Bearer <token>` works as well.
+6. Under **Interval behaviour**, set **Scrape interval** to `60s`, how often OpenTelemetry SDKs export metrics by default (use your exporter's interval if you changed it). Grafana sizes `$__rate_interval` from it, and with its 15-second default a `rate()` window holds too few samples and charts show gaps.
+7. Click **Save & test**. Grafana runs a query and reports that the data source works.
+
+One data source reads one project. Add one per project you want to chart.
+
+## Query the API directly
+
+The API is the [Prometheus HTTP API](https://prometheus.io/docs/prometheus/latest/querying/api/), so any client of it works. With `curl`:
+
+```bash
+curl -s -H "Authorization: Bearer $TRACEWAY_TOKEN" \
+  "https://cloud.tracewayapp.com/api/prometheus/$PROJECT_ID/api/v1/query" \
+  --data-urlencode 'query=sum by (http_route) (rate(http_server_request_duration[5m]))'
+```
+
+| Endpoint | Methods | What it answers |
+| --- | --- | --- |
+| `/api/v1/query` | GET, POST | An instant query at `time` (default: now) |
+| `/api/v1/query_range` | GET, POST | A range query from `start` to `end` every `step` |
+| `/api/v1/series` | GET, POST | The label sets of the series that match `match[]` |
+| `/api/v1/labels` | GET, POST | Label names, optionally of the series that match `match[]` |
+| `/api/v1/label/<name>/values` | GET | The values of one label |
+| `/api/v1/metadata` | GET | Type, unit and description of each metric |
+| `/api/v1/format_query` | GET, POST | The query, formatted |
+| `/api/v1/status/buildinfo` | GET | The Prometheus version the engine comes from |
+| `/api/v1/query_exemplars` | GET, POST | Always empty |
+
+The query endpoints also take `timeout` (it can only shorten the 30 seconds), `lookback_delta` and `limit`, as Prometheus does. The series, labels and label values endpoints look at the last 24 hours when the request has no `start` and `end`, and at most 731 days. Writes (`remote_write`), rules, alerts and targets are not part of the API: Traceway receives metrics over [OpenTelemetry](/client/otel/metrics) and alerts with its own [rules](/learn/alerts).
+
+## Metric and label names
+
+OpenTelemetry names metrics and attributes with dots, such as `http.server.request.duration` and `host.name`, which classic PromQL cannot write. You can write a name either way:
+
+| Stored name | PromQL as stored | PromQL with underscores |
+| --- | --- | --- |
+| `http.server.request.duration` | `{"http.server.request.duration"}` | `http_server_request_duration` |
+| `host.name` | `{"host.name"="web-1"}` | `{host_name="web-1"}` |
+
+A result shows each name the way the query writes it: `sum by (host_name) (...)` returns a `host_name` label, `sum by ("host.name") (...)` a `host.name` label. Traceway does not add the `_total`, `_seconds` or `_bytes` suffixes that Prometheus' own OpenTelemetry translation adds, so write the metric name as your instrumentation records it.
+
+## Counters, gauges and distributions
+
+- **Gauges** read as they are recorded.
+- **Counters** (OpenTelemetry sums that only grow) need `rate()` or `increase()`, as in Prometheus.
+- **Distributions** (OpenTelemetry histograms, the browser's web vitals, the `app.*` metrics of the mobile SDKs) are [native histograms](https://prometheus.io/docs/specs/native_histograms/). Read them with `histogram_quantile()`, `histogram_count()`, `histogram_sum()` and `histogram_avg()` over a `rate()` or `increase()`:
+
+  ```promql
+  histogram_quantile(0.75, sum by (url_path) (rate(browser_web_vital_lcp[$__rate_interval])))
+  ```
+
+  There are no `_bucket`, `_count` or `_sum` series. Like a counter, a distribution's raw value is a running total that starts where the read starts, so always take its `rate()` or `increase()` first.
+
+## How samples are read
+
+A query never reads finer data than its result can show. For a range query, Traceway picks the coarsest of four resolutions, as stored, one minute, one hour or one day, that is no longer than the query's step and still leaves at least four samples in every range selector. `rate(x[5m])` charted one point an hour reads one sample a minute, not every point recorded. An instant query reads a range from a rollup only when the range holds at least 60 of its samples, so `rate(x[5m])` at one instant reads the points as stored, and `avg_over_time(x[30d])` reads the hourly rollup.
+
+Functions that count or add up every sample, `count_over_time()`, `sum_over_time()`, `changes()`, `resets()`, `quantile_over_time()`, `stddev_over_time()`, `stdvar_over_time()`, `mad_over_time()`, `present_over_time()` and `absent_over_time()`, always read the points as stored, so they return what Prometheus would.
+
+A sample of a minute, hour or day stands for the whole bucket: the average for a gauge (the minimum or maximum inside `min_over_time()` and `max_over_time()`), the largest value for a counter, and its time is the end of the bucket. Instant selectors look back five minutes, or two buckets when the read is coarser than a minute.
+
+On an instance that stores telemetry in ClickHouse, the raw points are kept for 7 days, the minute rollup for 30 days and the hour rollup for a year. A query that reaches further back reads the next coarser rollup, and the response carries a warning when a range selector is too short for it. The [SQLite](/server/sqlite) and [DuckDB](/server/duckdb) backends keep every point until their retention removes it, and compute the coarser resolutions as they read.
+
+## Limits
+
+| Limit | Value | Response |
+| --- | --- | --- |
+| Time per query | 30 seconds | `503`, error type `timeout` |
+| Range of a query | 731 days | `400` |
+| Points per series of a range query | 11,000 | `400` |
+| Metrics one selector matches | 200 | `422`, error type `execution` |
+| Series one selector matches | 10,000 | `422`; for a distribution, the 10,000 busiest are read and the response carries a warning |
+| Samples one query reads | 5,000,000 | `422` |
+
+Name the metric in a selector rather than matching on labels alone, and add label matchers to a selector that matches too many series.
+
+## PromQL in dashboard widgets
+
+1. Open the widget editor, as in [Dashboards](/learn/dashboards#step-2-add-a-widget).
+2. Switch the source from **Metric** to **PromQL**.
+3. Write the query. Grafana's built-in variables follow the dashboard's time range:
+   - `$__interval`: the width of one point of the chart, also as `$__interval_ms`.
+   - `$__rate_interval`: `$__interval` plus one minute, at least four minutes, also as `$__rate_interval_ms`. Use it in `rate()`, so that every window holds samples.
+   - `$__range`: the whole time range, also as `$__range_s` and `$__range_ms`.
+4. Optional: give the source a **Label**. Without one, each series is named by its labels, as in Grafana.
+5. Click **New Widget**.
+
+In the dashboard's JSON, the source is:
+
+```json
+{ "type": "promql", "query": "sum by (host_name) (rate(http_server_requests[$__rate_interval]))" }
+```
+
+The instance filter of the Dashboards page and the filters of a [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) are added to every selector of the query, so a PromQL widget is filtered like any other. The query of a shared dashboard's PromQL widget runs on the server and is never sent to the viewer, and when it fails the viewer sees that the widget could not be evaluated, not the error. A widget without a title is named after its label, or "PromQL query", never after the query.
+
+A widget draws numbers, so a query that returns a range vector (`x[5m]` instead of `rate(x[5m])`) is refused when you save it, and one that ends in a native histogram when it runs; reduce it with `histogram_quantile()` or another `histogram_*()` function. A **Single Value** or **Gauge** shows the last point of the first series. **Rating Bar** and **Breakdown Table** read a distribution's buckets per group and take metric sources only.
+
+[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps every Prometheus query as a PromQL source. Traceway dashboards have no template variables of their own, so a label matcher that uses one, such as `instance=~"$instance"` (also written `${instance}` or `[[instance]]`), is dropped, which shows what the variable's **All** would, and the import says so. Only a query that uses a variable anywhere else, such as `[$window]`, is converted to a metric source instead, with a warning.
+
+To check a PromQL source outside the dashboard, run it with `traceway metrics query --promql '<query>'`, or as a `query_metrics` query with `promql` from an [MCP client](/learn/mcp). Dashboard variables are not expanded there, so write a range such as `[5m]` in place of `$__rate_interval`.
+
+## Who can query
+
+Every member of the project's organization can query its metrics, and so can a read-only token, which is the right token for Grafana. The API never changes anything.

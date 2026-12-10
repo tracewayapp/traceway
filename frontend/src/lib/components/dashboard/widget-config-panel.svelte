@@ -13,7 +13,8 @@
 	import {
 		GOOD_RATIO,
 		PERCENTILE_AGGREGATIONS,
-		isDistributionAggregation
+		isDistributionAggregation,
+		isPromQLSource
 	} from '$lib/utils/metric-widgets';
 	import type {
 		DashboardWidget,
@@ -23,6 +24,15 @@
 	} from '$lib/types/dashboard';
 
 	const CHART_TYPES = ['line_chart', 'area_chart', 'stacked_area'];
+	// These read a distribution's buckets per group, which a PromQL result does not have.
+	const METRIC_ONLY_TYPES = ['rating_bar', 'breakdown_table'];
+
+	// A saved PromQL source has no metric fields; the editor keeps them so that
+	// switching a source back to a metric has something to bind to.
+	function editableSources(saved?: DashboardWidgetSource[]): DashboardWidgetSource[] {
+		if (!saved) return [{ type: 'metric', name: '', aggregation: 'avg' }];
+		return saved.map((s) => ({ ...s, name: s.name ?? '', aggregation: s.aggregation ?? 'avg' }));
+	}
 
 	function legendFromConfig(config?: DashboardWidgetConfig): 'auto' | 'on' | 'off' {
 		if (config?.showLegend === true) return 'on';
@@ -67,9 +77,7 @@
 	let widgetType = $state(initialWidget?.widgetType ?? 'line_chart');
 	let unit = $state(initialWidget?.config?.unit ?? '');
 	let unitManuallySet = $state(!!initialWidget?.config?.unit);
-	let sources = $state<DashboardWidgetSource[]>(
-		initialWidget?.config?.sources ?? [{ type: 'metric', name: '', aggregation: 'avg' }]
-	);
+	let sources = $state<DashboardWidgetSource[]>(editableSources(initialWidget?.config?.sources));
 	let legend = $state<'auto' | 'on' | 'off'>(legendFromConfig(initialWidget?.config));
 	let showSparkline = $state(!!initialWidget?.config?.showSparkline);
 	let gaugeMin = $state(
@@ -89,9 +97,7 @@
 			widgetType = widget?.widgetType ?? 'line_chart';
 			unit = widget?.config?.unit ?? '';
 			unitManuallySet = !!widget?.config?.unit;
-			sources = widget?.config?.sources
-				? [...widget.config.sources]
-				: [{ type: 'metric', name: '', aggregation: 'avg' }];
+			sources = editableSources(widget?.config?.sources);
 			legend = legendFromConfig(widget?.config);
 			showSparkline = !!widget?.config?.showSparkline;
 			gaugeMin = widget?.config?.min != null ? String(widget.config.min) : '0';
@@ -118,6 +124,9 @@
 		const wasValueType = widgetType === 'gauge' || widgetType === 'single_value';
 		const isValueType = newType === 'gauge' || newType === 'single_value';
 		widgetType = newType;
+		if (METRIC_ONLY_TYPES.includes(newType)) {
+			for (const s of sources) s.type = 'metric';
+		}
 		if (newType === 'rating_bar') {
 			for (const s of sources) {
 				s.aggregation = 'count';
@@ -167,14 +176,27 @@
 		}
 	}
 
+	function setSourceType(index: number, type: DashboardWidgetSource['type']) {
+		sources[index].type = type;
+		if (type === 'promql') sources[index].complement = undefined;
+		if (!unitManuallySet && index === 0) {
+			unit = type === 'promql' ? '' : getMetricUnit(sources[index].name ?? '');
+		}
+	}
+
 	function handleSave() {
 		const validSources = sources
-			.filter((s: DashboardWidgetSource) => s.name)
+			.filter((s: DashboardWidgetSource) => (isPromQLSource(s) ? s.query?.trim() : s.name))
 			.map((s: DashboardWidgetSource) => {
 				const { label, ...rest } = s;
-				return label?.trim() ? { ...rest, label: label.trim() } : rest;
+				const source = isPromQLSource(s)
+					? ({ type: 'promql', query: s.query?.trim() } as DashboardWidgetSource)
+					: { ...rest, query: undefined };
+				return label?.trim() ? { ...source, label: label.trim() } : source;
 			});
-		const displayTitle = title.trim() || validSources[0]?.name || '';
+		const first = validSources[0];
+		const displayTitle =
+			title.trim() || (isPromQLSource(first) ? first?.label || 'PromQL query' : first?.name) || '';
 		const config: DashboardWidgetConfig = { sources: validSources };
 		if (unit) config.unit = unit;
 		if (widget?.config?.colSpan != null) config.colSpan = widget.config.colSpan;
@@ -396,114 +418,158 @@
 
 			{#each sources as source, i (i)}
 				<div class="space-y-2 rounded-md border p-3">
-					<div class="flex items-center gap-2">
-						<Select.Root
-							type="single"
-							value={source.name}
-							onValueChange={(v) => {
-								if (v) handleMetricChange(i, v);
-							}}
+					{#if !METRIC_ONLY_TYPES.includes(widgetType)}
+						<div
+							class="inline-flex rounded-md border p-0.5 text-xs"
+							role="radiogroup"
+							aria-label="Source type"
 						>
-							<Select.Trigger class="flex-1">{source.name || 'Select metric'}</Select.Trigger>
-							<Select.Content>
-								{#each availableMetrics as m, __index (__index)}
-									<Select.Item value={m.name}>{m.name}</Select.Item>
-								{/each}
-							</Select.Content>
-						</Select.Root>
-
-						<Select.Root
-							type="single"
-							value={source.aggregation}
-							onValueChange={(v) => {
-								if (v) sources[i].aggregation = v;
-							}}
-						>
-							<Select.Trigger class="w-28">{source.aggregation}</Select.Trigger>
-							<Select.Content>
-								{#if !isDistribution(source.name)}
-									<Select.Item value="last">last</Select.Item>
-								{/if}
-								<Select.Item value="avg">avg</Select.Item>
-								<Select.Item value="min">min</Select.Item>
-								<Select.Item value="max">max</Select.Item>
-								<Select.Item value="sum">sum</Select.Item>
-								<Select.Item value="count">count</Select.Item>
-								<Select.Item value="rate">rate</Select.Item>
-								{#if isDistribution(source.name)}
-									{#each PERCENTILE_AGGREGATIONS as percentile (percentile)}
-										<Select.Item value={percentile}>{percentile}</Select.Item>
-									{/each}
-									<Select.Item value={GOOD_RATIO}>good ratio</Select.Item>
-								{/if}
-							</Select.Content>
-						</Select.Root>
-					</div>
-
-					{#if source.aggregation === GOOD_RATIO}
-						<Input
-							type="number"
-							value={source.threshold ?? ''}
-							oninput={(e) => {
-								const value = parseFloat(e.currentTarget.value);
-								sources[i].threshold = Number.isFinite(value) ? value : undefined;
-							}}
-							placeholder="Good at or under (web vitals have a default)"
-							class="h-8 text-xs"
-						/>
+							{#each [{ value: 'metric', label: 'Metric' }, { value: 'promql', label: 'PromQL' }] as option (option.value)}
+								<button
+									type="button"
+									role="radio"
+									aria-checked={(source.type ?? 'metric') === option.value}
+									class="cursor-pointer rounded px-2.5 py-1 {(source.type ?? 'metric') ===
+									option.value
+										? 'bg-muted font-medium text-foreground'
+										: 'text-muted-foreground hover:text-foreground'}"
+									onclick={() => setSourceType(i, option.value as DashboardWidgetSource['type'])}
+								>
+									{option.label}
+								</button>
+							{/each}
+						</div>
 					{/if}
 
-					<Input
-						bind:value={sources[i].label}
-						placeholder="Label (optional, defaults to metric name)"
-						class="h-8 text-xs"
-					/>
-
-					<label class="flex items-center gap-2 text-xs text-muted-foreground">
-						<Checkbox
-							checked={source.complement === true}
-							onCheckedChange={(checked) => {
-								sources[i].complement = checked === true ? true : undefined;
-							}}
-							aria-label="Invert value"
+					{#if isPromQLSource(source)}
+						<textarea
+							bind:value={sources[i].query}
+							rows="3"
+							spellcheck="false"
+							aria-label="PromQL query"
+							placeholder="histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))"
+							class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						></textarea>
+						<p class="text-xs text-muted-foreground">
+							Metric and label names work as stored (<code>{'{"host.name"="a"}'}</code>) or with
+							underscores (<code>host_name</code>). <code>$__rate_interval</code>,
+							<code>$__interval</code> and <code>$__range</code> follow the dashboard's range.
+						</p>
+						<Input
+							bind:value={sources[i].label}
+							placeholder="Label (optional, defaults to the series labels)"
+							class="h-8 text-xs"
 						/>
-						Invert: chart 1 &minus; value (turns CPU idle into CPU busy)
-					</label>
-
-					{#if source.name && getMetricTagKeys(source.name).length > 0}
-						<div class="space-y-1">
-							<span class="text-xs text-muted-foreground">Tag Filters</span>
-							<TagFilter
-								tagKeys={getMetricTagKeys(source.name)}
-								activeFilters={source.tagFilters ?? {}}
-								onFilterChange={(filters) => {
-									sources[i].tagFilters = Object.keys(filters).length > 0 ? filters : undefined;
-								}}
-								onLoadTagValues={(key) =>
-									loadTagValues(projectsState.currentProjectId ?? undefined, source.name, key)}
-							/>
-						</div>
-
-						<div>
-							<span class="text-xs text-muted-foreground">Group By</span>
+					{:else}
+						<div class="flex items-center gap-2">
 							<Select.Root
 								type="single"
-								value={source.groupBy ?? ''}
+								value={source.name}
 								onValueChange={(v) => {
-									sources[i].groupBy = v || undefined;
+									if (v) handleMetricChange(i, v);
 								}}
 							>
-								<Select.Trigger class="h-7 w-[160px] text-xs"
-									>{source.groupBy || 'None'}</Select.Trigger
-								>
+								<Select.Trigger class="flex-1">{source.name || 'Select metric'}</Select.Trigger>
 								<Select.Content>
-									<Select.Item value="">None</Select.Item>
-									{#each getMetricTagKeys(source.name) as key, __index (__index)}
-										<Select.Item value={key}>{key}</Select.Item>
+									{#each availableMetrics as m, __index (__index)}
+										<Select.Item value={m.name}>{m.name}</Select.Item>
 									{/each}
 								</Select.Content>
 							</Select.Root>
+
+							<Select.Root
+								type="single"
+								value={source.aggregation}
+								onValueChange={(v) => {
+									if (v) sources[i].aggregation = v;
+								}}
+							>
+								<Select.Trigger class="w-28">{source.aggregation}</Select.Trigger>
+								<Select.Content>
+									{#if !isDistribution(source.name)}
+										<Select.Item value="last">last</Select.Item>
+									{/if}
+									<Select.Item value="avg">avg</Select.Item>
+									<Select.Item value="min">min</Select.Item>
+									<Select.Item value="max">max</Select.Item>
+									<Select.Item value="sum">sum</Select.Item>
+									<Select.Item value="count">count</Select.Item>
+									<Select.Item value="rate">rate</Select.Item>
+									{#if isDistribution(source.name)}
+										{#each PERCENTILE_AGGREGATIONS as percentile (percentile)}
+											<Select.Item value={percentile}>{percentile}</Select.Item>
+										{/each}
+										<Select.Item value={GOOD_RATIO}>good ratio</Select.Item>
+									{/if}
+								</Select.Content>
+							</Select.Root>
 						</div>
+
+						{#if source.aggregation === GOOD_RATIO}
+							<Input
+								type="number"
+								value={source.threshold ?? ''}
+								oninput={(e) => {
+									const value = parseFloat(e.currentTarget.value);
+									sources[i].threshold = Number.isFinite(value) ? value : undefined;
+								}}
+								placeholder="Good at or under (web vitals have a default)"
+								class="h-8 text-xs"
+							/>
+						{/if}
+
+						<Input
+							bind:value={sources[i].label}
+							placeholder="Label (optional, defaults to metric name)"
+							class="h-8 text-xs"
+						/>
+
+						<label class="flex items-center gap-2 text-xs text-muted-foreground">
+							<Checkbox
+								checked={source.complement === true}
+								onCheckedChange={(checked) => {
+									sources[i].complement = checked === true ? true : undefined;
+								}}
+								aria-label="Invert value"
+							/>
+							Invert: chart 1 &minus; value (turns CPU idle into CPU busy)
+						</label>
+
+						{#if source.name && getMetricTagKeys(source.name).length > 0}
+							<div class="space-y-1">
+								<span class="text-xs text-muted-foreground">Tag Filters</span>
+								<TagFilter
+									tagKeys={getMetricTagKeys(source.name)}
+									activeFilters={source.tagFilters ?? {}}
+									onFilterChange={(filters) => {
+										sources[i].tagFilters = Object.keys(filters).length > 0 ? filters : undefined;
+									}}
+									onLoadTagValues={(key) =>
+										loadTagValues(projectsState.currentProjectId ?? undefined, source.name, key)}
+								/>
+							</div>
+
+							<div>
+								<span class="text-xs text-muted-foreground">Group By</span>
+								<Select.Root
+									type="single"
+									value={source.groupBy ?? ''}
+									onValueChange={(v) => {
+										sources[i].groupBy = v || undefined;
+									}}
+								>
+									<Select.Trigger class="h-7 w-[160px] text-xs"
+										>{source.groupBy || 'None'}</Select.Trigger
+									>
+									<Select.Content>
+										<Select.Item value="">None</Select.Item>
+										{#each getMetricTagKeys(source.name) as key, __index (__index)}
+											<Select.Item value={key}>{key}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+							</div>
+						{/if}
 					{/if}
 				</div>
 			{/each}

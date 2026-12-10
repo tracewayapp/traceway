@@ -86,3 +86,20 @@ export function breakdownRows(
 		.sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
 		.slice(0, Math.max(1, limit));
 }
+
+export function isPromQLSource(source: DashboardWidgetSource | undefined): boolean {
+	return source?.type === 'promql';
+}
+
+/** The legend text of one series of a PromQL result: its labels, without braces. */
+// promqlSeriesLabel names a PromQL series the way Grafana does: the metric name,
+// then its other labels in braces.
+export function promqlSeriesLabel(key: string): string {
+	if (key === '__all__') return '';
+	if (!key.startsWith('{') || !key.endsWith('}')) return key;
+	const inner = key.slice(1, -1);
+	const name = /(?:^|, )__name__="((?:[^"\\]|\\.)*)"/.exec(inner);
+	if (!name) return inner;
+	const rest = inner.replace(name[0], '').replace(/^, /, '');
+	return rest ? `${name[1]}{${rest}}` : name[1];
+}

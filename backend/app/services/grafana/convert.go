@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
 	dashboardsvc "github.com/tracewayapp/traceway/backend/v2/app/services/dashboards"
 )
 
@@ -30,6 +31,7 @@ type grafanaPanel struct {
 	Description string          `json:"description"`
 	GridPos     grafanaGridPos  `json:"gridPos"`
 	FieldConfig json.RawMessage `json:"fieldConfig"`
+	Datasource  json.RawMessage `json:"datasource"`
 	Targets     []grafanaTarget `json:"targets"`
 	Panels      []grafanaPanel  `json:"panels"`
 }
@@ -156,10 +158,33 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 		if expr == "" {
 			continue
 		}
-		if !isPrometheusTarget(target) {
+		if !isPrometheusTarget(target, panel.Datasource) {
 			warnings = append(warnings, fmt.Sprintf("Skipped a query of %s: only Prometheus queries can be converted.", panelLabel(panel)))
 			continue
 		}
+		// Traceway evaluates PromQL itself, so a query is kept as it is. Only one
+		// it cannot run, such as one using the dashboard's template variables, is
+		// unwrapped into a metric source.
+		_, err := promquery.ParseDashboardQuery(expr)
+		if err != nil {
+			// A matcher on one of the dashboard's variables is dropped, which is what
+			// the variable's "All" shows; the rest of the query still runs as written.
+			if trimmed, dropped := dropVariableMatchers(expr); len(dropped) > 0 {
+				if _, perr := promquery.ParseDashboardQuery(trimmed); perr == nil {
+					warnings = append(warnings, fmt.Sprintf("Dropped %s from a query of %s: Traceway has no dashboard variables, so it shows every value.", strings.Join(dropped, ", "), panelLabel(panel)))
+					expr, err = trimmed, nil
+				}
+			}
+		}
+		if err == nil {
+			source := map[string]any{"type": "promql", "query": expr}
+			if label := strings.TrimSpace(target.LegendFormat); label != "" && label != "__auto" && !strings.Contains(label, "{{") {
+				source["label"] = label
+			}
+			sources = append(sources, source)
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf("Unwrapped a query of %s into a metric source: %v.", panelLabel(panel), err))
 		source, sourceWarnings := convertQuery(expr, target.LegendFormat, panelLabel(panel))
 		warnings = append(warnings, sourceWarnings...)
 		if source != nil {
@@ -206,15 +231,17 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 	}, warnings
 }
 
-func isPrometheusTarget(target grafanaTarget) bool {
-	if len(target.Datasource) == 0 {
-		return true
-	}
-	var typed struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(target.Datasource, &typed); err == nil && typed.Type != "" {
-		return typed.Type == "prometheus"
+// isPrometheusTarget reads the target's data source type, else the panel's, as
+// older exports set it only on the panel. A data source given by name alone
+// cannot be told apart, so it counts as Prometheus.
+func isPrometheusTarget(target grafanaTarget, panelDatasource json.RawMessage) bool {
+	for _, ds := range []json.RawMessage{target.Datasource, panelDatasource} {
+		var typed struct {
+			Type string `json:"type"`
+		}
+		if len(ds) > 0 && json.Unmarshal(ds, &typed) == nil && typed.Type != "" {
+			return typed.Type == "prometheus"
+		}
 	}
 	return true
 }
@@ -345,3 +372,20 @@ func sizeFromHeight(h int) string {
 		return "sm"
 	}
 }
+
+// variableMatcherRe finds a label matcher whose value uses a Grafana template
+// variable ($var, ${var} or [[var]]), with the comma that joins it to the next.
+var variableMatcherRe = regexp.MustCompile(`(?:[A-Za-z_][A-Za-z0-9_]*|"(?:[^"\\]|\\.)*")\s*(?:=~|!~|!=|=)\s*"[^"]*(?:\$\{?[A-Za-z_]\w*\}?|\[\[[A-Za-z_]\w*\]\])[^"]*"\s*,?\s*`)
+
+// dropVariableMatchers removes the label matchers that use a template variable
+// and returns the query with the matchers it removed.
+func dropVariableMatchers(expr string) (string, []string) {
+	var dropped []string
+	out := variableMatcherRe.ReplaceAllStringFunc(expr, func(m string) string {
+		dropped = append(dropped, strings.TrimRight(strings.TrimSpace(m), ", "))
+		return ""
+	})
+	return trailingCommaRe.ReplaceAllString(out, "}"), dropped
+}
+
+var trailingCommaRe = regexp.MustCompile(`,\s*\}`)

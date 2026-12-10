@@ -41,6 +41,8 @@ A widget is one chart. The editor starts it with one metric.
 5. Optional: once a metric is selected, **Tag Filters** limits the chart to some tag values and **Group By** draws one series per value of a tag. **Title**, **Unit** and the source's label default to the metric's own name and unit.
 6. Click **New Widget**.
 
+To chart something one metric cannot show on its own, such as an error ratio, switch the source from **Metric** to **PromQL** and write a query instead. [PromQL and Grafana](/learn/promql#promql-in-dashboard-widgets) covers the query and its variables.
+
 <img src="/dashboards/dashboard-new-widget.png" alt="The New Widget panel with the fields Title, Widget Type set to Line Chart, Legend, Unit, a Select metric dropdown with the aggregation avg next to it, a label field and an Invert checkbox, above Cancel and New Widget buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
 
 The widget appears at the end of the dashboard, in every project that shows this dashboard. Its **⋮** menu has **Edit**, **Duplicate**, **Move up**, **Move down**, **Width** (one to three columns), **Height** (small, medium or large) and **Delete**. You can also drag a widget by the handle that appears left of its title. A dashboard holds up to 100 widgets.
@@ -258,13 +260,11 @@ This needs [agent write access](/learn/agent-write-access). [Build dashboards wi
 
 ## Importing from Grafana
 
-Choose **Import from Grafana** in the search box (<kbd>⌘K</kbd>) and paste a Grafana dashboard JSON export. Traceway converts it on a best-effort basis: `timeseries` and `graph` panels become line charts, `stat` becomes a single value, `gauge` stays a gauge, and Prometheus queries are unwrapped into metric sources (metric name, exact label matchers, `by (...)` grouping, aggregation).
+Choose **Import from Grafana** in the search box (<kbd>⌘K</kbd>) and paste a Grafana dashboard JSON export. Traceway converts it on a best-effort basis: `timeseries` and `graph` panels become line charts, `stat` becomes a single value, `gauge` stays a gauge, and every Prometheus query is kept as a [PromQL source](/learn/promql#promql-in-dashboard-widgets), so it charts what it charted in Grafana. Grafana's `$__interval`, `$__rate_interval` and `$__range` keep working, with their `_ms` and `_s` forms.
 
 <img src="/dashboards/dashboards-grafana-import.png" alt="The Import from Grafana dialog with a pasted Grafana export, a Load from file button and an Import Dashboard button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
-Anything that cannot be converted faithfully is reported and not silently dropped: `rate()` approximations, unsupported panel types, regex matchers, queries that are not Prometheus.
-
-<img src="/dashboards/dashboards-grafana-warnings.png" alt="The Import from Grafana dialog after the import, listing the warnings: an approximated rate(), two dropped matchers and a skipped heatmap panel" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+A label matcher that uses one of the Grafana dashboard's own template variables, such as `instance=~"$instance"` or `[[instance]]`, is dropped, since Traceway dashboards have no template variables: the widget shows what the variable's **All** would, and the import says which matcher it dropped. A query that uses a variable anywhere else, such as `[$window]`, cannot run in Traceway. It is unwrapped into a metric source instead (metric name, exact label matchers, `by (...)` grouping, aggregation), and the import reports what that changed: the variable, `rate()` approximations, dropped regex matchers. Unsupported panel types and queries that are not Prometheus are reported too, never silently dropped.
 
 ## Build dashboards with the CLI or an AI agent
 
@@ -373,7 +373,7 @@ Dashboards installed from the Server Agent template before these sources existed
 | Rating Bar | Share of good, needs-improvement and poor experiences of a web vital over the range |
 | Breakdown Table | The slowest pages, hosts or releases over the range, busiest first, with their counts |
 
-Each widget has one or more **sources**. A source is a metric name, an aggregation, optional tag filters, and an optional group-by that splits the chart into one series per tag value. Several sources overlay on the same chart.
+Each widget has one or more **sources**. A source is a metric name, an aggregation, optional tag filters, and an optional group-by that splits the chart into one series per tag value, or a [PromQL query](/learn/promql#promql-in-dashboard-widgets). Several sources overlay on the same chart.
 
 The aggregations are `avg`, `min`, `max`, `sum`, `count`, `last` and `rate`. A distribution metric, such as a web vital or an OpenTelemetry histogram, also has `p50`, `p75`, `p90`, `p95`, `p99` and `good_ratio`, and has no `last`.
 

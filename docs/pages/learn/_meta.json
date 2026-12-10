@@ -15,6 +15,7 @@
   "logs": "Logs",
   "metrics": "Metrics",
   "dashboards": "Dashboards",
+  "promql": "PromQL and Grafana",
   "ai-tracing": "AI Tracing",
   "organization-overview": "Organization Overview",
   "-- frontend": { "type": "separator", "title": "Frontend & Mobile" },

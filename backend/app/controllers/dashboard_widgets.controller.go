@@ -39,7 +39,7 @@ func (c *dashboardsController) AddWidget(ctx *gin.Context) {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Widget configuration is too large."})
 		return
 	}
-	if msg := validateWidgetConfig(req.Config); msg != "" {
+	if msg := validateWidgetConfig(strings.TrimSpace(req.WidgetType), req.Config); msg != "" {
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg})
 		return
 	}
@@ -106,7 +106,7 @@ func (c *dashboardsController) UpdateWidget(ctx *gin.Context) {
 			ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Widget configuration is too large."})
 			return
 		}
-		if msg := validateWidgetConfig(req.Config); msg != "" {
+		if msg := validateWidgetConfig(strings.TrimSpace(req.WidgetType), req.Config); msg != "" {
 			ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg})
 			return
 		}

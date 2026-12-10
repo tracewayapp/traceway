@@ -94,7 +94,7 @@ export const SHARE: NavItem[] = [
   },
   {
     title: "Dashboards as code",
-    description: "JSON dashboards you version, sync, and share.",
+    description: "JSON dashboards you version and share, PromQL compatible.",
     href: "/product/dashboards",
     icon: LayoutDashboard,
   },

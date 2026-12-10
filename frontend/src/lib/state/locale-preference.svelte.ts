@@ -23,9 +23,37 @@ export const localePreference = $state<{ choice: LocaleChoice }>({
 
 let loadedFor: string | null = null;
 let saves = 0;
+
 // A language picked on the login or register page before the account was known. An account with no language
-// of its own takes it, since the user just chose it.
-let pickedSignedOut: Locale | null = null;
+// of its own takes it, since the user just chose it. Kept for the tab, so a reload or an SSO redirect between
+// the pick and the sign-in keeps it, while another account signing in on this browser later does not inherit it.
+const PICK_KEY = 'traceway_locale_pick';
+
+function readPick(): Locale | null {
+	try {
+		const pick = normalizeLocaleChoice(sessionStorage.getItem(PICK_KEY));
+		return pick || null;
+	} catch {
+		return null;
+	}
+}
+
+function writePick(pick: Locale | null) {
+	try {
+		if (pick) {
+			sessionStorage.setItem(PICK_KEY, pick);
+		} else {
+			sessionStorage.removeItem(PICK_KEY);
+		}
+	} catch {
+		// Without storage the pick lasts until the page reloads.
+		memoryPick = pick;
+		return;
+	}
+	memoryPick = null;
+}
+
+let memoryPick: Locale | null = null;
 
 function apply(choice: LocaleChoice) {
 	localePreference.choice = choice;
@@ -38,7 +66,7 @@ function apply(choice: LocaleChoice) {
 
 export async function saveLocalePreference(choice: LocaleChoice): Promise<void> {
 	saves++;
-	pickedSignedOut = null;
+	writePick(null);
 	apply(choice);
 	await api.put('/me/preferences/language', { locale: choice });
 }
@@ -49,7 +77,7 @@ export function pickLocale(locale: Locale) {
 		saveLocalePreference(locale).catch((e) => console.error(e));
 		return;
 	}
-	pickedSignedOut = locale;
+	writePick(locale);
 	apply(locale);
 }
 
@@ -64,11 +92,12 @@ export async function loadLocalePreference(): Promise<void> {
 		// A change applied while the request was on its way is newer than its answer.
 		if (authState.token !== token || saves !== savesBefore) return;
 		const stored = normalizeLocaleChoice(response?.language?.locale);
-		if (!stored && pickedSignedOut) {
-			await saveLocalePreference(pickedSignedOut);
+		const pick = readPick() ?? memoryPick;
+		if (!stored && pick) {
+			await saveLocalePreference(pick);
 			return;
 		}
-		pickedSignedOut = null;
+		writePick(null);
 		apply(stored);
 	} catch (e) {
 		console.error(e);

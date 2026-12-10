@@ -15,6 +15,7 @@ async function freshModule(token: string | null = 'token') {
 
 beforeEach(() => {
 	localStorage.clear();
+	sessionStorage.clear();
 	vi.restoreAllMocks();
 	vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['en-US']);
 	api.get.mockReset();
@@ -65,6 +66,16 @@ it('saves a language picked on the login page to an account that has none', asyn
 	expect(api.put).toHaveBeenCalledWith('/me/preferences/language', { locale: 'zh-CN' });
 	expect(localePreference.choice).toBe('zh-CN');
 	expect(locale.getCurrentLocale()).toBe('zh-CN');
+});
+
+it('keeps a pick from the login page across a reload of the tab', async () => {
+	const first = await freshModule(null);
+	first.pickLocale('zh-CN');
+	const { loadLocalePreference } = await freshModule('token');
+	api.get.mockResolvedValue({ language: { locale: '' } });
+	await loadLocalePreference();
+	expect(api.put).toHaveBeenCalledWith('/me/preferences/language', { locale: 'zh-CN' });
+	expect(sessionStorage.getItem('traceway_locale_pick')).toBeNull();
 });
 
 it('lets the account language win over one picked on the login page', async () => {

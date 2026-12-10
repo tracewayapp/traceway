@@ -107,7 +107,7 @@ func (a oauthController) Callback(c *gin.Context) {
 
 	tx := db.GetTx(c)
 
-	if services.OAuthEmailVerified(provider, gothUser.RawData) {
+	if oauthLoginProvesEmail(provider, gothUser.RawData, user) {
 		if err := transactional.UserRepository.MarkEmailVerified(tx, user.Id, gothUser.Email); err != nil {
 			c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("OAuth callback: record verified email: %w", err))
 			return
@@ -167,6 +167,15 @@ func (a oauthController) Callback(c *gin.Context) {
 		needsSetup,
 	)
 	c.Redirect(http.StatusSeeOther, target)
+}
+
+// oauthLoginProvesEmail decides whether this login records the account's email
+// as proved. The provider must vouch for the address, and the account must have
+// no password: a password account may have been registered by someone else
+// before its owner signed in with SSO and was linked to it by email, and that
+// person's password would keep working.
+func oauthLoginProvesEmail(provider string, rawData map[string]interface{}, user *models.User) bool {
+	return user.Password == "" && services.OAuthEmailVerified(provider, rawData)
 }
 
 func (a oauthController) findOrCreateUser(c *gin.Context, provider string, gothUser goth.User) (*models.User, error) {

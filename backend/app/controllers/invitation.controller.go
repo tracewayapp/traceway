@@ -349,11 +349,8 @@ func (c *invitationController) AcceptExistingUser(ctx *gin.Context) {
 		return
 	}
 
-	if err := transactional.UserRepository.MarkEmailVerified(tx, userId, invitation.Email); err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to record the verified email: %w", err))
-		return
-	}
-
+	// The token joins this account to the organization but proves nothing about
+	// the account's other credentials, so it does not mark the email verified.
 	if !joinInvitedOrganization(ctx, tx, invitation, userId) {
 		return
 	}
@@ -405,10 +402,12 @@ func joinInvitedOrganization(ctx *gin.Context, tx *sql.Tx, invitation *models.In
 
 // invitationEmailVerified decides whether an account may see and accept the
 // invitations addressed to its email without the emailed token. Only a recorded
-// proof counts (a provider that vouched for the address, an invitation or
-// password reset link that reached it): registration never confirms the
-// address, and a provider login alone does not either, since an OIDC provider
-// can return an address nobody verified.
+// proof counts: an account created from an invitation link, or an SSO login to
+// a passwordless account whose provider vouched for the address. Registration
+// never confirms the address, a provider login alone does not either (an OIDC
+// provider can return an address nobody verified), and a password reset or a
+// link accepted while signed in cannot vouch for credentials the account
+// already had.
 func invitationEmailVerified(user *models.User) bool {
 	return user.EmailVerifiedAt != nil
 }

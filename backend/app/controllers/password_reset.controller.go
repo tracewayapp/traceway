@@ -152,12 +152,6 @@ func (c *passwordResetController) ResetPassword(ctx *gin.Context) {
 		return
 	}
 
-	// The reset link was mailed to this address.
-	if err := transactional.UserRepository.MarkEmailVerified(tx, user.Id, user.Email); err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("Failed to record the verified email: %w", err))
-		return
-	}
-
 	ctx.JSON(http.StatusOK, gin.H{"message": "Password has been reset successfully"})
 }
 

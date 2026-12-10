@@ -267,3 +267,28 @@ func TestJoinRefusesAnInvitationRevokedMeanwhile(t *testing.T) {
 		t.Errorf("expected 410, got %d", recorder.Code)
 	}
 }
+
+// A provider vouching for the address proves it only for an account with no
+// password: someone who registered the address first keeps their password when
+// the owner's SSO login is linked to that account by email.
+func TestOAuthLoginProvesEmailOnlyForPasswordlessAccounts(t *testing.T) {
+	vouched := map[string]interface{}{"email_verified": true}
+	cases := []struct {
+		name     string
+		provider string
+		rawData  map[string]interface{}
+		password string
+		want     bool
+	}{
+		{"vouched, no password", "oidc", vouched, "", true},
+		{"vouched, password account", "oidc", vouched, "hash", false},
+		{"not vouched, no password", "oidc", map[string]interface{}{}, "", false},
+		{"github, no password", "github", nil, "", true},
+		{"github, password account", "github", nil, "hash", false},
+	}
+	for _, tc := range cases {
+		if got := oauthLoginProvesEmail(tc.provider, tc.rawData, &models.User{Password: tc.password}); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

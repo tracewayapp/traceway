@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -24,8 +25,11 @@ import (
 // query instead of a metric name and aggregation.
 const MetricSourcePromQL = "promql"
 
+// loadMetricRegistry reads the registry within ctx's deadline: the read changes
+// nothing, so a query that timed out or was abandoned need not wait for the main
+// DB's connection.
 func loadMetricRegistry(ctx context.Context, projectId uuid.UUID) ([]*models.MetricRegistry, error) {
-	return db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) ([]*models.MetricRegistry, error) {
+	return db.ExecuteCancellableTransaction(ctx, func(tx *sql.Tx) ([]*models.MetricRegistry, error) {
 		return transactional.MetricRegistryRepository.FindByProject(tx, projectId)
 	})
 }
@@ -50,11 +54,16 @@ func promSeriesKey(lset labels.Labels) string {
 
 // queryPromQLSeries evaluates a widget's PromQL source over the request's range,
 // one point per interval, or once at the end of the range for wholeRange. It
-// reports a problem to show the user, or an error.
+// reports a problem to show the user, or an error. A NaN or infinite value has
+// no JSON number, so such a point is left out, and a series left with none.
 func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryItem, req MetricQueryRequest, counters map[string]bool) (map[string][]models.TimeSeriesPoint, bool, int, string, error) {
 	interval := time.Duration(req.IntervalMinutes) * time.Minute
-	query := promquery.ExpandVariables(q.Query, interval, req.To.Sub(req.From))
-	preq := promquery.Request{ProjectId: projectId, Query: query, TagFilters: q.TagFilters, Counters: counters, End: req.To}
+	rng := req.To.Sub(req.From)
+	expr, err := promquery.ParseDashboardQueryAt(q.Query, interval, rng)
+	if err != nil {
+		return nil, false, http.StatusUnprocessableEntity, "PromQL: " + err.Error(), nil
+	}
+	preq := promquery.Request{ProjectId: projectId, Query: promquery.ExpandVariables(q.Query, interval, rng), Expr: expr, TagFilters: q.TagFilters, Counters: counters, Start: req.To, End: req.To}
 	if !req.WholeRange {
 		preq.Step = interval
 		preq.Start = truncateUnix(req.From, interval)
@@ -67,7 +76,7 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 	series := make(map[string][]models.TimeSeriesPoint)
 	seriesLabels := make(map[string]labels.Labels)
 	var problem string
-	err := promquery.Run(ctx, preq, func(res promquery.Result) error {
+	err = promquery.Run(ctx, preq, func(res promquery.Result) error {
 		switch v := res.Value.(type) {
 		case promql.Matrix:
 			if req.WholeRange {
@@ -79,9 +88,14 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 					problem = histogramResultProblem
 					return nil
 				}
-				points := make([]models.TimeSeriesPoint, len(s.Floats))
-				for i, p := range s.Floats {
-					points[i] = models.TimeSeriesPoint{Timestamp: time.UnixMilli(p.T).UTC(), Value: p.F}
+				points := make([]models.TimeSeriesPoint, 0, len(s.Floats))
+				for _, p := range s.Floats {
+					if finite(p.F) {
+						points = append(points, models.TimeSeriesPoint{Timestamp: time.UnixMilli(p.T).UTC(), Value: p.F})
+					}
+				}
+				if len(points) == 0 {
+					continue
 				}
 				key := promSeriesKey(s.Metric)
 				series[key] = points
@@ -93,11 +107,17 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 					problem = histogramResultProblem
 					return nil
 				}
+				if !finite(s.F) {
+					continue
+				}
 				key := promSeriesKey(s.Metric)
 				series[key] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(s.T).UTC(), Value: s.F}}
 				seriesLabels[key] = s.Metric.Copy()
 			}
 		case promql.Scalar:
+			if !finite(v.V) {
+				return nil
+			}
 			series["__all__"] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(v.T).UTC(), Value: v.V}}
 		default:
 			problem = fmt.Sprintf("the query returns a %s; a widget needs a number per series", res.Value.Type())
@@ -140,6 +160,10 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 		series = keyByVaryingLabels(series, seriesLabels)
 	}
 	return series, truncated, 0, "", nil
+}
+
+func finite(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 // keyByVaryingLabels names each series by the labels whose values differ between

@@ -84,7 +84,9 @@ func (r *metricPointRepository) SelectSeries(ctx context.Context, projectId uuid
 	case sel.StepSeconds == shared.SeriesStepRaw:
 		query = "SELECT name, tags, recorded_at, value, value, value FROM metric_points" + where
 	default:
-		bucket := fmt.Sprintf("(CAST(strftime('%%s', recorded_at) AS INTEGER) / %d) * %d", sel.StepSeconds, sel.StepSeconds)
+		// strftime rounds fractional seconds to milliseconds first, which would put
+		// 12:00:59.9999 in the 12:01 bucket; the whole seconds are cut out instead.
+		bucket := fmt.Sprintf("(CAST(strftime('%%s', substr(recorded_at, 1, 19)) AS INTEGER) / %d) * %d", sel.StepSeconds, sel.StepSeconds)
 		query = "SELECT name, tags, " + bucket + " AS bucket, avg(value), min(value), max(value) FROM metric_points" + where +
 			" GROUP BY name, tags, bucket"
 	}

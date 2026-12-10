@@ -82,11 +82,21 @@ func (r *metricPointRepository) SelectSeries(ctx context.Context, projectId uuid
 	// A rollup row is stamped with the start of its bucket: the bucket holding From
 	// starts before it.
 	from := sel.From.UTC()
+	step := sel.StepSeconds
 	if sel.SeriesOnly {
-		// The day rollup holds every series of the raw table in a row a day.
-		table, from = "metric_points_1d", from.Add(-24*time.Hour)
-	} else if sel.StepSeconds > 0 {
-		from = from.Truncate(time.Duration(sel.StepSeconds) * time.Second)
+		// Every tier holds every series; the finest one that still covers the range
+		// answers with the fewest series from outside it. Raw points are not read:
+		// the label endpoints ask often, and the minute rollup is far smaller and
+		// only a minute less exact.
+		step = r.SeriesResolution(from, shared.SeriesStepMinute)
+		for _, tier := range seriesTiers {
+			if tier.step == step {
+				table = tier.table
+			}
+		}
+	}
+	if step > 0 {
+		from = from.Truncate(time.Duration(step) * time.Second)
 	}
 	args := []any{projectId, sel.Names, from, sel.To.UTC()}
 	where := " WHERE project_id = ? AND name IN (?) AND recorded_at >= ? AND recorded_at <= ?" + seriesFilterClause(sel.Filters, &args)

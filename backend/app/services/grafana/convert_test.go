@@ -276,3 +276,23 @@ func TestConvertKeepsLegendsAndDataSourcesOfNewerExports(t *testing.T) {
 		t.Fatalf("a [[var]] matcher must be dropped and reported: %v", result.Warnings)
 	}
 }
+
+func TestDropVariableMatchers(t *testing.T) {
+	cases := []struct {
+		expr, want string
+		dropped    []string
+	}{
+		{`up{window="$__interval", instance="$instance"}`, `up{window="$__interval"}`, []string{`instance="$instance"`}},
+		{`up{window="${__rate_interval_ms}",instance="${instance}"}`, `up{window="${__rate_interval_ms}"}`, []string{`instance="${instance}"`}},
+		{`up{job="foo,}",instance="$instance"}`, `up{job="foo,}"}`, []string{`instance="$instance"`}},
+		{`up{instance="$instance", job="a,b"}`, `up{job="a,b"}`, []string{`instance="$instance"`}},
+		{`rate(x{job="api"}[${__interval}])`, `rate(x{job="api"}[${__interval}])`, nil},
+		{`label_replace(up{a="$a"}, "d", "{$1}", "s", "(.*)")`, `label_replace(up{}, "d", "{$1}", "s", "(.*)")`, []string{`a="$a"`}},
+	}
+	for _, c := range cases {
+		got, dropped := dropVariableMatchers(c.expr)
+		if got != c.want || strings.Join(dropped, "|") != strings.Join(c.dropped, "|") {
+			t.Errorf("dropVariableMatchers(%s) = %s %v, want %s %v", c.expr, got, dropped, c.want, c.dropped)
+		}
+	}
+}

@@ -13,7 +13,9 @@
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import {
 		GOOD_RATIO,
+		METRIC_ONLY_WIDGETS,
 		PERCENTILE_AGGREGATIONS,
+		dropsPromQLQuery,
 		isDistributionAggregation,
 		isPromQLSource
 	} from '$lib/utils/metric-widgets';
@@ -25,8 +27,6 @@
 	} from '$lib/types/dashboard';
 
 	const CHART_TYPES = ['line_chart', 'area_chart', 'stacked_area'];
-	// These read a distribution's buckets per group, which a PromQL result does not have.
-	const METRIC_ONLY_TYPES = ['rating_bar', 'breakdown_table'];
 
 	// A saved PromQL source has no metric fields; the editor keeps them so that
 	// switching a source back to a metric has something to bind to.
@@ -91,6 +91,7 @@
 	let thresholds = $state<Array<{ value: string; color: string }>>(
 		thresholdsFromConfig(initialWidget?.config, initialWidget?.widgetType)
 	);
+	let validationError = $state('');
 
 	$effect(() => {
 		if (open) {
@@ -105,6 +106,7 @@
 			gaugeMax = widget?.config?.max != null ? String(widget.config.max) : '100';
 			baseColor = widget?.config?.baseColor ?? 'green';
 			thresholds = thresholdsFromConfig(widget?.config, widget?.widgetType);
+			validationError = '';
 		}
 	});
 
@@ -125,9 +127,7 @@
 		const wasValueType = widgetType === 'gauge' || widgetType === 'single_value';
 		const isValueType = newType === 'gauge' || newType === 'single_value';
 		widgetType = newType;
-		if (METRIC_ONLY_TYPES.includes(newType)) {
-			for (const s of sources) s.type = 'metric';
-		}
+		validationError = '';
 		if (newType === 'rating_bar') {
 			for (const s of sources) {
 				s.aggregation = 'count';
@@ -179,19 +179,27 @@
 
 	function setSourceType(index: number, type: DashboardWidgetSource['type']) {
 		sources[index].type = type;
-		if (type === 'promql') sources[index].complement = undefined;
+		validationError = '';
 		if (!unitManuallySet && index === 0) {
 			unit = type === 'promql' ? '' : getMetricUnit(sources[index].name ?? '');
 		}
 	}
 
 	function handleSave() {
+		if (dropsPromQLQuery(widgetType, sources)) {
+			validationError = m.dashboards_widget_promql_metric_only_error();
+			return;
+		}
 		const validSources = sources
 			.filter((s: DashboardWidgetSource) => (isPromQLSource(s) ? s.query?.trim() : s.name))
 			.map((s: DashboardWidgetSource) => {
 				const { label, ...rest } = s;
 				const source = isPromQLSource(s)
-					? ({ type: 'promql', query: s.query?.trim() } as DashboardWidgetSource)
+					? ({
+							type: 'promql',
+							query: s.query?.trim(),
+							...(s.complement ? { complement: true } : {})
+						} as DashboardWidgetSource)
 					: { ...rest, query: undefined };
 				return label?.trim() ? { ...source, label: label.trim() } : source;
 			});
@@ -252,6 +260,19 @@
 	}
 </script>
 
+{#snippet invertCheckbox(i: number)}
+	<label class="flex items-center gap-2 text-xs text-muted-foreground">
+		<Checkbox
+			checked={sources[i].complement === true}
+			onCheckedChange={(checked) => {
+				sources[i].complement = checked === true ? true : undefined;
+			}}
+			aria-label={m.dashboards_widget_invert_aria()}
+		/>
+		{m.dashboards_widget_invert_label()}
+	</label>
+{/snippet}
+
 <Sheet.Root
 	bind:open
 	onOpenChange={(v) => {
@@ -267,7 +288,7 @@
 			>
 		</Sheet.Header>
 		<div class="flex-1 space-y-4 overflow-y-auto px-6 py-4">
-			<ErrorAlert {error} />
+			<ErrorAlert error={validationError || error} />
 			<div>
 				<label class="text-sm font-medium" for="widget-title"
 					>{m.dashboards_widget_title_label()}</label
@@ -460,7 +481,7 @@
 
 			{#each sources as source, i (i)}
 				<div class="space-y-2 rounded-md border p-3">
-					{#if !METRIC_ONLY_TYPES.includes(widgetType)}
+					{#if !METRIC_ONLY_WIDGETS.includes(widgetType) || isPromQLSource(source)}
 						<div
 							class="inline-flex rounded-md border p-0.5 text-xs"
 							role="radiogroup"
@@ -504,6 +525,8 @@
 							placeholder={m.dashboards_widget_promql_label_placeholder()}
 							class="h-8 text-xs"
 						/>
+
+						{@render invertCheckbox(i)}
 					{:else}
 						<div class="flex items-center gap-2">
 							<Select.Root
@@ -576,16 +599,7 @@
 							class="h-8 text-xs"
 						/>
 
-						<label class="flex items-center gap-2 text-xs text-muted-foreground">
-							<Checkbox
-								checked={source.complement === true}
-								onCheckedChange={(checked) => {
-									sources[i].complement = checked === true ? true : undefined;
-								}}
-								aria-label={m.dashboards_widget_invert_aria()}
-							/>
-							{m.dashboards_widget_invert_label()}
-						</label>
+						{@render invertCheckbox(i)}
 
 						{#if source.name && getMetricTagKeys(source.name).length > 0}
 							<div class="space-y-1">

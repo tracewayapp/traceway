@@ -208,4 +208,13 @@ func TestMetricsQuery_promql(t *testing.T) {
 	if err == nil || !strings.Contains(stderr.String(), "does not apply to --promql") {
 		t.Fatalf("expected a usage error: %v %s", err, stderr.String())
 	}
+
+	body = nil
+	if _, _, err := runCmd(t, "", "metrics", "query", "--name", "queue.depth", "--promql", " ", "--output", "json"); err != nil {
+		t.Fatal(err)
+	}
+	q = body["queries"].([]any)[0].(map[string]any)
+	if q["type"] == "promql" || q["name"] != "queue.depth" {
+		t.Fatalf("a blank --promql must be treated as absent, sent %v", q)
+	}
 }

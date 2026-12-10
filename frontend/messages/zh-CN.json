@@ -691,6 +691,7 @@
 	"dashboards_widget_promql_default_title": "PromQL 查询",
 	"dashboards_widget_promql_hint": "指标和标签名称可以按存储形式使用（{stored}），也可以使用下划线形式（{escaped}）。{variables} 会跟随仪表盘的时间范围。",
 	"dashboards_widget_promql_label_placeholder": "标签（可选，默认为序列标签）",
+	"dashboards_widget_promql_metric_only_error": "评级条和分组统计表仅支持指标数据源。请将每个 PromQL 数据源切换为指标，或选择其他组件类型。",
 	"dashboards_widget_remove_threshold": "移除阈值",
 	"dashboards_widget_select_metric": "选择指标",
 	"dashboards_widget_show_sparkline": "显示迷你趋势图",

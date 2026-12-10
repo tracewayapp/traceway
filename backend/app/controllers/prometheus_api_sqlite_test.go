@@ -313,3 +313,83 @@ func TestWidgetValidationKeepsPromQLOutOfBucketWidgets(t *testing.T) {
 		}
 	}
 }
+
+func metricQuery(t *testing.T, router *gin.Engine, payload string) (int, MetricQueryResponse, string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/metrics/query", strings.NewReader(payload)))
+	var resp MetricQueryResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	return w.Code, resp, w.Body.String()
+}
+
+func TestAPromQLSourceLeavesOutValuesJSONCannotHold(t *testing.T) {
+	router, projectId, now := setupPrometheusAPI(t)
+	for _, wholeRange := range []bool{false, true} {
+		payload := fmt.Sprintf(`{"from":%q,"to":%q,"intervalMinutes":1,"wholeRange":%t,"queries":[
+			{"type":"promql","query":"vector(0/0)"},{"type":"promql","query":"1/0"},{"type":"promql","query":"sum(queue_depth) / 0 or vector(2)"}]}`,
+			now.Add(-10*time.Minute).Format(time.RFC3339), now.Format(time.RFC3339), wholeRange)
+		code, resp, body := metricQuery(t, router, payload)
+		if code != http.StatusOK || len(resp.Results) != 3 || len(resp.Results[0].Series) != 0 || len(resp.Results[1].Series) != 0 {
+			t.Fatalf("wholeRange %t: %d %s", wholeRange, code, body)
+		}
+	}
+	// The Prometheus API writes values as strings, which hold NaN as Prometheus does.
+	_, body := promGet(t, router, projectId, "/query", url.Values{"query": {"vector(0/0)"}, "time": {promUnix(now)}})
+	if body.Status != "success" || !strings.Contains(string(body.Data), `"NaN"`) {
+		t.Fatalf("%+v %s", body, body.Data)
+	}
+}
+
+func TestADashboardQueryMayExpandPastTheQueryLengthLimit(t *testing.T) {
+	router, _, now := setupPrometheusAPI(t)
+	query := "vector(1)" + strings.Repeat(" + 0*rate(queue_depth[$__range])", (16<<10-20)/len(" + 0*rate(queue_depth[$__range])"))
+	payload := fmt.Sprintf(`{"from":%q,"to":%q,"wholeRange":true,"queries":[{"type":"promql","query":%q}]}`,
+		now.Add(-(400*24*time.Hour + time.Hour + time.Minute + time.Second)).Format(time.RFC3339), now.Format(time.RFC3339), query)
+	if code, resp, body := metricQuery(t, router, payload); code != http.StatusOK || len(resp.Results) != 1 {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestPrometheusMetadataPrefersTheExactName(t *testing.T) {
+	router, projectId, _ := setupPrometheusAPI(t)
+	_, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, transactional.MetricRegistryRepository.EnsureRegisteredWithUnits(tx, projectId, []transactional.MetricRegistrationEntry{
+			{Name: "a.b", MetricType: models.MetricTypeGauge, Unit: "dot"},
+			{Name: "a_b", MetricType: models.MetricTypeCounter, Unit: "underscore"},
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []string{"", "1"} {
+		_, body := promGet(t, router, projectId, "/metadata", url.Values{"metric": {"a_b"}, "limit": {limit}})
+		if string(body.Data) != `{"a_b":[{"type":"counter","help":"","unit":"underscore"}]}` {
+			t.Fatalf("limit %q: %s", limit, body.Data)
+		}
+	}
+}
+
+func TestPrometheusRequestsEndWithTheClient(t *testing.T) {
+	router, projectId, now := setupPrometheusAPI(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/prometheus/"+projectId.String()+"/api/v1/query?"+url.Values{"query": {"queue_depth"}, "time": {promUnix(now)}}.Encode(), nil).WithContext(ctx)
+	if code, body := promServe(t, router, req); code != statusClientClosedRequest || body.ErrorType != "canceled" {
+		t.Fatalf("%d %+v", code, body)
+	}
+	if _, err := loadMetricRegistry(ctx, projectId); err == nil {
+		t.Fatal("a registry read must end with its context")
+	}
+}
+
+func TestPrometheusSeriesBoundsItsSelectors(t *testing.T) {
+	router, projectId, _ := setupPrometheusAPI(t)
+	params := url.Values{}
+	for range 101 {
+		params.Add("match[]", "queue_depth")
+	}
+	if code, body := promGet(t, router, projectId, "/series", params); code != http.StatusBadRequest || !strings.Contains(body.Error, "at most 100") {
+		t.Fatalf("%d %+v", code, body)
+	}
+}

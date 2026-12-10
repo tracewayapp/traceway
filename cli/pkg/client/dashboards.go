@@ -85,6 +85,9 @@ func (o DashboardEmbedOptions) Validate() error {
 		if strings.TrimSpace(tag) == "" || value == "" {
 			return errors.New("a tag filter needs a non-empty tag and value")
 		}
+		if tag == "__name__" {
+			return errors.New("__name__ cannot be a tag filter")
+		}
 	}
 	return nil
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/google/uuid"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
@@ -177,32 +179,26 @@ func (m *memStore) HistogramMetrics(_ context.Context, _ uuid.UUID, _, _ time.Ti
 	return out, nil
 }
 
-func (m *memStore) Histograms(_ context.Context, _ uuid.UUID, name string, from, to time.Time, intervalMinutes int, filters map[string]string, groupBy []string, _ int) (map[string][]shared.HistogramSeriesPoint, bool, error) {
-	m.histogramReads = append(m.histogramReads, histogramRead{from, to, intervalMinutes})
-	out := map[string][]shared.HistogramSeriesPoint{}
-	interval := time.Duration(intervalMinutes) * time.Minute
+func (m *memStore) HistogramGroups(_ context.Context, _ uuid.UUID, sel shared.HistogramGroupSelect) ([]shared.HistogramGroup, bool, error) {
+	m.histogramReads = append(m.histogramReads, histogramRead{sel.From, sel.To, sel.IntervalMinutes})
+	matches, err := shared.CompileTagMatchers(sel.Matchers)
+	if err != nil {
+		return nil, false, err
+	}
+	interval := time.Duration(sel.IntervalMinutes) * time.Minute
+	byIdentity := map[string][]shared.HistogramSeriesPoint{}
 	for _, h := range m.histograms {
-		if h.name != name || h.at.Before(from) || h.at.After(to) {
+		if h.name != sel.Name || h.at.Before(sel.From) || h.at.After(sel.To) || !matches(h.tags) {
 			continue
 		}
-		match := true
-		for k, v := range filters {
-			match = match && h.tags[k] == v
-		}
-		if !match {
-			continue
-		}
-		values := make([]string, len(groupBy))
-		for i, k := range groupBy {
+		values := make([]string, len(sel.GroupBy))
+		for i, k := range sel.GroupBy {
 			values[i] = h.tags[k]
 		}
-		key := strings.Join(values, shared.GroupKeySeparator)
-		if len(groupBy) == 0 {
-			key = "__all__"
-		}
-		out[key] = append(out[key], shared.HistogramSeriesPoint{Timestamp: h.at.Truncate(interval), Hist: h.hist, GrainSeconds: 60})
+		id := shared.HistogramGroupIdentity(values)
+		byIdentity[id] = append(byIdentity[id], shared.HistogramSeriesPoint{Timestamp: h.at.Truncate(interval), Hist: h.hist, GrainSeconds: 60})
 	}
-	return out, false, nil
+	return shared.HistogramGroups(byIdentity, sel.GroupBy), false, nil
 }
 
 var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -268,7 +264,7 @@ func TestRateOfAnEscapedCounterName(t *testing.T) {
 	}
 
 	v = instant(t, store, `http_server_requests{host_name="b"}`, at, nil)
-	if len(v) != 1 || v[0].Metric.Get(labels.MetricName) != "http_server_requests" || v[0].Metric.Get("host_name") != "b" {
+	if len(v) != 1 || v[0].Metric.Get(model.MetricNameLabel) != "http_server_requests" || v[0].Metric.Get("host_name") != "b" {
 		t.Fatalf("an escaped selector shows the escaped names: %v", v)
 	}
 	if f := store.selects[len(store.selects)-1].Filters; len(f) != 1 || f[0].Key != "host_name" || f[0].Value != "b" {
@@ -282,7 +278,7 @@ func TestNegativeNameMatcherExcludesBothSpellings(t *testing.T) {
 		gauge("system.memory.utilization", nil, 2),
 	}}
 	v := instant(t, store, `{__name__=~"system.*", __name__!="system_cpu_utilization"}`, t0.Add(time.Minute), nil)
-	if len(v) != 1 || v[0].Metric.Get(labels.MetricName) != "system.memory.utilization" {
+	if len(v) != 1 || v[0].Metric.Get(model.MetricNameLabel) != "system.memory.utilization" {
 		t.Fatalf("got %v", v)
 	}
 }
@@ -429,7 +425,7 @@ func TestSeriesThatShowTheSameLabelsAreReadAsOne(t *testing.T) {
 		t.Fatalf("want the merged series and the eu one: %v", v)
 	}
 	for _, s := range v {
-		if s.Metric.Get(labels.MetricName) != "queue_depth" {
+		if s.Metric.Get(model.MetricNameLabel) != "queue_depth" {
 			t.Fatalf("a tag named __name__ must not rename the metric: %v", s.Metric)
 		}
 		if s.Metric.Get("zone") == "" && s.F != 2 {
@@ -522,14 +518,14 @@ func TestReadPlanPicksTheCoarsestStepThatKeepsRangesFull(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, lookback, _ := readPlan(&memStore{}, expr, t0, t0, tc.step)
+		got, lookback, _ := readPlan(&memStore{}, expr, t0, t0, tc.step, DefaultLookback)
 		if got != tc.want || lookback != max(DefaultLookback, 2*time.Duration(got)*time.Second) {
 			t.Fatalf("%s at step %s: got %d (lookback %s), want %d", tc.query, tc.step, got, lookback, tc.want)
 		}
 	}
 
 	expr, _ := ParseExpr(`rate(up[5m])`)
-	got, lookback, notes := readPlan(&memStore{resolution: shared.SeriesStepHour}, expr, t0, t0, time.Minute)
+	got, lookback, notes := readPlan(&memStore{resolution: shared.SeriesStepHour}, expr, t0, t0, time.Minute, DefaultLookback)
 	if got != shared.SeriesStepHour || lookback != 2*time.Hour || len(notes) != 1 || !strings.Contains(notes[0], "widen") {
 		t.Fatalf("a coarser store must widen the lookback and say why: %d %s %v", got, lookback, notes)
 	}
@@ -580,7 +576,7 @@ func TestSeriesAndLabels(t *testing.T) {
 		gauge("cpu", map[string]string{"host.name": "h"}, 1),
 	}}
 	req := SeriesRequest{Store: store, Start: t0, End: t0.Add(time.Hour)}
-	names, _, err := LabelValues(context.Background(), req, labels.MetricName)
+	names, _, err := LabelValues(context.Background(), req, model.MetricNameLabel)
 	if err != nil || strings.Join(names, ",") != "cpu,queue.depth" {
 		t.Fatalf("%v %v", names, err)
 	}

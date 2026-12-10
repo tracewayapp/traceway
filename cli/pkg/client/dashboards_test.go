@@ -63,7 +63,7 @@ func TestDashboardEmbedOptionsValidate(t *testing.T) {
 		{Timeframe: "week"}, {Timeframe: "0d"}, {Timeframe: "-1h"}, {Timeframe: "7d", From: at, To: at.Add(time.Hour)},
 		{From: at}, {To: at}, {From: at.Add(time.Hour), To: at},
 		{ExpiresInDays: -1}, {ExpiresInDays: DashboardEmbedMaxDays + 1}, {ExpiresInDays: 3, ExpiresAt: at},
-		{Theme: "sepia"}, {TagFilters: map[string]string{"": "acme"}}, {TagFilters: map[string]string{"account_id": ""}},
+		{Theme: "sepia"}, {TagFilters: map[string]string{"": "acme"}}, {TagFilters: map[string]string{"account_id": ""}}, {TagFilters: map[string]string{"__name__": "orders"}},
 	} {
 		if err := invalid.Validate(); err == nil {
 			t.Errorf("accepted %+v", invalid)

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/google/uuid"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
@@ -388,5 +390,12 @@ func TestChangingAWidgetTypeChecksItsStoredSources(t *testing.T) {
 	}
 	if rec := f.do(t, session, http.MethodPut, path, map[string]any{"title": "Renamed", "widgetType": "line_chart"}); rec.Code != http.StatusOK {
 		t.Fatalf("a rename keeps the type: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAnEmbedCannotFilterOnTheMetricName(t *testing.T) {
+	view := services.DashboardEmbedView{TagFilters: map[string]string{model.MetricNameLabel: "secret"}}
+	if msg := validateEmbedView(&view, nil); !strings.Contains(msg, "__name__") {
+		t.Fatalf("got %q", msg)
 	}
 }

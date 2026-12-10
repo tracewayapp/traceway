@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/gin-gonic/gin"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
@@ -69,6 +71,11 @@ func validateEmbedView(view *services.DashboardEmbedView, timeframes []string) s
 	for key, value := range view.TagFilters {
 		if key == "" || value == "" {
 			return "tag filters need a non-empty tag and value"
+		}
+		// PromQL reads __name__ as the metric name, so the filter would pick a metric
+		// instead of restricting by a tag.
+		if key == model.MetricNameLabel {
+			return fmt.Sprintf("%s cannot be a tag filter", model.MetricNameLabel)
 		}
 	}
 	return ""

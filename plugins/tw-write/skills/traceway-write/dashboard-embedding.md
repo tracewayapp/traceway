@@ -37,7 +37,7 @@ Content-Type: application/json
 | `timeframe` (query) | Relative window: a positive whole number followed by `m`, `h` or `d`, up to 731 days. Omitted: the last 42 hours. |
 | `theme` (query) | `light` or `dark` (default). Copied into the returned URL. |
 | `from`, `to` (body) | A fixed range, RFC 3339, both or neither. Excludes `timeframe`. |
-| `tagFilters` (body) | Tag values every widget is limited to. At most 20, no empty tag or value. They win over a filter saved on a widget for the same tag. |
+| `tagFilters` (body) | Tag values every widget is limited to. At most 20, no empty tag or value, and no `__name__`. They win over a filter saved on a widget for the same tag. |
 | `expiresInDays` (body) | Lifetime in whole days, 1 to 90. |
 | `expiresAt` (body) | Alternatively an RFC 3339 timestamp at most 90 days ahead. Send one expiry field or none. |
 
@@ -125,7 +125,7 @@ The MCP equivalent is `create_dashboard_embed` on the write server (`id`, option
 |---|---|
 | Issuance **403** | The token's owner is a `readonly` member or cannot reach the project in `projectId`. |
 | Issuance **404** | The dashboard is not applied to the project in `projectId`. |
-| Issuance **422** | The message names it: a malformed or repeated `timeframe`, `timeframe` together with timestamps, half or a reversed range, a window over 731 days, an expiry that is past or more than 90 days ahead, or an empty tag filter. |
+| Issuance **422** | The message names it: a malformed or repeated `timeframe`, `timeframe` together with timestamps, half or a reversed range, a window over 731 days, an expiry that is past or more than 90 days ahead, an empty tag filter, or a filter on `__name__`. |
 | The frame says the link is invalid or has expired | It was not renewed in time, or the instance's signing key changed. Request a new link. |
 | The frame says the dashboard is no longer shared | The dashboard was removed from the project or deleted. |
 | Widgets say they could not load | More than 600 widget reads a minute from one client address (**429**). Opens are limited to 60 a minute. Viewers behind one proxy share the budget unless the instance trusts that proxy (`TRUSTED_PROXIES`). |

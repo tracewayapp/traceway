@@ -54,7 +54,8 @@ func runMetricsQuery(cmd *cobra.Command, _ []string) error {
 
 	name, _ := cmd.Flags().GetString("name")
 	promql, _ := cmd.Flags().GetString("promql")
-	if (name == "") == (strings.TrimSpace(promql) == "") {
+	promql = strings.TrimSpace(promql)
+	if (name == "") == (promql == "") {
 		return renderUsageError(cmd.ErrOrStderr(), mode, "pass --name or --promql",
 			appdir.Binary+" metrics query --name <metric-name>  or  "+appdir.Binary+" metrics query --promql '<query>'")
 	}

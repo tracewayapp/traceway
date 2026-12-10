@@ -158,6 +158,8 @@ func (c *prometheusAPIController) Query(ctx *gin.Context) {
 
 // queryOptions reads the optional parameters both query endpoints take:
 // lookback_delta, and the timeout, which can only shorten the 30 second limit.
+// The context it returns ends with the request too, so a client that goes away
+// stops its query.
 func queryOptions(ctx *gin.Context, req *promquery.Request) (context.Context, context.CancelFunc, bool) {
 	form := ctx.Request.Form
 	if raw := form.Get("lookback_delta"); raw != "" {
@@ -174,10 +176,24 @@ func queryOptions(ctx *gin.Context, req *promquery.Request) (context.Context, co
 			prometheusBadData(ctx, "invalid parameter \"timeout\": %v", orNegative(err))
 			return nil, nil, false
 		}
-		qctx, cancel := context.WithTimeout(ctx, d)
+		qctx, cancel := context.WithTimeout(ctx.Request.Context(), min(d, promquery.QueryTimeout))
 		return qctx, cancel, true
 	}
-	return ctx, func() {}, true
+	qctx, cancel := context.WithTimeout(ctx.Request.Context(), promquery.QueryTimeout)
+	return qctx, cancel, true
+}
+
+// registryFailed answers a failed registry read: as the query's timeout or
+// cancellation when its context ended, else as an internal error.
+func registryFailed(c *gin.Context, ctx context.Context, err error) {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		prometheusFail(c, promquery.ErrorTimeout, fmt.Errorf("the query timed out after %s; shorten the range or add label matchers", promquery.QueryTimeout))
+	case ctx.Err() != nil:
+		prometheusFail(c, promquery.ErrorCanceled, errors.New("the request was canceled"))
+	default:
+		prometheusFail(c, promquery.ErrorInternal, fmt.Errorf("failed to load the metric registry: %w", err))
+	}
 }
 
 func orNegative(err error) error {
@@ -252,9 +268,9 @@ func (c *prometheusAPIController) run(ctx *gin.Context, req promquery.Request) {
 		return
 	}
 	defer cancel()
-	registry, err := loadMetricRegistry(ctx, req.ProjectId)
+	registry, err := loadMetricRegistry(qctx, req.ProjectId)
 	if err != nil {
-		prometheusFail(ctx, promquery.ErrorInternal, fmt.Errorf("failed to load the metric registry: %w", err))
+		registryFailed(ctx, qctx, err)
 		return
 	}
 	req.Counters = registryCounters(registry)
@@ -331,6 +347,10 @@ func (c *prometheusAPIController) metadataRequest(ctx *gin.Context, requireMatch
 		start = end.Add(-metricQueryMaxRange)
 	}
 	req := promquery.SeriesRequest{ProjectId: projectId, Start: start, End: end}
+	if len(form["match[]"]) > promquery.MaxMatchSelectors {
+		prometheusBadData(ctx, "%d match[] selectors were sent; send at most %d", len(form["match[]"]), promquery.MaxMatchSelectors)
+		return promquery.SeriesRequest{}, false
+	}
 	for _, selector := range form["match[]"] {
 		matchers, err := promquery.ParseMatchers(selector)
 		if err != nil {
@@ -375,7 +395,7 @@ func (c *prometheusAPIController) Series(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	series, warnings, err := promquery.Series(ctx, req)
+	series, warnings, err := promquery.Series(ctx.Request.Context(), req)
 	if err != nil {
 		prometheusFailWith(ctx, err)
 		return
@@ -398,7 +418,7 @@ func (c *prometheusAPIController) Labels(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	names, warnings, err := promquery.LabelNames(ctx, req)
+	names, warnings, err := promquery.LabelNames(ctx.Request.Context(), req)
 	if err != nil {
 		prometheusFailWith(ctx, err)
 		return
@@ -422,7 +442,7 @@ func (c *prometheusAPIController) LabelValues(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	values, warnings, err := promquery.LabelValues(ctx, req, name)
+	values, warnings, err := promquery.LabelValues(ctx.Request.Context(), req, name)
 	if err != nil {
 		prometheusFailWith(ctx, err)
 		return
@@ -446,26 +466,42 @@ func (c *prometheusAPIController) Metadata(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	registry, err := loadMetricRegistry(ctx, projectId)
+	rctx, cancel := context.WithTimeout(ctx.Request.Context(), promquery.QueryTimeout)
+	defer cancel()
+	registry, err := loadMetricRegistry(rctx, projectId)
 	if err != nil {
-		prometheusFail(ctx, promquery.ErrorInternal, fmt.Errorf("failed to load the metric registry: %w", err))
+		registryFailed(ctx, rctx, err)
 		return
 	}
-	only := ctx.Request.Form.Get("metric")
+	metadata := func(r *models.MetricRegistry) []prometheusMetadata {
+		return []prometheusMetadata{{Type: prometheusMetricType(r.MetricType), Help: r.Description, Unit: r.Unit}}
+	}
 	sort.Slice(registry, func(i, j int) bool { return registry[i].Name < registry[j].Name })
 	data := map[string][]prometheusMetadata{}
-	for _, r := range registry {
-		name := r.Name
-		if only != "" {
-			if !promquery.MetricNameMatches(r.Name, only) {
-				continue
+	if only := ctx.Request.Form.Get("metric"); only != "" {
+		// The metric stored under the name asked for wins over one whose name only
+		// escapes to it, as in a query.
+		var found *models.MetricRegistry
+		for _, r := range registry {
+			if r.Name == only {
+				found = r
+				break
 			}
-			name = only
+			if found == nil && promquery.MetricNameMatches(r.Name, only) {
+				found = r
+			}
 		}
+		if found != nil {
+			data[only] = metadata(found)
+		}
+		prometheusSuccess(ctx, data, nil, nil)
+		return
+	}
+	for _, r := range registry {
 		if limit > 0 && len(data) >= limit {
 			break
 		}
-		data[name] = []prometheusMetadata{{Type: prometheusMetricType(r.MetricType), Help: r.Description, Unit: r.Unit}}
+		data[r.Name] = metadata(r)
 	}
 	prometheusSuccess(ctx, data, nil, nil)
 }

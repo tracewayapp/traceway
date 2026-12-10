@@ -5,8 +5,10 @@ import {
 	isDistributionAggregation,
 	needsWholeRange,
 	isAdditiveAggregation,
-	ratingShares
+	ratingShares,
+	dropsPromQLQuery
 } from './metric-widgets';
+import type { DashboardWidgetSource } from '$lib/types/dashboard';
 
 const points = (...values: number[]) =>
 	values.map((value, i) => ({ timestamp: `2026-11-15T10:0${i}:00Z`, value }));
@@ -98,5 +100,24 @@ describe('promqlSeriesLabel', () => {
 			'node_load1{instance="web-1"}'
 		);
 		expect(promqlSeriesLabel('{__name__="http.server.requests"}')).toBe('http.server.requests');
+	});
+});
+
+describe('dropsPromQLQuery', () => {
+	const source = (s: Partial<DashboardWidgetSource>): DashboardWidgetSource => ({
+		type: 'metric',
+		name: '',
+		aggregation: 'avg',
+		...s
+	});
+	const promql = source({ type: 'promql', query: 'sum(up)' });
+	it('flags a written PromQL query in a metric-only widget', () => {
+		expect(dropsPromQLQuery('rating_bar', [promql])).toBe(true);
+		expect(dropsPromQLQuery('breakdown_table', [source({ name: 'x' }), promql])).toBe(true);
+	});
+	it('lets other widgets and empty queries through', () => {
+		expect(dropsPromQLQuery('line_chart', [promql])).toBe(false);
+		expect(dropsPromQLQuery('rating_bar', [source({ type: 'promql', query: '  ' })])).toBe(false);
+		expect(dropsPromQLQuery('rating_bar', [source({ name: 'x' })])).toBe(false);
 	});
 });

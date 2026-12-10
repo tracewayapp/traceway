@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/google/uuid"
 	"github.com/prometheus/prometheus/model/histogram"
 	"github.com/prometheus/prometheus/model/labels"
@@ -29,7 +31,9 @@ type Store interface {
 	SelectSeries(ctx context.Context, projectId uuid.UUID, sel shared.SeriesSelect) ([]shared.SeriesSamples, error)
 	SeriesResolution(oldest time.Time, wantStep int) int
 	HistogramMetrics(ctx context.Context, projectId uuid.UUID, from, to time.Time) ([]models.DiscoveredMetric, error)
-	Histograms(ctx context.Context, projectId uuid.UUID, name string, from, to time.Time, intervalMinutes int, tagFilters map[string]string, groupBy []string, maxGroups int) (map[string][]shared.HistogramSeriesPoint, bool, error)
+	// HistogramGroups keeps each group's exact tag values and applies the selector
+	// before the busiest groups are chosen.
+	HistogramGroups(ctx context.Context, projectId uuid.UUID, sel shared.HistogramGroupSelect) ([]shared.HistogramGroup, bool, error)
 }
 
 type telemetryStore struct{}
@@ -50,8 +54,8 @@ func (telemetryStore) HistogramMetrics(ctx context.Context, projectId uuid.UUID,
 	return telemetry.MetricHistogramRepository.Discover(ctx, projectId, from, to)
 }
 
-func (telemetryStore) Histograms(ctx context.Context, projectId uuid.UUID, name string, from, to time.Time, intervalMinutes int, tagFilters map[string]string, groupBy []string, maxGroups int) (map[string][]shared.HistogramSeriesPoint, bool, error) {
-	return telemetry.MetricHistogramRepository.Query(ctx, projectId, name, from, to, intervalMinutes, tagFilters, groupBy, maxGroups)
+func (telemetryStore) HistogramGroups(ctx context.Context, projectId uuid.UUID, sel shared.HistogramGroupSelect) ([]shared.HistogramGroup, bool, error) {
+	return telemetry.MetricHistogramRepository.QueryGroups(ctx, projectId, sel)
 }
 
 // Variables so that tests can reach them.
@@ -99,6 +103,7 @@ type querier struct {
 	mu         sync.Mutex
 	budget     int
 	points     []string
+	pointsFrom time.Time
 	pointsRead bool
 	histograms []models.DiscoveredMetric
 	histsRead  bool
@@ -159,7 +164,7 @@ func (q *querier) LabelNames(ctx context.Context, hints *storage.LabelHints, mat
 
 func (q *querier) labelSeries(ctx context.Context, matchers []*labels.Matcher) (*seriesSet, error) {
 	if len(matchers) == 0 {
-		matchers = []*labels.Matcher{labels.MustNewMatcher(labels.MatchRegexp, labels.MetricName, ".+")}
+		matchers = []*labels.Matcher{labels.MustNewMatcher(labels.MatchRegexp, model.MetricNameLabel, ".+")}
 	}
 	return q.selectSeries(ctx, time.UnixMilli(q.mint).UTC(), time.UnixMilli(q.maxt).UTC(), shared.SeriesStepDay, shared.SeriesPickAvg, matchers, selectOptions{seriesOnly: true})
 }
@@ -184,15 +189,16 @@ func limitSorted(seen map[string]bool, hints *storage.LabelHints) []string {
 	return out
 }
 
-func (q *querier) pointNames(ctx context.Context) ([]string, error) {
+// pointNames lists the point metrics with a sample from from on.
+func (q *querier) pointNames(ctx context.Context, from time.Time) ([]string, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if !q.pointsRead {
-		names, err := q.store.MetricNames(ctx, q.projectId, time.UnixMilli(q.mint).UTC(), time.UnixMilli(q.maxt).UTC())
+	if !q.pointsRead || !q.pointsFrom.Equal(from) {
+		names, err := q.store.MetricNames(ctx, q.projectId, from, time.UnixMilli(q.maxt).UTC())
 		if err != nil {
 			return nil, &StorageError{err}
 		}
-		q.points, q.pointsRead = names, true
+		q.points, q.pointsFrom, q.pointsRead = names, from, true
 	}
 	return q.points, nil
 }
@@ -226,14 +232,20 @@ func (q *querier) spend(n int) {
 func (q *querier) selectSeries(ctx context.Context, from, to time.Time, step int, pick shared.SeriesPick, matchers []*labels.Matcher, opts selectOptions) (*seriesSet, error) {
 	var nameMatchers, labelMatchers []*labels.Matcher
 	for _, m := range matchers {
-		if m.Name == labels.MetricName {
+		if m.Name == model.MetricNameLabel {
 			nameMatchers = append(nameMatchers, m)
 		} else {
 			labelMatchers = append(labelMatchers, m)
 		}
 	}
 
-	allPoints, err := q.pointNames(ctx)
+	// A sample read reaches a step before the range (see selectPoints), so a metric
+	// whose only samples are there is looked for there too.
+	pointsFrom := time.UnixMilli(q.mint).UTC()
+	if !opts.seriesOnly {
+		pointsFrom = pointsFrom.Add(-time.Duration(step) * time.Second)
+	}
+	allPoints, err := q.pointNames(ctx, pointsFrom)
 	if err != nil {
 		return nil, err
 	}
@@ -304,12 +316,19 @@ func (q *querier) selectSeries(ctx context.Context, from, to time.Time, step int
 			sort.Slice(set.series, func(i, j int) bool { return labels.Compare(set.series[i].lset, set.series[j].lset) < 0 })
 			set.series = set.series[:maxMetadataSeries]
 			set.warnings.Add(fmt.Errorf("%w: more than %d series match; the answer covers the first %d", annotations.PromQLWarning, maxMetadataSeries, maxMetadataSeries))
+		} else if set.lookupCut {
+			set.warnings.Add(fmt.Errorf("%w: the lookup stopped after %d series, before every label matcher was applied; matching series past them may be missing", annotations.PromQLWarning, maxMetadataSeries))
 		}
 		return set, nil
 	}
-	set.series = mergeDuplicateSeries(set.series, pick)
+	if set.series, err = mergeDuplicateSeries(ctx, set.series, pick); err != nil {
+		return nil, err
+	}
 	if len(set.series) > maxSeriesPerSelector {
 		return nil, &LimitError{fmt.Sprintf("the selector %s matches more than %d series; add label matchers", selectorString(matchers), maxSeriesPerSelector)}
+	}
+	if err := q.buildHistograms(ctx, set.series); err != nil {
+		return nil, err
 	}
 	return set, nil
 }
@@ -339,8 +358,13 @@ func (q *querier) selectPoints(ctx context.Context, set *seriesSet, names []stri
 	if err != nil {
 		return &StorageError{err}
 	}
+	// Only equality matchers reach the store, so the series it stopped at may not
+	// hold every one that matches the others.
+	set.lookupCut = set.lookupCut || (seriesOnly && len(rows) > maxMetadataSeries)
+	// Every sample read is charged, those of series the matchers drop too.
 	read := 0
 	for _, row := range rows {
+		read += len(row.Samples)
 		lset := q.seriesLabels(row.Name, row.Tags)
 		if !matchAll(matchers, lset) {
 			continue
@@ -354,7 +378,6 @@ func (q *querier) selectPoints(ctx context.Context, set *seriesSet, names []stri
 				row.Samples[i].T += shift
 			}
 		}
-		read += len(row.Samples)
 		set.series = append(set.series, &series{lset: lset, floats: row.Samples, counter: q.counters[row.Name]})
 	}
 	q.spend(read)
@@ -365,30 +388,35 @@ func (q *querier) selectPoints(ctx context.Context, set *seriesSet, names []stri
 // stored scale is schema 3 of the native format bucket for bucket, and the stored
 // per-minute histograms are added up from the start of the read, so the series is
 // a counter that rate(), increase() and histogram_quantile() read as usual. Like
-// any counter its absolute value means nothing; only its increase does.
+// any counter its absolute value means nothing; only its increase does. The
+// series holds the stored histograms until buildHistograms adds them up, after
+// series showing one label set are joined.
 func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric models.DiscoveredMetric, from, to time.Time, step int, matchers []*labels.Matcher, seriesOnly bool) error {
 	keys := append([]string(nil), metric.TagKeys...)
 	sort.Strings(keys)
 	// A matcher is pushed down only when one tag of the metric can carry its label.
 	// With both host.name and host_name, a series may show either under host_name
-	// (see seriesLabels), so nothing is pushed down and matchAll decides.
-	filters := map[string]string{}
+	// (see seriesLabels), so that matcher is left to matchAll.
+	var pushed []shared.TagMatcher
 	for _, m := range matchers {
-		if m.Type != labels.MatchEqual || m.Value == "" {
-			continue
-		}
 		var named []string
 		for _, key := range keys {
 			if key == m.Name || escapeName(key, false) == m.Name {
 				named = append(named, key)
 			}
 		}
-		if len(named) == 1 {
-			filters[named[0]] = m.Value
+		switch len(named) {
+		case 0:
+			if !m.Matches("") {
+				return nil
+			}
+		case 1:
+			pushed = append(pushed, shared.TagMatcher{Key: named[0], Type: tagMatchTypes[m.Type], Value: m.Value})
 		}
 	}
 	intervalMinutes := max(step/60, 1)
 	maxGroups := maxSeriesPerSelector
+	perGroup := 0
 	if seriesOnly {
 		// One interval over the whole range: only the groups are needed.
 		intervalMinutes = max(int(to.Sub(from).Minutes())+1, 1)
@@ -397,7 +425,7 @@ func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric mo
 		// A histogram read keeps at most MaxTimeSeriesBuckets intervals per group
 		// (ClickHouse cuts the rows off past that, without saying so), so a long
 		// range at a short step is read at a wider interval.
-		perGroup := max(int(to.Sub(from)/(time.Duration(intervalMinutes)*time.Minute))+2, 1)
+		perGroup = max(int(to.Sub(from)/(time.Duration(intervalMinutes)*time.Minute))+2, 1)
 		for perGroup > shared.MaxTimeSeriesBuckets {
 			intervalMinutes = max(intervalMinutes*perGroup/shared.MaxTimeSeriesBuckets, intervalMinutes+1)
 			perGroup = max(int(to.Sub(from)/(time.Duration(intervalMinutes)*time.Minute))+2, 1)
@@ -413,26 +441,23 @@ func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric mo
 	if !seriesOnly {
 		from = from.Add(-interval)
 	}
-	groups, truncated, err := q.store.Histograms(ctx, q.projectId, metric.Name, from, to, intervalMinutes, filters, keys, maxGroups)
+	groups, truncated, err := q.store.HistogramGroups(ctx, q.projectId, shared.HistogramGroupSelect{
+		Name: metric.Name, From: from, To: to, IntervalMinutes: intervalMinutes, GroupBy: keys, MaxGroups: maxGroups,
+		Matchers: pushed,
+		Keep:     func(tags map[string]string) bool { return matchAll(matchers, q.seriesLabels(metric.Name, tags)) },
+	})
 	if err != nil {
 		return &StorageError{err}
 	}
 	if truncated {
 		set.warnings.Add(fmt.Errorf("%w: %s has more than %d series; only the busiest are read", annotations.PromQLWarning, metric.Name, maxGroups))
 	}
-	groupKeys := make([]string, 0, len(groups))
-	for k := range groups {
-		groupKeys = append(groupKeys, k)
-	}
-	sort.Strings(groupKeys)
 
-	// A histogram is charged by its size, as the engine counts it against
-	// MaxSamples, and the budget is checked while the histograms are built: each
-	// point is a copy of the running total with every bucket seen so far, so
-	// building them all first could take gigabytes.
+	// Each stored histogram is charged one sample here, so that the next selector's
+	// read is bounded by it; buildHistograms charges the rest of its size.
 	read, budget := 0, q.remaining()
-	for _, groupKey := range groupKeys {
-		lset := q.seriesLabels(metric.Name, histogramGroupTags(keys, groupKey))
+	for _, g := range groups {
+		lset := q.seriesLabels(metric.Name, g.Tags)
 		if !matchAll(matchers, lset) {
 			continue
 		}
@@ -440,19 +465,15 @@ func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric mo
 			set.series = append(set.series, &series{lset: lset})
 			continue
 		}
-		points := shared.SpreadHistogramPoints(groups[groupKey], intervalMinutes, from, to)
-		sort.Slice(points, func(i, j int) bool { return points[i].Timestamp.Before(points[j].Timestamp) })
-		running := shared.NewHistogram()
-		s := &series{lset: lset, hists: make([]histPoint, 0, len(points))}
-		for _, p := range points {
-			running.Merge(p.Hist)
-			h := nativeHistogram(running)
-			read += max(h.Size()/16, 1)
-			if read > budget {
-				return tooManySamples()
-			}
+		points := shared.SpreadHistogramPoints(g.Points, intervalMinutes, from, to)
+		read += len(points)
+		if read > budget {
+			return tooManySamples()
+		}
+		s := &series{lset: lset, histogram: true, stored: make([]storedHist, len(points))}
+		for i, p := range points {
 			// Stamped at the end of its interval, like a rollup bucket of points.
-			s.hists = append(s.hists, histPoint{t: p.Timestamp.Add(interval).UnixMilli(), h: h})
+			s.stored[i] = storedHist{t: p.Timestamp.Add(interval).UnixMilli(), h: p.Hist}
 		}
 		set.series = append(set.series, s)
 	}
@@ -460,25 +481,47 @@ func (q *querier) selectHistogram(ctx context.Context, set *seriesSet, metric mo
 	return nil
 }
 
-func histogramGroupTags(keys []string, groupKey string) map[string]string {
-	tags := map[string]string{}
-	switch {
-	case len(keys) == 0:
-		return tags
-	case len(keys) == 1:
-		if groupKey != "(empty)" {
-			tags[keys[0]] = groupKey
+var tagMatchTypes = map[labels.MatchType]shared.TagMatchType{
+	labels.MatchEqual:     shared.TagEqual,
+	labels.MatchNotEqual:  shared.TagNotEqual,
+	labels.MatchRegexp:    shared.TagRegexp,
+	labels.MatchNotRegexp: shared.TagNotRegexp,
+}
+
+// buildHistograms turns the stored histograms of every histogram series into the
+// running total the series shows. A histogram is charged by its size, as the
+// engine counts it against MaxSamples, and the budget is checked while they are
+// built: each point is a copy of the running total with every bucket seen so far,
+// so building them all first could take gigabytes.
+func (q *querier) buildHistograms(ctx context.Context, all []*series) error {
+	read, budget := 0, q.remaining()
+	for _, s := range all {
+		if !s.histogram {
+			continue
 		}
-		return tags
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		sort.SliceStable(s.stored, func(i, j int) bool { return s.stored[i].t < s.stored[j].t })
+		running := shared.NewHistogram()
+		s.hists = make([]histPoint, 0, len(s.stored))
+		for i, p := range s.stored {
+			running.Merge(p.h)
+			if i+1 < len(s.stored) && s.stored[i+1].t == p.t {
+				continue
+			}
+			h := nativeHistogram(running)
+			// One sample of each was charged when it was read.
+			read += max(h.Size()/16, 1) - 1
+			if read > budget {
+				return tooManySamples()
+			}
+			s.hists = append(s.hists, histPoint{t: p.t, h: h})
+		}
+		s.stored = nil
 	}
-	values := strings.Split(groupKey, shared.GroupKeySeparator)
-	if len(values) != len(keys) {
-		return tags
-	}
-	for i, key := range keys {
-		tags[key] = values[i]
-	}
-	return tags
+	q.spend(read)
+	return nil
 }
 
 // mergeDuplicateSeries joins stored series that show the same label set, which
@@ -486,15 +529,16 @@ func histogramGroupTags(keys []string, groupKey string) map[string]string {
 // two tag sets that differ only by an empty value ({a:""} and {}, as Prometheus
 // has no empty labels), or by two tags whose names escape to one label. Prometheus
 // would have stored them as one series, so they are read as one. Counters and
-// histograms are running totals, so they are added up, each carrying its last
-// value forward; gauges are interleaved, and two samples at one time are combined
-// the way the read picked its rollup value.
-func mergeDuplicateSeries(all []*series, pick shared.SeriesPick) []*series {
+// histograms are running totals, so their increases are added up; gauges are
+// interleaved, and two samples at one time are combined the way the read picked
+// its rollup value. Each takes time in the number of samples, not in samples
+// times series, so that a thousand series joined into one stay cheap.
+func mergeDuplicateSeries(ctx context.Context, all []*series, pick shared.SeriesPick) ([]*series, error) {
 	byKey := make(map[string][]*series, len(all))
 	order := make([]string, 0, len(all))
 	for _, s := range all {
 		key := s.lset.String()
-		if s.hists != nil {
+		if s.histogram {
 			key += "\x00h"
 		}
 		if _, ok := byKey[key]; !ok {
@@ -503,47 +547,64 @@ func mergeDuplicateSeries(all []*series, pick shared.SeriesPick) []*series {
 		byKey[key] = append(byKey[key], s)
 	}
 	if len(order) == len(all) {
-		return all
+		return all, nil
 	}
 	out := make([]*series, 0, len(order))
 	for _, key := range order {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		group := byKey[key]
 		switch {
 		case len(group) == 1:
 			out = append(out, group[0])
-		case group[0].hists != nil:
-			out = append(out, &series{lset: group[0].lset, hists: sumHistograms(group)})
+		case group[0].histogram:
+			// Stored histograms are increments, so the series' are only concatenated
+			// and buildHistograms adds them up.
+			var stored []storedHist
+			for _, s := range group {
+				stored = append(stored, s.stored...)
+			}
+			out = append(out, &series{lset: group[0].lset, histogram: true, stored: stored})
 		case group[0].counter:
 			out = append(out, &series{lset: group[0].lset, floats: sumCounters(group), counter: true})
 		default:
 			out = append(out, &series{lset: group[0].lset, floats: interleaveGauges(group, pick)})
 		}
 	}
-	return out
+	return out, nil
 }
 
+// sumCounters adds up counters by their increases. A counter that resets (a
+// restarted process) starts again from zero, so its increase across the reset is
+// its new value; adding up the raw values instead would let another counter's
+// growth hide the drop, and rate() would miss the reset.
 func sumCounters(group []*series) []shared.SeriesSample {
-	var times []int64
+	n := 0
 	for _, s := range group {
-		for _, p := range s.floats {
-			times = append(times, p.T)
+		n += len(s.floats)
+	}
+	increases := make([]shared.SeriesSample, 0, n)
+	for _, s := range group {
+		prev := 0.0
+		for i, p := range s.floats {
+			increase := p.V - prev
+			if i > 0 && p.V < prev {
+				increase = p.V
+			}
+			increases = append(increases, shared.SeriesSample{T: p.T, V: increase})
+			prev = p.V
 		}
 	}
-	slices.Sort(times)
-	times = slices.Compact(times)
-	next := make([]int, len(group))
-	last := make([]float64, len(group))
-	out := make([]shared.SeriesSample, 0, len(times))
-	for _, t := range times {
-		sum := 0.0
-		for i, s := range group {
-			for next[i] < len(s.floats) && s.floats[next[i]].T <= t {
-				last[i] = s.floats[next[i]].V
-				next[i]++
-			}
-			sum += last[i]
+	sort.SliceStable(increases, func(i, j int) bool { return increases[i].T < increases[j].T })
+	out := make([]shared.SeriesSample, 0, len(increases))
+	sum := 0.0
+	for i, p := range increases {
+		sum += p.V
+		if i+1 < len(increases) && increases[i+1].T == p.T {
+			continue
 		}
-		out = append(out, shared.SeriesSample{T: t, V: sum})
+		out = append(out, shared.SeriesSample{T: p.T, V: sum})
 	}
 	return out
 }
@@ -578,39 +639,6 @@ func interleaveGauges(group []*series, pick shared.SeriesPick) []shared.SeriesSa
 	return out
 }
 
-func sumHistograms(group []*series) []histPoint {
-	var times []int64
-	for _, s := range group {
-		for _, p := range s.hists {
-			times = append(times, p.t)
-		}
-	}
-	slices.Sort(times)
-	times = slices.Compact(times)
-	next := make([]int, len(group))
-	last := make([]*histogram.FloatHistogram, len(group))
-	out := make([]histPoint, 0, len(times))
-	for _, t := range times {
-		var sum *histogram.FloatHistogram
-		for i, s := range group {
-			for next[i] < len(s.hists) && s.hists[next[i]].t <= t {
-				last[i] = s.hists[next[i]].h
-				next[i]++
-			}
-			if last[i] == nil {
-				continue
-			}
-			if sum == nil {
-				sum = last[i].Copy()
-			} else if added, _, _, err := sum.Add(last[i]); err == nil {
-				sum = added
-			}
-		}
-		out = append(out, histPoint{t: t, h: sum})
-	}
-	return out
-}
-
 func (q *querier) seriesLabels(name string, tags map[string]string) labels.Labels {
 	keys := make([]string, 0, len(tags))
 	for key, value := range tags {
@@ -620,11 +648,11 @@ func (q *querier) seriesLabels(name string, tags map[string]string) labels.Label
 	}
 	sort.Strings(keys)
 	b := labels.NewScratchBuilder(len(keys) + 1)
-	b.Add(labels.MetricName, q.refs.metricName(name))
+	b.Add(model.MetricNameLabel, q.refs.metricName(name))
 	// A tag spelled exactly as the label goes first, so a stored host_name is the
 	// host_name label even when host.name is stored too. A tag named __name__
 	// cannot replace the metric name.
-	seen := map[string]bool{labels.MetricName: true}
+	seen := map[string]bool{model.MetricNameLabel: true}
 	for _, key := range keys {
 		if !seen[key] && slices.Contains(q.refs.labelNames(key), key) {
 			seen[key] = true
@@ -701,6 +729,8 @@ type seriesSet struct {
 	series   []*series
 	i        int
 	warnings annotations.Annotations
+	// lookupCut is a series lookup that the store stopped short.
+	lookupCut bool
 }
 
 func (s *seriesSet) Next() bool {
@@ -723,6 +753,15 @@ type series struct {
 	hists  []histPoint
 	// counter marks floats that only grow, which are added up when merged.
 	counter bool
+	// histogram marks a distribution, whose stored histograms (one per interval,
+	// not added up) are turned into hists by buildHistograms.
+	histogram bool
+	stored    []storedHist
+}
+
+type storedHist struct {
+	t int64
+	h *shared.Histogram
 }
 
 func (s *series) Labels() labels.Labels { return s.lset }

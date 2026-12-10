@@ -5,6 +5,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,6 +164,120 @@ func (r *metricHistogramRepository) querySeries(ctx context.Context, projectId u
 			groupKey = "(empty)"
 		}
 		series.AddGrain(time.Unix(bucket, 0).UTC(), groupKey, h, grain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return series, nil
+}
+
+func histogramMatchers(matchers []shared.TagMatcher, args *[]any) string {
+	var clause strings.Builder
+	for _, m := range matchers {
+		expr := histogramDimExpr(m.Key, args)
+		switch m.Type {
+		case shared.TagEqual:
+			clause.WriteString(" AND " + expr + " = ?")
+			*args = append(*args, m.Value)
+		case shared.TagNotEqual:
+			clause.WriteString(" AND " + expr + " != ?")
+			*args = append(*args, m.Value)
+		case shared.TagRegexp:
+			clause.WriteString(" AND match(" + expr + ", ?)")
+			*args = append(*args, m.AnchoredPattern())
+		case shared.TagNotRegexp:
+			clause.WriteString(" AND NOT match(" + expr + ", ?)")
+			*args = append(*args, m.AnchoredPattern())
+		}
+	}
+	return clause.String()
+}
+
+// QueryGroups is Query with exact group identities: each GroupBy value is its own
+// column, and the matchers are part of the WHERE clause, so the busiest groups are
+// chosen among the matching ones. Keep is applied to the groups read.
+func (r *metricHistogramRepository) QueryGroups(ctx context.Context, projectId uuid.UUID, sel shared.HistogramGroupSelect) ([]shared.HistogramGroup, bool, error) {
+	if sel.IntervalMinutes < 1 {
+		sel.IntervalMinutes = 1
+	}
+	series, err := r.queryGroups(ctx, projectId, sel, false)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(sel.GroupBy) > 0 && sel.MaxGroups > 0 && series.GroupCount() > sel.MaxGroups {
+		if series, err = r.queryGroups(ctx, projectId, sel, true); err != nil {
+			return nil, false, err
+		}
+	}
+	groups := shared.HistogramGroups(series.Result(), sel.GroupBy)
+	if sel.Keep != nil {
+		groups = slices.DeleteFunc(groups, func(g shared.HistogramGroup) bool { return !sel.Keep(g.Tags) })
+	}
+	return groups, series.Truncated, nil
+}
+
+func (r *metricHistogramRepository) queryGroups(ctx context.Context, projectId uuid.UUID, sel shared.HistogramGroupSelect, busiest bool) (*shared.HistogramSeries, error) {
+	var groupArgs []any
+	exprs := make([]string, len(sel.GroupBy))
+	selected, topSelected, aliases, topAliases := "", make([]string, len(sel.GroupBy)), make([]string, len(sel.GroupBy)), make([]string, len(sel.GroupBy))
+	for i, key := range sel.GroupBy {
+		exprs[i] = histogramDimExpr(key, &groupArgs)
+		aliases[i] = fmt.Sprintf("g%d", i)
+		topAliases[i] = fmt.Sprintf("k%d", i)
+		topSelected[i] = exprs[i] + " AS " + topAliases[i]
+		selected += ", " + exprs[i] + " AS " + aliases[i]
+	}
+	table, grain := histogramTable(sel.From, sel.To)
+	whereArgs := []any{projectId, sel.Name, sel.From.UTC(), sel.To.UTC()}
+	where := " WHERE project_id = ? AND name = ? AND recorded_at >= ? AND recorded_at <= ?" + histogramMatchers(sel.Matchers, &whereArgs)
+
+	query := "SELECT " + epochBucket("recorded_at", sel.IntervalMinutes*60) + " AS bucket" + selected + ", " +
+		"sum(cnt), sum(total), min(min_val), max(max_val), sum(zero_cnt), (sumMap(buckets.1, buckets.2) AS merged).1, merged.2, sum(if(weight_squares > 0, weight_squares, cnt * 1000)) " +
+		"FROM " + table + where
+	args := append(append([]any{}, groupArgs...), whereArgs...)
+	if busiest {
+		// One more than asked for, so the caller learns there were more.
+		query += " AND (" + strings.Join(exprs, ", ") + ") IN (SELECT " + strings.Join(topSelected, ", ") + " FROM " + table + where +
+			" GROUP BY " + strings.Join(topAliases, ", ") + " ORDER BY sum(cnt) DESC, " + strings.Join(topAliases, " ASC, ") + " ASC" +
+			fmt.Sprintf(" LIMIT %d)", sel.MaxGroups+1)
+		args = append(append(append(args, groupArgs...), groupArgs...), whereArgs...)
+	}
+	query += " GROUP BY " + strings.Join(append([]string{"bucket"}, aliases...), ", ") + " ORDER BY "
+	for _, alias := range aliases {
+		query += alias + " ASC, "
+	}
+	query += "bucket ASC"
+	if len(sel.GroupBy) > 0 && sel.MaxGroups > 0 {
+		query += fmt.Sprintf(" LIMIT %d", shared.TimeSeriesRowLimit(sel.MaxGroups))
+	}
+
+	rows, err := chdb.Conn.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	series := shared.NewHistogramSeries(sel.IntervalMinutes, sel.GroupBy, sel.MaxGroups)
+	for rows.Next() {
+		var bucket int64
+		values := make([]string, len(sel.GroupBy))
+		var indexes []int32
+		var counts []float64
+		h := shared.NewHistogram()
+		dest := []any{&bucket}
+		for i := range values {
+			dest = append(dest, &values[i])
+		}
+		dest = append(dest, &h.Count, &h.Sum, &h.Min, &h.Max, &h.Zero, &indexes, &counts, &h.WeightSquares)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		for i, index := range indexes {
+			if i < len(counts) {
+				h.Buckets[index] = counts[i]
+			}
+		}
+		series.AddGrain(time.Unix(bucket, 0).UTC(), shared.HistogramGroupIdentity(values), h, grain)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

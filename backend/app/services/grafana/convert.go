@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/prometheus/prometheus/promql/parser"
 
@@ -188,11 +189,11 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 		// unwrapped into a metric source.
 		err := widgetQueryProblem(expr)
 		if err != nil {
-			// A matcher on one of the dashboard's variables is dropped, which is what
-			// the variable's "All" shows; the rest of the query still runs as written.
+			// A matcher on one of the dashboard's variables is dropped, so its filter
+			// is gone; the rest of the query still runs as written.
 			if trimmed, dropped := dropVariableMatchers(expr); len(dropped) > 0 {
 				if widgetQueryProblem(trimmed) == nil {
-					warnings = append(warnings, fmt.Sprintf("Dropped %s from a query of %s: Traceway has no dashboard variables, so it shows every value.", strings.Join(dropped, ", "), panelLabel(panel)))
+					warnings = append(warnings, fmt.Sprintf("Dropped %s from a query of %s: Traceway has no dashboard variables, so the query no longer filters on them. This can show more than the variable's All value did when it had a custom All value.", strings.Join(dropped, ", "), panelLabel(panel)))
 					expr, err = trimmed, nil
 				}
 			}
@@ -394,19 +395,130 @@ func sizeFromHeight(h int) string {
 	}
 }
 
-// variableMatcherRe finds a label matcher whose value uses a Grafana template
-// variable ($var, ${var} or [[var]]), with the comma that joins it to the next.
-var variableMatcherRe = regexp.MustCompile(`(?:[A-Za-z_][A-Za-z0-9_]*|"(?:[^"\\]|\\.)*")\s*(?:=~|!~|!=|=)\s*"[^"]*(?:\$\{?[A-Za-z_]\w*\}?|\[\[[A-Za-z_]\w*\]\])[^"]*"\s*,?\s*`)
+// templateVariableRe finds a Grafana template variable ($var, ${var} or [[var]])
+// left in a matcher value once the dashboard's own variables are expanded.
+var templateVariableRe = regexp.MustCompile(`\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*\]\]`)
 
-// dropVariableMatchers removes the label matchers that use a template variable
-// and returns the query with the matchers it removed.
+// dropVariableMatchers removes the label matchers whose value uses a template
+// variable and returns the query with the matchers it removed. $__interval,
+// $__rate_interval and $__range are the dashboard's own, so they stay.
 func dropVariableMatchers(expr string) (string, []string) {
+	var out strings.Builder
 	var dropped []string
-	out := variableMatcherRe.ReplaceAllStringFunc(expr, func(m string) string {
-		dropped = append(dropped, strings.TrimRight(strings.TrimSpace(m), ", "))
-		return ""
-	})
-	return trailingCommaRe.ReplaceAllString(out, "}"), dropped
+	for i := 0; i < len(expr); {
+		switch c := expr[i]; {
+		case c == '"' || c == '\'' || c == '`':
+			end := quotedEnd(expr, i)
+			out.WriteString(expr[i:end])
+			i = end
+		case c == '$' && i+1 < len(expr) && expr[i+1] == '{':
+			end := strings.IndexByte(expr[i:], '}')
+			if end < 0 {
+				out.WriteString(expr[i:])
+				return out.String(), dropped
+			}
+			out.WriteString(expr[i : i+end+1])
+			i += end + 1
+		case c == '{':
+			body, end, ok := selectorBody(expr, i)
+			if !ok {
+				out.WriteString(expr[i:])
+				return out.String(), dropped
+			}
+			kept, removed := splitVariableMatchers(body)
+			if len(removed) == 0 {
+				out.WriteString(expr[i : end+1])
+			} else {
+				out.WriteString("{" + strings.Join(kept, ", ") + "}")
+				dropped = append(dropped, removed...)
+			}
+			i = end + 1
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String(), dropped
 }
 
-var trailingCommaRe = regexp.MustCompile(`,\s*\}`)
+// quotedEnd returns the index just past the string literal that starts at i, or
+// the end of s when the literal is not closed. Backquoted strings have no escapes.
+func quotedEnd(s string, i int) int {
+	quote := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			if quote != '`' {
+				j++
+			}
+		case quote:
+			return j + 1
+		}
+	}
+	return len(s)
+}
+
+// selectorBody returns the text between the brace at open and its closing brace,
+// skipping braces inside string literals.
+func selectorBody(s string, open int) (string, int, bool) {
+	for j := open + 1; j < len(s); {
+		switch s[j] {
+		case '"', '\'', '`':
+			j = quotedEnd(s, j)
+		case '}':
+			return s[open+1 : j], j, true
+		default:
+			j++
+		}
+	}
+	return "", 0, false
+}
+
+// splitVariableMatchers splits a selector body at the commas between matchers
+// and sorts the matchers into those kept and those using a template variable.
+func splitVariableMatchers(body string) ([]string, []string) {
+	var kept, removed []string
+	add := func(m string) {
+		m = strings.TrimSpace(m)
+		switch {
+		case m == "":
+		case usesTemplateVariable(m):
+			removed = append(removed, m)
+		default:
+			kept = append(kept, m)
+		}
+	}
+	start := 0
+	for j := 0; j < len(body); {
+		switch body[j] {
+		case '"', '\'', '`':
+			j = quotedEnd(body, j)
+		case ',':
+			add(body[start:j])
+			j++
+			start = j
+		default:
+			j++
+		}
+	}
+	add(body[start:])
+	return kept, removed
+}
+
+// usesTemplateVariable reports whether a matcher's value names a variable other
+// than the dashboard's own.
+func usesTemplateVariable(matcher string) bool {
+	for j := 0; j < len(matcher); j++ {
+		switch matcher[j] {
+		case '"', '\'', '`':
+			if j == 0 {
+				j = quotedEnd(matcher, j) - 1
+				continue
+			}
+			end := quotedEnd(matcher, j)
+			value := promquery.ExpandVariables(matcher[j:end], time.Minute, time.Hour)
+			return templateVariableRe.MatchString(value)
+		}
+	}
+	return false
+}

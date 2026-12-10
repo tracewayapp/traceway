@@ -3,6 +3,8 @@ package promquery
 import (
 	"strings"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 )
@@ -55,11 +57,9 @@ func referencedNames(exprs ...parser.Node) names {
 					}
 				}
 			case *parser.Call:
-				if strings.HasPrefix(n.Func.Name, "label_") || strings.HasPrefix(n.Func.Name, "sort_by_label") {
-					for _, arg := range n.Args {
-						if s, ok := arg.(*parser.StringLiteral); ok {
-							refs.labels[s.Val] = true
-						}
+				for i, arg := range n.Args {
+					if s, ok := arg.(*parser.StringLiteral); ok && namesLabel(n.Func.Name, i) {
+						refs.labels[s.Val] = true
 					}
 				}
 			}
@@ -69,9 +69,24 @@ func referencedNames(exprs ...parser.Node) names {
 	return refs
 }
 
+// namesLabel reports whether argument i of a function is a label name. The other
+// string arguments, such as label_replace's replacement and regular expression
+// or label_join's separator, are text.
+func namesLabel(function string, i int) bool {
+	switch function {
+	case "label_replace":
+		return i == 1 || i == 3
+	case "label_join":
+		return i == 1 || i >= 3
+	case "sort_by_label", "sort_by_label_desc":
+		return i >= 1
+	}
+	return false
+}
+
 func (n names) addMatchers(matchers []*labels.Matcher) {
 	for _, m := range matchers {
-		if m.Name != labels.MetricName {
+		if m.Name != model.MetricNameLabel {
 			n.labels[m.Name] = true
 		} else if m.Type == labels.MatchEqual {
 			n.metrics[m.Value] = true

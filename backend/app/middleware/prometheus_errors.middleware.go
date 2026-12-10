@@ -17,6 +17,9 @@ import (
 func PrometheusErrors(c *gin.Context) {
 	w := &prometheusErrorWriter{ResponseWriter: c.Writer}
 	c.Writer = w
+	// A panic unwinds past the code below; the recovery in front of this
+	// middleware must then write its 500 to the real writer, not into the buffer.
+	defer func() { c.Writer = w.ResponseWriter }()
 	c.Next()
 	c.Writer = w.ResponseWriter
 	if !w.held {

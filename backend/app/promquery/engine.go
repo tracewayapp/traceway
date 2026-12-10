@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/common/model"
+
 	"github.com/google/uuid"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
@@ -100,6 +102,9 @@ type Request struct {
 	// Step is the evaluation interval of a range query. Zero asks for an instant
 	// query at End.
 	Step time.Duration
+	// Expr, when set, is evaluated instead of parsing Query, which then only places
+	// the positions of warnings. ParseDashboardQueryAt makes one.
+	Expr parser.Expr
 	// TagFilters are added to every selector of the query as equality matchers.
 	TagFilters map[string]string
 	// Counters names the metrics registered as monotonic counters.
@@ -122,9 +127,17 @@ type Result struct {
 // Run evaluates a query and hands the result to consume, which must not keep it:
 // the engine reuses the memory of a result once Run returns.
 func Run(ctx context.Context, req Request, consume func(Result) error) error {
-	expr, err := ParseExpr(req.Query)
-	if err != nil {
-		return &Error{ErrorBadData, err}
+	expr := req.Expr
+	if expr == nil {
+		var err error
+		if expr, err = ParseExpr(req.Query); err != nil {
+			return &Error{ErrorBadData, err}
+		}
+	}
+	// A filter on __name__ would become the query's metric name matcher instead of
+	// restricting the series by a stored tag.
+	if _, ok := req.TagFilters[model.MetricNameLabel]; ok {
+		return &Error{ErrorBadData, fmt.Errorf("a tag filter cannot be named %s", model.MetricNameLabel)}
 	}
 	if len(req.TagFilters) > 0 {
 		injectFilters(expr, req.TagFilters)
@@ -134,16 +147,21 @@ func Run(ctx context.Context, req Request, consume func(Result) error) error {
 	if store == nil {
 		store = DefaultStore
 	}
-	step, lookback, notes := readPlan(store, expr, req.Start, req.End, req.Step)
-	if req.LookbackDelta > 0 {
-		lookback = max(req.LookbackDelta, 2*time.Duration(step)*time.Second)
+	if req.Step == 0 {
+		req.Start = req.End
 	}
+	baseLookback := DefaultLookback
+	if req.LookbackDelta > 0 {
+		baseLookback = req.LookbackDelta
+	}
+	step, lookback, notes := readPlan(store, expr, req.Start, req.End, req.Step, baseLookback)
 	q := &queryable{store: store, projectId: req.ProjectId, step: step, counters: req.Counters, refs: referencedNames(expr)}
 	opts := promql.NewPrometheusQueryOpts(false, lookback, nil)
 
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
 	var qry promql.Query
+	var err error
 	if req.Step == 0 {
 		qry, err = getEngine().NewInstantQuery(ctx, q, opts, expr.String(), req.End)
 	} else {
@@ -276,9 +294,9 @@ const instantSamplesPerRange = 60
 // readPlan picks the resolution the query's samples are read at: the coarsest one
 // that is no longer than the step and leaves enough samples in every range
 // selector, then the finest one the store still holds for the oldest sample the
-// query reaches. The lookback widens with it so that an instant selector finds
-// the rollup's last bucket.
-func readPlan(store Store, expr parser.Expr, start, end time.Time, step time.Duration) (int, time.Duration, []string) {
+// query reaches. The lookback, baseLookback at the finest resolution, widens with
+// it so that an instant selector finds the rollup's last bucket.
+func readPlan(store Store, expr parser.Expr, start, end time.Time, step, baseLookback time.Duration) (int, time.Duration, []string) {
 	var minRange time.Duration
 	limit := step
 	exact := false
@@ -323,11 +341,11 @@ func readPlan(store Store, expr parser.Expr, start, end time.Time, step time.Dur
 			}
 		}
 	}
-	// The engine looks back max(DefaultLookback, 2*resolution); the resolution read
+	// The engine looks back max(baseLookback, 2*resolution); the resolution read
 	// is at least want, so the read reaches at least that far back.
-	got := store.SeriesResolution(earliestRead(expr, start, end, step, max(DefaultLookback, 2*time.Duration(want)*time.Second)), want)
+	got := store.SeriesResolution(earliestRead(expr, start, end, step, max(baseLookback, 2*time.Duration(want)*time.Second)), want)
 	resolution := time.Duration(got) * time.Second
-	lookback := max(DefaultLookback, 2*resolution)
+	lookback := max(baseLookback, 2*resolution)
 
 	var notes []string
 	if got > want {
@@ -356,6 +374,10 @@ func earliestRead(expr parser.Expr, start, end time.Time, step, lookback time.Du
 	}
 	return time.UnixMilli(mint)
 }
+
+// MaxMatchSelectors bounds the match[] selectors of one metadata request. Each is
+// a read of its own; Prometheus sets no bound, and Grafana sends one.
+const MaxMatchSelectors = 100
 
 // SeriesRequest asks which series, label names or label values exist in a range,
 // for the metadata endpoints of the Prometheus API.
@@ -402,9 +424,13 @@ func readSeries(ctx context.Context, req SeriesRequest, asked ...string) ([]labe
 	if len(sets) == 0 {
 		sets = [][]*labels.Matcher{nil}
 	}
+	if len(sets) > MaxMatchSelectors {
+		return nil, nil, &Error{ErrorBadData, fmt.Errorf("%d match[] selectors were sent; send at most %d", len(sets), MaxMatchSelectors)}
+	}
 	seen := map[string]bool{}
 	var out []labels.Labels
 	var warnings annotations.Annotations
+	cut := false
 	for _, ms := range sets {
 		set, err := q.labelSeries(ctx, ms)
 		if err != nil {
@@ -418,8 +444,17 @@ func readSeries(ctx context.Context, req SeriesRequest, asked ...string) ([]labe
 				out = append(out, s.lset)
 			}
 		}
+		// The cap holds for the union of the selectors. Each selector's answer is its
+		// first series in label order, so the first of the union are among them.
+		sort.Slice(out, func(i, j int) bool { return labels.Compare(out[i], out[j]) < 0 })
+		if len(out) > maxMetadataSeries {
+			out = out[:maxMetadataSeries]
+			cut = true
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return labels.Compare(out[i], out[j]) < 0 })
+	if cut {
+		warnings.Add(fmt.Errorf("%w: more than %d series match; the answer covers the first %d", annotations.PromQLWarning, maxMetadataSeries, maxMetadataSeries))
+	}
 	warningText, _ := warnings.AsStrings("", 10, 0)
 	return out, warningText, nil
 }

@@ -248,8 +248,8 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 	unitMap := make(map[string]string)
 	histogramMetrics := make(map[string]bool)
 	registered := make(map[string]bool)
-	registry, regErr := loadMetricRegistry(ctx, projectId)
-	if regErr != nil {
+	registry, regErr := loadMetricRegistry(queryCtx, projectId)
+	if regErr != nil && queryCtx.Err() == nil {
 		traceway.CaptureException(fmt.Errorf("failed to load metric registry for query: %w", regErr))
 	}
 	if regErr == nil {

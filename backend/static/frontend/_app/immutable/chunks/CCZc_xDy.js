@@ -1,0 +1,1 @@
+import{b as e}from"./eVZGj8io.js";import"./B0XwC4Ot.js";function n(t){const s=t.search(/[?#]/);return s===-1?{pathname:t,suffix:""}:{pathname:t.slice(0,s),suffix:t.slice(s)}}function f(t){if(/^(?:https?:|mailto:|tel:|\/\/|#)/i.test(t))return t;const{pathname:s,suffix:i}=n(t);return e+(s||"/")+i}export{f as r};

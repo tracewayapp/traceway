@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/prometheus/prometheus/promql/parser"
+
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
 	dashboardsvc "github.com/tracewayapp/traceway/backend/v2/app/services/dashboards"
@@ -138,6 +140,25 @@ func panelLabel(panel grafanaPanel) string {
 	return fmt.Sprintf("panel %q", title)
 }
 
+// widgetQueryProblem reports why a query cannot be kept as a PromQL source. A
+// widget needs a number per series, so a query returning a range vector, such as
+// a table panel's raw `up[5m]`, is unwrapped like one that does not parse;
+// keeping it would fail the whole import when the dashboard is validated.
+func widgetQueryProblem(expr string) error {
+	parsed, err := promquery.ParseDashboardQuery(expr)
+	if err != nil {
+		return err
+	}
+	switch parsed.Type() {
+	case parser.ValueTypeVector, parser.ValueTypeScalar:
+		return nil
+	case parser.ValueTypeMatrix:
+		return fmt.Errorf("the query returns a range vector, and a widget needs a number per series")
+	default:
+		return fmt.Errorf("the query returns a %s, and a widget needs a number per series", parsed.Type())
+	}
+}
+
 func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 	warnings := []string{}
 
@@ -165,12 +186,12 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 		// Traceway evaluates PromQL itself, so a query is kept as it is. Only one
 		// it cannot run, such as one using the dashboard's template variables, is
 		// unwrapped into a metric source.
-		_, err := promquery.ParseDashboardQuery(expr)
+		err := widgetQueryProblem(expr)
 		if err != nil {
 			// A matcher on one of the dashboard's variables is dropped, which is what
 			// the variable's "All" shows; the rest of the query still runs as written.
 			if trimmed, dropped := dropVariableMatchers(expr); len(dropped) > 0 {
-				if _, perr := promquery.ParseDashboardQuery(trimmed); perr == nil {
+				if widgetQueryProblem(trimmed) == nil {
 					warnings = append(warnings, fmt.Sprintf("Dropped %s from a query of %s: Traceway has no dashboard variables, so it shows every value.", strings.Join(dropped, ", "), panelLabel(panel)))
 					expr, err = trimmed, nil
 				}

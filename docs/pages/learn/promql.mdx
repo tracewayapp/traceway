@@ -125,7 +125,7 @@ A widget draws numbers, so a query that returns a range vector (`x[5m]` instead 
 
 [Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps every Prometheus query as a PromQL source. Traceway dashboards have no template variables of their own, so a label matcher that uses one, such as `instance=~"$instance"` (also written `${instance}` or `[[instance]]`), is dropped, which shows what the variable's **All** would, and the import says so. Only a query that uses a variable anywhere else, such as `[$window]`, is converted to a metric source instead, with a warning.
 
-To check a PromQL source outside the dashboard, run it with `traceway metrics query --promql '<query>'`, or as a `query_metrics` query with `promql` from an [MCP client](/learn/mcp). Dashboard variables are not expanded there, so write a range such as `[5m]` in place of `$__rate_interval`.
+To check a PromQL source outside the dashboard, run it with `traceway metrics query --promql '<query>'`, or as a `query_metrics` query with `promql` from an [MCP client](/learn/mcp). `$__interval`, `$__rate_interval` and `$__range` are expanded there for the query's time range, as they are on a dashboard.
 
 ## Who can query
 

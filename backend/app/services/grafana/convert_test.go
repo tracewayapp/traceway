@@ -212,6 +212,24 @@ func TestConvertUnwrapsAQueryWhoseVariableIsNotAMatcher(t *testing.T) {
 	}
 }
 
+func TestConvertUnwrapsARangeVectorQuery(t *testing.T) {
+	doc := `{"title": "Raw", "panels": [{"type": "table", "title": "Raw", "targets": [{"expr": "up{job=\"api\"}[5m]"}]}]}`
+	result, err := Convert([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Definition.Widgets) != 1 {
+		t.Fatalf("expected the panel to convert, warnings %v", result.Warnings)
+	}
+	src := parseConfig(t, result.Definition.Widgets[0].Config).Sources[0]
+	if src.Type != "metric" || src.Name != "up" {
+		t.Errorf("a range vector cannot be a PromQL source, got %+v", src)
+	}
+	if !hasWarningContaining(result.Warnings, "range vector") {
+		t.Errorf("expected a warning about the range vector, got %v", result.Warnings)
+	}
+}
+
 func TestConvertApiWrappedDashboard(t *testing.T) {
 	wrapped := `{"dashboard": {"title": "Wrapped", "panels": [{"type": "timeseries", "title": "CPU", "targets": [{"expr": "node_cpu_seconds_total"}]}]}}`
 	result, err := Convert([]byte(wrapped))

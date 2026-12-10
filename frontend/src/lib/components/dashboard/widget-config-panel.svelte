@@ -197,7 +197,11 @@
 			});
 		const first = validSources[0];
 		const displayTitle =
-			title.trim() || (isPromQLSource(first) ? first?.label || m.dashboards_widget_promql_default_title() : first?.name) || '';
+			title.trim() ||
+			(isPromQLSource(first)
+				? first?.label || m.dashboards_widget_promql_default_title()
+				: first?.name) ||
+			'';
 		const config: DashboardWidgetConfig = { sources: validSources };
 		if (unit) config.unit = unit;
 		if (widget?.config?.colSpan != null) config.colSpan = widget.config.colSpan;
@@ -585,7 +589,8 @@
 
 						{#if source.name && getMetricTagKeys(source.name).length > 0}
 							<div class="space-y-1">
-								<span class="text-xs text-muted-foreground">{m.dashboards_widget_tag_filters()}</span
+								<span class="text-xs text-muted-foreground"
+									>{m.dashboards_widget_tag_filters()}</span
 								>
 								<TagFilter
 									tagKeys={getMetricTagKeys(source.name)}

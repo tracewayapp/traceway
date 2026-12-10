@@ -95,9 +95,7 @@ export function isPromQLSource(source: DashboardWidgetSource | undefined): boole
 	return source?.type === 'promql';
 }
 
-/** The legend text of one series of a PromQL result: its labels, without braces. */
-// promqlSeriesLabel names a PromQL series the way Grafana does: the metric name,
-// then its other labels in braces.
+/** The legend text of one series of a PromQL result, as Grafana writes it: the metric name, then its other labels in braces. */
 export function promqlSeriesLabel(key: string): string {
 	if (key === '__all__') return '';
 	if (!key.startsWith('{') || !key.endsWith('}')) return key;

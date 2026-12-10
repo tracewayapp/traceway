@@ -58,6 +58,7 @@
 		TriangleAlert
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
+	import * as m from '$lib/paraglide/messages';
 
 	let { checkId, projectId }: { checkId: string; projectId: string } = $props();
 	let mounted = false;
@@ -88,19 +89,19 @@
 	// Result filter for the runs table; the date range is the page's fixed
 	// 30-day window.
 	let resultFilter = $state('all');
-	const resultFilterFields: FilterField[] = [
+	const resultFilterFields = $derived<FilterField[]>([
 		{
 			kind: 'select',
 			key: 'result',
-			label: 'Result',
+			label: m.monitors_result_filter_label(),
 			emptyValue: 'all',
 			options: [
-				{ value: 'up', label: 'Up' },
-				{ value: 'down', label: 'Down' },
-				{ value: 'missed', label: 'Missed' }
+				{ value: 'up', label: m.monitors_result_up() },
+				{ value: 'down', label: m.monitors_result_down() },
+				{ value: 'missed', label: m.monitors_result_missed() }
 			]
 		}
-	];
+	]);
 	const resultFilterValues = $derived({ result: resultFilter });
 	function handleResultFilterApply(next: FilterApply) {
 		resultFilter = next.values.result || 'all';
@@ -159,7 +160,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load the monitor';
+				error = getErrorMessage(e) || m.monitors_detail_load_error();
 			}
 		}
 	}
@@ -230,7 +231,7 @@
 		try {
 			await api.post(`/synthetics/checks/${checkId}/run`, {}, { projectId });
 			if (!mounted) return;
-			toast.success('Run queued');
+			toast.success(m.monitors_detail_run_queued());
 			clearTimeout(refreshTimer);
 			refreshTimer = setTimeout(() => {
 				loadCheck();
@@ -238,7 +239,7 @@
 			}, 3000);
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to queue the run');
+				toast.error(getErrorMessage(e) || m.monitors_detail_run_queue_error());
 			}
 		} finally {
 			runningNow = false;
@@ -263,10 +264,10 @@
 				{ projectId }
 			);
 			check = response;
-			toast.success('Successfully updated the Monitor', { position: 'top-center' });
+			toast.success(m.monitors_toast_updated(), { position: 'top-center' });
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to update the monitor');
+				toast.error(getErrorMessage(e) || m.monitors_detail_update_error());
 			}
 		} finally {
 			togglingPause = false;
@@ -279,12 +280,12 @@
 			await api.delete(`/synthetics/checks/${checkId}`, {
 				projectId
 			});
-			toast.success('Successfully deleted the Monitor');
+			toast.success(m.monitors_toast_deleted());
 			monitorsState.refreshDownCount();
 			if (mounted) goto(resolve('/monitors'));
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to delete the monitor');
+				toast.error(getErrorMessage(e) || m.monitors_detail_delete_error());
 			}
 			deleting = false;
 			deleteOpen = false;
@@ -308,7 +309,7 @@
 
 	const latencySeries = $derived.by(() => [
 		{
-			key: 'Avg latency',
+			key: m.monitors_col_avg_latency(),
 			color: 'var(--chart-1)',
 			data: series
 				.filter((p) => p.total - p.missed > 0)
@@ -356,8 +357,16 @@
 	function bucketTitle(point: CheckSeriesPoint): string {
 		const measured = point.total - point.missed;
 		const when = formatDateTime(point.bucket, { format: 'short' });
-		if (measured === 0) return `${when}: no data`;
-		return `${when}: ${point.up}/${measured} up${point.missed > 0 ? `, ${point.missed} missed` : ''}`;
+		if (measured === 0) return m.monitors_bucket_no_data({ when });
+		if (point.missed > 0) {
+			return m.monitors_bucket_summary_missed({
+				when,
+				up: point.up,
+				measured,
+				missed: point.missed
+			});
+		}
+		return m.monitors_bucket_summary({ when, up: point.up, measured });
 	}
 
 	let screenshotOpen = $state(false);
@@ -377,7 +386,7 @@
 			const response = await fetch(`/api/synthetics/screenshot?${params}`, {
 				headers: { Authorization: `Bearer ${authState.token}` }
 			});
-			if (!response.ok) throw new Error('Screenshot not found');
+			if (!response.ok) throw new Error(m.monitors_screenshot_not_found());
 			const blob = await response.blob();
 			if (!mounted) return;
 			if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
@@ -385,7 +394,7 @@
 		} catch {
 			if (!mounted) return;
 			screenshotOpen = false;
-			toast.error('Failed to load the screenshot');
+			toast.error(m.monitors_screenshot_load_error());
 		} finally {
 			screenshotLoading = false;
 		}
@@ -417,11 +426,11 @@
 			const response = await fetch(`/api/synthetics/output?${params}`, {
 				headers: { Authorization: `Bearer ${authState.token}` }
 			});
-			if (!response.ok) throw new Error('Output not found');
+			if (!response.ok) throw new Error(m.monitors_output_not_found());
 			outputText = await response.text();
 		} catch {
 			outputOpen = false;
-			toast.error('Failed to load the run output');
+			toast.error(m.monitors_output_load_error());
 		} finally {
 			outputLoading = false;
 		}
@@ -458,19 +467,19 @@
 {:else if notFound}
 	<ErrorDisplay
 		status={404}
-		title="Monitor not found"
-		description="This monitor does not exist or belongs to a different project."
+		title={m.monitors_not_found_title()}
+		description={m.monitors_not_found_desc()}
 		onBack={createSmartBackHandler({ fallbackPath: '/monitors' })}
-		backLabel="Back to Monitors"
+		backLabel={m.monitors_back_to_monitors()}
 	/>
 {:else if error}
 	<ErrorDisplay
 		status={400}
-		title="Error"
+		title={m.monitors_error_title()}
 		description={error}
 		onRetry={() => loadAll()}
 		onBack={createSmartBackHandler({ fallbackPath: '/monitors' })}
-		backLabel="Back to Monitors"
+		backLabel={m.monitors_back_to_monitors()}
 	/>
 {:else if check}
 	<div class="space-y-4">
@@ -486,7 +495,9 @@
 							{check.config?.host}:{check.config?.port}
 						{/if}
 					</span>
-					<span class="text-sm text-muted-foreground">Last {WINDOW_DAYS} days</span>
+					<span class="text-sm text-muted-foreground"
+						>{m.monitors_last_days({ days: WINDOW_DAYS })}</span
+					>
 				{/if}
 			{/snippet}
 			{#snippet actions()}
@@ -498,24 +509,24 @@
 						disabled={runningNow || !check.enabled}
 					>
 						<Play class="mr-2 h-4 w-4" />
-						{runningNow ? 'Queueing...' : 'Run now'}
+						{runningNow ? m.monitors_detail_queueing() : m.monitors_detail_run_now()}
 					</Button>
 					<Button variant="outline" size="sm" onclick={togglePause} disabled={togglingPause}>
 						{#if check.enabled}
 							<Pause class="mr-2 h-4 w-4" />
-							Pause
+							{m.monitors_detail_pause()}
 						{:else}
 							<Play class="mr-2 h-4 w-4" />
-							Resume
+							{m.monitors_detail_resume()}
 						{/if}
 					</Button>
 					<Button variant="outline" size="sm" onclick={() => (editOpen = true)}>
 						<Pencil class="mr-2 h-4 w-4" />
-						Edit
+						{m.monitors_detail_edit()}
 					</Button>
 					<Button variant="destructiveOutline" size="sm" onclick={() => (deleteOpen = true)}>
 						<Trash2 class="mr-2 h-4 w-4" />
-						Delete
+						{m.monitors_detail_delete()}
 					</Button>
 				{/if}
 			{/snippet}
@@ -523,7 +534,7 @@
 
 		<StatRow columns={4}>
 			<StatTile
-				label="Uptime"
+				label={m.monitors_col_uptime()}
 				value={rangeAggregates.uptime === null
 					? '—'
 					: `${rangeAggregates.uptime.toFixed(rangeAggregates.uptime === 100 ? 0 : 2)}%`}
@@ -532,13 +543,13 @@
 					: uptimeClass(rangeAggregates.uptime)}
 			/>
 			<StatTile
-				label="Avg latency"
+				label={m.monitors_col_avg_latency()}
 				value={rangeAggregates.avgLatency === null
 					? '—'
 					: formatDurationMs(rangeAggregates.avgLatency)}
 			/>
 			<StatTile
-				label="Interval"
+				label={m.monitors_stat_interval()}
 				value={check.intervalSeconds >= 3600
 					? `${check.intervalSeconds / 3600}h`
 					: check.intervalSeconds >= 60
@@ -546,17 +557,17 @@
 						: `${check.intervalSeconds}s`}
 			/>
 			<StatTile
-				label="Incidents (recent)"
+				label={m.monitors_stat_incidents_recent()}
 				value={incidents.length}
 				valueClass={incidents.some((i) => !i.resolvedAt) ? 'text-red-600 dark:text-red-400' : ''}
 			/>
 		</StatRow>
 
 		<ChartCard
-			title="Availability"
+			title={m.monitors_chart_availability()}
 			loading={seriesLoading}
 			empty={series.length === 0}
-			emptyMessage="No probe data in the last {WINDOW_DAYS} days"
+			emptyMessage={m.monitors_chart_availability_empty({ days: WINDOW_DAYS })}
 			height={64}
 		>
 			{#snippet icon()}
@@ -574,15 +585,15 @@
 			</div>
 			<div class="mt-1.5 flex justify-between text-xs text-muted-foreground">
 				<span>{formatDateTime(paddedSeries[0].bucket, { format: 'short' })}</span>
-				<span>Now</span>
+				<span>{m.monitors_chart_now()}</span>
 			</div>
 		</ChartCard>
 
 		<ChartCard
-			title="Latency"
+			title={m.monitors_chart_latency()}
 			loading={seriesLoading}
 			empty={latencySeries[0].data.length === 0}
-			emptyMessage="No latency data in the last {WINDOW_DAYS} days"
+			emptyMessage={m.monitors_chart_latency_empty({ days: WINDOW_DAYS })}
 		>
 			{#snippet icon()}
 				<ChartLine class="h-3.5 w-3.5 text-muted-foreground" />
@@ -596,7 +607,9 @@
 			>
 				<Card.Title class="flex items-center gap-2 text-base font-medium">
 					<History class="h-3.5 w-3.5 text-muted-foreground" />
-					<span class="text-sm font-[400] text-muted-foreground">Run history</span>
+					<span class="text-sm font-[400] text-muted-foreground"
+						>{m.monitors_run_history_title()}</span
+					>
 				</Card.Title>
 				<!-- The filter narrows this card only, so it lives in the card's header. -->
 				<div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -606,8 +619,8 @@
 						values={resultFilterValues}
 						onApply={handleResultFilterApply}
 						disabled={resultsLoading}
-						noun="runs"
-						rangeLabel="the last {WINDOW_DAYS} days"
+						noun={m.monitors_run_history_noun()}
+						rangeLabel={m.monitors_run_history_range_label({ days: WINDOW_DAYS })}
 					/>
 				</div>
 			</Card.Header>
@@ -628,23 +641,26 @@
 							<Table.Body>
 								<TableEmptyState
 									colspan={runHistoryColumns}
-									message="No runs in the last {WINDOW_DAYS} days"
+									message={m.monitors_run_history_empty({ days: WINDOW_DAYS })}
 								/>
 							</Table.Body>
 						{:else}
 							<Table.Header>
 								<Table.Row>
-									<Table.Head>Time</Table.Head>
-									<Table.Head class="w-[100px]">Result</Table.Head>
-									<Table.Head class="w-[110px]">Latency</Table.Head>
+									<Table.Head>{m.monitors_run_col_time()}</Table.Head>
+									<Table.Head class="w-[100px]">{m.monitors_run_col_result()}</Table.Head>
+									<Table.Head class="w-[110px]">{m.monitors_run_col_latency()}</Table.Head>
 									{#if !isBrowserCheck}
-										<Table.Head class="w-[90px]">Status code</Table.Head>
+										<Table.Head class="w-[90px]">{m.monitors_run_col_status_code()}</Table.Head>
 									{/if}
-									<Table.Head>Error</Table.Head>
+									<Table.Head>{m.monitors_run_col_error()}</Table.Head>
 									{#if isBrowserCheck}
-										<Table.Head class="w-[44px]"><span class="sr-only">Screenshot</span></Table.Head
+										<Table.Head class="w-[44px]"
+											><span class="sr-only">{m.monitors_run_col_screenshot()}</span></Table.Head
 										>
-										<Table.Head class="w-[44px]"><span class="sr-only">Logs</span></Table.Head>
+										<Table.Head class="w-[44px]"
+											><span class="sr-only">{m.monitors_run_col_logs()}</span></Table.Head
+										>
 									{/if}
 								</Table.Row>
 							</Table.Header>
@@ -653,16 +669,17 @@
 									<Table.Row>
 										<Table.Cell class="text-sm whitespace-nowrap">
 											{formatDateTime(result.recordedAt, { format: 'short' })}
-											<span class="ml-1 text-xs text-muted-foreground">via {result.executedBy}</span
+											<span class="ml-1 text-xs text-muted-foreground"
+												>{m.monitors_run_via({ executor: result.executedBy })}</span
 											>
 										</Table.Cell>
 										<Table.Cell>
 											{#if result.status === 'up'}
-												<StatusPill tone="success" dot label="Up" />
+												<StatusPill tone="success" dot label={m.monitors_result_up()} />
 											{:else if result.status === 'down'}
-												<StatusPill tone="danger" label="Down" />
+												<StatusPill tone="danger" label={m.monitors_result_down()} />
 											{:else}
-												<StatusPill tone="neutral" label="Missed" />
+												<StatusPill tone="neutral" label={m.monitors_result_missed()} />
 											{/if}
 										</Table.Cell>
 										<Table.Cell class="font-mono text-sm text-muted-foreground tabular-nums">
@@ -678,7 +695,7 @@
 												<button
 													type="button"
 													class="line-clamp-2 w-full cursor-pointer text-left break-all"
-													title="View the full error"
+													title={m.monitors_run_view_error()}
 													onclick={() => viewError(result.errorMessage)}
 												>
 													{result.errorMessage}
@@ -692,7 +709,7 @@
 														variant="ghost"
 														size="icon"
 														class="h-7 w-7"
-														title="View the screenshot"
+														title={m.monitors_run_view_screenshot()}
 														onclick={() => viewScreenshot(result.screenshotKey)}
 													>
 														<ImageIcon class="h-4 w-4" />
@@ -705,7 +722,7 @@
 														variant="ghost"
 														size="icon"
 														class="h-7 w-7"
-														title="View the logs"
+														title={m.monitors_run_view_logs()}
 														onclick={() => viewOutput(result.outputKey)}
 													>
 														<ScrollText class="h-4 w-4" />
@@ -730,7 +747,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			loading={resultsLoading}
-			itemLabel="run"
+			itemLabel={m.monitors_run_item_label()}
 		/>
 
 		{#if incidents.length > 0}
@@ -738,7 +755,9 @@
 				<Card.Header class="border-b pl-3 [.border-b]:pb-2">
 					<Card.Title class="flex items-center gap-2 text-base font-medium">
 						<TriangleAlert class="h-3.5 w-3.5 text-muted-foreground" />
-						<span class="text-sm font-[400] text-muted-foreground">Incidents</span>
+						<span class="text-sm font-[400] text-muted-foreground"
+							>{m.monitors_incidents_title()}</span
+						>
 					</Card.Title>
 				</Card.Header>
 				<Card.Content class="pb-4">
@@ -772,7 +791,7 @@
 											href={resolve(`/monitors/post-mortems/${incident.postMortemId}`)}
 										>
 											<FileText class="h-3.5 w-3.5" />
-											Post-mortem
+											{m.monitors_incident_post_mortem()}
 										</a>
 									{:else if canWritePostMortems}
 										<button
@@ -784,13 +803,13 @@
 											}}
 										>
 											<FileText class="h-3.5 w-3.5" />
-											Write post-mortem
+											{m.monitors_incident_write_post_mortem()}
 										</button>
 									{/if}
 									{#if incident.resolvedAt}
-										<StatusPill tone="success" label="Resolved" />
+										<StatusPill tone="success" label={m.monitors_incident_resolved()} />
 									{:else}
-										<StatusPill tone="danger" label="Ongoing" />
+										<StatusPill tone="danger" label={m.monitors_incident_ongoing()} />
 									{/if}
 								</div>
 							</div>
@@ -813,8 +832,8 @@
 
 	<ConfirmDeleteDialog
 		bind:open={deleteOpen}
-		entity="Monitor"
-		description={`This permanently deletes "${check.name}" along with its run history and incidents.`}
+		entity={m.monitors_entity_monitor()}
+		description={m.monitors_delete_confirm_desc({ name: check.name })}
 		loading={deleting}
 		onConfirm={deleteCheck}
 	/>
@@ -822,9 +841,9 @@
 	<AlertDialog.Root bind:open={outputOpen}>
 		<AlertDialog.Content class="sm:max-w-3xl">
 			<AlertDialog.Header>
-				<AlertDialog.Title>Run output</AlertDialog.Title>
+				<AlertDialog.Title>{m.monitors_output_dialog_title()}</AlertDialog.Title>
 				<AlertDialog.Description>
-					Playwright output captured from the failed run.
+					{m.monitors_output_dialog_desc()}
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			{#if outputLoading}
@@ -836,7 +855,7 @@
 					class="max-h-[60vh] overflow-auto rounded-md border bg-muted/50 p-3 font-mono text-xs whitespace-pre-wrap">{outputText}</pre>
 			{/if}
 			<AlertDialog.Footer>
-				<AlertDialog.Cancel>Close</AlertDialog.Cancel>
+				<AlertDialog.Cancel>{m.monitors_dialog_close()}</AlertDialog.Cancel>
 			</AlertDialog.Footer>
 		</AlertDialog.Content>
 	</AlertDialog.Root>
@@ -844,9 +863,9 @@
 	<AlertDialog.Root bind:open={screenshotOpen}>
 		<AlertDialog.Content class="sm:max-w-3xl">
 			<AlertDialog.Header>
-				<AlertDialog.Title>Failure screenshot</AlertDialog.Title>
+				<AlertDialog.Title>{m.monitors_screenshot_dialog_title()}</AlertDialog.Title>
 				<AlertDialog.Description>
-					Screenshot captured at the point of failure.
+					{m.monitors_screenshot_dialog_desc()}
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			{#if screenshotLoading}
@@ -856,12 +875,12 @@
 			{:else if screenshotUrl}
 				<img
 					src={screenshotUrl}
-					alt="Failure screenshot"
+					alt={m.monitors_screenshot_alt()}
 					class="max-h-[60vh] w-full rounded-md border object-contain"
 				/>
 			{/if}
 			<AlertDialog.Footer>
-				<AlertDialog.Cancel>Close</AlertDialog.Cancel>
+				<AlertDialog.Cancel>{m.monitors_dialog_close()}</AlertDialog.Cancel>
 			</AlertDialog.Footer>
 		</AlertDialog.Content>
 	</AlertDialog.Root>
@@ -869,13 +888,13 @@
 	<AlertDialog.Root bind:open={errorOpen}>
 		<AlertDialog.Content class="sm:max-w-3xl">
 			<AlertDialog.Header>
-				<AlertDialog.Title>Run error</AlertDialog.Title>
-				<AlertDialog.Description>Full error message reported by this run.</AlertDialog.Description>
+				<AlertDialog.Title>{m.monitors_error_dialog_title()}</AlertDialog.Title>
+				<AlertDialog.Description>{m.monitors_error_dialog_desc()}</AlertDialog.Description>
 			</AlertDialog.Header>
 			<pre
 				class="max-h-[60vh] overflow-auto rounded-md border bg-muted/50 p-3 font-mono text-xs break-all whitespace-pre-wrap">{errorText}</pre>
 			<AlertDialog.Footer>
-				<AlertDialog.Cancel>Close</AlertDialog.Cancel>
+				<AlertDialog.Cancel>{m.monitors_dialog_close()}</AlertDialog.Cancel>
 			</AlertDialog.Footer>
 		</AlertDialog.Content>
 	</AlertDialog.Root>

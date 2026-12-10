@@ -15,6 +15,7 @@
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { sdkPlatform } from '$lib/components/sdk-config/sdk-config';
+	import * as m from '$lib/paraglide/messages';
 	// Static side-effect import - keeps the rrweb-player stylesheet attached
 	// to the page for the lifetime of the SPA, even across mount/unmount cycles.
 	// A dynamic import inside onMount would let Vite's HMR dispose the style
@@ -136,9 +137,9 @@
 	});
 
 	function formatTime(seconds: number): string {
-		const m = Math.floor(seconds / 60);
-		const s = Math.floor(seconds % 60);
-		return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+		const mins = Math.floor(seconds / 60);
+		const secs = Math.floor(seconds % 60);
+		return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 	}
 
 	function togglePlay() {
@@ -411,7 +412,7 @@
 		{#if isFlutterVideo}
 			<div class="url-bar">
 				<img src="/flutter.png" alt="Flutter" class="flutter-icon" />
-				<span class="url-bar-text">Flutter Screen Recording</span>
+				<span class="url-bar-text">{m.issues_flutter_screen_recording()}</span>
 			</div>
 			<div class="flutter-video-container" bind:this={videoContainerEl}>
 				<video bind:this={videoEl} playsinline preload="metadata" onclick={togglePlay}>
@@ -441,7 +442,9 @@
 									<div
 										class="fv-progress__gap"
 										style:left="{(segment.offsetMs / timeline.totalMs) * 100}%"
-										title="{formatTime(segment.gapBeforeMs / 1000)} not recorded, skipped"
+										title={m.issues_replay_gap_skipped({
+											duration: formatTime(segment.gapBeforeMs / 1000)
+										})}
 									></div>
 								{/if}
 							{/each}
@@ -480,7 +483,7 @@
 			{#if wireframe}
 				<div class="url-bar">
 					<FrameworkIcon framework={platform} class="platform-icon" />
-					<span class="url-bar-label">Wireframe replay</span>
+					<span class="url-bar-label">{m.issues_wireframe_replay()}</span>
 				</div>
 			{:else if pageUrl}
 				<div class="url-bar">
@@ -491,7 +494,7 @@
 			<div bind:this={container} class="player-container"></div>
 		{:else}
 			<p class="p-4 text-sm text-muted-foreground" role="status">
-				This replay cannot be played: its recording is incomplete or damaged.
+				{m.issues_replay_unplayable()}
 			</p>
 		{/if}
 	</div>

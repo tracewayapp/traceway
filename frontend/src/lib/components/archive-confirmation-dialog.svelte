@@ -5,6 +5,7 @@
 	import { Archive } from '@lucide/svelte';
 	import { api } from '$lib/api';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	const projectId = projectsState.currentProjectId ?? undefined;
 
@@ -63,10 +64,11 @@
 <AlertDialog.Root {open} {onOpenChange}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Archive Issue{count > 1 ? 's' : ''}</AlertDialog.Title>
+			<AlertDialog.Title>
+				{count > 1 ? m.shell_archive_issues_title() : m.shell_archive_issue_title()}
+			</AlertDialog.Title>
 			<AlertDialog.Description>
-				Are you sure you want to archive {count} issue{count > 1 ? 's' : ''}? Archived issues will
-				be hidden from the main issues list.
+				{count > 1 ? m.shell_archive_issues_desc({ count }) : m.shell_archive_issue_desc({ count })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		{#if linkedPages > 0}
@@ -75,17 +77,23 @@
 					checked={resolvePages}
 					onCheckedChange={(checked) => (resolvePages = checked === true)}
 					disabled={loading}
-					aria-label="Also resolve linked on-call pages"
+					aria-label={m.shell_archive_resolve_pages_aria()}
 				/>
-				Also resolve {linkedPages} open on-call page{linkedPages > 1 ? 's' : ''} for
-				{count > 1 ? 'these issues' : 'this issue'}
+				{linkedPages > 1
+					? count > 1
+						? m.shell_archive_resolve_pages_many_issues({ count: linkedPages })
+						: m.shell_archive_resolve_pages_one_issue({ count: linkedPages })
+					: count > 1
+						? m.shell_archive_resolve_page_many_issues({ count: linkedPages })
+						: m.shell_archive_resolve_page_one_issue({ count: linkedPages })}
 			</label>
 		{/if}
 		<AlertDialog.Footer>
-			<Button variant="outline" onclick={handleCancel} disabled={loading}>Cancel</Button>
+			<Button variant="outline" onclick={handleCancel} disabled={loading}>{m.shell_cancel()}</Button
+			>
 			<Button variant="destructiveOutline" onclick={handleConfirm} disabled={loading}>
 				<Archive class="h-4 w-4" />
-				{loading ? 'Archiving...' : 'Archive'}
+				{loading ? m.shell_archiving() : m.shell_archive()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

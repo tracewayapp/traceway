@@ -2,6 +2,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { getFrameworkLabel, type Project } from '$lib/state/projects.svelte';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		projects,
@@ -16,7 +17,7 @@
 
 <div class="rounded-md border bg-card">
 	<div class="border-b px-4 py-3">
-		<h3 class="font-semibold">Projects</h3>
+		<h3 class="font-semibold">{m.setup_projects_heading()}</h3>
 	</div>
 	<div class="p-4">
 		{#if projects.length === 0}
@@ -48,10 +49,12 @@
 								variant="outline"
 								class="border-green-600/40 bg-green-500/10 text-green-600 dark:text-green-400"
 							>
-								Created
+								{m.setup_badge_created()}
 							</Badge>
 						{:else}
-							<Badge variant="outline" class="text-muted-foreground">Existing</Badge>
+							<Badge variant="outline" class="text-muted-foreground">
+								{m.setup_badge_existing()}
+							</Badge>
 						{/if}
 					</li>
 				{/each}

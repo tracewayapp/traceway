@@ -46,6 +46,7 @@
 		type SortDirection
 	} from '$lib/utils/sort-storage';
 	import Button from '$lib/components/ui/button/button.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	const timezone = $derived(getTimezone());
 	const initialTimezone = getTimezone();
@@ -194,7 +195,7 @@
 			selectedHashes = new Set();
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.issues_error_load_data();
 		} finally {
 			loading = false;
 		}
@@ -295,12 +296,14 @@
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
 
-			toast.success('Successfully archived the Issue' + (selectedHashes.size > 1 ? 's' : ''));
+			toast.success(
+				selectedHashes.size > 1 ? m.issues_toast_archived_many() : m.issues_toast_archived_one()
+			);
 			selectedHashes = new Set();
 			await loadData();
 		} catch (e) {
 			console.error('Archive failed:', e);
-			error = getErrorMessage(e) || 'Failed to archive issues';
+			error = getErrorMessage(e) || m.issues_error_archive();
 			throw e;
 		} finally {
 			archiving = false;
@@ -320,7 +323,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Issues">
+	<PageHeader title={m.issues_title()}>
 		{#snippet actions()}
 			<TimeRangePicker
 				bind:fromDate
@@ -335,18 +338,18 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search exceptions..."
+		searchPlaceholder={m.issues_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="issues"
+		noun={m.issues_filter_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		{#if selectedCount > 0}
 			<BulkActionsBar
 				count={selectedCount}
-				itemLabel="issue"
+				itemLabel={m.issues_item_label()}
 				onClear={() => (selectedHashes = new Set())}
 			>
 				<Button
@@ -356,7 +359,7 @@
 					disabled={archiving}
 				>
 					<Archive class="mr-2 h-4 w-4" />
-					Archive
+					{m.issues_archive()}
 				</Button>
 			</BulkActionsBar>
 		{/if}
@@ -383,7 +386,7 @@
 					</Table.Body>
 				{:else if exceptions.length === 0}
 					<Table.Body>
-						<TableEmptyState colspan={5} message="No issues found.">
+						<TableEmptyState colspan={5} message={m.issues_empty()}>
 							<HolidayArt name="midnight-globe" class="mx-auto mb-2 size-20" />
 						</TableEmptyState>
 					</Table.Body>
@@ -394,21 +397,21 @@
 								<Checkbox
 									checked={allSelected ? true : someSelected ? 'indeterminate' : false}
 									onCheckedChange={toggleSelectAll}
-									aria-label="Select all"
+									aria-label={m.issues_select_all()}
 								/>
 							</Table.Head>
 							<TracewayTableHeader
-								label="Issue"
-								tooltip="The error message or exception that occurred"
+								label={m.issues_col_issue()}
+								tooltip={m.issues_col_issue_tooltip()}
 							/>
 							<TracewayTableHeader
-								label="Trend"
-								tooltip="Hourly occurrence pattern over the last 24h"
+								label={m.issues_col_trend()}
+								tooltip={m.issues_col_trend_tooltip()}
 								class="w-[190px]"
 							/>
 							<TracewayTableHeader
-								label="Events"
-								tooltip="Total number of times this issue occurred in the selected range"
+								label={m.issues_col_events()}
+								tooltip={m.issues_col_events_tooltip()}
 								align="right"
 								class="w-[80px]"
 								sortField="count"
@@ -417,8 +420,8 @@
 								onSort={handleSort}
 							/>
 							<TracewayTableHeader
-								label="Last Seen"
-								tooltip="When this issue last occurred"
+								label={m.issues_col_last_seen()}
+								tooltip={m.issues_col_last_seen_tooltip()}
 								class="w-[180px]"
 								sortField="last_seen"
 								currentSortField={sortField}
@@ -437,7 +440,7 @@
 									<Checkbox
 										checked={isSelected(exception.exceptionHash)}
 										onCheckedChange={() => toggleSelect(exception.exceptionHash)}
-										aria-label="Select row"
+										aria-label={m.issues_select_row()}
 									/>
 								</Table.Cell>
 								{@const firstLine = exception.stackTrace.split('\n')[0]}
@@ -512,7 +515,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="issue"
+			itemLabel={m.issues_item_label()}
 		/>
 	</FilterBar>
 </div>

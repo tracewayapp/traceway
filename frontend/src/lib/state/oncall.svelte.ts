@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import { api } from '$lib/api';
 import { authState } from './auth.svelte';
 import { projectsState } from './projects.svelte';
@@ -293,7 +294,7 @@ class OncallState {
 			const res = await api.get(`/organizations/${organizationId}/teams`);
 			this.teams = res.teams || [];
 		} catch (e: unknown) {
-			this.teamsError = e instanceof Error ? e.message : 'Failed to load teams';
+			this.teamsError = e instanceof Error ? e.message : m.state_oncall_load_teams_failed();
 			this.teams = [];
 		} finally {
 			this.teamsLoading = false;
@@ -307,7 +308,7 @@ class OncallState {
 			const res = await api.get(`/organizations/${organizationId}/schedules`);
 			this.schedules = res.schedules || [];
 		} catch (e: unknown) {
-			this.schedulesError = e instanceof Error ? e.message : 'Failed to load schedules';
+			this.schedulesError = e instanceof Error ? e.message : m.state_oncall_load_schedules_failed();
 			this.schedules = [];
 		} finally {
 			this.schedulesLoading = false;
@@ -321,7 +322,7 @@ class OncallState {
 			const res = await api.get(`/organizations/${organizationId}/oncall/now`);
 			this.overview = res.teams || [];
 		} catch (e: unknown) {
-			this.overviewError = e instanceof Error ? e.message : 'Failed to load who is on call';
+			this.overviewError = e instanceof Error ? e.message : m.state_oncall_load_overview_failed();
 			this.overview = [];
 		} finally {
 			this.overviewLoading = false;
@@ -444,7 +445,7 @@ class OncallState {
 			const res = await api.get(`/organizations/${organizationId}/escalation-policies`);
 			this.policies = res.policies || [];
 		} catch (e: unknown) {
-			this.policiesError = e instanceof Error ? e.message : 'Failed to load escalation policies';
+			this.policiesError = e instanceof Error ? e.message : m.state_oncall_load_policies_failed();
 			this.policies = [];
 		} finally {
 			this.policiesLoading = false;

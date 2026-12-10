@@ -1,11 +1,31 @@
 <script lang="ts">
-	import { SLI_KIND_LABELS, type SliKind } from '$lib/state/slos.svelte';
+	import * as m from '$lib/paraglide/messages';
+	import type { SliKind } from '$lib/state/slos.svelte';
 
 	interface Props {
 		kind: SliKind;
 	}
 
 	let { kind }: Props = $props();
+
+	function kindLabel(k: SliKind): string {
+		switch (k) {
+			case 'endpoint':
+				return m.slos_kind_endpoint();
+			case 'span':
+				return m.slos_kind_span();
+			case 'task':
+				return m.slos_kind_task();
+			case 'monitor':
+				return m.slos_kind_monitor();
+			case 'metric':
+				return m.slos_kind_metric();
+			case 'session':
+				return m.slos_kind_session();
+			default:
+				return k;
+		}
+	}
 
 	const kindClasses: Record<SliKind, string> = {
 		endpoint: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
@@ -22,5 +42,5 @@
 		kind
 	] ?? 'bg-muted text-muted-foreground'}"
 >
-	{SLI_KIND_LABELS[kind] ?? kind}
+	{kindLabel(kind)}
 </span>

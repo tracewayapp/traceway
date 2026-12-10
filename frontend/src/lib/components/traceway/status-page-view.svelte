@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { SvelteDate, SvelteMap } from 'svelte/reactivity';
+	import * as m from '$lib/paraglide/messages';
 
 	interface StatusDay {
 		bucket: string;
@@ -124,12 +125,12 @@
 		empty: '#e4e7ec'
 	};
 
-	const stateDescriptions: Record<DayCell['state'], string> = {
-		operational: 'Operational',
-		degraded: 'Partial outage',
-		down: 'Major outage',
-		empty: 'No data'
-	};
+	const stateDescriptions = $derived<Record<DayCell['state'], string>>({
+		operational: m.shell_status_operational(),
+		degraded: m.shell_status_partial_outage(),
+		down: m.shell_status_major_outage(),
+		empty: m.shell_status_no_data()
+	});
 
 	function cellTitle(cell: DayCell): string {
 		const date = cell.date.toLocaleDateString(undefined, {
@@ -137,14 +138,18 @@
 			day: 'numeric',
 			year: 'numeric'
 		});
-		if (cell.state === 'empty') return `${date} — no data`;
-		return `${date} — ${stateDescriptions[cell.state]} (${cell.uptimePct?.toFixed(2)}% uptime)`;
+		if (cell.state === 'empty') return m.shell_status_cell_no_data({ date });
+		return m.shell_status_cell_uptime({
+			date,
+			state: stateDescriptions[cell.state],
+			uptime: cell.uptimePct?.toFixed(2) ?? '0.00'
+		});
 	}
 
 	function checkStatusLabel(check: StatusCheck): { label: string; color: string } {
-		if (check.status === 'up') return { label: 'Operational', color: '#16a34a' };
-		if (check.status === 'down') return { label: 'Major outage', color: '#e5484d' };
-		return { label: 'No recent data', color: '#98a2b3' };
+		if (check.status === 'up') return { label: m.shell_status_operational(), color: '#16a34a' };
+		if (check.status === 'down') return { label: m.shell_status_major_outage(), color: '#e5484d' };
+		return { label: m.shell_status_no_recent_data(), color: '#98a2b3' };
 	}
 
 	function formatIncident(incident: StatusIncident): string {
@@ -154,14 +159,14 @@
 			hour: '2-digit',
 			minute: '2-digit'
 		});
-		if (!incident.resolvedAt) return `${started} — ongoing`;
+		if (!incident.resolvedAt) return m.shell_status_incident_ongoing({ started });
 		const minutes = Math.max(
 			1,
 			Math.round(
 				(new Date(incident.resolvedAt).getTime() - new Date(incident.startedAt).getTime()) / 60000
 			)
 		);
-		return `${started} — resolved after ${minutes} min`;
+		return m.shell_status_incident_resolved({ started, minutes });
 	}
 
 	const INCIDENTS_PER_PAGE = 5;
@@ -202,6 +207,10 @@
 	});
 
 	function updateStatusLabel(status: string): string {
+		if (status === 'investigating') return m.shell_status_investigating();
+		if (status === 'identified') return m.shell_status_identified();
+		if (status === 'monitoring') return m.shell_status_monitoring();
+		if (status === 'resolved') return m.shell_badge_resolved();
 		return status.charAt(0).toUpperCase() + status.slice(1);
 	}
 
@@ -243,7 +252,7 @@
 </script>
 
 <svelte:head>
-	<title>{view ? `${view.name} status` : 'Status'}</title>
+	<title>{view ? m.shell_status_page_title({ name: view.name }) : m.shell_status_title()}</title>
 </svelte:head>
 
 <!-- Deliberately a standalone light design, independent of the app theme. -->
@@ -255,13 +264,13 @@
 			</div>
 		{:else if loadState === 'notFound'}
 			<div class="status-center">
-				<h1>Status page not found</h1>
-				<p>This status page does not exist or is not public.</p>
+				<h1>{m.shell_status_not_found_title()}</h1>
+				<p>{m.shell_status_not_found_desc()}</p>
 			</div>
 		{:else if loadState === 'error'}
 			<div class="status-center">
-				<h1>Something went wrong</h1>
-				<p>Could not load the status page. Try again shortly.</p>
+				<h1>{m.shell_error_something_went_wrong()}</h1>
+				<p>{m.shell_status_load_error_desc()}</p>
 			</div>
 		{:else if view}
 			<header class="status-header">
@@ -279,7 +288,7 @@
 			</header>
 
 			<div class="status-banner" class:degraded={!allUp}>
-				{allUp ? 'All systems operational' : 'Some systems are experiencing issues'}
+				{allUp ? m.shell_status_all_operational() : m.shell_status_some_issues()}
 			</div>
 
 			<div class="status-cards">
@@ -297,8 +306,8 @@
 						<div class="status-uptime-row">
 							<span
 								>{check.uptimePct === null
-									? 'No data yet'
-									: `${check.uptimePct.toFixed(2)}% uptime in the last 90 days`}</span
+									? m.shell_status_no_data_yet()
+									: m.shell_status_uptime_90d({ uptime: check.uptimePct.toFixed(2) })}</span
 							>
 						</div>
 						<div class="status-bars">
@@ -311,16 +320,17 @@
 							{/each}
 						</div>
 						<div class="status-bar-labels">
-							<span class="label-90">90 days ago</span>
-							<span class="label-60">60 days ago</span>
-							<span class="label-30">30 days ago</span>
-							<span>Today</span>
+							<span class="label-90">{m.shell_status_90_days_ago()}</span>
+							<span class="label-60">{m.shell_status_60_days_ago()}</span>
+							<span class="label-30">{m.shell_status_30_days_ago()}</span>
+							<span>{m.shell_status_today()}</span>
 						</div>
 						{#if check.incidents.length > 0}
 							<details class="status-incidents">
 								<summary>
-									{check.incidents.length} incident{check.incidents.length === 1 ? '' : 's'} in the last
-									90 days
+									{check.incidents.length === 1
+										? m.shell_status_incidents_90d_one({ count: check.incidents.length })
+										: m.shell_status_incidents_90d_other({ count: check.incidents.length })}
 								</summary>
 								<ul>
 									{#each check.incidents as incident, __index (__index)}
@@ -335,7 +345,7 @@
 
 			{#if view.pastIncidents.length > 0}
 				<section class="past-incidents">
-					<h2>Past Incidents</h2>
+					<h2>{m.shell_status_past_incidents()}</h2>
 					{#each incidentGroups as group, __index (__index)}
 						<div class="past-day">
 							<h3>{group.label}</h3>
@@ -355,7 +365,13 @@
 										{/each}
 									{:else}
 										<div class="past-update">
-											<p><b>{incident.resolvedAt ? 'Resolved' : 'Investigating'}</b></p>
+											<p>
+												<b
+													>{incident.resolvedAt
+														? m.shell_badge_resolved()
+														: m.shell_status_investigating()}</b
+												>
+											</p>
 											<time>{formatUpdateTime(incident.resolvedAt ?? incident.startedAt)}</time>
 										</div>
 									{/if}
@@ -364,21 +380,26 @@
 						</div>
 					{/each}
 					{#if totalIncidentPages > 1}
-						<nav class="past-pager" aria-label="Past incidents pages">
+						<nav class="past-pager" aria-label={m.shell_status_past_incidents_pager_aria()}>
 							<button
 								type="button"
 								onclick={() => (incidentPage = currentIncidentPage - 1)}
 								disabled={currentIncidentPage <= 1}
 							>
-								Newer
+								{m.shell_status_newer()}
 							</button>
-							<span>Page {currentIncidentPage} of {totalIncidentPages}</span>
+							<span
+								>{m.shell_pagination_page_of({
+									current: currentIncidentPage,
+									total: totalIncidentPages
+								})}</span
+							>
 							<button
 								type="button"
 								onclick={() => (incidentPage = currentIncidentPage + 1)}
 								disabled={currentIncidentPage >= totalIncidentPages}
 							>
-								Older
+								{m.shell_status_older()}
 							</button>
 						</nav>
 					{/if}
@@ -386,14 +407,14 @@
 			{/if}
 
 			<div class="status-legend">
-				<span><i style="background: #22c55e"></i> Operational</span>
-				<span><i style="background: #f5a623"></i> Partial outage</span>
-				<span><i style="background: #e5484d"></i> Major outage</span>
-				<span><i style="background: #e4e7ec"></i> No data</span>
+				<span><i style="background: #22c55e"></i> {m.shell_status_operational()}</span>
+				<span><i style="background: #f5a623"></i> {m.shell_status_partial_outage()}</span>
+				<span><i style="background: #e5484d"></i> {m.shell_status_major_outage()}</span>
+				<span><i style="background: #e4e7ec"></i> {m.shell_status_no_data()}</span>
 			</div>
 
 			<footer class="status-footer">
-				Updated {new Date(view.generatedAt).toLocaleTimeString()} · Powered by Traceway
+				{m.shell_status_footer({ time: new Date(view.generatedAt).toLocaleTimeString() })}
 			</footer>
 		{/if}
 	</div>

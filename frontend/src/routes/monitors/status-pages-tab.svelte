@@ -21,6 +21,7 @@
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import * as m from '$lib/paraglide/messages';
 
 	interface StatusPage {
 		id: number;
@@ -133,7 +134,7 @@
 		);
 		if (!response.ok) {
 			const data = await response.json().catch(() => ({}));
-			throw new Error(data.error || 'Failed to upload the logo');
+			throw new Error(data.error || m.status_logo_upload_error());
 		}
 	}
 
@@ -166,14 +167,13 @@
 			if (logoFile) {
 				await uploadLogo(savedId);
 			}
-			toast.success(
-				editing ? 'Successfully updated the Status Page' : 'Successfully created the Status Page',
-				{ position: 'top-center' }
-			);
+			toast.success(editing ? m.status_toast_updated() : m.status_toast_created(), {
+				position: 'top-center'
+			});
 			dialogOpen = false;
 			loadAll();
 		} catch (e) {
-			dialogError = e instanceof Error ? getErrorMessage(e) : 'Failed to save the status page';
+			dialogError = e instanceof Error ? getErrorMessage(e) : m.status_save_error();
 		} finally {
 			saving = false;
 		}
@@ -186,12 +186,12 @@
 			await api.delete(`/organizations/${organizationId}/status-pages/${deleteTarget.id}`, {
 				skipProjectId: true
 			});
-			toast.success('Successfully deleted the Status Page');
+			toast.success(m.status_toast_deleted());
 			deleteTarget = null;
 			loadAll();
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to delete the status page');
+				toast.error(getErrorMessage(e) || m.status_delete_error());
 			}
 		} finally {
 			deleting = false;
@@ -205,8 +205,8 @@
 	</div>
 {:else if pages.length === 0}
 	<EmptyState
-		message="No status pages yet. Publish the uptime of your monitors on a public page."
-		actionLabel="Create your first Status Page"
+		message={m.status_empty_message()}
+		actionLabel={m.status_empty_action()}
 		onAction={openCreate}
 	/>
 {:else}
@@ -214,11 +214,11 @@
 		<Table.Root>
 			<Table.Header>
 				<Table.Row>
-					<TracewayTableHeader label="Name" />
-					<TracewayTableHeader label="Public URL" class="w-[220px]" />
-					<TracewayTableHeader label="Custom domain" class="w-[200px]" />
-					<TracewayTableHeader label="Monitors" class="w-[100px]" />
-					<TracewayTableHeader label="Visibility" class="w-[110px]" />
+					<TracewayTableHeader label={m.monitors_col_name()} />
+					<TracewayTableHeader label={m.status_col_public_url()} class="w-[220px]" />
+					<TracewayTableHeader label={m.status_col_custom_domain()} class="w-[200px]" />
+					<TracewayTableHeader label={m.monitors_page_title()} class="w-[100px]" />
+					<TracewayTableHeader label={m.status_col_visibility()} class="w-[110px]" />
 					<TracewayTableHeader label="" align="right" class="w-[160px]" />
 				</Table.Row>
 			</Table.Header>
@@ -254,10 +254,10 @@
 							{#if page.isPublic}
 								<StatusPill tone="success">
 									<Globe class="h-3 w-3" />
-									Public
+									{m.status_visibility_public()}
 								</StatusPill>
 							{:else}
-								<StatusPill tone="neutral" label="Private" />
+								<StatusPill tone="neutral" label={m.status_visibility_private()} />
 							{/if}
 						</Table.Cell>
 						<Table.Cell class="text-right">
@@ -266,18 +266,23 @@
 									variant="ghost"
 									size="icon-sm"
 									onclick={() => openIncidents(page)}
-									title="Incidents"
+									title={m.monitors_incidents_title()}
 								>
 									<Siren class="h-4 w-4" />
 								</Button>
-								<Button variant="ghost" size="icon-sm" onclick={() => openEdit(page)} title="Edit">
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									onclick={() => openEdit(page)}
+									title={m.monitors_detail_edit()}
+								>
 									<Pencil class="h-4 w-4" />
 								</Button>
 								<Button
 									variant="ghost"
 									size="icon-sm"
 									onclick={() => (deleteTarget = page)}
-									title="Delete"
+									title={m.monitors_detail_delete()}
 								>
 									<Trash2 class="h-4 w-4" />
 								</Button>
@@ -296,9 +301,13 @@
 		interactOutsideBehavior={saving ? 'ignore' : 'close'}
 	>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{editing ? 'Edit Status Page' : 'New Status Page'}</AlertDialog.Title>
+			<AlertDialog.Title
+				>{editing
+					? m.status_dialog_edit_title()
+					: m.monitors_action_new_status_page()}</AlertDialog.Title
+			>
 			<AlertDialog.Description>
-				Pick the monitors to show, the public URL, and the branding.
+				{m.status_dialog_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -312,16 +321,16 @@
 			<ErrorAlert error={dialogError} />
 			<div class="grid grid-cols-2 gap-4">
 				<div class="space-y-2">
-					<Label for="status-page-name">Title</Label>
+					<Label for="status-page-name">{m.monitors_pm_field_title()}</Label>
 					<Input
 						id="status-page-name"
 						bind:value={pageName}
-						placeholder="Acme Status"
+						placeholder={m.status_field_title_placeholder()}
 						disabled={saving}
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label for="status-page-slug">Slug</Label>
+					<Label for="status-page-slug">{m.status_field_slug()}</Label>
 					<div class="flex items-center gap-2">
 						<span class="text-sm text-muted-foreground">/status/</span>
 						<Input
@@ -335,23 +344,23 @@
 				</div>
 			</div>
 			<div class="space-y-2">
-				<Label for="status-page-description">Description (optional)</Label>
+				<Label for="status-page-description">{m.status_field_description()}</Label>
 				<Input
 					id="status-page-description"
 					bind:value={pageDescription}
-					placeholder="Live availability of Acme services"
+					placeholder={m.status_field_description_placeholder()}
 					disabled={saving}
 				/>
 			</div>
 			<div class="space-y-2">
-				<Label>Logo (optional, PNG or JPEG)</Label>
+				<Label>{m.status_field_logo()}</Label>
 				<div class="flex items-center gap-3">
 					{#if editing?.logoKey && !logoFile && editing.isPublic}
 						<!-- The preview uses the public logo route, which 404s for
 						     private pages, so it only renders for public ones. -->
 						<img
 							src={`/api/status/${editing.slug}/logo`}
-							alt="Current logo"
+							alt={m.status_logo_alt()}
 							class="h-9 w-9 rounded border object-contain"
 						/>
 					{/if}
@@ -370,12 +379,16 @@
 						disabled={saving}
 					>
 						<ImageUp class="mr-2 h-4 w-4" />
-						{logoFile ? logoFile.name : editing?.logoKey ? 'Replace logo' : 'Upload logo'}
+						{logoFile
+							? logoFile.name
+							: editing?.logoKey
+								? m.status_logo_replace()
+								: m.status_logo_upload()}
 					</Button>
 				</div>
 			</div>
 			<div class="space-y-2">
-				<Label for="status-page-domain">Custom domain (optional)</Label>
+				<Label for="status-page-domain">{m.status_field_custom_domain()}</Label>
 				<Input
 					id="status-page-domain"
 					bind:value={pageCustomDomain}
@@ -384,8 +397,7 @@
 					disabled={saving}
 				/>
 				<p class="text-xs text-muted-foreground">
-					Point a CNAME at this Traceway instance and terminate TLS for it at your reverse proxy.
-					Visitors landing on that host are routed to this status page.
+					{m.status_custom_domain_hint()}
 				</p>
 			</div>
 			<label class="flex cursor-pointer items-center gap-2 text-sm">
@@ -394,12 +406,12 @@
 					onCheckedChange={(checked) => (pagePublic = checked === true)}
 					disabled={saving}
 				/>
-				Publicly accessible
+				{m.status_field_publicly_accessible()}
 			</label>
 			<div class="space-y-2">
-				<Label>Monitors (from this project)</Label>
+				<Label>{m.status_field_monitors()}</Label>
 				{#if checks.length === 0}
-					<p class="text-sm text-muted-foreground">Create a monitor first.</p>
+					<p class="text-sm text-muted-foreground">{m.status_field_monitors_empty()}</p>
 				{:else}
 					<div class="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">
 						{#each checks as check, __index (__index)}
@@ -420,8 +432,7 @@
 					</div>
 					{#if editing}
 						<p class="text-xs text-muted-foreground">
-							Monitors from other projects stay selected even though only this project's monitors
-							are listed here.
+							{m.status_field_monitors_other_projects_hint()}
 						</p>
 					{/if}
 				{/if}
@@ -429,14 +440,14 @@
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={saving}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={saving}>{m.monitors_action_cancel()}</AlertDialog.Cancel>
 			<Button variant={editing ? 'default' : 'success'} onclick={savePage} disabled={saving}>
 				{#if editing}
 					<Check class="mr-2 h-4 w-4" />
-					{saving ? 'Updating...' : 'Update Status Page'}
+					{saving ? m.monitors_action_updating() : m.status_action_update()}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
-					{saving ? 'Creating...' : 'New Status Page'}
+					{saving ? m.monitors_action_creating() : m.monitors_action_new_status_page()}
 				{/if}
 			</Button>
 		</AlertDialog.Footer>
@@ -445,8 +456,11 @@
 
 <ConfirmDeleteDialog
 	bind:open={() => deleteTarget !== null, (v) => !v && (deleteTarget = null)}
-	entity="Status Page"
-	description={`"${deleteTarget?.name}" at /status/${deleteTarget?.slug} will stop working immediately.`}
+	entity={m.status_entity_status_page()}
+	description={m.status_delete_confirm_desc({
+		name: deleteTarget?.name ?? '',
+		slug: deleteTarget?.slug ?? ''
+	})}
 	loading={deleting}
 	onConfirm={deletePage}
 />

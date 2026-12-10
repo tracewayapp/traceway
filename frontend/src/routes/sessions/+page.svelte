@@ -1,5 +1,6 @@
 <script lang="ts">
 	import SessionRecordingReasons from '$lib/components/issues/session-recording-reasons.svelte';
+	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
@@ -158,7 +159,7 @@
 	let attributeFilters = $state<AttributeFilter[]>(initialUrlParams.attributeFilters);
 
 	let filterBar = $state<ReturnType<typeof FilterBar>>();
-	const attributeRules = storedValueRules('userId', 'u_42', 'sessions');
+	const attributeRules = $derived(storedValueRules('userId', 'u_42', m.sessions_noun()));
 
 	// Clicking an attribute in a row opens the drawer with that filter filled in.
 	function filterByAttribute(key: string, value: string) {
@@ -167,11 +168,11 @@
 
 	const ruleFieldOptions = $derived<FilterOption[]>([
 		...(ruleId && !ruleOptions.some((r) => String(r.id) === ruleId)
-			? [{ value: ruleId, label: `Rule ${ruleId}` }]
+			? [{ value: ruleId, label: m.sessions_rule_fallback({ ruleId }) }]
 			: []),
 		...ruleOptions.map((rule) => ({
 			value: String(rule.id),
-			label: `${rule.name}${rule.triggers === 0 ? ' (no triggers)' : ''}`
+			label: rule.triggers === 0 ? m.sessions_rule_no_triggers({ name: rule.name }) : rule.name
 		}))
 	]);
 	const triggerFieldOptions = $derived<FilterOption[]>(
@@ -181,9 +182,9 @@
 		const trigger: FilterField = {
 			kind: 'select',
 			key: 'triggerId',
-			label: 'Recording trigger',
-			anyLabel: 'Any trigger',
-			hint: 'The trigger that started the recording.',
+			label: m.sessions_filter_recording_trigger(),
+			anyLabel: m.sessions_filter_any_trigger(),
+			hint: m.sessions_filter_recording_trigger_hint(),
 			options: triggerFieldOptions
 		};
 		if (!hasRules && !ruleId) return [trigger];
@@ -191,10 +192,10 @@
 			{
 				kind: 'select',
 				key: 'ruleId',
-				label: 'Recorded by rule',
-				anyLabel: 'Any rule',
+				label: m.sessions_filter_recorded_by_rule(),
+				anyLabel: m.sessions_filter_any_rule(),
 				options: ruleFieldOptions,
-				hint: 'Sessions in which a trigger of this rule asked for a recording.'
+				hint: m.sessions_filter_recorded_by_rule_hint()
 			},
 			trigger
 		];
@@ -331,7 +332,7 @@
 			totalPages = response.pagination.totalPages;
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.sessions_failed_to_load_data();
 		} finally {
 			loading = false;
 		}
@@ -372,7 +373,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Sessions">
+	<PageHeader title={m.sessions_title()}>
 		{#snippet trailing()}
 			<Tooltip.Root>
 				<Tooltip.Trigger class="text-muted-foreground/60 hover:text-muted-foreground">
@@ -380,9 +381,7 @@
 				</Tooltip.Trigger>
 				<Tooltip.Content side="right" class="max-w-xs">
 					<p class="text-xs">
-						Sessions group a visit. Replay is uploaded when collection settings or a recording
-						trigger request it. A trigger tag records the request; recording availability confirms
-						whether replay arrived.
+						{m.sessions_info_tooltip()}
 					</p>
 				</Tooltip.Content>
 			</Tooltip.Root>
@@ -401,19 +400,19 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search session ID, user, or attribute value..."
+		searchPlaceholder={m.sessions_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		bind:this={filterBar}
 		attributes={attributeConfig(attributeFilters, attributeRules)}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="sessions"
+		noun={m.sessions_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		{#if ruleId}
 			<p class="text-xs text-muted-foreground">
-				Sessions in which a trigger of this rule asked for a recording.
+				{m.sessions_filter_recorded_by_rule_hint()}
 			</p>
 		{/if}
 
@@ -442,12 +441,12 @@
 						<TableEmptyState
 							colspan={6}
 							message={searchQuery.trim() || attributeFilters.length
-								? 'No sessions match your search and filters.'
+								? m.sessions_empty_filtered()
 								: ruleId
 									? ruleOptions.find((r) => String(r.id) === ruleId)?.triggers === 0
-										? 'This rule has no triggers, so it records no sessions. Add a recording trigger to it in Data Collection.'
-										: 'No session was recorded by a trigger of this rule in this time range.'
-									: 'No sessions reported in this time range. Check the SDK session collection settings.'}
+										? m.sessions_empty_rule_no_triggers()
+										: m.sessions_empty_rule()
+									: m.sessions_empty()}
 						>
 							<HolidayArt name="snowman-on-skates" class="mx-auto mb-2 size-20" />
 						</TableEmptyState>
@@ -456,21 +455,21 @@
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Session"
-								tooltip="Session UUID. Open to play back the recording."
+								label={m.sessions_col_session()}
+								tooltip={m.sessions_col_session_tooltip()}
 							/>
 							<TracewayTableHeader
-								label="Attributes"
-								tooltip="User and session context. Click an attribute to filter sessions."
+								label={m.sessions_col_attributes()}
+								tooltip={m.sessions_col_attributes_tooltip()}
 							/>
 							<TracewayTableHeader
-								label="Recorded by"
-								tooltip="The triggers that asked for a recording of this session. Hover a chip for its steps; click it to show the sessions that trigger recorded."
+								label={m.sessions_col_recorded_by()}
+								tooltip={m.sessions_col_recorded_by_tooltip()}
 								class="w-[260px]"
 							/>
 							<TracewayTableHeader
-								label="Started"
-								tooltip="When the session began"
+								label={m.sessions_col_started()}
+								tooltip={m.sessions_col_started_tooltip()}
 								sortField="started_at"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -478,8 +477,8 @@
 								class="w-[160px]"
 							/>
 							<TracewayTableHeader
-								label="Duration"
-								tooltip="Wall-clock length of the session"
+								label={m.sessions_col_duration()}
+								tooltip={m.sessions_col_duration_tooltip()}
 								sortField="duration"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -487,8 +486,8 @@
 								class="w-[120px]"
 							/>
 							<TracewayTableHeader
-								label="Version"
-								tooltip="App version reported by the SDK"
+								label={m.sessions_col_version()}
+								tooltip={m.sessions_col_version_tooltip()}
 								class="w-[120px]"
 							/>
 						</Table.Row>
@@ -514,7 +513,7 @@
 												type="button"
 												class="max-w-64 truncate rounded-full bg-muted px-2 py-0.5 font-mono text-xs hover:text-primary"
 												title={`${key}=${value}`}
-												aria-label={`Filter by ${key}=${value}`}
+												aria-label={m.sessions_filter_by_attr_aria({ key, value })}
 												onclick={(event) => {
 													event.stopPropagation();
 													filterByAttribute(key, value);
@@ -537,8 +536,8 @@
 														: [...expandedAttributes, session.id];
 												}}
 												>{attributesExpanded
-													? 'Show less'
-													: `+${attributes.length - 3} more`}</button
+													? m.sessions_show_less()
+													: m.sessions_more_count({ count: String(attributes.length - 3) })}</button
 											>
 										{/if}
 									</div>
@@ -572,7 +571,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="session"
+			itemLabel={m.sessions_item_session()}
 		/>
 	</FilterBar>
 </div>

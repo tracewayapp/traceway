@@ -16,6 +16,7 @@
 		type FilterOption,
 		type FilterValues
 	} from './fields';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		field,
@@ -84,13 +85,13 @@
 <!-- The "Any" item always matches, so a list that loaded nothing says so here, not in Command.Empty. -->
 {#snippet optionsState()}
 	{#if loading}
-		<p class="px-2 py-1.5 text-xs text-muted-foreground">Loading...</p>
+		<p class="px-2 py-1.5 text-xs text-muted-foreground">{m.shell_loading()}</p>
 	{:else if failed}
 		<p class="px-2 py-1.5 text-xs text-destructive">
-			Could not load the values. Reopen the filters to try again.
+			{m.shell_filter_load_values_failed()}
 		</p>
 	{:else if field.kind === 'select' && field.loadOptions && options.length === 0}
-		<p class="px-2 py-1.5 text-xs text-muted-foreground">No values reported.</p>
+		<p class="px-2 py-1.5 text-xs text-muted-foreground">{m.shell_filter_no_values_reported()}</p>
 	{/if}
 {/snippet}
 
@@ -104,16 +105,17 @@
 		<span class="flex items-center gap-1.5 text-xs font-medium" id="{id}-label">
 			{field.label}
 			{#if changed}
-				<span class="h-1.5 w-1.5 rounded-full bg-primary" title="Changed, not applied yet"></span>
-				<span class="sr-only">(changed)</span>
+				<span class="h-1.5 w-1.5 rounded-full bg-primary" title={m.shell_filter_changed_title()}
+				></span>
+				<span class="sr-only">{m.shell_filter_changed_sr()}</span>
 			{/if}
 		</span>
 		{#if set}
 			<button
 				type="button"
 				class="text-xs text-muted-foreground hover:text-foreground"
-				aria-label="Clear {field.label}"
-				onclick={() => onChange(clearedField(field, values))}>Clear</button
+				aria-label={m.shell_filter_clear_field_aria({ label: field.label })}
+				onclick={() => onChange(clearedField(field, values))}>{m.shell_clear()}</button
 			>
 		{/if}
 	</div>
@@ -132,9 +134,11 @@
 			</Popover.Trigger>
 			<Popover.Content align="start" class="w-(--bits-popover-anchor-width) p-0">
 				<Command.Root>
-					<Command.Input placeholder="Find {labelInSentence(field.label)}..." />
+					<Command.Input
+						placeholder={m.shell_filter_find_placeholder({ label: labelInSentence(field.label) })}
+					/>
 					<Command.List class="max-h-72">
-						<Command.Empty>Nothing matches.</Command.Empty>
+						<Command.Empty>{m.shell_filter_nothing_matches()}</Command.Empty>
 						<Command.Group>
 							<Command.Item value={anyLabel} onSelect={() => pick(empty)}>
 								<Check class="h-4 w-4 {set ? 'opacity-0' : ''}" />
@@ -187,8 +191,11 @@
 		<div class="flex items-center gap-2" role="group" aria-labelledby="{id}-label">
 			<Input
 				inputmode="decimal"
-				placeholder="Min"
-				aria-label="Minimum {labelInSentence(field.label)} in {field.unit}"
+				placeholder={m.shell_filter_min()}
+				aria-label={m.shell_filter_min_aria({
+					label: labelInSentence(field.label),
+					unit: field.unit
+				})}
 				class="h-9 min-w-0"
 				data-filter-input
 				value={values[field.minKey] ?? ''}
@@ -198,8 +205,11 @@
 			<span class="text-muted-foreground" aria-hidden="true">–</span>
 			<Input
 				inputmode="decimal"
-				placeholder="Max"
-				aria-label="Maximum {labelInSentence(field.label)} in {field.unit}"
+				placeholder={m.shell_filter_max()}
+				aria-label={m.shell_filter_max_aria({
+					label: labelInSentence(field.label),
+					unit: field.unit
+				})}
 				class="h-9 min-w-0"
 				value={values[field.maxKey] ?? ''}
 				oninput={(e) => onChange({ ...values, [field.maxKey]: e.currentTarget.value })}

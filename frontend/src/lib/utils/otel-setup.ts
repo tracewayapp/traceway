@@ -1,3 +1,5 @@
+import * as m from '$lib/paraglide/messages';
+
 export type OtelTargetId =
 	| 'collector'
 	| 'nodejs'
@@ -50,7 +52,12 @@ export const OTEL_TARGETS: OtelTarget[] = [
 			{ id: 'fastify', label: 'Fastify' },
 			{ id: 'nextjs', label: 'Next.js' },
 			{ id: 'koa', label: 'Koa' },
-			{ id: 'other', label: 'Other' }
+			{
+				id: 'other',
+				get label() {
+					return m.otel_target_other();
+				}
+			}
 		]
 	},
 	{
@@ -72,14 +79,24 @@ export const OTEL_TARGETS: OtelTarget[] = [
 			{ id: 'django', label: 'Django' },
 			{ id: 'flask', label: 'Flask' },
 			{ id: 'fastapi', label: 'FastAPI' },
-			{ id: 'other', label: 'Other' }
+			{
+				id: 'other',
+				get label() {
+					return m.otel_target_other();
+				}
+			}
 		]
 	},
 	{
 		id: 'java',
 		label: 'Java',
 		frameworks: [
-			{ id: 'agent', label: 'Any framework' },
+			{
+				id: 'agent',
+				get label() {
+					return m.otel_framework_any();
+				}
+			},
 			{ id: 'spring', label: 'Spring Boot' }
 		]
 	},
@@ -91,7 +108,12 @@ export const OTEL_TARGETS: OtelTarget[] = [
 			{ id: 'symfony', label: 'Symfony' },
 			{ id: 'laravel', label: 'Laravel' },
 			{ id: 'slim', label: 'Slim' },
-			{ id: 'other', label: 'Other' }
+			{
+				id: 'other',
+				get label() {
+					return m.otel_target_other();
+				}
+			}
 		]
 	},
 	{
@@ -99,10 +121,21 @@ export const OTEL_TARGETS: OtelTarget[] = [
 		label: 'Ruby',
 		frameworks: [
 			{ id: 'rails', label: 'Rails' },
-			{ id: 'other', label: 'Other' }
+			{
+				id: 'other',
+				get label() {
+					return m.otel_target_other();
+				}
+			}
 		]
 	},
-	{ id: 'other', label: 'Other', frameworks: [] }
+	{
+		id: 'other',
+		get label() {
+			return m.otel_target_other();
+		},
+		frameworks: []
+	}
 ];
 
 function envBlock(backendUrl: string, token: string, extra: string[] = []): string {
@@ -116,8 +149,10 @@ function envBlock(backendUrl: string, token: string, extra: string[] = []): stri
 
 function envStep(backendUrl: string, token: string, extra: string[] = [], note = ''): OtelStep {
 	return {
-		title: 'Configure the Exporter',
-		description: `Set these environment variables in your shell, .env file, or deployment config. The SDK appends /v1/traces and /v1/metrics to the endpoint automatically.${note ? ' ' + note : ''}`,
+		title: m.otel_step_configure_exporter_title(),
+		description: note
+			? m.otel_step_configure_exporter_desc_with_note({ note })
+			: m.otel_step_configure_exporter_desc(),
 		code: envBlock(backendUrl, token, extra),
 		codeLanguage: 'bash'
 	};
@@ -180,7 +215,9 @@ e.Use(otelecho.Middleware("my-service"))`
 
 r := chi.NewRouter()
 r.Use(otelchi.Middleware("my-service", otelchi.WithChiRoutes(r)))`,
-		note: 'WithChiRoutes lets the middleware resolve the route pattern so endpoints group correctly.'
+		get note() {
+			return m.otel_go_chi_note();
+		}
 	},
 	fiber: {
 		lib: 'github.com/gofiber/contrib/v3/otel',
@@ -188,7 +225,9 @@ r.Use(otelchi.Middleware("my-service", otelchi.WithChiRoutes(r)))`,
 
 app := fiber.New()
 app.Use(fiberotel.Middleware())`,
-		note: 'For Fiber v2 use github.com/gofiber/contrib/otelfiber/v2 and otelfiber.Middleware() instead.'
+		get note() {
+			return m.otel_go_fiber_note();
+		}
 	},
 	mux: {
 		lib: 'go.opentelemetry.io/contrib/instrumentation/github.com/gorilla/mux/otelmux',
@@ -204,7 +243,9 @@ r.Use(otelmux.Middleware("my-service"))`
 mux := http.NewServeMux()
 mux.Handle("GET /users/{id}", otelhttp.NewHandler(http.HandlerFunc(getUser), "GET /users/{id}"))
 http.ListenAndServe(":8080", mux)`,
-		note: 'Wrap each route individually with Go 1.22+ method patterns so the route is set on spans and endpoints group by pattern instead of raw URL.'
+		get note() {
+			return m.otel_go_nethttp_note();
+		}
 	}
 };
 
@@ -220,14 +261,14 @@ function nodeZeroCodeSteps(
 ): OtelStep[] {
 	return [
 		{
-			title: 'Install the SDK',
+			title: m.otel_step_install_sdk(),
 			description: installNote,
 			code: NODE_ZERO_CODE_INSTALL,
 			codeLanguage: 'bash'
 		},
 		envStep(backendUrl, token),
 		{
-			title: 'Run with Instrumentation',
+			title: m.otel_step_run_instrumentation(),
 			description: runNote,
 			code: `node --require @opentelemetry/auto-instrumentations-node/register ${entrypoint}`,
 			codeLanguage: 'bash'
@@ -245,16 +286,14 @@ export function getOtelSteps(
 		case 'collector':
 			return [
 				{
-					title: 'Add the Traceway Exporter',
-					description:
-						'Merge this into your OpenTelemetry Collector configuration. Any pipeline that lists the otlphttp exporter will be forwarded to Traceway.',
+					title: m.otel_collector_add_exporter_title(),
+					description: m.otel_collector_add_exporter_desc(),
 					code: collectorConfig(backendUrl, token),
 					codeLanguage: 'yaml'
 				},
 				{
-					title: 'Restart the Collector',
-					description:
-						'Restart the Collector to apply the configuration. Traces and metrics flowing through its pipelines will appear in Traceway.'
+					title: m.otel_collector_restart_title(),
+					description: m.otel_collector_restart_desc()
 				}
 			];
 
@@ -262,15 +301,14 @@ export function getOtelSteps(
 			if (framework === 'fastify') {
 				return [
 					{
-						title: 'Install the SDK',
-						description:
-							'Fastify is instrumented by the @fastify/otel package maintained by the Fastify team.',
+						title: m.otel_step_install_sdk(),
+						description: m.otel_node_fastify_install_desc(),
 						code: 'npm install @opentelemetry/api @opentelemetry/sdk-node @opentelemetry/auto-instrumentations-node @fastify/otel',
 						codeLanguage: 'bash'
 					},
 					{
-						title: 'Create instrumentation.js',
-						description: 'Add this file at the project root.',
+						title: m.otel_node_create_instrumentation_js_title(),
+						description: m.otel_node_create_instrumentation_js_desc(),
 						code: `const { NodeSDK } = require('@opentelemetry/sdk-node');
 const { getNodeAutoInstrumentations } = require('@opentelemetry/auto-instrumentations-node');
 const { FastifyOtelInstrumentation } = require('@fastify/otel');
@@ -285,7 +323,7 @@ new NodeSDK({
 					},
 					envStep(backendUrl, token),
 					{
-						title: 'Run with Instrumentation',
+						title: m.otel_step_run_instrumentation(),
 						code: 'node --require ./instrumentation.js app.js',
 						codeLanguage: 'bash'
 					}
@@ -294,14 +332,13 @@ new NodeSDK({
 			if (framework === 'nextjs') {
 				return [
 					{
-						title: 'Install the SDK',
+						title: m.otel_step_install_sdk(),
 						code: 'npm install @vercel/otel',
 						codeLanguage: 'bash'
 					},
 					{
-						title: 'Create instrumentation.ts',
-						description:
-							'Add this file at the project root (next to package.json). Next.js calls register() automatically on startup.',
+						title: m.otel_node_create_instrumentation_ts_title(),
+						description: m.otel_node_create_instrumentation_ts_desc(),
 						code: `import { registerOTel } from '@vercel/otel'
 
 export function register() {
@@ -309,12 +346,7 @@ export function register() {
 }`,
 						codeLanguage: 'typescript'
 					},
-					envStep(
-						backendUrl,
-						token,
-						[],
-						'Start the server with next start. To capture browser telemetry, create a separate React project and use its token in the browser: its Connection page has the Next.js snippet.'
-					)
+					envStep(backendUrl, token, [], m.otel_node_nextjs_env_note())
 				];
 			}
 			if (framework === 'nestjs') {
@@ -322,8 +354,8 @@ export function register() {
 					backendUrl,
 					token,
 					'dist/main.js',
-					'Auto-instrumentation captures NestJS routes, status codes, and errors through the default Express adapter with no code changes. If you use the Fastify adapter, follow the Fastify setup instead.',
-					'Routes group by pattern automatically.'
+					m.otel_node_nestjs_install_desc(),
+					m.otel_node_nestjs_run_desc()
 				);
 			}
 			if (framework === 'koa') {
@@ -331,16 +363,16 @@ export function register() {
 					backendUrl,
 					token,
 					'app.js',
-					'Auto-instrumentation captures Koa requests, status codes, and errors with no code changes.',
-					'Route patterns are captured when routing with @koa/router.'
+					m.otel_node_koa_install_desc(),
+					m.otel_node_koa_run_desc()
 				);
 			}
 			return nodeZeroCodeSteps(
 				backendUrl,
 				token,
 				'app.js',
-				'Auto-instrumentation captures routes, status codes, and errors with no code changes.',
-				'For ESM apps, add --experimental-loader=@opentelemetry/instrumentation/hook.mjs and use --import instead of --require.'
+				m.otel_node_default_install_desc(),
+				m.otel_node_default_run_desc()
 			);
 		}
 
@@ -348,19 +380,18 @@ export function register() {
 			const fw = GO_FRAMEWORKS[framework] ?? GO_FRAMEWORKS.gin;
 			return [
 				{
-					title: 'Install the SDK',
+					title: m.otel_step_install_sdk(),
 					code: `go get go.opentelemetry.io/otel go.opentelemetry.io/otel/sdk go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp ${fw.lib}`,
 					codeLanguage: 'bash'
 				},
 				{
-					title: 'Initialize the SDK',
-					description:
-						'Call initTracer at startup and defer tp.Shutdown(ctx) before exit. The exporter reads the environment variables from the next step.',
+					title: m.otel_go_init_title(),
+					description: m.otel_go_init_desc(),
 					code: GO_BOOTSTRAP,
 					codeLanguage: 'go'
 				},
 				{
-					title: 'Add the Middleware',
+					title: m.otel_go_middleware_title(),
 					description: fw.note,
 					code: fw.snippet,
 					codeLanguage: 'go'
@@ -373,21 +404,20 @@ export function register() {
 			const runByFramework: Record<string, { cmd: string; note?: string }> = {
 				django: {
 					cmd: 'opentelemetry-instrument python manage.py runserver --noreload',
-					note: 'The --noreload flag is required with runserver; the autoreloader breaks instrumentation. It is not needed under gunicorn or other production servers.'
+					note: m.otel_python_django_run_note()
 				},
 				flask: { cmd: 'opentelemetry-instrument flask run' },
 				fastapi: {
 					cmd: 'opentelemetry-instrument uvicorn main:app',
-					note: 'Avoid --reload and --workers with zero-code instrumentation; for multi-worker production use gunicorn with uvicorn workers.'
+					note: m.otel_python_fastapi_run_note()
 				},
 				other: { cmd: 'opentelemetry-instrument python app.py' }
 			};
 			const run = runByFramework[framework] ?? runByFramework.other;
 			return [
 				{
-					title: 'Install the SDK',
-					description:
-						'opentelemetry-bootstrap detects your installed packages and adds the matching instrumentation.',
+					title: m.otel_step_install_sdk(),
+					description: m.otel_python_install_desc(),
 					code: 'pip install opentelemetry-distro opentelemetry-exporter-otlp-proto-http\nopentelemetry-bootstrap -a install',
 					codeLanguage: 'bash'
 				},
@@ -395,10 +425,10 @@ export function register() {
 					backendUrl,
 					token,
 					['OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf'],
-					'The protocol variable is required; the Python SDK defaults to gRPC.'
+					m.otel_python_env_note()
 				),
 				{
-					title: 'Run with Instrumentation',
+					title: m.otel_step_run_instrumentation(),
 					description: run.note,
 					code: run.cmd,
 					codeLanguage: 'bash'
@@ -410,32 +440,25 @@ export function register() {
 			if (framework === 'spring') {
 				return [
 					{
-						title: 'Add the Starter',
-						description:
-							'Add the OpenTelemetry Spring Boot starter to your Gradle build (a Maven dependency works the same way).',
+						title: m.otel_java_spring_starter_title(),
+						description: m.otel_java_spring_starter_desc(),
 						code: `implementation(platform("io.opentelemetry.instrumentation:opentelemetry-instrumentation-bom:2.28.1"))
 implementation("io.opentelemetry.instrumentation:opentelemetry-spring-boot-starter")`,
 						codeLanguage: 'gradle'
 					},
-					envStep(
-						backendUrl,
-						token,
-						[],
-						'Start your app normally; the starter reads these variables and reports routes, status codes, and exceptions.'
-					)
+					envStep(backendUrl, token, [], m.otel_java_spring_env_note())
 				];
 			}
 			return [
 				{
-					title: 'Download the Java Agent',
-					description:
-						'The agent instruments Spring, JAX-RS, and most Java frameworks with zero code changes.',
+					title: m.otel_java_agent_download_title(),
+					description: m.otel_java_agent_download_desc(),
 					code: 'curl -L -O https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar',
 					codeLanguage: 'bash'
 				},
 				envStep(backendUrl, token),
 				{
-					title: 'Run with the Agent',
+					title: m.otel_java_agent_run_title(),
 					code: 'java -javaagent:./opentelemetry-javaagent.jar -jar myapp.jar',
 					codeLanguage: 'bash'
 				}
@@ -445,16 +468,15 @@ implementation("io.opentelemetry.instrumentation:opentelemetry-spring-boot-start
 		case 'dotnet':
 			return [
 				{
-					title: 'Install the Packages',
+					title: m.otel_dotnet_install_title(),
 					code: `dotnet add package OpenTelemetry.Extensions.Hosting
 dotnet add package OpenTelemetry.Instrumentation.AspNetCore
 dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol`,
 					codeLanguage: 'bash'
 				},
 				{
-					title: 'Add to Program.cs',
-					description:
-						'Keep AddOtlpExporter() empty so the exporter is driven entirely by the environment variables in the next step.',
+					title: m.otel_dotnet_program_title(),
+					description: m.otel_dotnet_program_desc(),
 					code: `builder.Services.AddOpenTelemetry()
     .WithTracing(t => t
         .AddAspNetCoreInstrumentation()
@@ -465,7 +487,7 @@ dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol`,
 					backendUrl,
 					token,
 					['OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf'],
-					'The protocol variable is required; the .NET exporter defaults to gRPC.'
+					m.otel_dotnet_env_note()
 				)
 			];
 
@@ -479,29 +501,21 @@ dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol`,
 			const autoPackage = autoPackages[framework] ?? '';
 			return [
 				{
-					title: 'Install the SDK',
+					title: m.otel_step_install_sdk(),
 					description:
-						'Auto-instrumentation needs the opentelemetry PECL extension; enable it with extension=opentelemetry in php.ini.' +
-						(framework === 'other'
-							? ' Find auto-instrumentation packages for your framework in the OpenTelemetry registry.'
-							: ''),
+						framework === 'other' ? m.otel_php_install_desc_other() : m.otel_php_install_desc(),
 					code: `pecl install opentelemetry
 composer require open-telemetry/sdk open-telemetry/exporter-otlp php-http/guzzle7-adapter${autoPackage}`,
 					codeLanguage: 'bash',
 					link:
 						framework === 'other'
 							? {
-									label: 'Browse PHP instrumentation packages',
+									label: m.otel_php_registry_link(),
 									href: 'https://opentelemetry.io/ecosystem/registry/?language=php&component=instrumentation'
 								}
 							: undefined
 				},
-				envStep(
-					backendUrl,
-					token,
-					['OTEL_PHP_AUTOLOAD_ENABLED=true'],
-					'These must be real process environment variables; the extension does not read framework .env files. Use env[...] in php-fpm pool config or SetEnv in Apache.'
-				)
+				envStep(backendUrl, token, ['OTEL_PHP_AUTOLOAD_ENABLED=true'], m.otel_php_env_note())
 			];
 		}
 
@@ -509,13 +523,13 @@ composer require open-telemetry/sdk open-telemetry/exporter-otlp php-http/guzzle
 			if (framework === 'rails') {
 				return [
 					{
-						title: 'Install the Gems',
+						title: m.otel_ruby_install_title(),
 						code: 'bundle add opentelemetry-sdk opentelemetry-exporter-otlp opentelemetry-instrumentation-rails',
 						codeLanguage: 'bash'
 					},
 					{
-						title: 'Create the Initializer',
-						description: 'Add config/initializers/opentelemetry.rb.',
+						title: m.otel_ruby_rails_init_title(),
+						description: m.otel_ruby_rails_init_desc(),
 						code: `require 'opentelemetry/sdk'
 require 'opentelemetry/exporter/otlp'
 require 'opentelemetry/instrumentation/rails'
@@ -530,13 +544,13 @@ end`,
 			}
 			return [
 				{
-					title: 'Install the Gems',
+					title: m.otel_ruby_install_title(),
 					code: 'bundle add opentelemetry-sdk opentelemetry-exporter-otlp opentelemetry-instrumentation-all',
 					codeLanguage: 'bash'
 				},
 				{
-					title: 'Configure the SDK',
-					description: 'Run this once at startup, before your app starts handling requests.',
+					title: m.otel_ruby_configure_title(),
+					description: m.otel_ruby_configure_desc(),
 					code: `require 'opentelemetry/sdk'
 require 'opentelemetry/exporter/otlp'
 require 'opentelemetry/instrumentation/all'
@@ -553,13 +567,12 @@ end`,
 		default:
 			return [
 				{
-					title: 'Configure any OpenTelemetry SDK',
-					description:
-						'Any language with an OTLP/HTTP exporter works. Set these environment variables; the protocol variable matters for SDKs that default to gRPC. Make sure http.route is set on root server spans so endpoints group by route pattern, and use SpanKind CONSUMER for background jobs.',
+					title: m.otel_other_title(),
+					description: m.otel_other_desc(),
 					code: envBlock(backendUrl, token, ['OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf']),
 					codeLanguage: 'bash',
 					link: {
-						label: 'View all supported languages',
+						label: m.otel_other_link(),
 						href: 'https://opentelemetry.io/docs/languages/'
 					}
 				}

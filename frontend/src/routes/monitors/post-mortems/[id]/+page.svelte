@@ -25,6 +25,7 @@
 		type OrgIncident,
 		type PostMortem
 	} from '$lib/state/monitors.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { data } = $props();
 
@@ -98,7 +99,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = e instanceof Error ? getErrorMessage(e) : 'Failed to load the post-mortem';
+				error = e instanceof Error ? getErrorMessage(e) : m.monitors_pm_detail_load_error();
 			}
 		} finally {
 			if (seq === loadSeq) loading = false;
@@ -128,9 +129,11 @@
 	);
 
 	const linkedIncidentLabel = $derived.by(() => {
-		if (!linkedIncidentId) return 'Not linked';
+		if (!linkedIncidentId) return m.monitors_pm_not_linked();
 		const incident = incidents.find((i) => String(i.id) === linkedIncidentId);
-		return incident ? incidentLabel(incident) : `Incident #${linkedIncidentId}`;
+		return incident
+			? incidentLabel(incident)
+			: m.monitors_pm_incident_number({ id: linkedIncidentId });
 	});
 
 	const filteredDialogIncidents = $derived.by(() => {
@@ -187,14 +190,13 @@
 			updatedAt = updated.updatedAt;
 			title = updated.title;
 			tags = updated.tags || [];
-			toast.success('Successfully updated the Post-Mortem', { position: 'top-center' });
+			toast.success(m.monitors_pm_toast_updated(), { position: 'top-center' });
 		} catch (e) {
 			if (seq !== loadSeq) return;
 			if (getErrorStatus(e) === 409) {
-				formError =
-					'Someone else updated this post-mortem. Your draft is still here. Copy your changes, then reload the latest version and reapply them.';
+				formError = m.monitors_pm_conflict_error();
 			} else if (getErrorStatus(e) !== 403) {
-				formError = e instanceof Error ? getErrorMessage(e) : 'Failed to save the post-mortem';
+				formError = e instanceof Error ? getErrorMessage(e) : m.monitors_pm_save_error();
 			}
 		} finally {
 			if (seq === loadSeq) saving = false;
@@ -206,11 +208,11 @@
 		deleting = true;
 		try {
 			await api.delete(`/post-mortems/${postMortemId}`, { projectId: projectId ?? undefined });
-			toast.success('Successfully deleted the Post-Mortem');
+			toast.success(m.monitors_pm_toast_deleted());
 			gotoHref('/monitors?tab=post-mortems');
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to delete the post-mortem');
+				toast.error(getErrorMessage(e) || m.monitors_pm_delete_error());
 			}
 		}
 		deleting = false;
@@ -227,36 +229,39 @@
 {:else if notFound}
 	<ErrorDisplay
 		status={404}
-		title="Post-mortem not found"
-		description="This post-mortem does not exist or belongs to a different project."
+		title={m.monitors_pm_not_found_title()}
+		description={m.monitors_pm_not_found_desc()}
 		onBack={backHandler}
-		backLabel="Back to Post-Mortems"
+		backLabel={m.monitors_pm_back_to_list()}
 	/>
 {:else if error}
 	<ErrorDisplay
 		status={400}
-		title="Error"
+		title={m.monitors_error_title()}
 		description={error}
 		onRetry={() => loadAll()}
 		onBack={backHandler}
-		backLabel="Back to Post-Mortems"
+		backLabel={m.monitors_pm_back_to_list()}
 	/>
 {:else}
 	<div class="space-y-4">
-		<PageHeader title={canWrite ? 'Post-Mortem' : title || 'Post-Mortem'} onBack={backHandler}>
+		<PageHeader
+			title={canWrite ? m.monitors_pm_entity() : title || m.monitors_pm_entity()}
+			onBack={backHandler}
+		>
 			{#snippet actions()}
 				<Button variant="outline" size="sm" onclick={() => (activityOpen = true)}>
 					<History class="mr-2 h-4 w-4" />
-					Activity
+					{m.monitors_pm_activity_title()}
 				</Button>
 				{#if canWrite}
 					<Button variant="destructiveOutline" size="sm" onclick={() => (deleteOpen = true)}>
 						<Trash2 class="mr-2 h-4 w-4" />
-						Delete
+						{m.monitors_detail_delete()}
 					</Button>
 					<Button size="sm" onclick={save} disabled={saving}>
 						<Check class="mr-2 h-4 w-4" />
-						{saving ? 'Updating...' : 'Update Post-Mortem'}
+						{saving ? m.monitors_action_updating() : m.monitors_pm_update_action()}
 					</Button>
 				{/if}
 			{/snippet}
@@ -266,11 +271,11 @@
 
 		{#if canWrite}
 			<div class="space-y-2">
-				<Label for="post-mortem-title">Title</Label>
+				<Label for="post-mortem-title">{m.monitors_pm_field_title()}</Label>
 				<Input
 					id="post-mortem-title"
 					bind:value={title}
-					placeholder="What went wrong, in one line"
+					placeholder={m.monitors_pm_title_placeholder()}
 					disabled={saving}
 				/>
 			</div>
@@ -287,7 +292,7 @@
 						{#if canWrite}
 							<button
 								type="button"
-								aria-label="Unlink incident"
+								aria-label={m.monitors_pm_unlink_incident()}
 								class="ml-0.5 cursor-pointer text-muted-foreground hover:text-foreground"
 								onclick={() => (linkedIncidentId = '')}
 								disabled={saving}
@@ -304,7 +309,7 @@
 						disabled={saving}
 					>
 						<Link2 class="h-3 w-3" />
-						Link incident
+						{m.monitors_pm_link_incident()}
 					</button>
 				{/if}
 				{#each tags as tag (tag)}
@@ -315,7 +320,7 @@
 						{#if canWrite}
 							<button
 								type="button"
-								aria-label={`Remove tag ${tag}`}
+								aria-label={m.monitors_pm_remove_tag({ tag })}
 								class="ml-0.5 cursor-pointer text-muted-foreground hover:text-foreground"
 								onclick={() => removeTag(tag)}
 								disabled={saving}
@@ -333,7 +338,7 @@
 						disabled={saving}
 					>
 						<Plus class="h-3 w-3" />
-						Add tags
+						{m.monitors_pm_add_tags()}
 					</button>
 				{/if}
 			</div>
@@ -350,8 +355,8 @@
 
 	<ConfirmDeleteDialog
 		bind:open={deleteOpen}
-		entity="Post-Mortem"
-		description={`This permanently deletes "${title}". Linked incidents keep their public timeline.`}
+		entity={m.monitors_pm_entity()}
+		description={m.monitors_pm_delete_confirm_desc({ title })}
 		loading={deleting}
 		onConfirm={deletePostMortem}
 	/>
@@ -359,14 +364,13 @@
 	<AlertDialog.Root bind:open={incidentDialogOpen}>
 		<AlertDialog.Content class="sm:max-w-lg">
 			<AlertDialog.Header>
-				<AlertDialog.Title>Link Incident</AlertDialog.Title>
+				<AlertDialog.Title>{m.monitors_pm_link_dialog_title()}</AlertDialog.Title>
 				<AlertDialog.Description>
-					Link this post-mortem to the incident it covers. Incidents that already have a post-mortem
-					are not listed.
+					{m.monitors_pm_link_dialog_desc()}
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<div class="space-y-3">
-				<Input bind:value={incidentSearch} placeholder="Search incidents..." />
+				<Input bind:value={incidentSearch} placeholder={m.monitors_pm_search_incidents()} />
 				<div class="max-h-72 overflow-y-auto rounded-md border">
 					{#each filteredDialogIncidents as incident (incident.id)}
 						<button
@@ -380,12 +384,14 @@
 							</span>
 						</button>
 					{:else}
-						<div class="py-8 text-center text-sm text-muted-foreground">No incidents found</div>
+						<div class="py-8 text-center text-sm text-muted-foreground">
+							{m.monitors_pm_no_incidents_found()}
+						</div>
 					{/each}
 				</div>
 			</div>
 			<AlertDialog.Footer>
-				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+				<AlertDialog.Cancel>{m.monitors_action_cancel()}</AlertDialog.Cancel>
 			</AlertDialog.Footer>
 		</AlertDialog.Content>
 	</AlertDialog.Root>
@@ -393,17 +399,17 @@
 	<AlertDialog.Root bind:open={tagsDialogOpen}>
 		<AlertDialog.Content class="sm:max-w-md">
 			<AlertDialog.Header>
-				<AlertDialog.Title>Add Tags</AlertDialog.Title>
+				<AlertDialog.Title>{m.monitors_pm_tags_dialog_title()}</AlertDialog.Title>
 				<AlertDialog.Description>
-					Type a tag and press Enter; add as many as you need.
+					{m.monitors_pm_tags_dialog_desc()}
 				</AlertDialog.Description>
 			</AlertDialog.Header>
 			<TagsInput bind:tags={dialogTags} />
 			<AlertDialog.Footer>
-				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+				<AlertDialog.Cancel>{m.monitors_action_cancel()}</AlertDialog.Cancel>
 				<Button onclick={applyTags}>
 					<Check class="mr-2 h-4 w-4" />
-					Apply Tags
+					{m.monitors_pm_apply_tags()}
 				</Button>
 			</AlertDialog.Footer>
 		</AlertDialog.Content>

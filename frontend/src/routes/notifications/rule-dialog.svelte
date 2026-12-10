@@ -29,6 +29,7 @@
 	import { SLI_KIND_LABELS, type SLO } from '$lib/state/slos.svelte';
 	import { WarningCallout } from '$lib/components/ui/warning-callout';
 	import { resolve } from '$app/paths';
+	import * as m from '$lib/paraglide/messages';
 
 	interface NotificationChannel {
 		id: number;
@@ -73,12 +74,12 @@
 	let loading = $state(false);
 	let error = $state('');
 
-	const severityOptions = [
-		{ value: '', label: 'Auto (default)' },
-		{ value: 'critical', label: 'Critical' },
-		{ value: 'warning', label: 'Warning' },
-		{ value: 'info', label: 'Info' }
-	];
+	const severityOptions = $derived([
+		{ value: '', label: m.notif_severity_auto() },
+		{ value: 'critical', label: m.notif_severity_critical() },
+		{ value: 'warning', label: m.notif_severity_warning() },
+		{ value: 'info', label: m.notif_severity_info() }
+	]);
 
 	let thresholdPercent = $state(5);
 	let lookbackMinutes = $state(5);
@@ -94,15 +95,15 @@
 	let goodThreshold = $state('');
 	let regressionPercent = $state(20);
 	let regressionSplit = $state('');
-	const regressionSplits = [
-		{ value: '', label: 'The whole release (adjusted for device mix)' },
-		{ value: 'device.form_factor', label: 'Form factor' },
-		{ value: 'os.name', label: 'Operating system' },
-		{ value: 'browser.name', label: 'Browser' },
-		{ value: 'device.class', label: 'Device class' },
-		{ value: 'country', label: 'Country' },
-		{ value: 'network.type', label: 'Network type' }
-	];
+	const regressionSplits = $derived([
+		{ value: '', label: m.notif_regression_split_whole() },
+		{ value: 'device.form_factor', label: m.notif_regression_split_form_factor() },
+		{ value: 'os.name', label: m.notif_regression_split_os() },
+		{ value: 'browser.name', label: m.notif_regression_split_browser() },
+		{ value: 'device.class', label: m.notif_regression_split_device_class() },
+		{ value: 'country', label: m.notif_regression_split_country() },
+		{ value: 'network.type', label: m.notif_regression_split_network() }
+	]);
 	let metricTags = $state('');
 	let metricGroupBy = $state('');
 	let dataType = $state('any');
@@ -241,78 +242,56 @@
 		}
 	});
 
-	const ruleTypeDescriptions: Record<string, string> = {
-		new_error:
-			'Fires when a completely new error type is detected for the first time in your project.',
-		impact_score_critical:
-			'Fires when an endpoint\u2019s impact score reaches critical level (\u2265 0.75), indicating severe performance or reliability degradation.',
-		impact_score_high:
-			'Fires when an endpoint\u2019s impact score reaches high level (\u2265 0.50), indicating significant performance or reliability issues.',
-		impact_score_medium:
-			'Fires when an endpoint\u2019s impact score reaches medium level (\u2265 0.25), an early warning of emerging performance or reliability issues.',
-		ai_trace_cost:
-			'Fires when an individual AI trace exceeds a cost threshold. Monitors per-call spending across AI providers.',
-		ai_conversation_cost:
-			'Fires when the cumulative cost of a single AI conversation (over the last 24 hours) exceeds the threshold. Catches runaway agent loops and expensive sessions.',
-		ai_flagged_content:
-			'Fires when an AI conversation matches a flagged content term. Uses the built-in profanity list plus custom terms from the project’s AI settings; optionally narrow to specific terms below.',
-		error_regression: 'Fires when an error that was previously archived (resolved) occurs again.',
-		check_down:
-			'Fires when a monitor transitions to down (after its failure threshold), and sends a recovery notice when it comes back up. Applies to every monitor in this project.',
-		slo_burn_rate:
-			'Fires when an SLO spends its error budget faster than the threshold over both the long and the short window (multi-window burn rate), and sends a recovery notice once the burn slows down.',
-		slo_budget_consumed:
-			"Fires when an SLO has used more than the configured share of its window's error budget, and sends a recovery notice when the budget recovers.",
-		error_rate_threshold:
-			'Fires when the percentage of requests returning 5xx across all endpoints exceeds the threshold within the lookback window.',
-		error_count_threshold:
-			'Fires when the total number of errors recorded within the lookback window reaches the threshold.',
-		endpoint_p95_threshold:
-			'Fires when the P95 response time of an endpoint (or all endpoints) exceeds the threshold within the lookback window.',
-		endpoint_p99_threshold:
-			'Fires when the P99 response time of an endpoint (or all endpoints) exceeds the threshold within the lookback window.',
-		endpoint_error_rate:
-			'Fires when the percentage of 5xx responses on a specific endpoint exceeds the threshold within the lookback window.',
-		apdex_drop:
-			'Fires when the Apdex satisfaction score drops below the threshold within the lookback window.',
-		metric_threshold:
-			'Fires when an aggregated metric value violates the configured comparison against the threshold within the lookback window.',
-		metric_release_regression:
-			'Fires once per release when the newest release is worse than the one before it by more than the allowed percentage, once it has enough observations to judge.',
-		no_data:
-			'Fires when no telemetry of the selected kind (endpoints, exceptions, metrics or tasks) has been received for the configured number of minutes.',
-		task_duration_threshold:
-			'Fires when the P95 duration of a background task exceeds the threshold within the lookback window.',
-		task_failure_rate:
-			'Fires when the percentage of background task executions that recorded an error exceeds the threshold within the lookback window.',
-		throughput_drop:
-			'Fires when request throughput drops by more than the configured percentage compared to the preceding baseline window.'
-	};
+	const ruleTypeDescriptions = $derived<Record<string, string>>({
+		new_error: m.notif_rule_desc_new_error(),
+		impact_score_critical: m.notif_rule_desc_impact_score_critical(),
+		impact_score_high: m.notif_rule_desc_impact_score_high(),
+		impact_score_medium: m.notif_rule_desc_impact_score_medium(),
+		ai_trace_cost: m.notif_rule_desc_ai_trace_cost(),
+		ai_conversation_cost: m.notif_rule_desc_ai_conversation_cost(),
+		ai_flagged_content: m.notif_rule_desc_ai_flagged_content(),
+		error_regression: m.notif_rule_desc_error_regression(),
+		check_down: m.notif_rule_desc_check_down(),
+		slo_burn_rate: m.notif_rule_desc_slo_burn_rate(),
+		slo_budget_consumed: m.notif_rule_desc_slo_budget_consumed(),
+		error_rate_threshold: m.notif_rule_desc_error_rate_threshold(),
+		error_count_threshold: m.notif_rule_desc_error_count_threshold(),
+		endpoint_p95_threshold: m.notif_rule_desc_endpoint_p95_threshold(),
+		endpoint_p99_threshold: m.notif_rule_desc_endpoint_p99_threshold(),
+		endpoint_error_rate: m.notif_rule_desc_endpoint_error_rate(),
+		apdex_drop: m.notif_rule_desc_apdex_drop(),
+		metric_threshold: m.notif_rule_desc_metric_threshold(),
+		metric_release_regression: m.notif_rule_desc_metric_release_regression(),
+		no_data: m.notif_rule_desc_no_data(),
+		task_duration_threshold: m.notif_rule_desc_task_duration_threshold(),
+		task_failure_rate: m.notif_rule_desc_task_failure_rate(),
+		throughput_drop: m.notif_rule_desc_throughput_drop()
+	});
 
-	const operatorOptions = [
-		{ value: 'gt', label: '> Greater than' },
-		{ value: 'gte', label: '>= Greater or equal' },
-		{ value: 'lt', label: '< Less than' },
-		{ value: 'lte', label: '<= Less or equal' },
-		{ value: 'eq', label: '= Equal' }
-	];
+	const operatorOptions = $derived([
+		{ value: 'gt', label: m.notif_op_gt() },
+		{ value: 'gte', label: m.notif_op_gte() },
+		{ value: 'lt', label: m.notif_op_lt() },
+		{ value: 'lte', label: m.notif_op_lte() },
+		{ value: 'eq', label: m.notif_op_eq() }
+	]);
 
-	const aggregationOptions = [
-		{ value: 'avg', label: 'Average' },
-		{ value: 'max', label: 'Maximum' },
-		{ value: 'min', label: 'Minimum' },
-		{ value: 'sum', label: 'Sum' },
-		{ value: 'count', label: 'Count' },
+	const aggregationOptions = $derived([
+		{ value: 'avg', label: m.notif_agg_avg() },
+		{ value: 'max', label: m.notif_agg_max() },
+		{ value: 'min', label: m.notif_agg_min() },
+		{ value: 'sum', label: m.notif_agg_sum() },
+		{ value: 'count', label: m.notif_agg_count() },
 		{ value: 'p50', label: 'P50' },
 		{ value: 'p75', label: 'P75' },
 		{ value: 'p90', label: 'P90' },
 		{ value: 'p95', label: 'P95' },
 		{ value: 'p99', label: 'P99' },
-		{ value: 'good_ratio', label: 'Good ratio (%)' },
-		{ value: 'last', label: 'Last' }
-	];
-	const regressionAggregations = aggregationOptions.filter(
-		(o) => o.value === 'avg' || /^p\d+$/.test(o.value)
+		{ value: 'good_ratio', label: m.notif_agg_good_ratio() },
+		{ value: 'last', label: m.notif_agg_last() }
+	]);
+	const regressionAggregations = $derived(
+		aggregationOptions.filter((o) => o.value === 'avg' || /^p\d+$/.test(o.value))
 	);
 
 	function optionalNumber(value: string | number): number | undefined {
@@ -320,13 +299,13 @@
 		return Number.isFinite(n) && n > 0 ? n : undefined;
 	}
 
-	const dataTypeOptions = [
-		{ value: 'any', label: 'Any' },
-		{ value: 'endpoints', label: 'Endpoints' },
-		{ value: 'exceptions', label: 'Exceptions' },
-		{ value: 'metrics', label: 'Metrics' },
-		{ value: 'tasks', label: 'Tasks' }
-	];
+	const dataTypeOptions = $derived([
+		{ value: 'any', label: m.notif_data_type_any() },
+		{ value: 'endpoints', label: m.notif_data_type_endpoints() },
+		{ value: 'exceptions', label: m.notif_data_type_exceptions() },
+		{ value: 'metrics', label: m.notif_data_type_metrics() },
+		{ value: 'tasks', label: m.notif_data_type_tasks() }
+	]);
 
 	function resetForm() {
 		name = '';
@@ -582,16 +561,16 @@
 				await api.put(`/notification-rules/${rule!.id}`, body, {
 					projectId: projectsState.currentProjectId ?? undefined
 				});
-				toast.success('Successfully updated the Rule', { position: 'top-center' });
+				toast.success(m.notif_rule_toast_updated(), { position: 'top-center' });
 			} else {
 				await api.post('/notification-rules', body, {
 					projectId: projectsState.currentProjectId ?? undefined
 				});
-				toast.success('Successfully created the Rule', { position: 'top-center' });
+				toast.success(m.notif_rule_toast_created(), { position: 'top-center' });
 			}
 			onSaved();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to save rule';
+			error = e instanceof Error ? e.message : m.notif_rule_save_error();
 		} finally {
 			loading = false;
 		}
@@ -620,11 +599,11 @@
 <AlertDialog.Root {open} onOpenChange={handleOpenChange}>
 	<AlertDialog.Content class="max-h-[85vh] max-w-lg overflow-y-auto">
 		<AlertDialog.Header>
-			<AlertDialog.Title>{isEditing ? 'Edit Rule' : 'New Rule'}</AlertDialog.Title>
+			<AlertDialog.Title
+				>{isEditing ? m.notif_rule_edit_title() : m.notif_action_new_rule()}</AlertDialog.Title
+			>
 			<AlertDialog.Description>
-				{isEditing
-					? 'Update the notification rule configuration'
-					: 'Configure a new notification rule'}
+				{isEditing ? m.notif_rule_edit_desc() : m.notif_rule_new_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -638,15 +617,21 @@
 			<ErrorAlert {error} />
 
 			<div class="space-y-2">
-				<Label for="rule-name">Name</Label>
-				<Input id="rule-name" bind:value={name} placeholder="e.g. High Error Rate" required />
+				<Label for="rule-name">{m.notif_col_name()}</Label>
+				<Input
+					id="rule-name"
+					bind:value={name}
+					placeholder={m.notif_rule_name_placeholder()}
+					required
+				/>
 			</div>
 
 			<div class="space-y-2">
-				<Label for="rule-channel">Channel</Label>
+				<Label for="rule-channel">{m.notif_col_channel()}</Label>
 				<Select.Root type="single" bind:value={channelId}>
 					<Select.Trigger class="w-full">
-						{channels.find((c) => c.id.toString() === channelId)?.name || 'Select channel'}
+						{channels.find((c) => c.id.toString() === channelId)?.name ||
+							m.notif_rule_select_channel()}
 					</Select.Trigger>
 					<Select.Content>
 						{#each channels as ch, __index (__index)}
@@ -657,7 +642,7 @@
 			</div>
 
 			<div class="space-y-2">
-				<Label for="rule-type">Rule Type</Label>
+				<Label for="rule-type">{m.notif_rule_field_type()}</Label>
 				<Select.Root
 					type="single"
 					bind:value={ruleType}
@@ -668,7 +653,7 @@
 					}}
 				>
 					<Select.Trigger class="w-full">
-						{ruleTypeOptions.find((o) => o.value === ruleType)?.label || 'Select type'}
+						{ruleTypeOptions.find((o) => o.value === ruleType)?.label || m.notif_select_type()}
 					</Select.Trigger>
 					<Select.Content>
 						{#each visibleRuleTypes as option, __index (__index)}
@@ -690,11 +675,11 @@
 			{/if}
 
 			<div class="space-y-3 rounded-md border p-3">
-				<p class="text-sm font-medium text-muted-foreground">Rule Configuration</p>
+				<p class="text-sm font-medium text-muted-foreground">{m.notif_rule_config_heading()}</p>
 
 				{#if ruleType === 'error_rate_threshold'}
 					<div class="space-y-2">
-						<Label for="cfg-threshold">Threshold (%)</Label>
+						<Label for="cfg-threshold">{m.notif_rule_field_threshold_pct()}</Label>
 						<Input
 							id="cfg-threshold"
 							type="number"
@@ -704,29 +689,29 @@
 						/>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback">Lookback (minutes)</Label>
+						<Label for="cfg-lookback">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-min-req">Min Requests</Label>
+						<Label for="cfg-min-req">{m.notif_rule_field_min_requests()}</Label>
 						<Input id="cfg-min-req" type="number" bind:value={minRequests} min="1" />
 					</div>
 				{:else if ruleType === 'endpoint_p95_threshold' || ruleType === 'endpoint_p99_threshold'}
 					<div class="space-y-2">
-						<Label for="cfg-endpoint">Endpoint (* for all)</Label>
+						<Label for="cfg-endpoint">{m.notif_rule_field_endpoint_all()}</Label>
 						<Input id="cfg-endpoint" bind:value={endpoint} placeholder="GET /api/users" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-threshold-ms">Threshold (ms)</Label>
+						<Label for="cfg-threshold-ms">{m.notif_rule_field_threshold_ms()}</Label>
 						<Input id="cfg-threshold-ms" type="number" bind:value={thresholdMs} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback-p">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-p">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-p" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 				{:else if ruleType === 'apdex_drop'}
 					<div class="space-y-2">
-						<Label for="cfg-apdex">Apdex Threshold</Label>
+						<Label for="cfg-apdex">{m.notif_rule_field_apdex()}</Label>
 						<Input
 							id="cfg-apdex"
 							type="number"
@@ -737,16 +722,16 @@
 						/>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback-a">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-a">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-a" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-min-req-a">Min Requests</Label>
+						<Label for="cfg-min-req-a">{m.notif_rule_field_min_requests()}</Label>
 						<Input id="cfg-min-req-a" type="number" bind:value={minRequests} min="1" />
 					</div>
 				{:else if ruleType === 'metric_release_regression'}
 					<div class="space-y-2">
-						<Label for="cfg-regression-metric">Metric Name</Label>
+						<Label for="cfg-regression-metric">{m.notif_rule_field_metric_name()}</Label>
 						<Input
 							id="cfg-regression-metric"
 							bind:value={metricName}
@@ -761,11 +746,11 @@
 							</datalist>
 						{/if}
 						<p class="text-xs text-muted-foreground">
-							A distribution metric that carries the release as service.version.
+							{m.notif_rule_regression_metric_hint()}
 						</p>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-regression-agg">Compared By</Label>
+						<Label for="cfg-regression-agg">{m.notif_rule_field_compared_by()}</Label>
 						<Select.Root type="single" bind:value={aggregation}>
 							<Select.Trigger class="w-full">
 								{regressionAggregations.find((o) => o.value === aggregation)?.label || aggregation}
@@ -778,7 +763,7 @@
 						</Select.Root>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-regression-split">Compare Within</Label>
+						<Label for="cfg-regression-split">{m.notif_rule_field_compare_within()}</Label>
 						<Select.Root type="single" bind:value={regressionSplit}>
 							<Select.Trigger id="cfg-regression-split" class="w-full">
 								{regressionSplits.find((o) => o.value === regressionSplit)?.label ||
@@ -792,17 +777,19 @@
 						</Select.Root>
 						<p class="text-xs text-muted-foreground">
 							{regressionSplit
-								? 'Each value is compared with the same value of the earlier release and notifies on its own.'
-								: "The earlier release is weighted to the new release's mix of devices and operating systems."}
-							A percentile must be worse by more than chance explains.
+								? m.notif_rule_regression_split_hint_each()
+								: m.notif_rule_regression_split_hint_weighted()}
+							{m.notif_rule_regression_chance_hint()}
 						</p>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-regression-pct">Allowed Regression (%)</Label>
+						<Label for="cfg-regression-pct">{m.notif_rule_field_allowed_regression()}</Label>
 						<Input id="cfg-regression-pct" type="number" bind:value={regressionPercent} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-regression-min">Observations Before Judging</Label>
+						<Label for="cfg-regression-min"
+							>{m.notif_rule_field_observations_before_judging()}</Label
+						>
 						<Input
 							id="cfg-regression-min"
 							type="number"
@@ -812,7 +799,7 @@
 						/>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-regression-lookback">Lookback (minutes)</Label>
+						<Label for="cfg-regression-lookback">{m.notif_rule_field_lookback_min()}</Label>
 						<Input
 							id="cfg-regression-lookback"
 							type="number"
@@ -824,7 +811,7 @@
 				{:else if ruleType === 'metric_threshold'}
 					{#if isFrontendProject}
 						<div class="space-y-2">
-							<Label>Performance presets</Label>
+							<Label>{m.notif_rule_field_performance_presets()}</Label>
 							<div class="flex flex-wrap gap-2">
 								{#each metricPresets as preset (preset.id)}
 									<Button
@@ -838,13 +825,12 @@
 								{/each}
 							</div>
 							<p class="text-xs text-muted-foreground">
-								Performance metrics are aggregated on the device and stored as distributions, so a
-								percentile here is the one the dashboards show.
+								{m.notif_rule_performance_presets_hint()}
 							</p>
 						</div>
 					{/if}
 					<div class="space-y-2">
-						<Label for="cfg-metric">Metric Name</Label>
+						<Label for="cfg-metric">{m.notif_rule_field_metric_name()}</Label>
 						<Input
 							id="cfg-metric"
 							bind:value={metricName}
@@ -860,7 +846,7 @@
 						{/if}
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-operator">Operator</Label>
+						<Label for="cfg-operator">{m.notif_rule_field_operator()}</Label>
 						<Select.Root type="single" bind:value={operator}>
 							<Select.Trigger class="w-full">
 								{operatorOptions.find((o) => o.value === operator)?.label || operator}
@@ -873,11 +859,11 @@
 						</Select.Root>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-value">Threshold Value</Label>
+						<Label for="cfg-value">{m.notif_rule_field_threshold_value()}</Label>
 						<Input id="cfg-value" type="number" bind:value={thresholdValue} step="0.1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-agg">Aggregation</Label>
+						<Label for="cfg-agg">{m.notif_rule_field_aggregation()}</Label>
 						<Select.Root type="single" bind:value={aggregation}>
 							<Select.Trigger class="w-full">
 								{aggregationOptions.find((o) => o.value === aggregation)?.label || aggregation}
@@ -891,25 +877,24 @@
 					</div>
 					{#if aggregation === 'good_ratio'}
 						<div class="space-y-2">
-							<Label for="cfg-good-threshold">Good At Or Under (optional)</Label>
+							<Label for="cfg-good-threshold">{m.notif_rule_field_good_threshold()}</Label>
 							<Input
 								id="cfg-good-threshold"
 								type="number"
 								bind:value={goodThreshold}
-								placeholder="The metric's own limit, e.g. 2500 for LCP"
+								placeholder={m.notif_rule_good_threshold_placeholder()}
 							/>
 							<p class="text-xs text-muted-foreground">
-								The threshold above is a percentage: 75 means three quarters of the observations
-								were good.
+								{m.notif_rule_good_threshold_hint()}
 							</p>
 						</div>
 					{/if}
 					<div class="space-y-2">
-						<Label for="cfg-lookback-m">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-m">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-m" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-min-count">Minimum Observations (optional)</Label>
+						<Label for="cfg-min-count">{m.notif_rule_field_min_observations()}</Label>
 						<Input
 							id="cfg-min-count"
 							type="number"
@@ -918,12 +903,11 @@
 							placeholder="10"
 						/>
 						<p class="text-xs text-muted-foreground">
-							For distribution metrics: a series with fewer observations in the window is not
-							judged.
+							{m.notif_rule_min_observations_hint()}
 						</p>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-metric-tags">Tag Filters (optional, comma-separated)</Label>
+						<Label for="cfg-metric-tags">{m.notif_rule_field_tag_filters()}</Label>
 						<Input
 							id="cfg-metric-tags"
 							bind:value={metricTags}
@@ -931,16 +915,15 @@
 						/>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-metric-group-by">Group By Tags (optional, comma-separated)</Label>
+						<Label for="cfg-metric-group-by">{m.notif_rule_field_group_by_tags()}</Label>
 						<Input id="cfg-metric-group-by" bind:value={metricGroupBy} placeholder="host.name" />
 						<p class="text-xs text-muted-foreground">
-							Evaluates every series separately, names the breaching one in the alert, and sends a
-							recovery notice (or resolves its page) once it is back within the threshold.
+							{m.notif_rule_group_by_hint()}
 						</p>
 					</div>
 				{:else if ruleType === 'no_data'}
 					<div class="space-y-2">
-						<Label for="cfg-data-type">Data Type</Label>
+						<Label for="cfg-data-type">{m.notif_rule_field_data_type()}</Label>
 						<Select.Root type="single" bind:value={dataType}>
 							<Select.Trigger class="w-full">
 								{dataTypeOptions.find((o) => o.value === dataType)?.label || dataType}
@@ -953,37 +936,37 @@
 						</Select.Root>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-silence">Silence (minutes)</Label>
+						<Label for="cfg-silence">{m.notif_rule_field_silence_min()}</Label>
 						<Input id="cfg-silence" type="number" bind:value={silenceMinutes} min="1" />
 					</div>
 				{:else if ruleType === 'error_count_threshold'}
 					<div class="space-y-2">
-						<Label for="cfg-count">Threshold Count</Label>
+						<Label for="cfg-count">{m.notif_rule_field_threshold_count()}</Label>
 						<Input id="cfg-count" type="number" bind:value={thresholdCount} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback-ec">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-ec">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-ec" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 				{:else if ruleType === 'task_duration_threshold'}
 					<div class="space-y-2">
-						<Label for="cfg-task">Task Name (* for all)</Label>
+						<Label for="cfg-task">{m.notif_rule_field_task_name_all()}</Label>
 						<Input id="cfg-task" bind:value={taskName} placeholder="sync_users" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-threshold-ms-t">Threshold (ms)</Label>
+						<Label for="cfg-threshold-ms-t">{m.notif_rule_field_threshold_ms()}</Label>
 						<Input id="cfg-threshold-ms-t" type="number" bind:value={thresholdMs} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback-td">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-td">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-td" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 				{:else if ruleType === 'slo_burn_rate' || ruleType === 'slo_budget_consumed'}
 					<div class="space-y-2">
-						<Label>SLO</Label>
+						<Label>{m.notif_rule_field_slo()}</Label>
 						<Select.Root type="single" bind:value={sloId}>
 							<Select.Trigger class="w-full">
-								{slos.find((s) => String(s.id) === sloId)?.name || 'Select an SLO'}
+								{slos.find((s) => String(s.id) === sloId)?.name || m.notif_rule_select_slo()}
 							</Select.Trigger>
 							<Select.Content class="max-h-64 overflow-y-auto">
 								{#each slos as s (s.id)}
@@ -998,27 +981,27 @@
 						</Select.Root>
 						{#if slosStatus === 'error'}
 							<p class="text-xs text-destructive">
-								The SLOs could not be loaded.
+								{m.notif_rule_slos_load_error()}
 								<button
 									type="button"
 									class="underline underline-offset-2"
 									onclick={() => loadSlos()}
 								>
-									Retry
+									{m.notif_rule_action_retry()}
 								</button>
 							</p>
 						{:else if slosStatus === 'loaded' && slos.length === 0}
 							<p class="text-xs text-muted-foreground">
-								No SLOs in this project yet. Create one on the
+								{m.notif_rule_slos_empty_prefix()}
 								<a class="text-primary underline-offset-2 hover:underline" href={resolve('/slos')}
-									>SLOs page</a
-								>.
+									>{m.notif_rule_slos_page_link()}</a
+								>{m.notif_rule_slos_empty_suffix()}
 							</p>
 						{/if}
 					</div>
 					{#if ruleType === 'slo_burn_rate'}
 						<div class="space-y-2">
-							<Label>Preset</Label>
+							<Label>{m.notif_rule_field_preset()}</Label>
 							<div class="flex flex-wrap gap-2">
 								{#each BURN_RATE_PRESETS as preset (preset.id)}
 									<Button
@@ -1036,15 +1019,15 @@
 							</div>
 						</div>
 						<div class="space-y-2">
-							<Label for="cfg-burn-long">Long window (minutes)</Label>
+							<Label for="cfg-burn-long">{m.notif_rule_field_long_window()}</Label>
 							<Input id="cfg-burn-long" type="number" bind:value={longWindowMinutes} min="5" />
 						</div>
 						<div class="space-y-2">
-							<Label for="cfg-burn-short">Short window (minutes)</Label>
+							<Label for="cfg-burn-short">{m.notif_rule_field_short_window()}</Label>
 							<Input id="cfg-burn-short" type="number" bind:value={shortWindowMinutes} min="1" />
 						</div>
 						<div class="space-y-2">
-							<Label for="cfg-burn-threshold">Burn rate threshold (x)</Label>
+							<Label for="cfg-burn-threshold">{m.notif_rule_field_burn_rate_threshold()}</Label>
 							<Input
 								id="cfg-burn-threshold"
 								type="number"
@@ -1053,21 +1036,21 @@
 								min="0.1"
 							/>
 							<p class="text-xs text-muted-foreground">
-								Fires when both windows burn at or above this multiple of the rate that spends the
-								budget exactly over the SLO window.
+								{m.notif_rule_burn_rate_hint()}
 							</p>
 						</div>
 						{#if roundsBurnWindows}
-							<WarningCallout title="Windows are rounded up to whole slices">
-								This SLO is measured in {sloSliceMinutes}-minute slices, so the rule reads the last
-								{windowLabel(roundUpToSlice(shortWindowMinutes))} and {windowLabel(
-									roundUpToSlice(longWindowMinutes)
-								)}.
+							<WarningCallout title={m.notif_rule_burn_round_title()}>
+								{m.notif_rule_burn_round_body({
+									sliceMinutes: sloSliceMinutes,
+									shortWindow: windowLabel(roundUpToSlice(shortWindowMinutes)),
+									longWindow: windowLabel(roundUpToSlice(longWindowMinutes))
+								})}
 							</WarningCallout>
 						{/if}
 					{:else}
 						<div class="space-y-2">
-							<Label for="cfg-budget-consumed">Budget consumed (%)</Label>
+							<Label for="cfg-budget-consumed">{m.notif_rule_field_budget_consumed()}</Label>
 							<Input
 								id="cfg-budget-consumed"
 								type="number"
@@ -1079,11 +1062,11 @@
 					{/if}
 				{:else if ruleType === 'task_failure_rate'}
 					<div class="space-y-2">
-						<Label for="cfg-task-f">Task Name (* for all)</Label>
+						<Label for="cfg-task-f">{m.notif_rule_field_task_name_all()}</Label>
 						<Input id="cfg-task-f" bind:value={taskName} placeholder="sync_users" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-threshold-pct">Threshold (%)</Label>
+						<Label for="cfg-threshold-pct">{m.notif_rule_field_threshold_pct()}</Label>
 						<Input
 							id="cfg-threshold-pct"
 							type="number"
@@ -1093,33 +1076,33 @@
 						/>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback-tf">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-tf">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-tf" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-min-exec">Min Executions</Label>
+						<Label for="cfg-min-exec">{m.notif_rule_field_min_executions()}</Label>
 						<Input id="cfg-min-exec" type="number" bind:value={minExecutions} min="1" />
 					</div>
 				{:else if ruleType === 'throughput_drop'}
 					<div class="space-y-2">
-						<Label for="cfg-drop">Drop (%)</Label>
+						<Label for="cfg-drop">{m.notif_rule_field_drop_pct()}</Label>
 						<Input id="cfg-drop" type="number" bind:value={dropPercent} step="0.1" min="0" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback-tp">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-tp">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-tp" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-baseline">Baseline Window (minutes)</Label>
+						<Label for="cfg-baseline">{m.notif_rule_field_baseline_window()}</Label>
 						<Input id="cfg-baseline" type="number" bind:value={baselineWindowMinutes} min="1" />
 					</div>
 				{:else if ruleType === 'endpoint_error_rate'}
 					<div class="space-y-2">
-						<Label for="cfg-endpoint-er">Endpoint</Label>
+						<Label for="cfg-endpoint-er">{m.notif_rule_field_endpoint()}</Label>
 						<Input id="cfg-endpoint-er" bind:value={endpoint} placeholder="POST /api/checkout" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-threshold-er">Threshold (%)</Label>
+						<Label for="cfg-threshold-er">{m.notif_rule_field_threshold_pct()}</Label>
 						<Input
 							id="cfg-threshold-er"
 							type="number"
@@ -1129,16 +1112,16 @@
 						/>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-lookback-er">Lookback (minutes)</Label>
+						<Label for="cfg-lookback-er">{m.notif_rule_field_lookback_min()}</Label>
 						<Input id="cfg-lookback-er" type="number" bind:value={lookbackMinutes} min="1" />
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-min-req-er">Min Requests</Label>
+						<Label for="cfg-min-req-er">{m.notif_rule_field_min_requests()}</Label>
 						<Input id="cfg-min-req-er" type="number" bind:value={minRequests} min="1" />
 					</div>
 				{:else if ruleType === 'new_error'}
 					<div class="space-y-2">
-						<Label for="cfg-ignore">Ignore Patterns (optional, comma-separated)</Label>
+						<Label for="cfg-ignore">{m.notif_rule_field_ignore_patterns()}</Label>
 						<Input
 							id="cfg-ignore"
 							bind:value={ignorePatterns}
@@ -1147,20 +1130,20 @@
 					</div>
 				{:else if ruleType === 'impact_score_critical' || ruleType === 'impact_score_high' || ruleType === 'impact_score_medium'}
 					<div class="space-y-2">
-						<Label for="cfg-min-req-impact">Min Requests</Label>
+						<Label for="cfg-min-req-impact">{m.notif_rule_field_min_requests()}</Label>
 						<Input id="cfg-min-req-impact" type="number" bind:value={minRequests} min="1" />
 					</div>
 				{:else if ruleType === 'ai_trace_cost'}
 					<div class="space-y-2">
-						<Label for="cfg-trace-name">Trace Name (* for all)</Label>
+						<Label for="cfg-trace-name">{m.notif_rule_field_trace_name_all()}</Label>
 						<Input
 							id="cfg-trace-name"
 							bind:value={traceName}
-							placeholder="Customer Support Agent"
+							placeholder={m.notif_rule_trace_name_placeholder()}
 						/>
 					</div>
 					<div class="space-y-2">
-						<Label for="cfg-threshold-cost">Cost Threshold ($)</Label>
+						<Label for="cfg-threshold-cost">{m.notif_rule_field_cost_threshold()}</Label>
 						<Input
 							id="cfg-threshold-cost"
 							type="number"
@@ -1171,7 +1154,7 @@
 					</div>
 				{:else if ruleType === 'ai_conversation_cost'}
 					<div class="space-y-2">
-						<Label for="cfg-conv-threshold-cost">Cost Threshold ($)</Label>
+						<Label for="cfg-conv-threshold-cost">{m.notif_rule_field_cost_threshold()}</Label>
 						<Input
 							id="cfg-conv-threshold-cost"
 							type="number"
@@ -1182,14 +1165,14 @@
 					</div>
 				{:else if ruleType === 'ai_flagged_content'}
 					<div class="space-y-2">
-						<Label for="cfg-flagged-terms">Only These Terms (optional, comma-separated)</Label>
+						<Label for="cfg-flagged-terms">{m.notif_rule_field_flagged_terms()}</Label>
 						<Input
 							id="cfg-flagged-terms"
 							bind:value={flaggedTermsFilter}
-							placeholder="Leave empty to fire on any flagged conversation"
+							placeholder={m.notif_rule_flagged_terms_placeholder()}
 						/>
 						<p class="text-xs text-muted-foreground">
-							Custom flagged terms are managed in the project settings AI tab.
+							{m.notif_rule_flagged_terms_hint()}
 						</p>
 					</div>
 				{/if}
@@ -1197,16 +1180,16 @@
 
 			{#if ruleType !== 'check_down'}
 				<div class="space-y-2">
-					<Label for="rule-cooldown">Cooldown (minutes)</Label>
+					<Label for="rule-cooldown">{m.notif_rule_field_cooldown()}</Label>
 					<Input id="rule-cooldown" type="number" bind:value={cooldownMinutes} min="1" />
 				</div>
 			{/if}
 
 			<div class="space-y-2">
-				<Label for="rule-severity">Severity</Label>
+				<Label for="rule-severity">{m.notif_col_severity()}</Label>
 				<Select.Root type="single" bind:value={severity}>
 					<Select.Trigger class="w-full">
-						{severityOptions.find((o) => o.value === severity)?.label || 'Auto (default)'}
+						{severityOptions.find((o) => o.value === severity)?.label || m.notif_severity_auto()}
 					</Select.Trigger>
 					<Select.Content>
 						{#each severityOptions as option, __index (__index)}
@@ -1218,21 +1201,21 @@
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.notif_action_cancel()}</AlertDialog.Cancel>
 			<Button variant={isEditing ? 'default' : 'success'} onclick={handleSubmit} disabled={loading}>
 				{#if isEditing}
 					<Check class="mr-2 h-4 w-4" />
 					{#if loading}
-						Updating...
+						{m.notif_action_updating()}
 					{:else}
-						Update Rule
+						{m.notif_action_update_rule()}
 					{/if}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
 					{#if loading}
-						Creating...
+						{m.notif_action_creating()}
 					{:else}
-						New Rule
+						{m.notif_action_new_rule()}
 					{/if}
 				{/if}
 			</Button>

@@ -18,6 +18,7 @@
 	import { REPLAY_BLOCK_CLASS } from '$lib/utils/self-monitoring';
 	import FrameworkIcon from './framework-icon.svelte';
 	import FrameworkCombobox from './framework-combobox.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -65,7 +66,7 @@
 			);
 			createdProject = project;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to create project';
+			error = err instanceof Error ? err.message : m.shell_create_project_failed();
 		} finally {
 			loading = false;
 		}
@@ -94,17 +95,16 @@
 		<Sheet.Header>
 			<Sheet.Title>
 				{#if createdProject}
-					Project Created!
+					{m.shell_project_created_title()}
 				{:else}
-					New Project
+					{m.shell_new_project()}
 				{/if}
 			</Sheet.Title>
 			<Sheet.Description>
 				{#if createdProject}
-					Your project has been created. Save the token below - you'll need it to connect your
-					application.
+					{m.shell_project_created_desc()}
 				{:else}
-					Add a new project to start tracking errors and metrics.
+					{m.shell_new_project_desc()}
 				{/if}
 			</Sheet.Description>
 		</Sheet.Header>
@@ -112,17 +112,17 @@
 		{#if createdProject}
 			<div class="space-y-6 px-6 py-6">
 				<div class="space-y-2">
-					<Label>Project Name</Label>
+					<Label>{m.shell_project_name()}</Label>
 					<div class="text-lg font-medium">{createdProject.name}</div>
 				</div>
 
 				<div class="space-y-2">
-					<Label>Organization</Label>
+					<Label>{m.shell_organization()}</Label>
 					<div class="text-sm text-muted-foreground">{selectedOrgName}</div>
 				</div>
 
 				<div class="space-y-2">
-					<Label>Framework</Label>
+					<Label>{m.shell_framework()}</Label>
 					<div class="flex items-center gap-2 text-sm text-muted-foreground">
 						<FrameworkIcon framework={selectedFramework} />
 						<span>{getFrameworkLabel(selectedFramework)}</span>
@@ -130,7 +130,7 @@
 				</div>
 
 				<div class="space-y-2">
-					<Label>Project Token</Label>
+					<Label>{m.shell_project_token()}</Label>
 					<div class="flex gap-2">
 						<Input
 							type="text"
@@ -141,16 +141,16 @@
 						<CopyButton text={() => createdProject?.token ?? ''} size="default" />
 					</div>
 					<p class="text-sm text-muted-foreground">
-						You can copy it again any time from the project's Connection page.
+						{m.shell_project_token_hint()}
 					</p>
 				</div>
 			</div>
 
 			<div class="flex justify-end gap-2 px-6 pb-6">
-				<Button variant="outline" onclick={handleClose}>Close</Button>
+				<Button variant="outline" onclick={handleClose}>{m.shell_close()}</Button>
 				<Button onclick={handleGoToConnection}>
 					<ExternalLink class="mr-2 h-4 w-4" />
-					Go to Connection
+					{m.shell_go_to_connection()}
 				</Button>
 			</div>
 		{:else}
@@ -158,7 +158,7 @@
 				<ErrorAlert {error} />
 
 				<div class="space-y-2">
-					<Label>Organization</Label>
+					<Label>{m.shell_organization()}</Label>
 					{#if writableOrgs.length > 1}
 						<Select.Root
 							type="single"
@@ -168,7 +168,7 @@
 							}}
 						>
 							<Select.Trigger class="w-full" disabled={loading}>
-								{selectedOrgName || 'Select organization'}
+								{selectedOrgName || m.shell_select_organization()}
 							</Select.Trigger>
 							<Select.Content>
 								{#each writableOrgs as org (org.id)}
@@ -182,37 +182,37 @@
 				</div>
 
 				<div class="space-y-2">
-					<Label for="project-name">Project Name</Label>
+					<Label for="project-name">{m.shell_project_name()}</Label>
 					<Input
 						id="project-name"
 						type="text"
-						placeholder="My Application"
+						placeholder={m.shell_project_name_placeholder()}
 						bind:value={projectName}
 						disabled={loading}
 					/>
 					<p class="text-xs text-muted-foreground">
-						A unique name for your project (letters, numbers, spaces, hyphens)
+						{m.shell_project_name_hint()}
 					</p>
 				</div>
 
 				<div class="space-y-2">
-					<Label for="framework">Framework</Label>
+					<Label for="framework">{m.shell_framework()}</Label>
 					<FrameworkCombobox bind:value={selectedFramework} disabled={loading} />
 					<p class="text-xs text-muted-foreground">
-						Select your framework for tailored integration code
+						{m.shell_framework_hint()}
 					</p>
 				</div>
 
 				<div class="flex justify-end gap-2 pt-2">
 					<Button type="button" variant="outline" onclick={handleClose} disabled={loading}>
-						Cancel
+						{m.shell_cancel()}
 					</Button>
 					<Button type="submit" variant="success" disabled={loading}>
 						{#if loading}
-							Creating...
+							{m.shell_creating()}
 						{:else}
 							<Plus class="mr-2 h-4 w-4" />
-							New Project
+							{m.shell_new_project()}
 						{/if}
 					</Button>
 				</div>

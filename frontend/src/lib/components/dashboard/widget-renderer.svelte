@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import type { LoadEmbedWidget } from '$lib/utils/dashboard-embed';
 	import D3LineChart from './d3-line-chart.svelte';
 	import D3HorizontalBarChart from './d3-horizontal-bar-chart.svelte';
@@ -237,7 +238,7 @@
 			if (sequence !== loadSequence) return;
 			// Retain the last successful snapshot during transient query failures.
 			rangeError = loadEmbedWidget
-				? 'Could not load this widget.'
+				? m.dashboards_widget_load_error()
 				: (e as { status?: number }).status === 422
 					? (e as Error).message
 					: '';
@@ -280,13 +281,13 @@
 			}
 			return sums.size > 0 ? Math.max(...sums.values()) * 1.1 : 0;
 		}
-		let m = 0;
+		let maxVal = 0;
 		for (const s of visibleSeries) {
 			for (const p of s.data) {
-				if (p.value > m) m = p.value;
+				if (p.value > maxVal) maxVal = p.value;
 			}
 		}
-		return m * 1.1;
+		return maxVal * 1.1;
 	});
 
 	const chartPadding = $derived.by(() => {
@@ -329,7 +330,7 @@
 				/>
 			{:else}
 				<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-					No data
+					{m.dashboards_no_data()}
 				</div>
 			{/if}
 		{:else if widget.widgetType === 'bar_chart'}
@@ -342,7 +343,7 @@
 				/>
 			{:else}
 				<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-					No data
+					{m.dashboards_no_data()}
 				</div>
 			{/if}
 		{:else if widget.widgetType === 'rating_bar'}
@@ -351,7 +352,7 @@
 			<BreakdownTable
 				rows={breakdown}
 				unit={effectiveUnit}
-				dimension={widget.config.sources?.[0]?.groupBy ?? 'Group'}
+				dimension={widget.config.sources?.[0]?.groupBy ?? m.dashboards_group_fallback()}
 				aggregation={widget.config.sources?.[0]?.label ||
 					widget.config.sources?.[0]?.aggregation ||
 					'avg'}
@@ -362,7 +363,7 @@
 				<WidgetTable {series} unit={effectiveUnit} />
 			{:else}
 				<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-					No data
+					{m.dashboards_no_data()}
 				</div>
 			{/if}
 		{:else if widget.widgetType === 'area_chart'}
@@ -383,7 +384,7 @@
 				/>
 			{:else}
 				<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-					No data
+					{m.dashboards_no_data()}
 				</div>
 			{/if}
 		{:else if widget.widgetType === 'stacked_area'}
@@ -401,7 +402,7 @@
 				/>
 			{:else}
 				<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-					No data
+					{m.dashboards_no_data()}
 				</div>
 			{/if}
 		{:else if series.length > 0}
@@ -420,7 +421,7 @@
 			/>
 		{:else}
 			<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
-				No data
+				{m.dashboards_no_data()}
 			</div>
 		{/if}
 	</div>
@@ -461,7 +462,7 @@
 	{/if}
 
 	{#if truncated && !loading}
-		<div class="px-2 pt-1 text-xs text-muted-foreground">Showing the first 200 groups</div>
+		<div class="px-2 pt-1 text-xs text-muted-foreground">{m.dashboards_truncated_groups()}</div>
 	{/if}
 	{#if rangeError && !loading}
 		<div class="px-2 pt-1 text-xs text-destructive">{rangeError}</div>

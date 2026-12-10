@@ -1,5 +1,7 @@
 import { DateTime } from 'luxon';
 import { getTimezone } from '$lib/state/timezone.svelte';
+import { getLocale } from '$lib/paraglide/runtime';
+import * as m from '$lib/paraglide/messages';
 
 export function preciseTimeMs(isoString: string): number {
 	const match = isoString.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?Z$/);
@@ -57,15 +59,25 @@ export function formatRelativeTime(dateStr: string, timezone?: string): string {
 	const diffHours = Math.floor(diffMs / 3600000);
 	const diffDays = Math.floor(diffMs / 86400000);
 
-	if (diffMins < 1) return 'just now';
-	if (diffMins < 60) return `${diffMins}m`;
-	if (diffHours < 24) return `${diffHours}h`;
-	return `${diffDays}d`;
+	if (diffMins < 1) return m.time_just_now();
+	if (diffMins < 60) return m.time_minutes_short({ count: String(diffMins) });
+	if (diffHours < 24) return m.time_hours_short({ count: String(diffHours) });
+	return m.time_days_short({ count: String(diffDays) });
 }
 
 export function formatRelativeTimeAgo(dateStr: string, timezone?: string): string {
-	const relative = formatRelativeTime(dateStr, timezone);
-	return relative === 'just now' ? relative : `${relative} ago`;
+	const tz = timezone ?? getTimezone();
+	const dt = DateTime.fromISO(dateStr, { zone: 'utc' }).setZone(tz);
+	const now = DateTime.now().setZone(tz);
+	const diffMs = now.toMillis() - dt.toMillis();
+	const diffMins = Math.floor(diffMs / 60000);
+	const diffHours = Math.floor(diffMs / 3600000);
+	const diffDays = Math.floor(diffMs / 86400000);
+
+	if (diffMins < 1) return m.time_just_now();
+	if (diffMins < 60) return m.time_minutes_ago({ count: String(diffMins) });
+	if (diffHours < 24) return m.time_hours_ago({ count: String(diffHours) });
+	return m.time_days_ago({ count: String(diffDays) });
 }
 
 export type DateTimeFormat =
@@ -84,10 +96,14 @@ export function formatDateTime(
 		format?: DateTimeFormat;
 	} = {}
 ): string {
-	const dt = toZoned(dateInput, options.timezone);
+	const locale = getLocale();
+	let dt = toZoned(dateInput, options.timezone);
+	if (locale !== 'en') {
+		dt = dt.setLocale(locale);
+	}
 
 	if (!dt.isValid) {
-		return 'Invalid date';
+		return m.time_invalid_date();
 	}
 
 	switch (options.format) {

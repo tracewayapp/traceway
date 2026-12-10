@@ -3,6 +3,7 @@
 	import { projectsState } from '$lib/state/projects.svelte';
 	import { sdkPlatform } from '$lib/components/sdk-config/sdk-config';
 	import { recordingSequence } from './session-actions';
+	import * as m from '$lib/paraglide/messages';
 	let {
 		reasons = [],
 		detailed = false
@@ -31,7 +32,10 @@
 	}
 </script>
 
-<div class="flex flex-wrap items-center gap-x-2 gap-y-1.5" aria-label="Recording triggers">
+<div
+	class="flex flex-wrap items-center gap-x-2 gap-y-1.5"
+	aria-label={m.issues_recording_triggers_aria()}
+>
 	{#each shown as reason (key(reason))}
 		<a
 			class="inline-flex max-w-full items-center rounded-full border border-yellow-600 bg-yellow-600 px-2.5 py-0.5 text-xs font-semibold text-white hover:border-yellow-700 hover:bg-yellow-700"
@@ -40,7 +44,7 @@
 				`/sessions?projectId=${encodeURIComponent(projectsState.currentProjectId ?? '')}&triggerId=${encodeURIComponent(reason.triggerId)}&preset=24h`
 			)}
 			onclick={(event) => event.stopPropagation()}
-			title={`${steps(reason)}\nClick to show the sessions this trigger recorded`}
+			title={m.issues_recording_trigger_tooltip({ steps: steps(reason) })}
 		>
 			<span class="truncate">{label(reason)}</span>
 		</a>

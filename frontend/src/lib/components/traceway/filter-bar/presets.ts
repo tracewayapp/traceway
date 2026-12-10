@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import { presetGroups } from '$lib/utils/time-presets';
 import type { FilterOption, SelectField, TextField } from './fields';
 
@@ -5,14 +6,30 @@ import type { FilterOption, SelectField, TextField } from './fields';
 
 // For "Applied to spans in the last 24 hours", in the picker's own words.
 export function describeTimeRange(preset: string | null | undefined): string {
-	if (!preset) return 'the custom range';
+	if (!preset) return m.shell_filter_preset_custom_range();
 	const known = presetGroups.flat().find((p) => p.value === preset);
-	return known ? `last ${known.label}` : preset;
+	return known ? m.shell_filter_preset_last_range({ label: known.label }) : preset;
 }
 
 const ROOT_OPTIONS: readonly FilterOption[] = [
-	{ value: 'root', label: 'Root', pill: 'Root only' },
-	{ value: 'non_root', label: 'Non-root', pill: 'Non-root only' }
+	{
+		value: 'root',
+		get label() {
+			return m.shell_filter_preset_root();
+		},
+		get pill() {
+			return m.shell_filter_preset_root_only();
+		}
+	},
+	{
+		value: 'non_root',
+		get label() {
+			return m.shell_filter_preset_non_root();
+		},
+		get pill() {
+			return m.shell_filter_preset_non_root_only();
+		}
+	}
 ];
 
 // A root filter from a link or the bar, with anything unknown read as no filter.
@@ -25,11 +42,17 @@ export function rootField(noun: string, key = 'rootFilter'): SelectField {
 	return {
 		kind: 'select',
 		key,
-		label: 'Root',
-		anyLabel: 'Root and non-root',
+		get label() {
+			return m.shell_filter_preset_root();
+		},
+		get anyLabel() {
+			return m.shell_filter_preset_root_and_non_root();
+		},
 		options: ROOT_OPTIONS,
 		emptyValue: 'all',
-		hint: `Non-root ${noun} were triggered by another trace.`
+		get hint() {
+			return m.shell_filter_preset_root_hint({ noun });
+		}
 	};
 }
 
@@ -49,20 +72,48 @@ export function methodFilterValue(value: string | null | undefined): string {
 }
 
 export function methodField(key = 'methodFilter'): SelectField {
-	return { kind: 'select', key, label: 'Method', options: METHOD_OPTIONS, emptyValue: 'all' };
+	return {
+		kind: 'select',
+		key,
+		get label() {
+			return m.shell_filter_preset_method();
+		},
+		options: METHOD_OPTIONS,
+		emptyValue: 'all'
+	};
 }
 
 export function issueTypeField(key = 'searchType'): SelectField {
 	return {
 		kind: 'select',
 		key,
-		label: 'Type',
-		anyLabel: 'Issues and messages',
+		get label() {
+			return m.shell_filter_preset_type();
+		},
+		get anyLabel() {
+			return m.shell_filter_preset_issues_and_messages();
+		},
 		emptyValue: 'all',
 		inSearch: true,
 		options: [
-			{ value: 'issues', label: 'Issues', pill: 'Issues only' },
-			{ value: 'messages', label: 'Messages', pill: 'Messages only' }
+			{
+				value: 'issues',
+				get label() {
+					return m.shell_filter_preset_issues();
+				},
+				get pill() {
+					return m.shell_filter_preset_issues_only();
+				}
+			},
+			{
+				value: 'messages',
+				get label() {
+					return m.shell_filter_preset_messages();
+				},
+				get pill() {
+					return m.shell_filter_preset_messages_only();
+				}
+			}
 		]
 	};
 }
@@ -71,11 +122,18 @@ export function checkTypeField(key = 'type'): SelectField {
 	return {
 		kind: 'select',
 		key,
-		label: 'Type',
+		get label() {
+			return m.shell_filter_preset_type();
+		},
 		options: [
 			{ value: 'http', label: 'HTTP' },
 			{ value: 'tcp', label: 'TCP' },
-			{ value: 'browser', label: 'Browser' }
+			{
+				value: 'browser',
+				get label() {
+					return m.shell_filter_preset_browser();
+				}
+			}
 		]
 	};
 }
@@ -85,15 +143,19 @@ export function traceIdError(value: string): string | null {
 	const id = value.replaceAll('-', '').toLowerCase();
 	return /^[0-9a-f]{32}$/.test(id) && /[^0]/.test(id)
 		? null
-		: 'A trace ID is 32 hexadecimal characters.';
+		: m.shell_filter_preset_trace_id_error();
 }
 
 export function traceIdField(key: string, hint: string): TextField {
 	return {
 		kind: 'text',
 		key,
-		label: 'Trace ID',
-		placeholder: '32 hex characters',
+		get label() {
+			return m.shell_filter_preset_trace_id();
+		},
+		get placeholder() {
+			return m.shell_filter_preset_trace_id_placeholder();
+		},
 		mono: true,
 		hint,
 		validate: traceIdError

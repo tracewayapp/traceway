@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import { api } from '$lib/api';
 
 export interface Organization {
@@ -106,7 +107,7 @@ class OrganizationState {
 			this.agentWriteEnabled = response.agentWriteEnabled ?? false;
 		} catch (e: unknown) {
 			if (seq !== this.loadSeq) return;
-			this.error = e instanceof Error ? e.message : 'Failed to load settings';
+			this.error = e instanceof Error ? e.message : m.state_org_load_settings_failed();
 		} finally {
 			if (seq === this.loadSeq) {
 				this.loading = false;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import * as Card from '$lib/components/ui/card';
 	import type { DashboardMetric, MetricTrendPoint, ServerMetricTrend } from '$lib/types/dashboard';
 	import { min, max } from 'd3-array';
@@ -93,7 +94,7 @@
 			/>
 		{:else}
 			<div class="flex h-[220px] items-center justify-center text-sm text-muted-foreground">
-				No data in this period
+				{m.dashboards_no_data_period()}
 			</div>
 		{/if}
 	</Card.Content>

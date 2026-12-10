@@ -6,6 +6,7 @@
 		type FilterOperator,
 		type OperatorOption
 	} from '$lib/utils/attribute-filters';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		attributes,
@@ -66,10 +67,12 @@
 		>
 			{#if expanded}
 				<ChevronUp class="h-3.5 w-3.5" />
-				Show less
+				{m.shell_show_less()}
 			{:else}
 				<ChevronDown class="h-3.5 w-3.5" />
-				Show {hiddenCount} more {hiddenCount === 1 ? 'attribute' : 'attributes'}
+				{hiddenCount === 1
+					? m.shell_attributes_show_more_one({ count: hiddenCount })
+					: m.shell_attributes_show_more_other({ count: hiddenCount })}
 			{/if}
 		</button>
 	{/if}

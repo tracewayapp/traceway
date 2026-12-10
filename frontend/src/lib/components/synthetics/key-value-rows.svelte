@@ -4,6 +4,7 @@
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 	import { REPLAY_BLOCK_CLASS } from '$lib/utils/self-monitoring';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		rows: { key: string; value: string }[];
@@ -16,9 +17,9 @@
 
 	let {
 		rows = $bindable(),
-		keyPlaceholder = 'Name',
-		valuePlaceholder = 'Value',
-		addLabel = 'Add',
+		keyPlaceholder = m.monitors_kv_name_placeholder(),
+		valuePlaceholder = m.monitors_kv_value_placeholder(),
+		addLabel = m.monitors_kv_add(),
 		disabled = false,
 		secretValues = false
 	}: Props = $props();

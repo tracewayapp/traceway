@@ -25,6 +25,7 @@
 	import { type ContactMethod } from '$lib/state/oncall.svelte';
 	import ContactMethodDialog from './contact-method-dialog.svelte';
 	import VerifyCodeDialog from './verify-code-dialog.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		onMethodsChanged?: () => void;
@@ -52,13 +53,13 @@
 	let verifyMethod = $state<ContactMethod | null>(null);
 	let verifyCodeJustSent = $state(false);
 
-	const methodTypeLabels: Record<string, string> = {
-		email: 'Email',
-		slack: 'Slack',
-		pushover: 'Pushover',
-		telegram: 'Telegram',
-		sms: 'SMS'
-	};
+	const methodTypeLabels = $derived<Record<string, string>>({
+		email: m.account_cm_type_email(),
+		slack: m.account_cm_type_slack(),
+		pushover: m.account_cm_type_pushover(),
+		telegram: m.account_cm_type_telegram(),
+		sms: m.account_cm_type_sms()
+	});
 
 	const methodTypeIcons: Record<string, typeof Mail> = {
 		email: Mail,
@@ -97,7 +98,7 @@
 			methods = res.methods || [];
 			smsEnabled = res.smsEnabled === true;
 		} catch (e: unknown) {
-			loadError = e instanceof Error ? e.message : 'Failed to load contact methods';
+			loadError = e instanceof Error ? e.message : m.account_cm_error_load();
 			methods = [];
 		} finally {
 			loading = false;
@@ -107,13 +108,13 @@
 	function methodSummary(method: ContactMethod): string {
 		const config = method.config || {};
 		if (method.methodType === 'email') {
-			return config.email || 'Account email';
+			return config.email || m.account_cm_summary_account_email();
 		}
 		if (method.methodType === 'slack') {
 			try {
 				return new URL(config.webhookUrl).host;
 			} catch {
-				return 'Webhook';
+				return m.account_cm_summary_webhook();
 			}
 		}
 		if (method.methodType === 'pushover') {
@@ -121,7 +122,7 @@
 			return key.length > 4 ? `${key.slice(0, 4)}…` : key || '—';
 		}
 		if (method.methodType === 'telegram') {
-			return config.chatId ? `Chat ${config.chatId}` : '—';
+			return config.chatId ? m.account_cm_summary_chat({ chatId: config.chatId }) : '—';
 		}
 		if (method.methodType === 'sms') {
 			return config.phoneNumber || '—';
@@ -132,9 +133,9 @@
 	async function toggleEnabled(method: ContactMethod, enabled: boolean) {
 		try {
 			await api.put(`/contact-methods/${method.id}`, { enabled });
-			toast.success(`Successfully ${enabled ? 'enabled' : 'disabled'} the Contact Method`);
+			toast.success(enabled ? m.account_cm_toast_enabled() : m.account_cm_toast_disabled());
 		} catch (e: unknown) {
-			toast.error(e instanceof Error ? e.message : 'Failed to update contact method');
+			toast.error(e instanceof Error ? e.message : m.account_cm_error_update());
 		}
 		loadMethods();
 	}
@@ -143,9 +144,9 @@
 		testingId = method.id;
 		try {
 			await api.post(`/contact-methods/${method.id}/test`, {});
-			toast.success('Test notification sent');
+			toast.success(m.account_cm_toast_test_sent());
 		} catch (e: unknown) {
-			toast.error(e instanceof Error ? e.message : 'Failed to send test notification');
+			toast.error(e instanceof Error ? e.message : m.account_cm_error_test());
 		} finally {
 			testingId = null;
 		}
@@ -157,13 +158,13 @@
 		deleteError = '';
 		try {
 			await api.delete(`/contact-methods/${methodToDelete.id}`);
-			toast.success('Successfully deleted the Contact Method');
+			toast.success(m.account_cm_toast_deleted());
 			deleteDialogOpen = false;
 			methodToDelete = null;
 			loadMethods();
 			onMethodsChanged?.();
 		} catch (e: unknown) {
-			deleteError = e instanceof Error ? e.message : 'Failed to delete contact method';
+			deleteError = e instanceof Error ? e.message : m.account_cm_error_delete();
 		} finally {
 			deleting = false;
 		}
@@ -171,8 +172,7 @@
 </script>
 
 <InfoCallout>
-	When you're paged, Traceway notifies every enabled method. With none configured, your account
-	email is used.
+	{m.account_cm_info()}
 </InfoCallout>
 
 {#if loading}
@@ -181,8 +181,8 @@
 	<ErrorRetryBox message={loadError} onRetry={() => loadMethods()} />
 {:else if methods.length === 0}
 	<EmptyState
-		message="No contact methods yet. Pages fall back to your account email."
-		actionLabel="Create your first Contact Method"
+		message={m.account_cm_empty_message()}
+		actionLabel={m.account_cm_empty_action()}
 		onAction={() => (showCreate = true)}
 	/>
 {:else}
@@ -190,10 +190,10 @@
 		<Table.Root>
 			<Table.Header>
 				<Table.Row class="hover:bg-transparent">
-					<Table.Head>Method</Table.Head>
-					<Table.Head>Destination</Table.Head>
-					<Table.Head>Enabled</Table.Head>
-					<Table.Head class="w-[100px] text-right">Actions</Table.Head>
+					<Table.Head>{m.account_cm_col_method()}</Table.Head>
+					<Table.Head>{m.account_cm_col_destination()}</Table.Head>
+					<Table.Head>{m.account_cm_col_enabled()}</Table.Head>
+					<Table.Head class="w-[100px] text-right">{m.account_cm_col_actions()}</Table.Head>
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
@@ -210,14 +210,11 @@
 							<div class="flex items-center gap-2">
 								{methodSummary(method)}
 								{#if isUnsendableSms(method)}
-									<Badge
-										variant="outline"
-										title="This instance has no Twilio credentials configured"
-									>
-										SMS unavailable
+									<Badge variant="outline" title={m.account_cm_sms_unavailable_title()}>
+										{m.account_cm_sms_unavailable()}
 									</Badge>
 								{:else if isUnverifiedSms(method)}
-									<Badge class="bg-amber-500 text-white">Unverified</Badge>
+									<Badge class="bg-amber-500 text-white">{m.account_cm_unverified()}</Badge>
 								{/if}
 							</div>
 						</Table.Cell>
@@ -233,7 +230,7 @@
 									<Button
 										variant="ghost"
 										size="icon"
-										title="Verify"
+										title={m.account_cm_action_verify()}
 										onclick={() => openVerify(method)}
 									>
 										<ShieldCheck class="h-4 w-4" />
@@ -241,15 +238,15 @@
 								{/if}
 								<span
 									title={isUnsendableSms(method)
-										? 'SMS is unavailable: this instance has no Twilio credentials configured.'
+										? m.account_cm_sms_unavailable_test_hint()
 										: isUnverifiedSms(method)
-											? 'Verify this phone number before testing it.'
+											? m.account_cm_sms_unverified_test_hint()
 											: undefined}
 								>
 									<Button
 										variant="ghost"
 										size="icon"
-										title="Test"
+										title={m.account_cm_action_test()}
 										disabled={testingId === method.id ||
 											isUnverifiedSms(method) ||
 											isUnsendableSms(method)}
@@ -261,7 +258,7 @@
 								<Button
 									variant="ghost"
 									size="icon"
-									title="Edit"
+									title={m.account_cm_action_edit()}
 									onclick={() => {
 										methodToEdit = method;
 										showEdit = true;
@@ -272,7 +269,7 @@
 								<Button
 									variant="ghost"
 									size="icon"
-									title="Delete"
+									title={m.account_cm_action_delete()}
 									onclick={() => {
 										deleteError = '';
 										methodToDelete = method;
@@ -319,15 +316,17 @@
 <VerifyCodeDialog
 	bind:open={showVerify}
 	methodId={verifyMethod?.id ?? null}
-	phoneLabel={verifyMethod?.config?.phoneNumber ?? 'your phone'}
+	phoneLabel={verifyMethod?.config?.phoneNumber ?? m.account_cm_your_phone()}
 	codeJustSent={verifyCodeJustSent}
 	onVerified={() => loadMethods()}
 />
 
 <ConfirmDeleteDialog
 	bind:open={deleteDialogOpen}
-	entity="Contact Method"
-	description={`Are you sure you want to delete this ${methodTypeLabels[methodToDelete?.methodType ?? ''] ?? ''} contact method? You will no longer be paged through it, and any step of your notification rules that uses it is removed too. To change where it points, edit it instead.`}
+	entity={m.account_cm_entity()}
+	description={m.account_cm_delete_desc({
+		type: methodTypeLabels[methodToDelete?.methodType ?? ''] ?? ''
+	})}
 	error={deleteError}
 	loading={deleting}
 	onConfirm={confirmDelete}

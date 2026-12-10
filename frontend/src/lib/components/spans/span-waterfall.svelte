@@ -22,6 +22,7 @@
 	import SpanFlame from './span-flame.svelte';
 	import SpanDetails from './span-details.svelte';
 	import SpanViewSettings from './span-view-settings.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	type Props = {
 		spans: Span[];
@@ -48,7 +49,7 @@
 		linkTraces = true,
 		selectedSpanId = null,
 		loadAttributes,
-		missingParentLabel = 'Parent span is unavailable',
+		missingParentLabel = m.spans_missing_parent_default(),
 		projectNames
 	}: Props = $props();
 
@@ -274,9 +275,12 @@
 	<div class="mb-2 flex items-center gap-3">
 		{#if config.breakdown}
 			<div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 text-xs">
-				<span class="font-medium">Where the time went</span>
+				<span class="font-medium">{m.spans_where_time_went()}</span>
 				<span class="truncate text-muted-foreground"
-					>self time, {formatSpanMs(model.selfMs)} of work in {formatSpanMs(model.totalMs)}</span
+					>{m.spans_self_time_summary({
+						selfMs: formatSpanMs(model.selfMs),
+						totalMs: formatSpanMs(model.totalMs)
+					})}</span
 				>
 			</div>
 		{:else}
@@ -301,15 +305,15 @@
 				<button
 					type="button"
 					class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-					title="Expand all"
-					aria-label="Expand all"
+					title={m.spans_expand_all()}
+					aria-label={m.spans_expand_all()}
 					onclick={expandAll}><ChevronsUpDown class="h-4 w-4" /></button
 				>
 				<button
 					type="button"
 					class="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-					title="Collapse all"
-					aria-label="Collapse all"
+					title={m.spans_collapse_all()}
+					aria-label={m.spans_collapse_all()}
 					onclick={collapseAll}><ChevronsDownUp class="h-4 w-4" /></button
 				>
 			{/if}
@@ -360,8 +364,15 @@
 					></span>
 					<span class="font-medium">{entry.service}</span>
 					<span class="font-mono text-muted-foreground"
-						>{entry.count}
-						{entry.count === 1 ? 'span' : 'spans'} · {formatSpanMs(entry.selfMs)}</span
+						>{entry.count === 1
+							? m.spans_service_count_one({
+									count: entry.count,
+									selfMs: formatSpanMs(entry.selfMs)
+								})
+							: m.spans_service_count_many({
+									count: entry.count,
+									selfMs: formatSpanMs(entry.selfMs)
+								})}</span
 					>
 				</span>
 			{/each}
@@ -377,7 +388,10 @@
 						class="cursor-pointer underline underline-offset-2 hover:text-foreground"
 						onclick={() => (firstRow = Math.max(0, windowStart - ROW_PAGE))}
 					>
-						Show {Math.min(ROW_PAGE, hiddenBefore)} earlier of {hiddenBefore} spans above
+						{m.spans_show_earlier({
+							shown: Math.min(ROW_PAGE, hiddenBefore),
+							total: hiddenBefore
+						})}
 					</button>
 				</div>
 			{/if}
@@ -408,7 +422,10 @@
 							class="cursor-pointer underline underline-offset-2 hover:text-foreground"
 							onclick={() => (lastRow += ROW_PAGE)}
 						>
-							Show {Math.min(ROW_PAGE, hiddenRows)} more of {hiddenRows} hidden spans
+							{m.spans_show_more({
+								shown: Math.min(ROW_PAGE, hiddenRows),
+								total: hiddenRows
+							})}
 						</button>
 					{:else}
 						<span></span>
@@ -416,7 +433,7 @@
 					{#if wholeTraceHref}
 						<a
 							class="underline underline-offset-2 hover:text-foreground"
-							{...{ href: resolveHref(wholeTraceHref) }}>Open the whole trace</a
+							{...{ href: resolveHref(wholeTraceHref) }}>{m.spans_open_whole_trace()}</a
 						>
 					{/if}
 				</div>
@@ -428,7 +445,7 @@
 				bind:this={detailsPanel}
 				tabindex="-1"
 				class="ml-4 w-[340px] shrink-0 border-l border-border outline-none"
-				aria-label="Span details"
+				aria-label={m.spans_details_aria()}
 			>
 				<div
 					class="sticky top-4 flex max-h-[calc(var(--app-scroll-height)-2rem)] flex-col overflow-hidden"
@@ -454,7 +471,7 @@
 				: 'w-[400px] max-w-[90vw] gap-0 pt-4 pr-3 pb-3 sm:max-w-md'}
 			aria-describedby={undefined}
 		>
-			<Sheet.Title class="sr-only">Span details</Sheet.Title>
+			<Sheet.Title class="sr-only">{m.spans_details_aria()}</Sheet.Title>
 			{#if picked}
 				{@render details(picked)}
 			{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
@@ -145,7 +146,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load the SLO';
+				error = getErrorMessage(e) || m.slos_detail_load_failed();
 			}
 		}
 	}
@@ -163,7 +164,7 @@
 			}
 			applyRange(clamped.from, clamped.to);
 			if (announceClamp) {
-				toast.info(`Range limited to the SLO's ${slo.windowDays}-day window`);
+				toast.info(m.slos_detail_range_clamped({ days: String(slo.windowDays) }));
 			}
 		}
 		rangeFrom = clamped.from;
@@ -190,7 +191,7 @@
 		} catch (e) {
 			if (sequence !== seriesSequence) return;
 			buckets = [];
-			seriesError = getErrorMessage(e) || 'Failed to load the history of this SLO';
+			seriesError = getErrorMessage(e) || m.slos_detail_series_load_failed();
 		} finally {
 			if (sequence === seriesSequence) seriesLoading = false;
 		}
@@ -246,12 +247,12 @@
 			await api.delete(`/slos/${sloId}`, {
 				projectId: projectsState.currentProjectId ?? undefined
 			});
-			toast.success('Successfully deleted the SLO');
+			toast.success(m.slos_deleted_toast());
 			slosState.refreshBreachedCount();
 			goto(resolve('/slos'));
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				toast.error(getErrorMessage(e) || 'Failed to delete the SLO');
+				toast.error(getErrorMessage(e) || m.slos_delete_failed());
 			}
 		} finally {
 			deleting = false;
@@ -261,9 +262,11 @@
 
 	const sliPoints = $derived(sliSeries(buckets));
 	const budgetPoints = $derived(slo ? errorBudgetSeries(buckets, slo.targetPercent) : []);
-	const sliChartSeries = $derived([{ key: 'SLI', color: 'var(--chart-1)', data: sliPoints }]);
+	const sliChartSeries = $derived([
+		{ key: m.slos_chart_sli_series(), color: 'var(--chart-1)', data: sliPoints }
+	]);
 	const budgetChartSeries = $derived([
-		{ key: 'Budget consumed', color: 'var(--chart-2)', data: budgetPoints }
+		{ key: m.slos_chart_budget_series(), color: 'var(--chart-2)', data: budgetPoints }
 	]);
 	const coverage = $derived.by(() => {
 		if (!slo?.historyFrom) return null;
@@ -287,11 +290,11 @@
 		tone: 'success' | 'warning' | 'neutral';
 		label: string;
 	} {
-		if (!rule.enabled) return { tone: 'neutral', label: 'Off' };
+		if (!rule.enabled) return { tone: 'neutral', label: m.slos_rule_state_off() };
 		if (rule.snoozedUntil && new Date(rule.snoozedUntil).getTime() > Date.now()) {
-			return { tone: 'warning', label: 'Snoozed' };
+			return { tone: 'warning', label: m.slos_rule_state_snoozed() };
 		}
-		return { tone: 'success', label: 'On' };
+		return { tone: 'success', label: m.slos_rule_state_on() };
 	}
 
 	onMount(() => {
@@ -313,16 +316,16 @@
 {:else if notFound}
 	<ErrorDisplay
 		status={404}
-		title="SLO not found"
-		description="This SLO does not exist in the current project."
+		title={m.slos_not_found_title()}
+		description={m.slos_not_found_description()}
 		onBack={createSmartBackHandler({ fallbackPath: '/slos' })}
-		backLabel="Back to SLOs"
+		backLabel={m.slos_back_to_slos()}
 	/>
 {:else if error || !slo}
 	<ErrorDisplay
 		status={400}
-		title="Error"
-		description={error || 'Failed to load the SLO'}
+		title={m.slos_error_title()}
+		description={error || m.slos_detail_load_failed()}
 		onRetry={() => loadAll()}
 	/>
 {:else}
@@ -337,14 +340,18 @@
 				{#if slo}
 					<SloStatusBadge status={slo.status} enabled={slo.enabled} />
 					<SloKindBadge kind={slo.sliKind} />
-					<span class="text-sm text-muted-foreground">Target {slo.targetPercent}%</span>
-					<span class="text-sm text-muted-foreground">{slo.windowDays}-day window</span>
+					<span class="text-sm text-muted-foreground"
+						>{m.slos_meta_target({ target: String(slo.targetPercent) })}</span
+					>
+					<span class="text-sm text-muted-foreground"
+						>{m.slos_meta_window({ days: String(slo.windowDays) })}</span
+					>
 					<span class="min-w-0 font-mono text-sm break-all text-muted-foreground"
 						>{sliSummary(slo)}</span
 					>
 					{#if slo.computedAt}
 						<span class="text-sm text-muted-foreground">
-							updated {formatRelativeTimeAgo(slo.computedAt)}
+							{m.slos_meta_updated({ time: formatRelativeTimeAgo(slo.computedAt) })}
 						</span>
 					{/if}
 				{/if}
@@ -361,11 +368,11 @@
 				{#if slo && projectsState.canWriteCurrentProject}
 					<Button variant="outline" size="sm" onclick={() => (editOpen = true)}>
 						<Pencil class="mr-2 h-4 w-4" />
-						Edit
+						{m.slos_action_edit()}
 					</Button>
 					<Button variant="destructiveOutline" size="sm" onclick={() => (deleteOpen = true)}>
 						<Trash2 class="mr-2 h-4 w-4" />
-						Delete
+						{m.slos_action_delete()}
 					</Button>
 				{/if}
 			{/snippet}
@@ -373,78 +380,86 @@
 
 		<StatRow columns={4}>
 			<StatTile
-				label="Current SLI"
+				label={m.slos_col_current_sli()}
 				value={formatSloPercent(slo.currentSli, slo.targetPercent)}
 				valueClass={toneTextClass(budget)}
-				sub="target {slo.targetPercent}% over {slo.windowDays} days"
+				sub={m.slos_stat_current_sli_sub({
+					target: String(slo.targetPercent),
+					days: String(slo.windowDays)
+				})}
 			/>
 			<StatTile
-				label="Error budget left"
+				label={m.slos_stat_budget_left()}
 				value={formatBudgetRemaining(slo.budgetRemaining)}
 				valueClass={toneTextClass(budget)}
 				sub={slo.budgetRemaining !== null && slo.budgetRemaining < 0
-					? 'overspent: more failures than the target allows'
-					: 'share of the allowed failures not yet used'}
+					? m.slos_stat_budget_overspent()
+					: m.slos_stat_budget_remaining_sub()}
 			/>
 			<StatTile
-				label="Burn rate 1h"
+				label={m.slos_stat_burn_1h()}
 				value={formatBurnRate(slo.burnRate1h)}
 				valueClass={toneTextClass(burnTone(slo.burnRate1h))}
-				sub="1x spends the budget exactly over the window"
+				sub={m.slos_stat_burn_1h_sub()}
 			/>
 			<StatTile
-				label="Burn rate 6h"
+				label={m.slos_stat_burn_6h()}
 				value={formatBurnRate(slo.burnRate6h)}
 				valueClass={toneTextClass(burnTone(slo.burnRate6h))}
-				sub="sustained burn over the last six hours"
+				sub={m.slos_stat_burn_6h_sub()}
 			/>
 		</StatRow>
 
 		{#if coverage}
 			<InfoCallout>
-				History covers {formatDays(coverage.coveredDays)} of {formatDays(coverage.rangeDays)} days in
-				this range. Buckets before {formatDateTime(coverage.historyFrom.toISOString(), {
-					format: 'short'
-				})} are still being computed or fall outside telemetry retention.
+				{m.slos_coverage_callout({
+					covered: formatDays(coverage.coveredDays),
+					total: formatDays(coverage.rangeDays),
+					from: formatDateTime(coverage.historyFrom.toISOString(), { format: 'short' })
+				})}
 			</InfoCallout>
 		{/if}
 
 		<ChartCard
-			title="SLI"
+			title={m.slos_chart_sli_series()}
 			loading={seriesLoading}
 			empty={sliPoints.length === 0}
-			emptyMessage={seriesError || 'No events in this range'}
+			emptyMessage={seriesError || m.slos_chart_no_events()}
 		>
 			{#snippet icon()}
 				<ChartLine class="h-3.5 w-3.5 text-muted-foreground" />
 			{/snippet}
 			<D3LineChart
 				series={sliChartSeries}
-				referenceLines={[{ value: slo.targetPercent, label: `Target ${slo.targetPercent}%` }]}
+				referenceLines={[
+					{
+						value: slo.targetPercent,
+						label: m.slos_chart_target_ref({ target: String(slo.targetPercent) })
+					}
+				]}
 				yDomain={sliChartDomain(sliPoints, slo.targetPercent)}
 				formatValue={(value) => `${value.toFixed(2)}%`}
 			/>
 		</ChartCard>
 
 		<ChartCard
-			title="Error budget consumed"
+			title={m.slos_chart_budget_title()}
 			loading={seriesLoading}
 			empty={budgetPoints.length === 0}
-			emptyMessage={seriesError || 'No events in this range'}
+			emptyMessage={seriesError || m.slos_chart_no_events()}
 		>
 			{#snippet icon()}
 				<PiggyBank class="h-3.5 w-3.5 text-muted-foreground" />
 			{/snippet}
 			<D3LineChart
 				series={budgetChartSeries}
-				referenceLines={[{ value: 100, label: 'Budget exhausted' }]}
+				referenceLines={[{ value: 100, label: m.slos_chart_budget_exhausted() }]}
 				yDomain={budgetChartDomain(budgetPoints)}
 				formatValue={(value) => `${value.toFixed(1)}%`}
 				areaFill
 			/>
 			<p class="mt-2 text-xs text-muted-foreground">
-				Cumulative share of the error budget the traffic in this range has used. On the SLO's own
-				window it ends at 100% minus the budget left.
+				{m.slos_chart_budget_caption()}
 			</p>
 		</ChartCard>
 
@@ -454,11 +469,11 @@
 			>
 				<Card.Title class="flex items-center gap-2 text-base font-medium">
 					<Bell class="h-3.5 w-3.5 text-muted-foreground" />
-					<span class="text-sm font-[400] text-muted-foreground">Alert rules</span>
+					<span class="text-sm font-[400] text-muted-foreground">{m.slos_alert_rules_title()}</span>
 				</Card.Title>
 				<div class="flex items-center gap-2">
 					<Button variant="outline" size="sm" href="/notifications?tab=rules">
-						Manage alert rules
+						{m.slos_manage_alert_rules()}
 					</Button>
 					<Button variant="outline" size="sm" href={badEventsHref(slo)}>
 						<ExternalLink class="mr-2 h-3.5 w-3.5" />
@@ -469,8 +484,7 @@
 			<Card.Content class="pb-4">
 				{#if rules.length === 0}
 					<p class="text-sm text-muted-foreground">
-						No alert rules reference this SLO yet. Add an SLO Burn Rate or SLO Budget Consumed rule
-						on the Alerts page to get paged when the budget burns too fast.
+						{m.slos_no_alert_rules()}
 					</p>
 				{:else}
 					<div class="space-y-2">
@@ -484,11 +498,15 @@
 									<div class="text-xs text-muted-foreground">
 										{ruleTypeLabels[rule.ruleType] ?? rule.ruleType}
 										{#if rule.ruleType === 'slo_burn_rate'}
-											· {rule.config.burnRateThreshold ?? 14.4}x over {rule.config
-												.longWindowMinutes ?? 60}m /
-											{rule.config.shortWindowMinutes ?? 5}m
+											· {m.slos_rule_burn_rate_detail({
+												threshold: String(rule.config.burnRateThreshold ?? 14.4),
+												longMinutes: String(rule.config.longWindowMinutes ?? 60),
+												shortMinutes: String(rule.config.shortWindowMinutes ?? 5)
+											})}
 										{:else if rule.ruleType === 'slo_budget_consumed'}
-											· {rule.config.consumedPercent ?? 80}% consumed
+											· {m.slos_rule_budget_consumed_detail({
+												percent: String(rule.config.consumedPercent ?? 80)
+											})}
 										{/if}
 									</div>
 								</div>
@@ -508,8 +526,8 @@
 
 	<ConfirmDeleteDialog
 		bind:open={deleteOpen}
-		entity="SLO"
-		description={`This permanently deletes "${slo.name}" and its computed history. Alert rules that reference it are removed too.`}
+		entity={m.slos_entity_slo()}
+		description={m.slos_delete_confirm_description({ name: slo.name })}
 		loading={deleting}
 		onConfirm={deleteSlo}
 	/>

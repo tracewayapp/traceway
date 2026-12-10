@@ -41,6 +41,7 @@
 		handleSortClick,
 		type SortDirection
 	} from '$lib/utils/sort-storage';
+	import * as m from '$lib/paraglide/messages';
 
 	const timezone = $derived(getTimezone());
 	const initialTimezone = getTimezone();
@@ -202,7 +203,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load data';
+				error = getErrorMessage(e) || m.tasks_error_load_data();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -255,26 +256,26 @@
 	{#if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Task Not Found"
-			description="The task you're looking for doesn't exist or has no recorded executions."
+			title={m.tasks_not_found_title()}
+			description={m.tasks_not_found_description()}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/tasks') })}
-			backLabel="Back to Tasks"
+			backLabel={m.tasks_back_to_tasks()}
 			onRetry={() => loadData(false)}
 			identifier={decodeURIComponent(data.task)}
 		/>
 	{:else if error && !loading}
 		<ErrorDisplay
 			status={errorStatus === 400 ? 400 : errorStatus === 422 ? 422 : 400}
-			title="Failed to Load Tasks"
+			title={m.tasks_error_load_tasks_title()}
 			description={error}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/tasks') })}
-			backLabel="Back to Tasks"
+			backLabel={m.tasks_back_to_tasks()}
 			onRetry={() => loadData(false)}
 		/>
 	{:else}
 		<PageHeader
 			title={decodeURIComponent(data.task)}
-			subtitle="Task instances"
+			subtitle={m.tasks_detail_subtitle()}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/tasks') })}
 		>
 			{#snippet actions()}
@@ -292,11 +293,14 @@
 		<!-- Task Stats -->
 		{#if stats}
 			<StatRow columns={5}>
-				<StatTile label="Average duration" value={formatDurationMs(stats.avgDuration)} />
-				<StatTile label="Median duration" value={formatDurationMs(stats.medianDuration)} />
-				<StatTile label="95th percentile" value={formatDurationMs(stats.p95Duration)} />
-				<StatTile label="99th percentile" value={formatDurationMs(stats.p99Duration)} />
-				<StatTile label="Average throughput" value={`${stats.throughput.toFixed(0)} rpm`} />
+				<StatTile label={m.tasks_stat_avg_duration()} value={formatDurationMs(stats.avgDuration)} />
+				<StatTile
+					label={m.tasks_stat_median_duration()}
+					value={formatDurationMs(stats.medianDuration)}
+				/>
+				<StatTile label={m.tasks_stat_p95()} value={formatDurationMs(stats.p95Duration)} />
+				<StatTile label={m.tasks_stat_p99()} value={formatDurationMs(stats.p99Duration)} />
+				<StatTile label={m.tasks_stat_throughput()} value={`${stats.throughput.toFixed(0)} rpm`} />
 			</StatRow>
 		{:else if loading}
 			<div class="flex items-center justify-center py-8">
@@ -311,7 +315,7 @@
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Recorded At"
+								label={m.tasks_col_recorded_at()}
 								sortField="recorded_at"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -319,17 +323,17 @@
 								class="w-[180px]"
 							/>
 							<TracewayTableHeader
-								label="Duration"
+								label={m.tasks_col_duration()}
 								sortField="duration"
 								currentSortField={orderBy}
 								{sortDirection}
 								onSort={(field) => handleSort(field as SortField)}
 								class="w-[120px]"
 							/>
-							<TracewayTableHeader label="Client IP" class="w-[140px]" />
-							<TracewayTableHeader label="Server" class="w-[120px]" />
-							<TracewayTableHeader label="Version" class="w-[100px]" />
-							<TracewayTableHeader label="Attributes" />
+							<TracewayTableHeader label={m.tasks_col_client_ip()} class="w-[140px]" />
+							<TracewayTableHeader label={m.tasks_col_server()} class="w-[120px]" />
+							<TracewayTableHeader label={m.tasks_col_version()} class="w-[100px]" />
+							<TracewayTableHeader label={m.tasks_col_attributes()} />
 						</Table.Row>
 					</Table.Header>
 				{/if}
@@ -343,7 +347,7 @@
 							</Table.Cell>
 						</Table.Row>
 					{:else if tasks.length === 0}
-						<TableEmptyState colspan={6} message="No tasks found in this time range." />
+						<TableEmptyState colspan={6} message={m.tasks_empty_range()} />
 					{:else}
 						{#each tasks as task, __index (__index)}
 							<Table.Row
@@ -389,7 +393,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="task"
+			itemLabel={m.tasks_item_label()}
 		/>
 	{/if}
 </div>

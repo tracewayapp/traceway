@@ -14,20 +14,29 @@
 	import { toast } from 'svelte-sonner';
 	import OauthButtons from '$lib/components/oauth-buttons.svelte';
 	import HolidayArt from '$lib/components/holiday-art.svelte';
+	import LanguageSwitcher from '$lib/components/language-switcher.svelte';
+	import * as m from '$lib/paraglide/messages';
 
-	const ERROR_MESSAGES: Record<string, string> = {
-		oauth_failed: 'Sign-in failed. Please try again.',
-		oauth_no_email:
-			"We couldn't read an email address from that account. Please make sure it has a verified email and try again.",
-		invite_required: 'This server is invite-only. Ask an admin to invite you.'
+	const ERROR_MESSAGES: Record<string, () => string> = {
+		oauth_failed: () => m.auth_error_oauth_failed(),
+		oauth_no_email: () => m.auth_error_oauth_no_email(),
+		invite_required: () => m.auth_error_invite_required(),
+		invalid_credentials: () => m.auth_error_invalid_email_or_password()
 	};
 
 	let email = $state('');
 	let password = $state('');
 	const initialError = page.url.searchParams.get('error');
 
-	let error = $state(
-		initialError ? (ERROR_MESSAGES[initialError] ?? 'Sign-in failed. Please try again.') : ''
+	let errorKey = $state<string | null>(initialError);
+	let serverError = $state('');
+	const displayError = $derived(
+		serverError ||
+			(errorKey
+				? Object.hasOwn(ERROR_MESSAGES, errorKey)
+					? ERROR_MESSAGES[errorKey]()
+					: m.auth_error_oauth_failed()
+				: '')
 	);
 	let loading = $state(false);
 	let passwordLoginEnabled = $state(true);
@@ -61,7 +70,7 @@
 					}
 				})
 				.catch(() => {
-					toast.error('An unexpected error has occurred. The page will refresh in 5 seconds.');
+					toast.error(m.auth_error_unexpected_refresh());
 					setTimeout(() => {
 						window.location.reload();
 					}, 5000);
@@ -71,7 +80,8 @@
 
 	async function handleLogin() {
 		loading = true;
-		error = '';
+		errorKey = null;
+		serverError = '';
 		try {
 			const response = await fetch('/api/login', {
 				method: 'POST',
@@ -82,8 +92,17 @@
 			});
 
 			if (!response.ok) {
-				const data = await response.json();
-				throw new Error(data.error || 'Invalid credentials');
+				if (response.status === 401) {
+					errorKey = 'invalid_credentials';
+					return;
+				}
+				const data = await response.json().catch(() => ({}));
+				if (data.error) {
+					serverError = data.error;
+				} else {
+					errorKey = 'invalid_credentials';
+				}
+				return;
 			}
 
 			const data = await response.json();
@@ -94,12 +113,20 @@
 
 			gotoHref(authenticatedLandingPath(returnTo, data.organizations || [], data.projects || []));
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Invalid email or password';
+			if (e instanceof Error && e.message) {
+				serverError = e.message;
+			} else {
+				errorKey = 'invalid_credentials';
+			}
 		} finally {
 			loading = false;
 		}
 	}
 </script>
+
+<div class="fixed top-4 right-4 z-10">
+	<LanguageSwitcher />
+</div>
 
 <div class="flex h-screen w-full items-center justify-center px-4">
 	<Card class="relative w-[350px]">
@@ -108,16 +135,16 @@
 			<CardTitle class="text-2xl">
 				<div class="flex flex-row items-center justify-center gap-2">
 					{#if themeState.isDark}
-						<img src="/traceway-logo-white.svg" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo-white.svg" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{:else}
-						<img src="/traceway-logo.png" alt="Traceway Logo" class="h-8 w-auto" />
+						<img src="/traceway-logo.png" alt={m.auth_logo_alt()} class="h-8 w-auto" />
 					{/if}
 				</div>
 			</CardTitle>
 		</CardHeader>
 		<CardContent>
-			{#if error}
-				<ErrorAlert {error} class="mb-4" />
+			{#if displayError}
+				<ErrorAlert error={displayError} class="mb-4" />
 			{/if}
 			<OauthButtons bind:passwordLoginEnabled bind:loaded={providersLoaded} />
 			{#if providersLoaded && passwordLoginEnabled}
@@ -129,34 +156,35 @@
 					class="grid w-full items-center gap-4"
 				>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="email">Email</Label>
+						<Label for="email">{m.auth_email_label()}</Label>
 						<Input
 							id="email"
 							type="email"
 							bind:value={email}
-							placeholder="you@example.com"
+							placeholder={m.auth_email_placeholder()}
 							required
 						/>
 					</div>
 					<div class="flex flex-col space-y-1.5">
-						<Label for="password">Password</Label>
+						<Label for="password">{m.auth_password_label()}</Label>
 						<Input
 							id="password"
 							type="password"
 							bind:value={password}
-							placeholder="Password"
+							placeholder={m.auth_password_placeholder()}
 							required
 						/>
 						<a
 							href={resolve('/forgot-password')}
-							class="self-end text-sm text-primary hover:underline">Forgot password?</a
+							class="self-end text-sm text-primary hover:underline"
+							>{m.auth_forgot_password_link()}</a
 						>
 					</div>
 					<Button type="submit" disabled={loading} class="w-full">
 						{#if loading}
-							Logging in...
+							{m.auth_logging_in()}
 						{:else}
-							Login
+							{m.auth_login_button()}
 						{/if}
 					</Button>
 				</form>
@@ -168,8 +196,9 @@
 		{#if __CLOUD_MODE__}
 			<CardFooter class="flex flex-col justify-center">
 				<p class="text-sm text-muted-foreground">
-					Don't have an account? <a href={resolve('/register')} class="text-primary hover:underline"
-						>Create account</a
+					{m.auth_no_account_prompt()}
+					<a href={resolve('/register')} class="text-primary hover:underline"
+						>{m.auth_create_account_link()}</a
 					>
 				</p>
 			</CardFooter>

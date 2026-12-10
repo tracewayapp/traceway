@@ -42,8 +42,10 @@
 	import { resolveHref } from '$lib/utils/links';
 	import HolidayArt from '$lib/components/holiday-art.svelte';
 	import { cn } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 
 	interface SidebarItem {
+		id: string;
 		Icon: typeof LayoutDashboard | Component;
 		href: string;
 		title: string;
@@ -56,18 +58,18 @@
 	}
 
 	const hiddenForBrowser = new Set([
-		'Dashboard',
-		'Endpoints',
-		'Tasks',
-		'Profiles',
-		'AI Traces',
-		'Monitors'
+		'dashboard',
+		'endpoints',
+		'tasks',
+		'profiles',
+		'ai-traces',
+		'monitors'
 	]);
-	const hiddenForCloudflare = new Set(['Dashboards']);
+	const hiddenForCloudflare = new Set(['dashboards']);
 	// Items that only make sense for frontend (browser) projects - dropped from
 	// the sidebar for any other framework, so a Go backend project doesn't
 	// surface a Sessions tab that can never be populated.
-	const frontendOnly = new Set(['Sessions']);
+	const frontendOnly = new Set(['sessions']);
 
 	// The extension's page at /ai-sre (Traceway Cloud's AI SRE): its module names the
 	// sidebar item and says who sees it, and the item shows only while the server runs
@@ -80,13 +82,14 @@
 	}
 	let extensionNav = $state<ExtensionNav | null>(null);
 	import('$billing/ai-sre-page.svelte')
-		.then(async (m) => {
-			if (m.nav && ((await m.available?.()) ?? true)) extensionNav = m.nav;
+		.then(async (mod) => {
+			if (mod.nav && ((await mod.available?.()) ?? true)) extensionNav = mod.nav;
 		})
 		.catch(() => {});
 	const extensionItem = $derived<SidebarItem | null>(
 		extensionNav && (extensionNav.visible?.() ?? true)
 			? {
+					id: 'ai-sre',
 					Icon: extensionNav.icon,
 					href: '/ai-sre',
 					title: extensionNav.title,
@@ -96,45 +99,121 @@
 			: null
 	);
 
-	const allSidebarItems: SidebarItem[] = [
-		{ Icon: LayoutDashboard, href: '/', title: 'Dashboard', stickyParams: [] },
-		{ Icon: Bug, href: '/issues', title: 'Issues', stickyParams: ['preset', 'from', 'to'] },
-		{ Icon: FileText, href: '/logs', title: 'Logs', stickyParams: ['preset', 'from', 'to'] },
-		{ Icon: Gauge, href: '/endpoints', title: 'Endpoints', stickyParams: ['preset', 'from', 'to'] },
-		{ Icon: ListEnd, href: '/tasks', title: 'Tasks', stickyParams: ['preset', 'from', 'to'] },
-		{ Icon: ChartGantt, href: '/spans', title: 'Spans', stickyParams: ['preset', 'from', 'to'] },
-		{ Icon: Flame, href: '/profiles', title: 'Profiles', stickyParams: ['preset', 'from', 'to'] },
-		{ Icon: Film, href: '/sessions', title: 'Sessions', stickyParams: ['preset', 'from', 'to'] },
+	const allSidebarItems = $derived<SidebarItem[]>([
 		{
+			id: 'dashboard',
+			Icon: LayoutDashboard,
+			href: '/',
+			title: m.shell_nav_dashboard(),
+			stickyParams: []
+		},
+		{
+			id: 'issues',
+			Icon: Bug,
+			href: '/issues',
+			title: m.shell_nav_issues(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'logs',
+			Icon: FileText,
+			href: '/logs',
+			title: m.shell_nav_logs(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'endpoints',
+			Icon: Gauge,
+			href: '/endpoints',
+			title: m.shell_nav_endpoints(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'tasks',
+			Icon: ListEnd,
+			href: '/tasks',
+			title: m.shell_nav_tasks(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'spans',
+			Icon: ChartGantt,
+			href: '/spans',
+			title: m.shell_nav_spans(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'profiles',
+			Icon: Flame,
+			href: '/profiles',
+			title: m.shell_nav_profiles(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'sessions',
+			Icon: Film,
+			href: '/sessions',
+			title: m.shell_nav_sessions(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'visitor-paths',
 			Icon: Route,
 			href: '/visitor-paths',
-			title: 'Visitor Paths',
+			title: m.shell_nav_visitor_paths(),
 			stickyParams: ['preset', 'from', 'to']
 		},
 		{
+			id: 'ai-traces',
 			Icon: Workflow,
 			href: '/ai-traces',
-			title: 'AI Traces',
+			title: m.shell_nav_ai_traces(),
 			stickyParams: ['preset', 'from', 'to']
 		},
 		{
+			id: 'dashboards',
 			Icon: ChartNoAxesCombined,
 			href: '/dashboards',
-			title: 'Dashboards',
+			title: m.shell_nav_dashboards(),
 			stickyParams: ['preset', 'from', 'to']
 		},
 		{
+			id: 'monitors',
 			Icon: Activity,
 			href: '/monitors',
-			title: 'Monitors',
+			title: m.shell_nav_monitors(),
 			stickyParams: ['preset', 'from', 'to']
 		},
-		{ Icon: Goal, href: '/slos', title: 'SLOs', stickyParams: [] },
-		{ Icon: Bell, href: '/notifications', title: 'Alerts', stickyParams: ['preset', 'from', 'to'] },
-		{ Icon: PhoneCall, href: '/on-call', title: 'On-Call', stickyParams: [] },
-		{ Icon: Upload, href: '/data-collection', title: 'Data Collection', stickyParams: [] },
-		{ Icon: Link2, href: '/connection', title: 'Connection', stickyParams: [] }
-	];
+		{ id: 'slos', Icon: Goal, href: '/slos', title: m.shell_nav_slos(), stickyParams: [] },
+		{
+			id: 'alerts',
+			Icon: Bell,
+			href: '/notifications',
+			title: m.shell_nav_alerts(),
+			stickyParams: ['preset', 'from', 'to']
+		},
+		{
+			id: 'on-call',
+			Icon: PhoneCall,
+			href: '/on-call',
+			title: m.shell_nav_on_call(),
+			stickyParams: []
+		},
+		{
+			id: 'data-collection',
+			Icon: Upload,
+			href: '/data-collection',
+			title: m.shell_nav_data_collection(),
+			stickyParams: []
+		},
+		{
+			id: 'connection',
+			Icon: Link2,
+			href: '/connection',
+			title: m.shell_nav_connection(),
+			stickyParams: []
+		}
+	]);
 
 	const projectItems = $derived.by(() => {
 		const framework = projectsState.currentProject?.framework;
@@ -144,68 +223,91 @@
 				: !['/data-collection', '/visitor-paths'].includes(item.href)
 		);
 		if (framework && isFrontendFramework(framework)) {
-			return items.filter((item) => !hiddenForBrowser.has(item.title));
+			return items.filter((item) => !hiddenForBrowser.has(item.id));
 		}
 		if (framework && isCloudflareFramework(framework)) {
 			return items.filter(
-				(item) => !hiddenForCloudflare.has(item.title) && !frontendOnly.has(item.title)
+				(item) => !hiddenForCloudflare.has(item.id) && !frontendOnly.has(item.id)
 			);
 		}
-		return items.filter((item) => !frontendOnly.has(item.title));
+		return items.filter((item) => !frontendOnly.has(item.id));
 	});
 	const sidebarItems = $derived(extensionItem ? [...projectItems, extensionItem] : projectItems);
 
-	const allOrganizationItems: SidebarItem[] = [
+	const allOrganizationItems = $derived<SidebarItem[]>([
 		{
+			id: 'servers',
 			Icon: Server,
 			href: '/organization',
-			title: 'Servers',
+			title: m.shell_nav_servers(),
 			stickyParams: ['organizationId'],
 			exact: true
 		},
-		{ Icon: Bug, href: '/organization/issues', title: 'Issues', stickyParams: ['organizationId'] },
 		{
+			id: 'issues',
+			Icon: Bug,
+			href: '/organization/issues',
+			title: m.shell_nav_issues(),
+			stickyParams: ['organizationId']
+		},
+		{
+			id: 'monitors',
 			Icon: Activity,
 			href: '/organization/monitors',
-			title: 'Monitors',
+			title: m.shell_nav_monitors(),
 			stickyParams: ['organizationId']
 		},
 		{
+			id: 'on-call',
 			Icon: PhoneCall,
 			href: '/organization/on-call',
-			title: 'On-Call',
+			title: m.shell_nav_on_call(),
 			stickyParams: ['organizationId']
 		},
 		{
+			id: 'projects',
 			Icon: FolderKanban,
 			href: '/organization/projects',
-			title: 'Projects',
+			title: m.shell_nav_projects(),
 			stickyParams: ['organizationId']
 		}
-	];
-	const backendOnlyOrganizationItems = new Set(['Servers', 'Monitors']);
+	]);
+	const backendOnlyOrganizationItems = new Set(['servers', 'monitors']);
 
 	const organizationItems = $derived([
 		...allOrganizationItems.filter(
-			(item) =>
-				organizationContext.hasBackendProjects || !backendOnlyOrganizationItems.has(item.title)
+			(item) => organizationContext.hasBackendProjects || !backendOnlyOrganizationItems.has(item.id)
 		),
 		...(extensionItem ? [{ ...extensionItem, stickyParams: ['organizationId'] }] : [])
 	]);
 
 	const items = $derived(organizationContext.active ? organizationItems : sidebarItems);
 
-	const allSidebarItemsBottom: SidebarItem[] = [
-		{ Icon: KeyRound, href: '/account', title: 'Account', stickyParams: [] },
+	const allSidebarItemsBottom = $derived<SidebarItem[]>([
 		{
+			id: 'account',
+			Icon: KeyRound,
+			href: '/account',
+			title: m.shell_nav_account(),
+			stickyParams: []
+		},
+		{
+			id: 'docs',
 			Icon: BookOpen,
 			href: 'https://docs.tracewayapp.com',
-			title: 'Docs',
+			title: m.shell_nav_docs(),
 			stickyParams: [],
 			external: true
 		},
-		{ Icon: Settings, href: '/settings', title: 'Settings', stickyParams: [], adminOnly: true }
-	];
+		{
+			id: 'settings',
+			Icon: Settings,
+			href: '/settings',
+			title: m.shell_nav_settings(),
+			stickyParams: [],
+			adminOnly: true
+		}
+	]);
 
 	const sidebarItemsBottom = $derived(
 		allSidebarItemsBottom.filter((item) => !item.adminOnly || projectsState.canManageCurrentProject)
@@ -247,17 +349,17 @@
 	}
 
 	function badgeCount(item: SidebarItem): number {
-		if (item.title === 'Monitors') {
+		if (item.id === 'monitors') {
 			return organizationContext.active
 				? organizationContext.downMonitorsCount
 				: monitorsState.downChecksCount;
 		}
-		if (item.title === 'On-Call') {
+		if (item.id === 'on-call') {
 			return organizationContext.active
 				? organizationContext.openPagesCount
 				: oncallState.openPagesCount;
 		}
-		if (item.title === 'SLOs') {
+		if (item.id === 'slos') {
 			return organizationContext.active ? 0 : slosState.breachedCount;
 		}
 		return 0;
@@ -268,8 +370,8 @@
 		if (organizationContext.active) return;
 		const projectId = projectsState.currentProjectId;
 		if (!projectId) return;
-		const hasMonitors = sidebarItems.some((item) => item.title === 'Monitors');
-		const hasSlos = sidebarItems.some((item) => item.title === 'SLOs');
+		const hasMonitors = sidebarItems.some((item) => item.id === 'monitors');
+		const hasSlos = sidebarItems.some((item) => item.id === 'slos');
 		oncallState.refreshOpenCount();
 		if (hasMonitors) monitorsState.refreshDownCount();
 		if (hasSlos) slosState.refreshBreachedCount();
@@ -309,26 +411,26 @@
 		<a
 			{...{ href: resolveHref(homeHref) }}
 			onclick={goHome}
-			aria-label={homeItem ? `Go to ${homeItem.title}` : 'Home'}
+			aria-label={homeItem ? m.shell_nav_go_to({ title: homeItem.title }) : m.shell_nav_home()}
 			data-testid="sidebar-home"
 			class="flex shrink-0 rounded-md focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
 		>
 			{#if themeState.isDark}
 				<img
 					src="/traceway-logo-white.svg"
-					alt="Traceway Logo"
+					alt={m.shell_traceway_logo_alt()}
 					class="h-9 w-auto max-w-none shrink-0 group-data-[collapsible=icon]:hidden"
 				/>
 			{:else}
 				<img
 					src="/traceway-logo.png"
-					alt="Traceway Logo"
+					alt={m.shell_traceway_logo_alt()}
 					class="h-9 w-auto max-w-none shrink-0 group-data-[collapsible=icon]:hidden"
 				/>
 			{/if}
 			<img
 				src="/traceway-mark.png"
-				alt="Traceway Logo"
+				alt={m.shell_traceway_logo_alt()}
 				class="mt-1 hidden size-9 shrink-0 object-contain group-data-[collapsible=icon]:block dark:invert"
 			/>
 		</a>
@@ -341,7 +443,7 @@
 				<Sidebar.SidebarGroupLabel
 					class="mb-1 text-[11px] font-semibold tracking-[0.14em] text-muted-foreground uppercase"
 				>
-					Organization
+					{m.shell_organization()}
 				</Sidebar.SidebarGroupLabel>
 			{/if}
 			<Sidebar.SidebarGroupContent>
@@ -372,7 +474,7 @@
 								<Sidebar.MenuBadge
 									class="rounded-full bg-blue-500/15 px-2 text-[10px] font-semibold text-blue-600 peer-hover/menu-button:text-blue-600 peer-data-[active=true]/menu-button:bg-white/25 peer-data-[active=true]/menu-button:text-white dark:bg-blue-400/20 dark:text-blue-300 dark:peer-hover/menu-button:text-blue-300 dark:peer-data-[active=true]/menu-button:text-white"
 								>
-									New
+									{m.shell_nav_badge_new()}
 								</Sidebar.MenuBadge>
 							{/if}
 						</Sidebar.SidebarMenuItem>
@@ -389,7 +491,7 @@
 			>
 				<Sidebar.SidebarGroupContent>
 					<Sidebar.SidebarMenu>
-						{#each itemsBottom as sidebarItem (sidebarItem.title)}
+						{#each itemsBottom as sidebarItem (sidebarItem.id)}
 							<Sidebar.SidebarMenuItem>
 								{#if sidebarItem.external}
 									<Sidebar.SidebarMenuButton

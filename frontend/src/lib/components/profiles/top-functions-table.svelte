@@ -10,6 +10,7 @@
 
 <script lang="ts">
 	import * as Table from '$lib/components/ui/table';
+	import * as m from '$lib/paraglide/messages';
 	import { SvelteMap } from 'svelte/reactivity';
 	import TracewayTableHeader from '$lib/components/ui/traceway-table-header/traceway-table-header.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -39,9 +40,9 @@
 	const COLLAPSED = 15;
 
 	const baseFlat = $derived.by(() => {
-		const m = new SvelteMap<string, number>();
-		for (const r of baselineRows ?? []) m.set(r.name, r.flat);
-		return m;
+		const map = new SvelteMap<string, number>();
+		for (const r of baselineRows ?? []) map.set(r.name, r.flat);
+		return map;
 	});
 
 	function onSort(field: string) {
@@ -81,34 +82,34 @@
 		<Table.Root>
 			<Table.Header>
 				<Table.Row>
-					<TracewayTableHeader label="Function" />
+					<TracewayTableHeader label={m.profiles_col_function()} />
 					<TracewayTableHeader
-						label="Flat"
-						tooltip="Time spent inside this function itself (self)"
+						label={m.profiles_col_flat()}
+						tooltip={m.profiles_col_flat_tooltip()}
 						align="right"
 						sortField="flat"
 						currentSortField={sortField}
 						{sortDirection}
 						{onSort}
 					/>
-					<TracewayTableHeader label="Flat %" align="right" />
+					<TracewayTableHeader label={m.profiles_col_flat_pct()} align="right" />
 					{#if baselineRows}
 						<TracewayTableHeader
-							label="Δ Flat"
-							tooltip="Change in flat vs baseline"
+							label={m.profiles_col_delta_flat()}
+							tooltip={m.profiles_col_delta_flat_tooltip()}
 							align="right"
 						/>
 					{/if}
 					<TracewayTableHeader
-						label="Cumulative"
-						tooltip="Time spent in this function and everything it calls"
+						label={m.profiles_col_cumulative()}
+						tooltip={m.profiles_col_cumulative_tooltip()}
 						align="right"
 						sortField="cum"
 						currentSortField={sortField}
 						{sortDirection}
 						{onSort}
 					/>
-					<TracewayTableHeader label="Cum %" align="right" />
+					<TracewayTableHeader label={m.profiles_col_cum_pct()} align="right" />
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
@@ -150,7 +151,9 @@
 		{#if sorted.length > COLLAPSED}
 			<div class="border-t p-2 text-center">
 				<Button variant="ghost" size="sm" onclick={() => (expanded = !expanded)}>
-					{expanded ? 'Show less' : `Show all ${sorted.length}`}
+					{expanded
+						? m.profiles_show_less()
+						: m.profiles_show_all({ count: String(sorted.length) })}
 				</Button>
 			</div>
 		{/if}

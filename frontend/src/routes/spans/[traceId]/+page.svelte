@@ -17,6 +17,7 @@
 	import SpanGraphNotice from '$lib/components/spans/span-graph-notice.svelte';
 	import TraceLogsPanel from '$lib/components/trace-logs/trace-logs-panel.svelte';
 	import type { Span, SpanAttributes, SpanGraphStatus } from '$lib/types/spans';
+	import * as m from '$lib/paraglide/messages';
 
 	const pageProjectId = projectsState.currentProjectId;
 
@@ -81,7 +82,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load the trace';
+				error = getErrorMessage(e) || m.spans_trace_error_load();
 			}
 		} finally {
 			if (requestGeneration === generation) loading = false;
@@ -98,7 +99,7 @@
 </script>
 
 <div class="space-y-6">
-	<PageHeader title="Trace" {onBack}>
+	<PageHeader title={m.spans_trace_title()} {onBack}>
 		{#snippet meta()}
 			<div class="flex items-center gap-1 font-mono text-sm text-muted-foreground">
 				<span class="break-all">{data.traceId}</span>
@@ -114,40 +115,51 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Trace Not Found"
-			description="No spans of this trace were recorded within 24 hours of the linked time. It may have expired, or the link may be incomplete."
+			title={m.spans_trace_not_found_title()}
+			description={m.spans_trace_not_found_description()}
 			{onBack}
-			backLabel="Back to Spans"
+			backLabel={m.spans_back_to_spans()}
 			onRetry={loadData}
 			identifier={data.traceId}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Failed to Load Trace"
+			title={m.spans_trace_error_title()}
 			description={error}
 			{onBack}
-			backLabel="Back to Spans"
+			backLabel={m.spans_back_to_spans()}
 			onRetry={loadData}
 		/>
 	{:else}
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Spans</Card.Title>
+				<Card.Title>{m.spans_title()}</Card.Title>
 				<Card.Description>
-					{spans.length.toLocaleString()}
-					{spans.length === 1 ? 'span' : 'spans'} across {summary.services}
-					{summary.services === 1 ? 'service' : 'services'}{projectCount > 1
-						? ` in ${projectCount} projects`
-						: ''}, {formatDuration(summary.duration)} end to end{#if summary.startTime}, started {formatDateTime(
-							summary.startTime,
-							{
+					{@const spansLabel =
+						spans.length === 1
+							? m.spans_trace_summary_spans_one({ count: spans.length.toLocaleString() })
+							: m.spans_trace_summary_spans_many({ count: spans.length.toLocaleString() })}
+					{@const servicesLabel =
+						summary.services === 1
+							? m.spans_trace_summary_services_one({ count: summary.services })
+							: m.spans_trace_summary_services_many({ count: summary.services })}
+					{@const projectsLabel =
+						projectCount > 1 ? m.spans_trace_summary_in_projects({ count: projectCount }) : ''}
+					{m.spans_trace_summary_base({
+						spans: spansLabel,
+						services: servicesLabel,
+						projects: projectsLabel,
+						duration: formatDuration(summary.duration)
+					})}{#if summary.startTime}{m.spans_trace_summary_started({
+							time: formatDateTime(summary.startTime, {
 								timezone,
 								format: 'datetime-seconds'
-							}
-						)}{/if}{#if summary.errors > 0}<span class="text-destructive"
-							>, {summary.errors}
-							{summary.errors === 1 ? 'error' : 'errors'}</span
+							})
+						})}{/if}{#if summary.errors > 0}<span class="text-destructive"
+							>{summary.errors === 1
+								? m.spans_trace_summary_errors_one({ count: summary.errors })
+								: m.spans_trace_summary_errors_many({ count: summary.errors })}</span
 						>{/if}
 				</Card.Description>
 			</Card.Header>
@@ -161,7 +173,7 @@
 						linkTraces={false}
 						{loadAttributes}
 						{projectNames}
-						missingParentLabel={truncated ? 'Parent span is not among the spans shown' : undefined}
+						missingParentLabel={truncated ? m.spans_missing_parent_truncated() : undefined}
 						selectedSpanId={data.spanId}
 					/>
 				{/if}

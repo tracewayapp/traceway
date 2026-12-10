@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { onMount } from 'svelte';
 	import {
 		Card,
@@ -48,7 +49,7 @@
 
 	function userLabel(userId: number): string {
 		const member = team?.members.find((m) => m.userId === userId);
-		return member ? member.name || member.email : `User #${userId}`;
+		return member ? member.name || member.email : m.oncall_user_fallback({ id: String(userId) });
 	}
 
 	async function loadDetail() {
@@ -59,7 +60,7 @@
 			schedule = res.schedule;
 			overrides = res.overrides || [];
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to load schedule';
+			error = e instanceof Error ? e.message : m.oncall_schedule_load_failed();
 		} finally {
 			loading = false;
 		}
@@ -69,11 +70,11 @@
 		deletingSchedule = true;
 		try {
 			await oncallState.deleteSchedule(organizationId, scheduleId);
-			toast.success('Successfully deleted the Schedule');
+			toast.success(m.oncall_schedule_deleted_toast());
 			showDeleteDialog = false;
 			onDeleted();
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Failed to delete schedule');
+			toast.error(e instanceof Error ? e.message : m.oncall_schedule_delete_failed());
 		} finally {
 			deletingSchedule = false;
 		}
@@ -84,11 +85,11 @@
 		deletingOverride = true;
 		try {
 			await oncallState.deleteOverride(organizationId, scheduleId, overrideToDelete.id);
-			toast.success('Successfully deleted the Override');
+			toast.success(m.oncall_override_deleted_toast());
 			overrides = overrides.filter((o) => o.id !== overrideToDelete!.id);
 			timelineRefreshKey += 1;
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Failed to delete override');
+			toast.error(e instanceof Error ? e.message : m.oncall_override_delete_failed());
 		} finally {
 			deletingOverride = false;
 			showDeleteOverrideDialog = false;
@@ -123,15 +124,21 @@
 			{#if canManage}
 				<div class="flex shrink-0 gap-1">
 					<Button variant="outline" size="sm" onclick={() => (showLayerEditor = !showLayerEditor)}>
-						<Layers class="mr-2 h-4 w-4" /> Edit Layers
+						<Layers class="mr-2 h-4 w-4" />
+						{m.oncall_edit_layers()}
 					</Button>
-					<Button variant="ghost" size="icon" title="Edit" onclick={() => (editDialogOpen = true)}>
+					<Button
+						variant="ghost"
+						size="icon"
+						title={m.oncall_action_edit()}
+						onclick={() => (editDialogOpen = true)}
+					>
 						<Pencil class="h-4 w-4" />
 					</Button>
 					<Button
 						variant="ghost"
 						size="icon"
-						title="Delete"
+						title={m.oncall_action_delete()}
 						onclick={() => (showDeleteDialog = true)}
 					>
 						<Trash2 class="h-4 w-4" />
@@ -160,13 +167,16 @@
 
 			<div class="space-y-2">
 				<div class="flex items-center justify-between">
-					<h3 class="text-sm font-medium">Overrides (next 30 days) · {schedule.timezone}</h3>
+					<h3 class="text-sm font-medium">
+						{m.oncall_overrides_heading({ timezone: schedule.timezone })}
+					</h3>
 					<Button size="sm" variant="outline" onclick={() => (overrideDialogOpen = true)}>
-						<Plus class="mr-2 h-4 w-4" /> Add Override
+						<Plus class="mr-2 h-4 w-4" />
+						{m.oncall_add_override()}
 					</Button>
 				</div>
 				{#if overrides.length === 0}
-					<p class="text-sm text-muted-foreground">No upcoming overrides.</p>
+					<p class="text-sm text-muted-foreground">{m.oncall_no_upcoming_overrides()}</p>
 				{:else}
 					<div class="space-y-1">
 						{#each overrides as override (override.id)}
@@ -186,7 +196,7 @@
 								<Button
 									variant="ghost"
 									size="icon"
-									title="Delete"
+									title={m.oncall_action_delete()}
 									onclick={() => {
 										overrideToDelete = override;
 										showDeleteOverrideDialog = true;
@@ -226,16 +236,18 @@
 
 	<ConfirmDeleteDialog
 		bind:open={showDeleteDialog}
-		entity="Schedule"
-		description={`Are you sure you want to delete "${schedule.name}"? This action cannot be undone.`}
+		entity={m.oncall_entity_schedule()}
+		description={m.oncall_delete_confirm({ name: schedule.name })}
 		loading={deletingSchedule}
 		onConfirm={handleDeleteSchedule}
 	/>
 
 	<ConfirmDeleteDialog
 		bind:open={showDeleteOverrideDialog}
-		entity="Override"
-		description={`Are you sure you want to delete the override for ${overrideToDelete ? userLabel(overrideToDelete.userId) : ''}?`}
+		entity={m.oncall_entity_override()}
+		description={m.oncall_override_delete_confirm({
+			name: overrideToDelete ? userLabel(overrideToDelete.userId) : ''
+		})}
 		loading={deletingOverride}
 		onConfirm={handleDeleteOverride}
 	/>

@@ -23,6 +23,7 @@
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
 	import { resolve } from '$app/paths';
+	import * as m from '$lib/paraglide/messages';
 
 	const timezone = $derived(getTimezone());
 	const isFrontend = $derived(
@@ -96,7 +97,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load exception details';
+				error = getErrorMessage(e) || m.issues_error_load_details();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -124,7 +125,7 @@
 				{ hashes: [page.params.exceptionHash], resolvePages },
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
-			toast.success('Successfully archived the Issue');
+			toast.success(m.issues_toast_archived_one());
 			goto(resolve('/issues'));
 		} catch (e) {
 			console.error('Archive failed:', e);
@@ -151,7 +152,7 @@
 
 <div class="space-y-6">
 	<PageHeader
-		title="Events"
+		title={m.issues_events_title()}
 		subtitle={page.params.exceptionHash}
 		onBack={createSmartBackHandler({
 			fallbackPath: resolve('/issues/[exceptionHash]', {
@@ -168,7 +169,7 @@
 					disabled={archiving}
 				>
 					<Archive class="mr-2 h-4 w-4" />
-					Archive
+					{m.issues_archive()}
 				</Button>
 			{/if}
 		{/snippet}
@@ -181,27 +182,27 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Exception Not Found"
-			description="The exception you're looking for doesn't exist or may have been removed."
+			title={m.issues_not_found_title()}
+			description={m.issues_events_not_found_description()}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/issues') })}
-			backLabel="Back to Issues"
+			backLabel={m.issues_back_to_issues()}
 			onRetry={() => loadData()}
 			identifier={page.params.exceptionHash}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Something Went Wrong"
+			title={m.issues_error_title()}
 			description={error}
 			onBack={createSmartBackHandler({ fallbackPath: resolve('/issues') })}
-			backLabel="Back to Issues"
+			backLabel={m.issues_back_to_issues()}
 			onRetry={() => loadData()}
 		/>
 	{:else if group}
 		<!-- Issue Summary -->
 		<Card.Root>
 			<Card.Header class="pb-3">
-				<Card.Title class="text-lg">All Events</Card.Title>
+				<Card.Title class="text-lg">{m.issues_all_events_title()}</Card.Title>
 				<Card.Description class="font-mono text-sm">
 					{truncateStackTrace(group.stackTrace, 80)}
 				</Card.Description>
@@ -215,22 +216,22 @@
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Recorded At"
-								tooltip="When this occurrence was recorded"
+								label={m.issues_col_recorded_at()}
+								tooltip={m.issues_col_recorded_at_tooltip()}
 							/>
 							{#if isFrontend}
 								<TracewayTableHeader
-									label="Title"
-									tooltip="Exception message from the first line of the stack trace"
+									label={m.issues_col_title()}
+									tooltip={m.issues_col_title_tooltip()}
 								/>
 							{:else}
 								<TracewayTableHeader
-									label="Server"
-									tooltip="Server instance where error occurred"
+									label={m.issues_col_server()}
+									tooltip={m.issues_col_server_tooltip()}
 								/>
 								<TracewayTableHeader
-									label="Trace"
-									tooltip="Trace ID if this occurred during a request"
+									label={m.issues_col_trace()}
+									tooltip={m.issues_col_trace_tooltip()}
 								/>
 							{/if}
 						</Table.Row>
@@ -246,7 +247,7 @@
 							</Table.Cell>
 						</Table.Row>
 					{:else if occurrences.length === 0}
-						<TableEmptyState colspan={isFrontend ? 2 : 3} message="No events found." />
+						<TableEmptyState colspan={isFrontend ? 2 : 3} message={m.issues_no_events()} />
 					{:else}
 						{#each occurrences as occurrence, __index (__index)}
 							<Table.Row
@@ -290,7 +291,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="event"
+			itemLabel={m.issues_event_item_label()}
 		/>
 	{/if}
 </div>

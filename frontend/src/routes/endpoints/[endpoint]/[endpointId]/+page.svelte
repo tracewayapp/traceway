@@ -24,6 +24,7 @@
 	import { resolve } from '$app/paths';
 	import DistributedTraceCard from '$lib/components/distributed-trace/distributed-trace-card.svelte';
 	import TraceLogsPanel from '$lib/components/trace-logs/trace-logs-panel.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	const pageProjectId = projectsState.currentProjectId;
 
@@ -60,7 +61,7 @@
 			if (err.status === 404) {
 				notFound = true;
 			} else {
-				error = err.message || 'Failed to load endpoint details';
+				error = err.message || m.endpoints_error_load_details();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -93,7 +94,7 @@
 <div class="space-y-6">
 	<PageHeader
 		title={decodeURIComponent(data.endpoint)}
-		subtitle={`Endpoint ID: ${data.endpointId}`}
+		subtitle={m.endpoints_id_subtitle({ id: data.endpointId })}
 		onBack={createSmartBackHandler({
 			fallbackPath: resolve('/endpoints/[endpoint]', {
 				endpoint: encodeURIComponent(data.endpoint)
@@ -108,68 +109,80 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Endpoint Not Found"
-			description="The endpoint instance you're looking for doesn't exist or may have expired."
+			title={m.endpoints_not_found_title()}
+			description={m.endpoints_instance_not_found_description()}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/endpoints/[endpoint]', {
 					endpoint: encodeURIComponent(data.endpoint)
 				})
 			})}
-			backLabel="Back to Endpoint"
+			backLabel={m.endpoints_back_to_endpoint()}
 			onRetry={loadData}
 			identifier={data.endpointId}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Failed to Load Endpoint"
+			title={m.endpoints_error_load_title()}
 			description={error}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/endpoints/[endpoint]', {
 					endpoint: encodeURIComponent(data.endpoint)
 				})
 			})}
-			backLabel="Back to Endpoint"
+			backLabel={m.endpoints_back_to_endpoint()}
 			onRetry={loadData}
 		/>
 	{:else if response}
 		<!-- Endpoint Details Card -->
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Endpoint Details</Card.Title>
-				<Card.Description>Details of this specific endpoint occurrence</Card.Description>
+				<Card.Title>{m.endpoints_details_title()}</Card.Title>
+				<Card.Description>{m.endpoints_details_description()}</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-6">
 				<div class="grid grid-cols-2 gap-4 md:grid-cols-4">
-					<LabelValue label="Endpoint" value={decodeURIComponent(data.endpoint)} mono />
 					<LabelValue
-						label="Status"
+						label={m.endpoints_col_endpoint()}
+						value={decodeURIComponent(data.endpoint)}
+						mono
+					/>
+					<LabelValue
+						label={m.endpoints_col_status()}
 						value={response.endpoint.statusCode}
 						mono
 						large
 						valueClass={getStatusColor(response.endpoint.statusCode)}
 					/>
 					<LabelValue
-						label="Duration"
+						label={m.endpoints_col_duration()}
 						value={formatDuration(response.endpoint.duration)}
 						mono
 						large
 					/>
 					<LabelValue
-						label="Recorded At"
+						label={m.endpoints_col_recorded_at()}
 						value={formatDateTime(response.endpoint.recordedAt, { timezone })}
 						mono
 					/>
-					<LabelValue label="Server" value={response.endpoint.serverName} mono />
-					<LabelValue label="Version" value={response.endpoint.appVersion || '-'} mono />
-					<LabelValue label="Client IP" value={response.endpoint.clientIP} mono />
-					<LabelValue label="Body Size" value={formatBytes(response.endpoint.bodySize)} mono />
+					<LabelValue label={m.endpoints_col_server()} value={response.endpoint.serverName} mono />
+					<LabelValue
+						label={m.endpoints_col_version()}
+						value={response.endpoint.appVersion || '-'}
+						mono
+					/>
+					<LabelValue label={m.endpoints_col_client_ip()} value={response.endpoint.clientIP} mono />
+					<LabelValue
+						label={m.endpoints_col_body_size()}
+						value={formatBytes(response.endpoint.bodySize)}
+						mono
+					/>
 				</div>
 
 				{#if response.endpoint.attributes && Object.keys(response.endpoint.attributes).length > 0}
 					<hr class="border-border" />
 					<div>
-						<p class="mb-3 text-sm font-medium">Attributes</p>
+						<p class="mb-3 text-sm font-medium">{m.endpoints_col_attributes()}</p>
 						<AttributesGrid attributes={response.endpoint.attributes} />
 					</div>
 				{/if}
@@ -182,9 +195,11 @@
 				<Card.Header>
 					<div class="flex items-center gap-2">
 						<TriangleAlert class="h-5 w-5 text-red-500" />
-						<Card.Title class="text-red-600 dark:text-red-400">Exception Occurred</Card.Title>
+						<Card.Title class="text-red-600 dark:text-red-400"
+							>{m.endpoints_exception_title()}</Card.Title
+						>
 					</div>
-					<Card.Description>This endpoint request resulted in an exception</Card.Description>
+					<Card.Description>{m.endpoints_exception_description()}</Card.Description>
 				</Card.Header>
 				<Card.Content>
 					<div class="mb-4 max-h-32 overflow-x-auto rounded-md bg-muted p-3">
@@ -200,7 +215,7 @@
 						size="sm"
 						onclick={() => goto(resolve(`/issues/${response!.exception!.exceptionHash}`))}
 					>
-						View Full Exception
+						{m.endpoints_view_full_exception()}
 						<ArrowRight class="ml-2 h-4 w-4" />
 					</Button>
 				</Card.Content>
@@ -213,11 +228,12 @@
 				<Card.Header>
 					<div class="flex items-center gap-2">
 						<ClipboardList class="h-5 w-5 text-muted-foreground" />
-						<Card.Title>Messages</Card.Title>
+						<Card.Title>{m.endpoints_messages_title()}</Card.Title>
 					</div>
 					<Card.Description>
-						{response.messages.length} message{response.messages.length === 1 ? '' : 's'} logged during
-						this request
+						{response.messages.length === 1
+							? m.endpoints_messages_logged_one({ count: response.messages.length })
+							: m.endpoints_messages_logged_many({ count: response.messages.length })}
 					</Card.Description>
 				</Card.Header>
 				<Card.Content class="px-0 pb-0">
@@ -225,9 +241,9 @@
 						<Table.Root>
 							<Table.Header>
 								<Table.Row>
-									<Table.Head class="pl-6">Message</Table.Head>
-									<Table.Head class="w-[180px]">Recorded At</Table.Head>
-									<Table.Head class="w-[100px] pr-6">Attributes</Table.Head>
+									<Table.Head class="pl-6">{m.endpoints_col_message()}</Table.Head>
+									<Table.Head class="w-[180px]">{m.endpoints_col_recorded_at()}</Table.Head>
+									<Table.Head class="w-[100px] pr-6">{m.endpoints_col_attributes()}</Table.Head>
 								</Table.Row>
 							</Table.Header>
 							<Table.Body>
@@ -248,12 +264,11 @@
 										</Table.Cell>
 										<Table.Cell class="pr-6">
 											{#if message.attributes && Object.keys(message.attributes).length > 0}
+												{@const keyCount = Object.keys(message.attributes).length}
 												<span class="text-xs text-muted-foreground">
-													{Object.keys(message.attributes).length} key{Object.keys(
-														message.attributes
-													).length === 1
-														? ''
-														: 's'}
+													{keyCount === 1
+														? m.endpoints_attr_keys_one({ count: keyCount })
+														: m.endpoints_attr_keys_many({ count: keyCount })}
 												</span>
 											{:else}
 												<span class="text-xs text-muted-foreground">-</span>
@@ -272,9 +287,9 @@
 		<Card.Root>
 			{#if response.hasSpans}
 				<Card.Header>
-					<Card.Title>Spans</Card.Title>
+					<Card.Title>{m.endpoints_spans_title()}</Card.Title>
 					<Card.Description>
-						Timing breakdown of operations within this endpoint request
+						{m.endpoints_spans_description()}
 					</Card.Description>
 				</Card.Header>
 			{/if}

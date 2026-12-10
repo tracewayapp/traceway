@@ -16,6 +16,7 @@
 	import ArchiveConfirmationDialog from '$lib/components/archive-confirmation-dialog.svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import * as m from '$lib/paraglide/messages';
 
 	let { data } = $props();
 
@@ -46,10 +47,14 @@
 				(occurrence?.attributes?.['telemetry.sdk.language'] ?? '').toLowerCase()
 			)
 	);
-	const firstLineOfStackTrace = $derived(occurrence?.stackTrace.split('\n')[0] || 'Exception');
+	const firstLineOfStackTrace = $derived(
+		occurrence?.stackTrace.split('\n')[0] || m.issues_default_exception_title()
+	);
 	const hasMoreOccurrences = $derived(total > 10);
 	const subtitleText = $derived(
-		occurrence ? `Event from ${formatDateTime(occurrence.recordedAt, { timezone })}` : 'Loading...'
+		occurrence
+			? m.issues_event_from_subtitle({ time: formatDateTime(occurrence.recordedAt, { timezone }) })
+			: m.issues_loading()
 	);
 
 	let loadSequence = 0;
@@ -101,7 +106,7 @@
 			if (getErrorStatus(e) === 404) {
 				notFound = true;
 			} else {
-				error = getErrorMessage(e) || 'Failed to load exception details';
+				error = getErrorMessage(e) || m.issues_error_load_details();
 			}
 		} finally {
 			if (sequence === loadSequence) loading = false;
@@ -116,7 +121,7 @@
 				{ hashes: [data.exceptionHash], resolvePages },
 				{ projectId: projectsState.currentProjectId ?? undefined }
 			);
-			toast.success('Successfully archived the Issue');
+			toast.success(m.issues_toast_archived_one());
 			goto(resolve('/issues'));
 		} catch (e) {
 			console.error('Archive failed:', e);
@@ -158,23 +163,23 @@
 	{:else if notFound}
 		<ErrorDisplay
 			status={404}
-			title="Event Not Found"
-			description="The specific event you're looking for doesn't exist or may have been removed."
+			title={m.issues_event_not_found_title()}
+			description={m.issues_event_not_found_description()}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/issues/[exceptionHash]', { exceptionHash: data.exceptionHash })
 			})}
-			backLabel="Back to Exception"
+			backLabel={m.issues_back_to_exception()}
 			onRetry={() => loadData()}
 		/>
 	{:else if error}
 		<ErrorDisplay
 			status={400}
-			title="Something Went Wrong"
+			title={m.issues_error_title()}
 			description={error}
 			onBack={createSmartBackHandler({
 				fallbackPath: resolve('/issues/[exceptionHash]', { exceptionHash: data.exceptionHash })
 			})}
-			backLabel="Back to Exception"
+			backLabel={m.issues_back_to_exception()}
 			onRetry={() => loadData()}
 		/>
 	{:else if occurrence}
@@ -193,8 +198,8 @@
 			{linkedTrace}
 			{sessionRecording}
 			{sessionId}
-			title="Event"
-			description="Details for this specific occurrence"
+			title={m.issues_event_title()}
+			description={m.issues_event_description()}
 		/>
 
 		<EventsTable

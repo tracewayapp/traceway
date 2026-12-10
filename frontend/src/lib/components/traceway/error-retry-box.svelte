@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		message: string;
@@ -7,7 +8,7 @@
 		retryLabel?: string;
 	}
 
-	let { message, onRetry, retryLabel = 'Retry' }: Props = $props();
+	let { message, onRetry, retryLabel = m.shell_retry() }: Props = $props();
 </script>
 
 <div class="flex flex-col items-center justify-center gap-3 rounded-md bg-muted py-20 text-center">

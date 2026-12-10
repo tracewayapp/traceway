@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { untrack } from 'svelte';
 	import { api } from '$lib/api';
 	import * as Sheet from '$lib/components/ui/sheet';
@@ -19,7 +20,6 @@
 	import {
 		BACKEND_SLI_KINDS,
 		FRONTEND_SLI_KINDS,
-		SLI_KIND_LABELS,
 		SLO_WINDOW_OPTIONS,
 		type GoodCondition,
 		type MetricAggregation,
@@ -111,49 +111,71 @@
 	);
 	const isReactNativeProject = $derived(projectsState.currentProject?.framework === 'react-native');
 	const defaultKind = $derived<SliKind>(isFrontendProject ? 'session' : 'endpoint');
+	function sliKindLabel(kind: SliKind): string {
+		switch (kind) {
+			case 'endpoint':
+				return m.slos_kind_endpoint();
+			case 'span':
+				return m.slos_kind_span();
+			case 'task':
+				return m.slos_kind_task();
+			case 'monitor':
+				return m.slos_kind_monitor();
+			case 'metric':
+				return m.slos_kind_metric();
+			case 'session':
+				return m.slos_kind_session();
+		}
+	}
+
 	const kindOptions = $derived.by(() => {
 		const kinds = isFrontendProject ? FRONTEND_SLI_KINDS : BACKEND_SLI_KINDS;
 		const list = slo && !kinds.includes(slo.sliKind) ? [...kinds, slo.sliKind] : kinds;
-		return list.map((kind) => ({ value: kind, label: SLI_KIND_LABELS[kind] }));
+		return list.map((kind) => ({ value: kind, label: sliKindLabel(kind) }));
 	});
-	const kindHelp: Record<SliKind, string> = {
-		endpoint: 'Requests of one endpoint, or of every endpoint in the project.',
-		span: 'Any span matching the same filters the span explorer offers, so a queue consumer or an outbound call can have its own SLO.',
-		task: 'Background task runs. A run is bad when an exception was recorded on its own span.',
-		monitor: 'Probes of the selected monitors. Good means up; missed probes do not count.',
-		metric: 'Time slices of a metric. A slice is good when its aggregate satisfies the comparison.',
-		session:
-			'Sessions reported by the browser and mobile SDKs. A session is bad when an exception was recorded in it; captured messages only count if you say so.'
-	};
-	const goodOptions = [
-		{ value: 'availability', label: 'Status below 500' },
-		{ value: 'latency', label: 'Faster than a threshold' }
-	];
-	const spanGoodOptions = [
-		{ value: 'availability', label: 'Span status is not error' },
-		{ value: 'latency', label: 'Faster than a threshold' }
-	];
-	const spanKindOptions = [{ value: '', label: 'Any kind' }, ...SPAN_KIND_OPTIONS];
-	const sliceOptions = [
-		{ value: '1', label: '1 minute' },
-		{ value: '5', label: '5 minutes' },
-		{ value: '15', label: '15 minutes' },
-		{ value: '60', label: '1 hour' }
-	];
-	const aggregationOptions = [
-		{ value: 'avg', label: 'Average' },
-		{ value: 'min', label: 'Minimum' },
-		{ value: 'max', label: 'Maximum' },
-		{ value: 'sum', label: 'Sum' },
-		{ value: 'last', label: 'Last value' },
-		{ value: 'distribution', label: 'Every observation' }
-	];
-	const operatorOptions = [
-		{ value: 'lt', label: 'below' },
-		{ value: 'lte', label: 'at most' },
-		{ value: 'gt', label: 'above' },
-		{ value: 'gte', label: 'at least' }
-	];
+	const windowOptions = $derived(
+		SLO_WINDOW_OPTIONS.map((option) => ({
+			value: option.value,
+			label: m.slos_window_days({ days: option.value })
+		}))
+	);
+	const kindHelp = $derived<Record<SliKind, string>>({
+		endpoint: m.slos_kind_help_endpoint(),
+		span: m.slos_kind_help_span(),
+		task: m.slos_kind_help_task(),
+		monitor: m.slos_kind_help_monitor(),
+		metric: m.slos_kind_help_metric(),
+		session: m.slos_kind_help_session()
+	});
+	const goodOptions = $derived([
+		{ value: 'availability', label: m.slos_good_status_below_500() },
+		{ value: 'latency', label: m.slos_good_faster_than_threshold() }
+	]);
+	const spanGoodOptions = $derived([
+		{ value: 'availability', label: m.slos_good_span_not_error() },
+		{ value: 'latency', label: m.slos_good_faster_than_threshold() }
+	]);
+	const spanKindOptions = $derived([{ value: '', label: m.slos_any_kind() }, ...SPAN_KIND_OPTIONS]);
+	const sliceOptions = $derived([
+		{ value: '1', label: m.slos_slice_1m() },
+		{ value: '5', label: m.slos_slice_5m() },
+		{ value: '15', label: m.slos_slice_15m() },
+		{ value: '60', label: m.slos_slice_1h() }
+	]);
+	const aggregationOptions = $derived([
+		{ value: 'avg', label: m.slos_agg_avg() },
+		{ value: 'min', label: m.slos_agg_min() },
+		{ value: 'max', label: m.slos_agg_max() },
+		{ value: 'sum', label: m.slos_agg_sum() },
+		{ value: 'last', label: m.slos_agg_last() },
+		{ value: 'distribution', label: m.slos_agg_distribution() }
+	]);
+	const operatorOptions = $derived([
+		{ value: 'lt', label: m.slos_op_lt() },
+		{ value: 'lte', label: m.slos_op_lte() },
+		{ value: 'gt', label: m.slos_op_gt() },
+		{ value: 'gte', label: m.slos_op_gte() }
+	]);
 
 	function labelOf(options: { value: string; label: string }[], value: string, fallback: string) {
 		return options.find((option) => option.value === value)?.label ?? fallback;
@@ -363,7 +385,7 @@
 	);
 
 	const serviceSelectOptions = $derived([
-		{ value: '', label: 'Any service' },
+		{ value: '', label: m.slos_any_service() },
 		...[...new Set([...serviceOptions, spanService].filter((s) => !!s))].map((s) => ({
 			value: s,
 			label: s
@@ -371,9 +393,9 @@
 	]);
 
 	const checksLabel = $derived.by(() => {
-		if (checkIds.length === 0) return 'Select monitors';
+		if (checkIds.length === 0) return m.slos_select_monitors();
 		const names = checks.filter((c) => checkIds.includes(String(c.id))).map((c) => c.name);
-		if (names.length === 0) return `${checkIds.length} selected`;
+		if (names.length === 0) return m.slos_monitors_selected({ count: String(checkIds.length) });
 		return names.join(', ');
 	});
 
@@ -460,7 +482,8 @@
 			);
 			if (currentDefinition() === definition) preview = result;
 		} catch (e) {
-			if (currentDefinition() === definition) previewError = getErrorMessage(e) || 'Preview failed';
+			if (currentDefinition() === definition)
+				previewError = getErrorMessage(e) || m.slos_preview_failed();
 		} finally {
 			previewing = false;
 		}
@@ -482,15 +505,19 @@
 			};
 			if (isEditing && slo) {
 				await api.put(`/slos/${slo.id}`, payload, projectQuery());
-				toast.success('Successfully updated the SLO', { position: 'top-center' });
+				toast.success(m.slos_updated_toast(), { position: 'top-center' });
 			} else if (sliKind === 'metric' && splitBy) {
 				const values = (await loadMetricTagValues(splitBy)).filter((v) => v && v !== 'other');
 				if (values.length === 0) {
-					error = `No values of ${splitBy} have been reported for this metric yet.`;
+					error = m.slos_split_no_values({ dimension: splitBy });
 					return;
 				}
 				if (values.length > MAX_SPLIT_SLOS) {
-					error = `${splitBy} has ${values.length} values; split by a dimension with at most ${MAX_SPLIT_SLOS}, or add a tag filter per SLO.`;
+					error = m.slos_split_too_many({
+						dimension: splitBy,
+						count: String(values.length),
+						max: String(MAX_SPLIT_SLOS)
+					});
 					return;
 				}
 				for (const value of values) {
@@ -504,15 +531,17 @@
 						projectQuery()
 					);
 				}
-				toast.success(`Successfully created ${values.length} SLOs`, { position: 'top-center' });
+				toast.success(m.slos_created_many_toast({ count: String(values.length) }), {
+					position: 'top-center'
+				});
 			} else {
 				await api.post('/slos', payload, projectQuery());
-				toast.success('Successfully created the SLO', { position: 'top-center' });
+				toast.success(m.slos_created_toast(), { position: 'top-center' });
 			}
 			open = false;
 			onSaved();
 		} catch (e) {
-			error = getErrorMessage(e) || 'Failed to save the SLO';
+			error = getErrorMessage(e) || m.slos_save_failed();
 		} finally {
 			loading = false;
 		}
@@ -525,11 +554,9 @@
 		class="flex w-full flex-col gap-0 overflow-y-auto sm:w-[760px] sm:max-w-[min(760px,100vw)]"
 	>
 		<Sheet.Header class="border-b px-6 pb-4">
-			<Sheet.Title>{isEditing ? 'Edit SLO' : 'New SLO'}</Sheet.Title>
+			<Sheet.Title>{isEditing ? m.slos_sheet_title_edit() : m.slos_sheet_title_new()}</Sheet.Title>
 			<Sheet.Description>
-				{isEditing
-					? 'Update the objective. Changing what the indicator measures recomputes its history.'
-					: 'Pick what counts as a good event, the target share, and the rolling window to hold it over.'}
+				{isEditing ? m.slos_sheet_desc_edit() : m.slos_sheet_desc_new()}
 			</Sheet.Description>
 		</Sheet.Header>
 
@@ -544,20 +571,20 @@
 
 			<div class="grid gap-4 sm:grid-cols-2">
 				<div class="space-y-2">
-					<Label for="slo-name">Name</Label>
+					<Label for="slo-name">{m.slos_field_name()}</Label>
 					<Input
 						id="slo-name"
 						bind:value={name}
-						placeholder="Checkout availability"
+						placeholder={m.slos_field_name_placeholder()}
 						disabled={loading}
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label for="slo-description">Description</Label>
+					<Label for="slo-description">{m.slos_field_description()}</Label>
 					<Input
 						id="slo-description"
 						bind:value={description}
-						placeholder="What this objective protects"
+						placeholder={m.slos_field_description_placeholder()}
 						disabled={loading}
 					/>
 				</div>
@@ -565,9 +592,9 @@
 
 			<div class="grid gap-4 sm:grid-cols-3">
 				<div class="space-y-2">
-					<Label>Indicator</Label>
+					<Label>{m.slos_field_indicator()}</Label>
 					<Select.Root type="single" bind:value={sliKind} disabled={loading}>
-						<Select.Trigger class="w-full">{SLI_KIND_LABELS[sliKind]}</Select.Trigger>
+						<Select.Trigger class="w-full">{sliKindLabel(sliKind)}</Select.Trigger>
 						<Select.Content>
 							{#each kindOptions as option (option.value)}
 								<Select.Item value={option.value}>{option.label}</Select.Item>
@@ -576,7 +603,7 @@
 					</Select.Root>
 				</div>
 				<div class="space-y-2">
-					<Label for="slo-target">Target (%)</Label>
+					<Label for="slo-target">{m.slos_field_target_percent()}</Label>
 					<Input
 						id="slo-target"
 						type="number"
@@ -588,13 +615,13 @@
 					/>
 				</div>
 				<div class="space-y-2">
-					<Label>Window</Label>
+					<Label>{m.slos_field_window()}</Label>
 					<Select.Root type="single" bind:value={windowDays} disabled={loading}>
 						<Select.Trigger class="w-full">
-							{labelOf(SLO_WINDOW_OPTIONS, windowDays, 'Select window')}
+							{labelOf(windowOptions, windowDays, m.slos_select_window())}
 						</Select.Trigger>
 						<Select.Content>
-							{#each SLO_WINDOW_OPTIONS as option (option.value)}
+							{#each windowOptions as option (option.value)}
 								<Select.Item value={option.value}>{option.label}</Select.Item>
 							{/each}
 						</Select.Content>
@@ -607,12 +634,12 @@
 
 				{#if sliKind === 'endpoint'}
 					<div class="space-y-2">
-						<Label for="slo-endpoint">Endpoint</Label>
+						<Label for="slo-endpoint">{m.slos_field_endpoint()}</Label>
 						<Input
 							id="slo-endpoint"
 							list="slo-endpoint-options"
 							bind:value={endpointName}
-							placeholder="Leave empty for all endpoints, or GET /api/checkout"
+							placeholder={m.slos_field_endpoint_placeholder()}
 							disabled={loading}
 						/>
 						<datalist id="slo-endpoint-options">
@@ -623,10 +650,10 @@
 					</div>
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="space-y-2">
-							<Label>Good when</Label>
+							<Label>{m.slos_field_good_when()}</Label>
 							<Select.Root type="single" bind:value={endpointGood} disabled={loading}>
 								<Select.Trigger class="w-full"
-									>{labelOf(goodOptions, endpointGood, 'Select')}</Select.Trigger
+									>{labelOf(goodOptions, endpointGood, m.slos_select_placeholder())}</Select.Trigger
 								>
 								<Select.Content>
 									{#each goodOptions as option (option.value)}
@@ -637,7 +664,7 @@
 						</div>
 						{#if endpointGood === 'latency'}
 							<div class="space-y-2">
-								<Label for="slo-endpoint-latency">Threshold (ms)</Label>
+								<Label for="slo-endpoint-latency">{m.slos_field_threshold_ms()}</Label>
 								<Input
 									id="slo-endpoint-latency"
 									type="number"
@@ -651,11 +678,11 @@
 				{:else if sliKind === 'span'}
 					<div class="grid gap-4 sm:grid-cols-3">
 						<div class="space-y-2">
-							<Label>Service</Label>
+							<Label>{m.slos_field_service()}</Label>
 							<Select.Root type="single" bind:value={spanService} disabled={loading}>
 								<Select.Trigger class="w-full">
 									<span class="truncate"
-										>{labelOf(serviceSelectOptions, spanService, 'Any service')}</span
+										>{labelOf(serviceSelectOptions, spanService, m.slos_any_service())}</span
 									>
 								</Select.Trigger>
 								<Select.Content class="max-h-64 overflow-y-auto">
@@ -666,7 +693,7 @@
 							</Select.Root>
 						</div>
 						<div class="space-y-2">
-							<Label for="slo-span-name">Name contains</Label>
+							<Label for="slo-span-name">{m.slos_field_name_contains()}</Label>
 							<Input
 								id="slo-span-name"
 								bind:value={spanName}
@@ -675,10 +702,10 @@
 							/>
 						</div>
 						<div class="space-y-2">
-							<Label>Kind</Label>
+							<Label>{m.slos_field_kind()}</Label>
 							<Select.Root type="single" bind:value={spanKind} disabled={loading}>
 								<Select.Trigger class="w-full"
-									>{labelOf(spanKindOptions, spanKind, 'Any kind')}</Select.Trigger
+									>{labelOf(spanKindOptions, spanKind, m.slos_any_kind())}</Select.Trigger
 								>
 								<Select.Content>
 									{#each spanKindOptions as option (option.value)}
@@ -689,24 +716,24 @@
 						</div>
 					</div>
 					<div class="space-y-2">
-						<Label>Attribute filters</Label>
+						<Label>{m.slos_field_attribute_filters()}</Label>
 						<KeyValueRows
 							bind:rows={spanAttrRows}
 							keyPlaceholder="http.route"
 							valuePlaceholder="/checkout"
-							addLabel="Add attribute"
+							addLabel={m.slos_add_attribute()}
 							disabled={loading}
 						/>
 						<p class="text-xs text-muted-foreground">
-							Exact matches on span attributes, the OpenTelemetry names. Up to 10 filters.
+							{m.slos_attribute_filters_help()}
 						</p>
 					</div>
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="space-y-2">
-							<Label>Good when</Label>
+							<Label>{m.slos_field_good_when()}</Label>
 							<Select.Root type="single" bind:value={spanGood} disabled={loading}>
 								<Select.Trigger class="w-full"
-									>{labelOf(spanGoodOptions, spanGood, 'Select')}</Select.Trigger
+									>{labelOf(spanGoodOptions, spanGood, m.slos_select_placeholder())}</Select.Trigger
 								>
 								<Select.Content>
 									{#each spanGoodOptions as option (option.value)}
@@ -717,7 +744,7 @@
 						</div>
 						{#if spanGood === 'latency'}
 							<div class="space-y-2">
-								<Label for="slo-span-latency">Threshold (ms)</Label>
+								<Label for="slo-span-latency">{m.slos_field_threshold_ms()}</Label>
 								<Input
 									id="slo-span-latency"
 									type="number"
@@ -730,12 +757,12 @@
 					</div>
 				{:else if sliKind === 'task'}
 					<div class="space-y-2">
-						<Label for="slo-task">Task</Label>
+						<Label for="slo-task">{m.slos_field_task()}</Label>
 						<Input
 							id="slo-task"
 							list="slo-task-options"
 							bind:value={taskName}
-							placeholder="Leave empty for all tasks, or sync_users"
+							placeholder={m.slos_field_task_placeholder()}
 							disabled={loading}
 						/>
 						<datalist id="slo-task-options">
@@ -746,7 +773,7 @@
 					</div>
 				{:else if sliKind === 'monitor'}
 					<div class="space-y-2">
-						<Label>Monitors</Label>
+						<Label>{m.slos_field_monitors()}</Label>
 						<Select.Root type="multiple" bind:value={checkIds} disabled={loading}>
 							<Select.Trigger class="w-full">
 								<span class="truncate">{checksLabel}</span>
@@ -763,12 +790,12 @@
 							</Select.Content>
 						</Select.Root>
 						{#if checks.length === 0}
-							<p class="text-xs text-muted-foreground">No monitors in this project yet.</p>
+							<p class="text-xs text-muted-foreground">{m.slos_no_monitors()}</p>
 						{/if}
 					</div>
 				{:else if sliKind === 'metric'}
 					<div class="space-y-2">
-						<Label for="slo-metric">Metric</Label>
+						<Label for="slo-metric">{m.slos_field_metric()}</Label>
 						<Input
 							id="slo-metric"
 							list="slo-metric-options"
@@ -790,7 +817,7 @@
 					</div>
 					{#if metricTagKeys.length > 0}
 						<div class="space-y-2">
-							<Label>Tag filters</Label>
+							<Label>{m.slos_field_tag_filters()}</Label>
 							<TagFilter
 								tagKeys={metricTagKeys}
 								activeFilters={metricTags}
@@ -801,13 +828,13 @@
 					{/if}
 					{#if !isEditing && splitKeys.length > 0}
 						<div class="space-y-2">
-							<Label for="slo-split">One SLO per</Label>
+							<Label for="slo-split">{m.slos_field_one_slo_per()}</Label>
 							<Select.Root type="single" bind:value={splitBy} disabled={loading}>
 								<Select.Trigger id="slo-split" class="w-full">
-									{splitBy || 'No split: one SLO for everything'}
+									{splitBy || m.slos_no_split()}
 								</Select.Trigger>
 								<Select.Content>
-									<Select.Item value="">No split: one SLO for everything</Select.Item>
+									<Select.Item value="">{m.slos_no_split()}</Select.Item>
 									{#each splitKeys as key (key)}
 										<Select.Item value={key}>{key}</Select.Item>
 									{/each}
@@ -815,8 +842,7 @@
 							</Select.Root>
 							{#if splitBy}
 								<p class="text-xs text-muted-foreground">
-									Creates one SLO for each value of {splitBy} reported so far, each with its own error
-									budget. A value that appears later needs its own SLO.
+									{m.slos_split_help({ dimension: splitBy })}
 								</p>
 							{/if}
 						</div>
@@ -824,11 +850,13 @@
 					<div class="grid gap-4 sm:grid-cols-3">
 						<div class="space-y-2">
 							<Label
-								>{metricAggregation === 'distribution' ? 'Counts' : 'Aggregate per slice'}</Label
+								>{metricAggregation === 'distribution'
+									? m.slos_field_counts()
+									: m.slos_field_aggregate_per_slice()}</Label
 							>
 							<Select.Root type="single" bind:value={metricAggregation} disabled={loading}>
 								<Select.Trigger class="w-full">
-									{labelOf(aggregationOptions, metricAggregation, 'Average')}
+									{labelOf(aggregationOptions, metricAggregation, m.slos_agg_avg())}
 								</Select.Trigger>
 								<Select.Content>
 									{#each aggregationOptions as option (option.value)}
@@ -838,10 +866,10 @@
 							</Select.Root>
 						</div>
 						<div class="space-y-2">
-							<Label>Good when value is</Label>
+							<Label>{m.slos_field_good_when_value()}</Label>
 							<Select.Root type="single" bind:value={metricOperator} disabled={loading}>
 								<Select.Trigger class="w-full"
-									>{labelOf(operatorOptions, metricOperator, 'below')}</Select.Trigger
+									>{labelOf(operatorOptions, metricOperator, m.slos_op_lt())}</Select.Trigger
 								>
 								<Select.Content>
 									{#each operatorOptions as option (option.value)}
@@ -851,7 +879,7 @@
 							</Select.Root>
 						</div>
 						<div class="space-y-2">
-							<Label for="slo-metric-threshold">Threshold</Label>
+							<Label for="slo-metric-threshold">{m.slos_field_threshold()}</Label>
 							<Input
 								id="slo-metric-threshold"
 								type="number"
@@ -864,10 +892,10 @@
 					</div>
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="space-y-2">
-							<Label>Slice length</Label>
+							<Label>{m.slos_field_slice_length()}</Label>
 							<Select.Root type="single" bind:value={sliceMinutes} disabled={loading}>
 								<Select.Trigger class="w-full"
-									>{labelOf(sliceOptions, sliceMinutes, '5 minutes')}</Select.Trigger
+									>{labelOf(sliceOptions, sliceMinutes, m.slos_slice_5m())}</Select.Trigger
 								>
 								<Select.Content>
 									{#each sliceOptions as option (option.value)}
@@ -879,15 +907,11 @@
 						{#if metricAggregation === 'distribution'}
 							<p class="pt-7 text-xs text-muted-foreground">
 								{#if isReactNativeProject}
-									Each observation is an event: "95% of requests take at most 1000 ms"
-									(app.request.duration). Needs a distribution metric.
+									{m.slos_dist_help_rn()}
 								{:else if isAppProject}
-									Each observation is an event: "75% of app starts take at most 2000 ms"
-									(app.start.duration) or "95% of screens display within 1000 ms" (app.screen.ttid).
-									Needs a distribution metric.
+									{m.slos_dist_help_app()}
 								{:else}
-									Each observation is an event: "75% of page views have an LCP at most 2500 ms".
-									Needs a distribution metric.
+									{m.slos_dist_help_web()}
 								{/if}
 							</p>
 						{:else}
@@ -897,18 +921,18 @@
 									onCheckedChange={(checked) => (missingIsBad = checked === true)}
 									disabled={loading}
 								/>
-								Slices without data count as bad
+								{m.slos_missing_is_bad()}
 							</label>
 						{/if}
 					</div>
 				{:else if sliKind === 'session'}
 					<div class="grid gap-4 sm:grid-cols-2">
 						<div class="space-y-2">
-							<Label for="slo-app-version">App version</Label>
+							<Label for="slo-app-version">{m.slos_field_app_version()}</Label>
 							<Input
 								id="slo-app-version"
 								bind:value={sessionAppVersion}
-								placeholder="Leave empty for every version, or 1.4.2"
+								placeholder={m.slos_field_app_version_placeholder()}
 								disabled={loading}
 							/>
 						</div>
@@ -918,7 +942,7 @@
 								onCheckedChange={(checked) => (includeMessages = checked === true)}
 								disabled={loading}
 							/>
-							Captured messages count as failures
+							{m.slos_include_messages()}
 						</label>
 					</div>
 				{/if}
@@ -932,16 +956,18 @@
 						disabled={loading || previewing}
 					>
 						<FlaskConical class="mr-2 h-4 w-4" />
-						{previewing ? 'Computing...' : 'Preview last 24h'}
+						{previewing ? m.slos_preview_computing() : m.slos_preview_last_24h()}
 					</Button>
 					{#if previewError}
 						<span class="text-sm text-red-600 dark:text-red-400">{previewError}</span>
 					{:else if preview}
 						<span class="font-mono text-sm tabular-nums">
 							{#if preview.sli === null}
-								Last 24h: no events matched
+								{m.slos_preview_no_events()}
 							{:else}
-								Last 24h: {formatSloPercent(preview.sli, Number(targetPercent) || 99.9)}
+								{m.slos_preview_result({
+									percent: formatSloPercent(preview.sli, Number(targetPercent) || 99.9)
+								})}
 								<span class="text-muted-foreground">
 									({preview.good.toLocaleString()} / {preview.total.toLocaleString()})
 								</span>
@@ -952,9 +978,8 @@
 			</div>
 
 			{#if definitionChanged}
-				<WarningCallout title="History will be recomputed">
-					Changing what the indicator measures recalculates every bucket from your retained
-					telemetry. The current SLI and budget reset until the backfill finishes.
+				<WarningCallout title={m.slos_recompute_warning_title()}>
+					{m.slos_recompute_warning_body()}
 				</WarningCallout>
 			{/if}
 
@@ -964,21 +989,21 @@
 					onCheckedChange={(checked) => (enabled = checked === true)}
 					disabled={loading}
 				/>
-				Enabled
+				{m.slos_field_enabled()}
 			</label>
 		</form>
 
 		<div class="flex justify-end gap-2 border-t px-6 py-4">
 			<Button variant="outline" onclick={() => handleOpenChange(false)} disabled={loading}
-				>Cancel</Button
+				>{m.slos_cancel()}</Button
 			>
 			<Button variant={isEditing ? 'default' : 'success'} onclick={handleSubmit} disabled={loading}>
 				{#if isEditing}
 					<Check class="mr-2 h-4 w-4" />
-					{loading ? 'Updating...' : 'Update SLO'}
+					{loading ? m.slos_updating() : m.slos_update_slo()}
 				{:else}
 					<Plus class="mr-2 h-4 w-4" />
-					{loading ? 'Creating...' : 'New SLO'}
+					{loading ? m.slos_creating() : m.slos_new_slo()}
 				{/if}
 			</Button>
 		</div>

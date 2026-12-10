@@ -9,6 +9,7 @@
 		today,
 		type DateValue
 	} from '@internationalized/date';
+	import * as m from '$lib/paraglide/messages';
 
 	type Period = 'AM' | 'PM';
 
@@ -192,7 +193,7 @@
 		<div class="flex items-end gap-2">
 			<!-- Hours -->
 			<div class="flex flex-col items-center gap-1">
-				<span class="text-xs text-muted-foreground">Hours</span>
+				<span class="text-xs text-muted-foreground">{m.shell_datetime_hours()}</span>
 				<input
 					type="text"
 					inputmode="numeric"
@@ -208,7 +209,7 @@
 
 			<!-- Minutes -->
 			<div class="flex flex-col items-center gap-1">
-				<span class="text-xs text-muted-foreground">Minutes</span>
+				<span class="text-xs text-muted-foreground">{m.shell_datetime_minutes()}</span>
 				<input
 					type="text"
 					inputmode="numeric"
@@ -224,7 +225,7 @@
 
 			<!-- Seconds (disabled - not passed between pages) -->
 			<div class="flex flex-col items-center gap-1">
-				<span class="text-xs text-muted-foreground">Seconds</span>
+				<span class="text-xs text-muted-foreground">{m.shell_datetime_seconds()}</span>
 				<input
 					type="text"
 					inputmode="numeric"
@@ -236,7 +237,7 @@
 
 			<!-- Period (AM/PM) -->
 			<div class="flex flex-col items-center gap-1">
-				<span class="text-xs text-muted-foreground">Period</span>
+				<span class="text-xs text-muted-foreground">{m.shell_datetime_period()}</span>
 				<Select.Root type="single" value={period} onValueChange={handlePeriodChange}>
 					<Select.Trigger class="h-9 w-[60px] text-sm">
 						{period}

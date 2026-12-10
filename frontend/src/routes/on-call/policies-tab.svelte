@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		Card,
@@ -99,11 +100,11 @@
 		deleteError = '';
 		try {
 			await oncallState.deletePolicy(organizationId, deletingPolicy.id);
-			toast.success('Successfully deleted the Policy');
+			toast.success(m.oncall_policy_deleted_toast());
 			deleteDialogOpen = false;
 			deletingPolicy = null;
 		} catch (e: unknown) {
-			deleteError = e instanceof Error ? e.message : 'Failed to delete policy';
+			deleteError = e instanceof Error ? e.message : m.oncall_policy_delete_failed();
 		} finally {
 			deleting = false;
 		}
@@ -120,34 +121,39 @@
 		/>
 	{:else if oncallState.policies.length === 0}
 		<EmptyState
-			message="No escalation policies yet. Define who gets paged, and in what order."
-			actionLabel={canManage ? 'Create your first Policy' : undefined}
+			message={m.oncall_policies_empty()}
+			actionLabel={canManage ? m.oncall_policies_create_first() : undefined}
 			onAction={openNew}
 		/>
 	{:else}
 		<div class="space-y-3">
 			{#each oncallState.policies as policy (policy.id)}
+				{@const stepCount = policy.definition?.steps?.length ?? 0}
 				<Card>
 					<CardHeader class="pb-2">
 						<div class="flex items-start justify-between gap-2">
 							<div>
 								<CardTitle class="text-base">{policy.name}</CardTitle>
 								<CardDescription>
-									{policy.definition?.steps?.length ?? 0} step{(policy.definition?.steps?.length ??
-										0) === 1
-										? ''
-										: 's'}
+									{stepCount === 1
+										? m.oncall_policy_step_count_one()
+										: m.oncall_policy_step_count_many({ count: String(stepCount) })}
 								</CardDescription>
 							</div>
 							{#if canManage}
 								<div class="flex gap-1">
-									<Button variant="ghost" size="icon" title="Edit" onclick={() => openEdit(policy)}>
+									<Button
+										variant="ghost"
+										size="icon"
+										title={m.oncall_action_edit()}
+										onclick={() => openEdit(policy)}
+									>
 										<Pencil class="h-4 w-4" />
 									</Button>
 									<Button
 										variant="ghost"
 										size="icon"
-										title="Delete"
+										title={m.oncall_action_delete()}
 										onclick={() => {
 											deleteError = '';
 											deletingPolicy = policy;
@@ -182,8 +188,8 @@
 
 <ConfirmDeleteDialog
 	bind:open={deleteDialogOpen}
-	entity="Policy"
-	description={`Are you sure you want to delete "${deletingPolicy?.name}"? This action cannot be undone.`}
+	entity={m.oncall_entity_policy()}
+	description={m.oncall_delete_confirm({ name: deletingPolicy?.name ?? '' })}
 	error={deleteError}
 	loading={deleting}
 	onConfirm={confirmDelete}

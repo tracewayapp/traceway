@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import * as Table from '$lib/components/ui/table';
@@ -53,10 +54,10 @@
 		deleting = true;
 		try {
 			await oncallState.deleteTeam(organizationId, teamToDelete.id);
-			toast.success('Successfully deleted the Team');
+			toast.success(m.oncall_team_deleted_toast());
 			oncallState.loadSchedules(organizationId);
 		} catch (e) {
-			toast.error(e instanceof Error ? e.message : 'Failed to delete team');
+			toast.error(e instanceof Error ? e.message : m.oncall_team_delete_failed());
 		} finally {
 			deleting = false;
 			deleteDialogOpen = false;
@@ -75,8 +76,8 @@
 		/>
 	{:else if teams.length === 0}
 		<EmptyState
-			message="No teams yet. Create a team to get started."
-			actionLabel={canManage ? 'Create your first Team' : undefined}
+			message={m.oncall_teams_empty()}
+			actionLabel={canManage ? m.oncall_teams_create_first() : undefined}
 			onAction={openNew}
 		/>
 	{:else}
@@ -84,12 +85,12 @@
 			<Table.Root>
 				<Table.Header>
 					<Table.Row>
-						<Table.Head>Name</Table.Head>
-						<Table.Head>Members</Table.Head>
-						<Table.Head>Projects</Table.Head>
-						<Table.Head>Schedules</Table.Head>
+						<Table.Head>{m.oncall_col_name()}</Table.Head>
+						<Table.Head>{m.oncall_col_members()}</Table.Head>
+						<Table.Head>{m.oncall_col_projects()}</Table.Head>
+						<Table.Head>{m.oncall_col_schedules()}</Table.Head>
 						{#if canManage}
-							<Table.Head class="text-right">Actions</Table.Head>
+							<Table.Head class="text-right">{m.oncall_col_actions()}</Table.Head>
 						{/if}
 					</Table.Row>
 				</Table.Header>
@@ -135,7 +136,7 @@
 										<Button
 											variant="ghost"
 											size="icon"
-											title="Edit"
+											title={m.oncall_action_edit()}
 											onclick={() => openEditTeam(team)}
 										>
 											<Pencil class="h-4 w-4" />
@@ -143,7 +144,7 @@
 										<Button
 											variant="ghost"
 											size="icon"
-											title="Delete"
+											title={m.oncall_action_delete()}
 											onclick={() => {
 												teamToDelete = team;
 												deleteDialogOpen = true;
@@ -174,8 +175,8 @@
 
 <ConfirmDeleteDialog
 	bind:open={deleteDialogOpen}
-	entity="Team"
-	description={`Are you sure you want to delete "${teamToDelete?.name}"? Its schedules will be deleted as well. This action cannot be undone.`}
+	entity={m.oncall_entity_team()}
+	description={m.oncall_team_delete_confirm({ name: teamToDelete?.name ?? '' })}
 	loading={deleting}
 	onConfirm={handleDeleteTeam}
 />

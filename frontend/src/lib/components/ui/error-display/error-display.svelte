@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		status?: 404 | 400 | 422 | number;
@@ -16,29 +17,29 @@
 		title,
 		description,
 		onBack,
-		backLabel = 'Go Back',
+		backLabel = m.shell_go_back(),
 		onRetry,
 		identifier
 	}: Props = $props();
 
-	const defaults: Record<number, { title: string; description: string }> = {
+	const defaults = $derived<Record<number, { title: string; description: string }>>({
 		404: {
-			title: 'Not Found',
-			description: "The resource you're looking for doesn't exist or may have been removed."
+			title: m.shell_error_not_found_title(),
+			description: m.shell_error_not_found_desc()
 		},
 		400: {
-			title: 'Bad Request',
-			description: 'The request was invalid. Please check your input and try again.'
+			title: m.shell_error_bad_request_title(),
+			description: m.shell_error_bad_request_desc()
 		},
 		422: {
-			title: 'Validation Error',
-			description: 'The data provided could not be processed. Please verify your input.'
+			title: m.shell_error_validation_title(),
+			description: m.shell_error_validation_desc()
 		}
-	};
+	});
 
-	const displayTitle = $derived(title || defaults[status]?.title || 'Error');
+	const displayTitle = $derived(title || defaults[status]?.title || m.shell_error_title());
 	const displayDescription = $derived(
-		description || defaults[status]?.description || 'Something went wrong.'
+		description || defaults[status]?.description || m.shell_error_generic_desc()
 	);
 
 	function handleBack(e: MouseEvent) {
@@ -191,7 +192,7 @@
 					<path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
 					<path d="M16 16h5v5" />
 				</svg>
-				Try Again
+				{m.shell_try_again()}
 			</Button>
 		{/if}
 	</div>

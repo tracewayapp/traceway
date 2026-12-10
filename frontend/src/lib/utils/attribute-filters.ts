@@ -1,3 +1,5 @@
+import * as m from '$lib/paraglide/messages';
+
 export type FilterOperator = '=' | '!=' | '~=' | '!~=' | '?=' | '!?=';
 
 export type OperatorFlags = { exclude: boolean; contains: boolean; exists: boolean };
@@ -11,15 +13,61 @@ export type OperatorOption = {
 };
 
 const equalityOperators: readonly OperatorOption[] = [
-	{ value: '=', symbol: '=', label: 'Equals', pill: '=' },
-	{ value: '!=', symbol: '≠', label: 'Not equals', pill: '!=' },
-	{ value: '~=', symbol: '~', label: 'Contains', pill: '~=' },
-	{ value: '!~=', symbol: '!~', label: 'Not contains', pill: '!~=' }
+	{
+		value: '=',
+		symbol: '=',
+		get label() {
+			return m.attr_op_equals();
+		},
+		pill: '='
+	},
+	{
+		value: '!=',
+		symbol: '≠',
+		get label() {
+			return m.attr_op_not_equals();
+		},
+		pill: '!='
+	},
+	{
+		value: '~=',
+		symbol: '~',
+		get label() {
+			return m.attr_op_contains();
+		},
+		pill: '~='
+	},
+	{
+		value: '!~=',
+		symbol: '!~',
+		get label() {
+			return m.attr_op_not_contains();
+		},
+		pill: '!~='
+	}
 ];
 
 const existenceOperators: readonly OperatorOption[] = [
-	{ value: '?=', symbol: '∃', label: 'Key exists', pill: 'exists' },
-	{ value: '!?=', symbol: '∄', label: 'Key does not exist', pill: 'not exists' }
+	{
+		value: '?=',
+		symbol: '∃',
+		get label() {
+			return m.attr_op_exists();
+		},
+		get pill() {
+			return m.attr_op_exists_pill();
+		}
+	},
+	{
+		value: '!?=',
+		symbol: '∄',
+		get label() {
+			return m.attr_op_not_exists();
+		},
+		get pill() {
+			return m.attr_op_not_exists_pill();
+		}
+	}
 ];
 
 // Sessions and endpoint traces match on values only.

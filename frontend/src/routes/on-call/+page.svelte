@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { authState } from '$lib/state/auth.svelte';
@@ -16,32 +17,27 @@
 	import PagesTab from './pages-tab.svelte';
 	import PoliciesTab from './policies-tab.svelte';
 
-	const TABS = [
-		{ value: 'pages', label: 'Pages' },
-		{ value: 'overview', label: 'Overview' },
-		{ value: 'teams', label: 'Teams' },
-		{ value: 'schedules', label: 'Schedules' },
-		{ value: 'policies', label: 'Policies' }
-	];
+	const TABS = $derived([
+		{ value: 'pages', label: m.oncall_tab_pages() },
+		{ value: 'overview', label: m.oncall_tab_overview() },
+		{ value: 'teams', label: m.oncall_tab_teams() },
+		{ value: 'schedules', label: m.oncall_tab_schedules() },
+		{ value: 'policies', label: m.oncall_tab_policies() }
+	]);
 
-	const TAB_DESCRIPTIONS: Record<string, string> = {
-		pages:
-			'Pages are incidents opened when a rule fires through an escalation policy. Acknowledge a page to stop further escalation, and resolve it once the issue is fixed.',
-		overview:
-			'A live view of who is on call right now for each team and schedule in the organization, and who takes over next.',
-		teams:
-			'Teams group organization members and own projects. When a page is opened for a project, it is routed to the team that owns it. Schedules belong to teams.',
-		schedules:
-			'Schedules define who is on call at any moment using rotation layers and one-off overrides. Exactly one person is on call per schedule at a time.',
-		policies:
-			'Escalation policies define who gets paged and in what order. If a page is not acknowledged in time, it escalates to the next step. Attach a policy to an alert rule through an Escalation channel.'
-	};
+	const TAB_DESCRIPTIONS = $derived<Record<string, string>>({
+		pages: m.oncall_desc_pages(),
+		overview: m.oncall_desc_overview(),
+		teams: m.oncall_desc_teams(),
+		schedules: m.oncall_desc_schedules(),
+		policies: m.oncall_desc_policies()
+	});
 
-	const NEW_BUTTON_LABELS: Record<string, string> = {
-		teams: 'New Team',
-		schedules: 'New Schedule',
-		policies: 'New Policy'
-	};
+	const NEW_BUTTON_LABELS = $derived<Record<string, string>>({
+		teams: m.oncall_new_team(),
+		schedules: m.oncall_new_schedule(),
+		policies: m.oncall_new_policy()
+	});
 
 	const orgs = $derived(authState.organizations);
 
@@ -113,7 +109,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="On-Call">
+	<PageHeader title={m.oncall_page_title()}>
 		{#snippet actions()}
 			{#if orgs.length > 1}
 				<OrgSwitcher
@@ -139,7 +135,7 @@
 	{/if}
 
 	{#if currentOrganizationId === null}
-		<EmptyState message="You are not a member of any organization yet." />
+		<EmptyState message={m.oncall_no_organization()} />
 	{:else if activeTab === 'pages'}
 		<PagesTab {deepLinkPageId} />
 	{:else if activeTab === 'overview'}

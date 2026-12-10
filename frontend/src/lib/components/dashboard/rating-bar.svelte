@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import type { RatingShare } from '$lib/utils/metric-widgets';
 
 	let { shares } = $props<{ shares: RatingShare[] }>();
@@ -18,6 +19,19 @@
 		return `${value >= 10 || value === 0 ? Math.round(value) : value.toFixed(1)}%`;
 	}
 
+	function ratingLabel(share: RatingShare): string {
+		switch (share.key) {
+			case 'good':
+				return m.dashboards_rating_good();
+			case 'needs-improvement':
+				return m.dashboards_rating_needs_improvement();
+			case 'poor':
+				return m.dashboards_rating_poor();
+			default:
+				return share.label;
+		}
+	}
+
 	function count(n: number): string {
 		return Math.round(n).toLocaleString();
 	}
@@ -28,7 +42,9 @@
 		<div
 			class="flex h-6 w-full gap-0.5 overflow-hidden rounded"
 			role="img"
-			aria-label={shares.map((s: RatingShare) => `${s.label} ${percent(s.share)}`).join(', ')}
+			aria-label={shares
+				.map((s: RatingShare) => `${ratingLabel(s)} ${percent(s.share)}`)
+				.join(', ')}
 		>
 			{#each visible as share (share.key)}
 				<div
@@ -36,7 +52,7 @@
 					style="width: {share.share * 100}%; background-color: {colors[
 						share.key as RatingShare['key']
 					]};"
-					title="{share.label}: {percent(share.share)} ({count(share.count)})"
+					title="{ratingLabel(share)}: {percent(share.share)} ({count(share.count)})"
 				></div>
 			{/each}
 		</div>
@@ -48,7 +64,7 @@
 							class="h-2 w-2 shrink-0 rounded-full"
 							style="background-color: {colors[share.key as RatingShare['key']]};"
 						></span>
-						<span class="truncate">{share.label}</span>
+						<span class="truncate">{ratingLabel(share)}</span>
 					</dt>
 					<dd class="mt-0.5 text-lg font-semibold tabular-nums">{percent(share.share)}</dd>
 					<dd class="text-xs text-muted-foreground tabular-nums">{count(share.count)}</dd>
@@ -57,5 +73,7 @@
 		</dl>
 	</div>
 {:else}
-	<div class="flex h-full items-center justify-center text-sm text-muted-foreground">No data</div>
+	<div class="flex h-full items-center justify-center text-sm text-muted-foreground">
+		{m.dashboards_no_data()}
+	</div>
 {/if}

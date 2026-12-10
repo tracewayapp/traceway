@@ -26,6 +26,7 @@
 		type SpanNode,
 		type SpanTreeLine
 	} from '$lib/utils/span-model';
+	import * as m from '$lib/paraglide/messages';
 
 	type Props = {
 		model: SpanModel;
@@ -114,9 +115,11 @@
 			type="button"
 			class="wf-toggle mr-2 flex shrink-0 cursor-pointer items-center justify-center"
 			style="color: {spanIconColor(node)}"
-			aria-label={line.folded ? 'Expand children' : 'Collapse children'}
+			aria-label={line.folded ? m.spans_expand_children() : m.spans_collapse_children()}
 			aria-expanded={!line.folded}
-			title="{SPAN_TYPE_LABEL[node.type]} · click to {line.folded ? 'expand' : 'collapse'}"
+			title={line.folded
+				? m.spans_click_to_expand({ type: SPAN_TYPE_LABEL[node.type] })
+				: m.spans_click_to_collapse({ type: SPAN_TYPE_LABEL[node.type] })}
 			onclick={(event) => {
 				event.stopPropagation();
 				ontoggle(node);
@@ -151,7 +154,8 @@
 			class="min-w-[4ch] cursor-pointer truncate text-left"
 			style={node.error ? `color: ${SPAN_ERROR_COLOR}` : ''}
 			title={node.label}
-			>{#if node.error}<span class="sr-only">Error: </span>{/if}{node.label}</button
+			>{#if node.error}<span class="sr-only">{m.spans_error_prefix()}</span
+				>{/if}{node.label}</button
 		>
 		{#if node.status}
 			<span
@@ -173,7 +177,9 @@
 			<button
 				type="button"
 				class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground"
-				aria-label={`Show ${node.descendants} hidden ${node.descendants === 1 ? 'span' : 'spans'}`}
+				aria-label={node.descendants === 1
+					? m.spans_show_hidden_one({ count: node.descendants })
+					: m.spans_show_hidden_many({ count: node.descendants })}
 				onclick={(event) => {
 					event.stopPropagation();
 					ontoggle(node);
@@ -183,7 +189,7 @@
 					<CircleAlert
 						class="h-2.5 w-2.5 text-destructive"
 						role="img"
-						aria-label="Error in the hidden spans"
+						aria-label={m.spans_error_in_hidden()}
 					/>
 				{/if}+{node.descendants.toLocaleString()}
 			</button>
@@ -197,7 +203,9 @@
 	{@const end = left + width}
 	{@const color = spanBarColor(node)}
 	{@const self =
-		config.selfTime && node.children.length ? ` · ${formatSpanMs(node.selfMs)} self` : ''}
+		config.selfTime && node.children.length
+			? ` · ${formatSpanMs(node.selfMs)} ${m.spans_self_suffix()}`
+			: ''}
 	{@const side = labelSide(left, end, formatSpanMs(node.durMs) + self)}
 	{#if config.selfTime}
 		<div
@@ -251,7 +259,7 @@
 			<div
 				class="wf-name shrink-0 truncate pr-3 pl-1 text-[11px] tracking-[0.08em] text-muted-foreground uppercase"
 			>
-				{#if traceId}Trace
+				{#if traceId}{m.spans_col_trace()}
 					<span class="tracking-normal normal-case">{traceId.slice(0, 16)}…</span>{/if}
 			</div>
 		{/if}

@@ -14,6 +14,7 @@
 	import SdkConfigRuleDialog from './sdk-config-rule-dialog.svelte';
 	import SdkConfigPreviewDialog from './sdk-config-preview-dialog.svelte';
 	import SdkCaptureDialog from './sdk-capture-dialog.svelte';
+	import * as m from '$lib/paraglide/messages';
 	import {
 		recordsNativeWireframe,
 		sdkPlatform,
@@ -55,7 +56,7 @@
 			rules = ruleList.data;
 			captures = captureList.data;
 		} catch (e) {
-			error = getErrorMessage(e) || 'Failed to load data collection rules';
+			error = getErrorMessage(e) || m.sdk_load_rules_error();
 		} finally {
 			loading = false;
 		}
@@ -77,7 +78,7 @@
 			if (success) toast.success(success, { position: 'top-center' });
 			await load();
 		} catch (e) {
-			if (getErrorStatus(e) !== 403) error = getErrorMessage(e) || 'The change failed';
+			if (getErrorStatus(e) !== 403) error = getErrorMessage(e) || m.sdk_change_failed();
 		} finally {
 			busy = false;
 		}
@@ -116,7 +117,7 @@
 				api.delete(`/sdk-config/rules/${rule.id}`, {
 					projectId: projectsState.currentProjectId ?? undefined
 				}),
-			'Successfully deleted the Rule'
+			m.sdk_rule_deleted_toast()
 		);
 	}
 
@@ -126,13 +127,15 @@
 				api.delete(`/sdk-config/captures/${capture.id}`, {
 					projectId: projectsState.currentProjectId ?? undefined
 				}),
-			'Successfully cancelled the Capture'
+			m.sdk_capture_cancelled_toast()
 		);
 	}
 
 	function remaining(expiresAt: string): string {
 		const minutes = Math.max(0, Math.round((Date.parse(expiresAt) - Date.now()) / 60_000));
-		return minutes >= 120 ? `${Math.round(minutes / 60)} h left` : `${minutes} min left`;
+		return minutes >= 120
+			? m.sdk_remaining_hours({ hours: Math.round(minutes / 60) })
+			: m.sdk_remaining_minutes({ minutes });
 	}
 </script>
 
@@ -144,11 +147,11 @@
 	{:else}
 		<section class="space-y-3">
 			<div class="flex items-center justify-between">
-				<h3 class="text-sm font-medium">Rules</h3>
+				<h3 class="text-sm font-medium">{m.sdk_rules_heading()}</h3>
 				<div class="flex gap-2">
 					<Button variant="outline" size="sm" onclick={() => (previewOpen = true)}>
 						<Eye class="mr-2 h-4 w-4" />
-						Preview
+						{m.sdk_preview()}
 					</Button>
 					{#if canWrite}
 						<Button
@@ -161,7 +164,7 @@
 							disabled={busy}
 						>
 							<Plus class="mr-2 h-4 w-4" />
-							New Rule
+							{m.sdk_new_rule()}
 						</Button>
 					{/if}
 				</div>
@@ -170,20 +173,11 @@
 			{#if rules.length === 0}
 				<p class="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
 					{#if platform === 'flutter'}
-						No rules: errors are sent with duplicate and burst protection. Up to 10 minutes of
-						breadcrumbs, and the last seconds of the replay (screen recording or wireframe) when
-						screen capture is on, are uploaded on an error. Sessions and performance metrics stay
-						on; healthy-session sampling is off. Explicit SDK options can override these defaults.
+						{m.sdk_no_rules_flutter()}
 					{:else if recordsNativeWireframe(platform)}
-						No rules: errors are sent with duplicate and burst protection. Up to 10 minutes of
-						breadcrumbs, and a 30-second wireframe replay clip when screen capture is on, are
-						uploaded on an error. Sessions and performance metrics stay on; healthy-session sampling
-						is off. Explicit SDK options can override these defaults.
+						{m.sdk_no_rules_native()}
 					{:else}
-						No rules: errors are sent with duplicate and burst protection. Up to 10 minutes of
-						breadcrumbs and a 30-second replay clip are uploaded on an error. Lightweight session
-						metadata and web vitals stay on; healthy-session sampling is off. Explicit SDK options
-						can override these defaults.
+						{m.sdk_no_rules_browser()}
 					{/if}
 				</p>
 			{:else}
@@ -194,7 +188,7 @@
 								checked={rule.enabled}
 								onCheckedChange={(checked) => toggle(rule, checked)}
 								disabled={!canWrite || busy}
-								aria-label="Enable rule"
+								aria-label={m.sdk_enable_rule_aria()}
 								class="mt-1"
 							/>
 							<div class="min-w-0 flex-1">
@@ -215,7 +209,7 @@
 									)}
 								>
 									<Video class="mr-2 h-4 w-4" />
-									Sessions
+									{m.sdk_sessions()}
 								</Button>
 							{/if}
 							{#if canWrite}
@@ -223,7 +217,7 @@
 									<Button
 										variant="ghost"
 										size="icon"
-										aria-label="Move up"
+										aria-label={m.sdk_move_up_aria()}
 										onclick={() => move(index, -1)}
 										disabled={busy || index === 0}
 									>
@@ -232,7 +226,7 @@
 									<Button
 										variant="ghost"
 										size="icon"
-										aria-label="Move down"
+										aria-label={m.sdk_move_down_aria()}
 										onclick={() => move(index, 1)}
 										disabled={busy || index === rules.length - 1}
 									>
@@ -241,7 +235,7 @@
 									<Button
 										variant="ghost"
 										size="icon"
-										aria-label="Edit rule"
+										aria-label={m.sdk_edit_rule_aria()}
 										onclick={() => {
 											editingRule = rule;
 											ruleDialogOpen = true;
@@ -253,7 +247,7 @@
 									<Button
 										variant="ghost"
 										size="icon"
-										aria-label="Delete rule"
+										aria-label={m.sdk_delete_rule_aria()}
 										onclick={() => (deletingRule = rule)}
 										disabled={busy}
 									>
@@ -269,17 +263,17 @@
 
 		<section class="space-y-3">
 			<div class="flex items-center justify-between">
-				<h3 class="text-sm font-medium">Captures</h3>
+				<h3 class="text-sm font-medium">{m.sdk_captures_heading()}</h3>
 				{#if canWrite}
 					<Button variant="success" size="sm" onclick={() => (captureOpen = true)} disabled={busy}>
 						<Plus class="mr-2 h-4 w-4" />
-						New Capture
+						{m.sdk_new_capture()}
 					</Button>
 				{/if}
 			</div>
 			{#if captures.length === 0}
 				<p class="text-sm text-muted-foreground">
-					No captures running. Start one here, or from a session or an issue.
+					{m.sdk_no_captures()}
 				</p>
 			{:else}
 				<ul class="divide-y rounded-md border">
@@ -288,17 +282,16 @@
 							<span class="min-w-0 truncate font-mono text-xs">{capture.label}</span>
 							<span class="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
 								<span
-									title="Status reflects at least one matching {app
-										? 'app'
-										: 'browser'}, not every device in the cohort. Collecting means tagged log data has reached Traceway; external-only telemetry cannot be confirmed here."
-									>{capture.status}</span
+									title={app
+										? m.sdk_capture_status_title_app()
+										: m.sdk_capture_status_title_browser()}>{capture.status}</span
 								>
 								{#if capture.active}{remaining(capture.expiresAt)}{/if}
 								{#if canWrite && capture.active}
 									<Button
 										variant="ghost"
 										size="icon"
-										aria-label="Cancel capture"
+										aria-label={m.sdk_cancel_capture_aria()}
 										onclick={() => cancelCapture(capture)}
 										disabled={busy}
 									>
@@ -331,17 +324,16 @@
 >
 	<AlertDialog.Content class="sm:max-w-md">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Delete Rule</AlertDialog.Title>
+			<AlertDialog.Title>{m.sdk_delete_rule_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Clients matching "{deletingRule?.name}" go back to the earlier rules and SDK defaults at
-				their next poll.
+				{m.sdk_delete_rule_desc({ name: deletingRule?.name ?? '' })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel>{m.sdk_cancel()}</AlertDialog.Cancel>
 			<Button variant="destructive" onclick={confirmDelete}>
 				<Trash2 class="mr-2 h-4 w-4" />
-				Delete Rule
+				{m.sdk_delete_rule_title()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

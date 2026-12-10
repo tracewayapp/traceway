@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import type { Span } from '$lib/types/spans';
 import {
 	formatAttributeFilter,
@@ -89,7 +90,7 @@ function durationNumber(text: string): number | undefined {
 	if (!text.trim()) return undefined;
 	const value = Number(text.trim());
 	if (!Number.isFinite(value)) {
-		throw Object.assign(new Error('Enter a finite duration in milliseconds.'), { status: 422 });
+		throw Object.assign(new Error(m.span_explorer_invalid_duration()), { status: 422 });
 	}
 	return value;
 }
@@ -116,14 +117,15 @@ export function spanSearchBody(filters: SpanSearchFilters) {
 // What the span search accepts as an attribute filter.
 export const SPAN_ATTRIBUTE_RULES: AttributeRules = {
 	operators: keyOperatorOptions,
-	hint: 'Keys are the OpenTelemetry names, such as http.request.method.',
+	get hint() {
+		return m.span_explorer_attr_hint();
+	},
 	keyPlaceholder: 'http.request.method',
 	valuePlaceholder: 'GET',
 	value: 'trim',
 	requireValue: true,
 	max: MAX_SPAN_ATTRIBUTE_FILTERS,
-	key: (key) =>
-		/["\\]/.test(key) ? { error: 'Attribute keys cannot contain quotes or backslashes.' } : key
+	key: (key) => (/["\\]/.test(key) ? { error: m.span_explorer_attr_key_invalid_chars() } : key)
 };
 
 // What the chart above the explorer measures: the span duration, or one
@@ -137,7 +139,7 @@ export function spanChartDefaults(target: SpanChartTarget): readonly ChartAggreg
 }
 
 export function spanChartLabel(target: SpanChartTarget): string {
-	return target.kind === 'duration' ? 'Duration' : target.key;
+	return target.kind === 'duration' ? m.spans_col_duration() : target.key;
 }
 
 // The duration chart is open unless the URL says `chart=none`; an attribute
@@ -211,14 +213,14 @@ export function parseSpanAttributeFilter(
 	existing: SpanAttributeFilter[]
 ): SpanAttributeFilter | string {
 	const filter = { key: key.trim(), value: value.trim() };
-	if (!filter.key) return 'Enter an attribute key.';
-	if (/["\\]/.test(filter.key)) return 'Attribute keys cannot contain quotes or backslashes.';
-	if (!filter.value) return 'Enter the value to match.';
+	if (!filter.key) return m.span_explorer_attr_key_required();
+	if (/["\\]/.test(filter.key)) return m.span_explorer_attr_key_invalid_chars();
+	if (!filter.value) return m.span_explorer_attr_value_required();
 	if (existing.some((other) => other.key === filter.key && other.value === filter.value)) {
-		return 'This filter is already applied.';
+		return m.span_explorer_attr_duplicate();
 	}
 	if (existing.length >= MAX_SPAN_ATTRIBUTE_FILTERS) {
-		return `A search takes at most ${MAX_SPAN_ATTRIBUTE_FILTERS} attribute filters.`;
+		return m.span_explorer_attr_max({ max: MAX_SPAN_ATTRIBUTE_FILTERS });
 	}
 	return filter;
 }

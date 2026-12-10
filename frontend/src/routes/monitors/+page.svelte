@@ -38,6 +38,7 @@
 		handleSortClick,
 		type SortDirection
 	} from '$lib/utils/sort-storage';
+	import * as m from '$lib/paraglide/messages';
 
 	type SortField = 'name' | 'check_type' | 'status' | 'uptime' | 'latency' | 'last_run';
 
@@ -56,21 +57,18 @@
 	let postMortemsTab = $state<{ openCreate: () => void } | null>(null);
 
 	const TABS = $derived([
-		{ value: 'monitors', label: 'Monitors' },
+		{ value: 'monitors', label: m.monitors_tab_monitors() },
 		...(projectsState.canManageCurrentProject
-			? [{ value: 'status-pages', label: 'Status Pages' }]
+			? [{ value: 'status-pages', label: m.monitors_tab_status_pages() }]
 			: []),
-		{ value: 'post-mortems', label: 'Post-Mortems' }
+		{ value: 'post-mortems', label: m.monitors_tab_post_mortems() }
 	]);
 
-	const tabDescriptions: Record<string, string> = {
-		monitors:
-			'Monitors probe your services from the outside on a schedule: an HTTP request, a TCP connect, or a full browser flow. A monitor goes down only after the configured number of consecutive failures.',
-		'status-pages':
-			'A status page publishes the uptime of selected monitors at /status/<slug> with no login required. Brand it with your title and logo, and optionally serve it from your own domain via a CNAME.',
-		'post-mortems':
-			'Post-mortems are internal write-ups of incidents: what happened, why, and what changes. Tag them and search past write-ups when a similar incident hits again. They never appear on public status pages.'
-	};
+	const tabDescriptions = $derived<Record<string, string>>({
+		monitors: m.monitors_tab_desc_monitors(),
+		'status-pages': m.monitors_tab_desc_status_pages(),
+		'post-mortems': m.monitors_tab_desc_post_mortems()
+	});
 
 	const canWritePostMortems = $derived.by(() => {
 		const orgId = projectsState.currentProject?.organizationId;
@@ -93,15 +91,21 @@
 	const newAction = $derived.by(() => {
 		if (activeTab === 'monitors') {
 			return projectsState.canWriteCurrentProject
-				? { label: 'New Monitor', onclick: () => (dialogOpen = true) }
+				? { label: m.monitors_action_new_monitor(), onclick: () => (dialogOpen = true) }
 				: null;
 		}
 		if (activeTab === 'status-pages') {
-			return { label: 'New Status Page', onclick: () => statusPagesTab?.openCreate() };
+			return {
+				label: m.monitors_action_new_status_page(),
+				onclick: () => statusPagesTab?.openCreate()
+			};
 		}
 		if (activeTab === 'post-mortems') {
 			return canWritePostMortems
-				? { label: 'New Post-Mortem', onclick: () => postMortemsTab?.openCreate() }
+				? {
+						label: m.monitors_action_new_post_mortem(),
+						onclick: () => postMortemsTab?.openCreate()
+					}
 				: null;
 		}
 		return null;
@@ -152,7 +156,7 @@
 			monitorsState.refreshDownCount();
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.monitors_load_error();
 		} finally {
 			loading = false;
 		}
@@ -219,15 +223,15 @@
 	});
 
 	function formatRelative(iso: string | null): string {
-		if (!iso) return 'never';
+		if (!iso) return m.monitors_relative_never();
 		const diffMs = Date.now() - new Date(iso).getTime();
 		const diffSec = Math.floor(diffMs / 1000);
-		if (diffSec < 60) return `${diffSec}s ago`;
+		if (diffSec < 60) return m.monitors_relative_sec_ago({ count: diffSec });
 		const diffMin = Math.floor(diffSec / 60);
-		if (diffMin < 60) return `${diffMin}m ago`;
+		if (diffMin < 60) return m.monitors_relative_min_ago({ count: diffMin });
 		const diffHours = Math.floor(diffMin / 60);
-		if (diffHours < 24) return `${diffHours}h ago`;
-		return `${Math.floor(diffHours / 24)}d ago`;
+		if (diffHours < 24) return m.monitors_relative_hour_ago({ count: diffHours });
+		return m.monitors_relative_day_ago({ count: Math.floor(diffHours / 24) });
 	}
 
 	onMount(() => {
@@ -245,7 +249,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="Monitors" />
+	<PageHeader title={m.monitors_page_title()} />
 
 	<PageTabs
 		tabs={TABS}
@@ -260,12 +264,12 @@
 	{#if activeTab === 'monitors'}
 		<FilterBar
 			search={searchQuery}
-			searchPlaceholder="Search monitors..."
+			searchPlaceholder={m.monitors_search_placeholder()}
 			fields={filterFields}
 			values={filterValues}
 			onApply={handleFilterApply}
 			disabled={loading}
-			noun="monitors"
+			noun={m.monitors_filter_noun()}
 		>
 			{#if loading}
 				<div class="flex h-48 items-center justify-center">
@@ -276,32 +280,32 @@
 			{:else if checks.length === 0}
 				{#if projectsState.canWriteCurrentProject}
 					<EmptyState
-						message="No monitors yet. Create your first Monitor to start tracking uptime."
-						actionLabel="Create your first Monitor"
+						message={m.monitors_empty_write()}
+						actionLabel={m.monitors_empty_action()}
 						onAction={() => (dialogOpen = true)}
 					/>
 				{:else}
-					<EmptyState message="No monitors yet." />
+					<EmptyState message={m.monitors_empty_readonly()} />
 				{/if}
 			{:else}
 				<TableContainer minWidth="820px" empty={visibleChecks.length === 0}>
 					<Table.Root>
 						{#if visibleChecks.length === 0}
 							<Table.Body>
-								<TableEmptyState colspan={6} message="No monitors match your search." />
+								<TableEmptyState colspan={6} message={m.monitors_empty_search()} />
 							</Table.Body>
 						{:else}
 							<Table.Header>
 								<Table.Row>
 									<TracewayTableHeader
-										label="Name"
+										label={m.monitors_col_name()}
 										sortField="name"
 										currentSortField={orderBy}
 										{sortDirection}
 										onSort={(field) => handleSort(field as SortField)}
 									/>
 									<TracewayTableHeader
-										label="Type"
+										label={m.monitors_col_type()}
 										sortField="check_type"
 										currentSortField={orderBy}
 										{sortDirection}
@@ -309,8 +313,8 @@
 										class="w-[100px]"
 									/>
 									<TracewayTableHeader
-										label="Status"
-										tooltip="Current state from the most recent probes"
+										label={m.monitors_col_status()}
+										tooltip={m.monitors_col_status_tooltip()}
 										sortField="status"
 										currentSortField={orderBy}
 										{sortDirection}
@@ -318,8 +322,8 @@
 										class="w-[110px]"
 									/>
 									<TracewayTableHeader
-										label="Uptime"
-										tooltip="Share of successful probes over the last 30 days (missed probes excluded)"
+										label={m.monitors_col_uptime()}
+										tooltip={m.monitors_col_uptime_tooltip()}
 										sortField="uptime"
 										currentSortField={orderBy}
 										{sortDirection}
@@ -327,8 +331,8 @@
 										class="w-[160px]"
 									/>
 									<TracewayTableHeader
-										label="Avg latency"
-										tooltip="Average probe latency over the last 30 days"
+										label={m.monitors_col_avg_latency()}
+										tooltip={m.monitors_col_avg_latency_tooltip()}
 										sortField="latency"
 										currentSortField={orderBy}
 										{sortDirection}
@@ -336,7 +340,7 @@
 										class="w-[120px]"
 									/>
 									<TracewayTableHeader
-										label="Last run"
+										label={m.monitors_col_last_run()}
 										sortField="last_run"
 										currentSortField={orderBy}
 										{sortDirection}
@@ -364,7 +368,7 @@
 												{:else if check.checkType === 'tcp'}
 													{check.config?.host}:{check.config?.port}
 												{:else}
-													Playwright script
+													{m.monitors_playwright_script()}
 												{/if}
 											</div>
 										</Table.Cell>

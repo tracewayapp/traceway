@@ -17,6 +17,7 @@
 <script lang="ts">
 	import { Badge } from '$lib/components/ui/badge';
 	import { Building2 } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		grantee,
@@ -37,20 +38,22 @@
 			.join('')
 	);
 
-	const ROLE_LABELS: Record<string, string> = {
-		owner: 'Owner',
-		admin: 'Admin',
-		user: 'Member',
-		readonly: 'Read-only member'
-	};
+	const ROLE_LABELS = $derived<Record<string, string>>({
+		owner: m.shell_agent_grantee_role_owner(),
+		admin: m.shell_agent_grantee_role_admin(),
+		user: m.shell_agent_grantee_role_member(),
+		readonly: m.shell_agent_grantee_role_readonly()
+	});
 
 	// Mirrors the agent gate: a write login writes only where an admin opted the
 	// organization in and the member's role allows writes at all.
 	function access(org: AgentGrantOrganization): { label: string; writes: boolean } {
-		if (!write) return { label: 'Read', writes: false };
-		if (org.role === 'readonly') return { label: 'Read only: your role', writes: false };
-		if (!org.agentWriteEnabled) return { label: 'Read only: writes off', writes: false };
-		return { label: 'Read and write', writes: true };
+		if (!write) return { label: m.shell_agent_grantee_access_read(), writes: false };
+		if (org.role === 'readonly')
+			return { label: m.shell_agent_grantee_access_readonly_role(), writes: false };
+		if (!org.agentWriteEnabled)
+			return { label: m.shell_agent_grantee_access_readonly_writes_off(), writes: false };
+		return { label: m.shell_agent_grantee_access_read_write(), writes: true };
 	}
 </script>
 
@@ -63,7 +66,7 @@
 			{initials}
 		</div>
 		<div class="min-w-0 flex-1">
-			<div class="text-xs text-muted-foreground">Signed in as</div>
+			<div class="text-xs text-muted-foreground">{m.shell_agent_grantee_signed_in_as()}</div>
 			{#if grantee.name}
 				<div class="truncate text-sm font-medium">{grantee.name}</div>
 			{/if}
@@ -76,17 +79,17 @@
 			class="shrink-0 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
 			onclick={onSwitchAccount}
 		>
-			Not you?
+			{m.shell_agent_grantee_not_you()}
 		</button>
 	</div>
 	<div class="p-3">
 		<div class="mb-2 text-xs text-muted-foreground">
 			{#if grantee.organizations.length === 0}
-				You are not a member of any organization, so it will see no projects.
+				{m.shell_agent_grantee_no_orgs()}
 			{:else if grantee.organizations.length === 1}
-				It will reach every project of this organization:
+				{m.shell_agent_grantee_one_org()}
 			{:else}
-				It will reach every project of these {grantee.organizations.length} organizations:
+				{m.shell_agent_grantee_many_orgs({ count: String(grantee.organizations.length) })}
 			{/if}
 		</div>
 		<ul class="max-h-52 space-y-2 overflow-y-auto">
@@ -97,8 +100,15 @@
 					<div class="min-w-0 flex-1">
 						<div class="truncate text-sm font-medium">{org.name}</div>
 						<div class="text-xs text-muted-foreground">
-							{ROLE_LABELS[org.role] ?? org.role} · {org.projectCount}
-							{org.projectCount === 1 ? 'project' : 'projects'}
+							{org.projectCount === 1
+								? m.shell_agent_grantee_org_meta_one({
+										role: ROLE_LABELS[org.role] ?? org.role,
+										count: String(org.projectCount)
+									})
+								: m.shell_agent_grantee_org_meta_other({
+										role: ROLE_LABELS[org.role] ?? org.role,
+										count: String(org.projectCount)
+									})}
 						</div>
 					</div>
 					<Badge

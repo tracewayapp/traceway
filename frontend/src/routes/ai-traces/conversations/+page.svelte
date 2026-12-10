@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getErrorMessage } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
 	import { toUTCISO, calendarDateTimeToLuxon, formatDateTime } from '$lib/utils/formatters';
@@ -249,7 +250,7 @@
 			totalPages = response.pagination.totalPages;
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.ai_failed_to_load_data();
 		} finally {
 			loading = false;
 		}
@@ -281,29 +282,31 @@
 		{
 			kind: 'select',
 			key: 'flagged',
-			label: 'Flagged',
-			anyLabel: 'Any',
-			options: [{ value: 'flagged', label: 'Flagged only', pill: 'Flagged only' }],
+			label: m.ai_flagged(),
+			anyLabel: m.ai_filter_any(),
+			options: [
+				{ value: 'flagged', label: m.ai_filter_flagged_only(), pill: m.ai_filter_flagged_only() }
+			],
 			emptyValue: 'all'
 		},
 		{
 			kind: 'select',
 			key: 'model',
-			label: 'Model',
+			label: m.ai_col_model(),
 			options: valueOptions(facetModels)
 		},
 		{
 			kind: 'select',
 			key: 'tool',
-			label: 'Tool',
+			label: m.ai_filter_tool(),
 			options: valueOptions(facetTools)
 		},
 		{
 			kind: 'text',
 			key: 'userId',
-			label: 'User',
+			label: m.ai_filter_user(),
 			placeholder: 'u_42',
-			hint: 'The exact user ID.'
+			hint: m.ai_filter_user_hint()
 		}
 	]);
 	const filterValues = $derived({
@@ -367,12 +370,12 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="AI Conversations">
+	<PageHeader title={m.ai_conversations_title()}>
 		{#snippet actions()}
 			{#if projectsState.canWriteCurrentProject}
 				<Button variant="outline" size="sm" onclick={() => (showFlaggedTermsSettings = true)}>
 					<ShieldAlert class="mr-2 h-4 w-4" />
-					Flagged terms
+					{m.ai_flagged_terms_btn()}
 				</Button>
 			{/if}
 			<TimeRangePicker
@@ -390,12 +393,12 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search conversations..."
+		searchPlaceholder={m.ai_conversations_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
 		onApply={handleFilterApply}
 		disabled={loading}
-		noun="conversations"
+		noun={m.ai_conversations_noun()}
 		rangeLabel={timeRangeLabel}
 	>
 		<!-- Conversations Table -->
@@ -424,20 +427,20 @@
 						<TableEmptyState
 							colspan={8}
 							message={hasActiveFilters
-								? 'No conversations match the current search and filters. Search covers conversation ids, users, models, tool names, and flagged terms.'
-								: 'No conversations found. They appear once your AI calls carry a gen_ai.conversation.id or session.id attribute (or share a distributed trace).'}
+								? m.ai_conversations_empty_filtered()
+								: m.ai_conversations_empty()}
 						/>
 					</Table.Body>
 				{:else}
 					<Table.Header>
 						<Table.Row>
 							<TracewayTableHeader
-								label="Conversation"
-								tooltip="The conversation id reported by your app"
+								label={m.ai_label_conversation()}
+								tooltip={m.ai_col_conversation_tooltip()}
 							/>
 							<TracewayTableHeader
-								label="User"
-								tooltip="The user.id attribute on the calls"
+								label={m.ai_filter_user()}
+								tooltip={m.ai_col_user_tooltip()}
 								sortField="user_id"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -445,8 +448,8 @@
 								class="w-[140px]"
 							/>
 							<TracewayTableHeader
-								label="Turns"
-								tooltip="Number of LLM calls in the conversation"
+								label={m.ai_col_turns()}
+								tooltip={m.ai_col_turns_tooltip()}
 								sortField="turns"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -454,18 +457,18 @@
 								class="w-[90px]"
 							/>
 							<TracewayTableHeader
-								label="Tools"
-								tooltip="Total tool calls across the conversation"
+								label={m.ai_col_tools()}
+								tooltip={m.ai_col_tools_tooltip()}
 								sortField="tool_call_count"
 								currentSortField={orderBy}
 								{sortDirection}
 								onSort={(field) => handleSort(field as SortField)}
 								class="w-[90px]"
 							/>
-							<TracewayTableHeader label="Models" tooltip="Models used in the conversation" />
+							<TracewayTableHeader label={m.ai_col_models()} tooltip={m.ai_col_models_tooltip()} />
 							<TracewayTableHeader
-								label="Tokens"
-								tooltip="Total tokens used"
+								label={m.ai_col_tokens()}
+								tooltip={m.ai_col_tokens_tooltip()}
 								sortField="total_tokens"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -473,8 +476,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Cost"
-								tooltip="Total cost of the conversation"
+								label={m.ai_col_cost()}
+								tooltip={m.ai_col_conv_cost_tooltip()}
 								sortField="total_cost"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -482,8 +485,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Last Seen"
-								tooltip="When the conversation last had a call"
+								label={m.ai_col_last_seen()}
+								tooltip={m.ai_col_conv_last_seen_tooltip()}
 								sortField="last_seen"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -530,9 +533,9 @@
 												</Tooltip.Trigger>
 												<Tooltip.Content>
 													<p class="text-xs">
-														Above the 95th percentile turns for this period (P95: {Math.round(
-															thresholds?.p95Turns ?? 0
-														)})
+														{m.ai_outlier_turns_tooltip({
+															p95: String(Math.round(thresholds?.p95Turns ?? 0))
+														})}
 													</p>
 												</Tooltip.Content>
 											</Tooltip.Root>
@@ -599,9 +602,9 @@
 												</Tooltip.Trigger>
 												<Tooltip.Content>
 													<p class="text-xs">
-														Above the 95th percentile cost for this period (P95: {formatCost(
-															thresholds?.p95Cost ?? 0
-														)})
+														{m.ai_outlier_cost_tooltip({
+															p95: formatCost(thresholds?.p95Cost ?? 0)
+														})}
 													</p>
 												</Tooltip.Content>
 											</Tooltip.Root>
@@ -618,7 +621,7 @@
 											</Tooltip.Trigger>
 											<Tooltip.Content>
 												<p class="text-xs">
-													Started {formatDateTime(conv.firstSeen, { timezone })}
+													{m.ai_started_at({ time: formatDateTime(conv.firstSeen, { timezone }) })}
 												</p>
 											</Tooltip.Content>
 										</Tooltip.Root>
@@ -640,7 +643,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="conversation"
+			itemLabel={m.ai_item_conversation()}
 		/>
 	</FilterBar>
 </div>

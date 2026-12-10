@@ -2,6 +2,7 @@
 	import { X } from '@lucide/svelte';
 	import type { AttributeFilter } from '$lib/utils/attribute-filters';
 	import { attributePill } from './fields';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		filter,
@@ -28,10 +29,10 @@
 	<button
 		type="button"
 		class="inline-flex h-6 min-w-0 items-center gap-1 hover:text-primary"
-		title="Edit filter"
-		aria-label="Edit filter {filter.key} {attributePill(filter)}{filter.exists
-			? ''
-			: ` ${filter.value || '""'}`}"
+		title={m.shell_filter_edit()}
+		aria-label={m.shell_filter_edit_aria({
+			filter: `${filter.key} ${attributePill(filter)}${filter.exists ? '' : ` ${filter.value || '""'}`}`
+		})}
 		data-filter-pill
 		onclick={onEdit}
 	>
@@ -44,7 +45,7 @@
 	</button>
 	<button
 		type="button"
-		aria-label="Remove filter {filter.key}"
+		aria-label={m.shell_filter_remove_aria({ key: filter.key })}
 		class="-mr-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
 		disabled={removeDisabled}
 		onclick={onRemove}

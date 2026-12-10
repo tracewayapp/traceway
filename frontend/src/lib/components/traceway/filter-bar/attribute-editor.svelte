@@ -11,6 +11,7 @@
 		type FilterOperator
 	} from '$lib/utils/attribute-filters';
 	import type { AttributeConfig } from './fields';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		config,
@@ -146,7 +147,7 @@
 	<div class="grid grid-cols-[1fr_auto] gap-2">
 		<Input
 			placeholder={config.keyPlaceholder ?? 'attribute.key'}
-			aria-label="Attribute key"
+			aria-label={m.shell_filter_attr_key_aria()}
 			class="h-8 font-mono text-xs"
 			list={keys?.length ? `${uid}-keys` : undefined}
 			autocomplete="off"
@@ -159,7 +160,10 @@
 				value={operator}
 				onValueChange={(v) => (operator = v as FilterOperator)}
 			>
-				<Select.Trigger class="h-8 min-w-[120px] text-xs" aria-label="Operator">
+				<Select.Trigger
+					class="h-8 min-w-[120px] text-xs"
+					aria-label={m.shell_filter_operator_aria()}
+				>
 					<span>
 						<span class="font-mono text-muted-foreground">{selected.symbol}</span>
 						{selected.label}
@@ -180,8 +184,8 @@
 	</div>
 	{#if needsValue}
 		<Input
-			placeholder={config.valuePlaceholder ?? 'Value'}
-			aria-label="Attribute value"
+			placeholder={config.valuePlaceholder ?? m.shell_filter_attr_value_placeholder()}
+			aria-label={m.shell_filter_attr_value_aria()}
 			class="h-8 font-mono text-xs"
 			list={!config.suggest && valueSuggestions.length ? `${uid}-values` : undefined}
 			autocomplete="off"
@@ -200,7 +204,7 @@
 		</datalist>
 	{/if}
 	{#if config.suggest}
-		<div class="h-16 overflow-y-auto" aria-label="Filter suggestions">
+		<div class="h-16 overflow-y-auto" aria-label={m.shell_filter_suggestions_aria()}>
 			{#if !key.trim() || (!keySuggestions.includes(key.trim()) && matchingKeys.length)}
 				<div class="flex flex-wrap gap-1">
 					{#each matchingKeys as option (option)}
@@ -218,10 +222,10 @@
 					{:else}
 						<p class="text-xs text-muted-foreground" role="status">
 							{keyStatus === 'loading'
-								? 'Loading keys…'
+								? m.shell_filter_loading_keys()
 								: keyStatus === 'ready'
-									? 'No remaining keys for these sessions.'
-									: 'Key suggestions unavailable.'}
+									? m.shell_filter_no_remaining_keys()
+									: m.shell_filter_key_suggestions_unavailable()}
 						</p>
 					{/each}
 				</div>
@@ -235,11 +239,11 @@
 				</div>
 			{:else if suggestionStatus === 'ready'}
 				<p class="text-xs text-muted-foreground" role="status">
-					No matching values in these sessions.
+					{m.shell_filter_no_matching_values()}
 				</p>
 			{:else if suggestionStatus === 'unavailable'}
 				<p class="text-xs text-muted-foreground" role="status">
-					Suggestions unavailable. You can enter a value manually.
+					{m.shell_filter_suggestions_unavailable()}
 				</p>
 			{/if}
 		</div>
@@ -249,13 +253,15 @@
 	{/if}
 	<div class="flex justify-end gap-2">
 		{#if onCancel}
-			<Button variant="ghost" size="sm" class="h-7 px-2 text-xs" onclick={onCancel}>Cancel</Button>
+			<Button variant="ghost" size="sm" class="h-7 px-2 text-xs" onclick={onCancel}
+				>{m.shell_cancel()}</Button
+			>
 		{/if}
 		<Button variant="outline" size="sm" class="h-7 px-2 text-xs" onclick={submit}>
 			{#if editIndex !== null}
-				<Check class="h-3.5 w-3.5" /> Update filter
+				<Check class="h-3.5 w-3.5" /> {m.shell_filter_update()}
 			{:else}
-				<Plus class="h-3.5 w-3.5" /> Add filter
+				<Plus class="h-3.5 w-3.5" /> {m.shell_filter_add()}
 			{/if}
 		</Button>
 	</div>

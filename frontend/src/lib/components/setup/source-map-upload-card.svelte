@@ -9,6 +9,7 @@
 	import { KeyRound } from '@lucide/svelte';
 	import { projectsState, isProjectReadonly } from '$lib/state/projects.svelte';
 	import SourceMapSetup from '$lib/components/source-map-setup.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let projectWithToken = $derived(projectsState.currentProject);
 
@@ -27,12 +28,11 @@
 		<CardHeader>
 			<CardTitle class="flex items-center gap-2">
 				<KeyRound class="h-5 w-5" />
-				{uploadsSymbols ? 'Symbol Upload' : 'Source Map Upload'}
+				{uploadsSymbols ? m.setup_symbol_upload_title() : m.setup_source_map_upload_title()}
 			</CardTitle>
 			{#if !uploadsSymbols}
 				<CardDescription>
-					Upload source maps to see original file names and line numbers in stack traces from
-					minified code.
+					{m.setup_source_map_upload_desc()}
 				</CardDescription>
 			{/if}
 		</CardHeader>

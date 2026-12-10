@@ -2,10 +2,11 @@
 	import type { Snippet } from 'svelte';
 	import { cn } from '$lib/utils.js';
 	import * as Table from '$lib/components/ui/table/index.js';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		colspan,
-		message = 'No data found.',
+		message = m.shell_no_data_found(),
 		class: className,
 		children
 	}: {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import type { LoadEmbedWidget } from '$lib/utils/dashboard-embed';
 	import * as Card from '$lib/components/ui/card';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
@@ -127,16 +128,16 @@
 		!!(onEditWidget || onDuplicateWidget || onDeleteWidget || onReorderWidgets || onResizeWidget)
 	);
 
-	const widthOptions: { value: number; label: string }[] = [
-		{ value: 1, label: '1 column' },
-		{ value: 2, label: '2 columns' },
-		{ value: 3, label: '3 columns (full)' }
-	];
-	const heightOptions: { value: string; label: string }[] = [
-		{ value: 'sm', label: 'Small' },
-		{ value: 'md', label: 'Medium' },
-		{ value: 'lg', label: 'Large' }
-	];
+	const widthOptions = $derived<{ value: number; label: string }[]>([
+		{ value: 1, label: m.dashboards_width_1() },
+		{ value: 2, label: m.dashboards_width_2() },
+		{ value: 3, label: m.dashboards_width_3() }
+	]);
+	const heightOptions = $derived<{ value: string; label: string }[]>([
+		{ value: 'sm', label: m.dashboards_height_sm() },
+		{ value: 'md', label: m.dashboards_height_md() },
+		{ value: 'lg', label: m.dashboards_height_lg() }
+	]);
 
 	// Static maps - Tailwind can't extract dynamically-built class names
 	const colSpanClass: Record<number, string> = {
@@ -175,10 +176,10 @@
 							{#if onReorderWidgets}
 								<span
 									class="-ml-1 inline-flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground/60 opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 active:cursor-grabbing"
-									title="Drag to reorder"
+									title={m.dashboards_drag_reorder()}
 									role="button"
 									tabindex={-1}
-									aria-label="Drag to reorder widget"
+									aria-label={m.dashboards_drag_reorder_aria()}
 									draggable="true"
 									ondragstart={(e) => handleDragStart(e, i)}
 									ondragend={handleDragEnd}
@@ -200,8 +201,10 @@
 							{#if onToggleStar}
 								<button
 									type="button"
-									aria-label={widget.isStarred ? 'Unstar widget' : 'Star widget'}
-									title={widget.isStarred ? 'Unstar' : 'Star'}
+									aria-label={widget.isStarred
+										? m.dashboards_unstar_aria()
+										: m.dashboards_star_aria()}
+									title={widget.isStarred ? m.dashboards_unstar() : m.dashboards_star()}
 									class="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-muted {widget.isStarred
 										? 'text-yellow-400 hover:text-yellow-500'
 										: 'text-muted-foreground hover:text-foreground'}"
@@ -221,33 +224,33 @@
 										{#if onEditWidget}
 											<DropdownMenu.Item onclick={() => onEditWidget?.(widget)}>
 												<Pencil class="mr-2 h-4 w-4" />
-												Edit
+												{m.dashboards_menu_edit()}
 											</DropdownMenu.Item>
 										{/if}
 										{#if onDuplicateWidget}
 											<DropdownMenu.Item onclick={() => onDuplicateWidget?.(widget)}>
 												<Copy class="mr-2 h-4 w-4" />
-												Duplicate
+												{m.dashboards_menu_duplicate()}
 											</DropdownMenu.Item>
 										{/if}
 										{#if onReorderWidgets}
 											<DropdownMenu.Item disabled={i === 0} onclick={() => moveWidget(i, -1)}>
 												<ArrowUp class="mr-2 h-4 w-4" />
-												Move up
+												{m.dashboards_menu_move_up()}
 											</DropdownMenu.Item>
 											<DropdownMenu.Item
 												disabled={i === sortedWidgets.length - 1}
 												onclick={() => moveWidget(i, 1)}
 											>
 												<ArrowDown class="mr-2 h-4 w-4" />
-												Move down
+												{m.dashboards_menu_move_down()}
 											</DropdownMenu.Item>
 										{/if}
 										{#if onResizeWidget}
 											<DropdownMenu.Sub>
 												<DropdownMenu.SubTrigger>
 													<ArrowLeftRight class="mr-2 h-4 w-4" />
-													Width
+													{m.dashboards_menu_width()}
 												</DropdownMenu.SubTrigger>
 												<DropdownMenu.SubContent>
 													{#each widthOptions as option (option.value)}
@@ -271,7 +274,7 @@
 											<DropdownMenu.Sub>
 												<DropdownMenu.SubTrigger>
 													<ArrowUpDown class="mr-2 h-4 w-4" />
-													Height
+													{m.dashboards_menu_height()}
 												</DropdownMenu.SubTrigger>
 												<DropdownMenu.SubContent>
 													{#each heightOptions as option (option.value)}
@@ -300,7 +303,7 @@
 												onclick={() => onDeleteWidget?.(widget)}
 											>
 												<Trash2 class="mr-2 h-4 w-4" />
-												Delete
+												{m.dashboards_menu_delete_short()}
 											</DropdownMenu.Item>
 										{/if}
 									</DropdownMenu.Content>
@@ -333,7 +336,7 @@
 		>
 			<div class="flex flex-col items-center gap-2">
 				<Plus class="h-8 w-8" />
-				<span class="text-sm font-medium">Add Metric Widget</span>
+				<span class="text-sm font-medium">{m.dashboards_add_metric_widget()}</span>
 			</div>
 		</button>
 	{/if}

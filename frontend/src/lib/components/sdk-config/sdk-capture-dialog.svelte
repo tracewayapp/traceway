@@ -11,6 +11,7 @@
 	import { api } from '$lib/api';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { projectsState } from '$lib/state/projects.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	type TargetKind = 'instance' | 'user' | 'session' | 'attribute';
 
@@ -23,24 +24,24 @@
 
 	let { open = $bindable(), kind = 'instance', value = '', onCreated }: Props = $props();
 
-	const kindLabels: Record<TargetKind, string> = {
-		instance: 'Device (instance id)',
-		user: 'User (user.id)',
-		session: 'Session',
-		attribute: 'Attribute'
-	};
-	const durations = [
-		{ value: '15', label: '15 minutes' },
-		{ value: '60', label: '1 hour' },
-		{ value: '240', label: '4 hours' },
-		{ value: '1440', label: '24 hours' }
-	];
-	const lookbacks = [
-		{ value: '0', label: 'Nothing earlier' },
-		{ value: '60', label: 'Last minute' },
-		{ value: '600', label: 'Last 10 minutes' },
-		{ value: '3600', label: 'Last hour' }
-	];
+	const kindLabels = $derived<Record<TargetKind, string>>({
+		instance: m.sdk_capture_kind_instance(),
+		user: m.sdk_capture_kind_user(),
+		session: m.sdk_capture_kind_session(),
+		attribute: m.sdk_capture_kind_attribute()
+	});
+	const durations = $derived([
+		{ value: '15', label: m.sdk_duration_15m() },
+		{ value: '60', label: m.sdk_duration_1h() },
+		{ value: '240', label: m.sdk_duration_4h() },
+		{ value: '1440', label: m.sdk_duration_24h() }
+	]);
+	const lookbacks = $derived([
+		{ value: '0', label: m.sdk_lookback_none() },
+		{ value: '60', label: m.sdk_lookback_1m() },
+		{ value: '600', label: m.sdk_lookback_10m() },
+		{ value: '3600', label: m.sdk_lookback_1h() }
+	]);
 
 	let targetKind = $state<TargetKind>('instance');
 	let targetValue = $state('');
@@ -79,12 +80,12 @@
 				},
 				{ projectId }
 			);
-			toast.success('Successfully created the Capture', { position: 'top-center' });
+			toast.success(m.sdk_capture_created_toast(), { position: 'top-center' });
 			open = false;
 			onCreated?.();
 		} catch (e) {
 			if (getErrorStatus(e) !== 403) {
-				dialogError = getErrorMessage(e) || 'Failed to start the capture';
+				dialogError = getErrorMessage(e) || m.sdk_capture_start_error();
 			}
 		} finally {
 			saving = false;
@@ -95,9 +96,9 @@
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content class="sm:max-w-md" interactOutsideBehavior={saving ? 'ignore' : 'close'}>
 		<AlertDialog.Header>
-			<AlertDialog.Title>New Capture</AlertDialog.Title>
+			<AlertDialog.Title>{m.sdk_new_capture()}</AlertDialog.Title>
 			<AlertDialog.Description>
-				Record everything from one device, user or session for up to 24 hours.
+				{m.sdk_capture_dialog_desc()}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -110,7 +111,7 @@
 		>
 			<ErrorAlert error={dialogError} />
 			<div class="space-y-2">
-				<Label>Target</Label>
+				<Label>{m.sdk_capture_target_label()}</Label>
 				<Select.Root type="single" bind:value={targetKind} disabled={saving}>
 					<Select.Trigger class="w-full">{kindLabels[targetKind]}</Select.Trigger>
 					<Select.Content>
@@ -122,7 +123,7 @@
 			</div>
 			{#if targetKind === 'attribute'}
 				<div class="space-y-2">
-					<Label for="sdk-capture-key">Attribute</Label>
+					<Label for="sdk-capture-key">{m.sdk_attribute_label()}</Label>
 					<Input
 						id="sdk-capture-key"
 						placeholder="tenant.id"
@@ -132,12 +133,12 @@
 				</div>
 			{/if}
 			<div class="space-y-2">
-				<Label for="sdk-capture-value">Value</Label>
+				<Label for="sdk-capture-value">{m.sdk_value_label()}</Label>
 				<Input id="sdk-capture-value" bind:value={targetValue} disabled={saving} />
 			</div>
 			<div class="grid grid-cols-2 gap-3">
 				<div class="space-y-2">
-					<Label>For</Label>
+					<Label>{m.sdk_capture_for_label()}</Label>
 					<Select.Root type="single" bind:value={durationMinutes} disabled={saving}>
 						<Select.Trigger class="w-full"
 							>{durations.find((d) => d.value === durationMinutes)?.label}</Select.Trigger
@@ -150,7 +151,7 @@
 					</Select.Root>
 				</div>
 				<div class="space-y-2">
-					<Label>Include</Label>
+					<Label>{m.sdk_capture_include_label()}</Label>
 					<Select.Root type="single" bind:value={lookbackSeconds} disabled={saving}>
 						<Select.Trigger class="w-full"
 							>{lookbacks.find((l) => l.value === lookbackSeconds)?.label}</Select.Trigger
@@ -168,22 +169,22 @@
 					checked={replay}
 					onCheckedChange={(checked) => (replay = checked === true)}
 					disabled={saving}
-					aria-label="Record session replay"
+					aria-label={m.sdk_record_session_replay()}
 				/>
 				<Label
 					class="cursor-pointer"
 					onclick={() => {
 						if (!saving) replay = !replay;
-					}}>Record session replay</Label
+					}}>{m.sdk_record_session_replay()}</Label
 				>
 			</div>
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={saving}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={saving}>{m.sdk_cancel()}</AlertDialog.Cancel>
 			<Button variant="success" onclick={create} disabled={saving}>
 				<Plus class="mr-2 h-4 w-4" />
-				{saving ? 'Starting...' : 'New Capture'}
+				{saving ? m.sdk_capture_starting() : m.sdk_new_capture()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

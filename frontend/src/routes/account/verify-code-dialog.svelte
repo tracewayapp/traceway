@@ -7,6 +7,7 @@
 	import { ShieldCheck } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { api } from '$lib/api';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		open: boolean;
@@ -67,11 +68,11 @@
 		error = '';
 		try {
 			await api.post(`/contact-methods/${methodId}/verify`, { code: code.trim() });
-			toast.success('Successfully verified the Contact Method');
+			toast.success(m.account_verify_toast_success());
 			open = false;
 			onVerified();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to verify the code';
+			error = e instanceof Error ? e.message : m.account_verify_error();
 		} finally {
 			loading = false;
 		}
@@ -83,10 +84,10 @@
 		error = '';
 		try {
 			await api.post(`/contact-methods/${methodId}/resend-code`, {});
-			toast.success('Verification code sent');
+			toast.success(m.account_verify_toast_resent());
 			startCountdown();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to resend the code';
+			error = e instanceof Error ? e.message : m.account_verify_error_resend();
 		} finally {
 			resending = false;
 		}
@@ -96,11 +97,11 @@
 <AlertDialog.Root {open} onOpenChange={(isOpen) => (open = isOpen)}>
 	<AlertDialog.Content class="max-w-md">
 		<AlertDialog.Header>
-			<AlertDialog.Title>Verify Phone Number</AlertDialog.Title>
+			<AlertDialog.Title>{m.account_verify_title()}</AlertDialog.Title>
 			<AlertDialog.Description>
 				{codeJustSent
-					? `Enter the 6-digit code we texted to ${phoneLabel}`
-					: `Enter the 6-digit code sent to ${phoneLabel}, or request a new one`}
+					? m.account_verify_desc_sent({ phone: phoneLabel })
+					: m.account_verify_desc_existing({ phone: phoneLabel })}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 
@@ -114,7 +115,7 @@
 			<ErrorAlert {error} />
 
 			<div class="space-y-2">
-				<Label for="verify-code">Verification Code</Label>
+				<Label for="verify-code">{m.account_verify_code_label()}</Label>
 				<Input
 					id="verify-code"
 					bind:value={code}
@@ -128,7 +129,7 @@
 
 			<div class="text-sm text-muted-foreground">
 				{#if resendCountdown > 0}
-					Didn't get it? Resend in {resendCountdown}s
+					{m.account_verify_resend_countdown({ seconds: resendCountdown })}
 				{:else}
 					<button
 						type="button"
@@ -136,17 +137,17 @@
 						disabled={resending}
 						onclick={resendCode}
 					>
-						{resending ? 'Resending...' : 'Resend code'}
+						{resending ? m.account_verify_resending() : m.account_verify_resend_button()}
 					</button>
 				{/if}
 			</div>
 		</form>
 
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel disabled={loading}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel disabled={loading}>{m.account_cancel()}</AlertDialog.Cancel>
 			<Button onclick={handleSubmit} disabled={loading}>
 				<ShieldCheck class="mr-2 h-4 w-4" />
-				{loading ? 'Verifying...' : 'Verify Phone Number'}
+				{loading ? m.account_verify_verifying() : m.account_verify_button()}
 			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getErrorMessage } from '$lib/utils/errors';
+	import * as m from '$lib/paraglide/messages';
 	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api';
 	import { toUTCISO, calendarDateTimeToLuxon, formatDateTime } from '$lib/utils/formatters';
@@ -198,7 +199,7 @@
 			totalPages = response.pagination.totalPages;
 		} catch (e) {
 			console.error(e);
-			error = getErrorMessage(e) || 'Failed to load data';
+			error = getErrorMessage(e) || m.ai_failed_to_load_data();
 		} finally {
 			loading = false;
 		}
@@ -249,7 +250,7 @@
 </script>
 
 <div class="space-y-4">
-	<PageHeader title="AI Users">
+	<PageHeader title={m.ai_users_title()}>
 		{#snippet actions()}
 			<TimeRangePicker
 				bind:fromDate
@@ -266,7 +267,7 @@
 
 	<FilterBar
 		search={searchQuery}
-		searchPlaceholder="Search users..."
+		searchPlaceholder={m.ai_users_search_placeholder()}
 		onApply={handleFilterApply}
 		disabled={loading}
 	>
@@ -295,18 +296,16 @@
 					<Table.Body>
 						<TableEmptyState
 							colspan={8}
-							message={searchQuery.trim()
-								? 'No users match the current search.'
-								: 'No users found. Per-user analytics appear once your AI calls carry both a user.id and a conversation id.'}
+							message={searchQuery.trim() ? m.ai_users_empty_search() : m.ai_users_empty()}
 						/>
 					</Table.Body>
 				{:else}
 					<Table.Header>
 						<Table.Row>
-							<TracewayTableHeader label="User" tooltip="The user.id attribute on the calls" />
+							<TracewayTableHeader label={m.ai_filter_user()} tooltip={m.ai_col_user_tooltip()} />
 							<TracewayTableHeader
-								label="Conversations"
-								tooltip="Number of distinct conversations"
+								label={m.ai_tab_conversations()}
+								tooltip={m.ai_col_conversations_tooltip()}
 								sortField="conversation_count"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -314,8 +313,8 @@
 								class="w-[130px]"
 							/>
 							<TracewayTableHeader
-								label="Calls"
-								tooltip="Total LLM calls across all conversations"
+								label={m.ai_col_calls()}
+								tooltip={m.ai_col_user_calls_tooltip()}
 								sortField="total_calls"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -323,8 +322,8 @@
 								class="w-[90px]"
 							/>
 							<TracewayTableHeader
-								label="Median Turns"
-								tooltip="Median conversation length in LLM calls"
+								label={m.ai_col_median_turns()}
+								tooltip={m.ai_col_median_turns_tooltip()}
 								sortField="median_turns"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -332,8 +331,8 @@
 								class="w-[130px]"
 							/>
 							<TracewayTableHeader
-								label="Avg Cost/Conv"
-								tooltip="Average cost per conversation"
+								label={m.ai_col_avg_cost_per_conv()}
+								tooltip={m.ai_col_avg_cost_per_conv_tooltip()}
 								sortField="avg_conversation_cost"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -341,8 +340,8 @@
 								class="w-[130px]"
 							/>
 							<TracewayTableHeader
-								label="Total Cost"
-								tooltip="Total cost across all conversations"
+								label={m.ai_col_total_cost()}
+								tooltip={m.ai_col_user_total_cost_tooltip()}
 								sortField="total_cost"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -350,8 +349,8 @@
 								class="w-[110px]"
 							/>
 							<TracewayTableHeader
-								label="Flagged"
-								tooltip="Conversations containing flagged terms"
+								label={m.ai_flagged()}
+								tooltip={m.ai_col_flagged_tooltip()}
 								sortField="flagged_conversation_count"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -359,8 +358,8 @@
 								class="w-[100px]"
 							/>
 							<TracewayTableHeader
-								label="Last Seen"
-								tooltip="When this user last had a call"
+								label={m.ai_col_last_seen()}
+								tooltip={m.ai_col_user_last_seen_tooltip()}
 								sortField="last_seen"
 								currentSortField={orderBy}
 								{sortDirection}
@@ -396,7 +395,12 @@
 												<span>{user.medianTurns.toFixed(1)}</span>
 											</Tooltip.Trigger>
 											<Tooltip.Content>
-												<p class="text-xs">avg {user.avgTurns.toFixed(1)} · min {user.minTurns}</p>
+												<p class="text-xs">
+													{m.ai_turns_avg_min({
+														avg: user.avgTurns.toFixed(1),
+														min: String(user.minTurns)
+													})}
+												</p>
 											</Tooltip.Content>
 										</Tooltip.Root>
 									</Tooltip.Provider>
@@ -438,7 +442,7 @@
 			onPageChange={handlePageChange}
 			onPageSizeChange={handlePageSizeChange}
 			{loading}
-			itemLabel="user"
+			itemLabel={m.ai_item_user()}
 		/>
 	</FilterBar>
 </div>

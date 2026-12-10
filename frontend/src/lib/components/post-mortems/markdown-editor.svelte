@@ -3,6 +3,7 @@
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { themeState } from '$lib/state/theme.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		value: string;
@@ -82,7 +83,7 @@
 				defaultValue: value,
 				featureConfigs: {
 					[CrepeClass.Feature.Placeholder]: {
-						text: 'Write the post-mortem: what happened, why, and what changes. Type / to add headings, lists, tables...'
+						text: m.monitors_pm_editor_placeholder()
 					}
 				}
 			});
@@ -174,8 +175,12 @@
 	<div class="flex justify-end sm:absolute sm:top-4 sm:right-2 sm:z-20">
 		<Tabs.Root value={mode} onValueChange={setMode}>
 			<Tabs.List class="h-8">
-				<Tabs.Trigger value="rich" class="px-2.5 py-0.5 text-xs">Rich text</Tabs.Trigger>
-				<Tabs.Trigger value="markdown" class="px-2.5 py-0.5 text-xs">Markdown</Tabs.Trigger>
+				<Tabs.Trigger value="rich" class="px-2.5 py-0.5 text-xs"
+					>{m.monitors_pm_editor_mode_rich()}</Tabs.Trigger
+				>
+				<Tabs.Trigger value="markdown" class="px-2.5 py-0.5 text-xs"
+					>{m.monitors_pm_editor_mode_markdown()}</Tabs.Trigger
+				>
 			</Tabs.List>
 		</Tabs.Root>
 	</div>
@@ -185,7 +190,7 @@
 			<div
 				class="flex min-h-[420px] items-center justify-center px-4 text-center text-sm text-red-500"
 			>
-				Failed to load the editor. Switch to Markdown to keep editing.
+				{m.monitors_pm_editor_load_error()}
 			</div>
 		{:else if mode === 'rich' && !ready}
 			<div class="absolute inset-0 flex items-center justify-center">
@@ -197,7 +202,7 @@
 				bind:value
 				{readonly}
 				spellcheck={false}
-				placeholder="Write the post-mortem in Markdown..."
+				placeholder={m.monitors_pm_editor_markdown_placeholder()}
 				class="post-mortem-raw block min-h-[420px] w-full resize-y rounded-md bg-transparent px-4 py-5 text-sm outline-none placeholder:text-muted-foreground sm:px-8 sm:py-6"
 			></textarea>
 		{/if}

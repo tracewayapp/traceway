@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Calendar, User, Users, Bell, ArrowRight, Repeat2 } from '@lucide/svelte';
 	import type { PolicyDefinition, PolicyTarget } from '$lib/state/oncall.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		definition: PolicyDefinition;
@@ -35,7 +36,7 @@
 					: 'text-xs'}"
 			>
 				<ArrowRight class={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-				<span>after {steps[i - 1].delayMinutes}m</span>
+				<span>{m.shell_escalation_after_minutes({ minutes: steps[i - 1].delayMinutes })}</span>
 			</div>
 		{/if}
 		<div
@@ -61,14 +62,17 @@
 					</span>
 				{/each}
 				{#if step.targets.length === 0}
-					<span class="text-muted-foreground {compact ? 'text-[10px]' : 'text-xs'}">No targets</span
+					<span class="text-muted-foreground {compact ? 'text-[10px]' : 'text-xs'}"
+						>{m.shell_escalation_no_targets()}</span
 					>
 				{/if}
 			</div>
 		</div>
 	{/each}
 	{#if steps.length === 0}
-		<span class="text-muted-foreground {compact ? 'text-[10px]' : 'text-xs'}">No steps</span>
+		<span class="text-muted-foreground {compact ? 'text-[10px]' : 'text-xs'}"
+			>{m.shell_escalation_no_steps()}</span
+		>
 	{/if}
 	{#if repeatCount > 0}
 		<span
@@ -77,7 +81,7 @@
 				: 'text-xs'}"
 		>
 			<Repeat2 class={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-			repeats ×{repeatCount}
+			{m.shell_escalation_repeats({ count: repeatCount })}
 		</span>
 	{/if}
 </div>

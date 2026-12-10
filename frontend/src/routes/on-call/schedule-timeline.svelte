@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { DateTime } from 'luxon';
 	import { Button } from '$lib/components/ui/button';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
@@ -22,12 +23,12 @@
 
 	type Preset = 'day' | 'week' | '2weeks' | 'month';
 
-	const presets: { value: Preset; label: string }[] = [
-		{ value: 'day', label: 'Day' },
-		{ value: 'week', label: 'Week' },
-		{ value: '2weeks', label: '2 Weeks' },
-		{ value: 'month', label: 'Month' }
-	];
+	const presets = $derived<{ value: Preset; label: string }[]>([
+		{ value: 'day', label: m.oncall_preset_day() },
+		{ value: 'week', label: m.oncall_preset_week() },
+		{ value: '2weeks', label: m.oncall_preset_2weeks() },
+		{ value: 'month', label: m.oncall_preset_month() }
+	]);
 
 	let preset = $state<Preset>('week');
 	let anchorISO = $state<string | null>(null);
@@ -100,7 +101,7 @@
 			})
 			.catch((e: unknown) => {
 				if (seq !== loadSeq) return;
-				error = e instanceof Error ? e.message : 'Failed to load timeline';
+				error = e instanceof Error ? e.message : m.oncall_timeline_load_failed();
 				loading = false;
 			});
 	});
@@ -111,7 +112,7 @@
 		if (!timeline) return [];
 		return [
 			...timeline.layers.map((l) => ({ id: l.id, name: l.name, shifts: l.shifts })),
-			{ id: '__final__', name: 'Schedule', shifts: timeline.final }
+			{ id: '__final__', name: m.oncall_timeline_final_row(), shifts: timeline.final }
 		];
 	});
 
@@ -160,8 +161,8 @@
 
 	function userName(userId: number): string {
 		const user = timeline?.users?.[String(userId)];
-		if (user === null) return 'Former member';
-		return user?.name || user?.email || `User #${userId}`;
+		if (user === null) return m.oncall_former_member();
+		return user?.name || user?.email || m.oncall_user_fallback({ id: String(userId) });
 	}
 
 	interface PositionedShift {
@@ -190,7 +191,7 @@
 	// The tooltip reads in the schedule's timezone, matching the axis above it.
 	function shiftTooltip(shift: TimelineShift): string {
 		const range = `${formatDateTime(shift.start, { format: 'short', timezone: tz })} – ${formatDateTime(shift.end, { format: 'short', timezone: tz })}`;
-		return `${userName(shift.userId)}${shift.isOverride ? ' (override)' : ''}\n${range} (${tz})`;
+		return `${userName(shift.userId)}${shift.isOverride ? m.oncall_override_suffix() : ''}\n${range} (${tz})`;
 	}
 
 	const rangeLabel = $derived.by(() => {
@@ -214,14 +215,19 @@
 			{/each}
 		</div>
 		<div class="flex items-center gap-1">
-			<Button variant="ghost" size="icon" title="Previous" onclick={() => shiftRange(-1)}>
+			<Button
+				variant="ghost"
+				size="icon"
+				title={m.oncall_previous()}
+				onclick={() => shiftRange(-1)}
+			>
 				<ChevronLeft class="h-4 w-4" />
 			</Button>
 			<span class="min-w-40 text-center text-sm text-muted-foreground">{rangeLabel}</span>
-			<Button variant="ghost" size="icon" title="Next" onclick={() => shiftRange(1)}>
+			<Button variant="ghost" size="icon" title={m.oncall_next()} onclick={() => shiftRange(1)}>
 				<ChevronRight class="h-4 w-4" />
 			</Button>
-			<Button variant="outline" size="sm" onclick={goToday}>Today</Button>
+			<Button variant="outline" size="sm" onclick={goToday}>{m.oncall_today()}</Button>
 		</div>
 	</div>
 
@@ -281,7 +287,7 @@
 									</span>
 									{#if shift.isOverride && width > 14}
 										<span class="ml-1.5 shrink-0 rounded bg-white/25 px-1 text-[9px] uppercase">
-											Override
+											{m.oncall_override_badge()}
 										</span>
 									{/if}
 								{/if}
@@ -299,7 +305,7 @@
 		</div>
 		{#if timeline.layers.length === 0}
 			<p class="text-sm text-muted-foreground">
-				This schedule has no layers yet. Add layers to generate shifts.
+				{m.oncall_timeline_no_layers()}
 			</p>
 		{/if}
 	{/if}

@@ -24,6 +24,7 @@
 		type SpanNode
 	} from '$lib/utils/span-model';
 	import SpanTypeIcon from './span-type-icon.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	type Props = {
 		node: SpanNode;
@@ -42,7 +43,7 @@
 		attributeState = 'ready',
 		projectName,
 		traceHref,
-		missingParentLabel = 'Parent span is unavailable',
+		missingParentLabel = m.spans_missing_parent_default(),
 		onpick,
 		onclose
 	}: Props = $props();
@@ -51,19 +52,21 @@
 
 	const pct = (ms: number) => (ms / model.totalMs) * 100;
 	const stats = $derived([
-		['Duration', formatSpanMs(node.durMs)],
-		['Self time', formatSpanMs(node.selfMs)],
-		['Of trace', `${Math.round(pct(node.durMs))}%`],
-		['Starts at', `+${formatSpanMs(node.startMs)}`]
+		[m.spans_stat_duration(), formatSpanMs(node.durMs)],
+		[m.spans_stat_self_time(), formatSpanMs(node.selfMs)],
+		[m.spans_stat_of_trace(), `${Math.round(pct(node.durMs))}%`],
+		[m.spans_stat_starts_at(), `+${formatSpanMs(node.startMs)}`]
 	]);
 	const fields = $derived(
-		[
-			['Project', projectName ?? ''],
-			['Service', node.service],
-			['Kind', spanKindLabel(node.span.spanKind)],
-			['Status', spanStatusLabel(node.span.statusCode)],
-			['Scope', node.span.scopeName ?? '']
-		].filter((entry) => entry[1])
+		(
+			[
+				['project', m.spans_field_project(), projectName ?? ''],
+				['service', m.spans_field_service(), node.service],
+				['kind', m.spans_field_kind(), spanKindLabel(node.span.spanKind)],
+				['status', m.spans_field_status(), spanStatusLabel(node.span.statusCode)],
+				['scope', m.spans_field_scope(), node.span.scopeName ?? '']
+			] as const
+		).filter((entry) => entry[2])
 	);
 	const attributes = $derived(
 		Object.entries(node.span.attributes ?? {}).sort((a, b) => a[0].localeCompare(b[0]))
@@ -126,7 +129,7 @@
 			<button
 				type="button"
 				class="-mr-1 shrink-0 cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-				aria-label="Close span details"
+				aria-label={m.spans_close_details()}
 				onclick={onclose}><X class="h-4 w-4" /></button
 			>
 		{/if}
@@ -160,29 +163,29 @@
 		{/if}
 
 		<dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-			{#each fields as [label, value] (label)}
+			{#each fields as [key, label, value] (key)}
 				<dt class="text-muted-foreground">{label}</dt>
 				<dd
 					class="font-mono break-all select-text"
-					style={label === 'Status' && node.error ? `color: ${SPAN_ERROR_COLOR}` : ''}
+					style={key === 'status' && node.error ? `color: ${SPAN_ERROR_COLOR}` : ''}
 				>
 					{value}
 				</dd>
 			{/each}
-			<dt class="text-muted-foreground">Trace</dt>
+			<dt class="text-muted-foreground">{m.spans_col_trace()}</dt>
 			<dd class="flex min-w-0 items-center gap-1.5 font-mono">
 				{#if traceHref}
 					<a
 						class="truncate underline underline-offset-2"
 						{...{ href: resolveHref(traceHref) }}
-						title="Open the whole trace">{node.span.traceId}</a
+						title={m.spans_open_whole_trace()}>{node.span.traceId}</a
 					>
 				{:else}
 					<span class="truncate select-text">{node.span.traceId}</span>
 				{/if}
 				<CopyButton bare text={node.span.traceId} iconClass="h-3 w-3" class="shrink-0" />
 			</dd>
-			<dt class="text-muted-foreground">Span</dt>
+			<dt class="text-muted-foreground">{m.spans_col_span()}</dt>
 			<dd class="flex min-w-0 items-center gap-1.5 font-mono">
 				<span class="truncate select-text">{node.span.spanId}</span>
 				<CopyButton bare text={node.span.spanId} iconClass="h-3 w-3" class="shrink-0" />
@@ -196,7 +199,7 @@
 					<button
 						type="button"
 						class="-mx-1 flex w-[calc(100%+8px)] cursor-pointer items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-muted"
-						aria-label="Open the parent span, {parent.label}"
+						aria-label={m.spans_open_parent_aria({ label: parent.label })}
 						onclick={() => onpick(parent)}
 					>
 						<CornerLeftUp class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -207,8 +210,9 @@
 					<div
 						class="mt-2 mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
 					>
-						{node.children.length.toLocaleString()}
-						{node.children.length === 1 ? 'child' : 'children'}
+						{node.children.length === 1
+							? m.spans_children_one({ count: node.children.length.toLocaleString() })
+							: m.spans_children_many({ count: node.children.length.toLocaleString() })}
 					</div>
 					{#each node.children.slice(0, CHILD_LIMIT) as child (child.key)}
 						<button
@@ -221,7 +225,9 @@
 					{/each}
 					{#if node.children.length > CHILD_LIMIT}
 						<div class="py-1 text-[11px] text-muted-foreground">
-							+{(node.children.length - CHILD_LIMIT).toLocaleString()} more
+							{m.spans_children_more({
+								count: (node.children.length - CHILD_LIMIT).toLocaleString()
+							})}
 						</div>
 					{/if}
 				{/if}
@@ -230,14 +236,14 @@
 
 		<div class="mt-4 border-t border-border pt-3">
 			<div class="mb-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-				Attributes{attributes.length ? ` · ${attributes.length}` : ''}
+				{m.spans_attributes_title()}{attributes.length ? ` · ${attributes.length}` : ''}
 			</div>
 			{#if attributesMissing}
-				<p class="text-xs text-muted-foreground">Attributes could not be loaded for this span.</p>
+				<p class="text-xs text-muted-foreground">{m.spans_attributes_failed()}</p>
 			{:else if attributeState === 'loading' && !attributes.length}
-				<p class="text-xs text-muted-foreground">Loading attributes...</p>
+				<p class="text-xs text-muted-foreground">{m.spans_attributes_loading()}</p>
 			{:else if !attributes.length}
-				<p class="text-xs text-muted-foreground">This span has no attributes.</p>
+				<p class="text-xs text-muted-foreground">{m.spans_attributes_empty()}</p>
 			{/if}
 			<div class="flex flex-col gap-2">
 				{#each attributes as [key, value] (key)}
@@ -249,7 +255,7 @@
 						{#snippet chartItem()}
 							<DropdownMenu.Item onclick={() => chartValues(key)}>
 								<ChartLine class="h-4 w-4" />
-								Chart values
+								{m.spans_chart_values()}
 							</DropdownMenu.Item>
 						{/snippet}
 						<FilterOperatorMenu
@@ -258,8 +264,8 @@
 							options={keyOperatorOptions}
 							onSelect={(operator) => findSpans(key, value, operator)}
 							triggerClass="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-							triggerTitle="Find spans by this attribute"
-							triggerAriaLabel={`Find spans by ${key}`}
+							triggerTitle={m.spans_find_by_attr_title()}
+							triggerAriaLabel={m.spans_find_by_attr_aria({ key })}
 							extra={isNumericAttributeValue(value) ? chartItem : undefined}
 							side="bottom"
 							align="end"

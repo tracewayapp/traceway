@@ -7,6 +7,7 @@
 	import { getNow, luxonToCalendarDateTime } from '$lib/utils/formatters';
 	import { getTimezone } from '$lib/state/timezone.svelte';
 	import { presetGroups, type TimeRangePreset } from '$lib/utils/time-presets';
+	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
 		fromDate?: CalendarDate;
@@ -190,7 +191,9 @@
 	const displayLabel = $derived(() => {
 		if (selectedPreset && !showCustom) {
 			const preset = presetGroups.flat().find((p) => p.value === selectedPreset);
-			return preset ? `Last ${preset.label}` : 'Select time range';
+			return preset
+				? m.shell_time_range_last({ label: preset.label })
+				: m.shell_time_range_select();
 		}
 		// For custom selection, show date and time range (no prefix)
 		if (tempFromDateTime && tempToDateTime) {
@@ -200,7 +203,7 @@
 			const toTimeStr = formatTime12h(tempToDateTime);
 			return `${fromDateStr} ${fromTimeStr} – ${toDateStr} ${toTimeStr}`;
 		}
-		return 'Select time range';
+		return m.shell_time_range_select();
 	});
 
 	function formatDateShort(dt: CalendarDateTime): string {
@@ -397,7 +400,7 @@
 						: ''}"
 					onclick={toggleCustom}
 				>
-					<span>Set custom</span>
+					<span>{m.shell_time_range_set_custom()}</span>
 					<ChevronRight class="h-4 w-4 text-muted-foreground" />
 				</button>
 			</div>
@@ -407,10 +410,10 @@
 				<div class="min-w-[380px] p-5">
 					<div class="mb-3 flex items-center justify-between">
 						<span class="text-xs font-medium tracking-wide text-muted-foreground uppercase"
-							>Custom</span
+							>{m.shell_time_range_custom()}</span
 						>
 						<button class="text-xs text-primary hover:underline" onclick={resetToNow}>
-							Reset to now
+							{m.shell_time_range_reset_to_now()}
 						</button>
 					</div>
 
@@ -462,7 +465,7 @@
 
 					<!-- Apply button -->
 					<div class="flex justify-end pt-2">
-						<Button size="sm" onclick={applyAndClose}>Apply</Button>
+						<Button size="sm" onclick={applyAndClose}>{m.shell_apply()}</Button>
 					</div>
 				</div>
 			{/if}

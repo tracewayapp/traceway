@@ -7,6 +7,7 @@
 	import { authenticatedLandingPath, consumeSsoReturnTo, gotoHref } from '$lib/utils/navigation';
 	import { ErrorAlert } from '$lib/components/ui/error-alert';
 	import { LoadingCircle } from '$lib/components/ui/loading-circle';
+	import * as m from '$lib/paraglide/messages';
 
 	let error = $state('');
 
@@ -19,7 +20,7 @@
 		history.replaceState(null, '', window.location.pathname);
 
 		if (!token) {
-			error = 'Missing authentication token.';
+			error = m.auth_callback_missing_token();
 			setTimeout(() => gotoHref('/login?error=oauth_failed'), 1500);
 			return;
 		}
@@ -51,7 +52,7 @@
 			);
 		} catch {
 			authState.logout();
-			error = 'Failed to load your account. Please try logging in again.';
+			error = m.auth_callback_load_failed();
 			setTimeout(() => gotoHref('/login?error=oauth_failed'), 1500);
 		}
 	});

@@ -1,6 +1,7 @@
 // The start snippets of the browser and mobile SDKs: the project token in TRACEWAY_TOKEN (with the
 // framework's public prefix in browsers), and the server in TRACEWAY_URL / baseUrl only off Traceway Cloud, where
 // the SDKs default to it.
+import * as m from '$lib/paraglide/messages';
 import type { Framework } from '$lib/state/projects.svelte';
 import { selfHostedBaseUrl } from './connection-string';
 
@@ -19,21 +20,21 @@ export interface StartConfigFile {
 type BrowserEnv = {
 	file: string;
 	prefix: string;
-	description: string;
+	description: () => string;
 };
 
 const BROWSER_ENV: Partial<Record<Framework, BrowserEnv>> = {
-	react: { file: '.env', prefix: 'VITE_', description: 'Vite exposes VITE_ variables to the app.' },
-	vuejs: { file: '.env', prefix: 'VITE_', description: 'Vite exposes VITE_ variables to the app.' },
+	react: { file: '.env', prefix: 'VITE_', description: () => m.sdk_start_vite_env_desc() },
+	vuejs: { file: '.env', prefix: 'VITE_', description: () => m.sdk_start_vite_env_desc() },
 	jquery: {
 		file: '.env',
 		prefix: 'VITE_',
-		description: 'Vite exposes VITE_ variables to the app.'
+		description: () => m.sdk_start_vite_env_desc()
 	},
 	svelte: {
 		file: '.env',
 		prefix: 'PUBLIC_',
-		description: 'SvelteKit exposes PUBLIC_ variables through $env/static/public.'
+		description: () => m.sdk_start_svelte_env_desc()
 	}
 };
 
@@ -43,7 +44,7 @@ export type StartVariant = 'vite' | 'nextjs';
 const NEXTJS_ENV: BrowserEnv = {
 	file: '.env.local',
 	prefix: 'NEXT_PUBLIC_',
-	description: 'Next.js exposes NEXT_PUBLIC_ variables to the browser.'
+	description: () => m.sdk_start_nextjs_env_desc()
 };
 
 const REACT_VARIANTS: { id: StartVariant; label: string }[] = [
@@ -101,7 +102,7 @@ export function getStartConfigFiles(
 		return [
 			{
 				title: browser.file,
-				description: browser.description,
+				description: browser.description(),
 				code: envLines([
 					[`${browser.prefix}TRACEWAY_TOKEN`, value],
 					[`${browser.prefix}TRACEWAY_URL`, url]
@@ -117,7 +118,7 @@ export function getStartConfigFiles(
 			return [
 				{
 					title: '.env',
-					description: 'Keep it out of version control.',
+					description: m.sdk_start_flutter_env_desc(),
 					code: envLines([
 						['TRACEWAY_TOKEN', value],
 						['TRACEWAY_URL', url]
@@ -126,8 +127,8 @@ export function getStartConfigFiles(
 					secret: true
 				},
 				{
-					title: 'Run and build with it',
-					description: 'The values become compile-time constants for String.fromEnvironment.',
+					title: m.sdk_start_flutter_run_title(),
+					description: m.sdk_start_flutter_run_desc(),
 					code: 'flutter run --dart-define-from-file=.env\nflutter build apk --dart-define-from-file=.env',
 					language: 'bash',
 					secret: false
@@ -137,7 +138,7 @@ export function getStartConfigFiles(
 			return [
 				{
 					title: 'local.properties',
-					description: 'At the project root; Android Studio keeps it out of version control.',
+					description: m.sdk_start_android_local_props_desc(),
 					code: envLines([
 						['TRACEWAY_TOKEN', value],
 						['TRACEWAY_URL', url]
@@ -147,7 +148,7 @@ export function getStartConfigFiles(
 				},
 				{
 					title: 'app/build.gradle.kts',
-					description: 'Turns the values into BuildConfig fields.',
+					description: m.sdk_start_android_gradle_desc(),
 					code: androidBuildConfig(url !== null),
 					language: 'kotlin',
 					secret: false
@@ -157,8 +158,7 @@ export function getStartConfigFiles(
 			return [
 				{
 					title: 'Traceway.xcconfig',
-					description:
-						"Set it as the app target's configuration file, or #include it from yours. Keep it out of version control.",
+					description: m.sdk_start_ios_xcconfig_desc(),
 					code: [
 						'// "//" starts a comment here, so a URL is written as https:/$()/host.',
 						`TRACEWAY_TOKEN = ${value}`,
@@ -169,7 +169,7 @@ export function getStartConfigFiles(
 				},
 				{
 					title: 'Info.plist',
-					description: 'Passes the build settings to the app.',
+					description: m.sdk_start_ios_plist_desc(),
 					code: [
 						'<key>TracewayToken</key>',
 						'<string>$(TRACEWAY_TOKEN)</string>',
@@ -183,8 +183,7 @@ export function getStartConfigFiles(
 			return [
 				{
 					title: '.env.local',
-					description:
-						'Expo exposes EXPO_PUBLIC_ variables to the app. Without Expo, pass the same values from the configuration your app already has.',
+					description: m.sdk_start_rn_env_desc(),
 					code: envLines([
 						['EXPO_PUBLIC_TRACEWAY_TOKEN', value],
 						['EXPO_PUBLIC_TRACEWAY_URL', url]

@@ -204,6 +204,8 @@ func (o otelController) ExportTraces(c *gin.Context) {
 
 	convertMs := msSince(convertStart)
 
+	// Preparing the span insert encodes the spans, which store_ms has always counted.
+	insertStart := time.Now()
 	spanInsert := traceStore.spans(canonicalSpans)
 	if len(spanInsert.Rejected) > 0 {
 		rejected := make(map[shared.SpanOwner]bool, len(spanInsert.Rejected))
@@ -227,7 +229,6 @@ func (o otelController) ExportTraces(c *gin.Context) {
 	// Every write waits for its own async-insert flush, so they run at the same time rather than one after another.
 	// A failed write does not keep the others out: the retry stores the rows that did land a second time, as a retry
 	// already does for every projection, and span reads deduplicate.
-	insertStart := time.Now()
 	var droppedSpans []shared.SpanOwner
 	writes := []traceWrite{
 		{stage: "spans", table: "spans", run: func() (err error) { droppedSpans, err = spanInsert.Write(c); return err }},

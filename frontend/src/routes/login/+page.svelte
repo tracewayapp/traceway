@@ -19,9 +19,7 @@
 		oauth_failed: 'Sign-in failed. Please try again.',
 		oauth_no_email:
 			"We couldn't read an email address from that account. Please make sure it has a verified email and try again.",
-		invite_required: 'This server is invite-only. Ask an admin to invite you.',
-		oauth_email_unverified:
-			"Your sign-in provider didn't confirm this email address, so it can't be linked to the existing Traceway account. Sign in with your password, or ask your provider's admin to mark the email as verified."
+		invite_required: 'This server is invite-only. Ask an admin to invite you.'
 	};
 
 	let email = $state('');

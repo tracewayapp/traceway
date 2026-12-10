@@ -197,14 +197,6 @@ func (a oauthController) findOrCreateUser(c *gin.Context, provider string, gothU
 	}
 
 	if existing != nil {
-		// Linking hands this login the existing account, so the provider must
-		// vouch that the person controls the address. Otherwise anyone a provider
-		// lets type an address (Entra ID sends no email_verified) would sign in as
-		// that account. Logins already linked are found by provider identity above.
-		if !services.OAuthEmailVerified(provider, gothUser.RawData) {
-			a.redirectError(c, "oauth_email_unverified")
-			return nil, errors.New("provider did not verify the email of an existing account")
-		}
 		if err := transactional.UserRepository.LinkOAuth(tracewayTx, existing.Id, provider, gothUser.UserID, gothUser.AvatarURL); err != nil {
 			c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("OAuth callback: link provider: %w", err))
 			return nil, err

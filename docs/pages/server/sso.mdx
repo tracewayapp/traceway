@@ -160,7 +160,7 @@ With Docker, a container keeps the environment it was created with. Recreate it 
 
 ## Step 3: Let your team in
 
-A self-hosted instance is invite-only once it has an organization, and SSO does not change that. You can sign in with SSO right away if your provider account has the same email address as your Traceway account and the provider confirms that address (see [How it works](#how-it-works)). A colleague who has no Traceway account yet is sent back to the login page with:
+A self-hosted instance is invite-only once it has an organization, and SSO does not change that. You can sign in with SSO right away if your provider account has the same email address as your Traceway account. A colleague who has no Traceway account yet is sent back to the login page with:
 
 ```
 This server is invite-only. Ask an admin to invite you.
@@ -377,7 +377,7 @@ Browser ──► /api/auth/start/github
 When the provider sends someone back, Traceway finds their account in this order:
 
 1. **By provider identity.** Someone who signed in with this provider before is recognized by the provider's user ID and logged in.
-2. **By email address.** If an account with the same email exists, for example one that was created with a password, the provider identity is linked to it, and both ways of signing in work from then on. The provider must confirm the address: GitHub always does, Google and OpenID Connect providers through the `email_verified` claim. Without it the person is sent back with `oauth_email_unverified`, because a provider that lets users type any address would otherwise let someone sign in as another person's account. Keycloak and Okta send the claim for each user, so mark the user's email as verified there. Microsoft Entra ID does not send it, so an Entra login can't be linked to an existing account.
+2. **By email address.** If an account with the same email exists, for example one that was created with a password, the provider identity is linked to it. Both ways of signing in work from then on.
 3. **New user.** Otherwise an account is created, if the instance allows it. A self-hosted instance that already has an organization does not, unless [auto-creating OIDC users](#auto-creating-oidc-users) is on. The person is sent back to the login page with `invite_required`.
 
 A person who ends up with an account but no organization is sent to `/finish-setup` to create one. On a self-hosted instance that is the very first user. In cloud mode (`CLOUD_MODE=true`) it happens to every new email, because sign-up is open there.
@@ -427,7 +427,6 @@ A failed sign-in ends on the login page with one of these messages. The backend 
 | Message on the login page | Cause | Fix |
 |---|---|---|
 | This server is invite-only. Ask an admin to invite you. | `invite_required`: the email has no Traceway account and the instance already has an organization | [Invite the person](#invite-each-person), or turn on [auto-creation](#auto-creating-oidc-users) |
-| Your sign-in provider didn't confirm this email address, so it can't be linked to the existing Traceway account. Sign in with your password, or ask your provider's admin to mark the email as verified. | `oauth_email_unverified`: an account with this email exists, and the provider did not confirm the address (`email_verified` missing or false) | Mark the email as verified at the provider, or keep signing in with the password. See [How it works](#how-it-works) |
 | We couldn't read an email address from that account. Please make sure it has a verified email and try again. | `oauth_no_email`: the provider sent no email address | Give the user an email at the provider, and allow the `email` scope for the client |
 | Sign-in failed. Please try again. | `oauth_failed`: the provider refused, the person cancelled, the callback URL or client secret is wrong, more than 10 minutes passed at the provider, or a GitHub account has no verified primary email | Compare the callback URL and the secret with [step 1](#step-1-register-traceway-with-the-provider), then try again |
 

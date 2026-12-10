@@ -8,6 +8,7 @@ import { ProductCards } from "@/components/home/product-cards";
 import { AgentTiles } from "@/components/home/agent-tiles";
 import { ContributorWall } from "@/components/home/contributor-wall";
 import { CloudHosting } from "@/components/home/cloud-hosting";
+import { HomeFaq } from "@/components/home/home-faq";
 import { BandOrnaments, TopShade } from "@/components/band-decor";
 import { DISCORD_URL, GITHUB_URL } from "@/lib/links";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
@@ -105,6 +106,8 @@ export default function Home() {
         }
         description="On a 30-minute call we walk through the Traceway page behind each tool you run today."
       />
+
+      <HomeFaq />
     </main>
   );
 }

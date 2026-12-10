@@ -6,6 +6,18 @@ import { money, servicesPricing as pricing } from "@/lib/services-pricing";
 
 const { starter, premium } = pricing.cloud;
 
+// Answers taken from /product/dashboards, which says more about both.
+const PRODUCT_FAQ: FaqEntry[] = [
+  {
+    q: "Can Grafana query Traceway, and can I write PromQL?",
+    a: "Yes. Every project answers the Prometheus query API, so Grafana adds Traceway as a Prometheus data source with a read-only token, and Traceway dashboard widgets take PromQL too. Metrics still arrive over OpenTelemetry.",
+  },
+  {
+    q: "Is the Traceway dashboard available in Chinese?",
+    a: "Yes. The dashboard comes in English and Simplified Chinese (简体中文). Each person picks a language on the sign-in page or under Account, Preferences, and it follows their account to every browser.",
+  },
+];
+
 // Answers taken from /cloud, /services and the homepage's own sections, so the FAQ says nothing they don't.
 const HOSTING_FAQ: FaqEntry[] = [
   {
@@ -26,7 +38,7 @@ const HOSTING_FAQ: FaqEntry[] = [
   },
 ];
 
-const ITEMS = [...AI_CAN_SEE_FAQ, ...HOSTING_FAQ];
+const ITEMS = [...AI_CAN_SEE_FAQ, ...PRODUCT_FAQ, ...HOSTING_FAQ];
 
 // The questions people ask before they try Traceway, with FAQPage structured data for search.
 export function HomeFaq() {

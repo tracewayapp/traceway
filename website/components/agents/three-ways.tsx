@@ -11,6 +11,7 @@ const WAYS = [
     command: "claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp",
     after: "# then claude mcp login traceway --no-browser",
     when: "Your client speaks MCP and you want nothing installed.",
+    cta: "See the MCP server",
   },
   {
     name: "Agent skills",
@@ -18,6 +19,7 @@ const WAYS = [
     command: "npx skills add tracewayapp/skills --all",
     after: "# then type /traceway in your agent",
     when: "You want the setup and debugging playbooks on top of the CLI.",
+    cta: "See the agent skills",
   },
   {
     name: "CLI",
@@ -25,10 +27,12 @@ const WAYS = [
     command: "curl -fsSL https://cli.tracewayapp.com/install.sh | sh",
     after: "# then traceway login",
     when: "Scripts and CI read JSON, and people get tables.",
+    cta: "See the CLI",
   },
 ];
 
 // The three ways an agent connects (MCP, skills, CLI), each card topped by its real one-line setup.
+// The card's button stretches over the whole card, so a click anywhere but Copy opens the page.
 export function ThreeWays() {
   return (
     <section className="py-20 md:py-24">
@@ -46,7 +50,7 @@ export function ThreeWays() {
           {WAYS.map((w) => (
             <div
               key={w.name}
-              className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-hair-2 bg-ink-0"
+              className="group relative flex min-w-0 flex-col overflow-hidden rounded-2xl border border-hair-2 bg-ink-0 transition-[border-color,transform] hover:-translate-y-0.5 hover:border-fg-3"
               style={{ boxShadow: "0 1px 2px rgba(10,14,24,0.04), 0 16px 36px -22px rgba(10,14,24,0.22)" }}
             >
               <div className="term flex min-h-[168px] flex-col" style={{ borderRadius: 0, border: 0 }}>
@@ -67,16 +71,15 @@ export function ThreeWays() {
                 </div>
               </div>
               <div className="flex flex-1 flex-col px-5 pb-6 pt-5 sm:px-6">
-                <h3 className="text-[19px] font-semibold tracking-[-0.01em]">
-                  <Link href={w.href} className="group inline-flex items-center gap-2 text-fg-0">
-                    {w.name}
-                    <ArrowRight
-                      className="size-4 text-fg-3 opacity-0 transition group-hover:translate-x-0.5 group-hover:opacity-100"
-                      aria-hidden
-                    />
-                  </Link>
-                </h3>
-                <p className="mt-2 text-[14.5px] leading-relaxed text-fg-1">{w.when}</p>
+                <h3 className="text-[19px] font-semibold tracking-[-0.01em] text-fg-0">{w.name}</h3>
+                <p className="mb-5 mt-2 text-[14.5px] leading-relaxed text-fg-1">{w.when}</p>
+                <Link
+                  href={w.href}
+                  className="btn btn-ghost btn-sm mt-auto self-start after:absolute after:inset-0 after:content-[''] group-hover:bg-ink-3"
+                >
+                  {w.cta}
+                  <ArrowRight className="size-3.5 transition group-hover:translate-x-0.5" aria-hidden />
+                </Link>
               </div>
             </div>
           ))}

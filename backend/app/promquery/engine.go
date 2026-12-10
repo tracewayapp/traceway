@@ -38,8 +38,16 @@ var (
 	promParser = parser.NewParser(parser.Options{})
 )
 
+// MaxQueryLength bounds the text of a query. Parsing time grows with the square
+// of a query's nesting and runs before the query's deadline, so a long query of
+// nested parentheses could otherwise hold a CPU for minutes.
+const MaxQueryLength = 16 << 10
+
 // ParseExpr parses a query the way the engine does.
 func ParseExpr(query string) (parser.Expr, error) {
+	if len(query) > MaxQueryLength {
+		return nil, fmt.Errorf("the query is %d bytes long; a query may be at most %d", len(query), MaxQueryLength)
+	}
 	return promParser.ParseExpr(query)
 }
 
@@ -114,7 +122,7 @@ type Result struct {
 // Run evaluates a query and hands the result to consume, which must not keep it:
 // the engine reuses the memory of a result once Run returns.
 func Run(ctx context.Context, req Request, consume func(Result) error) error {
-	expr, err := promParser.ParseExpr(req.Query)
+	expr, err := ParseExpr(req.Query)
 	if err != nil {
 		return &Error{ErrorBadData, err}
 	}
@@ -389,6 +397,9 @@ func LabelValues(ctx context.Context, req SeriesRequest, name string) ([]string,
 
 // ParseMatchers parses one match[] selector.
 func ParseMatchers(selector string) ([]*labels.Matcher, error) {
+	if len(selector) > MaxQueryLength {
+		return nil, &Error{ErrorBadData, fmt.Errorf("the selector is %d bytes long; a selector may be at most %d", len(selector), MaxQueryLength)}
+	}
 	ms, err := promParser.ParseMetricSelector(selector)
 	if err != nil {
 		return nil, &Error{ErrorBadData, err}

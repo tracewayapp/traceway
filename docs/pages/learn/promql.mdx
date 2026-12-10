@@ -94,6 +94,7 @@ On an instance that stores telemetry in ClickHouse, the raw points are kept for 
 | Limit | Value | Response |
 | --- | --- | --- |
 | Time per query | 30 seconds | `503`, error type `timeout` |
+| Length of a query or `match[]` selector | 16 KB | `400` |
 | Range of a query | 731 days | `400` |
 | Points per series of a range query | 11,000 | `400` |
 | Metrics one selector matches | 200 | `422`, error type `execution` |

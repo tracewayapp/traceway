@@ -50,9 +50,12 @@ var variableRe = regexp.MustCompile(`\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*`)
 // query that still holds a $ uses a variable Traceway does not have, such as a
 // Grafana template variable.
 func ParseDashboardQuery(query string) (parser.Expr, error) {
+	if len(query) > MaxQueryLength {
+		return nil, fmt.Errorf("the query is %d bytes long; a query may be at most %d", len(query), MaxQueryLength)
+	}
 	expanded := ExpandVariables(query, time.Minute, time.Hour)
 	if v := variableRe.FindString(expanded); v != "" {
 		return nil, fmt.Errorf("$%s is not a variable a dashboard has; use $__interval, $__rate_interval or $__range", strings.TrimLeft(v, "${["))
 	}
-	return promParser.ParseExpr(expanded)
+	return ParseExpr(expanded)
 }

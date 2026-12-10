@@ -24,3 +24,20 @@ func TestParseDashboardQueryRejectsTemplateVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestALongQueryIsRefusedBeforeItIsParsed(t *testing.T) {
+	nested := strings.Repeat("(", MaxQueryLength) + "1" + strings.Repeat(")", MaxQueryLength)
+	start := time.Now()
+	if _, err := ParseDashboardQuery(nested); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := ParseExpr(nested); err == nil {
+		t.Fatal("ParseExpr must refuse it too")
+	}
+	if _, err := ParseMatchers(`{a="` + strings.Repeat("x", MaxQueryLength) + `"}`); err == nil {
+		t.Fatal("ParseMatchers must refuse it too")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("refusing took %s", elapsed)
+	}
+}

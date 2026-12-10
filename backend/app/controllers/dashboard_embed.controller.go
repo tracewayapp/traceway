@@ -315,6 +315,11 @@ func embedWidgetQuery(widget models.DashboardWidget, view services.DashboardEmbe
 	}
 	for i := range req.Queries {
 		q := &req.Queries[i]
+		if q.Type == MetricSourcePromQL {
+			// The dashboard page sends a PromQL source with the scope filters only;
+			// its matchers are its filters.
+			q.TagFilters = nil
+		}
 		if q.TagFilters == nil && len(view.TagFilters) > 0 {
 			q.TagFilters = make(map[string]string)
 		}

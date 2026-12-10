@@ -65,6 +65,7 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 	}
 
 	series := make(map[string][]models.TimeSeriesPoint)
+	seriesLabels := make(map[string]labels.Labels)
 	var problem string
 	err := promquery.Run(ctx, preq, func(res promquery.Result) error {
 		switch v := res.Value.(type) {
@@ -82,7 +83,9 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 				for i, p := range s.Floats {
 					points[i] = models.TimeSeriesPoint{Timestamp: time.UnixMilli(p.T).UTC(), Value: p.F}
 				}
-				series[promSeriesKey(s.Metric)] = points
+				key := promSeriesKey(s.Metric)
+				series[key] = points
+				seriesLabels[key] = s.Metric.Copy()
 			}
 		case promql.Vector:
 			for _, s := range v {
@@ -90,7 +93,9 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 					problem = histogramResultProblem
 					return nil
 				}
-				series[promSeriesKey(s.Metric)] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(s.T).UTC(), Value: s.F}}
+				key := promSeriesKey(s.Metric)
+				series[key] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(s.T).UTC(), Value: s.F}}
+				seriesLabels[key] = s.Metric.Copy()
 			}
 		case promql.Scalar:
 			series["__all__"] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(v.T).UTC(), Value: v.V}}
@@ -131,7 +136,54 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 		}
 		truncated = true
 	}
+	if req.hideQueryText {
+		series = keyByVaryingLabels(series, seriesLabels)
+	}
 	return series, truncated, 0, "", nil
+}
+
+// keyByVaryingLabels names each series by the labels whose values differ between
+// the series, for a viewer who must not see the query: a label every series
+// shares is one the query's matchers pinned, such as account="acme", and naming
+// it would show the saved filter. A metric source shows only its group-by values
+// for the same reason.
+func keyByVaryingLabels(series map[string][]models.TimeSeriesPoint, lsets map[string]labels.Labels) map[string][]models.TimeSeriesPoint {
+	if len(series) == 0 {
+		return series
+	}
+	values := map[string]map[string]bool{}
+	for key := range series {
+		lsets[key].Range(func(l labels.Label) {
+			if values[l.Name] == nil {
+				values[l.Name] = map[string]bool{}
+			}
+			values[l.Name][l.Value] = true
+		})
+	}
+	varying := map[string]bool{}
+	for name, vals := range values {
+		// A label missing from some series varies too.
+		present := 0
+		for key := range series {
+			if lsets[key].Has(name) {
+				present++
+			}
+		}
+		if len(vals) > 1 || present < len(series) {
+			varying[name] = true
+		}
+	}
+	out := make(map[string][]models.TimeSeriesPoint, len(series))
+	for key, points := range series {
+		b := labels.NewBuilder(lsets[key])
+		lsets[key].Range(func(l labels.Label) {
+			if !varying[l.Name] {
+				b.Del(l.Name)
+			}
+		})
+		out[promSeriesKey(b.Labels())] = points
+	}
+	return out
 }
 
 // truncateUnix aligns a time to the interval counted from the Unix epoch, as the

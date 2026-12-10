@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
@@ -336,5 +337,56 @@ func TestEmbeddedDashboardReadsAreRateLimited(t *testing.T) {
 		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
 			t.Fatalf("GET %s past the limit: %d", tc.path, rec.Code)
 		}
+	}
+}
+
+func TestEmbedPromQLSourceIgnoresStoredTagFilters(t *testing.T) {
+	view := services.DashboardEmbedView{TagFilters: map[string]string{"account": "one"}}
+	widget := models.DashboardWidget{WidgetType: "line_chart", Config: json.RawMessage(`{"sources":[{"type":"promql","query":"sum(x)","tagFilters":{"state":"paid"}}]}`)}
+	req, err := embedWidgetQuery(widget, view)
+	if err != nil || len(req.Queries) != 1 || req.Queries[0].TagFilters["state"] != "" || req.Queries[0].TagFilters["account"] != "one" {
+		t.Fatalf("the dashboard page sends a PromQL source with the scope filters only: %+v (%v)", req, err)
+	}
+}
+
+func TestSharedPromQLSeriesAreNamedByTheLabelsThatVary(t *testing.T) {
+	series := map[string][]models.TimeSeriesPoint{}
+	lsets := map[string]labels.Labels{}
+	for _, lset := range []labels.Labels{
+		labels.FromStrings("__name__", "http_requests", "account", "acme", "host", "a"),
+		labels.FromStrings("__name__", "http_requests", "account", "acme", "host", "b", "zone", "eu"),
+	} {
+		key := promSeriesKey(lset)
+		series[key] = []models.TimeSeriesPoint{{Value: 1}}
+		lsets[key] = lset
+	}
+	got := keyByVaryingLabels(series, lsets)
+	if _, ok := got[`{host="a"}`]; !ok || len(got) != 2 {
+		t.Fatalf("got %v", got)
+	}
+	if _, ok := got[`{host="b", zone="eu"}`]; !ok {
+		t.Fatalf("got %v", got)
+	}
+	one := map[string][]models.TimeSeriesPoint{promSeriesKey(lsets[`{__name__="http_requests", account="acme", host="a"}`]): {{Value: 1}}}
+	if got := keyByVaryingLabels(one, lsets); got["__all__"] == nil {
+		t.Fatalf("a single series shows none of its labels: %v", got)
+	}
+}
+
+func TestChangingAWidgetTypeChecksItsStoredSources(t *testing.T) {
+	f := setupAgentFixture(t)
+	_, _, session := f.member(t, "widget-editor@example.com", "user")
+	doc := json.RawMessage(`{"schemaVersion":1,"name":"PromQL","widgets":[{"id":"rate","title":"Rate","widgetType":"line_chart","config":{"sources":[{"type":"promql","query":"sum(up)"}]}}]}`)
+	rec := f.do(t, session, http.MethodPost, "/api/dashboards/import?projectId="+f.project.Id.String(), map[string]any{"data": doc})
+	var imported struct{ Dashboards []DashboardListItem }
+	if err := json.Unmarshal(rec.Body.Bytes(), &imported); rec.Code != 201 || err != nil || len(imported.Dashboards) != 1 {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body)
+	}
+	path := "/api/dashboards/" + itoa(imported.Dashboards[0].Id) + "/widgets/rate?projectId=" + f.project.Id.String()
+	if rec := f.do(t, session, http.MethodPut, path, map[string]any{"title": "Rate", "widgetType": "rating_bar"}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "metric sources only") {
+		t.Fatalf("a rating bar must not keep a PromQL source: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(t, session, http.MethodPut, path, map[string]any{"title": "Renamed", "widgetType": "line_chart"}); rec.Code != http.StatusOK {
+		t.Fatalf("a rename keeps the type: %d %s", rec.Code, rec.Body)
 	}
 }

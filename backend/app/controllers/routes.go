@@ -109,7 +109,7 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.GET("/metrics/discover/org", middleware.UseAppAuth, MetricQueryController.DiscoverOrg)
 	router.PUT("/metrics/registry", middleware.UseAppAuth, middleware.RequireProjectAccess, middleware.RequireWriteAccess, MetricQueryController.UpdateRegistry)
 
-	prometheus := router.Group("/prometheus/:projectId/api/v1", middleware.PrometheusBasicAuth, middleware.UseAppAuth, middleware.RequireProjectAccess)
+	prometheus := router.Group("/prometheus/:projectId/api/v1", middleware.PrometheusErrors, middleware.PrometheusBasicAuth, middleware.UseAppAuth, middleware.RequireProjectAccess)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		prometheus.Handle(method, "/query", PrometheusAPIController.Query)
 		prometheus.Handle(method, "/query_range", PrometheusAPIController.QueryRange)

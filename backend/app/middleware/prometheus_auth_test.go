@@ -52,3 +52,33 @@ func TestExtractProjectIdPrefersThePath(t *testing.T) {
 		t.Fatalf("query: got %s", got)
 	}
 }
+
+func TestPrometheusErrorsWrapsMiddlewareErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	group := router.Group("/p", PrometheusErrors)
+	group.GET("/unauthorized", func(c *gin.Context) { c.AbortWithStatus(http.StatusUnauthorized) })
+	group.GET("/forbidden", func(c *gin.Context) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+	})
+	group.GET("/own", func(c *gin.Context) {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "errorType": "bad_data", "error": "parse error"})
+	})
+	group.GET("/ok", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "success"}) })
+
+	for path, want := range map[string]struct {
+		status int
+		body   string
+	}{
+		"/p/unauthorized": {401, `{"error":"Unauthorized","errorType":"unauthorized","status":"error"}`},
+		"/p/forbidden":    {403, `{"error":"Access denied","errorType":"forbidden","status":"error"}`},
+		"/p/own":          {400, `{"error":"parse error","errorType":"bad_data","status":"error"}`},
+		"/p/ok":           {200, `{"status":"success"}`},
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want.status || w.Body.String() != want.body {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+}

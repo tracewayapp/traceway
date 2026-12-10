@@ -148,10 +148,10 @@ One span per provider request, started before the request and ended when the res
 | `gen_ai.response.model` | The model that answered | From the response |
 | `gen_ai.response.id` | The provider's response id | Kept in the trace's attribute list, useful for support tickets |
 | `gen_ai.response.finish_reasons` | String array, e.g. `["stop"]`, `["tool_calls"]` | |
-| `gen_ai.usage.input_tokens` | Integer, including cached tokens | Anthropic reports cache reads and cache writes separately from `input_tokens`: add all three |
-| `gen_ai.usage.output_tokens` | Integer | |
+| `gen_ai.usage.input_tokens` | Integer, including cached tokens | Anthropic reports cache reads and cache writes separately from `input_tokens`: add all three. The older `gen_ai.usage.prompt_tokens` is read too |
+| `gen_ai.usage.output_tokens` | Integer | The older `gen_ai.usage.completion_tokens` is read too |
 | `gen_ai.usage.cache_read.input_tokens` | Integer, when the provider reports cache reads | `gen_ai.usage.input_tokens.cached` is read too |
-| `gen_ai.usage.reasoning.output_tokens` | Integer, when the provider reports reasoning tokens | `gen_ai.usage.output_tokens.reasoning` is read too |
+| `gen_ai.usage.reasoning.output_tokens` | Integer, when the provider reports reasoning tokens | `gen_ai.usage.output_tokens.reasoning` and `gen_ai.usage.reasoning_tokens` are read too |
 | `gen_ai.usage.input_cost` / `gen_ai.usage.output_cost` | Doubles, USD | From your price map |
 | `trace.name` | Stable feature or agent name | No ids, no model names, no timestamps |
 | `gen_ai.conversation.id` | The app's own chat or thread id | Only when the call belongs to a conversation. Never invent one per request: without it Traceway falls back to `session.id` on the span or resource, then to the trace id. |

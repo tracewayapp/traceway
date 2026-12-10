@@ -34,7 +34,7 @@ var PrometheusAPIController = prometheusAPIController{}
 
 // prometheusCompatibleVersion is the Prometheus release whose engine evaluates the
 // queries. Grafana reads it from buildinfo to decide which features to offer.
-const prometheusCompatibleVersion = "3.11.3"
+const prometheusCompatibleVersion = "3.16.0"
 
 // The default range of the metadata endpoints when a client sends none.
 const prometheusDefaultMetadataRange = 24 * time.Hour

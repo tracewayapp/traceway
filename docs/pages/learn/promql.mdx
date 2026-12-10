@@ -5,7 +5,7 @@ description: "Query Traceway metrics with PromQL: connect Grafana as a Prometheu
 
 # PromQL and Grafana
 
-Traceway is PromQL compatible. It evaluates [PromQL](https://prometheus.io/docs/prometheus/latest/querying/basics/) over the [metrics](/learn/metrics) of a project with the query engine of Prometheus 3.11. You can use it in two places:
+Traceway is PromQL compatible. It evaluates [PromQL](https://prometheus.io/docs/prometheus/latest/querying/basics/) over the [metrics](/learn/metrics) of a project with the query engine of Prometheus 3.16. You can use it in two places:
 
 - **The Prometheus HTTP API.** Every project answers the read side of the Prometheus API, so Grafana, or any other tool that speaks to Prometheus, can use Traceway as its data source.
 - **Dashboard widgets.** A widget source can be a PromQL query instead of a metric and an aggregation, for ratios, sums across metrics and anything else one metric cannot chart on its own.

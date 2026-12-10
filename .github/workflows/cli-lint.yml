@@ -61,7 +61,7 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.13.1
+          version: v2.15.0
           working-directory: cli
 
       # .golangci.yml lints the read build; the write build's files
@@ -69,7 +69,7 @@ jobs:
       - name: Lint (write build)
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.13.1
+          version: v2.15.0
           working-directory: cli
           args: --build-tags write
 

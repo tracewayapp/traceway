@@ -264,7 +264,7 @@ Traceway supports both OpenTelemetry GenAI and OpenInference over OTLP/HTTP. Mod
 
 | Directory   | What it is                                                                                      |
 | ----------- | ----------------------------------------------------------------------------------------------- |
-| `backend/`  | Go 1.26 and Gin: OTLP ingest, REST API, notifications, migrations                               |
+| `backend/`  | Go 1.27 and Gin: OTLP ingest, REST API, notifications, migrations                               |
 | `frontend/` | SvelteKit 2 and Svelte 5 dashboard                                                              |
 | `cli/`      | The `traceway` command line, built for agents                                                   |
 | `skills/`   | Agent skills for Claude Code, Cursor, Codex and any `SKILL.md`-compatible agent                 |

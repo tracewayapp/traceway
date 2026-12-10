@@ -129,7 +129,7 @@ func Run(ctx context.Context, req Request, consume func(Result) error) error {
 		lookback = max(req.LookbackDelta, 2*time.Duration(step)*time.Second)
 	}
 	q := &queryable{store: store, projectId: req.ProjectId, step: step, counters: req.Counters, refs: referencedNames(expr)}
-	opts := promql.NewPrometheusQueryOpts(false, lookback)
+	opts := promql.NewPrometheusQueryOpts(false, lookback, nil)
 
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()

@@ -24,7 +24,7 @@ RUN npm run build
 # ==============================================================================
 # Stage 2: Build Backend with embedded frontend
 # ==============================================================================
-FROM golang:1.26.11-alpine AS backend-builder
+FROM golang:1.27.5-alpine AS backend-builder
 
 WORKDIR /app/backend
 

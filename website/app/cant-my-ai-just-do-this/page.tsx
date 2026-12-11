@@ -104,7 +104,7 @@ export default function CantMyAiJustDoThisPage() {
       <CobaltCall
         title={
           <>
-            AI can fix it. <em>Traceway lets it see.</em>
+            AI can fix it. <em>Traceway turns the lights on.</em>
           </>
         }
       />

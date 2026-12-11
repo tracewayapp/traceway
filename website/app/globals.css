@@ -398,6 +398,58 @@
     }
   }
 
+  /* The services page's consulting steps: the stair's arrows, laid out as one row.
+     Stacked below 1024px with a down arrow above each step; from 1024px four
+     columns, each joined to the one before by an arched arrow in the 56px gap. */
+  .step-row {
+    display: grid;
+    gap: 44px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .step-row-item {
+    position: relative;
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    min-width: 0;
+  }
+  .step-row-arrow {
+    position: absolute;
+    overflow: visible;
+    fill: none;
+    stroke: var(--blue-deep);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .step-row-arrow-down {
+    left: 0;
+    bottom: calc(100% + 8px);
+    width: 16px;
+    height: 30px;
+  }
+  .step-row-arrow-curve {
+    display: none;
+  }
+  @media (min-width: 1024px) {
+    .step-row {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 56px;
+    }
+    .step-row-arrow-down {
+      display: none;
+    }
+    .step-row-arrow-curve {
+      display: block;
+      right: calc(100% + 6px);
+      top: 0;
+      width: 44px;
+      height: 32px;
+    }
+  }
+
   /* Cobalt band: the "book a call" close, in the sales deck's cobalt. White on
      #1f4fe0 is 6.5:1; 80% white (--fg-2) is the faintest text that still
      clears 4.5:1, so nothing inside goes below it. */

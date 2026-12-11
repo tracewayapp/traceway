@@ -4,9 +4,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { AuroraBackground } from "@/components/aurora-background";
 import { CobaltCall } from "@/components/cobalt-call";
 import { FaqList } from "@/components/faq-list";
-import { FeatureRow } from "@/components/feature-row";
 import { SectionHead } from "@/components/section-head";
-import { Terminal } from "@/components/terminal";
 import { GITHUB_URL } from "@/lib/links";
 import { money, servicesPricing as pricing } from "@/lib/services-pricing";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
@@ -116,17 +114,14 @@ const CHORES: Chore[] = [
   },
 ];
 
-const SELF_HOST_REASONS = [
-  "Your data can’t leave your network.",
-  "You want no ingest limits.",
-];
-
 const STEPS = [
   { title: "Intro call", what: "30 minutes on your stack. You leave with a quote." },
   { title: "Analysis", what: "We map your architecture and how you handle incidents." },
   { title: "Plan", what: "What to cover first, who gets paged, where it runs." },
   { title: "Rollout", what: "We work alongside your team until it’s running." },
 ];
+
+const CALL_POINTS = ["We go through your stack.", "You leave with a quote for the project.", "Everything after it runs under NDA."];
 
 function isExternal(href: string) {
   return href.startsWith("http");
@@ -175,35 +170,147 @@ function OfferCard({ offer }: { offer: Offer }) {
   );
 }
 
+function BookingCard() {
+  return (
+    <div className="band-light rounded-[16px] p-7 shadow-[0_30px_80px_rgba(0,0,0,0.45)] md:p-8">
+      <h2 className="text-[24px] font-semibold leading-tight tracking-tight text-[color:var(--fg-0)]">
+        Start with a 30-minute call
+      </h2>
+      <p className="mt-1 text-[14px] text-[color:var(--fg-2)]">with the people who build Traceway</p>
+      <ul className="mt-5 grid gap-2.5">
+        {CALL_POINTS.map((point) => (
+          <li key={point} className="grid grid-cols-[20px_1fr] gap-2.5 text-[16px] leading-snug text-[color:var(--fg-1)]">
+            <Check className="mt-0.5 h-[18px] w-[18px] text-[color:var(--ok)]" strokeWidth={2.5} aria-hidden />
+            <span>{point}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-5 flex justify-between gap-4 border-t border-[color:var(--hair-2)] pt-4 text-[15px] text-[color:var(--fg-1)]">
+        <span>One project, 30 to 60 days</span>
+        <b className="font-semibold text-[color:var(--fg-0)]">Scoped to you</b>
+      </div>
+      <a
+        href={pricing.bookingUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="btn mt-6 bg-[color:var(--cobalt)] text-white hover:bg-[#1a43c2]"
+      >
+        Book a 30-minute call <ArrowRight className="h-4 w-4" />
+      </a>
+    </div>
+  );
+}
+
+// What each consulting step leaves you with, drawn as a small card under it.
+function StepCard({ index }: { index: number }) {
+  const rows = [
+    null,
+    ["Your architecture", "Your incident process"],
+    ["What to cover first", "Who gets paged", "Where it runs"],
+    null,
+  ][index];
+  return (
+    <div className="rounded-[16px] border border-[color:var(--hair)] bg-[color:var(--ink-0)] p-3 shadow-[0_16px_40px_rgba(10,14,24,0.08)]">
+      {index === 0 ? (
+        <div className="rounded-[10px] border-2 border-[color:var(--blue-deep)] bg-[#e4eafc] p-3.5 text-[15px] leading-snug">
+          <b className="font-semibold text-[color:var(--fg-0)]">A 30-minute call</b>
+          <br />
+          <span className="text-[color:var(--fg-1)]">with the people who build Traceway</span>
+        </div>
+      ) : rows ? (
+        <ul className="rounded-[10px] border border-[color:var(--hair-2)] text-[15px] text-[color:var(--fg-0)]">
+          {rows.map((row) => (
+            <li key={row} className="border-b border-[color:var(--hair-2)] px-3.5 py-3 last:border-b-0">
+              {row}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="flex items-center justify-between gap-2.5 rounded-[10px] border border-[color:var(--hair-2)] p-3.5 text-[15px] text-[color:var(--fg-0)]">
+          <span>Side by side</span>
+          <span className="rounded-full bg-[#e3f6ee] px-2.5 py-1 font-mono text-[12px] text-[#0a7a55]">under NDA</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RolloutSteps() {
+  return (
+    <ol className="step-row">
+      {STEPS.map((step, index) => (
+        <li key={step.title} className="step-row-item">
+          {index > 0 && (
+            <>
+              <svg className="step-row-arrow step-row-arrow-curve" viewBox="0 0 56 40" aria-hidden="true">
+                <path d="M3 30C14 4 38 2 50 20" />
+                <path d="M39 16 51 22 53 9" />
+              </svg>
+              <svg className="step-row-arrow step-row-arrow-down" viewBox="0 0 16 30" aria-hidden="true">
+                <path d="M8 1v27" />
+                <path d="M2.5 22.5 8 28.5l5.5-6" />
+              </svg>
+            </>
+          )}
+          <p className="text-[18px] leading-snug">
+            <b className="font-semibold text-[color:var(--fg-0)]">{step.title}</b>
+            <br />
+            <span className="text-[16px] text-[color:var(--fg-2)]">{step.what}</span>
+          </p>
+          <StepCard index={index} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// Self-hosted on white, Cloud on black: one row per job a self-hosting team takes on.
 function ChoreTable() {
   return (
     <div>
-      <div className="hidden grid-cols-[180px_1fr_200px] gap-8 pb-3 text-[14px] font-semibold text-[color:var(--fg-2)] md:grid">
+      <div className="hidden md:grid md:grid-cols-[180px_minmax(0,1fr)_minmax(0,0.8fr)]">
         <span />
-        <span>Self-hosted</span>
-        <span>Cloud</span>
+        <span className="rounded-tl-[16px] bg-white px-6 pt-5 pb-3 font-mono text-[13px] text-[color:var(--fg-2)]">
+          When you self-host
+        </span>
+        <span className="rounded-tr-[16px] bg-[#0a0d14] px-6 pt-5 pb-3 font-mono text-[13px] text-[#9fb4ff]">
+          On Traceway Cloud
+        </span>
       </div>
-      <ol className="border-t border-[color:var(--hair-2)]">
-        {CHORES.map((chore) => (
-          <li
-            key={chore.job}
-            className="grid grid-cols-[1fr_auto] items-baseline gap-x-6 gap-y-1 border-b border-[color:var(--hair-2)] py-5 md:grid-cols-[180px_1fr_240px] md:gap-8"
-          >
-            <h3 className="text-[18px] font-semibold text-[color:var(--fg-0)]">{chore.job}</h3>
-            <a
-              href={chore.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="order-3 col-span-2 text-[17px] text-[color:var(--fg-1)] underline decoration-[color:var(--hair-2)] underline-offset-4 hover:decoration-[color:var(--fg-2)] md:order-none md:col-span-1"
+      <ol className="grid gap-4 md:gap-0">
+        {CHORES.map((chore, index) => {
+          const last = index === CHORES.length - 1;
+          return (
+            <li
+              key={chore.job}
+              className="grid overflow-hidden rounded-[14px] md:grid-cols-[180px_minmax(0,1fr)_minmax(0,0.8fr)] md:overflow-visible md:rounded-none"
             >
-              {chore.selfHosted}
-            </a>
-            <p className="flex items-center gap-2 text-[17px] font-semibold text-[color:var(--fg-0)]">
-              <Check className="h-[18px] w-[18px] shrink-0 text-[color:var(--ok)]" strokeWidth={2.5} aria-hidden />
-              {chore.cloud}
-            </p>
-          </li>
-        ))}
+              <h3 className="bg-white px-5 pt-4 text-[17px] font-semibold text-[color:var(--fg-0)] md:bg-transparent md:px-0 md:py-5">
+                {chore.job}
+              </h3>
+              <a
+                href={chore.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn(
+                  "bg-white px-5 pt-1 pb-4 text-[16px] text-[color:var(--fg-1)] underline decoration-[color:var(--hair-2)] underline-offset-4 hover:decoration-[color:var(--fg-2)] md:border-t md:border-[color:var(--hair)] md:px-6 md:py-5",
+                  last && "md:rounded-bl-[16px]",
+                )}
+              >
+                {chore.selfHosted}
+              </a>
+              <p
+                className={cn(
+                  "flex items-center gap-2.5 bg-[#0a0d14] px-5 py-4 text-[16px] font-semibold text-white md:border-t md:border-white/10 md:px-6 md:py-5",
+                  last && "md:rounded-br-[16px]",
+                )}
+              >
+                <Check className="h-4 w-4 shrink-0 text-[#22e0a8]" strokeWidth={3} aria-hidden />
+                {chore.cloud}
+              </p>
+            </li>
+          );
+        })}
       </ol>
     </div>
   );
@@ -217,17 +324,25 @@ export default function ServicesPage() {
 
   return (
     <main className="relative">
-      <section className="hero hero-product relative">
+      <section className="hero relative">
         <AuroraBackground variant="hero" />
-        <div className="wrap relative z-10">
-          <h1 className="max-w-4xl">
-            Run it yourself, <em>or let us.</em>
+        <div className="wrap relative z-10 grid items-center gap-12 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-14">
+          <h1 className="text-[clamp(48px,7.4vw,100px)] leading-[0.96] tracking-[-0.045em]">
+            We roll Traceway out <em>with your team.</em>
           </h1>
-          <p className="hero-sub">Traceway is open source. Self-hosting costs nothing but your time.</p>
+          <BookingCard />
         </div>
       </section>
 
-      <section id="offers" className="wrap pb-20">
+      <section id="offers" className="wrap pt-10 pb-24">
+        <SectionHead
+          title={
+            <>
+              Run it yourself, <em>or let us.</em>
+            </>
+          }
+          description="Traceway is open source. Self-hosting costs nothing but your time."
+        />
         <div className="grid items-stretch gap-5 lg:grid-cols-3">
           {OFFERS.map((offer) => (
             <OfferCard key={offer.name} offer={offer} />
@@ -236,7 +351,21 @@ export default function ServicesPage() {
       </section>
 
       <div className="band-light">
-        <section id="self-hosted-vs-cloud" className="wrap pt-20 pb-10">
+        <section id="consulting" className="wrap py-20 md:py-28">
+          <SectionHead
+            className="mb-14"
+            title={
+              <>
+                Consulting goes from the first call to a running rollout <em>in 30 to 60 days.</em>
+              </>
+            }
+          />
+          <RolloutSteps />
+        </section>
+      </div>
+
+      <div className="band-light" style={{ background: "var(--ink-2)" }}>
+        <section id="self-hosted-vs-cloud" className="wrap py-20 md:py-28">
           <SectionHead
             title={
               <>
@@ -245,76 +374,14 @@ export default function ServicesPage() {
             }
           />
           <ChoreTable />
-        </section>
-
-        <section className="wrap">
-          <FeatureRow
-            title={
-              <>
-                Your .env file, <em>or our sign-up page.</em>
-              </>
-            }
-            description="Self-hosted, you set all of this first. On Cloud, you sign up."
-            cta={
-              <a href={REGISTER_URL} target="_blank" rel="noopener noreferrer" className="btn btn-primary">
-                Start on Cloud <ArrowRight className="h-4 w-4" />
-              </a>
-            }
-          >
-            <Terminal
-              title=".env · self-hosted"
-              lines={[
-                { content: "JWT_SECRET=…" },
-                { content: "DUCKDB_MEMORY_LIMIT=2GB" },
-                { content: "DUCKDB_RETENTION_DAYS=30" },
-                { content: "STORAGE_TYPE=s3" },
-                { content: "S3_BUCKET=…  S3_REGION=…" },
-                { content: "S3_ACCESS_KEY=…  S3_SECRET_KEY=…" },
-                { content: "SMTP_ENABLED=true" },
-                { content: "SMTP_HOST=…  SMTP_PORT=…  SMTP_FROM=…" },
-                { content: "SMTP_USERNAME=…  SMTP_PASSWORD=…" },
-                { content: "TWILIO_ACCOUNT_SID=…  TWILIO_AUTH_TOKEN=…" },
-                { content: "MONITORING_TRACEWAY_URL=<token>@https://…" },
-              ]}
-            />
-          </FeatureRow>
-        </section>
-
-        <section className="wrap pb-20">
-          <SectionHead title="Self-host when:" className="mb-8" />
-          <div className="grid gap-x-12 gap-y-4 md:grid-cols-3">
-            {SELF_HOST_REASONS.map((reason) => (
-              <p
-                key={reason}
-                className="border-t border-[color:var(--hair-2)] pt-5 text-[20px] font-semibold leading-snug text-[color:var(--fg-0)]"
-              >
-                {reason}
-              </p>
-            ))}
-          </div>
-          <p className="mt-10 text-[18px] text-[color:var(--fg-1)]">
-            Still don’t want the pager?{" "}
+          <p className="mt-10 text-[17px] text-[color:var(--fg-1)]">
+            Self-host when your data can’t leave your network, or when you want no ingest limits. Still don’t want the
+            pager?{" "}
             <a href="#offers" className="font-semibold text-[color:var(--a2)] hover:underline">
               Dedicated DevOps
             </a>{" "}
             runs it in your cloud for {support}/mo.
           </p>
-        </section>
-
-        <section className="wrap border-t border-[color:var(--hair)] py-16 md:py-24">
-          <SectionHead title="Consulting: four steps, 30 to 60 days." className="mb-8" />
-          <ol className="border-t border-[color:var(--hair-2)]">
-            {STEPS.map((step, index) => (
-              <li
-                key={step.title}
-                className="grid grid-cols-[40px_1fr] gap-x-3 gap-y-1 border-b border-[color:var(--hair-2)] py-5 md:grid-cols-[48px_180px_1fr] md:gap-6"
-              >
-                <span className="text-[20px] font-semibold text-[color:var(--fg-2)]">{index + 1}</span>
-                <h3 className="text-[18px] font-semibold text-[color:var(--fg-0)]">{step.title}</h3>
-                <p className="col-start-2 text-[17px] text-[color:var(--fg-1)] md:col-start-auto">{step.what}</p>
-              </li>
-            ))}
-          </ol>
         </section>
       </div>
 

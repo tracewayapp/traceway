@@ -37,7 +37,7 @@ Before confirming deletion, identify any status pages that display the monitor a
 
 A status page publishes the uptime of 1 to 50 monitors at `/status/<slug>`, or on its custom domain, with no login. It belongs to the organization, and writing one needs an organization admin or owner. There is no single-page read, so the list is what an update reads from: it returns every page with its `checkIds`, slug, visibility and custom domain.
 
-List with `traceway status-pages list --organization N`, then create, replace or delete with `traceway-write status-pages create --organization N --file status-page.json --yes`, `traceway-write status-pages update <id> --organization N --file status-page.json --yes` and `traceway-write status-pages delete <id> --organization N --yes`. Validate the request offline with `traceway-write status-pages validate create --file status-page.json`.
+List with `traceway status-pages list --organization N`, then create, replace or delete with `traceway-write status-pages create --organization N --file status-page.json --yes`, `traceway-write status-pages update <id> --organization N --file status-page.json --yes` and `traceway-write status-pages delete <id> --organization N --yes`. Validate the request offline with `traceway-write status-pages validate create --organization N --file status-page.json`.
 
 ```json
 {

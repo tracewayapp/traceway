@@ -127,8 +127,8 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 	}
 	// A page shows at most 50 monitors; the server would answer 422 for more.
 	tooMany := `{"name":"Acme status","slug":"acme-status","checkIds":[` + strings.Repeat("1,", 50) + `1]}`
-	if err := ValidateAlertingRequest("status-pages", "create", AlertingRequest{ProjectID: "p", Body: json.RawMessage(tooMany)}); err == nil {
-		t.Error("accepted more than 50 checkIds")
+	if err := ValidateAlertingRequest("status-pages", "create", AlertingRequest{ProjectID: "p", OrganizationID: "1", Body: json.RawMessage(tooMany)}); err == nil || err.Error() != "checkIds must be an array of 1 to 50 monitor IDs" {
+		t.Errorf("expected checkIds limit error for 51 IDs, got %v", err)
 	}
 	if err := ValidateAlertingRequest("status-pages", "list", AlertingRequest{ProjectID: "p", OrganizationID: "1"}); err != nil {
 		t.Errorf("status-pages list rejected: %v", err)

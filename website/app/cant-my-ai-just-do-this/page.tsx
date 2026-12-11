@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { LightsOnStack } from "@/components/lights-on-stack";
 import { ThreeWays } from "@/components/agents/three-ways";
 import { AuroraBackground } from "@/components/aurora-background";
 import { BandOrnaments, TopShade } from "@/components/band-decor";
@@ -99,6 +100,9 @@ export default function CantMyAiJustDoThisPage() {
         </div>
 
         <ThreeWays />
+        <section className="wrap pb-20 md:pb-24">
+          <LightsOnStack />
+        </section>
       </div>
 
       <CobaltCall

@@ -6,7 +6,7 @@ import type { FaqEntry } from "@/components/faq-structured-data";
 
 export const AI_CAN_SEE_PATH = "/cant-my-ai-just-do-this";
 export const AI_CAN_SEE_TITLE = "Can't my AI just do this?";
-export const AI_CAN_SEE_ONE_LINER = "AI can fix it. It just can't see it. Traceway lets it see.";
+export const AI_CAN_SEE_ONE_LINER = "AI can fix it. It just can't see it. Traceway turns the lights on.";
 export const AI_CAN_SEE_VIDEO = { src: "/videos/ai-can-see.mp4", poster: "/videos/ai-can-see.jpg", seconds: 47 };
 
 export const AI_CAN_SEE_POINTS: { title: string; body: string }[] = [

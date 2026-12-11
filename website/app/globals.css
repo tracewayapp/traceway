@@ -1584,10 +1584,11 @@
     letter-spacing: -0.032em;
     margin: 18px 0 0;
   }
+  /* An image cover sits at the width of the text column, uncropped. */
   .blog-hero {
-    max-width: 1040px;
+    max-width: 720px;
     margin: 48px auto 0;
-    aspect-ratio: 1040 / 400;
+    aspect-ratio: 1200 / 630;
   }
   .blog-cover {
     position: relative;
@@ -1780,7 +1781,6 @@
     }
     .blog-hero {
       margin-top: 32px;
-      aspect-ratio: 16 / 9;
       border-radius: 12px;
     }
     .blog-layout {

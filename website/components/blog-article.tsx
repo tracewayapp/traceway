@@ -9,6 +9,7 @@ import { Eyebrow } from "@/components/eyebrow";
 import { BlogByline } from "@/components/blog-byline";
 import { BlogCover } from "@/components/blog-cover";
 import { BlogImage } from "@/components/blog-image";
+import { TraceExplorer } from "@/components/blog/traces-vs-spans/trace-explorer";
 import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { BlogToc } from "@/components/blog-toc";
@@ -45,7 +46,7 @@ export async function BlogArticle({
   const headings: BlogHeading[] = [];
   const { content } = await compileMDX({
     source: post.content,
-    components: { img: BlogImage },
+    components: { img: BlogImage, TraceExplorer },
     options: {
       mdxOptions: {
         remarkPlugins: [remarkGfm],

@@ -98,10 +98,10 @@ Some of these send an invoice. The rest cost you weekends. One MIT repo replaces
 | --- | --- |
 | Sentry | Exceptions, symbolication, mobile crashes |
 | Datadog, New Relic, Dash0 | Logs, traces, metrics, endpoints, automatic error detection (endpoints ranked by impact) |
-| ELK Stack, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
+| ELK Stack, Loki, HyperDX, VictoriaMetrics, VictoriaLogs, VictoriaTraces | Logs, traces and metrics, self-hosted in one container |
 | Grafana Cloud | Dashboards |
 | SpeedCurve | RUM, release regressions |
-| LogRocket, PostHog | Session replay, visitor paths |
+| LogRocket, PostHog, bitdrift | Session replay, visitor paths |
 | Langfuse | AI tracing |
 | Pingdom, Uptime Kuma | Uptime monitors |
 | Statuspage | Status pages |

@@ -1,6 +1,9 @@
 package shared
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const (
 	LogLevelUnknown = iota
@@ -31,6 +34,39 @@ const LogLevelSQL = `CASE
 		WHEN severity_number >= 1 THEN 1
 		ELSE 0
 	END`
+
+// LogLevelOf is LogLevelSQL for one record.
+func LogLevelOf(severityText string, severityNumber uint8) int {
+	switch strings.ToUpper(severityText) {
+	case "FATAL", "CRITICAL":
+		return LogLevelFatal
+	case "ERROR":
+		return LogLevelError
+	case "WARN", "WARNING":
+		return LogLevelWarn
+	case "INFO":
+		return LogLevelInfo
+	case "DEBUG":
+		return LogLevelDebug
+	case "TRACE":
+		return LogLevelTrace
+	}
+	switch {
+	case severityNumber >= 21:
+		return LogLevelFatal
+	case severityNumber >= 17:
+		return LogLevelError
+	case severityNumber >= 13:
+		return LogLevelWarn
+	case severityNumber >= 9:
+		return LogLevelInfo
+	case severityNumber >= 5:
+		return LogLevelDebug
+	case severityNumber >= 1:
+		return LogLevelTrace
+	}
+	return LogLevelUnknown
+}
 
 const (
 	LogHistogramDefaultBuckets = 80

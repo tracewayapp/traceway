@@ -1,0 +1,297 @@
+---
+title: "LogQL and Grafana"
+description: "Query Traceway logs with LogQL: connect Grafana as a Loki data source, call the Loki HTTP API, filter and parse log lines and turn them into metrics."
+---
+
+# LogQL and Grafana
+
+Traceway is LogQL compatible. It evaluates [LogQL](https://grafana.com/docs/loki/latest/query/), the query language of Grafana Loki, over the [logs](/learn/logs) of a project. Every project answers the read side of the Loki HTTP API, so Grafana, or any other tool that speaks to Loki, can use Traceway as its data source: Explore, dashboard panels, the log volume histogram and the label browser all work.
+
+LogQL reads the same logs as the Logs page. Nothing has to be sent twice, and no Loki has to run.
+
+## Connect Grafana
+
+You need the project's ID and a token.
+
+1. Find the project's ID with `traceway projects list` (see [CLI](/learn/cli#step-3-pick-a-project)).
+2. Create a [personal access token](/learn/cli-auth#personal-access-tokens). **Read only** is enough.
+3. In Grafana, open **Connections**, then **Data sources**, then **Add data source**, and pick **Loki**.
+4. Set **URL** to your instance followed by `/api/loki/` and the project ID:
+
+   ```
+   https://cloud.tracewayapp.com/api/loki/1e5b3c0f-0e8e-4652-b917-dfe3ce55ed11
+   ```
+
+   A self-hosted instance uses its own address, such as `https://traceway.mycompany.com/api/loki/<project id>`. Grafana adds `/loki/api/v1/...` itself, so the URL ends with the project ID.
+5. Under **Authentication**, choose **Basic authentication**, enter any user name, and paste the token as the password. A custom HTTP header `Authorization` with the value `Bearer <token>` works as well.
+6. Optional: under **Queries**, keep **Maximum lines** at 5,000 or below, the most one log query returns.
+7. Click **Save & test**. Grafana runs a query and reports that the data source works.
+
+One data source reads one project. Add one per project you want to query.
+
+Two parts of Grafana's Loki support are not available: **live tail** (the Live button in Explore) and the **Logs Drilldown** app, whose patterns, volume and detected labels views stay empty. To follow logs as they arrive, use [live tail](/learn/logs#live-tail) on the Logs page.
+
+## Query the API directly
+
+The API is the [Loki HTTP API](https://grafana.com/docs/loki/latest/reference/loki-http-api/), so any client of it works. With `curl`:
+
+```bash
+curl -s -H "Authorization: Bearer $TRACEWAY_TOKEN" \
+  "https://cloud.tracewayapp.com/api/loki/$PROJECT_ID/loki/api/v1/query_range" \
+  --data-urlencode 'query={service_name="checkout"} |= "timeout"' \
+  --data-urlencode 'limit=20'
+```
+
+| Endpoint | Methods | What it answers |
+| --- | --- | --- |
+| `/loki/api/v1/query_range` | GET, POST | A log query, or a metric query from `start` to `end` every `step` |
+| `/loki/api/v1/query` | GET, POST | A metric query at `time` (default: now) |
+| `/loki/api/v1/labels` | GET, POST | Label names: the stream labels and `detected_level` (also at `/label`) |
+| `/loki/api/v1/label/<name>/values` | GET | The values of one label, structured metadata included |
+| `/loki/api/v1/series` | GET, POST | The stream label sets of the lines that match `match[]` |
+| `/loki/api/v1/index/stats` | GET, POST | An estimate of the lines and bytes a selector reads |
+| `/loki/api/v1/detected_fields` | GET | The structured metadata of the lines, with the type and number of values of each |
+| `/loki/api/v1/status/buildinfo` | GET | The Loki version the API follows (3.4.0) |
+| `/loki/api/v1/patterns`, `/detected_labels`, `/index/volume`, `/index/volume_range` | GET | Always empty: they serve Logs Drilldown |
+
+`query_range` takes `query`, `start` and `end` (default: the last hour), `step` for a metric query (default: about 250 points over the range), and for a log query `limit` (default 100, at most 5,000) and `direction` (`backward`, newest first, by default, or `forward`). A time can be nanoseconds or seconds since the epoch, with or without a fraction, or RFC 3339. A log query is refused by `/query`, as in Loki 3: run it as a range query. The label endpoints take `start`, `end` or `since`, and look at the last 6 hours when the request has none.
+
+Pushing logs, rules, alerts and `/tail` are not part of the API: Traceway receives logs over [OpenTelemetry](/client/otel/logs) and alerts with its own [rules](/learn/alerts).
+
+## Labels
+
+Loki gives every line three kinds of labels, and Traceway maps the fields of an OpenTelemetry log record onto them. An attribute name becomes a label name by turning every character other than a letter, a digit or `_` into `_`, as Loki does with OpenTelemetry logs: `host.name` is `host_name`, `k8s.namespace.name` is `k8s_namespace_name`.
+
+**Stream labels** say where a line comes from:
+
+| Label | Read from |
+| --- | --- |
+| `service_name` | The service (`service.name`), or `unknown_service` when the log names none |
+| Resource attributes | `host_name`, `deployment_environment_name`, `k8s_pod_name` and any other attribute of the resource |
+
+**Structured metadata** describes the line itself:
+
+| Label | Read from |
+| --- | --- |
+| `detected_level` | `trace`, `debug`, `info`, `warn`, `error`, `critical` or `unknown`: the severity text when it names a level (`WARNING` and `FATAL` included), otherwise the range of the severity number, as on the [Logs page](/learn/logs#severity-levels) |
+| `severity_text`, `severity_number` | The record's severity, as sent |
+| `trace_id`, `span_id` | The span that was active when the line was written |
+| `scope_name` | The instrumentation scope, often the logger's name |
+| Log and scope attributes | `http_route`, `user_id`, `logger_name` and any other attribute of the record or its scope |
+
+**Parsed labels** are what a query's pipeline extracts or sets, described below.
+
+A few rules that follow from the mapping:
+
+- An attribute with an empty value is no label, as in Loki and Prometheus.
+- When two attributes turn into the same label name, the resource attribute wins over a log attribute, and a log attribute over a scope attribute.
+- Unlike Loki, a stream selector can match structured metadata too: `{detected_level="error"}` and `{http_route="/checkout"}` are valid selectors.
+- A parser that extracts a label already present as a stream label or structured metadata names it `<name>_extracted`, so `| json` on a line holding `{"service_name": "x"}` sets `service_name_extracted`.
+
+Grafana shows the three kinds apart in a line's details.
+
+## Log queries
+
+A log query is a stream selector followed by a pipeline. It returns lines, newest first unless the query asks for `direction=forward`.
+
+```logql
+{service_name="checkout", detected_level=~"error|critical"} |= "payment" | json | status >= 500
+```
+
+### Stream selector
+
+`{name="value", ...}` with the matchers `=`, `!=`, `=~` and `!~`. Regular expressions are [RE2](https://github.com/google/re2/wiki/Syntax) and match the whole value. A selector needs at least one matcher that does not match the empty string: `{service_name=~".+"}` is accepted, `{service_name=~".*"}` is not.
+
+### Line filters
+
+- `|= "text"` keeps lines containing the text, `!= "text"` drops them. Both are case-sensitive.
+- `|~ "regex"` keeps lines a regular expression matches anywhere in the line, `!~` drops them. Write `(?i)` at its start to ignore case.
+- `|> "pattern"` keeps lines that fit a pattern, such as `|> "<_> GET /api/<_> 500 <_>"`, where `<_>` stands for any text; `!>` drops them.
+- `or` chains alternatives of one filter: `|= "timeout" or "deadline exceeded"`.
+
+Strings are written in double quotes with backslash escapes, or in backticks with none, which suits regular expressions: `` |~ `\d{3}ms` ``.
+
+### Parsers
+
+- `| json` turns every value of a JSON line into a label. Nested keys are joined with `_` (`{"response": {"status": 500}}` sets `response_status`) and arrays are skipped. To extract only some values, name them: `| json status="response.status", agent="headers[\"User-Agent\"]", first_item="items[0]"`.
+- `| logfmt` reads `key=value` pairs. Without flags, a malformed pair is skipped and the rest are kept; with `--strict` the line stops at the first malformed pair and carries an error. `--keep-empty` is accepted, but a label with an empty value is the same as no label. To extract only some keys: `| logfmt duration, msg="message"`.
+- `| regexp "(?P<method>\\w+) (?P<path>\\S+)"` sets a label for each named group of a regular expression.
+- `| pattern "<ip> - <_> \"<method> <path>\""` sets a label for each named capture of a pattern. Captures must be separated by literal text.
+- `| unpack` reads a JSON object of strings as labels, and replaces the line with its `_entry` field, the format Promtail's `pack` stage writes.
+- `| decolorize` removes ANSI color codes from the line.
+
+### Label filters
+
+A label filter keeps the lines whose labels match. It compares:
+
+- **Strings** with `=`, `!=`, `=~` and `!~`: `| method="POST"`, `| path=~"/api/.*"`.
+- **Numbers** with `==` (or `=`), `!=`, `>`, `>=`, `<` and `<=`: `| status >= 500`.
+- **Durations** such as `1.5s`, `300ms` or `1h`: `| duration > 250ms` reads a label holding `1.2s` as 1.2 seconds.
+- **Sizes** such as `10KB` or `1MiB`: `| size >= 1MB`.
+
+Join comparisons with `and`, a comma or a space, or with `or`, and group them with parentheses: `| (status = 500 or status = 502), method != "HEAD"`. `and` binds tighter than `or`. A numeric comparison against a label that is not a number keeps the line and marks it with an error (see below); a line without the label does not match.
+
+### Formatting
+
+`| line_format "<template>"` replaces the line with a [Go template](https://pkg.go.dev/text/template) rendered over its labels, and `| label_format` sets labels: `new=old` renames a label, `new="<template>"` sets one from a template. Every template of one `label_format` reads the labels as they were before it.
+
+```logql
+{service_name="api"} | json | line_format "{{.method}} {{.path}} {{.status}} in {{.duration}}"
+```
+
+Besides Go's own actions and functions (`if`, `eq`, `printf`, `len`, ...), templates can call:
+
+- `__line__` and `__timestamp__`, the line and its time.
+- Text: `lower`, `upper`, `title`, `trim`, `trimAll`, `trimPrefix`, `trimSuffix`, `replace`, `contains`, `hasPrefix`, `hasSuffix`, `repeat`, `trunc`, `substr`, `indent`, `nindent`, `alignLeft`, `alignRight`, `default`, `count`, `regexReplaceAll`, `regexReplaceAllLiteral`, and Go's `ToLower`, `ToUpper`, `Replace`, `Trim`, `TrimLeft`, `TrimRight`, `TrimPrefix`, `TrimSuffix`, `TrimSpace`.
+- Encodings: `urlencode`, `urldecode`, `b64enc`, `b64dec`.
+- Numbers: `int`, `float64`, `add`, `sub`, `mul`, `div`, `mod`, `addf`, `subf`, `mulf`, `divf`, `max`, `min`, `maxf`, `minf`, `ceil`, `floor`, `round`.
+- Dates: `now`, `date`, `toDate`, `toDateInZone`, `unixToTime`, `unixEpoch`, `unixEpochMillis`, `unixEpochNanos`.
+
+`| drop trace_id, span_id` removes labels and `| keep service_name, status` removes all others. Both also take matchers, as in `| drop __error__="JSONParserErr"`, which removes the label only where it has that value.
+
+### Errors
+
+A stage that fails on a line does not drop it. It sets the label `__error__` to the kind of failure, and `__error_details__` to the reason:
+
+| `__error__` | Set by |
+| --- | --- |
+| `JSONParserErr` | `json` or `unpack` on a line that is not a JSON object |
+| `LogfmtParserErr` | `logfmt` on a malformed pair |
+| `LabelFilterErr` | A numeric, duration or size comparison against a label that is not one |
+| `TemplateFormatErr` | A `line_format` or `label_format` template that fails |
+| `SampleExtractionErr` | `unwrap` of a label that is missing or not a number |
+
+In a log query, add `| __error__=""` to skip such lines, or `| __error__!=""` to find them. In a metric query, a line that still carries `__error__` when it is counted fails the whole query, so a metric query over a parser filters it, as in `| json | __error__=""`, or drops it with `| drop __error__, __error_details__`.
+
+## Metric queries
+
+A metric query turns lines into numbers with a range aggregation over a log query and a range, such as `count_over_time({service_name="api"}[5m])`. These count lines:
+
+| Function | Value at each point |
+| --- | --- |
+| `count_over_time` | The lines in the range |
+| `rate` | The lines per second |
+| `bytes_over_time` | The bytes of the lines, as the pipeline left them |
+| `bytes_rate` | The bytes per second |
+| `absent_over_time` | 1 when the range holds no line, labelled with the selector's `=` matchers, and nothing otherwise |
+
+These aggregate a value read from each line with `| unwrap <label>`, placed after the parser that extracts it: `sum_over_time`, `avg_over_time`, `min_over_time`, `max_over_time`, `first_over_time`, `last_over_time`, `stddev_over_time`, `stdvar_over_time`, `quantile_over_time(0.95, ...)`, and `rate`, which then adds up the values per second. `unwrap duration(<label>)` (also `duration_seconds(<label>)`) reads `1.5s` or `300ms` as seconds, and `unwrap bytes(<label>)` reads `10KB` as bytes. Label filters can follow the unwrap, such as `| __error__=""` to skip lines whose value did not read as a number.
+
+```logql
+avg_over_time({service_name="api"} | logfmt | unwrap bytes(response_size) | __error__="" [10m])
+```
+
+A range aggregation of unwrapped values takes `by (...)` or `without (...)` after its parentheses: `quantile_over_time(0.95, ... [5m]) by (http_route)`. Group lines you count with `sum by (...)` around them instead. `offset` goes inside the parentheses, after the range: `count_over_time({service_name="api"}[5m] offset 1d)`.
+
+Around the range aggregations, a metric query can use everything PromQL offers: aggregations such as `sum`, `avg`, `max`, `topk` and `quantile` with `by` or `without`, arithmetic and comparison operators, `bool`, `on` and `ignoring`, `label_replace`, `vector()` and the other functions. That part is evaluated by the Prometheus engine, so it behaves exactly as in Prometheus. Not supported: `rate_counter`, `ip()` filters, subqueries and `@`.
+
+### Series labels
+
+The series of a range aggregation are labelled with the line's stream labels and parsed labels. Structured metadata joins them only when the query names it: in `by (...)` or `without (...)`, in `on (...)`, `ignoring (...)` or `group_left (...)`, or as a source label of `label_replace` or `label_join`. So `count_over_time({service_name="api"}[5m])` returns one series per stream, and
+
+```logql
+sum by (detected_level) (count_over_time({service_name="api"}[5m]))
+```
+
+returns one per level. A parser can add many labels to every line, and each distinct set is its own series: wrap the range aggregation in `sum by (...)` to keep only the labels you chart.
+
+## Examples
+
+Errors of one service:
+
+```logql
+{service_name="checkout", detected_level=~"error|critical"}
+```
+
+JSON lines of failed requests, shown as one short line each:
+
+```logql
+{service_name="api"} | json | __error__="" | status >= 500
+  | line_format "{{.method}} {{.path}} {{.status}} {{.duration}}"
+```
+
+Log volume by level, as Grafana's histogram draws it:
+
+```logql
+sum by (detected_level) (count_over_time({service_name="api"}[1m]))
+```
+
+The share of a service's lines that are errors:
+
+```logql
+sum(rate({service_name="api", detected_level="error"}[5m]))
+  /
+sum(rate({service_name="api"}[5m]))
+```
+
+95th percentile latency per route, from a `duration` field written as `120ms` or `1.5s`:
+
+```logql
+quantile_over_time(0.95,
+  {service_name="api"} | json | unwrap duration(duration) | __error__="" [5m]
+) by (http_route)
+```
+
+The five routes logging the most errors per second:
+
+```logql
+topk(5, sum by (http_route) (rate({service_name="api", detected_level="error"}[5m])))
+```
+
+A job that has stopped reporting: 1 while the last two hours hold no line saying it finished, which suits an alert rule in Grafana.
+
+```logql
+absent_over_time({service_name="billing-cron"} |= "run finished" [2h])
+```
+
+## How logs are read
+
+Loki finds lines through an index of their stream labels. Traceway keeps no such index: a query reads the project's lines in its range and applies what it can in the database.
+
+- Matchers on `service_name`, `detected_level` and on labels without an underscore, which can only be the attribute of that very name, are applied by the database. So are regular expressions that only list values, such as `service_name=~"api|web"`, what Grafana sends for a variable with several values selected.
+- `|=` with one string and `!=`, before any parser or formatter, are applied by the database too.
+- Everything else is checked on each line after it is read: matchers on a label with an underscore, such as `host_name` (it could be `host.name` or `host_name`), regular expression and pattern filters, parsers and label filters. A query that names only such labels reads every line of the project in its range, so add a `service_name` or `detected_level` matcher on a busy project.
+- A log query reads backwards from the end of its range (or forwards from its start) in growing windows and stops at its limit, so recent lines come back quickly from a long range.
+- A `sum` or `sum by (...)` of `count_over_time`, `rate`, `bytes_over_time` or `bytes_rate`, grouped by labels the database can read (`service_name`, `detected_level`, labels without an underscore) and with a pipeline the database applies in full (the filters above, plus `| drop __error__`), is counted by the database instead of line by line. This is what keeps Grafana's log volume histogram fast over long ranges.
+
+The label endpoints, which fill Grafana's label browser, do not read every line either: they answer from a sample, the newest 500 matching lines of each of 8 equal slices of the range. A label value that only a few lines carry can be missing from the browser, and a query that names it still finds every line.
+
+## Limits
+
+| Limit | Value | Response |
+| --- | --- | --- |
+| Time per query | 30 seconds | `504` |
+| Length of a query | 16 KB | `400` |
+| Range of a query | 721 hours (30 days and 1 hour) | `400`; the label endpoints read the last 721 hours of a longer range |
+| Points per series of a metric query | 11,000 | `400` |
+| Lines a log query returns | 5,000 (100 by default) | `400` |
+| Log lines one query reads | 5,000,000 | `400` |
+| Series of one range aggregation | 50,000 | `400` |
+
+Errors are answered as plain text, as Loki does, so Grafana shows the reason. Narrow the stream selector, shorten the range or aggregate with `sum by (...)` when a query reaches a limit.
+
+## LogQL in dashboard widgets
+
+A widget on a Traceway [dashboard](/learn/dashboards) can chart a LogQL metric query, next to metric and PromQL sources.
+
+1. Open the widget editor, as in [Dashboards](/learn/dashboards#step-2-add-a-widget).
+2. Switch the source from **Metric** to **LogQL**.
+3. Write a metric query. A log query lists lines, which a widget cannot draw, so it is refused when you save it. Grafana's variables follow the dashboard's time range:
+   - `$__auto` and `$__interval`: the width of one point of the chart. Use it as the range of a count, as in `count_over_time({...}[$__auto])`, so that each point counts the lines since the one before.
+   - `$__range`: the whole time range.
+4. Optional: give the source a **Label**. Without one, each series is named by its labels, as in Grafana.
+5. Click **New Widget**.
+
+In the dashboard's JSON, the source is:
+
+```json
+{ "type": "logql", "query": "sum by (detected_level) (count_over_time({service_name=\"api\"} |= \"timeout\" [$__auto]))" }
+```
+
+The instance filter of the Dashboards page selects the logs of that service (`service_name`), and the filters of a [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) are added to every stream selector as label matchers. As for a PromQL widget, the query of a shared dashboard's LogQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.
+
+[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps every Loki metric query as a LogQL source. A Loki log query, such as the one behind a **Logs** panel, has no number to chart, so the import skips it and says so.
+
+## Who can query
+
+Every member of the project's organization can query its logs, and so can a read-only token, which is the right token for Grafana. The API never changes anything.

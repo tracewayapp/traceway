@@ -164,6 +164,10 @@ A few details worth knowing:
 - If you scroll down to read, the view holds its position while new rows arrive above. Scroll back to the top to follow the newest logs again.
 - Under very high log volume the tail jumps ahead to the newest records instead of trying to backfill every line in between.
 
+## Querying with LogQL
+
+Traceway is LogQL compatible. Every project answers the read side of the Loki HTTP API, so Grafana can add it as a Loki data source and query these logs in Explore and on dashboards: filter and parse lines, and turn them into metrics such as error rates and latency percentiles. The service, the resource attributes, the level and the log attributes are its labels, with dots written as underscores (`host.name` is `host_name`). See [LogQL and Grafana](/learn/logql) to connect Grafana and for the details.
+
 ## Linking to Traces
 
 When your SDK emits a log inside an active OTel span context, the log record automatically carries that span's `trace_id` and `span_id`. This means:

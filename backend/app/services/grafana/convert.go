@@ -9,6 +9,7 @@ import (
 
 	"github.com/prometheus/prometheus/promql/parser"
 
+	"github.com/tracewayapp/traceway/backend/v2/app/logquery"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
 	dashboardsvc "github.com/tracewayapp/traceway/backend/v2/app/services/dashboards"
@@ -180,8 +181,23 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 		if expr == "" {
 			continue
 		}
-		if !isPrometheusTarget(target, panel.Datasource) {
-			warnings = append(warnings, fmt.Sprintf("Skipped a query of %s: only Prometheus queries can be converted.", panelLabel(panel)))
+		switch targetDatasource(target, panel.Datasource) {
+		case "loki":
+			// A Loki metric query runs as written; a log query lists lines, which no
+			// widget shows.
+			if _, err := logquery.ParseDashboardQuery(expr, time.Minute, time.Hour); err != nil {
+				warnings = append(warnings, fmt.Sprintf("Skipped a Loki query of %s: %v.", panelLabel(panel), err))
+				continue
+			}
+			source := map[string]any{"type": "logql", "query": expr}
+			if label := strings.TrimSpace(target.LegendFormat); label != "" && label != "__auto" && !strings.Contains(label, "{{") {
+				source["label"] = label
+			}
+			sources = append(sources, source)
+			continue
+		case "", "prometheus":
+		default:
+			warnings = append(warnings, fmt.Sprintf("Skipped a query of %s: only Prometheus and Loki queries can be converted.", panelLabel(panel)))
 			continue
 		}
 		// Traceway evaluates PromQL itself, so a query is kept as it is. Only one
@@ -253,19 +269,19 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 	}, warnings
 }
 
-// isPrometheusTarget reads the target's data source type, else the panel's, as
+// targetDatasource reads the target's data source type, else the panel's, as
 // older exports set it only on the panel. A data source given by name alone
-// cannot be told apart, so it counts as Prometheus.
-func isPrometheusTarget(target grafanaTarget, panelDatasource json.RawMessage) bool {
+// cannot be told apart and reads as "", which is taken for Prometheus.
+func targetDatasource(target grafanaTarget, panelDatasource json.RawMessage) string {
 	for _, ds := range []json.RawMessage{target.Datasource, panelDatasource} {
 		var typed struct {
 			Type string `json:"type"`
 		}
 		if len(ds) > 0 && json.Unmarshal(ds, &typed) == nil && typed.Type != "" {
-			return typed.Type == "prometheus"
+			return typed.Type
 		}
 	}
-	return true
+	return ""
 }
 
 var (

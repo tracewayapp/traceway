@@ -1,0 +1,173 @@
+package logquery
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseLogQueries(t *testing.T) {
+	for _, q := range []string{
+		`{service_name="api"}`,
+		`{service_name="api", detected_level=~"error|warn"} |= "timeout" != "retry"`,
+		`{service_name="api"} |~ "(?i)fail" or "panic" !~ "health"`,
+		`{service_name="api"} |> "<_> GET <path> <_>"`,
+		`{service_name="api"} | json | status >= 500 and method="GET"`,
+		`{service_name="api"} | json status="response.status", ua="headers[\"User-Agent\"]"`,
+		`{service_name="api"} | logfmt --strict --keep-empty | duration > 1.5s or size >= 10KB`,
+		`{service_name="api"} | logfmt level, msg="message"`,
+		`{service_name="api"} | regexp "(?P<method>\\w+) (?P<path>\\S+)"`,
+		`{service_name="api"} | pattern "<ip> - <_> \"<method> <path>\""`,
+		"{service_name=\"api\"} | line_format `{{.service_name | ToUpper}}: {{__line__}}`",
+		`{service_name="api"} | label_format svc=service_name, msg="{{.detected_level}}"`,
+		`{service_name="api"} | drop trace_id, span_id, __error__="JSONParserErr"`,
+		`{service_name="api"} | keep service_name, detected_level`,
+		`{service_name="api"} | decolorize | unpack`,
+		`{service_name="api"} | json | (status = 500 or status = 502) , method != "HEAD"`,
+		`{service_name="api"} | json | status > -1`,
+		`({service_name="api"} |= "x")`,
+		`{service_name="api"} # a comment`,
+		`{"service_name"="api"}`,
+	} {
+		if _, err := ParseLogExpr(q); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+		parsed, err := Parse(q)
+		if err != nil || parsed.Log == nil {
+			t.Errorf("%s: not a log query: %v", q, err)
+		}
+	}
+}
+
+func TestParseMetricQueries(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		aggs  int
+	}{
+		{`count_over_time({service_name="api"}[5m])`, 1},
+		{`sum by (detected_level) (count_over_time({service_name="api"} | drop __error__ [1m]))`, 1},
+		{`sum(rate({service_name="api"} |= "error" [5m])) / sum(rate({service_name="api"}[5m]))`, 2},
+		{`quantile_over_time(0.99, {service_name="api"} | json | unwrap duration(latency) | __error__="" [5m]) by (route)`, 1},
+		{`topk(5, sum by (route) (bytes_rate({service_name="api"}[1h] offset 1h)))`, 1},
+		{`avg_over_time({service_name="api"} | logfmt | unwrap bytes(size) [10m])`, 1},
+		{`absent_over_time({service_name="cron"}[10m])`, 1},
+		{`count_over_time(({service_name="api"} | json)[5m])`, 1},
+		{`label_replace(count_over_time({service_name="api"}[5m]), "svc", "$1", "service_name", "(.*)")`, 1},
+		{`vector(1)+vector(1)`, 0},
+		{`sum(count_over_time({service_name="api"}[5m])) > bool 10`, 1},
+	} {
+		q, err := Parse(tc.query)
+		if err != nil {
+			t.Errorf("%s: %v", tc.query, err)
+			continue
+		}
+		if q.Metric == nil || len(q.Metric.Aggs) != tc.aggs {
+			t.Errorf("%s: got %+v", tc.query, q)
+		}
+	}
+}
+
+func TestParseRangeAggregation(t *testing.T) {
+	q, err := Parse(`quantile_over_time(0.95, {service_name="api"} | json | unwrap duration_seconds(took) [5m] offset 10m) by (route)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg := q.Metric.Aggs[0]
+	if agg.Func != "quantile_over_time" || agg.Param != 0.95 || agg.Range != 5*time.Minute || agg.Offset != 10*time.Minute {
+		t.Fatalf("%+v", agg)
+	}
+	if agg.Expr.Unwrap == nil || agg.Expr.Unwrap.Label != "took" || agg.Expr.Unwrap.Conv != "duration" {
+		t.Fatalf("%+v", agg.Expr.Unwrap)
+	}
+	if agg.Grouping == nil || agg.Grouping.Without || agg.Grouping.Labels[0] != "route" {
+		t.Fatalf("%+v", agg.Grouping)
+	}
+	if got := q.Metric.Expr.String(); got != "__logql_0__" {
+		t.Fatalf("rewritten as %s", got)
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	for _, tc := range []struct{ query, want string }{
+		{`{}`, "at least one label matcher"},
+		{`{service_name=~".*"}`, "empty-compatible"},
+		{`{service_name="api"} | unwrap latency`, "only be used inside a range aggregation"},
+		{`count_over_time({service_name="api"} | json | unwrap x [5m])`, "cannot take an unwrapped value"},
+		{`sum_over_time({service_name="api"}[5m])`, "needs an unwrapped value"},
+		{`count_over_time({service_name="api"}[5m]) by (x)`, "grouping is only allowed"},
+		{`rate_counter({service_name="api"} | unwrap x [5m])`, "not supported"},
+		{`sum(http_requests_total)`, "is not a LogQL expression"},
+		{`rate(http_requests_total[5m])`, `expected "{"`},
+		{`deriv(sum(count_over_time({service_name="api"}[1m]))[1h:5m])`, "subqueries"},
+		{`{service_name="api"} + 1`, "unexpected"},
+		{`sum(count_over_time({service_name="api"}[5m])) + {service_name="web"}`, "stream selector can only appear"},
+		{`{service_name="api"} |= ip("10.0.0.1")`, "ip() line filter is not supported"},
+		{`{service_name="api"} | regexp "(\\w+)"`, "no named capture group"},
+		{`{service_name="api"} | pattern "<a><b>"`, "separated by literal text"},
+		{`{service_name="api"} | status > "x"`, "compares numbers"},
+		{`count_over_time({service_name="api"}[$__auto])`, "variable the client should have replaced"},
+		{`quantile_over_time(2, {service_name="api"} | unwrap x [5m])`, "between 0 and 1"},
+		{strings.Repeat(" ", MaxQueryLength+1), "at most"},
+	} {
+		_, err := Parse(tc.query)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want an error containing %q", tc.query, err, tc.want)
+		}
+	}
+}
+
+func TestLiteralAlternatives(t *testing.T) {
+	for _, tc := range []struct {
+		expr string
+		want []string
+	}{
+		{`api`, []string{"api"}},
+		{`api|web`, []string{"api", "web"}},
+		{`a\.b|c\-d`, []string{"a.b", "c-d"}},
+		{`api|`, []string{"api", ""}},
+		{`api.*`, nil},
+		{`\d+`, nil},
+		{`(api|web)`, nil},
+	} {
+		got, ok := literalAlternatives(tc.expr)
+		if tc.want == nil {
+			if ok {
+				t.Errorf("%s: got %q, want no literal list", tc.expr, got)
+			}
+			continue
+		}
+		if !ok || strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: got %q %v, want %q", tc.expr, got, ok, tc.want)
+		}
+	}
+}
+
+func TestPlanPushesWhatSQLCanApply(t *testing.T) {
+	for _, tc := range []struct {
+		query    string
+		conds    int
+		contains []string
+		excludes []string
+		exact    bool
+	}{
+		{`{service_name="api"}`, 1, nil, nil, true},
+		{`{service_name=~"api|web", detected_level!="debug"} |= "x" != "y" or "z"`, 2, []string{"x"}, []string{"y", "z"}, true},
+		{`{service_name="api", host_name="a"}`, 1, nil, nil, false},
+		{`{service_name="api", region="eu"} | detected_level="error" | __error__=""`, 3, nil, nil, true},
+		{`{service_name="api"} |~ "x" |= "y"`, 1, []string{"y"}, nil, false},
+		{`{service_name="api"} | json | status="500" |= "y"`, 1, []string{"y"}, nil, false},
+		{`{service_name="api"} | line_format "{{.x}}" |= "y"`, 1, nil, nil, false},
+		{`{service_name="api"} | drop __error__ |= "y"`, 1, []string{"y"}, nil, true},
+		{`{service_name="api"} | json | detected_level="error"`, 1, nil, nil, false},
+	} {
+		expr, err := ParseLogExpr(tc.query)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.query, err)
+		}
+		p := planFor(expr)
+		if len(p.conditions) != tc.conds || strings.Join(p.lineContains, ",") != strings.Join(tc.contains, ",") ||
+			strings.Join(p.lineExcludes, ",") != strings.Join(tc.excludes, ",") || p.exact != tc.exact {
+			t.Errorf("%s: got %+v", tc.query, p)
+		}
+	}
+}

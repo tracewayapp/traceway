@@ -97,8 +97,8 @@ export type MetricQueryResponse = {
 export type ExplorerMetricsTab = 'application' | 'stats' | 'server' | 'explorer';
 
 export type DashboardWidgetSource = {
-	/** A 'promql' source evaluates `query`; a metric source reads `name` with `aggregation`. */
-	type: 'metric' | 'promql';
+	/** A 'promql' or 'logql' source evaluates `query`; a metric source reads `name` with `aggregation`. */
+	type: 'metric' | 'promql' | 'logql';
 	name: string;
 	aggregation: string;
 	query?: string;

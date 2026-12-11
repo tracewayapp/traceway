@@ -103,7 +103,7 @@ func validateDashboardName(name string) (string, string) {
 }
 
 // metricOnlyWidgetTypes read a distribution's buckets per group, which a PromQL
-// result does not have.
+// or LogQL result does not have.
 var metricOnlyWidgetTypes = map[string]bool{"rating_bar": true, "breakdown_table": true}
 
 func validateWidgetConfig(widgetType string, raw json.RawMessage) string {
@@ -119,11 +119,11 @@ func validateWidgetConfig(widgetType string, raw json.RawMessage) string {
 	}
 	hasMetric := false
 	for _, s := range cfg.Sources {
-		if s.Type == MetricSourcePromQL {
+		if isQuerySource(s.Type) {
 			if metricOnlyWidgetTypes[widgetType] {
 				return "Rating Bar and Breakdown Table widgets take metric sources only."
 			}
-			if msg := validPromQLSource(s.Query); msg != "" {
+			if msg := validQuerySource(s.Type, s.Query); msg != "" {
 				return msg
 			}
 			hasMetric = true

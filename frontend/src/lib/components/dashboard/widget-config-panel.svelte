@@ -15,9 +15,9 @@
 		GOOD_RATIO,
 		METRIC_ONLY_WIDGETS,
 		PERCENTILE_AGGREGATIONS,
-		dropsPromQLQuery,
+		dropsWrittenQuery,
 		isDistributionAggregation,
-		isPromQLSource
+		isQuerySource
 	} from '$lib/utils/metric-widgets';
 	import type {
 		DashboardWidget,
@@ -28,7 +28,7 @@
 
 	const CHART_TYPES = ['line_chart', 'area_chart', 'stacked_area'];
 
-	// A saved PromQL source has no metric fields; the editor keeps them so that
+	// A saved PromQL or LogQL source has no metric fields; the editor keeps them so that
 	// switching a source back to a metric has something to bind to.
 	function editableSources(saved?: DashboardWidgetSource[]): DashboardWidgetSource[] {
 		if (!saved) return [{ type: 'metric', name: '', aggregation: 'avg' }];
@@ -181,22 +181,22 @@
 		sources[index].type = type;
 		validationError = '';
 		if (!unitManuallySet && index === 0) {
-			unit = type === 'promql' ? '' : getMetricUnit(sources[index].name ?? '');
+			unit = type === 'metric' ? getMetricUnit(sources[index].name ?? '') : '';
 		}
 	}
 
 	function handleSave() {
-		if (dropsPromQLQuery(widgetType, sources)) {
+		if (dropsWrittenQuery(widgetType, sources)) {
 			validationError = m.dashboards_widget_promql_metric_only_error();
 			return;
 		}
 		const validSources = sources
-			.filter((s: DashboardWidgetSource) => (isPromQLSource(s) ? s.query?.trim() : s.name))
+			.filter((s: DashboardWidgetSource) => (isQuerySource(s) ? s.query?.trim() : s.name))
 			.map((s: DashboardWidgetSource) => {
 				const { label, ...rest } = s;
-				const source = isPromQLSource(s)
+				const source = isQuerySource(s)
 					? ({
-							type: 'promql',
+							type: s.type,
 							query: s.query?.trim(),
 							...(s.complement ? { complement: true } : {})
 						} as DashboardWidgetSource)
@@ -206,8 +206,11 @@
 		const first = validSources[0];
 		const displayTitle =
 			title.trim() ||
-			(isPromQLSource(first)
-				? first?.label || m.dashboards_widget_promql_default_title()
+			(isQuerySource(first)
+				? first?.label ||
+					(first?.type === 'logql'
+						? m.dashboards_widget_logql_default_title()
+						: m.dashboards_widget_promql_default_title())
 				: first?.name) ||
 			'';
 		const config: DashboardWidgetConfig = { sources: validSources };
@@ -481,13 +484,13 @@
 
 			{#each sources as source, i (i)}
 				<div class="space-y-2 rounded-md border p-3">
-					{#if !METRIC_ONLY_WIDGETS.includes(widgetType) || isPromQLSource(source)}
+					{#if !METRIC_ONLY_WIDGETS.includes(widgetType) || isQuerySource(source)}
 						<div
 							class="inline-flex rounded-md border p-0.5 text-xs"
 							role="radiogroup"
 							aria-label={m.dashboards_widget_source_type_aria()}
 						>
-							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: 'PromQL' }] as option (option.value)}
+							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: 'PromQL' }, { value: 'logql', label: 'LogQL' }] as option (option.value)}
 								<button
 									type="button"
 									role="radio"
@@ -504,21 +507,35 @@
 						</div>
 					{/if}
 
-					{#if isPromQLSource(source)}
+					{#if isQuerySource(source)}
+						{@const logql = source.type === 'logql'}
 						<textarea
 							bind:value={sources[i].query}
 							rows="3"
 							spellcheck="false"
-							aria-label={m.dashboards_widget_promql_aria()}
-							placeholder="histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))"
+							aria-label={logql
+								? m.dashboards_widget_logql_aria()
+								: m.dashboards_widget_promql_aria()}
+							placeholder={logql
+								? 'sum by (detected_level) (count_over_time({service_name="api"} |= "timeout" [$__auto]))'
+								: 'histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))'}
 							class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						></textarea>
 						<p class="text-xs text-muted-foreground">
-							{m.dashboards_widget_promql_hint({
-								stored: '{"host.name"="a"}',
-								escaped: 'host_name',
-								variables: '$__rate_interval, $__interval, $__range'
-							})}
+							{#if logql}
+								{m.dashboards_widget_logql_hint({
+									service: 'service_name',
+									escaped: 'k8s_namespace_name',
+									level: 'detected_level',
+									variables: '$__auto, $__interval, $__range'
+								})}
+							{:else}
+								{m.dashboards_widget_promql_hint({
+									stored: '{"host.name"="a"}',
+									escaped: 'host_name',
+									variables: '$__rate_interval, $__interval, $__range'
+								})}
+							{/if}
 						</p>
 						<Input
 							bind:value={sources[i].label}

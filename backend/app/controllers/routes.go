@@ -109,7 +109,7 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.GET("/metrics/discover/org", middleware.UseAppAuth, MetricQueryController.DiscoverOrg)
 	router.PUT("/metrics/registry", middleware.UseAppAuth, middleware.RequireProjectAccess, middleware.RequireWriteAccess, MetricQueryController.UpdateRegistry)
 
-	prometheus := router.Group("/prometheus/:projectId/api/v1", middleware.PrometheusErrors, middleware.PrometheusBasicAuth, middleware.UseAppAuth, middleware.RequireProjectAccess)
+	prometheus := router.Group("/prometheus/:projectId/api/v1", middleware.PrometheusErrors, middleware.BasicAuthToken, middleware.UseAppAuth, middleware.RequireProjectAccess)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		prometheus.Handle(method, "/query", PrometheusAPIController.Query)
 		prometheus.Handle(method, "/query_range", PrometheusAPIController.QueryRange)
@@ -121,6 +121,23 @@ func RegisterControllers(router *gin.RouterGroup) {
 	prometheus.GET("/label/:name/values", PrometheusAPIController.LabelValues)
 	prometheus.GET("/metadata", PrometheusAPIController.Metadata)
 	prometheus.GET("/status/buildinfo", PrometheusAPIController.BuildInfo)
+
+	loki := router.Group("/loki/:projectId/loki/api/v1", middleware.LokiErrors, middleware.BasicAuthToken, middleware.UseAppAuth, middleware.RequireProjectAccess)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		loki.Handle(method, "/query", LokiAPIController.Query)
+		loki.Handle(method, "/query_range", LokiAPIController.QueryRange)
+		loki.Handle(method, "/series", LokiAPIController.Series)
+		loki.Handle(method, "/labels", LokiAPIController.Labels)
+		loki.Handle(method, "/index/stats", LokiAPIController.IndexStats)
+	}
+	loki.GET("/label", LokiAPIController.Labels)
+	loki.GET("/label/:name/values", LokiAPIController.LabelValues)
+	loki.GET("/detected_fields", LokiAPIController.DetectedFields)
+	loki.GET("/detected_labels", LokiAPIController.DetectedLabels)
+	loki.GET("/patterns", LokiAPIController.Patterns)
+	loki.GET("/index/volume", LokiAPIController.Volume)
+	loki.GET("/index/volume_range", LokiAPIController.VolumeRange)
+	loki.GET("/status/buildinfo", LokiAPIController.BuildInfo)
 
 	router.GET("/dashboards", middleware.UseAppAuth, middleware.RequireProjectAccess, middleware.Transactional, DashboardsController.List)
 	router.POST("/dashboards", middleware.UseAppAuth, middleware.Transactional, DashboardsController.Create)

@@ -91,23 +91,24 @@ export function breakdownRows(
 		.slice(0, Math.max(1, limit));
 }
 
-export function isPromQLSource(source: DashboardWidgetSource | undefined): boolean {
-	return source?.type === 'promql';
+/** Whether a source holds a query, PromQL over metrics or LogQL over logs, instead of a metric name. */
+export function isQuerySource(source: DashboardWidgetSource | undefined): boolean {
+	return source?.type === 'promql' || source?.type === 'logql';
 }
 
-/** Widgets that read a distribution's buckets per group, which a PromQL result does not have. */
+/** Widgets that read a distribution's buckets per group, which a PromQL or LogQL result does not have. */
 export const METRIC_ONLY_WIDGETS = ['rating_bar', 'breakdown_table'];
 
-/** Whether saving would lose a written PromQL query, because the widget takes metric sources only. */
-export function dropsPromQLQuery(widgetType: string, sources: DashboardWidgetSource[]): boolean {
+/** Whether saving would lose a written query, because the widget takes metric sources only. */
+export function dropsWrittenQuery(widgetType: string, sources: DashboardWidgetSource[]): boolean {
 	return (
 		METRIC_ONLY_WIDGETS.includes(widgetType) &&
-		sources.some((s) => isPromQLSource(s) && !!s.query?.trim())
+		sources.some((s) => isQuerySource(s) && !!s.query?.trim())
 	);
 }
 
-/** The legend text of one series of a PromQL result, as Grafana writes it: the metric name, then its other labels in braces. */
-export function promqlSeriesLabel(key: string): string {
+/** The legend text of one series of a PromQL or LogQL result, as Grafana writes it: the metric name, then its other labels in braces. */
+export function querySeriesLabel(key: string): string {
 	if (key === '__all__') return '';
 	if (!key.startsWith('{') || !key.endsWith('}')) return key;
 	const inner = key.slice(1, -1);

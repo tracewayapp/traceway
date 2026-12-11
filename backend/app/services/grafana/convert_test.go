@@ -181,8 +181,8 @@ func TestConvertNodeExporterDashboard(t *testing.T) {
 	if !hasWarningContaining(result.Warnings, `Dropped instance=~"$instance"`) {
 		t.Errorf("expected the dropped variable matcher to be named, got %v", result.Warnings)
 	}
-	if !hasWarningContaining(result.Warnings, "Prometheus") {
-		t.Errorf("expected a non-Prometheus warning, got %v", result.Warnings)
+	if !hasWarningContaining(result.Warnings, "Skipped a Loki query") {
+		t.Errorf("expected the Loki log query to be skipped, got %v", result.Warnings)
 	}
 	if !hasWarningContaining(result.Warnings, "unsupported panel type") {
 		t.Errorf("expected an unsupported panel warning, got %v", result.Warnings)
@@ -251,6 +251,7 @@ func TestConvertKeepsLegendsAndDataSourcesOfNewerExports(t *testing.T) {
 	doc := `{"title": "Newer", "panels": [
 		{"type": "timeseries", "title": "Auto legend", "targets": [{"expr": "up", "legendFormat": "__auto"}]},
 		{"type": "timeseries", "title": "Loki panel", "datasource": {"type": "loki", "uid": "l"}, "targets": [{"expr": "rate({job=\"x\"}[5m])"}]},
+		{"type": "timeseries", "title": "Elastic panel", "datasource": {"type": "elasticsearch", "uid": "e"}, "targets": [{"expr": "status:500"}]},
 		{"type": "timeseries", "title": "Old variables", "targets": [{"expr": "up{instance=~\"[[instance]]\"}"}]}
 	]}`
 	result, err := Convert([]byte(doc))
@@ -264,13 +265,24 @@ func TestConvertKeepsLegendsAndDataSourcesOfNewerExports(t *testing.T) {
 	if cfg.Sources[0].Type != "promql" {
 		t.Fatalf("%+v", cfg.Sources)
 	}
-	if !hasWarningContaining(result.Warnings, "Skipped a query of panel") && !hasWarningContaining(result.Warnings, "only Prometheus queries") {
-		t.Fatalf("a target of a Loki panel must be skipped: %v", result.Warnings)
+	if !hasWarningContaining(result.Warnings, "only Prometheus and Loki queries") {
+		t.Fatalf("a target of an Elasticsearch panel must be skipped: %v", result.Warnings)
 	}
+	loki := false
 	for _, w := range result.Definition.Widgets {
-		if w.Title == "Loki panel" {
-			t.Fatalf("the Loki panel was converted: %s", w.Config)
+		switch w.Title {
+		case "Loki panel":
+			src := parseConfig(t, w.Config).Sources[0]
+			if src.Type != "logql" || src.Query != `rate({job="x"}[5m])` {
+				t.Fatalf("a Loki metric query must stay LogQL: %+v", src)
+			}
+			loki = true
+		case "Elastic panel":
+			t.Fatalf("the Elasticsearch panel was converted: %s", w.Config)
 		}
+	}
+	if !loki {
+		t.Fatalf("the Loki panel was not converted: %v", result.Warnings)
 	}
 	if !hasWarningContaining(result.Warnings, `Dropped instance=~"[[instance]]"`) {
 		t.Fatalf("a [[var]] matcher must be dropped and reported: %v", result.Warnings)

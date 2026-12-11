@@ -1,0 +1,307 @@
+package logquery
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"text/template"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// templateFuncs holds the line a template is rendered for, which __line__ and
+// __timestamp__ return. A query evaluates its lines one at a time.
+type templateFuncs struct {
+	line string
+	ts   time.Time
+}
+
+func newTemplateFuncs() *templateFuncs { return &templateFuncs{} }
+
+func (f *templateFuncs) parse(text string) (*template.Template, error) {
+	return template.New("").Option("missingkey=zero").Funcs(f.funcMap()).Parse(text)
+}
+
+const maxPrintfWidth = 1000
+
+var printfStarRe = regexp.MustCompile(`%[-+# 0]*(?:\*|\d*\.\*)`)
+
+var printfWidthRe = regexp.MustCompile(`%[-+# 0]*(\d*)(?:\.(\d*))?`)
+
+// maxTemplateOutput bounds what one line_format or label_format renders:
+// {{range N}} and printf widths can otherwise ask for gigabytes per line.
+const maxTemplateOutput = 64 << 10
+
+var errTemplateTooLong = fmt.Errorf("the template renders more than %d bytes", maxTemplateOutput)
+
+type cappedWriter struct{ strings.Builder }
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	if w.Len()+len(p) > maxTemplateOutput {
+		return 0, errTemplateTooLong
+	}
+	return w.Builder.Write(p)
+}
+
+func (f *templateFuncs) render(tmpl *template.Template, line string, ts time.Time, data map[string]string) (string, error) {
+	f.line, f.ts = line, ts
+	var b cappedWriter
+	if err := tmpl.Execute(&b, data); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// funcMap is the subset of Loki's template functions that need no state beyond
+// the line: strings, numbers, dates and encodings.
+func (f *templateFuncs) funcMap() template.FuncMap {
+	return template.FuncMap{
+		"__line__":      func() string { return f.line },
+		"__timestamp__": func() time.Time { return f.ts },
+
+		"ToLower":    strings.ToLower,
+		"ToUpper":    strings.ToUpper,
+		"Replace":    strings.Replace,
+		"Trim":       strings.Trim,
+		"TrimLeft":   strings.TrimLeft,
+		"TrimRight":  strings.TrimRight,
+		"TrimPrefix": strings.TrimPrefix,
+		"TrimSuffix": strings.TrimSuffix,
+		"TrimSpace":  strings.TrimSpace,
+		"lower":      strings.ToLower,
+		"upper":      strings.ToUpper,
+		"title":      titleCase,
+		"trim":       strings.TrimSpace,
+		"trimAll":    func(cut, s string) string { return strings.Trim(s, cut) },
+		"trimPrefix": func(prefix, s string) string { return strings.TrimPrefix(s, prefix) },
+		"trimSuffix": func(suffix, s string) string { return strings.TrimSuffix(s, suffix) },
+		"replace":    func(old, new, s string) string { return strings.ReplaceAll(s, old, new) },
+		"contains":   func(substr, s string) bool { return strings.Contains(s, substr) },
+		"hasPrefix":  func(prefix, s string) bool { return strings.HasPrefix(s, prefix) },
+		"hasSuffix":  func(suffix, s string) bool { return strings.HasSuffix(s, suffix) },
+		"repeat":     func(n int, s string) string { return strings.Repeat(s, max(0, min(n, 1000))) },
+		"trunc":      truncate,
+		"substr":     substr,
+		"indent":     func(n int, s string) string { return indent(n, s) },
+		"nindent":    func(n int, s string) string { return "\n" + indent(n, s) },
+		"alignLeft":  func(n int, s string) string { return align(n, s, false) },
+		"alignRight": func(n int, s string) string { return align(n, s, true) },
+		"default": func(d any, given ...any) any {
+			if len(given) == 0 || given[0] == nil || given[0] == "" {
+				return d
+			}
+			return given[0]
+		},
+		"count": func(expr, s string) (int, error) {
+			re, err := regexp.Compile(expr)
+			if err != nil {
+				return 0, err
+			}
+			return len(re.FindAllStringIndex(s, -1)), nil
+		},
+		"regexReplaceAll": func(expr, s, repl string) (string, error) {
+			re, err := regexp.Compile(expr)
+			if err != nil {
+				return "", err
+			}
+			return re.ReplaceAllString(s, repl), nil
+		},
+		"regexReplaceAllLiteral": func(expr, s, repl string) (string, error) {
+			re, err := regexp.Compile(expr)
+			if err != nil {
+				return "", err
+			}
+			return re.ReplaceAllLiteralString(s, repl), nil
+		},
+		// text/template's own printf pads to any width before writing it out.
+		"printf": func(format string, args ...any) (string, error) {
+			if printfStarRe.MatchString(format) {
+				return "", errors.New("printf cannot take its width or precision from an argument")
+			}
+			for _, m := range printfWidthRe.FindAllStringSubmatch(format, -1) {
+				for _, n := range m[1:] {
+					if w, _ := strconv.Atoi(n); w > maxPrintfWidth {
+						return "", fmt.Errorf("printf width or precision %d is over %d", w, maxPrintfWidth)
+					}
+				}
+			}
+			return fmt.Sprintf(format, args...), nil
+		},
+		"urlencode": url.QueryEscape,
+		"urldecode": url.QueryUnescape,
+		"b64enc":    func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) },
+		"b64dec": func(s string) string {
+			out, err := base64.StdEncoding.DecodeString(s)
+			if err != nil {
+				return err.Error()
+			}
+			return string(out)
+		},
+
+		"int":     toInt,
+		"float64": toFloat,
+		"add":     func(a, b any) int64 { return toInt(a) + toInt(b) },
+		"sub":     func(a, b any) int64 { return toInt(a) - toInt(b) },
+		"mul":     func(a, b any) int64 { return toInt(a) * toInt(b) },
+		"div": func(a, b any) int64 {
+			if toInt(b) == 0 {
+				return 0
+			}
+			return toInt(a) / toInt(b)
+		},
+		"mod": func(a, b any) int64 {
+			if toInt(b) == 0 {
+				return 0
+			}
+			return toInt(a) % toInt(b)
+		},
+		"addf":  func(a, b any) float64 { return toFloat(a) + toFloat(b) },
+		"subf":  func(a, b any) float64 { return toFloat(a) - toFloat(b) },
+		"mulf":  func(a, b any) float64 { return toFloat(a) * toFloat(b) },
+		"divf":  func(a, b any) float64 { return toFloat(a) / toFloat(b) },
+		"max":   func(a, b any) int64 { return max(toInt(a), toInt(b)) },
+		"min":   func(a, b any) int64 { return min(toInt(a), toInt(b)) },
+		"maxf":  func(a, b any) float64 { return math.Max(toFloat(a), toFloat(b)) },
+		"minf":  func(a, b any) float64 { return math.Min(toFloat(a), toFloat(b)) },
+		"ceil":  func(a any) float64 { return math.Ceil(toFloat(a)) },
+		"floor": func(a any) float64 { return math.Floor(toFloat(a)) },
+		"round": func(a any) float64 { return math.Round(toFloat(a)) },
+
+		"now":             time.Now,
+		"unixEpoch":       func(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) },
+		"unixEpochMillis": func(t time.Time) string { return strconv.FormatInt(t.UnixMilli(), 10) },
+		"unixEpochNanos":  func(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) },
+		"date":            func(layout string, t time.Time) string { return t.Format(layout) },
+		"toDate": func(layout, s string) time.Time {
+			t, _ := time.ParseInLocation(layout, s, time.Local)
+			return t
+		},
+		"toDateInZone": func(layout, zone, s string) time.Time {
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				loc = time.UTC
+			}
+			t, _ := time.ParseInLocation(layout, s, loc)
+			return t
+		},
+		"unixToTime": func(s string) (time.Time, error) {
+			n, err := strconv.ParseInt(s, 10, 64)
+			if err != nil {
+				return time.Time{}, fmt.Errorf("unixToTime: %q is not a number", s)
+			}
+			switch len(s) {
+			case 10:
+				return time.Unix(n, 0).UTC(), nil
+			case 13:
+				return time.UnixMilli(n).UTC(), nil
+			case 16:
+				return time.UnixMicro(n).UTC(), nil
+			case 19:
+				return time.Unix(0, n).UTC(), nil
+			}
+			return time.Time{}, fmt.Errorf("unixToTime: %q is not a timestamp in seconds, milliseconds, microseconds or nanoseconds", s)
+		},
+	}
+}
+
+func titleCase(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		defer func() { prev = r }()
+		if unicode.IsSpace(prev) {
+			return unicode.ToTitle(r)
+		}
+		return r
+	}, s)
+}
+
+func truncate(n int, s string) string {
+	if n < 0 {
+		if -n >= len(s) {
+			return s
+		}
+		return s[len(s)+n:]
+	}
+	if n >= len(s) {
+		return s
+	}
+	return s[:n]
+}
+
+func substr(start, end int, s string) string {
+	if start < 0 {
+		return s[:min(max(end, 0), len(s))]
+	}
+	if end < 0 || end > len(s) {
+		if start > len(s) {
+			return ""
+		}
+		return s[start:]
+	}
+	if start > end {
+		return ""
+	}
+	return s[start:end]
+}
+
+func indent(n int, s string) string {
+	pad := strings.Repeat(" ", max(0, min(n, 100)))
+	return pad + strings.ReplaceAll(s, "\n", "\n"+pad)
+}
+
+func align(n int, s string, right bool) string {
+	n = max(0, min(n, 1000))
+	width := utf8.RuneCountInString(s)
+	if width >= n {
+		r := []rune(s)
+		if right {
+			return string(r[len(r)-n:])
+		}
+		return string(r[:n])
+	}
+	pad := strings.Repeat(" ", n-width)
+	if right {
+		return pad + s
+	}
+	return s + pad
+}
+
+func toFloat(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		return f
+	}
+	return 0
+}
+
+func toInt(v any) int64 {
+	switch n := v.(type) {
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	case string:
+		s := strings.TrimSpace(n)
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return i
+		}
+		f, _ := strconv.ParseFloat(s, 64)
+		return int64(f)
+	}
+	return 0
+}

@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestPrometheusBasicAuthHandsTheTokenOnAsABearer(t *testing.T) {
+func TestBasicAuthTokenHandsTheTokenOnAsABearer(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		set  func(*http.Request)
@@ -21,7 +21,7 @@ func TestPrometheusBasicAuthHandsTheTokenOnAsABearer(t *testing.T) {
 	} {
 		router := gin.New()
 		var got string
-		router.GET("/x", PrometheusBasicAuth, func(c *gin.Context) { got = c.GetHeader("Authorization") })
+		router.GET("/x", BasicAuthToken, func(c *gin.Context) { got = c.GetHeader("Authorization") })
 		req := httptest.NewRequest(http.MethodGet, "/x", nil)
 		tc.set(req)
 		router.ServeHTTP(httptest.NewRecorder(), req)

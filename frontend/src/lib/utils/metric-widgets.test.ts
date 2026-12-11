@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-	promqlSeriesLabel,
+	querySeriesLabel,
 	breakdownRows,
 	isDistributionAggregation,
 	needsWholeRange,
 	isAdditiveAggregation,
 	ratingShares,
-	dropsPromQLQuery
+	dropsWrittenQuery
 } from './metric-widgets';
 import type { DashboardWidgetSource } from '$lib/types/dashboard';
 
@@ -89,21 +89,21 @@ describe('breakdownRows of a counter', () => {
 	});
 });
 
-describe('promqlSeriesLabel', () => {
+describe('querySeriesLabel', () => {
 	it('names a series by its labels', () => {
-		expect(promqlSeriesLabel('{host_name="a", state="idle"}')).toBe('host_name="a", state="idle"');
-		expect(promqlSeriesLabel('__all__')).toBe('');
+		expect(querySeriesLabel('{host_name="a", state="idle"}')).toBe('host_name="a", state="idle"');
+		expect(querySeriesLabel('__all__')).toBe('');
 	});
 
 	it('puts the metric name in front of the other labels, as Grafana does', () => {
-		expect(promqlSeriesLabel('{__name__="node_load1", instance="web-1"}')).toBe(
+		expect(querySeriesLabel('{__name__="node_load1", instance="web-1"}')).toBe(
 			'node_load1{instance="web-1"}'
 		);
-		expect(promqlSeriesLabel('{__name__="http.server.requests"}')).toBe('http.server.requests');
+		expect(querySeriesLabel('{__name__="http.server.requests"}')).toBe('http.server.requests');
 	});
 });
 
-describe('dropsPromQLQuery', () => {
+describe('dropsWrittenQuery', () => {
 	const source = (s: Partial<DashboardWidgetSource>): DashboardWidgetSource => ({
 		type: 'metric',
 		name: '',
@@ -111,13 +111,18 @@ describe('dropsPromQLQuery', () => {
 		...s
 	});
 	const promql = source({ type: 'promql', query: 'sum(up)' });
-	it('flags a written PromQL query in a metric-only widget', () => {
-		expect(dropsPromQLQuery('rating_bar', [promql])).toBe(true);
-		expect(dropsPromQLQuery('breakdown_table', [source({ name: 'x' }), promql])).toBe(true);
+	it('flags a written PromQL or LogQL query in a metric-only widget', () => {
+		expect(dropsWrittenQuery('rating_bar', [promql])).toBe(true);
+		expect(
+			dropsWrittenQuery('rating_bar', [
+				source({ type: 'logql', query: 'sum(count_over_time({service_name="api"}[5m]))' })
+			])
+		).toBe(true);
+		expect(dropsWrittenQuery('breakdown_table', [source({ name: 'x' }), promql])).toBe(true);
 	});
 	it('lets other widgets and empty queries through', () => {
-		expect(dropsPromQLQuery('line_chart', [promql])).toBe(false);
-		expect(dropsPromQLQuery('rating_bar', [source({ type: 'promql', query: '  ' })])).toBe(false);
-		expect(dropsPromQLQuery('rating_bar', [source({ name: 'x' })])).toBe(false);
+		expect(dropsWrittenQuery('line_chart', [promql])).toBe(false);
+		expect(dropsWrittenQuery('rating_bar', [source({ type: 'promql', query: '  ' })])).toBe(false);
+		expect(dropsWrittenQuery('rating_bar', [source({ name: 'x' })])).toBe(false);
 	});
 });

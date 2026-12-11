@@ -10,7 +10,7 @@ go run .
 
 Then:
 - App: http://localhost:8080/cdn (no build step) or http://localhost:8080 (requires `cd frontend && npm install && npm run build` first)
-- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
+- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLASCLOUD_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
 - Dashboard: http://localhost:8082 — login `admin@localhost.com` / `admin`
 
 ## Ports and storage
@@ -76,12 +76,16 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # NODECODE_API_KEY=sk-nc-...
 # NODECODE_MODEL=nodecode-cyber-v1
 
+# Atlas Cloud (https://www.atlascloud.ai)
+# ATLASCLOUD_API_KEY=...
+# ATLASCLOUD_MODEL=deepseek-ai/deepseek-v4-flash
+
 # OpenRouter (https://openrouter.ai)
 # OPENROUTER_API_KEY=sk-or-...
 # OPENROUTER_MODEL=anthropic/claude-sonnet-5
 ```
 
-Set one provider API key. If multiple keys are set, the example checks them in this order: `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, then `OPENROUTER_API_KEY`.
+Set one provider API key. If multiple keys are set, the example checks them in this order: `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLASCLOUD_API_KEY`, then `OPENROUTER_API_KEY`.
 
 How it maps to Traceway:
 

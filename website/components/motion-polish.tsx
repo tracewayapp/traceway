@@ -28,19 +28,6 @@ export function MotionPolish() {
       if (cancelled) return;
       gsap.registerPlugin(ScrollTrigger);
 
-      // Hero entrance: quick, small, once
-      const hero = document.querySelector(".hero");
-      if (hero) {
-        const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
-        for (const { selector, y, duration, start } of [
-          { selector: "h1", y: 14, duration: 0.55, start: 0 },
-          { selector: ".hero-sub", y: 10, duration: 0.45, start: 0.1 },
-        ]) {
-          const targets = hero.querySelectorAll(selector);
-          if (targets.length) tl.from(targets, { y, opacity: 0, duration }, start);
-        }
-      }
-
       // Number counters
       document.querySelectorAll<HTMLElement>(".stats-strip .num").forEach((el) => {
         const raw = (el.textContent ?? "").trim();

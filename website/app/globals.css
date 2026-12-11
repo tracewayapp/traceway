@@ -62,7 +62,7 @@
      them from Google Fonts at build time made the deploy depend on its response. */
   --font-display: "JetBrains Mono Variable", "IBM Plex Mono", ui-monospace, monospace;
   --font-mono: "IBM Plex Mono", "JetBrains Mono Variable", ui-monospace, monospace;
-  --font-body: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-inter), "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   /* Radius */
   --radius: 6px;
@@ -2275,6 +2275,25 @@
 }
 .cookie-banner-link:hover {
   color: var(--fg-0);
+}
+
+/* Hero entrance: quick, small, once. In CSS so it starts with the first paint; run from
+   JavaScript it hid a title that was already on screen and faded it back in. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero h1 {
+    animation: hero-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    --hero-rise: 14px;
+  }
+  .hero .hero-sub {
+    animation: hero-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+    --hero-rise: 10px;
+  }
+}
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--hero-rise));
+  }
 }
 
 /* Winter holiday decorations: hidden unless the head script marked the season. */

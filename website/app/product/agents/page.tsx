@@ -5,10 +5,9 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
 import { AuroraBackground } from "@/components/aurora-background";
-import { SnowGarland } from "@/components/giving-garland";
 import { AgentDebugTerminal } from "@/components/agent-debug-terminal";
 import { SkillInstallCommand } from "@/components/skill-install-command";
-import { BandOrnaments, TopShade } from "@/components/band-decor";
+import { TopShade } from "@/components/band-decor";
 import { ThreeWays } from "@/components/agents/three-ways";
 import { DemoVideo } from "@/components/agents/demo-video";
 import { BenchCard } from "@/components/agents/bench-card";
@@ -40,7 +39,6 @@ export default function AgentsPage() {
     <main className="relative">
       <section className="hero relative isolate">
         <AuroraBackground variant="hero" />
-        <SnowGarland className="holiday absolute inset-x-0 top-0 h-[72px]" />
         <div className="wrap relative z-10">
           <div className="grid items-center gap-12 pt-6 lg:grid-cols-[minmax(0,10fr)_minmax(0,11fr)] lg:gap-14">
             <div className="min-w-0">
@@ -62,12 +60,11 @@ export default function AgentsPage() {
                   See the benchmark
                 </Link>
               </div>
-              <p className="mt-6 font-mono text-[13px] text-fg-3">
-                Replaces Resolve AI · Traversal · Cleric · Datadog Bits AI SRE
-              </p>
-              <AiCanSeeCard className="mt-8" />
             </div>
-            <AgentDebugTerminal className="min-w-0 w-full" />
+            <div className="min-w-0">
+              <AgentDebugTerminal className="w-full [&_.term-body]:pb-12" />
+              <AiCanSeeCard className="relative z-10 mx-auto -mt-6 w-[calc(100%-2rem)] max-w-none sm:w-[calc(100%-4rem)]" />
+            </div>
           </div>
         </div>
       </section>
@@ -75,7 +72,6 @@ export default function AgentsPage() {
       <div className="band-light">
         <div className="relative">
           <TopShade />
-          <BandOrnaments />
           <ThreeWays />
         </div>
         <DemoVideo />

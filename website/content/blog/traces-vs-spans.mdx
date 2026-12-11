@@ -1,0 +1,80 @@
+---
+title: "Traces vs spans"
+date: "2026-12-15"
+category: "engineering"
+cover: "/blog/traces-vs-spans/og.png"
+author: "dusan"
+image: "/blog/traces-vs-spans/og.png"
+description: "A quick and simple OpenTelemetry guide to understanding traces and spans."
+---
+
+Picture a road trip. You drive for a few hours, stop for gas, camp, eat, and drive back home. The whole trip is a single trace and every stop in it is a span. Each stop has the time when it started and it's duration.
+
+![Five spans in a row: drive 3 h, get gas 20 min, camp 20 h, eat 1 h, drive home 3 h. A bracket under all five says the trace is the whole trip.](/blog/traces-vs-spans/trip.png)
+
+Getting gas is really two things: filling the tank and paying. Camping is pitching the tent, sitting by the fire and finally passing out in your sleeping bag. Every one of those small steps is a span too, and it lives inside the span it belongs to. So a trace isn't a flat list of stops at all. It's a tree of spans: the trip at the top, the stops under it, and the small steps under those.
+
+![The trip as a tree: the road trip at the top, five spans under it, and the steps inside getting gas and camping under those.](/blog/traces-vs-spans/tree.png)
+
+Trees are great at showing what sits inside what, but they throw away time. That's why tracing tools, Traceway included, draw a trace as a waterfall instead: one row per span, indented under its parent, with a bar for when it started and how long it ran. Here's the same weekend drawn that way. One look and you know where the time went: camping eats almost all of it. This is the view most of us are used to seeing when we think about tracing.
+
+![The trip as a waterfall: one row per span, indented under its parent, with bars on a Saturday to Sunday time axis.](/blog/traces-vs-spans/waterfall.png)
+
+In distributed systems spans can happen in multiple different services but they all belong to the same trace, which has to be propagated from the starting point. A common mistake developers make is that they use traces for individual steps, like filling the tank, which makes it nearly impossible to trace across service boundaries.
+
+***
+
+# OpenTelemetry
+
+Now that we've covered the basics let's get into the implementation details of how traces and spans work under the hood.
+
+## What is a trace?
+
+In OpenTelemetry a trace is just a single identifier, the trace\_id. All of the spans that have the same trace\_id are connected to it. The first span in the trace is it's root span it encompasses all the other spans. A trace has no duration of its own. "The trace took 1.94 s" is the root span's duration.
+
+![The root span orders.send\_confirmation\_email spans the whole 1.94 seconds.](/blog/traces-vs-spans/root-duration.webp)
+
+## What is a span?
+
+A span is an actual object, in a flattened structure it contains:
+
+- **`trace_id`**: Every span in the same trace shares it.
+- **`span_id`**: unique to this span.
+- **`parent_span_id`**: the span this one sits under. Empty for a root span.
+- **`trace_state`**: vendor-specific key/value data
+- **`flags`**: trace flags
+
+![Two real traces with their span types labeled: task, HTTP call, endpoint and database in the shop trace; AI agent, model call and tool call in an agent trace.](/blog/traces-vs-spans/span-types.webp)
+
+It's best to use spans to represent units of work you want to time. Endpoints, tasks, queries, outgoing calls, model calls and tool calls are all spans. Each span carries a map of attributes you can group and search them by.
+
+A common pitfall is mapping every single function as a span, this is wasteful and it costs more than it tells you, spans are not profilers.
+
+## When should you start a trace?
+
+Traces should be started when something new kicks off like a new frontend request or a cron job but always pass the same trace to everything downstream that it touches. When a trace id is not passed on each service starts its own trace and you loose the full picture.
+
+## Explore a real trace
+
+Here's an example from our demo shop showing how an order confirmation email is sent in the background.
+
+The process includes 14 spans across two services, all connected by the same trace ID.
+
+![The demo shop's trace as a tree: in shop-worker, orders.send_confirmation_email calls GET /api/products/:id, renders the template and sends the email; the GET continues in shop-backend, which selects products and categories, loads reviews and fetches recommendations. One trace ID covers both services.](/blog/traces-vs-spans/trace-tree.webp)
+
+Click any span to view its details, switch to Table to see all spans in rows, or open the JSON tabs to view the exact data each service sent through OTLP.
+
+<TraceExplorer />
+
+## Conclusion
+
+Spans answer questions about a single unit of work, how long did it take, how often does it fail, what tools does it call. We can aggregate them by their name and attributes and get latency, error rate, throughput and more.
+
+Traces answer questions about the full operation. When there is a failure they allow us to get a full picture across services.
+
+Always remember to:
+
+- Pass context between services
+- Create spans instead of traces when possible
+
+If you have any questions or want to leave feedback you can always email me at [dusan@tracewayapp.com](mailto:dusan@tracewayapp.com).

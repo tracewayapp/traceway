@@ -76,6 +76,7 @@ traceway metrics query --name http.server.duration --aggregation avg --since 1h
 | `traceway alerts list` | Alert rules with enabled and snoozed state |
 | `traceway slos list` / `slos show <id>` / `slos series <id> --file F` / `slos preview --file F` | SLOs: definition, status, current SLI and error budget, history, and a dry run of a definition |
 | `traceway monitors {list,show}` | Uptime monitors and their incidents |
+| `traceway status-pages list --organization N` | The organization's public status pages and the monitors each shows |
 | `traceway post-mortems {list,show}` | Post-mortem documents |
 | `traceway mcp` | Serve the MCP server over stdio (see "MCP server" below) |
 
@@ -163,6 +164,7 @@ with a `write_required` error.
 | `traceway-write alerts enable\|disable\|snooze <id>` | Toggle an alert rule (idempotent) or snooze it (`--minutes`, 0 clears) |
 | `traceway-write monitors create --file F` / `update <id> --file F` / `delete <id>` | Configure project uptime monitors |
 | `traceway-write monitors run <id>` | Queue an immediate monitor run |
+| `traceway-write status-pages create --organization N --file F` / `update <id> --organization N --file F` / `delete <id> --organization N` | Configure the organization's status pages (name, slug, monitors, visibility, custom domain); incidents and public timeline updates stay in the dashboard |
 | `traceway-write post-mortems create\|update` | Write post-mortems (`--title`, `--content-file`, `--tag`, `--incident`; update only changes the flags passed) |
 | `traceway-write endpoints mark-slow <endpoint>` | Accepted latency for an endpoint (`--offset-ms`, `--reason`) |
 

@@ -105,6 +105,81 @@ func TestAgentAlertingConfigurationLifecycle(t *testing.T) {
 	}
 }
 
+func TestAgentStatusPageLifecycle(t *testing.T) {
+	f := setupAgentFixture(t)
+	f.setAgentWrites(t, true)
+	token := f.pat(t, models.ScopeWrite)
+	scope := "?projectId=" + f.project.Id.String()
+	// A status page points at monitors, so the organization needs one.
+	checkId, err := db.ExecuteTransaction(func(tx *sql.Tx) (int, error) {
+		now := time.Now().UTC()
+		return transactional.SyntheticCheckRepository.Create(tx, &models.SyntheticCheck{
+			ProjectId: f.project.Id, Name: "api", CheckType: models.CheckTypeHttp, Enabled: true,
+			IntervalSeconds: 60, TimeoutSeconds: 5, Config: models.JSONText(`{}`), FailureThreshold: 1,
+			CurrentStatus: models.CheckStatusUnknown, NextRunAt: now, CreatedAt: now, UpdatedAt: now,
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	org := fmt.Sprintf("/api/organizations/%d", f.orgId)
+	call := func(method, path string, body any, status int) map[string]any {
+		t.Helper()
+		rec := f.do(t, token, method, path+scope, body)
+		if rec.Code != status {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, rec.Code, rec.Body.String(), status)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	body := map[string]any{"name": "Acme status", "slug": "acme-status", "isPublic": true, "checkIds": []int{checkId}, "description": "Availability"}
+	page := call("POST", org+"/status-pages", body, 201)
+	if page["isPublic"] != true || page["slug"] != "acme-status" {
+		t.Fatalf("created status page: %v", page)
+	}
+	pagePath := fmt.Sprintf("%s/status-pages/%.0f", org, page["id"])
+	body["name"] = "Acme status updated"
+	if updated := call("PUT", pagePath, body, 200); updated["name"] != "Acme status updated" {
+		t.Fatalf("status page update ignored the new name: %v", updated)
+	}
+	// Update is a full replacement, like the other alerting configuration:
+	// an omitted isPublic stores false again.
+	delete(body, "isPublic")
+	if updated := call("PUT", pagePath, body, 200); updated["isPublic"] != false {
+		t.Fatalf("omitted isPublic did not reset the page to private: %v", updated)
+	}
+	listed := call("GET", org+"/status-pages", nil, 200)
+	pages, _ := listed["statusPages"].([]any)
+	if len(pages) != 1 {
+		t.Fatalf("status page list: %v", listed)
+	}
+	// There is no show endpoint, so the list must carry what an update needs.
+	if saved := pages[0].(map[string]any); saved["checkIds"] == nil {
+		t.Fatalf("status page list omits checkIds: %v", saved)
+	}
+	body["isPublic"] = true
+	call("PUT", pagePath, body, 200)
+	call("DELETE", pagePath, nil, 200)
+	if listed = call("GET", org+"/status-pages", nil, 200); len(listed["statusPages"].([]any)) != 0 {
+		t.Fatalf("deleted status page still listed: %v", listed)
+	}
+	accepted := 0
+	for _, event := range f.auditEvents(t) {
+		if event.ProjectId != f.project.Id.String() || event.OrganizationId != f.orgId {
+			t.Fatalf("wrong audit scope: %+v", event)
+		}
+		if event.StatusCode < 300 {
+			accepted++
+		}
+	}
+	if accepted != 5 {
+		t.Fatalf("accepted status page writes in the audit log = %d, want 5", accepted)
+	}
+}
+
 func TestAgentAlertingOrganizationScopeCannotBypassOptIn(t *testing.T) {
 	f := setupAgentFixture(t)
 	f.setAgentWrites(t, true)
@@ -156,7 +231,7 @@ func TestAgentAlertingEveryMutationRequiresWriteAndOptIn(t *testing.T) {
 	replacer := strings.NewReplacer(":organizationId", fmt.Sprint(f.orgId), ":teamId", "1", ":scheduleId", "1", ":overrideId", "1", ":id", "1")
 	for _, key := range middleware.AgentRouteKeys() {
 		method, route, _ := strings.Cut(key, " ")
-		if method == "GET" || !(strings.Contains(route, "notification-channels") || strings.Contains(route, "notification-rules") || strings.Contains(route, "/teams") || strings.Contains(route, "/schedules") || strings.Contains(route, "escalation-policies") || strings.Contains(route, "contact-methods")) {
+		if method == "GET" || !(strings.Contains(route, "notification-channels") || strings.Contains(route, "notification-rules") || strings.Contains(route, "/teams") || strings.Contains(route, "/schedules") || strings.Contains(route, "escalation-policies") || strings.Contains(route, "contact-methods") || strings.Contains(route, "/status-pages")) {
 			continue
 		}
 		path := replacer.Replace(route) + "?projectId=" + f.project.Id.String()

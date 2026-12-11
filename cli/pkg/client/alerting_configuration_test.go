@@ -61,7 +61,8 @@ func alertingTestBody(resource, action string) json.RawMessage {
 		"teams":    `{"name":"Ops"}`, "schedules": `{"teamId":1,"name":"Primary","timezone":"UTC","definition":{}}`,
 		"escalation-policies": `{"name":"Primary","definition":{}}`, "contact-methods": `{"methodType":"email","config":{}}`,
 		"notification-chains": `{"high":[],"low":[]}`, "notification-history": `{"pagination":{"page":1,"pageSize":20}}`,
-		"slos": `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"availability"},"targetPercent":99.9,"windowDays":30}`,
+		"slos":         `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"availability"},"targetPercent":99.9,"windowDays":30}`,
+		"status-pages": `{"name":"Acme status","slug":"acme-status","isPublic":true,"checkIds":[3],"description":"Availability","customDomain":""}`,
 	}[resource])
 }
 func TestAlertingConfigurationValidation(t *testing.T) {
@@ -98,6 +99,18 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 		{"slos", "create", `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"latency","latencyThresholdMs":300},"targetPercent":99,"windowDays":7}`, true},
 		{"slos", "create", `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"availability","tags":{"env":"prod"}},"targetPercent":99,"windowDays":7}`, false},
 		{"slos", "preview", `{"sliKind":"metric","sliConfig":{"metricName":"queue.depth","aggregation":"max","operator":"lt","threshold":100,"tag":{"queue":"mail"}},"bucketMinutes":5}`, false},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3]}`, true},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":true,"description":"Availability","customDomain":"status.acme.com"}`, true},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":false,"customDomain":""}`, true},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status"}`, false},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[]}`, false},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[0]}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":["3"]}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3.5]}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":3}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":"true"}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"","checkIds":[3]}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"logoKey":"x"}`, false},
 	} {
 		req := AlertingRequest{ProjectID: "project", OrganizationID: "1", ID: 1, Body: json.RawMessage(tc.body)}
 		if err := ValidateAlertingRequest(tc.resource, tc.action, req); (err == nil) != tc.valid {
@@ -111,5 +124,16 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 	}
 	if err := ValidateAlertingRequest("anything", "delete", AlertingRequest{ProjectID: "p"}); err == nil {
 		t.Error("unallowlisted operation accepted")
+	}
+	// A page shows at most 50 monitors; the server would answer 422 for more.
+	tooMany := `{"name":"Acme status","slug":"acme-status","checkIds":[` + strings.Repeat("1,", 50) + `1]}`
+	if err := ValidateAlertingRequest("status-pages", "create", AlertingRequest{ProjectID: "p", Body: json.RawMessage(tooMany)}); err == nil {
+		t.Error("accepted more than 50 checkIds")
+	}
+	if err := ValidateAlertingRequest("status-pages", "list", AlertingRequest{ProjectID: "p", OrganizationID: "1"}); err != nil {
+		t.Errorf("status-pages list rejected: %v", err)
+	}
+	if err := ValidateAlertingRequest("status-pages", "create", AlertingRequest{ProjectID: "p", OrganizationID: "1", Body: json.RawMessage(`{"name":"Acme status","slug":"acme-status","checkIds":[]}`)}); err == nil {
+		t.Error("empty checkIds accepted")
 	}
 }

@@ -276,7 +276,7 @@ Monitors feed a full incident-management workflow, covered in depth in [Incident
 
 ## Monitors in the CLI and for AI agents
 
-The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create HTTP and TCP monitors and manage, pause, resume, delete or run existing monitors. Browser probes execute Playwright code with the runner’s permissions. Write the test by hand, test it manually, review it and create the monitor in the dashboard. Edit its script and environment there. Agents can update an existing browser monitor’s name, schedule and state by omitting `config`. Manage status pages in the dashboard.
+The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create HTTP and TCP monitors and manage, pause, resume, delete or run existing monitors. Browser probes execute Playwright code with the runner’s permissions. Write the test by hand, test it manually, review it and create the monitor in the dashboard. Edit its script and environment there. Agents can update an existing browser monitor’s name, schedule and state by omitting `config`. With agent write access they also configure the organization’s status pages: title, slug, shown monitors, description, public visibility and custom domain. Recording incidents and posting public timeline updates on a status page stays in the dashboard, because that is public content a person should sign off.
 
 ```bash
 # Every monitor of the project with its current status
@@ -294,9 +294,15 @@ traceway-write monitors delete <id>
 
 # Queue a run now
 traceway-write monitors run <id>
+
+# The organization's status pages
+traceway status-pages list --organization <organizationId>
+traceway-write status-pages create --organization <organizationId> --file status-page.json
+traceway-write status-pages update <id> --organization <organizationId> --file status-page.json
+traceway-write status-pages delete <id> --organization <organizationId>
 ```
 
-The MCP read tools are `list_checks` and `get_check`. The write server adds `create_check`, `update_check`, `delete_check` and `run_check`.
+The MCP read tools are `list_checks` and `get_check`. The write server adds `create_check`, `update_check`, `delete_check` and `run_check`. For status pages, `list_status_pages` reads them and the write server adds `create_status_page`, `update_status_page` and `delete_status_page`.
 
 Every monitor of all the organization's projects, with uptime, latency and incident history, is on the [Organization Overview](/learn/organization-overview#monitors).
 

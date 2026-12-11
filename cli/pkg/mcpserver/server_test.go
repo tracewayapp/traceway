@@ -101,6 +101,7 @@ func TestListTools_surfaceAndAnnotations(t *testing.T) {
 		"list_contact_methods": true, "get_user_notification_rules": true, "list_notification_history": true,
 		"get_oncall_now": true, "get_current_oncall": true, "list_organization_members": true,
 		"list_slos": true, "get_slo": true, "get_slo_series": true, "preview_slo": true,
+		"list_status_pages": true,
 	}
 	assertToolSurface(t, res.Tools, wantReadOnly)
 }
@@ -126,6 +127,7 @@ func TestListTools_writeServerAddsMutatingTools(t *testing.T) {
 		"list_contact_methods": true, "get_user_notification_rules": true, "list_notification_history": true,
 		"get_oncall_now": true, "get_current_oncall": true, "list_organization_members": true,
 		"list_slos": true, "get_slo": true, "get_slo_series": true, "preview_slo": true,
+		"list_status_pages": true,
 
 		"import_dashboards":      false,
 		"create_dashboard_embed": false,
@@ -139,6 +141,7 @@ func TestListTools_writeServerAddsMutatingTools(t *testing.T) {
 		"set_user_notification_rules": false,
 		"create_check":                false, "update_check": false, "delete_check": false,
 		"create_slo": false, "update_slo": false, "delete_slo": false,
+		"create_status_page": false, "update_status_page": false, "delete_status_page": false,
 		"archive_exceptions": false, "unarchive_exceptions": false,
 		"acknowledge_page": false, "resolve_page": false,
 		"set_notification_rule_enabled": false, "snooze_notification_rule": false,

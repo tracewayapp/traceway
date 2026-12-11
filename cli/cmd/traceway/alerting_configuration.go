@@ -144,6 +144,9 @@ func newAlertingConfigurationCommand(op client.AlertingOperation) *cobra.Command
 		if op.Resource == "channels" && op.Action == "delete" {
 			summary += "; ALL attached notification rules are permanently deleted too"
 		}
+		if op.Resource == "status-pages" && op.Body {
+			summary += statusPageMutationNotes(op.Action, req.Body)
+		}
 		if op.Action == "test" || op.Action == "resend-code" || (op.Resource == "contact-methods" && op.Action == "create") {
 			summary += "; this may send a real notification"
 		}
@@ -151,6 +154,31 @@ func newAlertingConfigurationCommand(op client.AlertingOperation) *cobra.Command
 	}}
 	addAlertingFlags(cmd, op.Body, op.Scope == "organization", op.Action == "timeline")
 	return cmd
+}
+
+// statusPageMutationNotes spells out what a status page write means for the
+// page's public address: an omitted isPublic saves a private page, a public
+// page is readable by anyone, and the slug and custom domain are that address.
+func statusPageMutationNotes(action string, body json.RawMessage) string {
+	var page struct {
+		Slug         string `json:"slug"`
+		IsPublic     bool   `json:"isPublic"`
+		CustomDomain string `json:"customDomain"`
+	}
+	if json.Unmarshal(body, &page) != nil {
+		return ""
+	}
+	notes := "; the page is private: without isPublic true its public address answers 404"
+	if page.IsPublic {
+		notes = "; this page is PUBLIC at /status/" + page.Slug
+		if page.CustomDomain != "" {
+			notes += " and at " + page.CustomDomain
+		}
+	}
+	if action == "update" {
+		notes += "; changing slug or customDomain changes the page's public address"
+	}
+	return notes
 }
 
 func newAlertingValidateCommand(resource string) *cobra.Command {

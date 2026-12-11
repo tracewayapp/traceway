@@ -9,7 +9,7 @@ import (
 // alertingMCP names the MCP tool of each alerting-configuration operation
 // (client.AlertingOperations: channels, alerts, teams, schedules,
 // escalation policies, contact methods, notification chains and history,
-// on-call, SLOs), as cli/pkg/mcpserver/tools_alerting_configuration.go
+// on-call, SLOs, status pages), as cli/pkg/mcpserver/tools_alerting_configuration.go
 // registers it. alerts/list is the established alerts.list op above.
 var alertingMCP = map[string]string{
 	"channels/list":               "list_notification_channels",
@@ -60,6 +60,10 @@ var alertingMCP = map[string]string{
 	"slos/create":                 "create_slo",
 	"slos/update":                 "update_slo",
 	"slos/delete":                 "delete_slo",
+	"status-pages/list":           "list_status_pages",
+	"status-pages/create":         "create_status_page",
+	"status-pages/update":         "update_status_page",
+	"status-pages/delete":         "delete_status_page",
 	"organization-members/list":   "list_organization_members",
 }
 

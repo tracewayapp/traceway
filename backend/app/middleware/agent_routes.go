@@ -180,6 +180,9 @@ var agentRoutes = map[string]agentAccess{
 	"GET /api/organizations/:organizationId/overview/monitors":   agentRead,
 
 	"GET /api/organizations/:organizationId/status-pages":                  agentRead,
+	"POST /api/organizations/:organizationId/status-pages":                 agentWrite,
+	"PUT /api/organizations/:organizationId/status-pages/:id":              agentWrite,
+	"DELETE /api/organizations/:organizationId/status-pages/:id":           agentWrite,
 	"GET /api/organizations/:organizationId/incidents":                     agentRead,
 	"GET /api/organizations/:organizationId/incidents/:incidentId/updates": agentRead,
 	"GET /api/organizations/:organizationId/status-pages/:id/incidents":    agentRead,

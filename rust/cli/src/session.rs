@@ -159,6 +159,10 @@ impl Session {
             .as_str()
             .unwrap_or_default()
     }
+    pub fn require_profile(&self) -> Result<()> {
+        self.require()
+            .map_err(|_| auth_error(format!("session: no profile configured: {:?}", self.name)))
+    }
     pub fn require(&self) -> Result<()> {
         if self.url().is_empty() || self.state()["jwt"].as_str().unwrap_or_default().is_empty() {
             return Err(auth_error(format!("profile {:?} not found", self.name)));
@@ -319,7 +323,7 @@ impl Session {
                 })
             })
             .collect::<Vec<_>>();
-        Ok(json!({"current":current,"data":rows}))
+        Ok(json!({"current":current,"data":(!rows.is_empty()).then_some(rows)}))
     }
     pub fn use_project(&mut self, id: &str) -> Result {
         self.state["profiles"][&self.name]["current_project_id"] = json!(id);

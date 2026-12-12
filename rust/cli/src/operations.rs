@@ -277,10 +277,11 @@ pub fn register(mut root: Command, write: bool) -> Command {
         .collect::<std::collections::BTreeSet<_>>();
     for resource in resources {
         let mut group = Command::new(resource).subcommand_required(true);
-        for op in ops
-            .iter()
-            .filter(|o| o.resource == resource && (write || !o.write))
-        {
+        for op in ops.iter().filter(|o| o.resource == resource) {
+            if !write && op.write {
+                group = group.subcommand(super::read_only(op.action));
+                continue;
+            }
             let mut action = Command::new(op.action);
             if op.path.contains(":id") {
                 action = action.arg(Arg::new("id").required(true));
@@ -577,7 +578,7 @@ impl Invocation {
             );
         }
         let mut session = Session::load(WRITE, args.profile.as_deref())?;
-        session.require()?;
+        session.require_profile()?;
         let project_id = if op.scope == Scope::Project || op.write {
             project(&session, args)?
         } else {

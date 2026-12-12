@@ -255,7 +255,7 @@ impl Dashboards {
 #[derive(clap::Args)]
 pub struct Fields {
     #[arg(long)]
-    title: Option<String>,
+    pub(super) title: Option<String>,
     #[arg(long)]
     content_file: Option<String>,
     #[arg(long, value_delimiter = ',')]
@@ -314,12 +314,7 @@ impl PostMortems {
             Self::Show { id } if *id > 0 => {
                 return session.request(&format!("post-mortems/{id}"), &params, None);
             }
-            Self::Create(fields) if WRITE => {
-                if fields.title.as_deref().is_none_or(|t| t.trim().is_empty()) {
-                    return Err(usage("--title is required"));
-                }
-                (fields, "post-mortems".into(), json!({}), "POST")
-            }
+            Self::Create(fields) if WRITE => (fields, "post-mortems".into(), json!({}), "POST"),
             Self::Update {
                 id,
                 fields,

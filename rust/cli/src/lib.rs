@@ -118,6 +118,29 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
     if matches!(args.cmd, Cmd::Version) {
         return Ok(json!({"version":"dev"}));
     }
+    match &args.cmd {
+        Cmd::OrganizationMembers {
+            action: MembersCmd::List { organization },
+        } if organization
+            .as_deref()
+            .and_then(|s| s.parse::<i64>().ok())
+            .is_none_or(|n| n <= 0) =>
+        {
+            return Err(usage("organizationId must be a positive integer"));
+        }
+        Cmd::Tokens {
+            action: TokenCmd::Create { name, .. },
+        } if name.trim().is_empty() => return Err(usage("a token name is required")),
+        Cmd::PostMortems {
+            action: documents::PostMortems::Create(fields),
+        } if fields.title.as_deref().is_none_or(|t| t.trim().is_empty()) => {
+            let mut e = usage("--title is required");
+            e.hint =
+                "traceway-write post-mortems create --title <title> --content-file notes.md".into();
+            return Err(e);
+        }
+        _ => {}
+    }
     let mut session = Session::load(WRITE, args.profile.as_deref())?;
     match &args.cmd {
         Cmd::Version => unreachable!(),
@@ -143,7 +166,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             Ok(rows)
         }
         cmd => {
-            session.require()?;
+            session.require_profile()?;
             let id = project(&session, args)?;
             let project = [("projectId", id.as_str())];
             match cmd {
@@ -510,19 +533,46 @@ fn render(mut result: Value, args: &Args) {
         _ => println!("{result}"),
     }
 }
+fn read_only(action: &'static str) -> clap::Command {
+    clap::Command::new(action)
+        .hide(true)
+        .disable_help_flag(true)
+        .arg(
+            clap::Arg::new("write_only")
+                .num_args(0..)
+                .trailing_var_arg(true)
+                .allow_hyphen_values(true),
+        )
+}
+fn quit(e: Failure) -> ! {
+    eprintln!(
+        "{}",
+        json!({"error":e.kind,"message":e.message,"hint":e.hint,"exit_code":e.code})
+    );
+    std::process::exit(e.code)
+}
 pub fn run<const WRITE: bool>() {
     let name = if WRITE { "traceway-write" } else { "traceway" };
     let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
     if !WRITE {
-        cmd = cmd
-            .mut_subcommand("pages", |s| {
-                s.mut_subcommand("ack", |a| a.hide(true))
-                    .mut_subcommand("resolve", |a| a.hide(true))
+        for (resource, actions) in [
+            ("pages", ["ack", "resolve"].as_slice()),
+            ("post-mortems", &["create", "update"]),
+            ("exceptions", &["archive", "unarchive"]),
+            ("endpoints", &["mark-slow"]),
+        ] {
+            cmd = cmd.mut_subcommand(resource, |mut sub| {
+                for &action in actions {
+                    sub = sub.mut_subcommand(action, |_| read_only(action))
+                }
+                sub
             })
+        }
+        cmd = cmd
             .mut_subcommand("opamp", |cmd| {
                 cmd.mut_subcommand("rules", |mut sub| {
                     for action in ["create", "update", "reorder", "delete"] {
-                        sub = sub.mut_subcommand(action, |c| c.hide(true))
+                        sub = sub.mut_subcommand(action, |_| read_only(action))
                     }
                     sub
                 })
@@ -531,20 +581,44 @@ pub fn run<const WRITE: bool>() {
                 sub.mut_subcommand("embed", |c| c.hide(true))
                     .mut_subcommand("import", |c| c.hide(true))
             })
-            .mut_subcommand("post-mortems", |sub| {
-                sub.mut_subcommand("create", |c| c.hide(true))
-                    .mut_subcommand("update", |c| c.hide(true))
-            })
-            .mut_subcommand("exceptions", |sub| {
-                sub.mut_subcommand("archive", |cmd| cmd.hide(true))
-                    .mut_subcommand("unarchive", |cmd| cmd.hide(true))
-            })
-            .mut_subcommand("tokens", |sub| sub.hide(true))
-            .mut_subcommand("endpoints", |sub| {
-                sub.mut_subcommand("mark-slow", |cmd| cmd.hide(true))
-            });
+            .mut_subcommand("tokens", |sub| sub.hide(true));
     }
-    let args = Args::from_arg_matches(&cmd.get_matches()).unwrap_or_else(|e| e.exit());
+    let mut argv: Vec<_> = std::env::args_os().collect();
+    if argv.get(1).is_some_and(|s| s == "-v") {
+        argv[1] = "--version".into()
+    }
+    let matches = cmd
+        .try_get_matches_from(argv)
+        .unwrap_or_else(|e| match e.kind() {
+            clap::error::ErrorKind::DisplayVersion => {
+                println!("{name} version dev");
+                std::process::exit(0)
+            }
+            clap::error::ErrorKind::DisplayHelp => e.exit(),
+            _ => {
+                if std::env::var("TRACEWAY_DEBUG").as_deref() == Ok("1") {
+                    eprintln!("debug: {e}")
+                }
+                std::process::exit(2)
+            }
+        });
+    let mut m = &matches;
+    let mut path = vec![];
+    while let Some((action, next)) = m.subcommand() {
+        path.push(action);
+        m = next;
+    }
+    let path = path.join(" ");
+    if !WRITE && m.try_contains_id("write_only").is_ok() {
+        let mut e = fail(
+            2,
+            "write_required",
+            format!("'{path}' changes data, and this traceway CLI is read-only"),
+        );
+        e.hint="install the separate traceway-write CLI (install.sh --write), log in with it, and ask an organization admin to turn on Settings > Agent Access".into();
+        quit(e)
+    }
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     if matches!(args.cmd, Cmd::Mcp) {
         if let Err(e) = mcp::stdio(WRITE, &args) {
             eprintln!("{}", e.message);
@@ -559,14 +633,10 @@ pub fn run<const WRITE: bool>() {
                 e.hint = match e.kind {
                     "not_authenticated" => format!("{name} login"),
                     "no_project" => format!("{name} projects use <project-id> (or pass --project)"),
-                    _ => format!("{name} --help"),
+                    _ => format!("{name} {path} --help"),
                 }
             }
-            eprintln!(
-                "{}",
-                json!({"error":e.kind,"message":e.message,"hint":e.hint,"exit_code":e.code})
-            );
-            std::process::exit(e.code)
+            quit(e)
         }
     }
 }

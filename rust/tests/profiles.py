@@ -1,7 +1,7 @@
 """Small profiles with duplicate leaf samples, filtered labels and inline frames."""
 import gzip
 import unittest
-from server import AT, PAGE, WINDOW, fresh
+from server import AT, PAGE, WINDOW, fresh, iso
 
 
 def varint(n):
@@ -63,7 +63,12 @@ class Profiles(unittest.TestCase):
         self.assertEqual(read('dimensions'), dict(appVersions=['v1'], serverNames=['host']))
         self.assertEqual(read('top')[0], dict(name='leaf', flat=75, cum=75, flatPct=100, cumPct=100))
         self.assertEqual(read('flamegraph')['children'][0]['children'][0], {'name':'leaf','value':75,'self':75})
-        self.assertIn(b'leaf', gzip.decompress(read('pprof')))
+        download = read('pprof')
+        self.assertIn(b'leaf', gzip.decompress(download))
+        c.call('POST','profiles/ingest?service=copy',download,token=c.ingest,
+               headers={'Content-Type':'application/octet-stream'})
+        recent = dict(fromDate=WINDOW['fromDate'], toDate=iso(AT + 3600))
+        self.assertEqual(read('top',serviceName='copy',**recent)[0]['flat'],75)
         read('pprof',serverName='missing',status=404)
         read('series',labels={'secret':'checkout'},status=400)
         c.call('POST','profiles/ingest',b'bad',status=400,token=c.ingest)

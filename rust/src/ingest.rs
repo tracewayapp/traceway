@@ -34,7 +34,7 @@ pub fn authorize(app: &App, token: &str) -> Result<(String, bool)> {
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
     let (id, enabled) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
-    let limit = if matches!(c.path.as_str(), "report" | "recordings") {
+    let limit = if matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest") {
         app.report_limit
     } else {
         10 * 1024 * 1024
@@ -68,6 +68,12 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     };
     if matches!(c.path.as_str(), "report" | "recordings") {
         return native::ingest(app, c.ip, id, data, c.path == "recordings", *enabled);
+    }
+    if matches!(
+        c.path.as_str(),
+        "profiles/ingest" | "otel/v1development/profiles"
+    ) {
+        return profiles::ingest(app, c, id, data);
     }
     if c.path.ends_with("/traces") {
         return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf, *enabled);

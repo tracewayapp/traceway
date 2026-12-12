@@ -23,6 +23,7 @@ mod native;
 mod oauth;
 mod overview;
 mod plan;
+mod profiles;
 mod query;
 mod recovery;
 #[cfg(feature = "pgch")]
@@ -282,7 +283,13 @@ impl Call {
             ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
             (
                 "POST",
-                "report" | "recordings" | "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces",
+                "report"
+                | "recordings"
+                | "profiles/ingest"
+                | "otel/v1development/profiles"
+                | "otel/v1/logs"
+                | "otel/v1/metrics"
+                | "otel/v1/traces",
             ) => {
                 let result = ingest::export(app, self);
                 if matches!(result, Err(Error(500, _))) {
@@ -454,6 +461,9 @@ impl Call {
                                 | "metrics/server",
                             )
                             | ("POST", "stats") => overview::metrics(app, self, &project.id)?,
+                            _ if profiles::agent(self) || route == ("POST", "profiles/pprof") => {
+                                return profiles::query(app, self, &project.id);
+                            }
                             _ if ai::read(self) => ai::handle(app, self, &project.id)?,
                             _ if resource == "slos" => slo::handle(app, self, &project, &user)?,
                             _ if resource == "sdk-config" => {
@@ -559,7 +569,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
     let ingest = matches!(
         path,
-        "report" | "recordings" | "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces"
+        "report"
+            | "recordings"
+            | "profiles/ingest"
+            | "otel/v1development/profiles"
+            | "otel/v1/logs"
+            | "otel/v1/metrics"
+            | "otel/v1/traces"
     );
     let poll = path == "otel/v1/opamp";
     if (ingest || poll) && parts.method == "OPTIONS" {
@@ -606,7 +622,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         "auth/logout" | "otel/v1/opamp" => 65536,
         "metrics/query" | "metrics/exemplars" => 256 * 1024,
         "report" => app.report_limit.saturating_mul(2),
-        "recordings" => app.report_limit,
+        "recordings" | "profiles/ingest" => app.report_limit,
         _ if ingest => 10 * 1024 * 1024,
         _ => 8 * 1024 * 1024,
     };
@@ -780,7 +796,10 @@ async fn handle(
         || req.uri().path().ends_with("/embed-token");
     let oauth = req.uri().path().starts_with("/api/auth/");
     let ingest = req.uri().path().starts_with("/api/otel/")
-        || matches!(req.uri().path(), "/api/report" | "/api/recordings");
+        || matches!(
+            req.uri().path(),
+            "/api/report" | "/api/recordings" | "/api/profiles/ingest"
+        );
     let mut res = process(app, peer.ip(), req)
         .await
         .unwrap_or_else(|e| match protocol {

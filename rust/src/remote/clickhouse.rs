@@ -150,6 +150,20 @@ impl Store {
             }
             match v {
                 Value::Null => row.extend(b"\\N"),
+                Value::Integer(n) if *field == "stack_hash" => write!(row, "{}", n as u64).unwrap(),
+                Value::Text(s) if *field == "stack" => {
+                    let values: Vec<String> = serde_json::from_str(&s).map_err(failure)?;
+                    row.push(b'[');
+                    for (i, v) in values.iter().enumerate() {
+                        if i > 0 {
+                            row.push(b',')
+                        }
+                        row.push(39);
+                        escaped(&mut row, v.as_bytes());
+                        row.push(39);
+                    }
+                    row.push(b']');
+                }
                 Value::Integer(n) => write!(row, "{n}").unwrap(),
                 Value::Real(x) => write!(row, "{x}").unwrap(),
                 Value::Blob(b) => escaped(&mut row, &b),
@@ -158,6 +172,7 @@ impl Store {
                         || matches!(
                             *field,
                             "tags"
+                                | "labels"
                                 | "resource_attributes"
                                 | "log_attributes"
                                 | "scope_attributes"
@@ -259,7 +274,7 @@ fn escaped(buf: &mut Vec<u8>, s: &[u8]) {
 type BoundQuery = (String, Vec<(String, String)>);
 fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
     static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at)(?:[<>]?=| BETWEEN (?:\?[0-9]* AND )?)$").unwrap()
+        regex::Regex::new(r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at|start_time|end_time)(?:[<>]?=| BETWEEN (?:\?[0-9]* AND )?)$").unwrap()
     });
     let mut params = BTreeMap::new();
     let mut missing = false;

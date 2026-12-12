@@ -17,11 +17,13 @@ mod members;
 mod metrics;
 mod monitor;
 mod native;
+mod plan;
 mod query;
 #[cfg(feature = "pgch")]
 mod remote;
 mod sdk;
 mod sessions;
+mod setup;
 mod spans;
 mod symbols;
 mod telemetry;
@@ -205,6 +207,8 @@ impl Call {
             (
                 "POST",
                 "register"
+                    | "setup-tokens"
+                    | "projects/batch"
                     | "projects"
                     | "saved-filters"
                     | "personal-access-tokens"
@@ -236,6 +240,9 @@ impl Call {
             ("GET" | "POST", p) if p.starts_with("ack/") => {
                 monitor::paging::ack_link(app, self, &p[4..])?
             }
+            ("GET", "setup/session" | "setup/plan") | ("PUT", "setup/plan") => {
+                setup::session(app, self)?
+            }
             ("POST", "otel/v1/opamp") => return sdk::poll(app, self),
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
@@ -263,6 +270,12 @@ impl Call {
                     );
                 }
                 match route {
+                    ("POST", "setup-tokens" | "projects/batch") | ("GET", "setup/drafts") => {
+                        setup::dashboard(app, self, user.id)?
+                    }
+                    ("POST", path) if path.starts_with("setup/drafts/") => {
+                        setup::dashboard(app, self, user.id)?
+                    }
                     ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
                         device::consent(app, self, user.id)?
                     }
@@ -480,6 +493,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let poll = path == "otel/v1/opamp";
     if (ingest || poll) && parts.method == "OPTIONS" {
         return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    if matches!(path, "setup/session" | "setup/plan") {
+        app.limit(
+            ip,
+            &format!("{} {path}", parts.method),
+            if parts.method == "PUT" { 20 } else { 60 },
+        )?;
     }
     if path.starts_with("ack/") {
         app.limit(ip, "ack", 60)?;

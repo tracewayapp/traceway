@@ -3,7 +3,7 @@ use super::*;
 use duckdb::OptionalExt;
 use serde::Serialize;
 
-const FRAMEWORKS: &str = "gin, fiber, chi, fasthttp, stdlib, custom, react, svelte, vuejs, nextjs, nestjs, express, remix, jquery, react-native, hono, cloudflare, opentelemetry, symfony, laravel, django, flutter, android, ios";
+pub const FRAMEWORKS: &str = "gin, fiber, chi, fasthttp, stdlib, custom, react, svelte, vuejs, nextjs, nestjs, express, remix, jquery, react-native, hono, cloudflare, opentelemetry, symfony, laravel, django, flutter, android, ios";
 const MEMBERSHIP: &str =
     "FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id
  LEFT JOIN project_user_roles r ON r.user_id=m.user_id AND r.project_id=p.id WHERE m.user_id=?";

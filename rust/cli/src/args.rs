@@ -20,6 +20,10 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    Setup {
+        #[command(subcommand)]
+        action: setup::Action,
+    },
     Pages {
         #[command(subcommand)]
         action: PageCmd,

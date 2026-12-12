@@ -59,7 +59,7 @@ fn send(
         if body.is_some() { "POST" } else { "GET" },
     )
 }
-fn send_method(
+pub(super) fn send_method(
     client: &Client,
     url: &str,
     path: &str,

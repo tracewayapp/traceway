@@ -2,8 +2,11 @@ mod args;
 mod documents;
 mod issues;
 mod operations;
+#[path = "../../src/plan.rs"]
+mod plan;
 mod sdk;
 mod session;
+mod setup;
 use args::*;
 use chrono::Utc;
 use clap::{CommandFactory, FromArgMatches};
@@ -98,6 +101,9 @@ fn show(
     session.request(&format!("{resource}/{key}"), project, Some(body))
 }
 fn execute<const WRITE: bool>(args: &Args) -> Result {
+    if let Cmd::Setup { action } = &args.cmd {
+        return action.run();
+    }
     if let Cmd::Dashboards {
         action: documents::Dashboards::Validate { file },
     } = &args.cmd

@@ -73,7 +73,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf, *enabled);
     }
     if c.path.ends_with("/logs") {
-        logs(app, id, decode(data, c.protobuf)?, *enabled)?
+        logs(app, id, decode(data, c.protobuf)?, *enabled, c.ip)?
     } else {
         metrics(app, id, decode(data, c.protobuf)?)?
     }
@@ -145,8 +145,15 @@ pub fn otel_id(bytes: &[u8], n: usize) -> String {
         String::new()
     }
 }
-fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest, symbols_enabled: bool) -> Result<()> {
+fn logs(
+    app: &App,
+    id: &str,
+    batch: ExportLogsServiceRequest,
+    symbols_enabled: bool,
+    ip: IpAddr,
+) -> Result<()> {
     let events = monitor::Events::default();
+    let mut sessions = sessions::Batch::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
     #[cfg(feature = "duckdb")]
@@ -184,6 +191,7 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest, symbols_enabled: b
                 } else {
                     &log.event_name
                 };
+                sessions.record(event, ts, &fields, &res);
                 issues::Source {
                     symbols_enabled,
                     events: &events,
@@ -233,6 +241,7 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest, symbols_enabled: b
     #[cfg(feature = "duckdb")]
     stmt.flush()?;
     drop(stmt);
+    sessions.write(&tx, id, ip)?;
     tx.commit()?;
     drop(db);
     events.publish(app, id);

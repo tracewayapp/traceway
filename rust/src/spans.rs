@@ -229,12 +229,12 @@ struct Search {
     order_by: String,
     pagination: groups::Page,
 }
-fn winning(scope: &str) -> String {
+pub fn winning(scope: &str) -> String {
     format!(
         "(SELECT *,row_number() OVER (PARTITION BY project_id,trace_id,span_id ORDER BY duration DESC,otlp DESC) AS version FROM spans_v2 WHERE {scope}) WHERE version=1"
     )
 }
-fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
+pub fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let at = display_date(s("recorded_at")?);
     let mut row = json!({"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?,"name":s("name")?,

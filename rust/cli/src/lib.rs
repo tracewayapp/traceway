@@ -73,6 +73,29 @@ fn confirm(args: &Args, prompt: String) -> Result<()> {
     }
     Ok(())
 }
+fn show(
+    session: &mut Session,
+    project: &[(&str, &str)],
+    resource: &str,
+    key: &str,
+    time: &Option<String>,
+) -> Result {
+    let mut body = json!({});
+    if key.is_empty() || key.contains(['/', '?', '#']) || matches!(key, "." | "..") {
+        return Err(usage("invalid id"));
+    }
+    if let Some(t) = time {
+        chrono::DateTime::parse_from_rfc3339(t).map_err(|_| usage("use an RFC 3339 timestamp"))?;
+        body[if resource == "sessions" {
+            "startedAt"
+        } else {
+            "recordedAt"
+        }] = json!(t);
+    } else if resource != "sessions" {
+        return Err(usage("--recorded-at is required"));
+    }
+    session.request(&format!("{resource}/{key}"), project, Some(body))
+}
 fn execute<const WRITE: bool>(args: &Args) -> Result {
     if let Cmd::Dashboards {
         action: documents::Dashboards::Validate { file },
@@ -90,6 +113,9 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
     let mut session = Session::load(WRITE, args.profile.as_deref())?;
     match &args.cmd {
         Cmd::Version => unreachable!(),
+        Cmd::Traces {
+            action: ShowCmd::Show { id, recorded_at },
+        } => show(&mut session, &[], "distributed-traces", id, recorded_at),
         Cmd::Login(login) => session.login(login, WRITE),
         Cmd::Logout => session.logout(),
         Cmd::Profiles { action } => session.profiles(action),
@@ -216,6 +242,44 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                         path = "metrics/discover/tags"
                     }
                     session.request(path, &params, None)
+                }
+                Cmd::Sessions {
+                    action: SessionCmd::Show { id, started_at },
+                } => show(&mut session, &project, "sessions", id, started_at),
+                Cmd::Sessions {
+                    action: SessionCmd::List(rows),
+                } => session.request("sessions", &project, Some(rows.body(true)?)),
+                Cmd::Tasks {
+                    action: ShowCmd::Show { id, recorded_at },
+                } => show(&mut session, &project, "tasks", id, recorded_at),
+                Cmd::AiTraces {
+                    action: ShowCmd::Show { id, recorded_at },
+                } => show(&mut session, &project, "ai-traces", id, recorded_at),
+                Cmd::Endpoints {
+                    action: EndpointCmd::Show { id, recorded_at },
+                } => show(&mut session, &project, "endpoints", id, recorded_at),
+                Cmd::Endpoints {
+                    action: EndpointCmd::Requests { endpoint, rows },
+                } => session.request(
+                    "endpoints/endpoint",
+                    &[project[0], ("endpoint", endpoint)],
+                    Some(rows.body(false)?),
+                ),
+                Cmd::Endpoints {
+                    action:
+                        EndpointCmd::Chart {
+                            range,
+                            metric_type,
+                            interval_minutes,
+                        },
+                } => {
+                    if !matches!(metric_type.as_str(), "total_time" | "p50" | "p95" | "p99")
+                        || *interval_minutes < 0
+                    {
+                        return Err(usage("invalid chart metric or interval"));
+                    }
+                    let (from, to) = range.resolve()?;
+                    session.request("endpoints/chart",&project,Some(json!({"fromDate":from,"toDate":to,"metricType":metric_type,"intervalMinutes":interval_minutes})))
                 }
                 Cmd::Endpoints {
                     action: EndpointCmd::Slow { endpoint },

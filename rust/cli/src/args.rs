@@ -20,6 +20,22 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    Tasks {
+        #[command(subcommand)]
+        action: ShowCmd,
+    },
+    Traces {
+        #[command(subcommand)]
+        action: ShowCmd,
+    },
+    AiTraces {
+        #[command(subcommand)]
+        action: ShowCmd,
+    },
+    Sessions {
+        #[command(subcommand)]
+        action: SessionCmd,
+    },
     Dashboards {
         #[command(subcommand)]
         action: documents::Dashboards,
@@ -88,7 +104,75 @@ pub enum MetricCmd {
     },
 }
 #[derive(Subcommand)]
+pub enum ShowCmd {
+    Show {
+        id: String,
+        #[arg(long)]
+        recorded_at: Option<String>,
+    },
+}
+#[derive(clap::Args)]
+pub struct Rows {
+    #[command(flatten)]
+    range: Range,
+    #[command(flatten)]
+    pagination: Pagination,
+    #[arg(long)]
+    order_by: Option<String>,
+    #[arg(long, default_value = "desc")]
+    sort_direction: String,
+    #[arg(long, default_value = "")]
+    search: String,
+}
+impl Rows {
+    pub fn body(&self, session: bool) -> Result {
+        let order =
+            self.order_by
+                .as_deref()
+                .unwrap_or(if session { "startedAt" } else { "duration" });
+        if !matches!(self.sort_direction.as_str(), "asc" | "desc")
+            || !matches!(
+                (session, order),
+                (_, "duration") | (true, "startedAt") | (false, "recordedAt" | "statusCode")
+            )
+        {
+            return Err(usage("invalid sort option"));
+        }
+        let (from, to) = self.range.resolve()?;
+        Ok(
+            json!({"fromDate":from,"toDate":to,"orderBy":order,"sortDirection":self.sort_direction,"search":self.search,"pagination":self.pagination.body()?}),
+        )
+    }
+}
+#[derive(Subcommand)]
+pub enum SessionCmd {
+    List(Rows),
+    Show {
+        id: String,
+        #[arg(long)]
+        started_at: Option<String>,
+    },
+}
+#[derive(Subcommand)]
 pub enum EndpointCmd {
+    Show {
+        id: String,
+        #[arg(long)]
+        recorded_at: Option<String>,
+    },
+    Requests {
+        endpoint: String,
+        #[command(flatten)]
+        rows: Rows,
+    },
+    Chart {
+        #[command(flatten)]
+        range: Range,
+        #[arg(long, default_value = "p95")]
+        metric_type: String,
+        #[arg(long, default_value_t = 0)]
+        interval_minutes: i64,
+    },
     Slow {
         endpoint: String,
     },

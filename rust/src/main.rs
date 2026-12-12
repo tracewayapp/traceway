@@ -4,6 +4,7 @@ mod account;
 mod admission;
 mod auth;
 mod dashboards;
+mod details;
 mod device;
 mod documents;
 mod filters;
@@ -19,6 +20,7 @@ mod native;
 mod query;
 #[cfg(feature = "pgch")]
 mod remote;
+mod sessions;
 mod spans;
 mod symbols;
 mod telemetry;
@@ -244,6 +246,9 @@ impl Call {
                     ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
                         device::consent(app, self, user.id)?
                     }
+                    ("POST", p) if p.starts_with("distributed-traces/") => {
+                        details::distributed(app, self, user.id)?
+                    }
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
                     ("POST", "personal-access-tokens") if user.kind == "session" => {
                         tokens::create(app, self, &user)?
@@ -348,6 +353,12 @@ impl Call {
                             ) => issues::archive(app, self, &project, &user)?,
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
+                            }
+                            _ if resource == "sessions" => {
+                                sessions::handle(app, self, &project.id)?
+                            }
+                            _ if details::read(self) && resource != "sessions" => {
+                                details::handle(app, self, &project.id)?
                             }
                             ("POST", "spans/search") => spans::search(app, self, &project)?,
                             ("GET", path) if path.starts_with("otel/spans/") => {

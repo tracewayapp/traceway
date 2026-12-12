@@ -260,9 +260,23 @@ pub fn agent_write(
     };
     let result = write();
     if agent {
-        let route = format!("/api/{}", c.path);
+        let path = format!("/api/{}", c.path);
+        let route = if let Some((base, id, action, _)) = monitor::route(c)
+            && id > 0
+        {
+            format!(
+                "/api/{base}/:id{}",
+                if action.is_empty() {
+                    String::new()
+                } else {
+                    format!("/{action}")
+                }
+            )
+        } else {
+            path.clone()
+        };
         app.db()?.execute("INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,credential_ref,method,route,path,status_code,created_at)
-            VALUES(?,?,?,?,?,?,'POST',?7,?7,?8,?9)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,route,result.as_ref().map_or_else(|e|e.0,|_|success),now()])?;
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,c.method,route,path,result.as_ref().map_or_else(|e|e.0,|_|success),now()])?;
     }
     result
 }

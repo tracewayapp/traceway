@@ -10,6 +10,7 @@ mod issues;
 mod logs;
 mod members;
 mod metrics;
+mod monitor;
 mod native;
 mod query;
 mod spans;
@@ -177,7 +178,13 @@ impl Call {
             route,
             (
                 "POST",
-                "register" | "projects" | "saved-filters" | "personal-access-tokens"
+                "register"
+                    | "projects"
+                    | "saved-filters"
+                    | "personal-access-tokens"
+                    | "synthetics/checks"
+                    | "notification-rules"
+                    | "notification-channels"
             )
         );
         let value = match route {
@@ -228,6 +235,9 @@ impl Call {
                     _ => {
                         let project = account::access(app, self, user.id)?;
                         match route {
+                            _ if monitor::route(self).is_some() => {
+                                monitor::handle(app, self, &project, &user)?
+                            }
                             ("POST", "personal-access-tokens") => {
                                 account::agent_write(app, self, &project, &user, 201, || {
                                     tokens::create(app, self, &user)
@@ -537,10 +547,12 @@ async fn main() -> anyhow::Result<()> {
         limiter: Mutex::default(),
         rotations: Mutex::default(),
     };
+    let app = Arc::new(app);
+    monitor::start(&app);
     let router = Router::new()
         .fallback(handle)
         .layer(axum::extract::DefaultBodyLimit::max(250 << 20))
-        .with_state(Arc::new(app));
+        .with_state(app);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     axum::serve(
         listener,

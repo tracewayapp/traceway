@@ -1,0 +1,326 @@
+use super::*;
+use reqwest::blocking::Client;
+use reqwest::redirect::Policy;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+
+pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
+    if env::var("CLOUD_MODE").as_deref() == Ok("true")
+        || env::var("SYNTHETICS_ALLOW_PRIVATE_TARGETS").as_deref() == Ok("false")
+    {
+        return Err(validation("Restricted probe networking is unavailable"));
+    }
+    if kind == "tcp" {
+        if text(cfg, "host").trim().is_empty() {
+            return Err(validation("Host is required."));
+        }
+        if !(1..=65535).contains(&number(cfg, "port")) {
+            return Err(validation("Port must be between 1 and 65535."));
+        }
+        if cfg["useTls"] == true {
+            return Err(validation("TLS TCP probes are unavailable"));
+        }
+    } else if kind == "http" {
+        let url = text(cfg, "url").trim();
+        if url.is_empty() {
+            return Err(validation("URL is required."));
+        }
+        if !url::Url::parse(url)
+            .is_ok_and(|v| matches!(v.scheme(), "http" | "https") && v.has_host())
+        {
+            return Err(validation(
+                "The URL must be a valid http:// or https:// address.",
+            ));
+        }
+        if !matches!(
+            text(cfg, "method").to_uppercase().as_str(),
+            "" | "HEAD" | "GET" | "PUT" | "POST" | "PATCH" | "DELETE" | "OPTIONS"
+        ) {
+            return Err(validation(
+                "Method must be one of: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS.",
+            ));
+        }
+        let a = &cfg["assertions"];
+        if regex::Regex::new(text(a, "bodyRegex")).is_err() {
+            return Err(validation(
+                "The body regex is not a valid regular expression.",
+            ));
+        }
+        if a["statusCodes"].as_array().is_some_and(|codes| {
+            codes
+                .iter()
+                .any(|v| !v.as_i64().is_some_and(|n| (100..=599).contains(&n)))
+        }) {
+            return Err(validation(
+                "Expected status codes must be between 100 and 599.",
+            ));
+        }
+    } else {
+        return Err(validation("Unsupported check type"));
+    }
+    if number(cfg, "tlsMinDaysRemaining") > 0
+        || number(&cfg["assertions"], "tlsMinDaysRemaining") > 0
+    {
+        return Err(validation("TLS expiry checks are unavailable"));
+    }
+    Ok(())
+}
+
+pub fn enqueue(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()> {
+    let at = Utc::now();
+    if db.execute("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
+        SELECT id,project_id,check_type,?1,strftime('%Y-%m-%dT%H:%M:%fZ',?1,'+'||min(interval_seconds,300)||' seconds'),?1 FROM synthetic_checks
+        WHERE id=?2 AND project_id=?3 AND check_type=?4 AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=?2)",
+        params![stamp(at),id,project,kind])?==0{return Err(validation("A run for this check is already queued."))}
+    Ok(())
+}
+
+fn schedule(app: &App) -> Result<()> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let at = Utc::now();
+    tx.execute("UPDATE check_runs SET status='queued',claimed_by='',claimed_at=NULL WHERE status='claimed' AND claimed_at<? AND check_type IN ('http','tcp')",[stamp(at-chrono::Duration::minutes(5))])?;
+    let expired=tx.prepare("SELECT id,check_id,project_id,check_type,scheduled_for FROM check_runs WHERE status='queued' AND expires_at<=? AND check_type IN ('http','tcp')")?.query_map([stamp(at)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (run, ..) in &expired {
+        tx.execute(
+            "DELETE FROM check_runs WHERE id=? AND status='queued'",
+            [run],
+        )?;
+    }
+    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=1 AND next_run_at<=? AND check_type IN ('http','tcp') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for check in due {
+        let id = number(&check, "id");
+        enqueue(
+            &tx,
+            text(&check, "projectId"),
+            id,
+            text(&check, "checkType"),
+        )?;
+        tx.execute(
+            "UPDATE synthetic_checks SET next_run_at=? WHERE id=?",
+            params![
+                stamp(
+                    at + chrono::Duration::seconds(
+                        number(&check, "intervalSeconds").clamp(30, 86400)
+                    )
+                ),
+                id
+            ],
+        )?;
+    }
+    tx.commit()?;
+    drop(db);
+    for (run, id, project, kind, scheduled) in expired {
+        app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,'missed')",params![run,id,project,kind,scheduled,stamp(at)])?;
+    }
+    Ok(())
+}
+
+fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
+    let cfg = &check["config"];
+    let kind = text(check, "checkType");
+    validate(kind, cfg).map_err(|e| e.1)?;
+    let timeout = Duration::from_secs(number(check, "timeoutSeconds").clamp(1, 120) as u64);
+    let start = Instant::now();
+    if kind == "tcp" {
+        let host = (text(cfg, "host"), number(cfg, "port") as u16);
+        let mut sock = host
+            .to_socket_addrs()
+            .map_err(|e| e.to_string())?
+            .find_map(|addr| {
+                TcpStream::connect_timeout(&addr, timeout.saturating_sub(start.elapsed())).ok()
+            })
+            .ok_or("connection failed")?;
+        sock.set_read_timeout(Some(timeout))
+            .map_err(|e| e.to_string())?;
+        sock.set_write_timeout(Some(timeout))
+            .map_err(|e| e.to_string())?;
+        sock.write_all(text(cfg, "sendPayload").as_bytes())
+            .map_err(|e| e.to_string())?;
+        let expected = text(cfg, "expectContains");
+        if !expected.is_empty() {
+            let mut buf = [0; 65536];
+            let n = sock.read(&mut buf).map_err(|e| e.to_string())?;
+            if !String::from_utf8_lossy(&buf[..n]).contains(expected) {
+                return Err("unexpected response".into());
+            }
+        }
+        return Ok(());
+    }
+    let method = text(cfg, "method").to_uppercase();
+    let method = if method.is_empty() { "GET" } else { &method };
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(timeout)
+        .redirect(if cfg["followRedirects"] == true {
+            Policy::limited(10)
+        } else {
+            Policy::none()
+        })
+        .danger_accept_invalid_certs(cfg["skipTlsVerify"] == true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.request(
+        method.parse().map_err(|_| "invalid method")?,
+        text(cfg, "url").trim(),
+    );
+    if let Some(headers) = cfg["headers"].as_object() {
+        for (k, v) in headers {
+            req = req.header(k, v.as_str().unwrap_or_default());
+        }
+    }
+    let auth = &cfg["auth"];
+    req = match text(auth, "type") {
+        "basic" => req.basic_auth(text(auth, "username"), Some(text(auth, "password"))),
+        "bearer" => req.bearer_auth(text(auth, "token")),
+        "header" => req.header(text(auth, "headerName"), text(auth, "headerValue")),
+        _ => req,
+    };
+    if let Some(body) = cfg["body"].as_str() {
+        req = req.body(body.to_owned());
+        if let Some(ct) = cfg["bodyContentType"].as_str() {
+            req = req.header("Content-Type", ct)
+        }
+    }
+    let response = req.send().map_err(|e| e.without_url().to_string())?;
+    *code = response.status().as_u16();
+    let mut bytes = vec![];
+    response
+        .take(1 << 20)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let body = String::from_utf8_lossy(&bytes);
+    let a = &cfg["assertions"];
+    let mut failures = vec![];
+    if let Some(codes) = a["statusCodes"].as_array().filter(|v| !v.is_empty()) {
+        if !codes.contains(&json!(*code)) {
+            failures.push(format!(
+                "status code {code} not in expected set {}",
+                a["statusCodes"]
+            ))
+        }
+    } else if *code >= 400 {
+        failures.push(format!("status code {code}"))
+    }
+    let contains = text(a, "bodyContains");
+    if !body.contains(contains) {
+        failures.push(format!("body does not contain {contains:?}"))
+    }
+    let pattern = text(a, "bodyRegex");
+    if !pattern.is_empty() && !regex::Regex::new(pattern).is_ok_and(|r| r.is_match(&body)) {
+        failures.push(format!("body does not match regex {pattern:?}"))
+    }
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let limit = number(a, "maxResponseTimeMs");
+    if limit > 0 && elapsed > limit as f64 {
+        failures.push(format!("response time {elapsed:.0}ms exceeds {limit}ms"))
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+fn execute(app: &App, owner: &str) -> Result<bool> {
+    let (run, scheduled, check) = {
+        let db = app.db()?;
+        let Some((run,scheduled,check))=db.query_row("SELECT c.*,r.id AS run,r.scheduled_for FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=1 AND r.expires_at>? AND r.check_type IN ('http','tcp') ORDER BY r.scheduled_for LIMIT 1",[now()],|r|Ok((r.get::<_,i64>("run")?,r.get::<_,String>("scheduled_for")?,row(r,CHECKS)?))).optional()?else{return Ok(false)};
+        let method = text(&check["config"], "method").to_uppercase();
+        let replay = check["checkType"] == "tcp"
+            || matches!(method.as_str(), "" | "GET" | "HEAD" | "OPTIONS");
+        if db.execute("UPDATE check_runs SET status='claimed',claimed_by=?,claimed_at=?,expires_at=CASE WHEN ? THEN expires_at ELSE created_at END WHERE id=? AND status='queued'",params![owner,now(),replay,run])?!=1{return Ok(false)}
+        (run, scheduled, check)
+    };
+    let id = number(&check, "id");
+    let project = text(&check, "projectId");
+    let started = Instant::now();
+    let mut code = 0;
+    let err = probe(&check, &mut code).err().unwrap_or_default();
+    let ok = err.is_empty();
+    let latency = started.elapsed().as_secs_f64() * 1000.;
+    let at = now();
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    if tx.execute(
+        "DELETE FROM check_runs WHERE id=? AND claimed_by=? AND status='claimed'",
+        params![run, owner],
+    )? == 0
+    {
+        return Ok(true);
+    }
+    let check = one(&tx, CHECKS, project, id)?;
+    let old = text(&check, "currentStatus");
+    let failures = if ok {
+        0
+    } else {
+        number(&check, "consecutiveFailures") + 1
+    };
+    let new = if ok {
+        "up"
+    } else if failures >= number(&check, "failureThreshold") {
+        "down"
+    } else {
+        old
+    };
+    tx.execute("UPDATE synthetic_checks SET last_run_at=?1,consecutive_failures=?2,last_state_change_at=CASE WHEN current_status!=?3 THEN ?1 ELSE last_state_change_at END,current_status=?3 WHERE id=?4",params![at,failures,new,id])?;
+    if old != new && (new == "down" || old == "down") {
+        let incident = if new == "down" {
+            tx.execute("INSERT INTO check_incidents(project_id,check_id,started_at,error_message) VALUES(?,?,?,?)",params![project,id,at,err])?;
+            Some(tx.last_insert_rowid())
+        } else {
+            tx.query_row("UPDATE check_incidents SET resolved_at=? WHERE check_id=? AND resolved_at IS NULL RETURNING id",params![at,id],|r|r.get(0)).optional()?
+        };
+        if let Some(incident) = incident {
+            tx.execute(
+                "INSERT INTO incident_updates(incident_id,status,created_at) VALUES(?,?,?)",
+                params![incident, if ok { "resolved" } else { "investigating" }, at],
+            )?;
+        }
+        delivery::queue(&tx, &check, &app.url, failures, &err)?;
+    }
+    tx.commit()?;
+    drop(db);
+    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by) VALUES(?,?,?,?,?,?,?,?,?,?,'embedded')",params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err])?;
+    Ok(true)
+}
+
+pub fn start(app: &Arc<App>) {
+    let period = env::var("SYNTHETICS_POLL_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= 5)
+        .unwrap_or(15);
+    let n = env::var("SYNTHETICS_HTTP_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(8)
+        .min(128);
+    let weak = Arc::downgrade(app);
+    for _ in 0..n {
+        let app = weak.clone();
+        std::thread::spawn(move || {
+            let owner = Uuid::new_v4().to_string();
+            while let Some(state) = app.upgrade() {
+                if !execute(&state, &owner).unwrap_or(false) {
+                    std::thread::sleep(Duration::from_millis(150))
+                }
+            }
+        });
+    }
+    let sender = weak.clone();
+    std::thread::spawn(move || {
+        while let Some(state) = sender.upgrade() {
+            if !delivery::drain(&state).unwrap_or(false) {
+                std::thread::sleep(Duration::from_millis(150))
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        while let Some(state) = weak.upgrade() {
+            let _ = schedule(&state);
+            drop(state);
+            std::thread::sleep(Duration::from_secs(period))
+        }
+    });
+}

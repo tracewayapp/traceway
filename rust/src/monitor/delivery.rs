@@ -1,0 +1,131 @@
+use super::*;
+use hmac::{Hmac, Mac};
+
+fn send(config: &Value, msg: &Value) -> std::result::Result<(), String> {
+    let method = text(config, "method");
+    let payload = json!({"subject":msg["Subject"],"body":msg["Body"],"severity":msg["Severity"],
+        "ruleName":msg["RuleName"],"ruleType":msg["RuleType"],"url":msg["URL"],
+        "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Secs,true)});
+    let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client
+        .request(
+            if method.is_empty() {
+                reqwest::Method::POST
+            } else {
+                method.parse().map_err(|_| "invalid method")?
+            },
+            text(config, "url"),
+        )
+        .header("Content-Type", "application/json");
+    if let Some(headers) = config["headers"].as_object() {
+        for (k, v) in headers {
+            request = request.header(k, v.as_str().unwrap_or_default());
+        }
+    }
+    let secret = text(config, "secret");
+    if !secret.is_empty() {
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|e| e.to_string())?;
+        mac.update(&bytes);
+        request = request.header(
+            "X-Traceway-Signature",
+            format!("sha256={}", hex::encode(mac.finalize().into_bytes())),
+        );
+    }
+    let status = request
+        .body(bytes)
+        .send()
+        .map_err(|e| e.without_url().to_string())?
+        .status();
+    if !status.is_success() {
+        return Err(format!("webhook returned status {}", status.as_u16()));
+    }
+    Ok(())
+}
+
+pub fn test(channel: &Value) -> Result {
+    if channel["channelType"] != "webhook" {
+        return Err(validation("Unsupported channel type"));
+    }
+    send(&channel["config"],&json!({"Subject":"Traceway Test Notification","Body":"This is a test notification from Traceway. If you received this, your notification channel is configured correctly.","RuleName":"Test","RuleType":"test","Severity":"info","URL":""})).map_err(|e|validation(&e))?;
+    Ok(json!({"success":true}))
+}
+
+pub fn queue(tx: &Connection, check: &Value, base: &str, failures: i64, error: &str) -> Result<()> {
+    let id = number(check, "id");
+    let project = text(check, "projectId");
+    let name = text(check, "name");
+    let at = now();
+    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,c.config,p.name FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=1 AND c.enabled=1 AND c.channel_type='webhook' AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?;
+    let mut rows = rules.query(params![project, at])?;
+    while let Some(r) = rows.next()? {
+        let rule: i64 = r.get(0)?;
+        let rule_name: String = r.get(1)?;
+        let severity: String = r.get(2)?;
+        let channel: String = r.get(3)?;
+        let config: String = r.get(4)?;
+        let project_name: String = r.get(5)?;
+        let (subject, body, level) = if failures == 0 {
+            (
+                "recovered",
+                format!("The synthetic check {name:?} is passing again."),
+                "info",
+            )
+        } else {
+            (
+                "is down",
+                format!(
+                    "The synthetic check {name:?} is failing ({failures} consecutive failures).\n\nLast error: {error}"
+                ),
+                if severity.is_empty() {
+                    "critical"
+                } else {
+                    &severity
+                },
+            )
+        };
+        let msg = json!({"Subject":format!("[{project_name}] Check {name:?} {subject}"),"Body":body,"Severity":level,
+          "RuleName":rule_name,"RuleType":"check_down","URL":format!("{base}/monitors/{id}?projectId={project}"),
+          "Recovered":failures==0,"DedupToken":format!("check:{id}")});
+        tx.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule','webhook',?,?,?,?,?,?,?3)",params![config,msg,at,rule,project,channel])?;
+    }
+    Ok(())
+}
+
+pub fn drain(app: &App) -> Result<bool> {
+    let claimed = now();
+    let cutoff = stamp(Utc::now() - chrono::Duration::minutes(5));
+    let entry=app.db()?.query_row("UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
+        WHERE id=(SELECT id FROM notification_outbox WHERE adapter_type='webhook' AND kind='rule'
+        AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2)) ORDER BY next_attempt_at,id LIMIT 1)
+        RETURNING id,adapter_config,message,attempts,project_id,rule_id,channel_name",
+        params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?,r.get::<_,Value>(2)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?))).optional()?;
+    let Some((id, cfg, msg, attempt, project, rule, channel)) = entry else {
+        return Ok(false);
+    };
+    let error = send(&cfg, &msg).err().unwrap_or_default();
+    let at = now();
+    let (status, next) = if error.is_empty() {
+        ("sent", at.clone())
+    } else if attempt >= 5 {
+        ("failed", at.clone())
+    } else {
+        (
+            "pending",
+            stamp(
+                Utc::now() + chrono::Duration::minutes([1, 5, 15, 60][attempt.saturating_sub(1)]),
+            ),
+        )
+    };
+    let changed=app.db()?.execute("UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL WHERE id=? AND claimed_at=? AND status='sending'",params![status,next,error,(status=="sent").then_some(&at),id,claimed])?;
+    if changed == 1 && status != "pending" {
+        app.store()?.execute("INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,'webhook',?,?,?,?,?,?,?,?)",params![project,rule,text(&msg,"RuleType"),text(&msg,"RuleName"),channel,text(&msg,"Severity"),text(&msg,"Subject"),text(&msg,"Body"),status,error,text(&msg,"URL"),at])?;
+    }
+    Ok(true)
+}

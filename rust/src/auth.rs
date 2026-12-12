@@ -69,6 +69,15 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
         }
     };
     if user.kind != "session" {
+        if let Some((_, _, _, write)) = monitor::route(c) {
+            if !write || user.scope == "traceway:write" {
+                return Ok(user);
+            }
+            return Err(err(
+                403,
+                "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.",
+            ));
+        }
         match (c.method.as_str(), c.path.as_str()) {
             (
                 "GET",

@@ -43,6 +43,44 @@ class Details(unittest.TestCase):
         self.assertEqual({n["traceType"] for n in nodes},{"endpoint","task"})
         self.assertIn("SELECT",[s["name"] for n in nodes for s in n["spans"]])
 
+    def test_ownership(self):
+        data = batch()
+        items = data["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        root, sql, child, job, _ = items
+        job["parentSpanId"] = root["spanId"]
+        sql["parentSpanId"] = job["spanId"]
+        orphan = dict(sql,spanId=f"{5:016x}",parentSpanId=f"{6:016x}")
+        items.append(orphan)
+        for span,name in [(sql,"Database"),(orphan,"Orphan")]:
+            span["events"] = [dict(name="exception", timeUnixNano=span["startTimeUnixNano"],
+                attributes=[dict(key="exception.stacktrace",value=dict(stringValue=name+"Error: failed"))])]
+        self.c.call("POST","otel/v1/traces",data,token=self.c.ingest)
+        result = self.post("distributed-traces/"+TRACE,recordedAt=iso(AT))["nodes"]
+        self.assertEqual(len(result),3,result)
+        nodes = {n["traceType"]:n for n in result}
+        self.assertNotIn("exception",nodes["endpoint"])
+        self.assertIn(orphan["spanId"],[s["spanId"] for s in nodes["endpoint"]["spans"]])
+        self.assertEqual(nodes["task"]["parentEntitySpanId"],root["spanId"])
+        self.assertIn("DatabaseError",nodes["task"]["exception"]["stackTrace"])
+        self.assertEqual(nodes["exception"]["spanId"],orphan["spanId"])
+        self.assertIn("OrphanError",nodes["exception"]["exception"]["stackTrace"])
+        self.assertEqual(nodes["exception"]["spans"],[])
+        self.assertNotIn("messages",nodes["task"])
+
+    def test_attribute_limit(self):
+        data = batch()
+        sql = data["resourceSpans"][0]["scopeSpans"][0]["spans"][1]
+        sql["attributes"].append(dict(key="large",value=dict(stringValue="x"*(257*1024))))
+        self.c.call("POST","otel/v1/traces",data,token=self.c.ingest)
+        url = f'spans/traces/{TRACE}/spans/{sql["spanId"]}/attributes?at={iso(AT)}'
+        self.assertEqual(self.c.call("GET",url,scoped=True),dict(attributes={},attributesOmitted=True))
+        nodes = self.post("distributed-traces/"+TRACE,recordedAt=iso(AT))["nodes"]
+        node = next(n for n in nodes if n["traceType"]=="endpoint")
+        self.assertEqual(node["spanGraphStatus"],dict(state="partial",reasons=["attribute_size"],omittedAttributes=1))
+        child = next(s for s in node["spans"] if s["spanId"]==sql["spanId"])
+        self.assertTrue(child["attributesOmitted"])
+        self.assertNotIn("attributes",child)
+
     def test_browser(self):
         sid = "847d372e-6117-4ea6-92dc-e93b236e8311"
         def event(i,name,**extra):

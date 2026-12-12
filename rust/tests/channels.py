@@ -33,7 +33,7 @@ class Mail(StreamRequestHandler):
 
 class Channels(unittest.TestCase):
     def receiver(self, kind, handler):
-        server = self.enterContext(kind(("127.0.0.1",0), handler))
+        server = self.enterContext(kind(("127.0.0.2",0), handler))
         server.messages = Queue()
         threading.Thread(target=server.serve_forever,args=(.01,),daemon=True).start()
         self.addCleanup(server.shutdown)
@@ -42,8 +42,8 @@ class Channels(unittest.TestCase):
     def setUp(self):
         self.mail = self.receiver(TCPServer, Mail)
         self.sink = self.receiver(HTTPServer, Endpoint)
-        self.url = f"http://127.0.0.1:{self.sink.server_port}/"
-        self.c = self.enterContext(fresh(SMTP_ENABLED="true", SMTP_HOST="127.0.0.1",
+        self.url = f"http://127.0.0.2:{self.sink.server_port}/"
+        self.c = self.enterContext(fresh(SMTP_ENABLED="true", SMTP_HOST="127.0.0.2",
             SMTP_PORT=str(self.mail.server_address[1]),SMTP_FROM="test@example.com"))
         self.org=self.c.register()["organizations"][0]["id"]
 

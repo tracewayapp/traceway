@@ -29,6 +29,25 @@ class Paging(unittest.TestCase):
     def api(self,path,obj=None,method=None,status=200):
         return self.c.call(method or ("GET" if obj is None else "POST"),path,obj,status=status,scoped=True)
 
+    def test_channel(self):
+        policy = dict(name="Primary",definition=dict(urgency="high",steps=[
+            dict(delayMinutes=2,targets=[dict(type="user",id=1)])]))
+        self.api(self.root+"escalation-policies",policy,status=201)
+        channel = self.api("notification-channels",dict(name="Duty",channelType="escalation",
+            config=dict(policyId=1)),status=201)
+        test = f'notification-channels/{channel["id"]}/test'
+        self.api(test,{})
+        self.api(test,{},status=422)
+        page, = self.api("pages",PAGE)["data"]
+        self.assertEqual(page["urgency"],"high")
+        self.assertEqual(page["ruleType"],"test")
+        path = f'pages/{page["id"]}/'
+        self.api(path+"acknowledge",{})
+        self.api(test,{},status=422)
+        self.api(path+"resolve",{})
+        self.api(test,{})
+        self.assertEqual(self.api("pages/open-count")["count"],1)
+
     def test_schedule(self):
         self.api(self.root+"teams",dict(name="Primary",memberUserIds=[1],projectIds=[self.c.project]),status=201)
         root=self.root+"schedules"

@@ -21,7 +21,7 @@ func (a summary) merge(b summary) summary {
 	p, q := a.n/n, b.n/n
 	delta := b.mean - a.mean
 	mean := a.mean + delta*q
-	if math.IsInf(delta, 0) {
+	if math.IsInf(delta, 0) || math.IsNaN(delta) {
 		mean = a.mean*p + b.mean*q
 	}
 	if math.IsNaN(a.min) || b.min < a.min {
@@ -37,7 +37,9 @@ func (a summary) merge(b summary) summary {
 }
 
 func singleValue(v float64) summary {
-	return summary{n: 1, sum: v, min: v, max: v, mean: v}
+	// The deviation from the mean is zero for a finite sample and
+	// undefined for NaN or infinity.
+	return summary{n: 1, sum: v, min: v, max: v, mean: v, variance: v - v}
 }
 
 func (cache *windowStats) get(samples []sample, lo, hi, node int) summary {

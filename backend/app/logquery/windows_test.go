@@ -82,3 +82,24 @@ func TestWindowExtremes(t *testing.T) {
 	check("min_over_time", 5)
 	check("max_over_time", 5)
 }
+
+func TestNonfiniteWindows(t *testing.T) {
+	ev := evaluator{times: []int64{0}}
+	value := func(fn string, samples ...sample) float64 {
+		return ev.windows(t.Context(), &RangeAgg{Range: time.Second, Func: fn}, samples)[0].F
+	}
+	for _, v := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
+		s := sample{value: v}
+		for _, fn := range []string{"stdvar_over_time", "stddev_over_time"} {
+			if got := value(fn, s); !math.IsNaN(got) {
+				t.Errorf("%s(%v) = %v, want NaN", fn, v, got)
+			}
+		}
+		if got := value("avg_over_time", s, s); got != v && !(math.IsNaN(v) && math.IsNaN(got)) {
+			t.Errorf("average of two %v samples = %v", v, got)
+		}
+	}
+	if got := value("avg_over_time", sample{value: math.Inf(1)}, sample{value: math.Inf(-1)}); !math.IsNaN(got) {
+		t.Errorf("average of opposite infinities = %v, want NaN", got)
+	}
+}

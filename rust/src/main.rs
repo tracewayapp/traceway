@@ -29,6 +29,7 @@ mod query;
 mod recovery;
 #[cfg(feature = "pgch")]
 mod remote;
+mod retention;
 mod sdk;
 mod sessions;
 mod setup;
@@ -1002,6 +1003,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Arc::new(app);
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
+    retention::start(&app);
     monitor::start(&app);
     slo::start(&app, wakeups);
     let weak = Arc::downgrade(&app);

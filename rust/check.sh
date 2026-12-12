@@ -62,6 +62,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/import_preview.py
     python3 tests/sms.py
     python3 tests/alerts.py
+    python3 tests/startup.py
     python3 tests/ai.py
     python3 tests/accounts.py
     python3 tests/status_pages.py

@@ -6,6 +6,7 @@ for suite in contract alerts import_preview sms sso visitor profiles overview ai
     python3 "tests/$suite.py"
 done
 python3 tests/queries.py
+python3 tests/startup.py Startup.test_bootstrap Startup.test_cleanup Startup.test_reject
 python3 tests/mcp.py Mcp.test_http
 python3 tests/device.py Device.test_pkce
 python3 tests/native.py Native.test_ingest Native.test_boundaries

@@ -22,6 +22,45 @@ class Device(unittest.TestCase):
             device_code=request["device_code"])).encode(), status=status, token="",
             headers={"Content-Type":"application/x-www-form-urlencoded"})
 
+    def test_pkce(self):
+        import base64
+        import hashlib
+        import json
+        from urllib.parse import parse_qs,urlsplit
+        c=self.c
+        c.conn.request("GET","/.well-known/oauth-authorization-server")
+        metadata=json.loads(c.conn.getresponse().read())
+        self.assertEqual(metadata["code_challenge_methods_supported"],["S256"])
+        bad=c.call("POST","oauth/register",dict(client_name="Local",redirect_uris=["http://example.invalid/cb"]),token="",status=400)
+        self.assertEqual(bad["error"],"invalid_client_metadata")
+        client=c.call("POST","oauth/register",dict(client_name=" Local ",redirect_uris=["http://localhost/cb"]),token="",status=201)
+        cid=client["client_id"]
+        self.assertEqual(c.call("GET","oauth/client?client_id="+cid)["grantee"]["organizations"][0]["role"],"owner")
+        verifier="x"*60
+        challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        uri="http://localhost:41312/cb"
+        req=dict(client_id=cid,redirect_uri=uri,code_challenge=challenge,code_challenge_method="S256",state="a b&c",scope="traceway:write")
+        self.assertEqual(c.call("POST","oauth/approve",dict(req,resource="https://invalid.example"),status=400)["error"],"invalid_target")
+        self.assertEqual(c.call("POST","oauth/approve",dict(req,redirect_uri=uri+"2"),status=400)["error"],"invalid_redirect_uri")
+        def decision(action):
+            target=c.call("POST","oauth/"+action,req)["redirectTo"]
+            args=parse_qs(urlsplit(target).query)
+            self.assertEqual(args["state"],[req["state"]])
+            return args
+        self.assertEqual(decision("deny")["error"],["access_denied"])
+        def redeem(code,proof=verifier,status=400):
+            return c.call("POST","auth/token",dict(grant_type="authorization_code",code=code,code_verifier=proof,client_id=cid,redirect_uri=uri),status=status,token="")
+        first=decision("approve")["code"][0]
+        self.assertEqual(redeem(first,"z"*60)["error"],"invalid_grant")
+        self.assertEqual(redeem(first)["error"],"invalid_grant")
+        fresh=decision("approve")["code"][0]
+        tokens=redeem(fresh,status=200)
+        self.assertEqual(tokens["scope"],"traceway:write")
+        self.assertEqual(redeem(fresh)["error"],"invalid_grant")
+        self.assertEqual(c.call("GET","projects",token=tokens["access_token"])[0]["id"],c.project)
+        refresh=c.call("POST","auth/device/token",dict(grant_type="refresh_token",refresh_token=tokens["refresh_token"]),token="")
+        self.assertEqual(refresh["scope"],tokens["scope"])
+
     def test_denial(self):
         self.assertEqual(self.start("unknown", 400), {"error":"invalid_client"})
         request = self.start("")

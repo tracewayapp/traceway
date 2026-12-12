@@ -27,6 +27,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/traces.py
     python3 tests/native.py
     python3 tests/symbols.py
+    python3 tests/mobile.py
     python3 tests/monitors.py
     python3 tests/queries.py Queries.test_promql
     python3 tests/issues.py

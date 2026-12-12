@@ -43,7 +43,17 @@ pub struct Source<'a> {
 impl Source<'_> {
     fn stack(&self, fields: &Fields, ids: Option<&Fields>) -> String {
         let stack = format_stack(fields);
-        if symbols::js(field(self.resource, "telemetry.sdk.language"), self.scope) {
+        let language = field(self.resource, "telemetry.sdk.language");
+        if matches!(
+            language.trim().to_ascii_lowercase().as_str(),
+            "java" | "android" | "kotlin"
+        ) {
+            symbols::android(
+                self.project,
+                field(self.resource, "app.debug.proguard_uuid"),
+                &stack,
+            )
+        } else if symbols::js(language, self.scope) {
             symbols::resolve(self.project, &stack, ids.or(self.debug_ids.as_ref()), true)
         } else {
             stack

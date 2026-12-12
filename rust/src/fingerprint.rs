@@ -1,3 +1,4 @@
+mod mobile;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
@@ -47,6 +48,9 @@ static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
 });
 
 pub fn hash(stack: &str, message: bool) -> String {
+    if !message && let Some(key) = mobile::fingerprint(stack) {
+        return hex::encode(&Sha256::digest(key)[..8]);
+    }
     let mut normalized = stack.to_owned();
     if !message {
         for (regex, replacement) in RULES.iter() {

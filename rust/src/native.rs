@@ -12,6 +12,7 @@ type Fields = BTreeMap<String, String>;
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Report {
+    proguard_uuid: String,
     collection_frames: Option<Vec<Frame>>,
     server_name: String,
     app_version: String,
@@ -128,6 +129,7 @@ fn attr(key: &str, value: &str) -> KeyValue {
 struct Batch<'a> {
     ip: String,
     js: bool,
+    android_build: Option<&'a str>,
     db: &'a telemetry::Connection,
     project: &'a str,
     server: &'a str,
@@ -289,7 +291,9 @@ impl Batch<'_> {
             .session_id
             .and_then(|s| Uuid::parse_str(&s).ok())
             .map(|v| v.to_string());
-        if self.js {
+        if let Some(build) = self.android_build {
+            e.stack_trace = symbols::android(self.project, build, &e.stack_trace);
+        } else if self.js {
             e.stack_trace =
                 symbols::resolve(self.project, &e.stack_trace, e.debug_ids.as_ref(), false);
         }
@@ -428,6 +432,7 @@ pub fn ingest(
     let tx = db.transaction()?;
     let batch = Batch {
         ip: ip.to_string(),
+        android_build: (framework == "android").then_some(&input.proguard_uuid),
         js: matches!(
             framework.as_str(),
             "react"

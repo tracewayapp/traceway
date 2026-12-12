@@ -56,6 +56,8 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     })
     .await
     .map_err(internal)??;
+    let native = req.uri().path() == "/api/symbols/upload";
+    let mut build = String::new();
     let base = directory(&project);
     let mut form = Multipart::from_request(req, &())
         .await
@@ -66,6 +68,10 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         err(e.status().as_u16(), "Invalid multipart data")
     };
     while let Some(field) = form.next_field().await.map_err(parse_error)? {
+        if native && field.name() == Some("proguard_uuid") {
+            build = field.text().await.map_err(parse_error)?;
+            continue;
+        }
         if field.name() != Some("files") {
             continue;
         }
@@ -78,14 +84,20 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             continue;
         };
         present = true;
-        if !matches!(
-            file.rsplit_once('.').map(|p| p.1),
-            Some("map" | "js" | "cjs" | "mjs")
-        ) {
+        if !native
+            && !matches!(
+                file.rsplit_once('.').map(|p| p.1),
+                Some("map" | "js" | "cjs" | "mjs")
+            )
+        {
             continue;
         }
         let bytes = field.bytes().await.map_err(parse_error)?;
-        if bytes.len() > 50 << 20 {
+        if native {
+            if bytes.len() > 200 << 20 {
+                return Err(err(400, &format!("File {file} exceeds 200MB limit")));
+            }
+        } else if bytes.len() > 50 << 20 {
             return Err(err(400, &format!("File {file} exceeds 50MB limit")));
         }
         files.push((file, bytes));
@@ -94,8 +106,20 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         return Err(err(400, "No files uploaded"));
     }
     tokio::task::spawn_blocking(move || {
-        let uploaded = files.len();
+        let mut uploaded = 0;
         for (file, bytes) in files {
+            if native {
+                let looks=String::from_utf8_lossy(&bytes[..bytes.len().min(65536)]).lines().take(401)
+                  .any(|l|l.starts_with("# compiler: R8") || class_line(l));
+                if !looks {continue}
+                if build.is_empty(){return Err(err(400,&format!("no proguard_uuid for {file}; pass a 'proguard_uuid' field (the build UUID)")))}
+                let path=mapping(&project,&build).ok_or_else(||validation(&format!("invalid proguard_uuid {build:?} for {file}")))?;
+                if !String::from_utf8_lossy(&bytes).lines().any(class_line){return Err(validation(&format!("{file} is not a valid R8/ProGuard mapping")))}
+                write(&path,&bytes)?;
+                uploaded+=1;
+                continue;
+            }
+            uploaded+=1;
             write(&base.join(&file), &bytes)?;
             if let Some(id) = debug_id(&file, &bytes) {
                 let suffix = if file.ends_with(".map") {
@@ -202,4 +226,71 @@ pub fn resolve(project: &str, stack: &str, ids: Option<&Ids>, otel: bool) -> Str
         output.push(line);
     }
     output.join("\n")
+}
+
+fn class_line(line: &str) -> bool {
+    line.strip_suffix(':')
+        .and_then(|l| l.split_once(" -> "))
+        .is_some_and(|(a, b)| {
+            [a, b]
+                .iter()
+                .all(|s| !s.is_empty() && !s.contains(char::is_whitespace))
+        })
+}
+fn mapping(project: &str, build: &str) -> Option<PathBuf> {
+    let id: String = build
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit() || *c == '-')
+        .collect();
+    if id.is_empty() {
+        return None;
+    }
+    Some(
+        PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".into()))
+            .join("androidmappings")
+            .join(project)
+            .join(format!("{id}.txt")),
+    )
+}
+pub fn android(project: &str, build: &str, stack: &str) -> String {
+    if build.is_empty() || !stack.lines().any(|l| l.trim_start().starts_with("at ")) {
+        return stack.into();
+    }
+    let Some(data) = mapping(project, build).and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return stack.into();
+    };
+    let mapper = proguard::ProguardMapper::from(data.as_str());
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[a-zA-Z_$][a-zA-Z0-9_$]*(?:\.[a-zA-Z_$][a-zA-Z0-9_$]*)*").unwrap()
+    });
+    let mut output = Vec::new();
+    let mut emitted = 0;
+    for line in stack.trim_end_matches('\n').split('\n') {
+        if emitted < 50
+            && let Some(frame) = proguard::StackFrame::try_parse(line.as_bytes())
+        {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            let before = emitted;
+            for original in mapper.remap_frame(&frame) {
+                output.push(format!("{indent}{original}"));
+                emitted += 1;
+            }
+            if emitted != before {
+                continue;
+            }
+        }
+        output.push(
+            CLASS
+                .replace_all(line, |c: &regex::Captures| {
+                    mapper.remap_class(&c[0]).unwrap_or(&c[0]).to_owned()
+                })
+                .into_owned(),
+        )
+    }
+    let result = output.join("\n");
+    if result == stack.trim_end_matches('\n') {
+        stack.into()
+    } else {
+        result
+    }
 }

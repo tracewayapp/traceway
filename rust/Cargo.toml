@@ -31,6 +31,7 @@ sourcemap = "9"
 duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional = true }
 
 libpq = { version = "5", optional = true }
+proguard = "5.10.5"
 
 [workspace]
 members = ["cli"]

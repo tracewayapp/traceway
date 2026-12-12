@@ -372,7 +372,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             token = password.to_owned();
         }
     }
-    if path == "sourcemaps/upload" && parts.method == "POST" {
+    if matches!(path, "sourcemaps/upload" | "symbols/upload") && parts.method == "POST" {
         return tokio::time::timeout(
             Duration::from_secs(1800),
             symbols::upload(app, Request::from_parts(parts, body), token),

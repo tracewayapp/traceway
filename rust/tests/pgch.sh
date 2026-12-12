@@ -14,6 +14,7 @@ if [[ -n ${PEER:-} ]]; then
 fi
 for test in contract.Contract.test_{otlp,log_query,metrics,filters} traces.Traces.test_{promotions,raw,search} \
             issues.Issues.test_grouping native.Native.test_ingest symbols.Symbols.test_debug_id_and_rotation \
-            monitors.Monitors.test_incident queries.Queries.test_promql tokens.Tokens.test_write_scope device.Device.test_approval; do
+            monitors.Monitors.test_incident queries.Queries.test_promql tokens.Tokens.test_write_scope device.Device.test_approval \
+            mobile.Mobile.test_{android,otel,grouping}; do
     case_test "$test"
 done

@@ -175,7 +175,8 @@ func main() {
 	// ORCAROUTER_API_KEY / ORCAROUTER_MODEL (or CHEAPER_INFERENCE_API_KEY /
 	// CHEAPER_INFERENCE_MODEL, UBERLLM_API_KEY / UBERLLM_MODEL,
 	// WORLDROUTER_API_KEY / WORLDROUTER_MODEL, NODECODE_API_KEY /
-	// NODECODE_MODEL, ATLARA_API_KEY / ATLARA_MODEL, or OPENROUTER_API_KEY /
+	// NODECODE_MODEL, ATLARA_API_KEY / ATLARA_MODEL, ATLASCLOUD_API_KEY /
+	// ATLASCLOUD_MODEL, or OPENROUTER_API_KEY /
 	// OPENROUTER_MODEL) for the AI chat live in .env.
 	_ = godotenv.Load()
 
@@ -448,9 +449,9 @@ func main() {
 	fmt.Printf("  AI chat:          http://localhost:%d/chat\n", appPort)
 	fmt.Printf("  Dashboard:        http://%s\n", tracewayHost)
 	fmt.Println("  Login:            admin@localhost.com / admin")
-	if os.Getenv("ORCAROUTER_API_KEY") == "" && os.Getenv("CHEAPER_INFERENCE_API_KEY") == "" && os.Getenv("UBERLLM_API_KEY") == "" && os.Getenv("WORLDROUTER_API_KEY") == "" && os.Getenv("NODECODE_API_KEY") == "" && os.Getenv("ATLARA_API_KEY") == "" && os.Getenv("OPENROUTER_API_KEY") == "" {
+	if os.Getenv("ORCAROUTER_API_KEY") == "" && os.Getenv("CHEAPER_INFERENCE_API_KEY") == "" && os.Getenv("UBERLLM_API_KEY") == "" && os.Getenv("WORLDROUTER_API_KEY") == "" && os.Getenv("NODECODE_API_KEY") == "" && os.Getenv("ATLARA_API_KEY") == "" && os.Getenv("ATLASCLOUD_API_KEY") == "" && os.Getenv("OPENROUTER_API_KEY") == "" {
 		fmt.Println()
-		fmt.Println("  WARNING: ORCAROUTER_API_KEY / CHEAPER_INFERENCE_API_KEY / UBERLLM_API_KEY / WORLDROUTER_API_KEY / NODECODE_API_KEY / ATLARA_API_KEY / OPENROUTER_API_KEY is not set (.env) - /chat will not work")
+		fmt.Println("  WARNING: ORCAROUTER_API_KEY / CHEAPER_INFERENCE_API_KEY / UBERLLM_API_KEY / WORLDROUTER_API_KEY / NODECODE_API_KEY / ATLARA_API_KEY / ATLASCLOUD_API_KEY / OPENROUTER_API_KEY is not set (.env) - /chat will not work")
 	}
 	fmt.Println()
 	fmt.Println("  OTel logs test endpoints (hit with curl or browser):")

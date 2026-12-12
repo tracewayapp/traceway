@@ -52,6 +52,21 @@ class Issues(unittest.TestCase):
         self.assertEqual(sum(p["count"] for p in row["hourlyTrend"]), 2)
         self.assertEqual(self.query(orderBy="last_seen")["data"][0]["stackTrace"], "Order 20000")
 
+    def test_span_event(self):
+        import traces
+        data = traces.batch()
+        span = data["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        attrs = [dict(key="exception.type", value=dict(stringValue="MyError"))]
+        span["attributes"] = span["attributes"] + attrs
+        span["events"] = [dict(name="exception", timeUnixNano=span["startTimeUnixNano"],
+                               attributes=attrs)]
+        self.c.call("POST", "otel/v1/traces", data, token=self.c.ingest)
+        group, = self.query(search="MyError")["data"]
+        self.assertEqual(group["count"], 1)
+        item, = self.query(PATH + "/" + group["exceptionHash"])["occurrences"]
+        self.assertEqual(item["traceType"], "endpoint")
+        self.assertEqual(item["spanId"], span["spanId"])
+
     def test_replay(self):
         self.send()
         detail = self.query(PATH + "/" + HASH)

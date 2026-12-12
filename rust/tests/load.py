@@ -143,6 +143,7 @@ def run(args, settings=None):
                       rows_s=round(len(successful)*args.batch/seconds), seconds=round(seconds,3),
                       p50_ms=percentile(.5), p95_ms=percentile(.95), p99_ms=percentile(.99),
                       max_rss_mib=round(hwm/1024,1), missing_retry=missing_retry, **info)), flush=True)
+                failed |= args.require_all and len(successful) != args.requests
                 failed |= (info["observed"] != info["expected"] or info.get("bad_batches",0) > 0
                            or missing_retry > 0 or bool(set(statuses)-{"200","503"}) or not successful)
         if args.audit:
@@ -159,6 +160,7 @@ def options():
     p.add_argument("--clients", type=int, nargs="+", default=[1,4,16,32,64])
     p.add_argument("--requests", type=int, default=256)
     p.add_argument("--batch", type=int, default=512)
+    p.add_argument("--require-all", action="store_true", help="Treat even retryable overload as a failure")
     p.add_argument("--audit", action="store_true", help="Check batch identities after shutdown on DuckDB and ClickHouse")
     p.add_argument("--prefetch-mb", type=int, help="Override the server's aggregate body prefetch budget")
     p.add_argument("--slots", type=int, help="Override ingest capacity with no queue wait")

@@ -20,3 +20,4 @@ for test in rollups.Rollups frontend.Frontend.test_{domain,assets,origin} shutdo
             mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery,ack_link} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines}; do
     case_test "$test"
 done
+python3 tests/storage.py load --clients 16 --batch 256 --requests 64 --audit --require-all

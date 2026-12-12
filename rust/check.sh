@@ -27,6 +27,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     fi
     echo "Testing server $SERVER"
     python3 tests/contract.py
+    python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all
     python3 tests/traces.py
     python3 tests/native.py
     python3 tests/symbols.py

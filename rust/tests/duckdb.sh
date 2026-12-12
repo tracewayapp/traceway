@@ -15,3 +15,4 @@ if [[ -n ${PEER:-} ]]; then
     RESTART="$PEER" python3 tests/contract.py Persistence
     SERVER="$PEER" RESTART="$SERVER" python3 tests/contract.py Persistence
 fi
+python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all

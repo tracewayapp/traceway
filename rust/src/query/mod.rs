@@ -7,7 +7,7 @@ mod engine;
 mod loki;
 
 type Labels = BTreeMap<String, String>;
-type Series = BTreeMap<Labels, Vec<(i64, f64)>>;
+type Series = indexmap::IndexMap<Labels, Vec<(i64, f64)>>;
 type Vector = Vec<(Labels, f64)>;
 
 pub fn route(path: &str) -> Option<(&str, bool, &str)> {
@@ -62,13 +62,15 @@ fn seconds(ms: i64) -> Value {
         json!(ms as f64 / 1000.)
     }
 }
-fn sample(t: i64, x: f64) -> Value {
-    let value = if x.is_infinite() {
+fn number(x: f64) -> String {
+    if x.is_infinite() {
         if x > 0. { "+Inf".into() } else { "-Inf".into() }
     } else {
         x.to_string()
-    };
-    json!([seconds(t), value])
+    }
+}
+fn sample(t: i64, x: f64) -> Value {
+    json!([seconds(t), number(x)])
 }
 fn escaped(s: &str) -> String {
     s.chars()
@@ -135,7 +137,7 @@ fn execute(
     log: bool,
     window: &Window,
     filters: &Query,
-) -> Result<(Series, bool)> {
+) -> Result<(Series, parser::value::ValueType)> {
     window.check()?;
     let (expression, lines) = if log {
         let (expression, lines) = loki::metric(db, id, q, window)?;
@@ -143,7 +145,7 @@ fn execute(
     } else {
         (parse_expr(q)?, None)
     };
-    let scalar = expression.value_type() == promql_parser::parser::value::ValueType::Scalar;
+    let scalar = expression.value_type();
     let data = engine::evaluate(db, id, &expression, lines, window, filters)?;
     Ok((data, scalar))
 }
@@ -285,13 +287,30 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         return Err(err(400, "step is required"));
     };
     let w = Window { start, end, step };
+    if !log {
+        let expr = parse_expr(query)?;
+        if let Expr::StringLiteral(s) = &expr
+            && instant
+        {
+            return success(json!({"resultType":"string","result":[seconds(end),s.val]}));
+        }
+        if !instant
+            && matches!(
+                expr.value_type(),
+                parser::value::ValueType::Matrix | parser::value::ValueType::String
+            )
+        {
+            return Err(err(400, "invalid expression type for range query"));
+        }
+    }
     let (data, scalar) = execute(&db, project, query, log, &w, &Query::new())?;
     if instant
-        && scalar
+        && scalar == parser::value::ValueType::Scalar
         && let Some(&(_, v)) = data.values().flatten().next()
     {
         return success(json!({"resultType":"scalar","result":sample(end,v)}));
     }
+    let instant = instant && scalar != parser::value::ValueType::Matrix;
     let result: Vec<_>=data.into_iter().map(|(labels,values)|{
         if instant{json!({"metric":labels,"value":sample(end,values[0].1)})}
         else {json!({"metric":labels,"values":values.into_iter().map(|(t,v)|sample(t,v)).collect::<Vec<_>>()})}
@@ -329,8 +348,11 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         step,
     };
     let text = expand(query, step, to - from);
-    let (data, _) = execute(db, id, &text, log, &w, filters)
+    let (data, ty) = execute(db, id, &text, log, &w, filters)
         .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
+    if ty == parser::value::ValueType::Matrix {
+        return Err(validation("expected scalar or instant vector"));
+    }
     let mut series = BTreeMap::new();
     let mut common = Labels::new();
     if hidden && let Some(first) = data.keys().next() {

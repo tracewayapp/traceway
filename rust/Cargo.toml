@@ -44,6 +44,7 @@ minijinja = "2"
 openssl = "0.10"
 chrono-tz = "0.10"
 serde_yaml_ng = "0.10.0"
+indexmap = "2"
 
 [workspace]
 members = ["cli"]

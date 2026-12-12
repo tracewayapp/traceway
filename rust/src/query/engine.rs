@@ -1,3 +1,4 @@
+mod functions;
 use super::*;
 
 pub(super) fn points(
@@ -75,12 +76,38 @@ fn range_value(
     end: i64,
     range: i64,
     log: bool,
+    parameter: f64,
 ) -> Result<Option<f64>> {
     if points.is_empty() {
         return Ok(None);
     }
     if op == "rate" && log {
         return Ok(Some(points.len() as f64 * 1000. / range as f64));
+    }
+    if op == "quantile_over_time" {
+        return Ok(Some(quantile(
+            parameter,
+            points.iter().map(|p| p.1).collect(),
+        )));
+    }
+    if matches!(op, "deriv" | "predict_linear") {
+        if points.len() < 2 {
+            return Ok(None);
+        }
+        let n = points.len() as f64;
+        let x = |t: i64| (t - end) as f64 / 1000.;
+        let mx = points.iter().map(|p| x(p.0)).sum::<f64>() / n;
+        let my = points.iter().map(|p| p.1).sum::<f64>() / n;
+        let slope = points
+            .iter()
+            .map(|p| (x(p.0) - mx) * (p.1 - my))
+            .sum::<f64>()
+            / points.iter().map(|p| (x(p.0) - mx).powi(2)).sum::<f64>();
+        return Ok(Some(if op == "deriv" {
+            slope
+        } else {
+            my + slope * (parameter - mx)
+        }));
     }
     if let Some(name) = op.strip_suffix("_over_time") {
         return aggregate(name, &points.iter().map(|p| p.1).collect::<Vec<_>>()).map(Some);
@@ -153,21 +180,15 @@ struct Eval<'a> {
     window: &'a Window,
     log: bool,
     remaining: usize,
+    deadline: Instant,
 }
 impl Eval<'_> {
-    fn select(
-        &mut self,
-        v: &VectorSelector,
-        t: i64,
-        range: i64,
-        op: &str,
-        parameter: Option<f64>,
-    ) -> Result<Vector> {
+    fn select(&mut self, v: &VectorSelector, t: i64, range: i64, instant: bool) -> Result<Series> {
         let t = selector_time(v, self.window, t)?;
         if !v.matchers.or_matchers.is_empty() {
             return Err(validation("unsupported selector modifier"));
         }
-        let mut result = vec![];
+        let mut result = Series::new();
         let exact = v
             .name
             .as_ref()
@@ -196,130 +217,89 @@ impl Eval<'_> {
             if hi <= lo {
                 continue;
             }
-            let charge = if op.is_empty() { 1 } else { hi - lo };
+            let lo = if instant { hi - 1 } else { lo };
             self.remaining = self
                 .remaining
-                .checked_sub(charge)
+                .checked_sub(hi - lo)
                 .ok_or(validation("too many query samples"))?;
-            if op.is_empty() {
-                result.push((labels, points[hi - 1].1));
-            } else if let Some(q) = parameter {
-                labels.remove("__name__");
-                result.push((labels, quantile(q, &points[lo..hi])));
-            } else if let Some(value) = range_value(op, &points[lo..hi], t, range, self.log)? {
-                if op != "last_over_time" {
-                    labels.remove("__name__");
-                }
-                result.push((labels, value));
-            }
+            result.insert(labels, points[lo..hi].to_vec());
             if result.len() > 10000 {
                 return Err(validation("too many series"));
             }
         }
         Ok(result)
     }
+    fn instant(&mut self, v: &VectorSelector, t: i64, as_time: bool) -> Result<Vector> {
+        Ok(self
+            .select(v, t, 300000, true)?
+            .into_iter()
+            .map(|(mut labels, p)| {
+                let value = if as_time {
+                    labels.remove("__name__");
+                    p[0].0 as f64 / 1000.
+                } else {
+                    p[0].1
+                };
+                (labels, value)
+            })
+            .collect())
+    }
+
+    fn matrix(&mut self, e: &Expr, t: i64) -> Result<(Series, i64, i64)> {
+        match e {
+            Expr::MatrixSelector(r) => {
+                let width = r.range.as_millis() as i64;
+                let end = selector_time(&r.vs, self.window, t)?;
+                Ok((self.select(&r.vs, t, width, false)?, end, width))
+            }
+            Expr::Subquery(s) => {
+                let end = modified_time(&s.at, &s.offset, self.window, t)?;
+                let width = s.range.as_millis() as i64;
+                let step = s.step.unwrap_or(Duration::from_secs(60)).as_millis() as i64;
+                if step < 1 || width / step > 10000000 {
+                    return Err(validation("too many query samples"));
+                }
+                let start = (end - width)
+                    .div_euclid(step)
+                    .checked_add(1)
+                    .and_then(|v| v.checked_mul(step))
+                    .ok_or_else(invalid)?;
+                let mut series = Series::new();
+                for at in (start..=end).step_by(step as usize) {
+                    let vector = self.eval(&s.expr, at)?;
+                    self.remaining = self
+                        .remaining
+                        .checked_sub(vector.len().max(1))
+                        .ok_or(validation("too many query samples"))?;
+                    for (labels, v) in vector {
+                        series.entry(labels).or_default().push((at, v));
+                    }
+                }
+                Ok((series, end, width))
+            }
+            Expr::Paren(p) => self.matrix(&p.expr, t),
+            _ => Err(validation("expected range vector")),
+        }
+    }
+
     fn eval(&mut self, e: &Expr, t: i64) -> Result<Vector> {
+        if Instant::now() > self.deadline {
+            return Err(err(503, "query timed out"));
+        }
         match e {
             Expr::NumberLiteral(n) => Ok(vec![(Labels::new(), n.val)]),
             Expr::Paren(p) => self.eval(&p.expr, t),
             Expr::Unary(u) => Ok(self
                 .eval(&u.expr, t)?
                 .into_iter()
-                .map(|(m, x)| (m, -x))
+                .map(|(mut m, x)| {
+                    m.remove("__name__");
+                    (m, -x)
+                })
                 .collect()),
-            Expr::VectorSelector(v) => self.select(v, t, 300000, "", None),
-            Expr::Aggregate(a) => {
-                let mut groups = BTreeMap::<Labels, Vec<f64>>::new();
-                for (mut m, x) in self.eval(&a.expr, t)? {
-                    m.retain(|k, _| match &a.modifier {
-                        None => false,
-                        Some(LabelModifier::Include(keys)) => keys.labels.contains(k),
-                        Some(LabelModifier::Exclude(keys)) => {
-                            k != "__name__" && !keys.labels.contains(k)
-                        }
-                    });
-                    groups.entry(m).or_default().push(x);
-                }
-                groups
-                    .into_iter()
-                    .map(|(m, x)| Ok((m, aggregate(&a.op.to_string(), &x)?)))
-                    .collect()
-            }
-            Expr::Call(f) => {
-                let op = f.func.name;
-                if op == "time" {
-                    return Ok(vec![(Labels::new(), t as f64 / 1000.)]);
-                }
-                if op == "quantile_over_time"
-                    && let Expr::MatrixSelector(range) = &*f.args.args[1]
-                {
-                    let q = self.eval(&f.args.args[0], t)?[0].1;
-                    return self.select(&range.vs, t, range.range.as_millis() as i64, op, Some(q));
-                }
-                if matches!(op, "clamp" | "clamp_min" | "clamp_max") {
-                    let mut lo = f64::NEG_INFINITY;
-                    let mut hi = f64::INFINITY;
-                    if op != "clamp_max" {
-                        lo = self.eval(&f.args.args[1], t)?[0].1
-                    }
-                    if op != "clamp_min" {
-                        hi = self.eval(f.args.args.last().unwrap(), t)?[0].1
-                    }
-                    if lo > hi {
-                        return Ok(vec![]);
-                    }
-                    let mut data = self.eval(&f.args.args[0], t)?;
-                    for (m, x) in &mut data {
-                        m.remove("__name__");
-                        *x = if lo.is_nan() || hi.is_nan() {
-                            f64::NAN
-                        } else {
-                            x.clamp(lo, hi)
-                        }
-                    }
-                    return Ok(data);
-                }
-                if f.args.args.len() != 1 {
-                    return Err(validation("unsupported function arguments"));
-                }
-                let arg = &*f.args.args[0];
-                if let Expr::MatrixSelector(r) = arg {
-                    let range = r.range.as_millis().min(63158400001) as i64;
-                    return self.select(&r.vs, t, range, op, None);
-                }
-                let input = self.eval(arg, t)?;
-                if op == "scalar" {
-                    return Ok(vec![(
-                        Labels::new(),
-                        if input.len() == 1 {
-                            input[0].1
-                        } else {
-                            f64::NAN
-                        },
-                    )]);
-                }
-                input
-                    .into_iter()
-                    .map(|(mut m, x)| {
-                        m.remove("__name__");
-                        Ok((
-                            m,
-                            match op {
-                                "abs" => x.abs(),
-                                "ceil" => x.ceil(),
-                                "floor" => x.floor(),
-                                "round" => x.round(),
-                                "sqrt" => x.sqrt(),
-                                "vector" => x,
-                                "ln" => x.ln(),
-                                "log10" => x.log10(),
-                                "exp" => x.exp(),
-                                _ => return Err(validation("unsupported function")),
-                            },
-                        ))
-                    })
-                    .collect()
-            }
+            Expr::VectorSelector(v) => self.instant(v, t, false),
+            Expr::Aggregate(a) => self.group(a, t),
+            Expr::Call(f) => self.function(f, t),
             Expr::Binary(b) => binary::combine(b, self.eval(&b.lhs, t)?, self.eval(&b.rhs, t)?),
             _ => Err(validation("unsupported expression type")),
         }
@@ -327,7 +307,15 @@ impl Eval<'_> {
 }
 
 fn selector_time(v: &VectorSelector, w: &Window, t: i64) -> Result<i64> {
-    let anchor = match v.at {
+    modified_time(&v.at, &v.offset, w, t)
+}
+fn modified_time(
+    at: &Option<parser::AtModifier>,
+    offset: &Option<parser::Offset>,
+    w: &Window,
+    t: i64,
+) -> Result<i64> {
+    let anchor = match at {
         Some(parser::AtModifier::Start) => w.start,
         Some(parser::AtModifier::End) => w.end,
         Some(parser::AtModifier::At(at)) => {
@@ -339,7 +327,7 @@ fn selector_time(v: &VectorSelector, w: &Window, t: i64) -> Result<i64> {
         }
         None => t,
     };
-    let shift = match &v.offset {
+    let shift = match offset {
         Some(parser::Offset::Pos(d)) => -(d.as_millis() as i128),
         Some(parser::Offset::Neg(d)) => d.as_millis() as i128,
         None => 0,
@@ -360,6 +348,18 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
         Ok(())
     };
     match e {
+        Expr::Subquery(s) => {
+            let range = i64::try_from(s.range.as_millis())
+                .ok()
+                .filter(|n| *n <= 63158400000)
+                .ok_or(validation("range too long"))?;
+            let inner = Window {
+                start: modified_time(&s.at, &s.offset, w, w.start)? - range,
+                end: modified_time(&s.at, &s.offset, w, w.end)?,
+                step: w.step,
+            };
+            plan(&s.expr, &inner, bounds)?;
+        }
         Expr::MatrixSelector(r) => extend(
             &r.vs,
             i64::try_from(r.range.as_millis())
@@ -390,8 +390,8 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
     Ok(())
 }
 
-fn quantile(q: f64, points: &[(i64, f64)]) -> f64 {
-    if q.is_nan() || points.is_empty() {
+fn quantile(q: f64, mut values: Vec<f64>) -> f64 {
+    if q.is_nan() || values.is_empty() {
         return f64::NAN;
     }
     if q < 0. {
@@ -400,7 +400,6 @@ fn quantile(q: f64, points: &[(i64, f64)]) -> f64 {
     if q > 1. {
         return f64::INFINITY;
     }
-    let mut values: Vec<_> = points.iter().map(|p| p.1).collect();
     values.sort_by(f64::total_cmp);
     let pos = q * (values.len() - 1) as f64;
     let f = pos.fract();
@@ -414,6 +413,7 @@ pub(super) fn evaluate(
     w: &Window,
     filters: &Query,
 ) -> Result<Series> {
+    let deadline = Instant::now() + Duration::from_secs(30);
     let log = logs.is_some();
     let source = match logs {
         Some(lines) => lines,
@@ -431,9 +431,12 @@ pub(super) fn evaluate(
         window: w,
         log,
         remaining: 10000000,
+        deadline,
     };
+    if e.value_type() == parser::value::ValueType::Matrix {
+        return Ok(engine.matrix(e, w.end)?.0);
+    }
     let mut result = Series::new();
-    let deadline = Instant::now() + Duration::from_secs(30);
     for t in (w.start..=w.end).step_by(w.step as usize) {
         if Instant::now() > deadline {
             return Err(err(503, "query timed out"));

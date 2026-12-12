@@ -59,6 +59,28 @@ class Traces(unittest.TestCase):
         self.assertEqual(attrs["attributes"],{"http.route":"/items","http.request.method":"GET"})
         self.c.call("GET",url+"?at="+iso(AT-90000),scoped=True,status=404)
 
+    def test_outline(self):
+        data = batch()
+        items = data["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        items[1]["attributes"].append(dict(key="db.query.text",value=dict(stringValue="Q"*241)))
+        items[0]["attributes"].append(dict(key="http.response.status_code",value=dict(intValue="403")))
+        self.c.call("POST","otel/v1/traces",data,token=self.c.ingest)
+        url = f"spans/traces/{TRACE}?at={iso(AT)}"
+        rows = self.c.call("GET",url,scoped=True)["spans"]
+        self.assertEqual(rows[1]["dbStatement"],"Q"*240)
+        self.assertEqual(rows[0]["httpStatus"],"403")
+        self.assertFalse(any("attributes" in s for s in rows))
+        small = dict(items[1],name="work",attributes=[])
+        for first in range(5,20005,4000):
+            items[:] = [dict(small,spanId=f"{i:016x}") for i in range(first,first+4000)]
+            items[-1].update(name="late error",status=dict(code=2))
+            self.c.call("POST","otel/v1/traces",data,token=self.c.ingest)
+        graph = self.c.call("GET",url,scoped=True)
+        self.assertEqual(graph["spanGraphStatus"],dict(state="partial",reasons=["row_limit","most_important"]))
+        self.assertEqual(len(graph["spans"]),20000)
+        self.assertEqual(sum(r["name"]=="late error" for r in graph["spans"]),5)
+        self.assertIn("request",[r["name"] for r in graph["spans"]])
+
     def test_raw(self):
         import gzip
         self.send()

@@ -250,9 +250,9 @@ func RunMetric(ctx context.Context, req MetricRequest, consume func(MetricResult
 	var qry promql.Query
 	var err error
 	if req.Step == 0 {
-		qry, err = getEngine().NewInstantQuery(ctx, q, opts, req.Query.Expr.String(), req.End)
+		qry, err = getEngine().NewInstantQuery(ctx, q, opts, req.Query.Expr.String(), time.UnixMilli(endMs))
 	} else {
-		qry, err = getEngine().NewRangeQuery(ctx, q, opts, req.Query.Expr.String(), req.Start, req.End, req.Step)
+		qry, err = getEngine().NewRangeQuery(ctx, q, opts, req.Query.Expr.String(), time.UnixMilli(startMs), time.UnixMilli(endMs), req.Step)
 	}
 	if err != nil {
 		return badData(err)
@@ -540,11 +540,11 @@ func (ev *evaluator) windows(ctx context.Context, agg *RangeAgg, samples []sampl
 			case "max_over_time":
 				v = w.max
 			case "avg_over_time":
-				v = w.sum / w.n
+				v = w.mean
 			case "stdvar_over_time":
-				v = w.m2 / w.n
+				v = w.variance
 			case "stddev_over_time":
-				v = math.Sqrt(w.m2 / w.n)
+				v = math.Sqrt(w.variance)
 			case "rate", "bytes_rate":
 				v = w.sum / seconds
 			default:

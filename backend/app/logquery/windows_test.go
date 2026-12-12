@@ -38,7 +38,7 @@ func TestOverlappingWindows(t *testing.T) {
 				"max_over_time":      values[len(values)-1],
 				"quantile_over_time": values[i] + (rank-float64(i))*(values[i+1]-values[i]),
 			}
-			if math.Abs(p.F-want[fn]) > 1e-8 {
+			if !(math.Abs(p.F-want[fn]) <= 1e-8) {
 				t.Errorf("%s at %d: %v want %v", fn, p.T, p.F, want[fn])
 			}
 		}
@@ -53,4 +53,32 @@ func TestExpiredValuesDoNotAffectSums(t *testing.T) {
 			t.Errorf("%s: %v", fn, got)
 		}
 	}
+}
+
+func TestWindowExtremes(t *testing.T) {
+	ev := evaluator{times: []int64{0}}
+	samples := make([]sample, 256)
+	check := func(fn string, want float64) {
+		t.Helper()
+		got := ev.windows(t.Context(), &RangeAgg{Range: time.Second, Func: fn}, samples)[0].F
+		if !(math.Abs(got-want) <= math.Abs(want)*1e-12 || math.IsNaN(got) && math.IsNaN(want)) {
+			t.Errorf("%s: got %g, want %g", fn, got, want)
+		}
+	}
+	for i := range samples {
+		samples[i].value = 1e308
+	}
+	check("avg_over_time", 1e308)
+	for i := range samples {
+		samples[i].value = float64(i/128) * 1e153
+	}
+	check("stdvar_over_time", 2.5e305)
+	for i := range samples {
+		samples[i].value = math.NaN()
+	}
+	check("min_over_time", math.NaN())
+	check("max_over_time", math.NaN())
+	samples[10].value = 5
+	check("min_over_time", 5)
+	check("max_over_time", 5)
 }

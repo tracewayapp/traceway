@@ -268,28 +268,55 @@ func boundedReplace(s, old, repl string, n int) (string, error) {
 	return strings.Replace(s, old, repl, n), nil
 }
 
+// Keep $$ together and expand at most one capture at a time.
+var replacementParts = regexp.MustCompile(`\$\$?[^$]*|[^$]+`)
+
 func boundedRegex(literal bool) func(string, string, string) (string, error) {
 	return func(expr, s, repl string) (string, error) {
 		re, err := regexp.Compile(expr)
 		if err != nil {
 			return "", err
 		}
-		// Each capture reference can copy at most the matched bytes.
-		refs := 0
-		if !literal {
-			refs = strings.Count(repl, "$")
+		expand := !literal && strings.Contains(repl, "$")
+		var parts []string
+		var matches [][]int
+		if expand {
+			parts = replacementParts.FindAllString(repl, -1)
+			// Bound the capture offsets even for empty matches with many groups.
+			limit := 1 << 20 / (re.NumSubexp() + 1)
+			matches = re.FindAllStringSubmatchIndex(s, limit+1)
+			if len(matches) > limit {
+				return "", errors.New("too many regular expression captures")
+			}
+		} else {
+			matches = re.FindAllStringIndex(s, -1)
 		}
-		size := len(s)
-		for _, m := range re.FindAllStringIndex(s, -1) {
-			size += len(repl) + (refs-1)*(m[1]-m[0])
-			if size > maxTemplateOutput {
+		var out []byte
+		last := 0
+		for _, m := range matches {
+			if len(out)+m[0]-last > maxTemplateOutput {
 				return "", errTemplateTooLong
 			}
+			out = append(out, s[last:m[0]]...)
+			last = m[1]
+			if !expand {
+				if len(out)+len(repl) > maxTemplateOutput {
+					return "", errTemplateTooLong
+				}
+				out = append(out, repl...)
+				continue
+			}
+			for _, part := range parts {
+				out = re.ExpandString(out, part, s, m)
+				if len(out) > maxTemplateOutput {
+					return "", errTemplateTooLong
+				}
+			}
 		}
-		if literal {
-			return re.ReplaceAllLiteralString(s, repl), nil
+		if len(out)+len(s)-last > maxTemplateOutput {
+			return "", errTemplateTooLong
 		}
-		return re.ReplaceAllString(s, repl), nil
+		return string(append(out, s[last:]...)), nil
 	}
 }
 

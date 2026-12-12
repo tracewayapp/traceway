@@ -33,11 +33,8 @@ func (t token) is(punct string) bool { return t.kind == tokPunct && t.text == pu
 func (t token) isIdent(name string) bool { return t.kind == tokIdent && t.text == name }
 
 func (t token) String() string {
-	switch t.kind {
-	case tokEOF:
+	if t.kind == tokEOF {
 		return "end of query"
-	case tokString:
-		return strconv.Quote(t.text)
 	}
 	return strconv.Quote(t.text)
 }

@@ -153,6 +153,8 @@ func TestPlanPushesWhatSQLCanApply(t *testing.T) {
 func TestInvalidDashboardQueries(t *testing.T) {
 	for _, q := range []string{
 		`sum(count_over_time({service_name="$service"}[$__auto]))`,
+		`count_over_time({service_name="api"} |= "${needle}" [5m])`,
+		`count_over_time({service_name="api"} |= "text" or "$needle" [5m])`,
 		`"text"`,
 		`__logql_0__`,
 		`count_over_time({service_name="api"}[200y] offset 200y)`,
@@ -195,5 +197,20 @@ func TestPipelineEdgeCases(t *testing.T) {
 	_, keep := expr.process(time.Time{}, `{"headers":{"x]y":"2µs"}}`, l)
 	if !keep || l.get("dst") != "2µs" || l.has("duration") {
 		t.Fatal(l.m)
+	}
+}
+
+func TestRegexReplacementLimit(t *testing.T) {
+	replace := boundedRegex(false)
+	got, err := replace("(x)x+", strings.Repeat("x", 1000), strings.Repeat("$1", 100))
+	if err != nil || got != strings.Repeat("x", 100) {
+		t.Fatalf("short capture: %q, %v", got, err)
+	}
+	if _, err := replace("(x+)", strings.Repeat("x", 1000), strings.Repeat("$1", 100)); err == nil {
+		t.Fatal("oversized capture expansion succeeded")
+	}
+	got, err = replace("(?P<key>x)", "a x b", "$$${key}-$0")
+	if err != nil || got != "a $x-x b" {
+		t.Fatalf("escaped dollar: %q, %v", got, err)
 	}
 }

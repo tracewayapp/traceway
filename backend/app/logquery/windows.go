@@ -11,20 +11,40 @@ import (
 type windowStats map[int]summary
 
 type summary struct {
-	n, sum, min, max, mean, m2 float64
+	n, sum, min, max, mean, variance float64
+}
+
+// Combine population variances directly. Weight each factor before multiplying
+// so large finite values need neither a finite sum nor a sum of squares.
+func (a summary) merge(b summary) summary {
+	n := a.n + b.n
+	p, q := a.n/n, b.n/n
+	delta := b.mean - a.mean
+	mean := a.mean + delta*q
+	if math.IsInf(delta, 0) {
+		mean = a.mean*p + b.mean*q
+	}
+	if math.IsNaN(a.min) || b.min < a.min {
+		a.min = b.min
+	}
+	if math.IsNaN(a.max) || b.max > a.max {
+		a.max = b.max
+	}
+	return summary{
+		n: n, sum: a.sum + b.sum, min: a.min, max: a.max, mean: mean,
+		variance: a.variance*p + b.variance*q + (delta*p)*(delta*q),
+	}
+}
+
+func singleValue(v float64) summary {
+	return summary{n: 1, sum: v, min: v, max: v, mean: v}
 }
 
 func (cache *windowStats) get(samples []sample, lo, hi, node int) summary {
 	if hi-lo <= 128 {
-		w := summary{min: samples[lo].value, max: samples[lo].value}
-		for _, s := range samples[lo:hi] {
-			w.n++
-			w.sum += s.value
-			w.min = math.Min(w.min, s.value)
-			w.max = math.Max(w.max, s.value)
-			delta := s.value - w.mean
-			w.mean += delta / w.n
-			w.m2 += delta * (s.value - w.mean)
+		w := singleValue(samples[lo].value)
+		for _, s := range samples[lo+1 : hi] {
+			w = w.merge(singleValue(s.value))
 		}
 		return w
 	}
@@ -40,14 +60,7 @@ func (cache *windowStats) get(samples []sample, lo, hi, node int) summary {
 	}
 	a := cache.get(samples[:mid], lo, mid, node*2)
 	b := cache.get(samples[mid:], 0, hi-mid, node*2+1)
-	// Parallel variance formula for two disjoint sets.
-	n, delta := a.n+b.n, b.mean-a.mean
-	w := summary{
-		n: n, sum: a.sum + b.sum,
-		min: math.Min(a.min, b.min), max: math.Max(a.max, b.max),
-		mean: a.mean + delta*b.n/n,
-		m2:   a.m2 + b.m2 + delta*delta*a.n*b.n/n,
-	}
+	w := a.merge(b)
 	if lo == 0 && hi == len(samples) {
 		if *cache == nil {
 			*cache = windowStats{}

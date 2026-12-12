@@ -70,6 +70,15 @@ func queryLogQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIte
 	var problem string
 	err = logquery.RunMetric(ctx, lreq, func(res logquery.MetricResult) error {
 		series, seriesLabels, problem = widgetSeries(res.Value, req.WholeRange)
+		// Evaluate through To, but label each bucket on the same grid as
+		// PromQL and metric sources so mixed widgets stack by timestamp.
+		if !req.WholeRange {
+			for _, points := range series {
+				for i := range points {
+					points[i].Timestamp = truncateUnix(points[i].Timestamp, interval)
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {

@@ -312,8 +312,8 @@ func TestMetricQueries(t *testing.T) {
 		{`quantile_over_time(0.5, {service_name="api"} | json | unwrap duration(latency) [30m]) by (service_name)`, `{service_name="api"} 0.055`},
 		{`avg_over_time({service_name="web"} | logfmt | unwrap bytes(size) [30m]) by (service_name)`, `{service_name="web"} 3000`},
 		{`last_over_time({service_name="web"} | logfmt | unwrap duration(took) [30m]) by (service_name)`, `{service_name="web"} 0.3`},
-		{`stddev_over_time({service_name="api"} | json | unwrap status [30m]) by (service_name)`, `{service_name="api"} 111.80339887498948`},
-		{`sum(rate({service_name="api"} |= "error" [10m])) / sum(rate({service_name="api"}[10m]))`, `{} 0.16666666666666666`},
+		{`stddev_over_time({service_name="api"} | json | unwrap status [30m]) by (service_name)`, `{service_name="api"} 111.80339887499`},
+		{`sum(rate({service_name="api"} |= "error" [10m])) / sum(rate({service_name="api"}[10m]))`, `{} 0.16666666666667`},
 		{`topk(1, sum by (service_name) (count_over_time({region=~".+"}[30m])))`, `{service_name="api"} 180`},
 		{`absent_over_time({service_name="cron"}[5m])`, `{service_name="cron"} 1`},
 		{`absent_over_time({service_name="api"}[5m])`, ``},
@@ -323,7 +323,7 @@ func TestMetricQueries(t *testing.T) {
 		got := runMetric(t, projectId, tc.query, at, at, 0)
 		var parts []string
 		for _, s := range got {
-			parts = append(parts, fmt.Sprintf("%s %v", s.Metric, s.Floats[0].F))
+			parts = append(parts, fmt.Sprintf("%s %.14g", s.Metric, s.Floats[0].F))
 		}
 		if strings.Join(parts, "; ") != tc.want {
 			t.Errorf("%s:\n got %s\nwant %s", tc.query, strings.Join(parts, "; "), tc.want)
@@ -527,5 +527,14 @@ func TestDashboardScopeUsesOriginalKeys(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInstantBeforeEpoch(t *testing.T) {
+	id, _ := setupLogs(t)
+	at := time.Unix(0, -500000)
+	got := runMetric(t, id, `absent_over_time({service_name="api"}[1m])`, at, at, 0)
+	if len(got) != 1 || got[0].Floats[0].T != -1 {
+		t.Fatalf("submillisecond instant: %v", got)
 	}
 }

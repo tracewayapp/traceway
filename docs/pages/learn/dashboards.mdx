@@ -264,7 +264,7 @@ Choose **Import from Grafana** in the search box (<kbd>⌘K</kbd>) and paste a G
 
 <img src="/dashboards/dashboards-grafana-import.png" alt="The Import from Grafana dialog with a pasted Grafana export, a Load from file button and an Import Dashboard button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
-For Loki, the importer skips queries whose selectors depend on custom Grafana variables and reports them.
+For Loki, the importer skips queries whose selectors or line filters depend on custom Grafana variables and reports them.
 
 For PromQL, a label matcher that uses one of the Grafana dashboard's own template variables, such as `instance=~"$instance"` or `[[instance]]`, is dropped, since Traceway dashboards have no template variables: the query no longer filters on that label, and the import says which matcher it dropped. This matches the variable's **All** unless the variable had a custom All value, such as `prod.*`, which still filtered. A query that uses a variable anywhere else, such as `[$window]`, cannot run in Traceway, and neither can one that returns no number per series, such as a raw range vector (`up[5m]`). Such a query is unwrapped into a metric source instead (metric name, exact label matchers, `by (...)` grouping, aggregation), and the import reports what that changed: the variable, `rate()` approximations, dropped regex matchers. Unsupported panel types, Loki log queries and queries of other data sources are reported too, never silently dropped.
 

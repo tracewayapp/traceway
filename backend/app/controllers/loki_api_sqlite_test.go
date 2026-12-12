@@ -322,7 +322,7 @@ func TestLogQLWidgetSource(t *testing.T) {
 	}
 	// Errors fall on minute boundaries, from now-30m through now-1m.
 	// The last (now-10m, now] window excludes the one exactly at now-10m.
-	if last := errors[len(errors)-1]; last.Value != 9 || !last.Timestamp.Equal(now) {
+	if last := errors[len(errors)-1]; last.Value != 9 || !last.Timestamp.Equal(truncateUnix(now, 10*time.Minute)) {
 		t.Fatalf("errors %v", errors)
 	}
 
@@ -331,6 +331,21 @@ func TestLogQLWidgetSource(t *testing.T) {
 	decodeLoki(t, status, body, &res)
 	if v := res.Results[0].Series[`{detected_level="error"}`]; len(v) != 1 || v[0].Value != 29 {
 		t.Fatalf("whole range: %s", body)
+	}
+
+	status, body = post(map[string]any{"queries": []any{query}, "from": now.Add(-60400 * time.Millisecond), "to": now, "wholeRange": true})
+	decodeLoki(t, status, body, &res)
+	if v := res.Results[0].Series[`{detected_level="error"}`]; len(v) != 1 || v[0].Value != 1 {
+		t.Fatalf("fractional range lost the error one minute ago: %s", body)
+	}
+
+	to := now.Add(-time.Second)
+	status, body = post(map[string]any{"queries": []any{query, map[string]string{"type": "promql", "query": "vector(10)"}}, "from": to.Add(-5 * time.Minute), "to": to, "intervalMinutes": 1})
+	decodeLoki(t, status, body, &res)
+	logs := res.Results[0].Series[`{detected_level="info"}`]
+	metrics := res.Results[1].Series["__all__"]
+	if len(logs) == 0 || len(metrics) == 0 || !logs[len(logs)-1].Timestamp.Equal(metrics[len(metrics)-1].Timestamp) || logs[len(logs)-1].Value != 5 {
+		t.Fatalf("mixed widget lost the latest logs or split the stack: %s", body)
 	}
 
 	query["query"] = `{service_name="api"}`

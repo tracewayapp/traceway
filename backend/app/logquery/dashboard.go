@@ -44,6 +44,15 @@ func ParseDashboardQuery(query string, interval, rng time.Duration) (*MetricQuer
 				return nil, fmt.Errorf("unknown dashboard variable %s in %s", v, matcher.Name)
 			}
 		}
+		for _, stage := range agg.Expr.Stages {
+			if filter, ok := stage.(*LineFilterStage); ok {
+				for _, value := range filter.Values {
+					if v := dashboardVariable.FindString(value); v != "" {
+						return nil, fmt.Errorf("unknown dashboard variable %s in line filter", v)
+					}
+				}
+			}
+		}
 	}
 	return q.Metric, nil
 }

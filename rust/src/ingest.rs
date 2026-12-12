@@ -144,6 +144,7 @@ pub fn otel_id(bytes: &[u8], n: usize) -> String {
     }
 }
 fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
+    let events = monitor::Events::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
     #[cfg(feature = "duckdb")]
@@ -182,6 +183,7 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
                     &log.event_name
                 };
                 issues::Source {
+                    events: &events,
                     scope: &scope.name,
                     debug_ids: symbols::ids(&log.attributes)
                         .or_else(|| symbols::ids(&resource_fields)),
@@ -229,6 +231,8 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
     stmt.flush()?;
     drop(stmt);
     tx.commit()?;
+    drop(db);
+    events.publish(app, id);
     Ok(())
 }
 const TAGS: &[&str] = &[

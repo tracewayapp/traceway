@@ -47,6 +47,7 @@ pub fn export(
     protobuf: bool,
 ) -> Result<Response> {
     let project = Uuid::parse_str(id).map_err(internal)?;
+    let issue_events = monitor::Events::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
     let mut rejected = 0;
@@ -163,6 +164,7 @@ pub fn export(
                     ""
                 };
                 issues::Source {
+                    events: &issue_events,
                     scope: &scope.name,
                     debug_ids: symbols::ids(&s.attributes)
                         .or_else(|| symbols::ids(&res.attributes)),
@@ -176,6 +178,8 @@ pub fn export(
         }
     }
     tx.commit()?;
+    drop(db);
+    issue_events.publish(app, id);
     let message = format!("{rejected} spans need valid non-zero trace and span IDs");
     if protobuf {
         let reply = ExportTraceServiceResponse {

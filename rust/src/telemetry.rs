@@ -92,3 +92,13 @@ pub fn span_insert(fields: &str) -> String {
         format!("INSERT INTO spans_v2(project_id,trace_id,{fields}) VALUES(?,?,{args})")
     }
 }
+
+pub fn bucket(step: i64) -> String {
+    let seconds = epoch("recorded_at");
+    if cfg!(any(feature = "duckdb", feature = "pgch")) {
+        format!("CAST(floor({seconds}/{step}) AS BIGINT)*{step}")
+    } else {
+        // Bundled SQLite lacks floor(). Also align times before the Unix epoch.
+        format!("({seconds}-(({seconds}%{step}+{step})%{step}))")
+    }
+}

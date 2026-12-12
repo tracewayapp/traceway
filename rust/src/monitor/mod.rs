@@ -5,6 +5,8 @@ use crate::remote::Row;
 use rusqlite::Row;
 
 mod delivery;
+mod events;
+pub use events::Events;
 mod worker;
 pub use worker::start;
 
@@ -17,7 +19,7 @@ pub fn route(c: &Call) -> Option<(&str, i64, &str, bool)> {
     let method = c.method.as_str();
     if matches!(
         (method, path),
-        ("GET", "synthetics/open-count") | ("POST", "notification-history")
+        ("GET", "synthetics/open-count") | ("POST", "notification-history" | "synthetics/overview")
     ) {
         return Some((path, 0, "", false));
     }
@@ -29,7 +31,7 @@ pub fn route(c: &Call) -> Option<(&str, i64, &str, bool)> {
             let (n, action) = tail.split_once('/').unwrap_or((tail, ""));
             let id = n.parse::<i64>().ok().filter(|x| *x > 0)?;
             let write = match (method, base, action) {
-                ("GET", CHECKS, "") | ("POST", CHECKS, "results") => false,
+                ("GET", CHECKS, "") | ("POST", CHECKS, "results" | "series") => false,
                 ("PUT" | "DELETE", _, "")
                 | ("POST", CHECKS, "run")
                 | ("POST", CHANNELS, "test")
@@ -260,7 +262,8 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
                 }
             }
             RULES => {
-                if input["ruleType"] != "check_down" {
+                let kind = text(&input, "ruleType");
+                if !matches!(kind, "check_down" | "new_error" | "error_regression") {
                     return Err(validation("Unsupported rule type"));
                 }
                 let channel = number(&input, "channelId");
@@ -278,9 +281,9 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
                 let cooldown = number(&input, "cooldownMinutes");
                 let cooldown = if cooldown <= 0 { 15 } else { cooldown };
                 if id == 0 {
-                    tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,'check_down',?,?,?,?,?8,?8)",params![project,name,channel,cfg,severity,cooldown,uid,now()])?;
+                    tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9)",params![project,name,channel,kind,cfg,severity,cooldown,uid,now()])?;
                 } else {
-                    tx.execute("UPDATE notification_rules SET name=?,channel_id=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND rule_type='check_down'",params![name,channel,cfg,severity,cooldown,now(),id])?;
+                    tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,cfg,severity,cooldown,now(),id,project])?;
                 }
             }
             _ => return Err(invalid()),
@@ -306,6 +309,9 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
             edit(app, c, &p.id, user.id)
         });
     }
+    if base == "synthetics/overview" || action == "series" {
+        return aggregates(app, c, &p.id, id);
+    }
     if action == "results" || base == "notification-history" {
         return history(app, c, &p.id, id);
     }
@@ -326,32 +332,37 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
     if page < 1 || !(1..=100).contains(&size) || page > i64::MAX / size {
         return Err(invalid());
     }
-    let from = stamp(date(text(&input, "fromDate"))?);
-    let to = stamp(date(text(&input, "toDate"))?);
-    let status = text(&input, "status");
+    let (from, to) = range(&input, id == 0)?;
+    let filter = if id > 0 {
+        let status = text(&input, "status");
+        if !matches!(status, "" | "up" | "down" | "missed") {
+            return Err(err(400, "Invalid status filter"));
+        }
+        status.to_owned()
+    } else {
+        format!("%{}%", text(&input, "search").to_lowercase())
+    };
     let db = app.store()?;
     let (table, time) = if id > 0 {
         ("check_results", "recorded_at")
     } else {
         ("fired_notifications", "fired_at")
     };
-    let mut condition = format!(
-        "{table} WHERE project_id=?1 AND {time} BETWEEN ?2 AND ?3 AND (?4='' OR status=?4)"
-    );
+    let mut condition = format!("{table} WHERE project_id=?1 AND {time} BETWEEN ?2 AND ?3");
     if id > 0 {
-        condition.push_str(" AND check_id=?5")
+        condition.push_str(" AND (?4='' OR status=?4) AND check_id=?5")
     } else {
-        condition.push_str(" AND ?5=0")
+        condition.push_str(" AND (lower(rule_name) LIKE ?4 OR lower(channel_name) LIKE ?4 OR lower(subject) LIKE ?4) AND ?5=0")
     }
     let total: i64 = db.query_row(
         &format!("SELECT count(*) FROM {condition}"),
-        telemetry::params![project, from, to, status, id],
+        telemetry::params![project, from, to, filter, id],
         |r| r.get(0),
     )?;
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM {condition} ORDER BY {time} DESC LIMIT ?6 OFFSET ?7"
     ))?;
-    let data=stmt.query_map(telemetry::params![project,from,to,status,id,size,(page-1)*size],|r|{
+    let data=stmt.query_map(telemetry::params![project,from,to,filter,id,size,(page-1)*size],|r|{
         let s=|k:&str|r.get::<_,String>(k);
         let n=|k:&str|r.get::<_,i64>(k);
         Ok(if id>0{json!({"runId":n("run_id")?,"checkType":s("check_type")?,"recordedAt":display_date(s("recorded_at")?),"executedAt":display_date(s("executed_at")?),"status":s("status")?,"latencyMs":r.get::<_,f64>("latency_ms")?,"statusCode":n("status_code")?,"errorMessage":s("error_message")?,"executedBy":s("executed_by")?,"screenshotKey":s("screenshot_key")?,"outputKey":s("output_key")?,"tlsDaysRemaining":n("tls_days_remaining")?})}
@@ -360,4 +371,80 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
     Ok(
         json!({"data":data,"pagination":{"page":page,"pageSize":size,"total":total,"totalPages":(total+size-1)/size}}),
     )
+}
+
+fn range(input: &Value, history: bool) -> Result<(String, String)> {
+    let now = Utc::now();
+    let bound = |key: &str, fallback: DateTime<Utc>| match input.get(key) {
+        None | Some(Value::Null) => Ok(stamp(fallback)),
+        Some(Value::String(s)) if s.is_empty() => Ok(stamp(fallback)),
+        Some(Value::String(s)) => date(s).map(stamp).map_err(|_| {
+            err(
+                400,
+                &format!("Invalid {key}{}", if history { " format" } else { "" }),
+            )
+        }),
+        _ => Err(invalid()),
+    };
+    let (start, end) = if history {
+        (
+            DateTime::UNIX_EPOCH,
+            DateTime::from_timestamp(u32::MAX.into(), 0).unwrap(),
+        )
+    } else {
+        (now - chrono::Duration::days(1), now)
+    };
+    Ok((bound("fromDate", start)?, bound("toDate", end)?))
+}
+
+fn aggregates(app: &App, c: &Call, project: &str, id: i64) -> Result {
+    let input: Value = parse(&c.body)?;
+    let (from, to) = range(&input, false)?;
+    let step = match number(&input, "intervalMinutes") {
+        n if n < 1 => 300,
+        n => n.min(1440) * 60,
+    };
+    let grouping = if id > 0 {
+        telemetry::bucket(step)
+    } else {
+        "check_id".to_owned()
+    };
+    let sql = format!(
+        "SELECT {grouping} AS bucket,COUNT(*),
+        CAST(SUM(CASE WHEN status='up' THEN 1 ELSE 0 END) AS BIGINT),
+        CAST(SUM(CASE WHEN status='missed' THEN 1 ELSE 0 END) AS BIGINT),
+        coalesce(avg(CASE WHEN status<>'missed' THEN latency_ms END),0),
+        coalesce(max(CASE WHEN status<>'missed' THEN latency_ms END),0)
+        FROM check_results WHERE project_id=? AND recorded_at BETWEEN ? AND ?
+        AND (?=0 OR check_id=?) GROUP BY bucket ORDER BY bucket"
+    );
+    let mut groups = std::collections::BTreeMap::new();
+    {
+        let store = app.store()?;
+        let mut stmt = store.prepare(&sql)?;
+        let mut rows = stmt.query(telemetry::params![project, from, to, id, id])?;
+        while let Some(r) = rows.next()? {
+            let key: i64 = r.get(0)?;
+            let total: i64 = r.get(1)?;
+            let up: i64 = r.get(2)?;
+            let missed: i64 = r.get(3)?;
+            let mut row =
+                json!({"total":total,"up":up,"missed":missed,"avgLatencyMs":r.get::<_,f64>(4)?});
+            if id > 0 {
+                row["bucket"] = json!(DateTime::from_timestamp(key, 0).ok_or_else(invalid)?);
+                row["maxLatencyMs"] = json!(r.get::<_, f64>(5)?);
+            } else {
+                row["down"] = json!(total - up - missed);
+            }
+            groups.insert(key, row);
+        }
+    }
+    if id > 0 {
+        return Ok(json!({"series":groups.into_values().collect::<Vec<_>>()}));
+    }
+    let mut data = list(&*app.db()?, CHECKS, project)?;
+    for item in data["checks"].as_array_mut().unwrap() {
+        item["aggregates"] = groups.remove(&number(item, "id")).unwrap_or(Value::Null);
+    }
+    Ok(data)
 }

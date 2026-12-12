@@ -127,6 +127,7 @@ fn attr(key: &str, value: &str) -> KeyValue {
 }
 
 struct Batch<'a> {
+    events: &'a monitor::Events,
     ip: String,
     js: bool,
     android_build: Option<&'a str>,
@@ -301,6 +302,7 @@ impl Batch<'_> {
         let key = Uuid::new_v4();
         self.db.prepare_cached("INSERT INTO exceptions_v2(id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![key.to_string(),self.project,trace,trace,if e.is_task{"task"}else{"endpoint"},hash,e.stack_trace,recorded(e.recorded_at),json!(e.attributes.unwrap_or_default()),self.version,self.server,e.is_message,session])?;
+        self.events.add(hash);
         Ok(key)
     }
     fn recording(&self, mut item: Segment, exception: Uuid) -> Result<()> {
@@ -428,9 +430,11 @@ pub fn ingest(
             | "ios"
             | "react-native"
     );
+    let events = monitor::Events::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
     let batch = Batch {
+        events: &events,
         ip: ip.to_string(),
         android_build: (framework == "android").then_some(&input.proguard_uuid),
         js: matches!(
@@ -492,5 +496,7 @@ pub fn ingest(
         }
     }
     tx.commit()?;
+    drop(db);
+    events.publish(app, project);
     Ok(Json(json!({})).into_response())
 }

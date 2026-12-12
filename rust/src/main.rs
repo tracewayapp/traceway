@@ -150,6 +150,7 @@ struct App {
     secret: String,
     url: String,
     limiter: Mutex<HashMap<(IpAddr, String), (Instant, u32)>>,
+    issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
     rotations: Mutex<HashMap<String, (Instant, Value)>>,
 }
 
@@ -578,6 +579,7 @@ async fn main() -> anyhow::Result<()> {
         secret,
         url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
         limiter: Mutex::default(),
+        issue_cooldowns: Mutex::default(),
         rotations: Mutex::default(),
     };
     let app = Arc::new(app);

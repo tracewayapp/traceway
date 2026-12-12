@@ -109,10 +109,7 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
         let bucket = if q.whole_range {
             "0.0".to_string()
         } else {
-            format!(
-                "CAST(floor({}/{step}) AS BIGINT)*{step}",
-                telemetry::epoch("recorded_at")
-            )
+            telemetry::bucket(step)
         };
         let group = if item.group_by.is_empty() {
             "'__all__'".to_string()

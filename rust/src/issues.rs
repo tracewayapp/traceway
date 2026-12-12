@@ -33,6 +33,7 @@ fn format_stack(fields: &Fields) -> String {
 }
 
 pub struct Source<'a> {
+    pub events: &'a monitor::Events,
     pub project: &'a str,
     pub scope: &'a str,
     pub debug_ids: Option<Fields>,
@@ -186,6 +187,7 @@ impl Source<'_> {
             (id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at,
             attributes, app_version, server_name, is_message, session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
             .execute(telemetry::params![id.to_string(),self.project,self.trace,self.span,kind.unwrap_or_default(),hash,stack,recorded,json!(stored),field(self.resource,"service.version"),field(self.resource,"service.name"),message,session])?;
+        self.events.add(hash);
         Ok(())
     }
 }

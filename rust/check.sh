@@ -39,6 +39,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/tokens.py
     python3 tests/device.py
     python3 tests/members.py
+    python3 tests/documents.py
     for client in "$reference" "$release"; do
         echo "Testing both CLI editions in $client"
         CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli.py

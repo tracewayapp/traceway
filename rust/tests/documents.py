@@ -1,0 +1,104 @@
+import unittest
+from server import fresh
+
+
+class Documents(unittest.TestCase):
+    def setUp(self):
+        self.c = self.enterContext(fresh())
+        self.org = self.c.register()["organizations"][0]["id"]
+
+    def call(self, method, path, body=None, status=200, **kwargs):
+        return self.c.call(method, path, body, status=status, scoped=True, **kwargs)
+
+    def test_revision(self):
+        f = self.call
+        p = "post-mortems"
+        f("POST", p, dict(title=" "), 422)
+        f("POST", p, dict(title="Test", tags=["1"*51]), 422)
+        x = f("POST", p, dict(title="  Outage ", tags=["DB", " db", " East ", ""]), 201)
+        self.assertEqual(x["tags"], ["db", "east"])
+        path = f"{p}/{x['id']}"
+        self.assertEqual(f("GET", path)["createdByName"], "Owner")
+        body = dict(title="Outage", tags=x["tags"], expectedUpdatedAt=x["updatedAt"])
+        self.assertEqual(f("PUT", path, body)["updatedAt"], x["updatedAt"])
+        f("PUT", path, dict(body, contentMd="Disk full", tags=["East"]))
+        f("PUT", path, dict(body, title="Stale"), 409)
+        events = f("GET", path+"/activity")["events"]
+        self.assertEqual([e["changes"] for e in events], [["content","tags"], []])
+        self.assertEqual(f("GET", p+"?search=disk&tag=east")["pagination"]["total"], 1)
+        self.assertEqual(f("GET", p+"?tag=db&tag=east")["data"], [])
+        other = f("POST", "projects", dict(name="Other", framework="gin"), 201)
+        self.c.call("GET", path+"?projectId="+other["id"], status=404)
+        self.assertTrue(f("DELETE", path)["deleted"])
+        f("GET", path, status=404)
+
+    def test_widgets(self):
+        f = self.call
+        d = "dashboards"
+        original, = f("GET", d)["dashboards"]
+        self.assertEqual(original["templateKey"], "traceway-otel-agent")
+        opts = dict(name="Latency", description="HTTP")
+        item = f("POST", d, opts, 201)
+        f("POST", d, opts, 422)
+        p = f"{d}/{item['id']}"
+        self.assertEqual(f("GET", p)["appliedProjectIds"], [self.c.project])
+        f("PUT", p, dict(description="Changed"))
+        w = p+"/widgets"
+        widget = dict(title="Chart", widgetType="line_chart", config=dict(sources=[dict(name="time")]))
+        f("POST", w, dict(widget, config={}), 422)
+        a = f("POST", w, widget, 201)["id"]
+        b = f("POST", w, dict(widget, title="Second"), 201)["id"]
+        f("PUT", w+"/"+b, dict(widget, title="New"))
+        f("PUT", w+"/reorder", dict(widgetIds=[b,b]), 422)
+        f("PUT", w+"/reorder", dict(widgetIds=[b,a]))
+        star = w+"/"+b+"/star"
+        self.assertTrue(f("PUT", star, {})["isStarred"])
+        detail = f("GET", p)
+        self.assertEqual([x["title"] for x in detail["widgets"]], ["New","Chart"])
+        self.assertTrue(detail["widgets"][0]["isStarred"])
+        starred, = f("GET", d+"/starred")
+        sid = starred["id"]
+        f("PUT", f"starred-widgets/{sid}", dict(colSpan=2, size="lg"))
+        f("PUT", "starred-widgets/reorder", dict(ids=[sid]))
+        self.assertEqual(f("GET", d+"/starred")[0]["homeColSpan"], 2)
+        f("DELETE", w+"/"+b)
+        self.assertEqual(f("GET", d+"/starred"), [])
+        copy = f("POST", p+"/copy", dict(name="Copy",applyToProjectIds=[self.c.project]), 201)
+        ids = [copy["id"], item["id"], original["id"]]
+        f("PUT", d+"/reorder", dict(dashboardIds=ids))
+        self.assertEqual([x["id"] for x in f("GET", d)["dashboards"]], ids)
+        f("DELETE", p+"/apply/"+self.c.project)
+        self.assertEqual(f("GET", p)["appliedProjectIds"], [])
+        f("PUT", p+"/apply", dict(projectIds=[self.c.project]))
+        f("DELETE", p)
+        f("GET", p, status=404)
+
+    def test_templates(self):
+        f = self.call
+        d = "dashboards"
+        orig, = f("GET", d)["dashboards"]
+        f("DELETE", d+"/"+str(orig["id"]))
+        self.assertTrue(f("GET", d)["canPopulateDefaults"])
+        f("POST", d+"/populate-defaults", {}, 201)
+        f("POST", d+"/populate-defaults", {}, 422)
+        templates = f("GET", "dashboard-templates?search=golang")["templates"]
+        self.assertIn("golang", [t["key"] for t in templates])
+        installed = f("POST", "dashboard-templates/golang/install", dict(projectIds=[self.c.project]), 201)
+        path = f"{d}/{installed['id']}/export"
+        doc = f("GET", path)
+        self.assertTrue(doc["widgets"])
+        self.assertEqual(doc["schemaVersion"], 1)
+        self.assertNotIn("isStarred", doc["widgets"][0])
+        self.assertEqual(len(f("GET", d+"/library")["organizations"][0]["dashboards"]), 2)
+        bundle = f("GET", d+"/export?organizationId="+str(self.org))
+        self.assertIn(doc, bundle["dashboards"])
+        imported = f("POST", d+"/import", dict(data=doc,mode="upsert"), 201)
+        self.assertEqual((imported["created"], imported["updated"]), (0,1))
+        doc["name"] = "New"
+        good = dict(data=doc,mode="create")
+        f("POST", d+"/import", dict(data=dict(dashboards=[doc,dict(doc,name="")])), 422)
+        self.assertEqual(f("POST", d+"/import", good, 201)["created"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

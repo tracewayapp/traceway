@@ -99,7 +99,11 @@ fn show(
     } else if resource != "sessions" {
         return Err(usage("--recorded-at is required"));
     }
-    session.request(&format!("{resource}/{key}"), project, Some(body))
+    let mut result = session.request(&format!("{resource}/{key}"), project, Some(body))?;
+    if resource == "ai-traces" {
+        ai_detail(&mut result);
+    }
+    Ok(result)
 }
 fn execute<const WRITE: bool>(args: &Args) -> Result {
     if let Cmd::Setup { action } = &args.cmd {
@@ -259,32 +263,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                         );
                     }
                     let mut page = session.request("logs", &project, Some(q.body()?))?;
-                    if let Some(rows) = page["data"].as_array_mut() {
-                        for row in rows {
-                            select(
-                                row,
-                                &[
-                                    "id",
-                                    "timestamp",
-                                    "severityText",
-                                    "severityNumber",
-                                    "serviceName",
-                                    "body",
-                                    "traceId",
-                                    "spanId",
-                                    "resourceAttributes",
-                                    "scopeName",
-                                    "logAttributes",
-                                ],
-                            );
-                            if let Some(obj) = row.as_object_mut() {
-                                obj.retain(|k, v| {
-                                    matches!(k.as_str(), "serviceName" | "body" | "severityText")
-                                        || !(v.is_null() || v == "")
-                                });
-                            }
-                        }
-                    }
+                    log_page(&mut page);
                     Ok(page)
                 }
                 Cmd::Metrics {
@@ -370,24 +349,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                     }
                     let (from, to) = range.resolve()?;
                     let mut data=session.request("endpoints/grouped",&project,Some(json!({"fromDate":from,"toDate":to,"orderBy":order_by,"search":search,"sortDirection":sort_direction,"pagination":{"page":page,"pageSize":page_size}})))?;
-                    if let Some(rows) = data["data"].as_array_mut() {
-                        for row in rows {
-                            select(
-                                row,
-                                &[
-                                    "endpoint",
-                                    "count",
-                                    "p50Duration",
-                                    "p95Duration",
-                                    "p99Duration",
-                                    "avgDuration",
-                                    "lastSeen",
-                                    "impact",
-                                    "impactReason",
-                                ],
-                            )
-                        }
-                    }
+                    endpoint_page(&mut data);
                     Ok(data)
                 }
                 Cmd::Endpoints {
@@ -639,5 +601,61 @@ pub fn run<const WRITE: bool>() {
             }
             quit(e)
         }
+    }
+}
+
+fn log_page(page: &mut Value) {
+    if let Some(rows) = page["data"].as_array_mut() {
+        for row in rows {
+            select(
+                row,
+                &[
+                    "id",
+                    "timestamp",
+                    "severityText",
+                    "severityNumber",
+                    "serviceName",
+                    "body",
+                    "traceId",
+                    "spanId",
+                    "resourceAttributes",
+                    "scopeName",
+                    "logAttributes",
+                ],
+            );
+            if let Some(obj) = row.as_object_mut() {
+                obj.retain(|k, v| {
+                    matches!(k.as_str(), "serviceName" | "body" | "severityText")
+                        || !(v.is_null() || v == "" || v.as_object().is_some_and(|o| o.is_empty()))
+                });
+            }
+        }
+    }
+}
+
+fn endpoint_page(data: &mut Value) {
+    if let Some(rows) = data["data"].as_array_mut() {
+        for row in rows {
+            select(
+                row,
+                &[
+                    "endpoint",
+                    "count",
+                    "p50Duration",
+                    "p95Duration",
+                    "p99Duration",
+                    "avgDuration",
+                    "lastSeen",
+                    "impact",
+                    "impactReason",
+                ],
+            )
+        }
+    }
+}
+
+fn ai_detail(out: &mut Value) {
+    if let Some(map) = out.as_object_mut() {
+        map.entry("spans").or_insert(Value::Null);
     }
 }

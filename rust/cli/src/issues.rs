@@ -31,6 +31,16 @@ pub(super) fn filter(row: &mut Value) {
     }
 }
 
+pub(super) fn group(out: &mut Value) {
+    select(
+        out,
+        &["group", "occurrences", "pagination", "relatedEntity"],
+    );
+    if let Some(rows) = out["occurrences"].as_array_mut() {
+        rows.iter_mut().for_each(filter);
+    }
+}
+
 pub fn run<const WRITE: bool>(
     args: &Args,
     session: &mut Session,
@@ -91,9 +101,7 @@ pub fn run<const WRITE: bool>(
                 project,
                 Some(json!({"pagination":pagination.body()?})),
             )?;
-            if let Some(rows) = result["occurrences"].as_array_mut() {
-                rows.iter_mut().for_each(filter);
-            }
+            group(&mut result);
             Ok(result)
         }
         ExceptionCmd::Occurrence { id, recorded_at } => {

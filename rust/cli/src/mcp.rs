@@ -477,11 +477,10 @@ impl Server {
                 out = json!({"status":"updated","endpoint":a["endpoint"],"offsetMs":a["offset_ms"]})
             }
             "get_exception_occurrence" => issues::filter(&mut out["exception"]),
-            "get_exception" => {
-                if let Some(rows) = out["occurrences"].as_array_mut() {
-                    rows.iter_mut().for_each(issues::filter)
-                }
-            }
+            "get_exception" => issues::group(&mut out),
+            "get_ai_trace" => ai_detail(&mut out),
+            "query_logs" => log_page(&mut out),
+            "list_endpoints" => endpoint_page(&mut out),
             "create_dashboard_embed" => {
                 out["url"] = json!(format!("{}{}", self.base, field(&out, "embedPath")))
             }

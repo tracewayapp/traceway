@@ -1,5 +1,5 @@
 """Run reference tests with disposable PostgreSQL and ClickHouse servers."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
 import secrets
@@ -13,17 +13,19 @@ from xml.sax.saxutils import escape
 from server import serve
 
 
-def port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return str(sock.getsockname()[1])
+def ports():
+    with ExitStack() as stack:
+        sockets = [stack.enter_context(socket.socket()) for _ in range(3)]
+        for sock in sockets:
+            sock.bind(("127.0.0.1", 0))
+        return [str(sock.getsockname()[1]) for sock in sockets]
 
 
 @contextmanager
 def databases():
     with tempfile.TemporaryDirectory() as d:
         path = Path(d)
-        pg, ch, http = port(), port(), port()
+        pg, ch, http = ports()
         password = secrets.token_hex(16)
         conf = path / "config.xml"
         conf.write_text(f"""<clickhouse>

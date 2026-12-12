@@ -15,7 +15,7 @@ import (
 // DB's connection.
 func LoadRegistry(ctx context.Context, projectId uuid.UUID) ([]*models.MetricRegistry, error) {
 	return db.ExecuteCancellableTransaction(ctx, func(tx *sql.Tx) ([]*models.MetricRegistry, error) {
-		return transactional.MetricRegistryRepository.FindByProject(tx, projectId)
+		return transactional.MetricRegistryRepository.FindByProject(db.BindTransaction(ctx, tx), projectId)
 	})
 }
 

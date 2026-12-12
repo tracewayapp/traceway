@@ -116,9 +116,12 @@ func querySlices(ctx context.Context, s *models.SLO, cfg *models.MetricSLIConfig
 		}
 		registry, err := promquery.LoadRegistry(ctx, s.ProjectId)
 		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("load SLO metric registry: %w", errors.Join(ctx.Err(), err))
+			}
 			return fmt.Errorf("load SLO metric registry: %w", err)
 		}
-		req := promquery.Request{ProjectId: s.ProjectId, Expr: expr, Query: promquery.ExpandVariables(cfg.Query, step, step), Counters: promquery.Counters(registry), Start: from.Add(step), End: to, Step: step}
+		req := promquery.Request{ProjectId: s.ProjectId, Expr: expr, Query: promquery.ExpandVariables(cfg.Query, step, step), RequireDistinctCounters: true, Counters: promquery.Counters(registry), Start: from.Add(step), End: to, Step: step}
 		err = promquery.Run(ctx, req, func(r promquery.Result) error { return consume(r.Value) })
 		var e *promquery.Error
 		if errors.As(err, &e) {

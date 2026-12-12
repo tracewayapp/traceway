@@ -15,7 +15,11 @@ import (
 
 type sloRepository struct{}
 
-const sloColumns = "id, project_id, name, description, sli_kind, sli_config, target_percent, window_days, bucket_minutes, enabled, status, current_sli, budget_remaining, burn_rate_1h, burn_rate_6h, computed_at, history_from, last_bucket_at, sli_since, gap_from, gap_to, revision, created_by, created_at, updated_at"
+// Old workers must fail on an unknown kind instead of scoring a query
+// as an empty named metric during a rolling upgrade or rollback.
+const storedQueryKind = "metric_query"
+
+const sloColumns = "id, project_id, name, description, CASE WHEN sli_kind = '" + storedQueryKind + "' THEN 'metric' ELSE sli_kind END AS sli_kind, sli_config, target_percent, window_days, bucket_minutes, enabled, status, current_sli, budget_remaining, burn_rate_1h, burn_rate_6h, computed_at, history_from, last_bucket_at, sli_since, gap_from, gap_to, revision, created_by, created_at, updated_at"
 
 func nullableTime(t *time.Time) any {
 	if t == nil {
@@ -32,17 +36,40 @@ func nullableFloat(f *float64) any {
 }
 
 func (r *sloRepository) Create(tx *sql.Tx, slo *models.SLO) (int, error) {
-	return lit.Insert[models.SLO](tx, slo)
+	row := *slo
+	kind, err := storedSLIKind(slo)
+	if err != nil {
+		return 0, err
+	}
+	row.SliKind = kind
+	return lit.Insert[models.SLO](tx, &row)
+}
+
+func storedSLIKind(slo *models.SLO) (string, error) {
+	if slo.SliKind == models.SLIKindMetric {
+		cfg, err := models.ParseSLIConfig(slo.SliKind, slo.SliConfig)
+		if err != nil {
+			return "", err
+		}
+		if cfg.Metric.Type == "promql" || cfg.Metric.Type == "logql" {
+			return storedQueryKind, nil
+		}
+	}
+	return slo.SliKind, nil
 }
 
 func (r *sloRepository) Update(tx *sql.Tx, slo *models.SLO) error {
+	kind, err := storedSLIKind(slo)
+	if err != nil {
+		return err
+	}
 	query, args, err := lit.ParseNamedQuery(
 		db.Driver,
 		"UPDATE slos SET name = :name, description = :description, sli_kind = :sli_kind, sli_config = :sli_config, target_percent = :target_percent, window_days = :window_days, bucket_minutes = :bucket_minutes, enabled = :enabled, updated_at = :updated_at, revision = revision + 1 WHERE id = :id",
 		lit.P{
 			"name":           slo.Name,
 			"description":    slo.Description,
-			"sli_kind":       slo.SliKind,
+			"sli_kind":       kind,
 			"sli_config":     slo.SliConfig,
 			"target_percent": slo.TargetPercent,
 			"window_days":    slo.WindowDays,

@@ -79,3 +79,7 @@ The initial Go query_range microbenchmark (tests/queries.py --bench, logql branc
 ## Source maps
 
 The Go reference accepts multipart files with map and JavaScript extensions and counts accepted files only. A project ingest credential and a superseded upload credential both receive 401. Native JS uses the project's framework, and an ECMA-426 ID can select an artifact whose base name differs. OTLP needs a JavaScript language or matching scope even on a browser project. The V8 fixture uses a URL with a query string and checks both original function and one-based source coordinates. tests/symbols.py --bench verified 110 grouped occurrences and measured 253.7/306.3 µs median/p95 after the first ten on Go.
+
+## Monitoring and delivery
+
+tests/monitors.py uses one local HTTP server as a probe target and webhook receiver. At threshold two, the first failure leaves status unknown, the second opens one incident, a third sends no extra message and one success closes it. Recovery severity is info even on a critical rule. The test verifies raw-body HMAC signatures, delivered messages, notification history and recorded probes separately. A paused check accepts a manual queue entry and rejects a second one. The Go list benchmark (--bench) gave median/p95 196.9/229.7 µs across 100 requests after ten warmups.

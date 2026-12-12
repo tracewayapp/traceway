@@ -172,8 +172,20 @@ impl Reporter {
     }
     pub fn stop(&self) {
         let (tx, rx) = mpsc::channel();
-        if self.tx.try_send(Event::Stop(tx)).is_ok() {
-            let _ = rx.recv_timeout(Duration::from_secs(5));
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut stop = Event::Stop(tx);
+        loop {
+            match self.tx.try_send(stop) {
+                Ok(()) => {
+                    let _ = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
+                    return;
+                }
+                Err(mpsc::TrySendError::Full(event)) if Instant::now() < until => {
+                    stop = event;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return,
+            }
         }
     }
 }

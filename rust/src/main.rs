@@ -1169,7 +1169,6 @@ async fn run() -> anyhow::Result<()> {
         _=tokio::signal::ctrl_c()=>{},
         Some(result)=servers.join_next()=>{result??;}
     }
-    let _ = shutdown.send(true);
     #[cfg(feature = "pgch")]
     let release = {
         let app = app.clone();
@@ -1177,6 +1176,17 @@ async fn run() -> anyhow::Result<()> {
     };
     let worker = app.clone();
     let handoff = tokio::task::spawn_blocking(move || worker.executor.stop(&worker));
+    // When this instance is also the OTLP collector it must still accept the final export.
+    if app.reporter.is_some() {
+        let reporting = app.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Some(reporter) = &reporting.reporter {
+                reporter.stop()
+            }
+        })
+        .await?;
+    }
+    let _ = shutdown.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(5), servers.join_all()).await;
     #[cfg(feature = "pgch")]
     if let Err(e) = release.await? {
@@ -1185,15 +1195,9 @@ async fn run() -> anyhow::Result<()> {
     if let Err(e) = handoff.await? {
         eprintln!("monitor handoff failed: {e:?}")
     }
-    tokio::task::spawn_blocking(move || {
-        let result = client_metrics::flush(&app);
-        if let Some(reporter) = &app.reporter {
-            reporter.stop()
-        }
-        result
-    })
-    .await?
-    .map_err(|_| anyhow::anyhow!("could not flush client metrics during shutdown"))?;
+    tokio::task::spawn_blocking(move || client_metrics::flush(&app))
+        .await?
+        .map_err(|_| anyhow::anyhow!("could not flush client metrics during shutdown"))?;
     Ok(())
 }
 

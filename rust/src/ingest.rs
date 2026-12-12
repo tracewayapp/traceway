@@ -17,21 +17,23 @@ fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
         parse(data)
     }
 }
-pub fn authorize(app: &App, token: &str) -> Result<String> {
+pub fn authorize(app: &App, token: &str) -> Result<(String, bool)> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
-    let id: String = app
+    let id = app
         .db()?
-        .query_row("SELECT id FROM projects WHERE token=?", [token], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT id,source_map_token IS NOT NULL FROM projects WHERE token=?",
+            [token],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?
         .ok_or(err(401, ""))?;
     Ok(id)
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
-    let id = c.ingest_project.as_deref().ok_or(err(401, ""))?;
+    let (id, enabled) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
     let limit = if matches!(c.path.as_str(), "report" | "recordings") {
         app.report_limit
     } else {
@@ -65,13 +67,13 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         &c.body
     };
     if matches!(c.path.as_str(), "report" | "recordings") {
-        return native::ingest(app, c.ip, id, data, c.path == "recordings");
+        return native::ingest(app, c.ip, id, data, c.path == "recordings", *enabled);
     }
     if c.path.ends_with("/traces") {
-        return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf);
+        return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf, *enabled);
     }
     if c.path.ends_with("/logs") {
-        logs(app, id, decode(data, c.protobuf)?)?
+        logs(app, id, decode(data, c.protobuf)?, *enabled)?
     } else {
         metrics(app, id, decode(data, c.protobuf)?)?
     }
@@ -143,7 +145,7 @@ pub fn otel_id(bytes: &[u8], n: usize) -> String {
         String::new()
     }
 }
-fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
+fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest, symbols_enabled: bool) -> Result<()> {
     let events = monitor::Events::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
@@ -183,6 +185,7 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
                     &log.event_name
                 };
                 issues::Source {
+                    symbols_enabled,
                     events: &events,
                     scope: &scope.name,
                     debug_ids: symbols::ids(&log.attributes)

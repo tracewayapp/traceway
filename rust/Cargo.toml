@@ -32,6 +32,8 @@ duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional 
 
 libpq = { version = "5", optional = true }
 proguard = "5.10.5"
+addr2line = { version = "0.25", default-features = false, features = ["std"] }
+object = "0.37"
 
 [workspace]
 members = ["cli"]

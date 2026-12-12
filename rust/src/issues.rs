@@ -34,6 +34,7 @@ fn format_stack(fields: &Fields) -> String {
 
 pub struct Source<'a> {
     pub events: &'a monitor::Events,
+    pub symbols_enabled: bool,
     pub project: &'a str,
     pub scope: &'a str,
     pub debug_ids: Option<Fields>,
@@ -45,6 +46,10 @@ impl Source<'_> {
     fn stack(&self, fields: &Fields, ids: Option<&Fields>) -> String {
         let stack = format_stack(fields);
         let language = field(self.resource, "telemetry.sdk.language");
+        let lang = language.trim().to_ascii_lowercase();
+        if self.symbols_enabled && matches!(lang.as_str(), "ios" | "swift" | "dart") {
+            return symbols::dwarf::resolve(self.project, &stack, &lang);
+        }
         if matches!(
             language.trim().to_ascii_lowercase().as_str(),
             "java" | "android" | "kotlin"

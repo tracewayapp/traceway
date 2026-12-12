@@ -176,7 +176,7 @@ impl App {
 }
 struct Call {
     ip: IpAddr,
-    ingest_project: Option<String>,
+    ingest_project: Option<(String, bool)>,
     method: String,
     path: String,
     query: Query,

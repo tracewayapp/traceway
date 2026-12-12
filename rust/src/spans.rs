@@ -45,6 +45,7 @@ pub fn export(
     id: &str,
     batch: ExportTraceServiceRequest,
     protobuf: bool,
+    symbols_enabled: bool,
 ) -> Result<Response> {
     let project = Uuid::parse_str(id).map_err(internal)?;
     let issue_events = monitor::Events::default();
@@ -164,6 +165,7 @@ pub fn export(
                     ""
                 };
                 issues::Source {
+                    symbols_enabled,
                     events: &issue_events,
                     scope: &scope.name,
                     debug_ids: symbols::ids(&s.attributes)

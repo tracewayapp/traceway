@@ -130,6 +130,7 @@ struct Batch<'a> {
     events: &'a monitor::Events,
     ip: String,
     js: bool,
+    mobile: Option<&'a str>,
     android_build: Option<&'a str>,
     db: &'a telemetry::Connection,
     project: &'a str,
@@ -292,7 +293,9 @@ impl Batch<'_> {
             .session_id
             .and_then(|s| Uuid::parse_str(&s).ok())
             .map(|v| v.to_string());
-        if let Some(build) = self.android_build {
+        if let Some(lang) = self.mobile {
+            e.stack_trace = symbols::dwarf::resolve(self.project, &e.stack_trace, lang)
+        } else if let Some(build) = self.android_build {
             e.stack_trace = symbols::android(self.project, build, &e.stack_trace);
         } else if self.js {
             e.stack_trace =
@@ -386,6 +389,7 @@ pub fn ingest(
     project: &str,
     data: &[u8],
     recordings: bool,
+    symbols_enabled: bool,
 ) -> Result<Response> {
     let input: Report = if recordings {
         let Recordings { segments } = parse(data)?;
@@ -436,6 +440,8 @@ pub fn ingest(
     let batch = Batch {
         events: &events,
         ip: ip.to_string(),
+        mobile: (symbols_enabled && matches!(framework.as_str(), "flutter" | "ios"))
+            .then_some(framework.as_str()),
         android_build: (framework == "android").then_some(&input.proguard_uuid),
         js: matches!(
             framework.as_str(),

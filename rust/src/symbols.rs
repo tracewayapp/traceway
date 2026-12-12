@@ -1,4 +1,5 @@
 use super::*;
+pub mod dwarf;
 use axum::extract::{FromRequest, Multipart};
 use opentelemetry_proto::tonic::common::v1::KeyValue;
 use regex::Regex;
@@ -57,6 +58,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     .await
     .map_err(internal)??;
     let native = req.uri().path() == "/api/symbols/upload";
+    let mut symbols = dwarf::Upload::default();
     let mut build = String::new();
     let base = directory(&project);
     let mut form = Multipart::from_request(req, &())
@@ -68,6 +70,14 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         err(e.status().as_u16(), "Invalid multipart data")
     };
     while let Some(field) = form.next_field().await.map_err(parse_error)? {
+        if native && field.name() == Some("arch") {
+            symbols.arch = field.text().await.map_err(parse_error)?;
+            continue;
+        }
+        if native && field.name() == Some("debug_id") {
+            symbols.debug_id = field.text().await.map_err(parse_error)?;
+            continue;
+        }
         if native && field.name() == Some("proguard_uuid") {
             build = field.text().await.map_err(parse_error)?;
             continue;
@@ -109,9 +119,13 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         let mut uploaded = 0;
         for (file, bytes) in files {
             if native {
+                if dwarf::macho(&bytes){dwarf::ios(&project,&file,&bytes)?; uploaded+=1; continue;}
                 let looks=String::from_utf8_lossy(&bytes[..bytes.len().min(65536)]).lines().take(401)
                   .any(|l|l.starts_with("# compiler: R8") || class_line(l));
-                if !looks {continue}
+                if !looks {
+                    if file.ends_with(".symbols"){symbols.dart(&project,&file,&bytes)?; uploaded+=1;}
+                    continue
+                }
                 if build.is_empty(){return Err(err(400,&format!("no proguard_uuid for {file}; pass a 'proguard_uuid' field (the build UUID)")))}
                 let path=mapping(&project,&build).ok_or_else(||validation(&format!("invalid proguard_uuid {build:?} for {file}")))?;
                 if !String::from_utf8_lossy(&bytes).lines().any(class_line){return Err(validation(&format!("{file} is not a valid R8/ProGuard mapping")))}

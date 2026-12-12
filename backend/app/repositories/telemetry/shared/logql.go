@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -68,10 +69,11 @@ type LogQLSelect struct {
 // k*BucketNs. GroupBy splits each bucket by the fields' values.
 type LogQLCount struct {
 	LogQLFilter
-	Origin   time.Time
-	BucketNs int64
-	GroupBy  []LogQLField
-	Limit    int
+	MaxGroupBytes int
+	Origin        time.Time
+	BucketNs      int64
+	GroupBy       []LogQLField
+	Limit         int
 }
 
 type LogQLCountRow struct {
@@ -222,7 +224,10 @@ type countRows interface {
 	Err() error
 }
 
+var ErrLogQLGroupBytes = errors.New("LogQL group values exceed the memory budget")
+
 func (q LogQLCount) ReadRows(rows countRows) ([]LogQLCountRow, error) {
+	remaining := q.MaxGroupBytes
 	var out []LogQLCountRow
 	for rows.Next() {
 		row := LogQLCountRow{Values: make([]string, len(q.GroupBy))}
@@ -233,6 +238,14 @@ func (q LogQLCount) ReadRows(rows countRows) ([]LogQLCountRow, error) {
 		dest = append(dest, &row.Count, &row.Bytes)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
+		}
+		if q.MaxGroupBytes > 0 {
+			for _, value := range row.Values {
+				remaining -= len(value) + 16
+			}
+			if remaining < 0 {
+				return nil, ErrLogQLGroupBytes
+			}
 		}
 		out = append(out, row)
 	}

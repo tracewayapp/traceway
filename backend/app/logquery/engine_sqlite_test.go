@@ -599,3 +599,27 @@ func TestWideBodySearch(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricLabelBudget(t *testing.T) {
+	id, _ := setupLogs(t)
+	size := maxResultBytes
+	defer func() { maxResultBytes = size }()
+	maxResultBytes = 36
+	// Two SQL rows cost more than the temporary group budget. Streaming
+	// keeps just the two compact service labels.
+	q := `sum by (service_name) (count_over_time({service_name=~"api|web"}[30m]))`
+	at := t0.Add(30 * time.Minute)
+	if len(runMetric(t, id, q, at, at, 0)) != 2 {
+		t.Fatal("incomplete fallback")
+	}
+	for _, text := range []string{q + " + " + q, `count_over_time({service_name="api"} | json [30m])`} {
+		parsed, err := Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = RunMetric(t.Context(), MetricRequest{ProjectId: id, Query: parsed.Metric, End: at}, func(MetricResult) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "metric labels") {
+			t.Fatalf("%s: %v", text, err)
+		}
+	}
+}

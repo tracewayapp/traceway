@@ -270,6 +270,7 @@ The label endpoints, which fill Grafana's label browser, do not read every line 
 | Points per series of a metric query | 11,000 | `400` |
 | Lines a log query returns | 5,000 (100 by default) | `400` |
 | Log results and metadata samples | 32 MiB per request, including an allowance for labels and JSON escaping | `400` |
+| Metric series labels | 32 MiB across all range aggregations in a query | `400` |
 | Service groups in index stats | 100,000 | `400` |
 | Log lines one query reads | 5,000,000 | `400` |
 | Series of one range aggregation | 50,000 | `400` |

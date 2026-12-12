@@ -223,3 +223,14 @@ func TestDashboardCaptureReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPrintfStringPrecision(t *testing.T) {
+	s := strings.Repeat("x", 40000)
+	got, err := boundedPrintf("%%%.1s%.1s%.1s", s, s, "語")
+	if err != nil || got != "%xx語" {
+		t.Fatalf("short output: %q, %v", got, err)
+	}
+	if _, err := boundedPrintf("%s%s", s, s); err == nil {
+		t.Fatal("accepted oversized output")
+	}
+}

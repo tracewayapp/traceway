@@ -300,7 +300,8 @@ type evaluator struct {
 	stats Stats
 	// points counts the samples the range aggregations produced, which the engine
 	// would only count once they all exist.
-	points int
+	points     int
+	labelBytes uint64
 }
 
 func (ev *evaluator) addPoints(n int) error {
@@ -315,10 +316,7 @@ type sample struct {
 	value float64
 }
 
-type aggSeries struct {
-	labels  labels.Labels
-	samples []sample
-}
+type sampleGroups map[labels.Labels][]sample
 
 func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) ([]storage.Series, error) {
 	after := time.UnixMilli(ev.times[0]).Add(-agg.Offset - agg.Range).UTC()
@@ -352,7 +350,7 @@ func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) (
 
 	sel := shared.LogQLSelect{LogQLFilter: p.filter()}
 	sel.ProjectId, sel.After, sel.Until = ev.projectId, after, until
-	groups := map[string]*aggSeries{}
+	groups := sampleGroups{}
 	var absentTimes []int64
 	err := telemetry.LogRecordRepository.StreamLogQL(ctx, sel, func(r *models.LogRecord) error {
 		if err := ev.stats.read(r); err != nil {
@@ -396,7 +394,7 @@ func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) (
 			return nil
 		}
 		lbls := ev.seriesLabels(idx, agg, l)
-		return addSample(groups, lbls, sample{ts, value})
+		return ev.addSample(groups, lbls, sample{ts, value})
 	})
 	if err != nil {
 		return nil, err
@@ -407,24 +405,25 @@ func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) (
 	return ev.evaluateGroups(ctx, idx, agg, groups)
 }
 
-func addSample(groups map[string]*aggSeries, lbls labels.Labels, point sample) error {
-	key := string(lbls.Bytes(nil))
-	g := groups[key]
-	if g == nil {
-		g = &aggSeries{labels: lbls}
-		groups[key] = g
+func (ev *evaluator) addSample(groups sampleGroups, lbls labels.Labels, point sample) error {
+	points := groups[lbls]
+	if points == nil {
+		if len(groups) >= maxSeries {
+			return execution("the range aggregation produces more than %d series; aggregate it with sum by (service_name)", maxSeries)
+		}
+		// All range aggregations remain live until PromQL finishes.
+		ev.labelBytes += lbls.ByteSize()
+		if ev.labelBytes > uint64(maxResultBytes) {
+			return execution("metric labels exceed the query budget; aggregate with sum by (service_name) or drop unused labels")
+		}
 	}
-	g.samples = append(g.samples, point)
-	if len(groups) > maxSeries {
-		return execution("the range aggregation produces more than %d series; aggregate it with sum by (service_name)", maxSeries)
-	}
+	groups[lbls] = append(points, point)
 	return nil
 }
 
-func (ev *evaluator) evaluateGroups(ctx context.Context, idx int, agg *RangeAgg, groups map[string]*aggSeries) ([]storage.Series, error) {
+func (ev *evaluator) evaluateGroups(ctx context.Context, idx int, agg *RangeAgg, groups sampleGroups) ([]storage.Series, error) {
 	out := make([]storage.Series, 0, len(groups))
-	for _, g := range groups {
-		samples := g.samples
+	for lbls, samples := range groups {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -434,7 +433,7 @@ func (ev *evaluator) evaluateGroups(ctx context.Context, idx int, agg *RangeAgg,
 			return nil, err
 		}
 		if len(points) > 0 {
-			out = append(out, newSeries(withName(g.labels, idx), points))
+			out = append(out, newSeries(withName(lbls, idx), points))
 		}
 	}
 	return out, ctx.Err()
@@ -621,19 +620,22 @@ func (ev *evaluator) countRangeAgg(ctx context.Context, idx int, agg *RangeAgg, 
 		bucket = gcd(rangeNs, (ev.times[1]-ev.times[0])*int64(time.Millisecond))
 	}
 	lastNs := ev.times[len(ev.times)-1]*int64(time.Millisecond) - offsetNs
-	q := shared.LogQLCount{LogQLFilter: p.filter(), Origin: origin, BucketNs: bucket, GroupBy: fields, Limit: maxCountCells + 1}
+	q := shared.LogQLCount{
+		LogQLFilter: p.filter(), Origin: origin, BucketNs: bucket, GroupBy: fields,
+		Limit: maxCountCells + 1, MaxGroupBytes: maxResultBytes,
+	}
 	q.ProjectId, q.After, q.Until = ev.projectId, origin, time.Unix(0, lastNs).UTC()
 	rows, err := telemetry.LogRecordRepository.CountLogQL(ctx, q)
+	if errors.Is(err, shared.ErrLogQLGroupBytes) || len(rows) > maxCountCells {
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, true, err
-	}
-	if len(rows) > maxCountCells {
-		return nil, false, nil
 	}
 
 	// A nonempty bucket contributes one weighted sample at its right edge.
 	// Reuse the streaming evaluator so sparse groups need no empty buckets.
-	groups := map[string]*aggSeries{}
+	groups := sampleGroups{}
 	for _, row := range rows {
 		if err := ev.stats.add(row.Count, row.Bytes); err != nil {
 			return nil, true, err
@@ -649,7 +651,7 @@ func (ev *evaluator) countRangeAgg(ctx context.Context, idx int, agg *RangeAgg, 
 		if countsBytes {
 			value = row.Bytes
 		}
-		if err := addSample(groups, b.Labels(), sample{origin.UnixNano() + row.Bucket*bucket, float64(value)}); err != nil {
+		if err := ev.addSample(groups, b.Labels(), sample{origin.UnixNano() + row.Bucket*bucket, float64(value)}); err != nil {
 			return nil, true, err
 		}
 	}

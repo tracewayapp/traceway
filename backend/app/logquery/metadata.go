@@ -248,7 +248,7 @@ func EstimateStats(ctx context.Context, req MetadataRequest) (IndexStats, error)
 	var stats IndexStats
 	q := shared.LogQLCount{
 		Origin: req.Start.Add(-time.Nanosecond), BucketNs: span, Limit: maxCountCells + 1,
-		GroupBy: []shared.LogQLField{{Kind: shared.LogQLService}},
+		GroupBy: []shared.LogQLField{{Kind: shared.LogQLService}}, MaxGroupBytes: maxResultBytes,
 	}
 	q.ProjectId, q.After, q.Until = req.ProjectId, q.Origin, req.End.Add(-time.Nanosecond)
 	for _, matchers := range req.Selectors {
@@ -256,6 +256,9 @@ func EstimateStats(ctx context.Context, req MetadataRequest) (IndexStats, error)
 		q.Alternatives = append(q.Alternatives, p.conditions)
 	}
 	rows, err := telemetry.LogRecordRepository.CountLogQL(ctx, q)
+	if errors.Is(err, shared.ErrLogQLGroupBytes) {
+		return IndexStats{}, execution("index stats exceed the group size budget; narrow the selector")
+	}
 	if err != nil {
 		return IndexStats{}, storageFailed(ctx, err)
 	}

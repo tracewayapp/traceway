@@ -61,9 +61,7 @@ func boundedActions(list *parse.ListNode) bool {
 
 const maxPrintfWidth = 1000
 
-var printfStarRe = regexp.MustCompile(`%[-+# 0.\d]*[\[*]`)
-
-var printfWidthRe = regexp.MustCompile(`%[-+# 0]*(\d*)(?:\.(\d*))?`)
+var printfVerb = regexp.MustCompile(`(?s)%[-+# 0]*(\d*)(\.\d*)?(.)`)
 
 // maxTemplateOutput bounds what one line_format or label_format renders:
 // formatters may expand even a short line many times.
@@ -89,34 +87,88 @@ func (f *templateFuncs) render(tmpl *template.Template, line string, ts time.Tim
 	return b.String(), nil
 }
 
-// A variadic helper can be given the same large string or label map
-// many times. Check the combined input before fmt builds a temporary copy.
-func checkFormatArgs(args []any, padding int) error {
-	left := maxTemplateOutput - padding
-	for _, arg := range args {
-		switch v := arg.(type) {
-		case string:
-			left -= len(v)
-		case map[string]string:
-			// A width on a map is applied to every key and value.
-			for k, value := range v {
-				left -= len(k) + len(value) + 2 + 2*padding
-			}
+// A variadic helper can receive the same string or map many times. Bound
+// the input before fmt copies it, including padding on each map element.
+func formatSize(arg any, width int) int {
+	switch v := arg.(type) {
+	case string:
+		return max(len(v), width)
+	case map[string]string:
+		n := 0
+		for k, value := range v {
+			n += max(width, len(k)) + max(width, len(value)) + 2
 		}
+		return n
 	}
-	if left < 0 {
-		return errTemplateTooLong
-	}
-	return nil
+	return width
 }
 
 func boundedFormat(format func(...any) string) func(...any) (string, error) {
 	return func(args ...any) (string, error) {
-		if err := checkFormatArgs(args, 0); err != nil {
-			return "", err
+		left := maxTemplateOutput
+		for _, arg := range args {
+			left -= formatSize(arg, 0)
+			if left < 0 {
+				return "", errTemplateTooLong
+			}
 		}
 		return boundedString(format(args...))
 	}
+}
+
+func boundedPrintf(format string, args ...any) (string, error) {
+	if len(format) > maxTemplateOutput {
+		return "", errTemplateTooLong
+	}
+	left, i := maxTemplateOutput, 0
+	for _, m := range printfVerb.FindAllStringSubmatch(format, -1) {
+		switch m[3] {
+		case "%":
+			continue
+		case "*", "[":
+			return "", errors.New("printf requires fixed widths and sequential arguments")
+		}
+		width, _ := strconv.Atoi(m[1])
+		precision, _ := strconv.Atoi(strings.TrimPrefix(m[2], "."))
+		if max(width, precision) > maxPrintfWidth {
+			return "", fmt.Errorf("printf width or precision is over %d", maxPrintfWidth)
+		}
+		if i >= len(args) {
+			continue
+		}
+		arg := args[i]
+		if s, ok := arg.(string); ok && m[2] != "" {
+			arg = printfPrefix(s, m[3], precision)
+		}
+		left -= formatSize(arg, width)
+		if left < 0 {
+			return "", errTemplateTooLong
+		}
+		i++
+	}
+	for _, extra := range args[i:] {
+		left -= formatSize(extra, 0)
+		if left < 0 {
+			return "", errTemplateTooLong
+		}
+	}
+	return boundedString(fmt.Sprintf(format, args...))
+}
+
+// String precision counts runes except for hexadecimal output.
+func printfPrefix(s, verb string, precision int) string {
+	switch verb {
+	case "x", "X":
+		return s[:min(precision, len(s))]
+	case "s", "q", "v":
+		for at := range s {
+			if precision == 0 {
+				return s[:at]
+			}
+			precision--
+		}
+	}
+	return s
 }
 
 // funcMap is the subset of Loki's template functions that need no state beyond
@@ -176,32 +228,10 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 		"regexReplaceAllLiteral": boundedRegex(true),
 		"print":                  boundedFormat(fmt.Sprint),
 		"println":                boundedFormat(fmt.Sprintln),
-		// text/template's own printf pads to any width before writing it out.
-		"printf": func(format string, args ...any) (string, error) {
-			if len(format) > maxTemplateOutput {
-				return "", errTemplateTooLong
-			}
-			if printfStarRe.MatchString(format) {
-				return "", errors.New("printf requires fixed widths and sequential arguments")
-			}
-			padding := 0
-			for _, m := range printfWidthRe.FindAllStringSubmatch(format, -1) {
-				for _, n := range m[1:] {
-					w, _ := strconv.Atoi(n)
-					if w > maxPrintfWidth {
-						return "", fmt.Errorf("printf width or precision %d is over %d", w, maxPrintfWidth)
-					}
-					padding += w
-				}
-			}
-			if err := checkFormatArgs(args, padding); err != nil {
-				return "", err
-			}
-			return boundedString(fmt.Sprintf(format, args...))
-		},
-		"html":     boundedFormat(template.HTMLEscaper),
-		"js":       boundedFormat(template.JSEscaper),
-		"urlquery": boundedFormat(template.URLQueryEscaper),
+		"printf":                 boundedPrintf,
+		"html":                   boundedFormat(template.HTMLEscaper),
+		"js":                     boundedFormat(template.JSEscaper),
+		"urlquery":               boundedFormat(template.URLQueryEscaper),
 		"urlencode": func(s string) (string, error) {
 			if len(s) > maxTemplateOutput {
 				return "", errTemplateTooLong

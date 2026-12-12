@@ -74,6 +74,24 @@ class Cli(unittest.TestCase):
         row, = self.cli(p,"list","--tag","server","--search","Edited")["data"]
         self.assertEqual(row["id"],item["id"])
 
+    def test_details(self):
+        from native import frame, ROOT, HEX, SESSION
+        from server import iso, AT
+        self.c.call("POST","report",frame(),token=self.c.ingest)
+        self.login()
+        self.cli("projects","use",self.c.project)
+        requests = self.cli("endpoints","requests","GET /orders","--search","north")
+        self.assertEqual(requests["data"][0]["id"],ROOT)
+        when = ["--recorded-at",iso(AT)]
+        self.assertTrue(self.cli("endpoints","show",ROOT,*when)["hasSpans"])
+        self.assertIn("GET /orders",self.cli("endpoints","chart")["endpoints"])
+        self.assertEqual(self.cli("traces","show",HEX,*when)["nodes"][0]["endpoint"]["id"],ROOT)
+        tasks = self.c.call("POST","tasks",dict(pagination=dict(page=1,pageSize=20),
+                            fromDate=iso(AT-60),toDate=iso(AT+120)),scoped=True)
+        self.assertEqual(self.cli("tasks","show",tasks["data"][0]["id"],*when)["task"]["taskName"],"cleanup")
+        self.assertEqual(self.cli("sessions","list")["data"][0]["id"],SESSION)
+        self.assertEqual(self.cli("sessions","show",SESSION,"--started-at",iso(AT))["session"]["id"],SESSION)
+
     def test_account(self):
         self.assertEqual(self.cli("version"), {"version":"dev"})
         self.assertEqual(self.cli("projects","list",code=4), "not_authenticated")

@@ -1,0 +1,99 @@
+"""Loopback OIDC issuer for browser redirects, setup and account recovery."""
+import base64
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from threading import Thread
+import time
+import unittest
+from urllib.parse import urlsplit, parse_qs, urlencode
+from server import fresh
+
+SECRET = 'local-sso-' * 4
+
+
+def encode(data):
+    return base64.urlsafe_b64encode(data).rstrip(b'=')
+
+
+class Issuer(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def send(self,data):
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path=='/userinfo':
+            self.send(dict(sub='user',email='reader@example.net',email_verified=True,name='Reader'))
+        else:
+            url = self.server.url
+            self.send(dict(issuer=url, authorization_endpoint=url+'/login',token_endpoint=url+'/token',
+                           userinfo_endpoint=url+'/userinfo'))
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers['content-length']))
+        claims = dict(iss=self.server.url,sub='user',aud='web',exp=int(time.time())+600,iat=int(time.time()))
+        jwt = encode(b'{"alg":"HS256","typ":"JWT"}')+b'.'+encode(json.dumps(claims).encode())
+        sig = encode(hmac.digest(SECRET.encode(),jwt,hashlib.sha256))
+        self.send(dict(access_token='local',token_type='Bearer',expires_in=600,
+                       id_token=(jwt+b'.'+sig).decode()))
+
+
+class Sso(unittest.TestCase):
+    def start(self):
+        issuer = ThreadingHTTPServer(('127.0.0.1',0),Issuer)
+        issuer.url = 'http://127.0.0.1:'+str(issuer.server_port)
+        self.addCleanup(issuer.server_close)
+        self.addCleanup(issuer.shutdown)
+        Thread(target=issuer.serve_forever,daemon=True).start()
+        c = self.enterContext(fresh(OIDC_CLIENT_ID='web',OIDC_CLIENT_SECRET=SECRET,
+                                    OIDC_DISCOVERY_URL=issuer.url+'/discovery',OIDC_DISPLAY_NAME='Example'))
+        self.assertEqual(c.call('GET','auth/providers'),dict(providers=['oidc'],providerLabels=dict(oidc='Example'),
+                                                              passwordLoginEnabled=True))
+        c.conn.request('GET','/api/auth/start/oidc')
+        r = c.conn.getresponse()
+        r.read()
+        self.assertIn(r.status,[302,307])
+        cookie = r.getheader('Set-Cookie').split(';')[0]
+        state = parse_qs(urlsplit(r.getheader('Location')).query)['state'][0]
+        path = '/api/auth/callback/oidc?'+urlencode(dict(state=state,code='example'))
+        def callback():
+            c.conn.request('GET',path,headers={'Cookie':cookie})
+            r = c.conn.getresponse()
+            r.read()
+            self.assertEqual(r.status,303)
+            return urlsplit(r.getheader('Location'))
+        result = callback()
+        self.assertEqual(result.path,'/auth/callback',result.query)
+        self.assertEqual(callback().path,'/login')
+        args = parse_qs(result.fragment)
+        self.assertEqual(args['needsSetup'],['true'])
+        c.token = args['token'][0]
+        return c
+
+    def test_setup(self):
+        c = self.start()
+        req = dict(organizationName='Lab',timezone='UTC',framework='opentelemetry',projectName='Store')
+        data = c.call('POST','auth/finish-setup',req,status=201)
+        self.assertEqual(data['project']['name'],'Store')
+        self.assertEqual(data['organizations'][0]['role'],'owner')
+        c.call('POST','auth/finish-setup',req,status=409)
+        c.call('POST','organizations',dict(name='New'),status=422)
+
+    def test_recover(self):
+        c = self.start()
+        org = c.call('POST','organizations',dict(name=' Lab '),status=201)
+        self.assertEqual(org['timezone'],'UTC')
+        self.assertEqual(org['role'],'owner')
+        self.assertEqual(org['name'],'Lab')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -90,6 +90,8 @@ class Monitors(unittest.TestCase):
         rule = dict(name="Uptime",channelId=ch["id"],ruleType="check_down",config={},severity="critical")
         self.assertEqual(self.api("notification-rules",rule,201)["cooldownMinutes"],15)
         self.assertEqual(self.api("notification-rules")["rules"][0]["channelName"],"Sink")
+        self.assertEqual(self.api("notification-channels/1",dict(channel,name="Sink v2",enabled=True),method="PUT")["name"],"Sink v2")
+        self.assertEqual(self.api("notification-rules/1",dict(rule,name="Uptime v2",enabled=True),method="PUT")["name"],"Uptime v2")
         self.assertEqual(self.api(self.path,self.check,201)["currentStatus"],"unknown")
         self.assertEqual(len(self.api(self.path)["checks"]),1)
         path=self.path+"/1"

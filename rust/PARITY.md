@@ -4,12 +4,9 @@ Run `./check.sh --report` in the Rust workspace to regenerate this file. The ref
 
 HTTP entries are controller routes without a successful direct call to both SQLite servers. Some have partial implementations or indirect coverage. CLI entries compare visible leaf commands. A passing route or a matching command name still needs checks for data, permissions, side effects, errors and limits. Root handlers, workers and embedded APIs need separate coverage.
 
-## HTTP calls without a shared success (204)
+## HTTP calls without a shared success (148)
 
 - `DELETE /contact-methods/:id`
-- `DELETE /dashboards/:id`
-- `DELETE /dashboards/:id/apply/:projectId`
-- `DELETE /dashboards/:id/widgets/:wid`
 - `DELETE /organizations/:organizationId/escalation-policies/:id`
 - `DELETE /organizations/:organizationId/incidents/:incidentId`
 - `DELETE /organizations/:organizationId/incidents/:incidentId/updates/:updateId`
@@ -19,10 +16,7 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `DELETE /organizations/:organizationId/schedules/:scheduleId/overrides/:overrideId`
 - `DELETE /organizations/:organizationId/status-pages/:id`
 - `DELETE /organizations/:organizationId/teams/:teamId`
-- `DELETE /post-mortems/:id`
 - `DELETE /projects`
-- `DELETE /sdk-config/captures/:id`
-- `DELETE /sdk-config/rules/:id`
 - `DELETE /slos/:id`
 - `GET /ack/:token`
 - `GET /auth/callback/:provider`
@@ -30,18 +24,9 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `GET /auth/start/:provider`
 - `GET /contact-methods`
 - `GET /dashboard`
-- `GET /dashboard-templates`
 - `GET /dashboard/overview`
-- `GET /dashboards`
-- `GET /dashboards/:id`
-- `GET /dashboards/:id/export`
-- `GET /dashboards/export`
-- `GET /dashboards/library`
-- `GET /dashboards/starred`
 - `GET /email-preview`
 - `GET /email-preview/:template`
-- `GET /embedded-dashboards/:uuid`
-- `GET /embedded-dashboards/:uuid/widgets/:wid`
 - `GET /escalation-policies`
 - `GET /health/deep`
 - `GET /invitations/:token`
@@ -70,17 +55,9 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `GET /pages/:id`
 - `GET /pages/open-count`
 - `GET /password-reset/:token`
-- `GET /post-mortems`
-- `GET /post-mortems/:id`
-- `GET /post-mortems/:id/activity`
 - `GET /prometheus/:projectId/api/v1/format_query`
 - `GET /prometheus/:projectId/api/v1/query_exemplars`
 - `GET /prometheus/:projectId/api/v1/status/buildinfo`
-- `GET /sdk-config/captures`
-- `GET /sdk-config/rules`
-- `GET /sessions/:sessionId/recording`
-- `GET /sessions/:sessionId/timeline`
-- `GET /sessions/recording-reasons`
 - `GET /setup/drafts`
 - `GET /setup/plan`
 - `GET /setup/session`
@@ -104,19 +81,7 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `POST /contact-methods/:id/resend-code`
 - `POST /contact-methods/:id/test`
 - `POST /contact-methods/:id/verify`
-- `POST /dashboard-templates/:key/install`
-- `POST /dashboards`
-- `POST /dashboards/:id/copy`
-- `POST /dashboards/:id/embed-token`
-- `POST /dashboards/:id/widgets`
-- `POST /dashboards/import`
 - `POST /dashboards/import/grafana`
-- `POST /dashboards/populate-defaults`
-- `POST /distributed-traces/:traceId`
-- `POST /endpoints`
-- `POST /endpoints/:endpointId`
-- `POST /endpoints/chart`
-- `POST /endpoints/endpoint`
 - `POST /forgot-password`
 - `POST /invitations/:token/accept`
 - `POST /invitations/:token/accept-existing`
@@ -140,7 +105,6 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `POST /organizations/:organizationId/status-pages/:id/incidents`
 - `POST /organizations/:organizationId/status-pages/:id/logo`
 - `POST /organizations/:organizationId/teams`
-- `POST /otel/v1/opamp`
 - `POST /otel/v1development/profiles`
 - `POST /pages`
 - `POST /pages/:id/acknowledge`
@@ -149,7 +113,6 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `POST /pages/bulk-resolve`
 - `POST /pages/for-issues`
 - `POST /password-reset/:token`
-- `POST /post-mortems`
 - `POST /profiles/dimensions`
 - `POST /profiles/flamegraph`
 - `POST /profiles/grouped`
@@ -166,11 +129,6 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `POST /prometheus/:projectId/api/v1/query_exemplars`
 - `POST /prometheus/:projectId/api/v1/query_range`
 - `POST /prometheus/:projectId/api/v1/series`
-- `POST /sdk-config/captures`
-- `POST /sdk-config/preview`
-- `POST /sdk-config/rules`
-- `POST /sessions`
-- `POST /sessions/:sessionId`
 - `POST /setup-tokens`
 - `POST /setup/drafts/:id/approve`
 - `POST /setup/drafts/:id/reject`
@@ -180,16 +138,7 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `POST /spans/distribution`
 - `POST /spans/series`
 - `POST /stats`
-- `POST /tasks`
-- `POST /tasks/:taskId`
-- `POST /tasks/task`
 - `PUT /contact-methods/:id`
-- `PUT /dashboards/:id`
-- `PUT /dashboards/:id/apply`
-- `PUT /dashboards/:id/widgets/:wid`
-- `PUT /dashboards/:id/widgets/:wid/star`
-- `PUT /dashboards/:id/widgets/reorder`
-- `PUT /dashboards/reorder`
 - `PUT /metrics/registry`
 - `PUT /notification-channels/:id`
 - `PUT /notification-rules/:id`
@@ -201,68 +150,23 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `PUT /organizations/:organizationId/teams/:teamId`
 - `PUT /organizations/:organizationId/teams/:teamId/members`
 - `PUT /organizations/:organizationId/teams/:teamId/projects`
-- `PUT /post-mortems/:id`
 - `PUT /projects`
-- `PUT /sdk-config/rules/:id`
-- `PUT /sdk-config/rules/reorder`
 - `PUT /setup/plan`
 - `PUT /slos/:id`
-- `PUT /starred-widgets/:id`
-- `PUT /starred-widgets/reorder`
 - `PUT /user-notification-rules`
 
-## traceway commands missing from Rust help (20)
+## traceway commands missing from Rust help (4)
 
-- `ai-traces show`
-- `dashboards export`
-- `dashboards library`
-- `dashboards list`
-- `dashboards validate`
-- `endpoints chart`
-- `endpoints requests`
-- `endpoints show`
 - `mcp`
-- `opamp preview`
-- `opamp rules list`
 - `pages list`
 - `pages show`
-- `post-mortems list`
-- `post-mortems show`
-- `sessions list`
-- `sessions show`
 - `setup apply`
-- `tasks show`
-- `traces show`
 
-## traceway-write commands missing from Rust help (30)
+## traceway-write commands missing from Rust help (6)
 
-- `ai-traces show`
-- `dashboards embed`
-- `dashboards export`
-- `dashboards import`
-- `dashboards library`
-- `dashboards list`
-- `dashboards validate`
-- `endpoints chart`
-- `endpoints requests`
-- `endpoints show`
 - `mcp`
-- `opamp preview`
-- `opamp rules create`
-- `opamp rules delete`
-- `opamp rules list`
-- `opamp rules reorder`
-- `opamp rules update`
 - `pages ack`
 - `pages list`
 - `pages resolve`
 - `pages show`
-- `post-mortems create`
-- `post-mortems list`
-- `post-mortems show`
-- `post-mortems update`
-- `sessions list`
-- `sessions show`
 - `setup apply`
-- `tasks show`
-- `traces show`

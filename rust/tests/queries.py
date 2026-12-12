@@ -39,6 +39,13 @@ class Queries(unittest.TestCase):
     def test_promql(self):
         self.kind = "promql"
         labels = dict(__name__="temp", room="A", server_name="orders")
+        self.assertEqual(self.api("status/buildinfo")["version"],"3.16.0")
+        for post in (True,False):
+            self.assertEqual(self.api("format_query","temp+1",post=post),"temp + 1")
+            self.assertEqual(self.api("query_exemplars","temp",post=post),[])
+        self.assertEqual(self.api("labels",post=True), sorted(labels))
+        self.assertEqual(self.api("series",post=True,**{"match[]":"temp"}), [labels])
+        self.assertEqual(len(self.api("query_range","temp",post=True)["result"][0]["values"]),4)
         self.assertEqual(self.api("labels"), sorted(labels))
         self.assertEqual(self.api("series", **{"match[]":"temp"}), [labels])
         self.assertEqual(self.api("label/room/values"), ["A"])

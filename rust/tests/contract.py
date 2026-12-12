@@ -132,6 +132,10 @@ class Contract(unittest.TestCase):
                 + [dict(q, groupBy="room"), dict(q, tagFilters={"room":"B"})]}
         results = self.call("POST", "metrics/query", body, scoped=True)["results"]
         self.assertEqual([r["series"]["__all__"][0]["value"] for r in results[:6]], [1,0,2,3,3,2])
+        chart = {**body,"wholeRange":False,"intervalMinutes":7,"queries":[dict(q,aggregation="sum")]}
+        points = self.call("POST", "metrics/query", chart, scoped=True)["results"][0]["series"]["__all__"]
+        self.assertEqual(sum(p["value"] for p in points),3)
+        self.assertEqual(points[0]["timestamp"], iso(AT//420*420))
         self.assertEqual(results[4]["unit"], "count")
         self.assertEqual(results[6]["series"]["A"], [{"timestamp": WINDOW["fromDate"], "value":1}])
         self.assertEqual(results[7]["series"], {})

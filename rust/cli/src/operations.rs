@@ -608,3 +608,42 @@ impl Invocation {
         session.method(op.method, &path, &query, body)
     }
 }
+
+pub(super) fn mcp(pair: &str, a: &Value) -> Result<(&'static str, String, Option<Value>, bool)> {
+    let (resource, action) = pair
+        .split_once('/')
+        .ok_or_else(|| usage("Invalid operation"))?;
+    let op = operations()
+        .into_iter()
+        .find(|o| o.resource == resource && o.action == action)
+        .ok_or_else(|| usage("Unknown operation"))?;
+    let id = |name: &str| {
+        a[name]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| usage(format!("{name} must be a positive integer")))
+    };
+    let mut path = op.path;
+    if op.scope == Scope::Organization {
+        path = format!("organizations/{}/{path}", id("organization_id")?)
+    }
+    for (marker, key) in [(":id", "id"), (":child", "child_id")] {
+        if path.contains(marker) {
+            path = path.replace(marker, &id(key)?.to_string())
+        }
+    }
+    let body = if op.body {
+        validate(resource, action, &a["data"])?;
+        Some(a["data"].clone())
+    } else if op.method == "POST" {
+        Some(json!({}))
+    } else {
+        None
+    };
+    Ok((
+        op.method,
+        path,
+        body,
+        op.write || op.scope == Scope::Project,
+    ))
+}

@@ -1,6 +1,6 @@
 use super::*;
 
-fn filter(row: &mut Value) {
+pub(super) fn filter(row: &mut Value) {
     select(
         row,
         &[

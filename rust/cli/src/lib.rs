@@ -1,6 +1,7 @@
 mod args;
 mod documents;
 mod issues;
+pub mod mcp;
 mod operations;
 #[path = "../../src/plan.rs"]
 mod plan;
@@ -544,6 +545,13 @@ pub fn run<const WRITE: bool>() {
             });
     }
     let args = Args::from_arg_matches(&cmd.get_matches()).unwrap_or_else(|e| e.exit());
+    if matches!(args.cmd, Cmd::Mcp) {
+        if let Err(e) = mcp::stdio(WRITE, &args) {
+            eprintln!("{}", e.message);
+            std::process::exit(e.code)
+        }
+        return;
+    }
     match execute::<WRITE>(&args) {
         Ok(value) => render(value, &args),
         Err(mut e) => {

@@ -20,6 +20,7 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    Mcp,
     Setup {
         #[command(subcommand)]
         action: setup::Action,
@@ -237,6 +238,14 @@ pub struct Range {
     to: Option<String>,
 }
 impl Range {
+    pub fn from_mcp(v: &Value) -> Self {
+        let get = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(String::from);
+        Self {
+            since: get("since"),
+            from: get("from"),
+            to: get("to"),
+        }
+    }
     pub fn resolve(&self) -> Result<(String, String)> {
         let bad = || {
             fail(

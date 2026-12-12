@@ -3097,6 +3097,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clap",
+ "flate2",
  "humantime",
  "reqwest",
  "serde_json",
@@ -3118,6 +3119,7 @@ dependencies = [
  "chrono-tz",
  "duckdb",
  "flate2",
+ "futures-util",
  "hex",
  "hmac",
  "jsonwebtoken",
@@ -3140,6 +3142,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "tokio",
+ "traceway-cli",
  "url",
  "uuid",
 ]

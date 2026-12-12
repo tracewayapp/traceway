@@ -31,12 +31,12 @@ pub fn opaque(prefix: &str) -> String {
 pub fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s))
 }
-pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
+pub fn identity(app: &App, token: &str) -> Result<Identity> {
     let unauthorized = || err(401, "");
-    let user = if c.token.starts_with("twp_") || c.token.starts_with("tww_") {
+    let user = if token.starts_with("twp_") || token.starts_with("tww_") {
         let db = app.db()?;
         let pat=db.query_row("SELECT p.user_id,p.id,p.scope FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
-            params![hash(&c.token),now()],|r|Ok(Identity{id:r.get(0)?,kind:"pat",reference:r.get(1)?,scope:r.get(2)?})).optional()?.ok_or_else(unauthorized)?;
+            params![hash(token),now()],|r|Ok(Identity{id:r.get(0)?,kind:"pat",reference:r.get(1)?,scope:r.get(2)?})).optional()?.ok_or_else(unauthorized)?;
         let t = Utc::now();
         db.execute("UPDATE personal_access_tokens SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)",params![stamp(t),pat.reference,stamp(t-chrono::Duration::minutes(1))])?;
         pat
@@ -45,7 +45,7 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
         options.leeway = 0;
         options.validate_nbf = true;
         let mut claims = decode::<Claims>(
-            &c.token,
+            token,
             &DecodingKey::from_secret(app.secret.as_bytes()),
             &options,
         )
@@ -68,6 +68,10 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
             scope: claims.scope,
         }
     };
+    Ok(user)
+}
+pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
+    let user = identity(app, &c.token)?;
     if user.kind != "session" {
         if let Some(write) = monitor::route(c).map(|r| r.3).or_else(|| {
             documents::agent(c)

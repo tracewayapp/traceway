@@ -6,6 +6,7 @@ for suite in contract setup_flow paging distributions sdk details documents trac
     python3 "tests/$suite.py"
 done
 python3 tests/queries.py
+python3 tests/mcp.py Mcp.test_http
 python3 tests/native.py Native.test_ingest Native.test_boundaries
 python3 tests/native.py --bench
 if [[ -n ${PEER:-} ]]; then

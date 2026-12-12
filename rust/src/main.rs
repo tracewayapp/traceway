@@ -13,6 +13,7 @@ mod groups;
 mod ingest;
 mod issues;
 mod logs;
+mod mcp;
 mod members;
 mod metrics;
 mod monitor;
@@ -150,6 +151,8 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    local: String,
+    mcp: mcp::Sessions,
     gate: admission::Admission,
     polls: Arc<tokio::sync::Semaphore>,
     report_limit: usize,
@@ -484,6 +487,11 @@ async fn reject_busy(mut body: axum::body::Body, error: Error) -> Response {
 }
 
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
+    if matches!(req.uri().path(), "/mcp" | "/mcp/write")
+        || req.uri().path().starts_with("/.well-known/oauth-")
+    {
+        return mcp::handle(app, req).await;
+    }
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
     let ingest = matches!(
@@ -791,6 +799,8 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(feature = "pgch")]
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     let app = App {
+        local: format!("http://127.0.0.1:{port}"),
+        mcp: mcp::Sessions::default(),
         gate: admission::Admission::from_env(),
         polls: Arc::new(tokio::sync::Semaphore::new(
             env::var("OPAMP_MAX_CONCURRENT")
@@ -824,6 +834,14 @@ async fn main() -> anyhow::Result<()> {
     };
     let app = Arc::new(app);
     monitor::start(&app);
+    let weak = Arc::downgrade(&app);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let Some(app) = weak.upgrade() else { break };
+            app.mcp.prune();
+        }
+    });
     let router = Router::new()
         .fallback(handle)
         .layer(axum::extract::DefaultBodyLimit::max(250 << 20))

@@ -43,11 +43,13 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/details.py
     python3 tests/sdk.py
     python3 tests/setup_flow.py
+    python3 tests/mcp.py Mcp.test_http
     python3 tests/paging.py
     python3 tests/distributions.py
     for client in "$reference" "$release"; do
         echo "Testing both CLI editions in $client"
         CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli.py
+        CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/mcp.py Mcp.test_stdio
     done
 done
 unset TEST_ROUTE_FILE

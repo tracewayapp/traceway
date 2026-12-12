@@ -58,6 +58,18 @@ class Progress(unittest.TestCase):
         session,=c.call('POST','sessions',{**PAGE,**WINDOW},scoped=True)['data']
         self.assertEqual(session['recordingReasons'],expected)
         self.assertFalse(session['hasRecording'])
+        def find(status=200, **kw):
+            return c.call('POST','sessions',{**PAGE,**WINDOW,**kw},scoped=True,status=status)
+        def rule(name,settings):
+            return c.call('POST','sdk-config/rules',dict(name=name,settings=settings),status=201,scoped=True)['id']
+        a=rule("Triggered",dict(triggers=[dict(id="test",enabled=False)]))
+        b=rule("Other",dict(enabled=False))
+        self.assertEqual(find(ruleId=a)["data"],[session])
+        self.assertEqual(find(ruleId=b)["data"],[])
+        self.assertEqual(find(ruleId=a,triggerId="other")["data"],[])
+        self.assertEqual(find(triggerId="test",search=" "+sid.upper()+" ")["data"],[session])
+        self.assertEqual(find(422,triggerId="a"*65)["error"],"Invalid trigger ID")
+        self.assertEqual(find(422,ruleId=987)["error"],"The rule to filter by no longer exists")
 
 
 if __name__ == '__main__':

@@ -157,3 +157,25 @@ python3 tests/storage.py load --clients 32 64 128 --batch 1024 --requests 512
 ```
 
 The embedded runs use persistent storage under TMPDIR. In the disposable external cluster PostgreSQL fsync is disabled. Go uses native ClickHouse TCP, Rust uses HTTP. The initial Go small-batch ClickHouse run used the installed async insert default. Later external runs explicitly disabled server-side async inserts. The large-batch generator covers logs only. The separate mixed test exercises concurrent traffic for a few seconds. Neither test characterizes sustained retention, long queries or unattended monitor scheduling.
+
+## One million rows per configuration
+
+The next run doubled the burst to 1,024 requests with 1,024 rows each. Each configuration started empty, used 256 concurrent clients with the default limits and received 1,048,576 attempted log rows. The Go reference was f11723ebc and the Rust revision was 124347bbf. These were sequential, single runs on the same development host.
+
+| Runtime and storage | 200 | 503 | Transport failures | Rows/s acknowledged | p95 ms | Peak server MiB | Rows stored |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Go SQLite | 379 | 594 | 51 | 13,015 | 11,065 | 505 | 389,120 |
+| Rust SQLite | 482 | 542 | 0 | 18,781 | 7,094 | 789 | 493,568 |
+| Go DuckDB | 1,024 | 0 | 0 | 204,123 | 1,413 | 851 | 1,048,576 |
+| Rust DuckDB | 1,024 | 0 | 0 | 126,671 | 2,278 | 680 | 1,048,576 |
+| Go PostgreSQL + ClickHouse | 1,024 | 0 | 0 | 240,582 | 1,204 | 447 | 1,048,576 |
+| Rust PostgreSQL + ClickHouse | 1,024 | 0 | 0 | 135,591 | 1,957 | 323 | 1,048,576 |
+
+Go SQLite failed the audit. It had 50 broken pipes and one timeout, and the database held 1,024 more rows than the 388,096 confirmed to the client. A retry after an ambiguous response could duplicate a batch. All five other runs passed identity and count checks. Both SQLite servers rejected over half of the attempted writes with retry hints. Rust SQLite used more memory than Go in this run. Rust sustained about 62% of Go throughput on DuckDB and 56% on ClickHouse. The load did not establish saturation on those two stores.
+
+Set SERVER to the appropriate executable before running each command. Use the first command for SQLite or DuckDB, and the second for the external pair.
+
+```sh
+python3 tests/load.py --clients 256 --batch 1024 --requests 1024 --audit
+python3 tests/storage.py load --clients 256 --batch 1024 --requests 1024 --audit
+```

@@ -115,6 +115,8 @@ def audit(directory, env, accepted, batch_size):
 def run(args, settings=None):
     template = json.dumps(logs(args.batch), separators=(",",":")).encode()
     env = dict(settings or {})
+    if args.prefetch_mb is not None:
+        env.update(INGEST_PREFETCH_BUDGET_MB=str(args.prefetch_mb))
     if args.slots:
         env.update(INGEST_MAX_CONCURRENT=str(args.slots), INGEST_ADMISSION_WAIT_SECONDS="0")
     accepted, offset = set(), 0
@@ -158,6 +160,7 @@ def options():
     p.add_argument("--requests", type=int, default=256)
     p.add_argument("--batch", type=int, default=512)
     p.add_argument("--audit", action="store_true", help="Check batch identities after shutdown on DuckDB and ClickHouse")
+    p.add_argument("--prefetch-mb", type=int, help="Override the server's aggregate body prefetch budget")
     p.add_argument("--slots", type=int, help="Override ingest capacity with no queue wait")
     args = p.parse_args()
     if not (1 <= min(args.clients) <= max(args.clients) <= args.requests and args.batch > 0):

@@ -107,3 +107,13 @@ A batch of repeated exceptions sends one signed new-error webhook per rule and h
 ## Query operators
 
 `tests/queries.py` compares vector filtering with bool comparisons, scalar-left expressions, group_left and group_right, ignoring and on, set membership, an offset, a clamp and an interpolated range quantile. The LogQL cases exercise a regex with a named capture, a numeric comparison, label substitution, positive and negative line filters, logfmt and a numeric unwrap. They are small fixtures. Neither query language has an exhaustive conformance suite here.
+
+## DWARF files and mobile traces
+
+`tests/dwarf.py` compares the rendered stack, including preamble and numbering, against repository fixtures. The iOS cases identify a Mach-O slice by UUID and preserve the image plus offset when a framework has no symbols. The Dart cases use ELF build IDs when present, reject a conflicting explicit ID and require an explicit ID for a file without a build note. They exercise architecture aliases, rejection of path components and inline frames in Dart 2.19.6, 3.0.0, 3.10.1 and a Flutter 3.10.1 build. The Rust reader uses object and addr2line directly. It does not create the Go flat index, run a shared symbol cache or cover every source path normalization and demangling case.
+
+## Monitor transport and notifications
+
+`tests/probes.py` spins up loopback listeners and a temporary certificate. The days remaining count includes only full days. A certificate created for ten days has nine full days left by the first check. The HTTP probe retains the TLS lifetime when verification is skipped. A TCP match can span multiple reads. A non-TLS probe with an expiry assertion fails that assertion. In restricted mode the API refuses private HTTP destinations at save time and the worker blocks a TCP connection to loopback. The public-address save test uses a disabled check pointing at a documentation address and makes no connection.
+
+`tests/channels.py` checks validation and round trips for Slack, Telegram, GitHub, Pushover and email. It captures Slack-compatible posts and SMTP multipart email locally on channel test and new-error delivery, then verifies delivery history. The tests use no external provider accounts. Rust unit tests inspect the other providers' requests before sending, including Unicode limits and recovery priority. SMTP with credentials requires STARTTLS in this build. The email adapter renders the existing test, alert, incident and issue templates. Provider rejection details, redirects and retries still need wider coverage.

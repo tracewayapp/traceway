@@ -2,7 +2,52 @@
 
 These are single runs on a shared Linux host with eight logical CPUs and 16 GiB RAM. Other builds and services were active. The client and servers share the host. Process RSS excludes the external database servers. No result is a production capacity estimate.
 
-The client uses persistent HTTP connections. Each worker starts its next request when the last one finishes, without retry. Every request carries a distinct batch of OTLP JSON log records. The database grows across steps within each run. Rates and percentiles count only complete HTTP 200 responses. Readback time is separate. The verifier checks the cumulative total through the API. On SQLite it also checks batch identity and distinct bodies in each batch. Counts alone on the other two stores cannot rule out duplicates cancelling out losses. Every observed 503 supplied Retry-After.
+The client uses persistent HTTP connections. Each worker starts its next request when the last one finishes, without retry. Every request carries a distinct batch of OTLP JSON log records. The database grows across steps within each run. Rates and percentiles count only complete HTTP 200 responses. Readback time is separate. The verifier checks the cumulative total through the API. On SQLite it also checks batch identity and distinct bodies in each batch. The 256-writer tests also verify DuckDB and ClickHouse batch identities after shutdown. For the earlier runs, counts alone on the other two stores cannot rule out duplicates cancelling out losses. Every observed 503 supplied Retry-After.
+
+## 256 simultaneous writers
+
+Each run starts with a fresh database and attempts 512 requests of 1,024 distinct log records, with no retries. A broken pipe means the sender lost the connection before it could obtain a response. Both SQLite runs with the default 64 MiB prefetch budget failed the load test because of those transport errors. Every 503 had a Retry-After header. All six default runs passed the batch audit. Every acknowledged batch was present with the expected number of distinct bodies and no unconfirmed batch was found. The audit checks identity, counts and duplicates. It does not compare every attribute.
+
+| Runtime and storage | Prefetch MiB | 200 | 503 | Broken pipes | Rows/s | p95 ms | Peak MiB | Rows stored |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Go SQLite | 64 | 182 | 313 | 17 | 10670 | 12837.42 | 432.2 | 186368 |
+| Go SQLite | 128 | 217 | 295 | 0 | 14267 | 10332.96 | 418.1 | 222208 |
+| Rust SQLite | 64 | 253 | 238 | 21 | 16952 | 8461.92 | 419.4 | 259072 |
+| Rust SQLite | 128 | 281 | 231 | 0 | 20782 | 7041.13 | 426.4 | 287744 |
+| Go DuckDB | 64 | 512 | 0 | 0 | 171349 | 1673.25 | 650.7 | 524288 |
+| Rust DuckDB | 64 | 512 | 0 | 0 | 128636 | 2235.22 | 499.1 | 524288 |
+| Go PG + CH | 64 | 512 | 0 | 0 | 141355 | 2280.47 | 484.7 | 524288 |
+| Rust PG + CH | 64 | 512 | 0 | 0 | 82850 | 3971.3 | 241.2 | 524288 |
+
+The follow-up with 128 MiB removed the broken pipes in this run. Both implementations can reject a request before reading its body when prefetch space is exhausted. More space allows more uploads to finish before they wait for admission. These observations are consistent with that explanation. They do not prove the cause or establish a safe production setting. The default stays unchanged. The SQLite verifier now allows 60 seconds for the separate readback. The writers retain their 20-second deadline.
+
+Use the same SERVER selection as the other runs. DuckDB auditing needs its command line client. All tests use disposable stores.
+
+```sh
+python3 tests/load.py --clients 256 --batch 1024 --requests 512 --audit
+python3 tests/load.py --clients 256 --batch 1024 --requests 512 --audit --prefetch-mb 128
+python3 tests/storage.py load --clients 256 --batch 1024 --requests 512 --audit
+```
+
+## Mixed traffic
+
+The mixed test exercises native symbolication and both query languages while the asynchronous monitor and delivery workers are running. Eight clients send 2,048 JavaScript exceptions across 256 compressed reports. Sixteen send 65,536 OTLP logs. Four run 64 PromQL and 64 LogQL requests. The test also queues a failure followed by a recovery and verifies both webhook signatures and severities. Each run checked the exact symbolicated stack and count, total log count, a filtered time window, PromQL output and final monitor state. All six passed. Notification latency includes the time from the run request through receipt by the local HTTP server.
+
+The Go reference here comes from the supplemental LogQL branch at `0a266b230`. Other server benchmarks use `f11723ebc`. These are short local runs. Other tests ran concurrently and queries read small windows. The Rust DuckDB run in particular showed higher query latency than Go. The Rust server shares a single telemetry connection among writers and readers.
+
+| Runtime and storage | Elapsed s | Native p95 ms | Logs p95 ms | PromQL p95 ms | LogQL p95 ms | Down ms | Recovery ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Go SQLite | 5.93 | 473.0 | 461.9 | 667.2 | 573.1 | 14 | 66 |
+| Rust SQLite | 3.18 | 180.2 | 183.6 | 171.7 | 168.8 | 289 | 135 |
+| Go DuckDB | 1.18 | 65.3 | 67.9 | 12.3 | 10.5 | 17 | 38 |
+| Rust DuckDB | 3.53 | 139.7 | 147.0 | 141.0 | 140.9 | 287 | 256 |
+| Go PG + CH | 1.59 | 71.1 | 95.9 | 55.1 | 102.1 | 58 | 42 |
+| Rust PG + CH | 2.95 | 111.2 | 113.0 | 113.5 | 108.8 | 285 | 78 |
+
+```sh
+python3 tests/mixed.py
+python3 tests/storage.py case mixed.Mixed
+```
 
 ## Larger batches
 
@@ -97,4 +142,4 @@ python3 tests/storage.py load
 python3 tests/storage.py load --clients 32 64 128 --batch 1024 --requests 512
 ```
 
-The embedded runs use persistent storage under TMPDIR. In the disposable external cluster PostgreSQL fsync is disabled. Go uses native ClickHouse TCP, Rust uses HTTP. The initial Go small-batch ClickHouse run used the installed async insert default. Later external runs explicitly disabled server-side async inserts. The load generator covers logs only. It does not characterize sustained retention, monitor scheduling, symbolication, mixed traffic or long PromQL and LogQL queries.
+The embedded runs use persistent storage under TMPDIR. In the disposable external cluster PostgreSQL fsync is disabled. Go uses native ClickHouse TCP, Rust uses HTTP. The initial Go small-batch ClickHouse run used the installed async insert default. Later external runs explicitly disabled server-side async inserts. The large-batch generator covers logs only. The separate mixed test exercises concurrent traffic for a few seconds. Neither test characterizes sustained retention, long queries or unattended monitor scheduling.

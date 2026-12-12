@@ -18,6 +18,7 @@ mod members;
 mod metrics;
 mod monitor;
 mod native;
+mod oauth;
 mod plan;
 mod query;
 #[cfg(feature = "pgch")]
@@ -210,6 +211,7 @@ impl Call {
             (
                 "POST",
                 "register"
+                    | "oauth/register"
                     | "setup-tokens"
                     | "projects/batch"
                     | "projects"
@@ -254,6 +256,7 @@ impl Call {
                 json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
             }
             ("POST", "login" | "register") => auth::login(app, self)?,
+            ("POST", "oauth/register") => oauth::register(app, self)?,
             ("POST", "auth/device/authorize") => device::start(app, self)?,
             ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
             (
@@ -278,6 +281,9 @@ impl Call {
                     }
                     ("POST", path) if path.starts_with("setup/drafts/") => {
                         setup::dashboard(app, self, user.id)?
+                    }
+                    ("GET", "oauth/client") | ("POST", "oauth/approve" | "oauth/deny") => {
+                        oauth::consent(app, self, user.id)?
                     }
                     ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
                         device::consent(app, self, user.id)?
@@ -513,7 +519,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         app.limit(ip, "ack", 60)?;
     }
     let max = match path {
-        "login" | "register" | "auth/device/authorize" => {
+        "login" | "register" | "auth/device/authorize" | "oauth/register" => {
             if let Err(e) = app.limit(ip, path, 10) {
                 return Ok(reject_unread(e));
             }

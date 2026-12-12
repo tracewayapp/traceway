@@ -313,6 +313,9 @@ pub fn grant(app: &App, c: &Call) -> Result {
     } else {
         parameters(c)?
     };
+    if c.path != "auth/logout" && get(&req, "grant_type") == "authorization_code" {
+        return oauth::redeem(app, &req);
+    }
     if c.path != "auth/logout" && is_device(&req) {
         return device::poll(app, get(&req, "device_code"));
     }

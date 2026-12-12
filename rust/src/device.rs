@@ -70,20 +70,10 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
         return Ok(json!({"status":status}));
     }
     let client = client(&cid)?;
-    let (name, email): (String, String) =
-        db.query_row("SELECT name,email FROM users WHERE id=?", [user], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-    let orgs=db.prepare_cached("SELECT o.id,o.name,m.role,o.agent_write_enabled,COUNT(p.id)
-        FROM organization_users m JOIN organizations o ON o.id=m.organization_id
-        LEFT JOIN projects p ON p.organization_id=o.id WHERE m.user_id=? GROUP BY o.id,m.role ORDER BY o.id")?
-        .query_map([user],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
-            "role":r.get::<_,String>(2)?,"agentWriteEnabled":r.get::<_,bool>(3)?,"projectCount":r.get::<_,u64>(4)?})))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(
         json!({"user_code":code,"status":state,"clientName":client.name,"scope":client.scope,
         "requestedAt":display_date(created),"expiresAt":display_date(expires),
-        "grantee":{"name":name,"email":email,"organizations":orgs}}),
+        "grantee":grantee(&db,user)?}),
     )
 }
 
@@ -166,4 +156,18 @@ pub fn poll(app: &App, token: &str) -> Result {
         }
         _ => Err(denied()),
     }
+}
+
+pub fn grantee(db: &Connection, user: i64) -> Result {
+    let (name, email): (String, String) =
+        db.query_row("SELECT name,email FROM users WHERE id=?", [user], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let orgs=db.prepare_cached("SELECT o.id,o.name,m.role,o.agent_write_enabled,COUNT(p.id)
+        FROM organization_users m JOIN organizations o ON o.id=m.organization_id
+        LEFT JOIN projects p ON p.organization_id=o.id WHERE m.user_id=? GROUP BY o.id,m.role ORDER BY o.id")?
+        .query_map([user],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
+            "role":r.get::<_,String>(2)?,"agentWriteEnabled":r.get::<_,bool>(3)?,"projectCount":r.get::<_,u64>(4)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"name":name,"email":email,"organizations":orgs}))
 }

@@ -83,3 +83,7 @@ The Go reference accepts multipart files with map and JavaScript extensions and 
 ## Monitoring and delivery
 
 tests/monitors.py uses one local HTTP server as a probe target and webhook receiver. At threshold two, the first failure leaves status unknown, the second opens one incident, a third sends no extra message and one success closes it. Recovery severity is info even on a critical rule. The test verifies raw-body HMAC signatures, delivered messages, notification history and recorded probes separately. A paused check accepts a manual queue entry and rejects a second one. The Go list benchmark (--bench) gave median/p95 196.9/229.7 µs across 100 requests after ten warmups.
+
+## DuckDB storage
+
+The Go build with telemetry_duckdb passed tests/duckdb.sh, including restart, grouped issues and monitor delivery. Telemetry uses the DuckDB migrations and a separate _telemetry.duckdb file. Config data stays in SQLite. DuckDB stores timestamps at microsecond precision, JSON strings as VARCHAR and trace times as unsigned integers. An aggregate read needs explicit selection of its representative row. Go measured 8408.4/11606.3 µs median/p95 per mixed native report (tests/native.py --bench). The ramp measured 144,501 log rows/s with 64 clients.

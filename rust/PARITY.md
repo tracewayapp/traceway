@@ -4,7 +4,7 @@ Run `./check.sh --report` in the Rust workspace to regenerate this file. The ref
 
 HTTP entries are controller routes without a successful direct call to both SQLite servers. Some have partial implementations or indirect coverage. CLI entries compare visible leaf commands. A passing route or a matching command name still needs checks for data, permissions, side effects, errors and limits. Root handlers, workers and embedded APIs need separate coverage.
 
-## HTTP calls without a shared success (90)
+## HTTP calls without a shared success (85)
 
 - `DELETE /organizations/:organizationId/incidents/:incidentId`
 - `DELETE /organizations/:organizationId/incidents/:incidentId/updates/:updateId`
@@ -26,7 +26,6 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `GET /metrics/application`
 - `GET /metrics/server`
 - `GET /metrics/stats`
-- `GET /oauth/client`
 - `GET /organizations/:organizationId/incidents`
 - `GET /organizations/:organizationId/incidents/:incidentId/updates`
 - `GET /organizations/:organizationId/invitations`
@@ -49,7 +48,6 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `POST /ai-traces/grouped`
 - `POST /ai-traces/trace`
 - `POST /ai-users/grouped`
-- `POST /auth/device/token`
 - `POST /auth/finish-setup`
 - `POST /contact-methods/:id/resend-code`
 - `POST /contact-methods/:id/verify`
@@ -60,9 +58,6 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `POST /logs/attribute-distribution`
 - `POST /logs/attribute-series`
 - `POST /me/invitations/:id/accept`
-- `POST /oauth/approve`
-- `POST /oauth/deny`
-- `POST /oauth/register`
 - `POST /organizations`
 - `POST /organizations/:organizationId/incidents/:incidentId/updates`
 - `POST /organizations/:organizationId/invitations`
@@ -97,10 +92,8 @@ HTTP entries are controller routes without a successful direct call to both SQLi
 - `PUT /projects`
 - `PUT /slos/:id`
 
-## traceway commands missing from Rust help (1)
+## traceway commands missing from Rust help (0)
 
-- `mcp`
 
-## traceway-write commands missing from Rust help (1)
+## traceway-write commands missing from Rust help (0)
 
-- `mcp`

@@ -76,6 +76,7 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
         if let Some(write) = monitor::route(c).map(|r| r.3).or_else(|| {
             documents::agent(c)
                 .or_else(|| sdk::agent(c))
+                .or_else(|| slo::agent(c))
                 .or_else(|| monitor::paging::agent(c))
                 .map(|r| r.1)
         }) {

@@ -267,6 +267,7 @@ pub fn agent_write(
         let path = format!("/api/{}", c.path);
         let route = if let Some((route, true)) = documents::agent(c)
             .or_else(|| sdk::agent(c))
+            .or_else(|| slo::agent(c))
             .or_else(|| monitor::paging::agent(c))
         {
             format!("/api/{route}")

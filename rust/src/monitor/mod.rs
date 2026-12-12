@@ -93,7 +93,7 @@ fn one(db: &Connection, base: &str, project: &str, id: i64) -> Result {
     .optional()?
     .ok_or(err(404, "Not found"))
 }
-fn list(db: &Connection, base: &str, project: &str) -> Result {
+pub(crate) fn list(db: &Connection, base: &str, project: &str) -> Result {
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM {} WHERE project_id=? ORDER BY id",
         table(base)

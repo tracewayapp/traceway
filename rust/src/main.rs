@@ -26,6 +26,7 @@ mod remote;
 mod sdk;
 mod sessions;
 mod setup;
+mod slo;
 mod spans;
 mod symbols;
 mod telemetry;
@@ -152,6 +153,8 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    slo_publish: Mutex<()>,
+    slo_wake: std::sync::mpsc::SyncSender<()>,
     local: String,
     mcp: mcp::Sessions,
     gate: admission::Admission,
@@ -218,6 +221,7 @@ impl Call {
                     | "saved-filters"
                     | "personal-access-tokens"
                     | "synthetics/checks"
+                    | "slos"
                     | "notification-rules"
                     | "notification-channels"
             )
@@ -405,6 +409,7 @@ impl Call {
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
                             }
+                            _ if resource == "slos" => slo::handle(app, self, &project, &user)?,
                             _ if resource == "sdk-config" => {
                                 sdk::handle(app, self, &project, &user)?
                             }
@@ -804,7 +809,10 @@ async fn main() -> anyhow::Result<()> {
     }
     #[cfg(feature = "pgch")]
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
+    let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let app = App {
+        slo_publish: Mutex::default(),
+        slo_wake,
         local: format!("http://127.0.0.1:{port}"),
         mcp: mcp::Sessions::default(),
         gate: admission::Admission::from_env(),
@@ -840,6 +848,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let app = Arc::new(app);
     monitor::start(&app);
+    slo::start(&app, wakeups);
     let weak = Arc::downgrade(&app);
     tokio::spawn(async move {
         loop {

@@ -43,6 +43,30 @@ class Details(unittest.TestCase):
         self.assertEqual({n["traceType"] for n in nodes},{"endpoint","task"})
         self.assertIn("SELECT",[s["name"] for n in nodes for s in n["spans"]])
 
+    def test_browser(self):
+        sid = "847d372e-6117-4ea6-92dc-e93b236e8311"
+        def event(i,name,**extra):
+            fields = {"session.id":sid.upper(),**extra}
+            return dict(eventName=name,timeUnixNano=str((AT+i)*10**9),
+                        attributes=[dict(key=k,value=dict(stringValue=v)) for k,v in fields.items()],
+                        severityNumber=13,body=dict(stringValue="hi"))
+        start = {"traceway.session.started_at":str(AT*1000)}
+        records = [event(0,"session.start"),event(1,"browser.console"),
+                   event(2,"browser.navigation",**{"url.full":"/pay"}),
+                   event(3,"browser.user_action.click",**{"app.widget.id":"pay"}),
+                   event(4,"session.end",**start,customer="West"),
+                   event(5,"session.end",customer="ignored")]
+        data = dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=records)])])
+        self.c.call("POST","otel/v1/logs",data,token=self.c.ingest)
+        row, = self.post("sessions",search="west")["data"]
+        self.assertEqual(row["duration"],4000000000)
+        self.assertEqual(row["id"],sid)
+        self.assertNotIn("session.id",row["attributes"])
+        timeline = self.c.call("GET",f"sessions/{sid}/timeline?from={iso(AT-1)}&to={iso(AT+20)}",scoped=True)
+        self.assertEqual(timeline["logs"],[dict(type="log",level="warn",message="hi",timestamp=iso(AT+1))])
+        nav,tap = timeline["actions"]
+        self.assertEqual((nav["to"],tap["data"]["id"]),("/pay","pay"))
+
     def test_sessions(self):
         s = "sessions/"+SESSION
         def get(suffix):

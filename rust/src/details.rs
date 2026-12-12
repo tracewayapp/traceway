@@ -1,4 +1,5 @@
 use super::*;
+pub mod graph;
 use std::collections::{BTreeMap, HashSet};
 
 pub fn read(c: &Call) -> bool {
@@ -297,69 +298,12 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
     let from = stamp(at - chrono::Duration::hours(24));
     let to = stamp(at + chrono::Duration::hours(24));
     let (id, trace, root) = (text("projectId"), text("traceId"), text("spanId"));
-    let sql = spans::winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
-    let mut stmt = db.prepare(&format!(
-        "SELECT * FROM {sql} ORDER BY recorded_at,span_id LIMIT 20001"
-    ))?;
-    let mut rows = stmt.query(telemetry::params![id, trace, from, to])?;
-    let mut children: HashMap<String, Vec<Value>> = HashMap::new();
-    let mut count = 0;
-    let mut present = false;
-    let mut remaining = 32 << 20;
-    let mut omissions = HashMap::<String, &str>::new();
-    while let Some(r) = rows.next()? {
-        let mut s = spans::topology(r, true)?;
-        count += 1;
-        if s["spanId"] == root {
-            present = true;
-            continue;
-        }
-        let encoded: String = r.get("span_attributes")?;
-        if encoded.len() > remaining || encoded.len() > 256 << 10 {
-            omissions.insert(
-                r.get("span_id")?,
-                if encoded.len() > 256 << 10 {
-                    "attribute_size"
-                } else {
-                    "attribute_budget"
-                },
-            );
-            s["attributesOmitted"] = json!(true);
-        } else if encoded != "{}" && encoded != "null" {
-            remaining -= encoded.len();
-            s["attributes"] = serde_json::from_str(&encoded).map_err(internal)?;
-        }
-        if let Some(parent) = s["parentSpanId"].as_str() {
-            children.entry(parent.into()).or_default().push(s)
-        }
-    }
-    let mut spans = vec![];
-    let mut todo = vec![root.to_string()];
-    while let Some(parent) = todo.pop() {
-        for child in children.remove(&parent).unwrap_or_default() {
-            todo.push(child["spanId"].as_str().unwrap_or_default().to_string());
-            spans.push(child);
-        }
-    }
-    spans.sort_by_cached_key(|s| s["startTime"].as_str().and_then(|t| date(t).ok()));
+    let mut result = graph::Graphs::new(db).read(id, trace, root, at)?;
+    let spans = result["spans"].as_array().unwrap();
+    let mut subtree = HashSet::from([root]);
+    subtree.extend(spans.iter().filter_map(|s| s["spanId"].as_str()));
     let mut messages = vec![];
     let mut exception = None;
-    let mut reasons = vec![];
-    if count > 20000 {
-        reasons.push("row_limit")
-    }
-    let mut omitted = 0;
-    let mut subtree = HashSet::from([root]);
-    for child in &spans {
-        let id = child["spanId"].as_str().unwrap_or_default();
-        subtree.insert(id);
-        if let Some(&reason) = omissions.get(id) {
-            omitted += 1;
-            if !reasons.contains(&reason) {
-                reasons.push(reason)
-            }
-        }
-    }
     let mut stmt=db.prepare("SELECT exception_hash,stack_trace,recorded_at,is_message,span_id,id,attributes FROM exceptions_v2 WHERE project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at")?;
     let mut rows = stmt.query(telemetry::params![id, trace, from, to])?;
     while let Some(r) = rows.next()? {
@@ -379,106 +323,176 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
             exception = Some(value)
         }
     }
-    let state = if !reasons.is_empty() {
-        "partial"
-    } else if present {
-        "complete"
-    } else {
-        "missing"
-    };
-    let mut result = json!({"spans":spans,"spanGraphStatus":{"state":state},"hasSpans":!spans.is_empty(),"messages":messages});
-    if omitted > 0 {
-        result["spanGraphStatus"]["omittedAttributes"] = json!(omitted)
-    }
-    if !reasons.is_empty() {
-        result["spanGraphStatus"]["reasons"] = json!(reasons)
-    }
+    result["hasSpans"] = json!(!spans.is_empty());
+    result["messages"] = json!(messages);
     if let Some(e) = exception {
         result["exception"] = e
     }
     result[if task { "task" } else { "endpoint" }] = row;
     Ok(result)
 }
+
+fn nearest<'a>(
+    owners: &HashMap<String, Vec<(String, usize)>>,
+    parents: &'a HashMap<String, String>,
+    project: &str,
+    span: &'a str,
+) -> Option<usize> {
+    let mut visited = HashSet::new();
+    let mut current = span;
+    for _ in 0..10000 {
+        if current.is_empty() || !visited.insert(current) {
+            break;
+        }
+        if let Some(matches) = owners.get(current) {
+            return Some(
+                matches
+                    .iter()
+                    .find(|(p, _)| p == project)
+                    .unwrap_or(&matches[0])
+                    .1,
+            );
+        }
+        current = parents.get(current)?;
+    }
+    None
+}
+
 pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
+    use plan::field;
     let trace = Uuid::parse_str(c.path.trim_start_matches("distributed-traces/"))
         .map_err(|_| invalid())?
         .simple()
         .to_string();
     let projects=app.db()?.prepare("SELECT p.id,p.name FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?")?.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let range = bounds(c)?;
+    #[derive(Deserialize)]
+    struct Request {
+        #[serde(rename = "recordedAt")]
+        at: Option<DateTime<Utc>>,
+    }
+    let at = if c.body.is_empty() {
+        None
+    } else {
+        parse::<Request>(&c.body)?.at
+    }
+    .unwrap_or_else(Utc::now);
+    let delta = chrono::Duration::hours(48);
+    let from = stamp(at.checked_sub_signed(delta).ok_or_else(invalid)?);
+    let to = stamp(at.checked_add_signed(delta).ok_or_else(invalid)?);
     let db = app.store()?;
     let mut nodes = vec![];
+    let mut times = vec![];
+    let mut exceptions = vec![];
     let mut seen = HashSet::new();
-    for (project, name) in &projects {
-        for (table, kind) in [
-            ("endpoints_v2", "endpoint"),
-            ("tasks_v2", "task"),
-            ("ai_traces_v2", "ai_trace"),
-        ] {
-            let task = kind == "task";
-            let mut stmt=db.prepare(&format!("SELECT * FROM {table} WHERE project_id=? AND trace_id=? {range} ORDER BY recorded_at LIMIT 1000"))?;
-            let mut rows = stmt.query(telemetry::params![project, trace])?;
+    let mut owners = HashMap::<String, Vec<(String, usize)>>::new();
+    let scope = "project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?";
+    for (table, kind, key) in [
+        ("endpoints_v2", "endpoint", "endpoint"),
+        ("tasks_v2", "task", "task"),
+        ("ai_traces_v2", "ai_trace", "aiTrace"),
+        ("exceptions_v2", "exception", "exception"),
+    ] {
+        let filter = if kind == "exception" {
+            " AND is_message=0"
+        } else {
+            ""
+        };
+        let mut stmt = db.prepare(&format!(
+            "SELECT * FROM {table} WHERE {scope}{filter} ORDER BY recorded_at"
+        ))?;
+        let mut found = vec![];
+        for (project, name) in &projects {
+            let mut rows = stmt.query(telemetry::params![project, trace, from, to])?;
             while let Some(r) = rows.next()? {
-                let entity = if kind == "ai_trace" {
-                    ai::row(r)?
-                } else {
-                    run(r, task, true)?
-                };
-                if !seen.insert((project.clone(), kind, r.get::<_, String>("span_id")?)) {
+                let span: String = r.get("span_id")?;
+                if !seen.insert((project, kind, r.get::<_, String>("id")?, span.clone())) {
                     continue;
                 }
-                let mut node = detail(&db, entity, task)?;
-                let key = if kind == "ai_trace" {
-                    let data = node.as_object_mut().unwrap().remove("endpoint").unwrap();
-                    node["aiTrace"] = data;
-                    "aiTrace"
-                } else {
-                    kind
+                let at = date(&display_date(r.get("recorded_at")?))?;
+                let data = match kind {
+                    "ai_trace" => ai::row(r)?,
+                    "exception" => {
+                        json!({"exceptionHash":r.get::<_,String>("exception_hash")?,"stackTrace":r.get::<_,String>("stack_trace")?,"recordedAt":at.to_rfc3339_opts(SecondsFormat::Secs,true)})
+                    }
+                    _ => run(r, kind == "task", true)?,
                 };
-                node["projectId"] = json!(project);
-                node["projectName"] = json!(name);
-                node["traceType"] = json!(kind);
-                for k in ["traceId", "spanId"] {
-                    node[k] = node[key][k].clone()
-                }
-                let obj = node.as_object_mut().unwrap();
-                obj.remove("hasSpans");
-                obj.remove("messages");
-                nodes.push(node)
+                let node = json!({"projectId":project,"projectName":name,"traceType":kind,"traceId":trace,"spanId":span,(key):data,"spans":[]});
+                found.push((at, node));
             }
         }
+        found.sort_by_key(|(at, _)| *at);
+        for (at, node) in found {
+            if kind == "exception" {
+                exceptions.push((at, node));
+                continue;
+            }
+            owners
+                .entry(field(&node, "spanId").to_string())
+                .or_default()
+                .push((field(&node, "projectId").to_string(), nodes.len()));
+            nodes.push(node);
+            times.push(at);
+        }
     }
-    let key = |v: &Value| match v["traceType"].as_str() {
-        Some("ai_trace") => "aiTrace",
-        Some("task") => "task",
-        _ => "endpoint",
-    };
-    let entities: HashSet<String> = nodes
-        .iter()
-        .filter_map(|n| n["spanId"].as_str().map(String::from))
-        .collect();
     let mut parents = HashMap::<String, String>::new();
-    for n in &nodes {
-        for s in std::iter::once(&n[key(n)]).chain(n["spans"].as_array().into_iter().flatten()) {
-            if let (Some(id), Some(parent)) = (s["spanId"].as_str(), s["parentSpanId"].as_str()) {
-                parents.insert(id.into(), parent.into());
+    if let Some(&first) = times
+        .iter()
+        .chain(exceptions.iter().map(|(at, _)| at))
+        .min()
+    {
+        // A service between promoted spans may have no promoted entities of its own.
+        let from = stamp(first - chrono::Duration::hours(24));
+        let to = stamp(first + chrono::Duration::hours(24));
+        let sql = spans::winning(scope);
+        let mut stmt = db.prepare(&format!(
+            "SELECT span_id,parent_span_id FROM {sql} ORDER BY recorded_at,span_id LIMIT 20000"
+        ))?;
+        for (project, _) in &projects {
+            let mut rows = stmt.query(telemetry::params![project, trace, from, to])?;
+            while let Some(r) = rows.next()? {
+                let parent: String = r.get(1)?;
+                if !parent.is_empty() {
+                    parents.insert(r.get(0)?, parent);
+                }
             }
         }
     }
-    for n in &mut nodes {
-        let mut current = n["spanId"].as_str().unwrap_or_default();
-        let mut visited = HashSet::new();
-        while let Some(parent) = parents.get(current) {
-            if !visited.insert(parent) || *parent == n["spanId"] {
-                break;
-            }
-            if entities.contains(parent) {
-                n["parentEntitySpanId"] = json!(parent);
-                break;
-            }
-            current = parent;
+    let ids = nodes
+        .iter()
+        .map(|n| n["spanId"].clone())
+        .collect::<Vec<_>>();
+    for (i, node) in nodes.iter_mut().enumerate() {
+        if let Some(parent) = parents.get(field(node, "spanId"))
+            && let Some(owner) = nearest(&owners, &parents, field(node, "projectId"), parent)
+            && i != owner
+        {
+            node["parentEntitySpanId"] = ids[owner].clone()
         }
     }
-    nodes.sort_by_cached_key(|n| n[key(n)]["recordedAt"].as_str().and_then(|s| date(s).ok()));
+    for (at, node) in exceptions {
+        if let Some(i) = nearest(
+            &owners,
+            &parents,
+            field(&node, "projectId"),
+            field(&node, "spanId"),
+        ) {
+            if nodes[i]["exception"].is_null() {
+                nodes[i]["exception"] = node["exception"].clone()
+            }
+        } else {
+            nodes.push(node);
+            times.push(at)
+        }
+    }
+    let mut graphs = graph::Graphs::new(&db);
+    for (node, at) in nodes.iter_mut().zip(times) {
+        let root = field(node, "spanId");
+        if !root.is_empty() {
+            let graph = graphs.read(field(node, "projectId"), &trace, root, at)?;
+            if let Value::Object(data) = graph {
+                node.as_object_mut().unwrap().extend(data)
+            }
+        }
+    }
     Ok(json!({"traceId":trace,"nodes":nodes}))
 }

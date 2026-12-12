@@ -443,17 +443,18 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     }
     let (from, to) = window(c)?;
     if let Some(span) = span {
-        let sql =
-            winning("project_id=? AND trace_id=? AND span_id=? AND recorded_at BETWEEN ? AND ?");
-        let attributes: Value = app
-            .store()?
-            .query_row(
-                &format!("SELECT span_attributes FROM {sql}"),
-                telemetry::params![p.id, trace, span, from, to],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or(err(404, "Span not found"))?;
+        let (_, fields) = details::graph::attributes(
+            &*app.store()?,
+            [&p.id, &trace, &from, &to],
+            std::iter::once(span.as_str()),
+            32 << 20,
+        )?
+        .remove(&span)
+        .ok_or(err(404, "Span not found"))?;
+        if fields.is_empty() {
+            return Ok(json!({"attributes":{},"attributesOmitted":true}));
+        }
+        let attributes: Value = serde_json::from_str(&fields).map_err(internal)?;
         return Ok(json!({"attributes":attributes}));
     }
     let projects = app

@@ -208,7 +208,7 @@ impl Store {
     }
     pub fn query(&self, sql: &str, args: Vec<Value>) -> Result<Vec<Row>> {
         let sql=sql.replace("SELECT otlp FROM","SELECT base64Encode(resource_pb),base64Encode(scope_pb),base64Encode(span_pb) FROM")
-            .replace("otlp DESC","span_pb DESC").replace("instr(","position(");
+            .replace("otlp DESC","span_version DESC").replace("instr(","position(");
         let raw = sql.starts_with("SELECT base64Encode(resource_pb)");
         let (sql, params) = bind(&sql, &args)?;
         let data = self.request(&format!("{sql} FORMAT JSONCompact"), vec![], &params)?;

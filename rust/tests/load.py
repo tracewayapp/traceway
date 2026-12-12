@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import subprocess
+from urllib.parse import urlparse
 import tempfile
 import threading
 import time
@@ -81,6 +83,35 @@ def verify(c, accepted, batch_size):
     return result
 
 
+def audit(directory, env, accepted, batch_size):
+    # The embedded server has to release its DuckDB file before a second process can open it.
+    query = "SELECT substr(body,1,8),count(*),count(DISTINCT body) FROM log_records GROUP BY 1"
+    if env.get("DB_TYPE") == "postgres":
+        endpoint = urlparse(env["CLICKHOUSE_HTTP_URL"])
+        with closing(HTTPConnection(endpoint.hostname, endpoint.port, timeout=60)) as conn:
+            conn.request("POST", "/", query.replace("count(DISTINCT body)", "uniqExact(body)")+" FORMAT CSV",
+                         headers={"X-ClickHouse-User":env["CLICKHOUSE_USERNAME"],
+                                  "X-ClickHouse-Key":env["CLICKHOUSE_PASSWORD"],
+                                  "X-ClickHouse-Database":env["CLICKHOUSE_DATABASE"]})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise RuntimeError(f"ClickHouse audit failed, status {response.status}")
+            output = response.read().decode()
+    elif (directory/"traceway_telemetry.duckdb").exists():
+        output = subprocess.check_output(["duckdb", "-readonly", "-csv", "-noheader",
+            str(directory/"traceway_telemetry.duckdb"), "-c", query], text=True)
+    else:
+        return None  # SQLite already verifies each step.
+    seen, invalid = set(), 0
+    for line in output.splitlines():
+        key, count, distinct = line.split(",")
+        index = int(key.strip('"'))
+        if index in seen or int(count) != batch_size or int(distinct) != batch_size:
+            invalid += 1
+        seen.add(index)
+    return dict(missing=len(accepted-seen), unconfirmed=len(seen-accepted), malformed=invalid)
+
+
 def run(args, settings=None):
     template = json.dumps(logs(args.batch), separators=(",",":")).encode()
     env = dict(settings or {})
@@ -88,27 +119,35 @@ def run(args, settings=None):
         env.update(INGEST_MAX_CONCURRENT=str(args.slots), INGEST_ADMISSION_WAIT_SECONDS="0")
     accepted, offset = set(), 0
     failed = False
-    with tempfile.TemporaryDirectory() as d, serve(os.environ["SERVER"], Path(d), secrets.token_hex(32), settings=env) as c:
-        c.register()
-        for width in args.clients:
-            responses, seconds = wave(c, width, args.requests, template, offset)
-            offset += args.requests
-            successful = [(key, ms) for key, status, ms, _ in responses if status=="200"]
-            accepted.update(key for key, _ in successful)
-            samples = sorted(ms for _, ms in successful)
-            def percentile(p):
-                return round(samples[math.ceil(p * len(samples)) - 1], 2) if samples else None
-            info = verify(c, accepted, args.batch)
-            statuses = Counter(r[1] for r in responses)
-            missing_retry = sum(status=="503" and not retry for _,status,_,retry in responses)
-            hwm = next(int(line.split()[1]) for line in Path(f"/proc/{c.pid}/status").read_text().splitlines()
-                       if line.startswith("VmHWM:"))
-            print(json.dumps(dict(clients=width, batch=args.batch, statuses=statuses,
-                  rows_s=round(len(successful)*args.batch/seconds), seconds=round(seconds,3),
-                  p50_ms=percentile(.5), p95_ms=percentile(.95), p99_ms=percentile(.99),
-                  max_rss_mib=round(hwm/1024,1), missing_retry=missing_retry, **info)), flush=True)
-            failed |= (info["observed"] != info["expected"] or info.get("bad_batches",0) > 0
-                       or missing_retry > 0 or bool(set(statuses)-{"200","503"}) or not successful)
+    with tempfile.TemporaryDirectory() as d:
+        with serve(os.environ["SERVER"], Path(d), secrets.token_hex(32), settings=env) as c:
+            c.conn.close()
+            c.conn.timeout = 60
+            c.register()
+            for width in args.clients:
+                responses, seconds = wave(c, width, args.requests, template, offset)
+                offset += args.requests
+                successful = [(key, ms) for key, status, ms, _ in responses if status=="200"]
+                accepted.update(key for key, _ in successful)
+                samples = sorted(ms for _, ms in successful)
+                def percentile(p):
+                    return round(samples[math.ceil(p * len(samples)) - 1], 2) if samples else None
+                info = verify(c, accepted, args.batch)
+                statuses = Counter(r[1] for r in responses)
+                missing_retry = sum(status=="503" and not retry for _,status,_,retry in responses)
+                hwm = next(int(line.split()[1]) for line in Path(f"/proc/{c.pid}/status").read_text().splitlines()
+                           if line.startswith("VmHWM:"))
+                print(json.dumps(dict(clients=width, batch=args.batch, statuses=statuses,
+                      rows_s=round(len(successful)*args.batch/seconds), seconds=round(seconds,3),
+                      p50_ms=percentile(.5), p95_ms=percentile(.95), p99_ms=percentile(.99),
+                      max_rss_mib=round(hwm/1024,1), missing_retry=missing_retry, **info)), flush=True)
+                failed |= (info["observed"] != info["expected"] or info.get("bad_batches",0) > 0
+                           or missing_retry > 0 or bool(set(statuses)-{"200","503"}) or not successful)
+        if args.audit:
+            counts = audit(Path(d), env, accepted, args.batch)
+            if counts is not None:
+                print(json.dumps({"audit":counts}), flush=True)
+                failed |= any(counts.values())
     if failed:
         raise SystemExit("Failed readback, unexpected responses, or missing retry hints")
 
@@ -118,6 +157,7 @@ def options():
     p.add_argument("--clients", type=int, nargs="+", default=[1,4,16,32,64])
     p.add_argument("--requests", type=int, default=256)
     p.add_argument("--batch", type=int, default=512)
+    p.add_argument("--audit", action="store_true", help="Check batch identities after shutdown on DuckDB and ClickHouse")
     p.add_argument("--slots", type=int, help="Override ingest capacity with no queue wait")
     args = p.parse_args()
     if not (1 <= min(args.clients) <= max(args.clients) <= args.requests and args.batch > 0):

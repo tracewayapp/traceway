@@ -108,6 +108,31 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.c.call("GET","endpoints/slow?endpoint=GET%20%2Forders",scoped=True),
                          {"offsetMs":200,"reason":"batch"})
 
+    def test_device(self):
+        import re
+        import selectors
+        url = f"http://127.0.0.1:{self.c.conn.port}"
+        self.cli("login", "--url", url, code=2)
+        with subprocess.Popen([os.environ["CLI"], "login", "--url", url, "--no-browser"],
+                              env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as p:
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(p.stdout, selectors.EVENT_READ)
+                    data = b""
+                    deadline = time.monotonic() + 10
+                    while b"Waiting for authorization" not in data:
+                        self.assertTrue(selector.select(max(0, deadline - time.monotonic())))
+                        chunk = os.read(p.stdout.fileno(), 4096)
+                        self.assertTrue(chunk)
+                        data += chunk
+                    code = re.search(rb"[A-Z0-9]{4}-[A-Z0-9]{4}", data).group().decode()
+                    self.c.call("POST", "device/approve", dict(user_code=code))
+                self.assertEqual(p.wait(timeout=12), 0)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+        self.assertEqual(self.cli("projects", "list")[0]["id"], self.c.project)
+
     def test_tokens(self):
         self.login(write=True)
         self.cli("tokens", "list", write=True, code=2)

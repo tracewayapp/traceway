@@ -41,3 +41,7 @@ An exception event on an HTTP server span yields an endpoint occurrence with its
 `tests/tokens.py` checks the default read scope, explicit traceway:read, write scope and invalid scopes. Trimmed names must be 1–100 Unicode characters. An expiry, when set, must be 1–3650 days. Write access requires an expiry of at most 90 days. The create response carries the token once. Lists include its first 12 characters. An agent cannot revoke tokens. A dashboard revocation invalidates the token immediately, removes it from lists and returns 404 on repeat.
 
 Creating a token with an agent requires write scope, a selected project and organization opt-in. Even then the new token must be read-only. The write CLI requires a selected project even to list tokens. An explicit expiry of zero is invalid. Noninteractive creation requires --yes.
+
+## Device sign-in
+
+`tests/device.py` covers the CLI, MCP and write CLI client IDs. An empty client ID defaults to the read CLI. Unknown IDs fail with invalid_client. The verification code lasts 600 seconds and is case-insensitive. The first pending poll returns authorization_pending, a second immediate poll returns slow_down. A denied code stays denied and cannot be approved. The consent response shows the account, organization roles, project counts and write opt-in. Approval issues the client's fixed scope exactly once. A second redemption returns expired_token. The CLI declines a noninteractive browser login unless --no-browser is given. The end-to-end CLI test approves a real code via the local API and then lists projects.

@@ -36,6 +36,7 @@ addr2line = { version = "0.25", default-features = false, features = ["std"] }
 object = "0.37"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 minijinja = "2"
+openssl = "0.10"
 
 [workspace]
 members = ["cli"]

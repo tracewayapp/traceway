@@ -1,4 +1,9 @@
 use super::*;
+use openssl::{
+    asn1::Asn1Time,
+    ssl::{SslConnector, SslMethod},
+    x509::X509,
+};
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use std::io::{Read, Write};
@@ -16,9 +21,6 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
         }
         if !(1..=65535).contains(&number(cfg, "port")) {
             return Err(validation("Port must be between 1 and 65535."));
-        }
-        if cfg["useTls"] == true {
-            return Err(validation("TLS TCP probes are unavailable"));
         }
     } else if kind == "http" {
         let url = text(cfg, "url").trim();
@@ -57,11 +59,6 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
         }
     } else {
         return Err(validation("Unsupported check type"));
-    }
-    if number(cfg, "tlsMinDaysRemaining") > 0
-        || number(&cfg["assertions"], "tlsMinDaysRemaining") > 0
-    {
-        return Err(validation("TLS expiry checks are unavailable"));
     }
     Ok(())
 }
@@ -121,7 +118,58 @@ fn schedule(app: &App) -> Result<()> {
     Ok(())
 }
 
-fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
+fn remaining(cert: &X509) -> i64 {
+    // Certificates use whole seconds. A fractional day left counts as zero.
+    Asn1Time::from_unix(Utc::now().timestamp() + 1)
+        .and_then(|now| now.diff(cert.not_after()))
+        .map_or(-1, |diff| i64::from(diff.days.max(0)))
+}
+
+fn expiry(days: i64, minimum: i64, tcp: bool) -> Option<String> {
+    if minimum <= 0 || days >= minimum {
+        return None;
+    }
+    Some(if days < 0 {
+        if tcp {
+            "TLS expiry assertion set but the check does not use TLS".into()
+        } else {
+            "TLS expiry assertion set but the connection was not TLS".into()
+        }
+    } else {
+        format!("TLS certificate expires in {days} days (minimum {minimum})")
+    })
+}
+
+fn exchange(
+    mut sock: impl Read + Write,
+    cfg: &Value,
+    deadline: Instant,
+) -> std::result::Result<(), String> {
+    sock.write_all(text(cfg, "sendPayload").as_bytes())
+        .map_err(|e| format!("write failed: {e}"))?;
+    let expected = text(cfg, "expectContains");
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let mut buf = [0; 4096];
+    let mut received = Vec::new();
+    while received.len() < 65536 && Instant::now() < deadline {
+        let Ok(n) = sock.read(&mut buf) else { break };
+        if n == 0 {
+            break;
+        }
+        received.extend_from_slice(&buf[..n]);
+        if String::from_utf8_lossy(&received).contains(expected) {
+            return Ok(());
+        }
+    }
+    let preview = String::from_utf8_lossy(&received[..received.len().min(200)]);
+    Err(format!(
+        "response does not contain {expected:?} (got {preview:?})"
+    ))
+}
+
+fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(), String> {
     let cfg = &check["config"];
     let kind = text(check, "checkType");
     validate(kind, cfg).map_err(|e| e.1)?;
@@ -129,7 +177,7 @@ fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
     let start = Instant::now();
     if kind == "tcp" {
         let host = (text(cfg, "host"), number(cfg, "port") as u16);
-        let mut sock = host
+        let sock = host
             .to_socket_addrs()
             .map_err(|e| e.to_string())?
             .find_map(|addr| {
@@ -140,21 +188,30 @@ fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
             .map_err(|e| e.to_string())?;
         sock.set_write_timeout(Some(timeout))
             .map_err(|e| e.to_string())?;
-        sock.write_all(text(cfg, "sendPayload").as_bytes())
-            .map_err(|e| e.to_string())?;
-        let expected = text(cfg, "expectContains");
-        if !expected.is_empty() {
-            let mut buf = [0; 65536];
-            let n = sock.read(&mut buf).map_err(|e| e.to_string())?;
-            if !String::from_utf8_lossy(&buf[..n]).contains(expected) {
-                return Err("unexpected response".into());
+        let deadline = start + timeout;
+        if cfg["useTls"] == true {
+            let tls = SslConnector::builder(SslMethod::tls_client())
+                .map_err(|e| e.to_string())?
+                .build();
+            let stream = tls
+                .connect(host.0, sock)
+                .map_err(|e| format!("TLS handshake failed: {e}"))?;
+            if let Some(cert) = stream.ssl().peer_certificate() {
+                *days = remaining(&cert)
             }
+            exchange(stream, cfg, deadline)?;
+        } else {
+            exchange(sock, cfg, deadline)?;
+        }
+        if let Some(error) = expiry(*days, number(cfg, "tlsMinDaysRemaining"), true) {
+            return Err(error);
         }
         return Ok(());
     }
     let method = text(cfg, "method").to_uppercase();
     let method = if method.is_empty() { "GET" } else { &method };
-    let client = Client::builder()
+    let mut builder = Client::builder()
+        .tls_info(true)
         .no_proxy()
         .timeout(timeout)
         .redirect(if cfg["followRedirects"] == true {
@@ -162,9 +219,16 @@ fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
         } else {
             Policy::none()
         })
-        .danger_accept_invalid_certs(cfg["skipTlsVerify"] == true)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .danger_accept_invalid_certs(cfg["skipTlsVerify"] == true);
+    if let Some(path) = env::var_os("SSL_CERT_FILE")
+        && let Ok(pem) = std::fs::read(path)
+        && let Ok(certs) = reqwest::Certificate::from_pem_bundle(&pem)
+    {
+        for cert in certs {
+            builder = builder.add_root_certificate(cert)
+        }
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
     let mut req = client.request(
         method.parse().map_err(|_| "invalid method")?,
         text(cfg, "url").trim(),
@@ -189,11 +253,33 @@ fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
     }
     let response = req.send().map_err(|e| e.without_url().to_string())?;
     *code = response.status().as_u16();
+    if let Some(der) = response
+        .extensions()
+        .get::<reqwest::tls::TlsInfo>()
+        .and_then(|info| info.peer_certificate())
+        && let Ok(cert) = X509::from_der(der)
+    {
+        *days = remaining(&cert);
+    }
     let mut bytes = vec![];
-    response
-        .take(1 << 20)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    let close_delimited = matches!(
+        response.version(),
+        reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11
+    ) && !response.headers().contains_key("transfer-encoding")
+        && !response.headers().contains_key("content-length");
+    if let Err(e) = response.take(1 << 20).read_to_end(&mut bytes) {
+        // Go treats a TLS close without close_notify as EOF on a close-delimited body.
+        // Never accept a short fixed-length body or a truncated chunked transfer.
+        let error = anyhow::Error::new(e);
+        if !close_delimited
+            || !error.chain().any(|e| {
+                e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
+            })
+        {
+            return Err(format!("failed to read response body: {error}"));
+        }
+    }
     let body = String::from_utf8_lossy(&bytes);
     let a = &cfg["assertions"];
     let mut failures = vec![];
@@ -220,6 +306,9 @@ fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
     if limit > 0 && elapsed > limit as f64 {
         failures.push(format!("response time {elapsed:.0}ms exceeds {limit}ms"))
     }
+    if let Some(error) = expiry(*days, number(a, "tlsMinDaysRemaining"), false) {
+        failures.push(error)
+    }
     if failures.is_empty() {
         Ok(())
     } else {
@@ -241,7 +330,10 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
     let project = text(&check, "projectId");
     let started = Instant::now();
     let mut code = 0;
-    let err = probe(&check, &mut code).err().unwrap_or_default();
+    let mut days = -1;
+    let err = probe(&check, &mut code, &mut days)
+        .err()
+        .unwrap_or_default();
     let ok = err.is_empty();
     let latency = started.elapsed().as_secs_f64() * 1000.;
     let at = now();
@@ -286,7 +378,7 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
     }
     tx.commit()?;
     drop(db);
-    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,"embedded"])?;
+    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by,tls_days_remaining) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,"embedded",days])?;
     Ok(true)
 }
 

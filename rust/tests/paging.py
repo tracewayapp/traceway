@@ -29,6 +29,28 @@ class Paging(unittest.TestCase):
     def api(self,path,obj=None,method=None,status=200):
         return self.c.call(method or ("GET" if obj is None else "POST"),path,obj,status=status,scoped=True)
 
+    def test_schedule(self):
+        self.api(self.root+"teams",dict(name="Primary",memberUserIds=[1],projectIds=[self.c.project]),status=201)
+        root=self.root+"schedules"
+        layer=dict(name="Day",rotationType="daily",rotationStart="2024-01-01",handoffTime="09:00",userIds=[1],
+                   restrictions=[dict(type="daily",startTime="09:00",endTime="17:00")])
+        data=dict(name="Core",teamId=1,timezone="America/New_York",definition=dict(layers=[layer]))
+        self.api(root,data,status=201)
+        self.assertEqual(self.api(root)["schedules"][0]["timezone"],"America/New_York")
+        path=root+"/1"
+        self.assertEqual(self.api(path)["schedule"]["definition"]["schemaVersion"],1)
+        self.api(path+"/overrides",dict(userId=1,startAt="2026-03-08T14:00:00Z",endAt="2026-03-08T16:00:00Z"),status=201)
+        timeline=self.api(path+"/timeline?from=2026-03-07T00:00:00Z&to=2026-03-09T00:00:00Z")
+        self.assertEqual([s["start"] for s in timeline["layers"][0]["shifts"]],["2026-03-07T14:00:00Z","2026-03-08T13:00:00Z"])
+        self.assertEqual([s["isOverride"] for s in timeline["final"]],[False,False,True,False])
+        self.assertEqual(timeline["final"][-1]["end"],"2026-03-08T21:00:00Z")
+        self.api(path+"/overrides/1",method="DELETE")
+        layer.update(rotationType="weekly",handoffDay=2,restrictions=[])
+        self.api(path,data,"PUT")
+        self.assertEqual(self.api("oncall/current")["oncall"][0]["userId"],1)
+        self.api(path+"/timeline?from=2026-01-01T00:00:00Z&to=2026-05-01T00:00:00Z",status=400)
+        self.api(path,method="DELETE")
+
     def test_team(self):
         self.assertIsNone(self.api("oncall/current")["team"])
         root=self.root+"teams"

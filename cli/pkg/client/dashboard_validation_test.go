@@ -33,6 +33,10 @@ func TestValidateDashboardImport(t *testing.T) {
 	}
 
 	promql := strings.Replace(valid, `{"type":"metric","name":"queue.depth","aggregation":"max"}`, `{"type":"promql","query":"sum(rate(http_server_requests[$__rate_interval]))"}`, 1)
+	logql := strings.Replace(valid, `{"type":"metric","name":"queue.depth","aggregation":"max"}`, `{"type":"logql","query":"sum(count_over_time({service_name=\"api\"}[$__auto]))"}`, 1)
+	if err := ValidateDashboardImport(json.RawMessage(logql), "create"); err != nil {
+		t.Fatalf("rejected a logql source: %v", err)
+	}
 	if err := ValidateDashboardImport(json.RawMessage(promql), "create"); err != nil {
 		t.Fatalf("rejected a promql source: %v", err)
 	}

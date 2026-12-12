@@ -302,9 +302,34 @@ func TestDropVariableMatchers(t *testing.T) {
 		{`label_replace(up{a="$a"}, "d", "{$1}", "s", "(.*)")`, `label_replace(up{}, "d", "{$1}", "s", "(.*)")`, []string{`a="$a"`}},
 	}
 	for _, c := range cases {
-		got, dropped := dropVariableMatchers(c.expr)
+		got, dropped, _ := (dashboardVariables{}).rewriteMatchers(c.expr)
 		if got != c.want || strings.Join(dropped, "|") != strings.Join(c.dropped, "|") {
 			t.Errorf("dropVariableMatchers(%s) = %s %v, want %s %v", c.expr, got, dropped, c.want, c.dropped)
+		}
+	}
+}
+
+func TestMixedExportWithSavedSelections(t *testing.T) {
+	doc := `{"__inputs":[{"name":"DS_LOGS","type":"datasource","pluginId":"loki"}],
+ "templating":{"list":[{"type":"query","name":"service","current":{"value":"api.prod"}},
+ {"name":"env","current":{"value":["prod","canary"]}},{"name":"metrics","type":"datasource","query":"prometheus"}]},
+ "panels":[{"type":"timeseries","datasource":{"type":"mixed"},"targets":[
+ {"datasource":"${DS_LOGS}","expr":"sum(count_over_time({service_name=~\"$service\",env=~\"${env:regex}\"}[$__auto]))"},
+ {"datasource":{"uid":"$metrics"},"expr":"sum(queue_depth{server_name=\"[[service]]\"})"},
+ {"datasource":"Loki","expr":"sum(rate({service_name=\"api\",region=~\"$unavailable\"}[1m]))"},
+ {"datasource":"Loki","expr":"{service_name=\"api\"}"}
+ ]}]}`
+	result, err := Convert([]byte(doc))
+	if err != nil || len(result.Definition.Widgets) != 1 {
+		t.Fatalf("%v %v", result, err)
+	}
+	sources := parseConfig(t, result.Definition.Widgets[0].Config).Sources
+	if len(sources) != 3 || sources[0].Type != "logql" || sources[0].Query != `sum(count_over_time({service_name=~"api\\.prod", env=~"prod|canary"}[$__auto]))` || sources[1].Type != "promql" || sources[1].Query != `sum(queue_depth{server_name="api.prod"})` || sources[2].Query != `sum(rate({service_name="api"}[1m]))` {
+		t.Fatalf("sources %+v, warnings %v", sources, result.Warnings)
+	}
+	for _, want := range []string{"saved selection", "Dropped region", "Skipped a Loki query"} {
+		if !hasWarningContaining(result.Warnings, want) {
+			t.Errorf("missing %s: %v", want, result.Warnings)
 		}
 	}
 }

@@ -63,8 +63,8 @@ class Client:
             return json.loads(raw)
         return raw
 
-    def register(self):
-        bundle = self.call("POST", "register", REGISTRATION, status=201)
+    def register(self, **overrides):
+        bundle = self.call("POST", "register", {**REGISTRATION, **overrides}, status=201)
         self.token = bundle["token"]
         self.project = bundle["project"]["id"]
         self.ingest = bundle["project"]["token"]

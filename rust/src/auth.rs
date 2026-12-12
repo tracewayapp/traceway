@@ -103,7 +103,7 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
     }
     Ok(user)
 }
-fn issue(
+pub fn issue(
     app: &App,
     db: &Connection,
     id: i64,
@@ -266,12 +266,28 @@ pub fn login(app: &App, c: &Call) -> Result {
     Ok(result)
 }
 
-pub fn grant(app: &App, c: &Call) -> Result {
-    let req: Query = if c.form {
-        url::form_urlencoded::parse(&c.body).into_owned().collect()
+pub fn parameters(c: &Call) -> Result<Query> {
+    if c.form {
+        Ok(url::form_urlencoded::parse(&c.body).into_owned().collect())
     } else {
-        parse(&c.body).unwrap_or_default()
+        parse(&c.body).map_err(|_| err(400, "invalid_request"))
+    }
+}
+pub fn is_device(q: &Query) -> bool {
+    matches!(
+        get(q, "grant_type"),
+        "device_code" | "urn:ietf:params:oauth:grant-type:device_code"
+    )
+}
+pub fn grant(app: &App, c: &Call) -> Result {
+    let req = if c.path == "auth/logout" {
+        parameters(c).unwrap_or_default()
+    } else {
+        parameters(c)?
     };
+    if c.path != "auth/logout" && is_device(&req) {
+        return device::poll(app, get(&req, "device_code"));
+    }
     let digest = hash(get(&req, "refresh_token"));
     let mut db = app.db()?;
     let tx = db.transaction()?;

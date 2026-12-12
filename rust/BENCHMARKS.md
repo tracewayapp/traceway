@@ -85,3 +85,5 @@ The same Rust measurement gave 95.3 µs at the median and 132.7 µs at p95.
 ## Device consent
 
 `python3 tests/device.py --bench` measures a pending-code lookup with one organization and one project. After ten warmups and 100 requests per run the median of three Go runs was 189.6 µs at the median and 222.8 µs at p95. This excludes polling delays and user interaction.
+
+The same Rust measurement gave 75.9 µs at the median and 107.9 µs at p95.

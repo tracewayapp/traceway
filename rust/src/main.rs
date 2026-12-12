@@ -1,5 +1,6 @@
 mod account;
 mod auth;
+mod device;
 mod filters;
 mod fingerprint;
 mod groups;
@@ -161,6 +162,7 @@ impl Call {
                 json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
             }
             ("POST", "login" | "register") => auth::login(app, self)?,
+            ("POST", "auth/device/authorize") => device::start(app, self)?,
             ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
             ("POST", "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces") => {
                 return ingest::export(app, self);
@@ -168,6 +170,9 @@ impl Call {
             _ => {
                 let user = auth::authenticate(app, self)?;
                 match route {
+                    ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
+                        device::consent(app, self, user.id)?
+                    }
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
                     ("POST", "personal-access-tokens") if user.kind == "session" => {
                         tokens::create(app, self, &user)?
@@ -257,14 +262,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let max = match path {
-        "login" | "register" => {
+        "login" | "register" | "auth/device/authorize" => {
             app.limit(ip, path, 10)?;
             65536
         }
-        "auth/token" | "auth/device/token" => {
-            app.limit(ip, "auth/token", 60)?;
-            65536
-        }
+        "auth/token" | "auth/device/token" => 65536,
         "auth/logout" => 65536,
         "metrics/query" => 256 * 1024,
         _ if ingest => 10 * 1024 * 1024,
@@ -301,6 +303,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             || content.contains("application/protobuf"),
         form: content.starts_with("application/x-www-form-urlencoded"),
     };
+    if matches!(path, "auth/token" | "auth/device/token")
+        && let Err(e) = app.limit(ip, "auth/token", 60)
+    {
+        if auth::parameters(&call).is_ok_and(|q| auth::is_device(&q)) {
+            return Err(err(400, "slow_down"));
+        }
+        return Err(e);
+    }
     tokio::task::spawn_blocking(move || call.run(&app))
         .await
         .map_err(internal)?
@@ -311,6 +321,7 @@ async fn handle(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    let oauth = req.uri().path().starts_with("/api/auth/");
     let ingest = req.uri().path().starts_with("/api/otel/");
     let mut res = process(app, peer.ip(), req)
         .await
@@ -329,6 +340,10 @@ async fn handle(
         "strict-origin-when-cross-origin".parse().unwrap(),
     );
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
+    if oauth {
+        h.insert("cache-control", "no-store".parse().unwrap());
+        h.insert("pragma", "no-cache".parse().unwrap());
+    }
     if status == 429 || status == 503 {
         h.insert("retry-after", "60".parse().unwrap());
     }

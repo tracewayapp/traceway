@@ -162,7 +162,7 @@ impl Session {
         {
             return Err(usage("invalid --url"));
         }
-        let username = login
+        let mut username = login
             .username
             .as_deref()
             .or(self.config["profiles"][&self.name]["username"].as_str())
@@ -185,6 +185,14 @@ impl Session {
                     "Stored personal access token for {url} (profile: {})",
                     self.name
                 ),
+            )
+        } else if !login.password_stdin && !login.password && login.username.is_none() {
+            let reply = device_login(&self.client, &url, write, login.no_browser)?;
+            username = reply["email"].as_str().unwrap_or_default().into();
+            (
+                json!({"credential_kind":"device","jwt":reply["access_token"],"refresh_token":reply["refresh_token"],
+                    "token_expires_at":Utc::now().timestamp()+reply["expires_in"].as_i64().unwrap_or_default()}),
+                format!("Logged in as {username} on {url} (profile: {})", self.name),
             )
         } else {
             if username.is_empty() || !login.password_stdin {
@@ -336,4 +344,90 @@ impl Session {
         self.require()?;
         call(self)
     }
+}
+
+fn device_login(client: &Client, base: &str, write: bool, manual: bool) -> Result {
+    use std::{io::Write, time::Instant};
+    if !manual && !io::stdout().is_terminal() {
+        return Err(usage(
+            "the browser device-login flow requires an interactive terminal",
+        ));
+    }
+    let id = if write {
+        "traceway-cli-write"
+    } else {
+        "traceway-cli"
+    };
+    let start = send(
+        client,
+        base,
+        "auth/device/authorize",
+        "",
+        &[],
+        Some(&json!({"client_id":id})),
+    )?;
+    let invalid = || fail(7, "server_error", "invalid device authorization response");
+    let device = start["device_code"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid)?;
+    let code = start["user_code"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .ok_or_else(invalid)?;
+    let verify = url::Url::parse(start["verification_uri"].as_str().ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
+    if !matches!(verify.scheme(), "https" | "http") {
+        return Err(invalid());
+    }
+    println!(
+        "\nTo sign in, open this URL in your browser:\n\n    {verify}\n\nAnd enter the code:  {code}\n"
+    );
+    if !manual && verify.origin() == url::Url::parse(base).map_err(|_| invalid())?.origin() {
+        let mut complete = verify;
+        complete.query_pairs_mut().append_pair("user_code", code);
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let _ = std::process::Command::new(opener)
+            .arg(complete.as_str())
+            .status();
+    }
+    println!("Waiting for authorization...");
+    io::stdout().flush().map_err(io_error)?;
+    let mut interval = start["interval"]
+        .as_u64()
+        .filter(|i| *i > 0)
+        .unwrap_or(5)
+        .min(600);
+    let deadline =
+        Instant::now() + Duration::from_secs(start["expires_in"].as_u64().unwrap_or(600).min(600));
+    let body = json!({"grant_type":"device_code","device_code":device});
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        std::thread::sleep(Duration::from_secs(interval).min(left));
+        if Instant::now() >= deadline {
+            break;
+        }
+        match send(client, base, "auth/device/token", "", &[], Some(&body)) {
+            Err(e) if e.kind == "rate_limited" || e.message == "slow_down" => interval += 5,
+            Err(e) if e.message == "authorization_pending" => continue,
+            Err(e) if e.message == "access_denied" => {
+                return Err(fail(4, "access_denied", "the login request was denied"));
+            }
+            Err(e) if e.message == "expired_token" => break,
+            Ok(reply)
+                if !reply["access_token"].is_string() || !reply["refresh_token"].is_string() =>
+            {
+                return Err(invalid());
+            }
+            result => return result,
+        }
+    }
+    Err(fail(
+        4,
+        "device_code_expired",
+        "the login request expired before it was approved",
+    ))
 }

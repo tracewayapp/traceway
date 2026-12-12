@@ -103,6 +103,8 @@ pub enum EndpointCmd {
 #[derive(clap::Args)]
 pub struct Login {
     #[arg(long)]
+    pub no_browser: bool,
+    #[arg(long)]
     pub url: Option<String>,
     #[arg(long)]
     pub username: Option<String>,

@@ -22,7 +22,7 @@ class Echo(StreamRequestHandler):
 
 
 class Probes(unittest.TestCase):
-    def setUp(self):
+    def start(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         key, cert = self.dir/"key", self.dir/"cert"
         subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","10",
@@ -74,6 +74,7 @@ class Probes(unittest.TestCase):
         self.assertIn("private address",result["errorMessage"])
 
     def test_https(self):
+        self.start()
         port=self.target(HTTPServer,Endpoint,True)
         result=self.run_probe("http",dict(url=f"https://127.0.0.1:{port}/",skipTlsVerify=True,
             assertions=dict(tlsMinDaysRemaining=11)))
@@ -82,6 +83,7 @@ class Probes(unittest.TestCase):
         self.assertEqual(result["errorMessage"],"TLS certificate expires in 9 days (minimum 11)")
 
     def test_tcp(self):
+        self.start()
         for tls in [False,True]:
             with self.subTest(tls=tls):
                 cfg=dict(host="127.0.0.1",port=self.target(TCPServer,Echo,tls),useTls=tls,

@@ -10,11 +10,6 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 
 pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
-    if env::var("CLOUD_MODE").as_deref() == Ok("true")
-        || env::var("SYNTHETICS_ALLOW_PRIVATE_TARGETS").as_deref() == Ok("false")
-    {
-        return Err(validation("Restricted probe networking is unavailable"));
-    }
     if kind == "tcp" {
         if text(cfg, "host").trim().is_empty() {
             return Err(validation("Host is required."));
@@ -27,9 +22,12 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
         if url.is_empty() {
             return Err(validation("URL is required."));
         }
-        if !url::Url::parse(url)
-            .is_ok_and(|v| matches!(v.scheme(), "http" | "https") && v.has_host())
-        {
+        let Ok(parsed) = url::Url::parse(url) else {
+            return Err(validation(
+                "The URL must be a valid http:// or https:// address.",
+            ));
+        };
+        if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
             return Err(validation(
                 "The URL must be a valid http:// or https:// address.",
             ));
@@ -56,6 +54,9 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
             return Err(validation(
                 "Expected status codes must be between 100 and 599.",
             ));
+        }
+        if network::restricted() {
+            network::validate(&parsed)?
         }
     } else {
         return Err(validation("Unsupported check type"));
@@ -177,9 +178,18 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
     let start = Instant::now();
     if kind == "tcp" {
         let host = (text(cfg, "host"), number(cfg, "port") as u16);
-        let sock = host
+        let addresses = host
             .to_socket_addrs()
             .map_err(|e| e.to_string())?
+            .collect::<Vec<_>>();
+        if network::restricted() && addresses.iter().any(|addr| network::private(addr.ip())) {
+            return Err(format!(
+                "destination {:?} resolves to a private address",
+                host.0
+            ));
+        }
+        let sock = addresses
+            .into_iter()
             .find_map(|addr| {
                 TcpStream::connect_timeout(&addr, timeout.saturating_sub(start.elapsed())).ok()
             })
@@ -220,6 +230,12 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
             Policy::none()
         })
         .danger_accept_invalid_certs(cfg["skipTlsVerify"] == true);
+    if network::restricted() {
+        builder = builder.dns_resolver(Arc::new(network::PublicDns));
+        if cfg["followRedirects"] == true {
+            builder = builder.redirect(network::redirects())
+        }
+    }
     if let Some(path) = env::var_os("SSL_CERT_FILE")
         && let Ok(pem) = std::fs::read(path)
         && let Ok(certs) = reqwest::Certificate::from_pem_bundle(&pem)

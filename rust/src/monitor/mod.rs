@@ -8,6 +8,7 @@ mod adapters;
 mod delivery;
 mod events;
 mod mail;
+mod network;
 pub use events::Events;
 mod worker;
 pub use worker::start;

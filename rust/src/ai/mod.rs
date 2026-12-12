@@ -1,11 +1,8 @@
 use super::*;
 use plan::field as text;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+
 pub mod ingest;
-fn root() -> PathBuf {
-    PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".into()))
-}
 fn array(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
@@ -45,7 +42,7 @@ pub fn row(r: &telemetry::Row) -> telemetry::Result<Value> {
 fn payload(v: &Value) -> Option<Value> {
     let project = Uuid::parse_str(text(v, "projectId")).ok()?;
     let id = Uuid::parse_str(text(v, "id")).ok()?;
-    let data = std::fs::read(root().join(format!("ai-traces/{project}/{id}.json"))).ok()?;
+    let data = storage::read(format!("ai-traces/{project}/{id}.json")).ok()?;
     serde_json::from_slice(&data).ok()
 }
 fn one(app: &App, p: &str, c: &Call) -> Result {

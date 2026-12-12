@@ -1,6 +1,4 @@
 use super::*;
-use std::fs;
-use std::path::PathBuf;
 
 pub fn route(c: &Call) -> bool {
     matches!(
@@ -130,20 +128,15 @@ fn image(bytes: &[u8]) -> Result<&'static str> {
         Err(validation("The logo must be a PNG or JPEG image."))
     }
 }
-fn path(key: i64) -> PathBuf {
-    PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".into()))
-        .join(format!("statuspages/{key}/logo"))
+fn path(key: i64) -> String {
+    format!("statuspages/{key}/logo")
 }
 fn logo(db: &Connection, org: i64, key: i64, data: &[u8]) -> Result {
     if data.len() > 1 << 20 {
         return Err(validation("The logo must be 1MB or smaller."));
     }
     image(data)?;
-    let file = path(key);
-    fs::create_dir_all(file.parent().unwrap()).map_err(internal)?;
-    let temp = file.with_extension(Uuid::new_v4().to_string());
-    fs::write(&temp, data).map_err(internal)?;
-    fs::rename(temp, file).map_err(internal)?;
+    storage::write(path(key), data).map_err(internal)?;
     db.execute(
         "UPDATE status_pages SET logo_key=?,updated_at=? WHERE organization_id=? AND id=?",
         params![format!("statuspages/{key}/logo"), now(), org, key],
@@ -483,7 +476,8 @@ pub fn public(app: &App, c: &Call) -> Result<Response> {
         if !has_logo {
             return Err(err(404, "Logo not found"));
         }
-        let data = fs::read(path(number(&page, "id"))).map_err(|_| err(404, "Logo not found"))?;
+        let data =
+            storage::read(path(number(&page, "id"))).map_err(|_| err(404, "Logo not found"))?;
         return Ok((
             [
                 ("content-type", image(&data)?),

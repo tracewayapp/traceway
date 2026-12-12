@@ -6,7 +6,6 @@ use opentelemetry_proto::tonic::{
 };
 use prost::Message;
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
 
 type Fields = BTreeMap<String, String>;
 #[derive(Default, Deserialize)]
@@ -334,14 +333,7 @@ impl Batch<'_> {
         if !keep {
             return Ok(());
         }
-        let file =
-            PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".to_string()))
-                .join(&key);
-        let dir = file.parent().ok_or_else(invalid)?;
-        std::fs::create_dir_all(dir).map_err(internal)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(internal)?;
-        serde_json::to_writer(&mut tmp, &item).map_err(internal)?;
-        tmp.persist(file).map_err(internal)?;
+        storage::write(&key, &serde_json::to_vec(&item).map_err(internal)?).map_err(internal)?;
         self.db.execute("INSERT INTO session_recordings(id,project_id,exception_id,file_path,recorded_at,session_id,segment_index,ended_at)
             VALUES(?,?,?,?,?,?,?,?)",telemetry::params![Uuid::new_v4().to_string(),self.project,exception.to_string(),key,now(),session,item.segment_index,item.ended_at.map(stamp)])?;
         Ok(())

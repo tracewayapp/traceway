@@ -168,12 +168,13 @@ impl CallData<'_> {
         ]);
         let key = format!("ai-traces/{}/{}.json", self.project, self.uuid);
         if !input.is_empty() || !output.is_empty() {
-            let file = root().join(&key);
-            std::fs::create_dir_all(file.parent().unwrap()).map_err(internal)?;
-            let temp = file.with_extension(Uuid::new_v4().to_string());
-            std::fs::write(&temp, json!({"input":input,"output":output}).to_string())
-                .map_err(internal)?;
-            std::fs::rename(temp, file).map_err(internal)?;
+            storage::write(
+                &key,
+                json!({"input":input,"output":output})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .map_err(internal)?;
         }
         let (tool_count, names) = tools(output, &fields);
         let terms = self.matcher.scan(input, output);

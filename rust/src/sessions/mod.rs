@@ -146,9 +146,6 @@ fn segments(db: &telemetry::Connection, p: &str, id: &str) -> Result<Vec<Segment
     Ok(data)
 }
 fn playback(p: &str, segments: Vec<Segment>, cutoff: Time) -> Result {
-    let dir = std::path::PathBuf::from(
-        env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".to_string()),
-    );
     let mut result = json!({"events":[]});
     for segment in segments {
         let key = std::path::Path::new(&segment.path);
@@ -160,10 +157,10 @@ fn playback(p: &str, segments: Vec<Segment>, cutoff: Time) -> Result {
         {
             continue;
         }
-        let Ok(file) = std::fs::File::open(dir.join(key)) else {
+        let Ok(file) = storage::read(key) else {
             continue;
         };
-        let Ok(v) = serde_json::from_reader::<_, Value>(file) else {
+        let Ok(v) = serde_json::from_slice::<Value>(&file) else {
             continue;
         };
         for k in ["events", "logs", "actions"] {

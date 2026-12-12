@@ -5,16 +5,13 @@ use opentelemetry_proto::tonic::common::v1::KeyValue;
 use regex::Regex;
 use std::{
     collections::BTreeMap,
-    io::Write,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 
 type Ids = BTreeMap<String, String>;
 fn directory(project: &str) -> PathBuf {
-    PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".into()))
-        .join("sourcemaps")
-        .join(project)
+    PathBuf::new().join("sourcemaps").join(project)
 }
 fn normalize(s: &str) -> Option<String> {
     let s = s.trim();
@@ -34,12 +31,7 @@ fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
     normalize(&MARKER.captures(&tail)?[1])
 }
 fn write(file: &Path, bytes: &[u8]) -> Result<()> {
-    let dir = file.parent().ok_or_else(invalid)?;
-    std::fs::create_dir_all(dir).map_err(internal)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(internal)?;
-    tmp.write_all(bytes).map_err(internal)?;
-    tmp.persist(file).map_err(internal)?;
-    Ok(())
+    storage::write(file, bytes).map_err(internal)
 }
 pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Response> {
     if token.is_empty() {
@@ -209,7 +201,7 @@ pub fn resolve(project: &str, stack: &str, ids: Option<&Ids>, otel: bool) -> Str
             let alias = id.map(|id| format!("by-debug-id/{id}.js.map"));
             for candidate in alias.into_iter().chain([format!("{name}.map")]) {
                 let map = maps.entry(candidate.clone()).or_insert_with(|| {
-                    let bytes = std::fs::read(base.join(candidate)).ok()?;
+                    let bytes = storage::read(base.join(candidate)).ok()?;
                     sourcemap::decode_slice(&bytes).ok()
                 });
                 let Some(map) = map else { continue };
@@ -264,7 +256,7 @@ fn mapping(project: &str, build: &str) -> Option<PathBuf> {
         return None;
     }
     Some(
-        PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".into()))
+        PathBuf::new()
             .join("androidmappings")
             .join(project)
             .join(format!("{id}.txt")),
@@ -274,7 +266,9 @@ pub fn android(project: &str, build: &str, stack: &str) -> String {
     if build.is_empty() || !stack.lines().any(|l| l.trim_start().starts_with("at ")) {
         return stack.into();
     }
-    let Some(data) = mapping(project, build).and_then(|p| std::fs::read_to_string(p).ok()) else {
+    let Some(data) =
+        mapping(project, build).and_then(|p| String::from_utf8(storage::read(p).ok()?).ok())
+    else {
         return stack.into();
     };
     let mapper = proguard::ProguardMapper::from(data.as_str());

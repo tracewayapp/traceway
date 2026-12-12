@@ -1,6 +1,6 @@
 use super::*;
 use base64::Engine;
-use std::path::PathBuf;
+
 use subtle::ConstantTimeEq;
 
 pub fn remote() -> bool {
@@ -181,16 +181,8 @@ struct Report {
     screenshot_base64: String,
     output_tail: String,
 }
-fn directory() -> PathBuf {
-    env::var("STORAGE_PATH")
-        .unwrap_or_else(|_| "storage".to_owned())
-        .into()
-}
 fn save(key: String, bytes: &[u8]) {
-    let path = directory().join(&key);
-    if let Err(e) =
-        std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(path, bytes))
-    {
+    if let Err(e) = storage::write(key, bytes) {
         eprintln!("failed to save browser artifact: {e}");
     }
 }
@@ -210,7 +202,7 @@ pub fn artifact(project: &str, c: &Call) -> Result<Response> {
             },
         ));
     }
-    let data = std::fs::read(directory().join(key)).map_err(|_| {
+    let data = storage::read(key).map_err(|_| {
         err(
             404,
             if log {

@@ -37,6 +37,7 @@ mod setup;
 mod slo;
 mod spans;
 mod sso;
+mod storage;
 mod symbols;
 mod telemetry;
 mod tokens;
@@ -951,6 +952,7 @@ async fn handle(
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let secret = env::var("JWT_SECRET")?;
+    tokio::task::spawn_blocking(storage::init).await??;
     anyhow::ensure!(
         secret.len() >= 32
             && !matches!(

@@ -69,6 +69,15 @@ SYNTHETICS_ALLOW_PRIVATE_TARGETS=true # "false" rejects checks that resolve to p
 SYNTHETICS_PLAYWRIGHT_DIR=/opt/traceway-playwright   # Playwright harness dir (node_modules with pinned @playwright/test; docker/playwright/package.json pins the version)
 SYNTHETICS_SCREENSHOT_RETENTION_DAYS=30 # browser failure artifacts under STORAGE_PATH/synthetics/ (.png screenshots AND .log Playwright output tails — failed browser runs store both, referenced by screenshot_key/output_key on check_results, served via GET /api/synthetics/screenshot|output?key= with project prefix checks); local storage only, 0 disables the cleanup worker
 
+# Object storage
+STORAGE_TYPE=local                    # local or s3
+STORAGE_PATH=./storage                # root for local objects
+S3_BUCKET=                            # required for s3
+S3_REGION=                            # required for s3
+S3_ACCESS_KEY=                        # supply both credentials or use AWS credentials
+S3_SECRET_KEY=
+S3_ENDPOINT=                          # custom endpoint uses path-style requests
+
 # Retention (see "Data Retention" in AGENTS.md)
 SQLITE_RETENTION_DAYS=30              # 0 to disable; only applies in SQLite mode
 DUCKDB_RETENTION_DAYS=30              # telemetry TTL on the DuckDB backend; when set it wins over SQLITE_RETENTION_DAYS there, when unset SQLITE_RETENTION_DAYS applies as fallback; 0 to disable

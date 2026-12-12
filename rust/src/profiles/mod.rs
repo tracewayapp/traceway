@@ -144,12 +144,7 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
             Utc::now().format("%Y%m%d"),
             Uuid::new_v4()
         );
-        let path =
-            std::path::PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".into()))
-                .join(&key);
-        if let Err(e) =
-            std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(path, data))
-        {
+        if let Err(e) = storage::write(&key, data) {
             internal(e);
         }
     }

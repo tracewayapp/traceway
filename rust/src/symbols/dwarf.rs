@@ -34,7 +34,7 @@ fn architecture(input: &str) -> Option<String> {
     })
 }
 fn key(project: &str, id: &str, arch: Option<&str>) -> PathBuf {
-    let root = PathBuf::from(env::var("STORAGE_PATH").unwrap_or_else(|_| "storage".into()));
+    let root = PathBuf::new();
     match arch {
         Some(arch) => root
             .join("dartsymbols")
@@ -49,10 +49,7 @@ fn key(project: &str, id: &str, arch: Option<&str>) -> PathBuf {
 fn store(path: &Path, data: &[u8]) -> Result<()> {
     write(path, data)?;
     // The Go reader prefers its compiled index over the uploaded object after a restart.
-    match std::fs::remove_file(path.with_extension("tw")) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(internal(e)),
-        _ => Ok(()),
-    }
+    storage::delete(path.with_extension("tw")).map_err(internal)
 }
 fn slices(data: &[u8]) -> object::Result<Vec<&[u8]>> {
     if data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
@@ -273,7 +270,7 @@ pub fn resolve(project: &str, raw: &str, language: &str) -> String {
     for id in ids {
         if !id.is_empty()
             && (ios || arch.is_some())
-            && let Ok(data) = std::fs::read(key(project, &id, arch.as_deref()))
+            && let Ok(data) = storage::read(key(project, &id, arch.as_deref()))
         {
             lookup(&data, &id, ios, &mut frames);
         }

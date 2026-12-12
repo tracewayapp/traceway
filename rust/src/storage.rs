@@ -1,0 +1,129 @@
+use anyhow::{Context, Result, ensure};
+use reqwest::{
+    StatusCode,
+    blocking::{Client, RequestBuilder, Response},
+};
+use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+use std::{
+    env, fs,
+    io::{ErrorKind, Write},
+    path::{Component, Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
+
+struct S3 {
+    bucket: Bucket,
+    creds: Credentials,
+    client: Client,
+}
+static REMOTE: OnceLock<S3> = OnceLock::new();
+const VALIDITY: Duration = Duration::from_secs(60);
+
+fn setting(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|s| !s.is_empty())
+}
+fn root() -> PathBuf {
+    setting("STORAGE_PATH")
+        .unwrap_or_else(|| "storage".into())
+        .into()
+}
+pub fn init() -> Result<()> {
+    match setting("STORAGE_TYPE").as_deref() {
+        None | Some("local") => return Ok(fs::create_dir_all(root())?),
+        Some("s3") => {}
+        Some(v) => anyhow::bail!("unknown STORAGE_TYPE: {v}"),
+    }
+    let name = setting("S3_BUCKET").context("S3_BUCKET is required when STORAGE_TYPE=s3")?;
+    let region = setting("S3_REGION").context("S3_REGION is required when STORAGE_TYPE=s3")?;
+    let (url, style) = match setting("S3_ENDPOINT") {
+        Some(url) => (url, UrlStyle::Path),
+        None => (
+            format!("https://s3.{region}.amazonaws.com"),
+            UrlStyle::VirtualHost,
+        ),
+    };
+    let bucket = Bucket::new(url.parse()?, style, name, region)?;
+    let creds = match (setting("S3_ACCESS_KEY"), setting("S3_SECRET_KEY")) {
+        (Some(k), Some(s)) => Credentials::new(k, s),
+        _ => Credentials::from_env().context("missing S3 credentials")?,
+    };
+    let client = Client::builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    ensure!(
+        REMOTE
+            .set(S3 {
+                bucket,
+                creds,
+                client
+            })
+            .is_ok(),
+        "already configured S3"
+    );
+    Ok(())
+}
+
+fn checked(path: &Path) -> Result<&str> {
+    ensure!(
+        path.file_name().is_some() && path.components().all(|c| matches!(c, Component::Normal(_))),
+        "invalid object key"
+    );
+    path.to_str().context("invalid UTF-8 object key")
+}
+
+fn send(req: RequestBuilder, deleting: bool) -> Result<Response> {
+    let res = req.send().map_err(reqwest::Error::without_url)?;
+    let status = res.status();
+    ensure!(
+        status.is_success() || (deleting && status == StatusCode::NOT_FOUND),
+        "object storage returned {status}"
+    );
+    Ok(res)
+}
+
+pub fn read(key: impl AsRef<Path>) -> Result<Vec<u8>> {
+    let key = checked(key.as_ref())?;
+    if let Some(s) = REMOTE.get() {
+        let url = s.bucket.get_object(Some(&s.creds), key).sign(VALIDITY);
+        return Ok(send(s.client.get(url), false)?
+            .bytes()
+            .map_err(reqwest::Error::without_url)?
+            .to_vec());
+    }
+    Ok(fs::read(root().join(key))?)
+}
+pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
+    let key = checked(key.as_ref())?;
+    if let Some(s) = REMOTE.get() {
+        let url = s.bucket.put_object(Some(&s.creds), key).sign(VALIDITY);
+        send(
+            s.client
+                .put(url)
+                .header("Content-Type", "application/json")
+                .body(data.to_vec()),
+            false,
+        )?;
+    } else {
+        let file = root().join(key);
+        let dir = file.parent().context("missing object parent")?;
+        fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(data)?;
+        tmp.persist(file)?;
+    }
+    Ok(())
+}
+pub fn delete(key: impl AsRef<Path>) -> Result<()> {
+    let key = checked(key.as_ref())?;
+    if let Some(s) = REMOTE.get() {
+        let url = s.bucket.delete_object(Some(&s.creds), key).sign(VALIDITY);
+        send(s.client.delete(url), true)?;
+    } else if let Err(e) = fs::remove_file(root().join(key))
+        && e.kind() != ErrorKind::NotFound
+    {
+        return Err(e.into());
+    }
+    Ok(())
+}

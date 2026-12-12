@@ -262,7 +262,7 @@ impl Eval<'_> {
         match e {
             Expr::Paren(p) => return self.hist_eval(&p.expr, t),
             Expr::VectorSelector(v) => {
-                for (m, mut points) in self.hist_select(v, t, 300000, true)? {
+                for (m, mut points) in self.hist_select(v, t, self.window.lookback, true)? {
                     if let Some((_, h)) = points.pop() {
                         result.insert(m, h);
                     }

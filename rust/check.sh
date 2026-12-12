@@ -74,6 +74,8 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/status_pages.py
     python3 tests/charts.py
     python3 tests/distributions.py
+    python3 tests/prom_histogram.py
+    python3 tests/prom_metadata.py
     for client in "$reference" "$release"; do
         echo "Testing both CLI editions in $client"
         CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli.py

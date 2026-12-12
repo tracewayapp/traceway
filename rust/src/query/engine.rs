@@ -238,7 +238,7 @@ impl Eval<'_> {
     }
     fn instant(&mut self, v: &VectorSelector, t: i64, as_time: bool) -> Result<Vector> {
         Ok(self
-            .select(v, t, 300000, true)?
+            .select(v, t, self.window.lookback, true)?
             .into_iter()
             .map(|(mut labels, p)| {
                 let value = if as_time {
@@ -361,6 +361,8 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
                 .filter(|n| *n <= 63158400000)
                 .ok_or(validation("range too long"))?;
             let inner = Window {
+                lookback: w.lookback,
+                timeout: w.timeout,
                 start: modified_time(&s.at, &s.offset, w, w.start)? - range,
                 end: modified_time(&s.at, &s.offset, w, w.end)?,
                 step: w.step,
@@ -374,7 +376,7 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
                 .filter(|n| *n <= 63158400000)
                 .ok_or(validation("range too long"))?,
         )?,
-        Expr::VectorSelector(v) => extend(v, 300000)?,
+        Expr::VectorSelector(v) => extend(v, w.lookback)?,
         Expr::Aggregate(a) => {
             plan(&a.expr, w, bounds)?;
             if let Some(p) = &a.param {
@@ -421,7 +423,7 @@ pub(super) fn evaluate(
     filters: &Query,
 ) -> Result<(Series, hist::Histograms)> {
     let mut histograms = hist::Histograms::new();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + w.timeout;
     let log = logs.is_some();
     let source = match logs {
         Some(lines) => lines,

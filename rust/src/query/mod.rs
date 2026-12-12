@@ -95,6 +95,8 @@ fn matches(v: &VectorSelector, m: &Labels) -> bool {
 }
 
 struct Window {
+    lookback: i64,
+    timeout: Duration,
     start: i64,
     end: i64,
     step: i64,
@@ -152,9 +154,22 @@ fn execute(
 
 pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Result {
     let mut q = c.query.clone();
+    let mut selectors = c.selectors.clone();
     if c.form {
-        q.extend(url::form_urlencoded::parse(&c.body).into_owned());
+        for (k, v) in url::form_urlencoded::parse(&c.body).into_owned() {
+            if k == "match[]" {
+                selectors.push(v.clone())
+            }
+            q.insert(k, v);
+        }
     }
+    let limit = match get(&q, "limit") {
+        "" => 0,
+        raw if !log => raw
+            .parse::<usize>()
+            .map_err(|_| err(400, "limit must be a non-negative number"))?,
+        _ => 0,
+    };
     let instant = endpoint == "query";
     let now = Utc::now().timestamp_millis();
     let end = if instant {
@@ -176,7 +191,25 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
     if query.len() > 16384 {
         return Err(err(400, "query too long"));
     }
-    let success = |v: Value| Ok(json!({"status":"success","data":v}));
+    let success = |mut v: Value| {
+        let mut reply = json!({"status":"success"});
+        let rows = if v.is_array() {
+            v.as_array_mut()
+        } else if matches!(v["resultType"].as_str(), Some("matrix" | "vector")) {
+            v.get_mut("result").and_then(Value::as_array_mut)
+        } else {
+            None
+        };
+        if let Some(rows) = rows
+            && limit > 0
+            && rows.len() > limit
+        {
+            rows.truncate(limit);
+            reply["warnings"] = json!(["results truncated due to limit"]);
+        }
+        reply["data"] = v;
+        Ok(reply)
+    };
     if c.method == "POST"
         && !matches!(
             endpoint,
@@ -203,11 +236,26 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         "query_exemplars" if !log => return success(json!([])),
         "format_query" if !log => return success(json!(parse_expr(query)?.to_string())),
         "metadata" if !log => {
-            let metadata: BTreeMap<_, _> = metrics::registry(app, project)?
-                .into_iter()
-                .filter(|(k, _)| q.get("metric").is_none_or(|m| m == k))
-                .map(|(k, (ty, unit))| (k, json!([{"type":ty,"unit":unit,"help":""}])))
-                .collect();
+            let mut metadata=app.db()?.prepare_cached("SELECT name,metric_type,COALESCE(unit,''),COALESCE(description,'') FROM metric_registry WHERE project_id=?")?.query_map([project],|r|{
+                let ty:String=r.get(1)?;
+                let ty=match ty.as_str(){"histogram"|"gauge"|"counter"=>ty.as_str(),_=>"unknown"};
+                Ok((r.get::<_,String>(0)?,json!([{"type":ty,"unit":r.get::<_,String>(2)?,"help":r.get::<_,String>(3)?}])))
+            })?.collect::<rusqlite::Result<BTreeMap<_,_>>>()?;
+            let name = get(&q, "metric");
+            if !name.is_empty() {
+                let found = metadata.remove(name).or_else(|| {
+                    metadata
+                        .iter()
+                        .find(|(k, _)| escaped(k) == name)
+                        .map(|(_, v)| v.clone())
+                });
+                metadata.clear();
+                if let Some(v) = found {
+                    metadata.insert(name.to_owned(), v);
+                }
+            } else if limit > 0 {
+                metadata = metadata.into_iter().take(limit).collect()
+            }
             return success(json!(metadata));
         }
         "query" | "query_range" => {}
@@ -217,14 +265,30 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
     }
     let db = app.store()?;
     if !matches!(endpoint, "query" | "query_range") {
-        if endpoint == "series" && !log && !q.contains_key("match[]") {
-            return Err(err(400, "match[] is required"));
+        if end < start {
+            return Err(err(400, "end timestamp must not be before start time"));
         }
-        let selector = q.get("match[]").map(|s| selector(s)).transpose()?;
+        let start = start.max(end.saturating_sub(63158400000));
+        if !log && selectors.len() > 100 {
+            return Err(err(
+                400,
+                &format!(
+                    "{} match[] selectors were sent; send at most 100",
+                    selectors.len()
+                ),
+            ));
+        }
+        if endpoint == "series" && !log && selectors.is_empty() {
+            return Err(err(400, "no match[] parameter provided"));
+        }
+        let selectors = selectors
+            .iter()
+            .map(|s| selector(s))
+            .collect::<Result<Vec<_>>>()?;
         let mut sets = BTreeSet::new();
         let mut vals = BTreeSet::new();
         let mut visit = |labels: Labels, full: &Labels| {
-            if selector.as_ref().is_some_and(|s| !matches(s, full)) {
+            if !selectors.is_empty() && !selectors.iter().any(|s| matches(s, full)) {
                 return;
             }
             match endpoint {
@@ -291,7 +355,21 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
     } else {
         return Err(err(400, "step is required"));
     };
-    let w = Window { start, end, step };
+    let lookback = match get(&q, "lookback_delta") {
+        "" | "0" | "0s" => 300000,
+        raw => duration(raw)?,
+    };
+    let timeout = match get(&q, "timeout") {
+        "" => Duration::from_secs(30),
+        raw => Duration::from_millis(duration(raw)?.min(30000) as u64),
+    };
+    let w = Window {
+        start,
+        end,
+        step,
+        lookback,
+        timeout,
+    };
     if !log {
         let expr = parse_expr(query)?;
         if let Expr::StringLiteral(s) = &expr
@@ -351,6 +429,8 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     } = options;
     let step = minutes * 60000;
     let w = Window {
+        lookback: 300000,
+        timeout: Duration::from_secs(30),
         start: if instant {
             to
         } else {

@@ -222,6 +222,7 @@ struct Call {
     path: String,
     query: Query,
     tags: Vec<String>,
+    selectors: Vec<String>,
     visitor_filters: Vec<String>,
     timeframes: usize,
     token: String,
@@ -811,6 +812,10 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .count(),
         visitor_filters: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .filter(|(k, _)| k == "filter")
+            .map(|(_, v)| v.into_owned())
+            .collect(),
+        selectors: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "match[]")
             .map(|(_, v)| v.into_owned())
             .collect(),
         tags: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())

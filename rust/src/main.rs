@@ -3,7 +3,9 @@ compile_error!("choose one telemetry backend");
 mod account;
 mod admission;
 mod auth;
+mod dashboards;
 mod device;
+mod documents;
 mod filters;
 mod fingerprint;
 mod groups;
@@ -180,6 +182,7 @@ struct Call {
     method: String,
     path: String,
     query: Query,
+    tags: Vec<String>,
     token: String,
     body: Vec<u8>,
     gzip: bool,
@@ -203,6 +206,13 @@ impl Call {
                     | "notification-channels"
             )
         );
+        let resource = self.path.split('/').next().unwrap_or_default();
+        let created = created
+            || (route.0 == "POST"
+                && matches!(
+                    resource,
+                    "post-mortems" | "dashboards" | "dashboard-templates"
+                ));
         let value = match route {
             ("GET", "has-organizations") => {
                 json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
@@ -251,6 +261,22 @@ impl Call {
                     _ => {
                         let project = account::access(app, self, user.id)?;
                         match route {
+                            _ if matches!(
+                                resource,
+                                "dashboards"
+                                    | "dashboard-templates"
+                                    | "starred-widgets"
+                                    | "post-mortems"
+                            ) =>
+                            {
+                                documents::handle(
+                                    app,
+                                    self,
+                                    &project,
+                                    &user,
+                                    if created { 201 } else { 200 },
+                                )?
+                            }
                             ("GET", "synthetics/output" | "synthetics/screenshot") => {
                                 return monitor::runner::artifact(&project.id, self);
                             }
@@ -486,6 +512,10 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         ip,
         method: parts.method.to_string(),
         path: path.into(),
+        tags: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "tag")
+            .map(|(_, v)| v.into_owned())
+            .collect(),
         query: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .into_owned()
             .collect(),

@@ -1,0 +1,219 @@
+use super::*;
+use account::Project;
+
+pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
+    let path = c.path.split('/').collect::<Vec<_>>();
+    match (c.method.as_str(), path.as_slice()) {
+        ("POST", ["post-mortems"]) => Some(("post-mortems", true)),
+        ("PUT", ["post-mortems", _]) => Some(("post-mortems/:id", true)),
+        ("POST", ["dashboards", "import"]) => Some(("dashboards/import", true)),
+        ("GET", ["dashboards" | "dashboard-templates" | "post-mortems"])
+        | ("GET", ["dashboards", "library" | "starred"])
+        | ("GET", ["post-mortems", _] | ["post-mortems", _, "activity"]) => Some(("", false)),
+        ("GET", ["dashboards", id] | ["dashboards", id, "export"]) if id.parse::<i64>().is_ok() => {
+            Some(("", false))
+        }
+        _ => None,
+    }
+}
+pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity, success: u16) -> Result {
+    let run = || {
+        let mut db = app.db()?;
+        let tx = db.transaction()?;
+        let parts = c.path.split('/').collect::<Vec<_>>();
+        let output = if parts[0] == "post-mortems" {
+            post_mortem(&tx, c, p, user.id, &parts[1..])?
+        } else {
+            dashboards::handle(&tx, c, p, user, &parts)?
+        };
+        tx.commit()?;
+        Ok(output)
+    };
+    if agent(c).is_some_and(|(_, write)| write) {
+        account::agent_write(app, c, p, user, success, run)
+    } else {
+        run()
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Edit {
+    title: String,
+    content_md: String,
+    tags: Option<Vec<String>>,
+    incident_id: Option<i64>,
+    expected_updated_at: Option<DateTime<Utc>>,
+}
+fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]) -> Result {
+    let id = parts
+        .first()
+        .map(|s| s.parse::<i64>().map_err(|_| invalid()))
+        .transpose()?;
+    let method = c.method.as_str();
+    if method != "GET" && p.readonly {
+        return Err(err(403, "Access denied"));
+    }
+    if method == "PUT"
+        && let Some(i) = id
+    {
+        db.execute(
+            "UPDATE post_mortems SET id=id WHERE id=? AND project_id=?",
+            params![i, p.id],
+        )?;
+    }
+    let missing = || err(404, "Post-mortem not found");
+    let load = |id: Option<i64>| -> Result<Vec<Value>> {
+        let mut sql=String::from("SELECT m.id,m.title,m.content_md,m.tags,m.incident_id,m.created_by,m.updated_by,m.created_at,m.updated_at,u.name,v.name
+        FROM post_mortems m LEFT JOIN users u ON m.created_by=u.id LEFT JOIN users v ON m.updated_by=v.id WHERE m.project_id=?");
+        if let Some(i) = id {
+            sql.push_str(&format!(" AND m.id={i}"))
+        }
+        sql.push_str(" ORDER BY m.updated_at DESC,m.id DESC");
+        Ok(db.prepare(&sql)?.query_map([&p.id],|r|{
+            let tags:Vec<String>=serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
+            Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":p.org,"projectId":p.id,"title":r.get::<_,String>(1)?,"contentMd":r.get::<_,String>(2)?,"tags":tags,"incidentId":r.get::<_,Option<i64>>(4)?,"createdBy":r.get::<_,Option<i64>>(5)?,"updatedBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"updatedAt":display_date(r.get(8)?),"createdByName":r.get::<_,Option<String>>(9)?,"updatedByName":r.get::<_,Option<String>>(10)?}))
+        })?.collect::<rusqlite::Result<_>>()?)
+    };
+    if method == "GET" && id.is_none() {
+        let param = |name, default| {
+            get(&c.query, name)
+                .parse::<usize>()
+                .ok()
+                .filter(|v| *v > 0)
+                .unwrap_or(default)
+        };
+        let page = groups::Page {
+            page: param("page", 1),
+            page_size: param("pageSize", 25).min(100),
+        };
+        let search = get(&c.query, "search").trim().to_lowercase();
+        let tags = c
+            .tags
+            .iter()
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        let mut rows = load(None)?;
+        rows.retain(|d| {
+            ["title", "contentMd", "tags"]
+                .iter()
+                .any(|k| d[k].to_string().to_lowercase().contains(&search))
+                && tags.iter().all(|t| {
+                    d["tags"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|s| s == t))
+                })
+        });
+        let pagination = page.response(rows.len());
+        let data = rows
+            .into_iter()
+            .skip(page.offset()?)
+            .take(page.page_size)
+            .map(|mut row| {
+                row.as_object_mut().unwrap().remove("contentMd");
+                row
+            })
+            .collect::<Vec<_>>();
+        return Ok(json!({"data":data,"pagination":pagination}));
+    }
+    let mut previous = Value::Null;
+    if let Some(i) = id {
+        previous = load(id)?.pop().ok_or_else(missing)?;
+        match (method, parts) {
+            ("GET", [_]) => return Ok(previous),
+            ("GET", [_, "activity"]) => {
+                let events=db.prepare("SELECT e.id,e.user_id,e.action,e.changes,e.created_at,u.name FROM post_mortem_events e LEFT JOIN users u ON u.id=e.user_id WHERE e.post_mortem_id=? ORDER BY e.id DESC")?.query_map([i],|r|{
+                    let changes:Vec<String>=serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
+                    Ok(json!({"id":r.get::<_,i64>(0)?,"postMortemId":i,"userId":r.get::<_,Option<i64>>(1)?,"action":r.get::<_,String>(2)?,"changes":changes,"createdAt":display_date(r.get(4)?),"userName":r.get::<_,Option<String>>(5)?}))
+                })?.collect::<rusqlite::Result<Vec<_>>>()?;
+                return Ok(json!({"events":events}));
+            }
+            ("DELETE", [_]) => {
+                db.execute(
+                    "DELETE FROM post_mortems WHERE project_id=? AND id=?",
+                    params![p.id, i],
+                )?;
+                return Ok(json!({"deleted":true}));
+            }
+            ("PUT", [_]) => {}
+            _ => return Err(missing()),
+        }
+    } else if method != "POST" {
+        return Err(missing());
+    }
+    let edit: Edit = parse(&c.body)?;
+    let title = edit.title.trim();
+    if title.is_empty() {
+        return Err(validation("Title is required."));
+    }
+    if title.chars().count() > 200 {
+        return Err(validation("Title must be 200 characters or fewer."));
+    }
+    if edit.content_md.len() > 200 * 1024 {
+        return Err(validation("Content must be 200KB or smaller."));
+    }
+    let mut tags = vec![];
+    for t in edit.tags.unwrap_or_default() {
+        let tag = t.trim().to_lowercase();
+        if tag.chars().count() > 50 {
+            return Err(validation("Tags must be 50 characters or fewer."));
+        }
+        if !tag.is_empty() && !tags.contains(&tag) {
+            tags.push(tag)
+        }
+    }
+    if tags.len() > 20 {
+        return Err(validation("A post-mortem can have at most 20 tags."));
+    }
+    if id.is_some()
+        && let Some(expected) = edit.expected_updated_at
+        && date(previous["updatedAt"].as_str().ok_or_else(invalid)?)? != expected
+    {
+        return Err(err(
+            409,
+            "This post-mortem has changed since you opened it. Reload and try again.",
+        ));
+    }
+    if let Some(link) = edit.incident_id {
+        if !db.prepare("SELECT 1 FROM check_incidents i LEFT JOIN status_pages s ON i.status_page_id=s.id WHERE i.id=? AND (i.project_id=? OR (i.project_id IS NULL AND s.organization_id=?))")?.exists(params![link,p.id,p.org])?{
+            return Err(validation("Incident is not available for this project."))
+        }
+        if db
+            .prepare("SELECT 1 FROM post_mortems WHERE incident_id=? AND id<>?")?
+            .exists([link, id.unwrap_or(-1)])?
+        {
+            return Err(validation("This incident already has a post-mortem."));
+        }
+    }
+    let mut changes = vec![];
+    let time = now();
+    let tags = json!(tags);
+    let (key, action) = if let Some(i) = id {
+        for (field, change, value) in [
+            ("title", "title", json!(title)),
+            ("contentMd", "content", json!(edit.content_md)),
+            ("tags", "tags", tags.clone()),
+            ("incidentId", "incident link", json!(edit.incident_id)),
+        ] {
+            if previous[field] != value {
+                changes.push(change)
+            }
+        }
+        if changes.is_empty() {
+            return Ok(previous);
+        }
+        db.execute("UPDATE post_mortems SET title=?,content_md=?,tags=?,incident_id=?,updated_by=?,updated_at=? WHERE id=? AND project_id=?",params![title,edit.content_md,tags.to_string(),edit.incident_id,user,time,i,p.id])?;
+        (i, "updated")
+    } else {
+        (db.query_row("INSERT INTO post_mortems(organization_id,project_id,title,content_md,tags,incident_id,created_by,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id",params![p.org,p.id,title,edit.content_md,tags.to_string(),edit.incident_id,user,user,time,time],|r|r.get(0))?,"created")
+    };
+    db.execute("INSERT INTO post_mortem_events(post_mortem_id,user_id,action,changes,created_at) VALUES(?,?,?,?,?)",params![key,user,action,json!(changes).to_string(),time])?;
+    let mut row = load(Some(key))?.pop().ok_or_else(missing)?;
+    if id.is_none() {
+        for k in ["createdByName", "updatedByName"] {
+            row.as_object_mut().unwrap().remove(k);
+        }
+    }
+    Ok(row)
+}

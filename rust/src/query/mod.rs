@@ -325,22 +325,7 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         end: to,
         step,
     };
-    let mut text = query.to_string();
-    for (name, ms) in [
-        ("__rate_interval", step.max(60000) * 4),
-        ("__interval", step),
-        ("__range", to - from),
-    ] {
-        for (suffix, val) in [
-            ("_ms", ms.to_string()),
-            ("_s", (ms / 1000).to_string()),
-            ("", format!("{}s", ms / 1000)),
-        ] {
-            text = text
-                .replace(&format!("${{{name}{suffix}}}"), &val)
-                .replace(&format!("${name}{suffix}"), &val);
-        }
-    }
+    let text = expand(query, step, to - from);
     let (data, _) = execute(db, id, &text, log, &w, filters)
         .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
     let mut series = BTreeMap::new();
@@ -367,4 +352,37 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         }
     }
     Ok(json!({"name":query,"unit":"","series":series}))
+}
+
+fn expand(query: &str, step: i64, range: i64) -> String {
+    let mut text = query.to_string();
+    for (name, ms) in [
+        ("__rate_interval", step.max(60000) * 4),
+        ("__interval", step),
+        ("__range", range),
+    ] {
+        for (suffix, val) in [
+            ("_ms", ms.to_string()),
+            ("_s", (ms / 1000).to_string()),
+            ("", format!("{}s", ms / 1000)),
+        ] {
+            text = text
+                .replace(&format!("${{{name}{suffix}}}"), &val)
+                .replace(&format!("${name}{suffix}"), &val);
+        }
+    }
+    text
+}
+pub fn validate_widget(query: &str) -> Result<()> {
+    if query.len() > 16384 {
+        return Err(validation("query too long"));
+    }
+    let expr = parse_expr(&expand(query, 60000, 3600000)).map_err(|e| validation(&e.1))?;
+    if matches!(
+        expr,
+        Expr::StringLiteral(_) | Expr::MatrixSelector(_) | Expr::Subquery(_)
+    ) {
+        return Err(validation("Expected an instant vector or scalar"));
+    }
+    Ok(())
 }

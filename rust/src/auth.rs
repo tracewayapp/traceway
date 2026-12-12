@@ -69,7 +69,10 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
         }
     };
     if user.kind != "session" {
-        if let Some((_, _, _, write)) = monitor::route(c) {
+        if let Some(write) = monitor::route(c)
+            .map(|r| r.3)
+            .or_else(|| documents::agent(c).map(|r| r.1))
+        {
             if !write || user.scope == "traceway:write" {
                 return Ok(user);
             }
@@ -236,7 +239,7 @@ pub fn login(app: &App, c: &Call) -> Result {
             ));
         }
         if !input.project_name.is_empty() {
-            account::insert_project(&tx, org, &input.project_name, &input.framework, 400)?;
+            account::insert_project(&tx, org, &input.project_name, &input.framework, id, 400)?;
         }
         id
     } else {

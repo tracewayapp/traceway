@@ -79,6 +79,7 @@ pub fn insert_project(
     org: i64,
     name: &str,
     framework: &str,
+    user: i64,
     code: u16,
 ) -> Result<String> {
     if !FRAMEWORKS.split(", ").any(|s| s == framework) {
@@ -95,6 +96,7 @@ pub fn insert_project(
     .then(|| Uuid::new_v4().simple().to_string());
     db.execute(r#"INSERT INTO projects(id,name,framework,token,organization_id,source_map_token,created_at,drop_healthy_healthchecks,healthcheck_paths,profile_label_allowlist,ai_flagged_terms,ai_flagged_languages)
         VALUES(?,?,?,?,?,?,?,true,'[]','[]','[]','["en"]')"#,params![id,name,framework,Uuid::new_v4().simple().to_string(),org,source,now()])?;
+    dashboards::populate(db, org, user, &id, name, framework)?;
     Ok(id)
 }
 pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
@@ -130,7 +132,7 @@ pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
     if !tx.prepare_cached("SELECT 1 FROM organization_users WHERE user_id=? AND organization_id=? AND role!='readonly'")?.exists([user,org])?{
         return Err(err(403,"You don't have permission to create projects in this organization"))
     }
-    let id = insert_project(&tx, org, &req.name, &req.framework, 422)?;
+    let id = insert_project(&tx, org, &req.name, &req.framework, user, 422)?;
     let mut row = projects(&tx, user, &app.url)?
         .into_iter()
         .find(|r| r["id"] == id)
@@ -263,7 +265,9 @@ pub fn agent_write(
     let result = write();
     if agent {
         let path = format!("/api/{}", c.path);
-        let route = if let Some((base, id, action, _)) = monitor::route(c)
+        let route = if let Some((route, true)) = documents::agent(c) {
+            format!("/api/{route}")
+        } else if let Some((base, id, action, _)) = monitor::route(c)
             && id > 0
         {
             format!(

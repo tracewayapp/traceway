@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import secrets
+import sqlite3
+import json
 import tempfile
 import time
 import unittest
@@ -58,6 +60,26 @@ projects: [{name: Shop, token: aaaaaaabbbbbbbbb}]
                     self.fail('accepted invalid bootstrap')
         with self.run_server() as c:
             c.register()
+
+    def test_compaction(self):
+        with self.run_server() as c:
+            c.register()
+            project = c.project
+        hour = (AT // 3600 - 20)*3600
+        with sqlite3.connect(self.home/'traceway_telemetry.db') as db:
+            for minute in [1,2]:
+                db.execute("INSERT INTO metric_histograms(project_id,name,recorded_at,cnt,total,min_val,max_val,buckets,weight_squares) VALUES(?, 'delay', ?, 1, 1, 1, 1, ?, 1)",
+                           (project,iso(hour+minute*60),'{"0":1}'))
+        with self.run_server(SQLITE_RETENTION_DAYS='0'):
+            for _ in range(50):
+                with sqlite3.connect(self.home/'traceway_telemetry.db') as db:
+                    rows = db.execute("SELECT grain_seconds,cnt,total,weight_squares,buckets FROM metric_histograms").fetchall()
+                if len(rows)==1:
+                    break
+                time.sleep(.1)
+            self.assertEqual(len(rows),1)
+            self.assertEqual(rows[0][:4],(3600,2,2,2))
+            self.assertEqual(json.loads(rows[0][4]),{'0':2})
 
     def test_cleanup(self):
         with self.run_server() as c:

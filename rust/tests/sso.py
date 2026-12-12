@@ -4,6 +4,7 @@ import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from threading import Thread
 import time
 import unittest
@@ -75,6 +76,10 @@ class Sso(unittest.TestCase):
         self.assertEqual(callback().path,'/login')
         args = parse_qs(result.fragment)
         self.assertEqual(args['needsSetup'],['true'])
+        if report := os.getenv("TEST_ROUTE_FILE"):
+            with open(report, "a") as out:
+                print("GET /auth/start/oidc", file=out)
+                print("GET /auth/callback/oidc", file=out)
         c.token = args['token'][0]
         return c
 

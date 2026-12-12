@@ -33,6 +33,7 @@ mod sessions;
 mod setup;
 mod slo;
 mod spans;
+mod sso;
 mod symbols;
 mod telemetry;
 mod tokens;
@@ -158,6 +159,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    providers: Vec<sso::Provider>,
     health: overview::Health,
     slo_publish: Mutex<()>,
     slo_wake: std::sync::mpsc::SyncSender<()>,
@@ -197,6 +199,7 @@ impl App {
     }
 }
 struct Call {
+    sso_cookie: String,
     host: String,
     ip: IpAddr,
     ingest_project: Option<(String, bool)>,
@@ -223,6 +226,8 @@ impl Call {
                 "POST",
                 "register"
                     | "oauth/register"
+                    | "auth/finish-setup"
+                    | "organizations"
                     | "setup-tokens"
                     | "projects/batch"
                     | "projects"
@@ -264,6 +269,31 @@ impl Call {
             ("POST", "otel/v1/opamp") => return sdk::poll(app, self),
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
+            }
+            ("GET", "auth/providers") => sso::list(app),
+            ("GET", path)
+                if path.starts_with("auth/start/") || path.starts_with("auth/callback/") =>
+            {
+                app.limit(
+                    self.ip,
+                    if path.starts_with("auth/start/") {
+                        "sso-start"
+                    } else {
+                        "sso-callback"
+                    },
+                    20,
+                )?;
+                return sso::browser(app, self);
+            }
+            (_, path)
+                if (matches!(path, "login" | "register" | "forgot-password")
+                    || path.starts_with("password-reset/"))
+                    && !sso::password_enabled() =>
+            {
+                return Err(err(
+                    403,
+                    "Password login is disabled. Please use SSO to sign in.",
+                ));
             }
             ("GET", "health/deep") => return overview::health(app, self),
             ("GET", "has-organizations") => {
@@ -337,6 +367,9 @@ impl Call {
                     }
                     ("GET", "projects") => {
                         Value::Array(account::projects(&*app.db()?, user.id, &app.url)?)
+                    }
+                    ("POST", "auth/finish-setup" | "organizations") => {
+                        sso::create(app, self, user.id)?
                     }
                     ("GET", "me/login-bundle") => account::bundle(&*app.db()?, user.id, &app.url)?,
                     ("GET", "me/preferences")
@@ -736,6 +769,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         permit = Some(app.gate.acquire().await?);
     }
     let call = Call {
+        sso_cookie: header("cookie")
+            .split(';')
+            .find_map(|s| s.trim().strip_prefix("tw_sso="))
+            .unwrap_or_default()
+            .into(),
         host: header("host").into(),
         ingest_project,
         ip,
@@ -916,6 +954,7 @@ async fn main() -> anyhow::Result<()> {
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let app = App {
+        providers: tokio::task::spawn_blocking(sso::providers).await?,
         health: overview::Health::default(),
         slo_publish: Mutex::default(),
         slo_wake,

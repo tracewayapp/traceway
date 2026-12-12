@@ -4,6 +4,7 @@ use account::Project;
 use serde::Serialize;
 use std::collections::HashSet;
 
+mod grafana;
 mod widgets;
 #[cfg(feature = "pgch")]
 use remote::Row;
@@ -71,6 +72,7 @@ struct Input {
     definition: Option<Definition>,
     apply_to_project_ids: Option<Vec<Uuid>>,
     project_ids: Option<Vec<Uuid>>,
+    grafana: Value,
     mode: String,
     data: Value,
 }
@@ -467,7 +469,10 @@ pub fn handle(
             board.apply(db, user, &projects(&req.project_ids, p), false)?;
             return Ok(board.summary());
         }
-        ("POST", ["dashboards"] | ["dashboards", "import"]) => {
+        (
+            "POST",
+            ["dashboards"] | ["dashboards", "import", "grafana"] | ["dashboards", "import"],
+        ) => {
             let req = input()?;
             if identity.kind != "session"
                 && (req.organization_id.is_some() || req.apply_to_project_ids.is_some())
@@ -482,6 +487,9 @@ pub fn handle(
                 .ok_or_else(|| validation("An organization is required."))?;
             org_role(db, org, user, true)?;
             let ids = projects(&req.apply_to_project_ids, p);
+            if parts.len() == 3 {
+                return grafana::convert(db, user, org, &ids, &req.grafana);
+            }
             if parts.len() == 2 {
                 return import(db, org, user, req, &ids);
             }

@@ -270,6 +270,9 @@ impl Call {
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
             }
+            ("GET", path) if path == "email-preview" || path.starts_with("email-preview/") => {
+                return monitor::mail::preview(self);
+            }
             ("GET", "auth/providers") => sso::list(app),
             ("GET", path)
                 if path.starts_with("auth/start/") || path.starts_with("auth/callback/") =>

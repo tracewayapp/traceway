@@ -43,6 +43,7 @@ fn template(name: &str) -> String {
         };
     }
     let html = match name {
+        "ai_flagged" => source!("ai_flagged"),
         "invitation" => source!("invitation"),
         "password_reset" => source!("password_reset"),
         "page" => source!("page"),
@@ -71,6 +72,8 @@ fn template(name: &str) -> String {
             output.push_str(&format!("{{% for item in {field} %}}"));
         } else if tag == "end" {
             output.push_str(ends.pop().expect("unmatched template end"));
+        } else if tag == "." {
+            output.push_str("{{ item }}");
         } else if matches!(tag, ".Label" | ".Value") {
             output.push_str(&format!("{{{{item{tag}}}}}"));
         } else {
@@ -168,4 +171,137 @@ mod tests {
                 .unwrap();
         }
     }
+}
+pub fn preview(c: &Call) -> Result<Response> {
+    if env::var("EMAIL_PREVIEW_ENABLED").as_deref() != Ok("true") {
+        return Err(err(404, ""));
+    }
+    let cases = [
+        (
+            "ai_flagged",
+            "WARNING",
+            "[Acme Production] AI conversation flagged: password, ssn",
+            "/ai-traces/conversations",
+            "AI content review",
+        ),
+        (
+            "alert",
+            "WARNING",
+            "[Acme Production] P95 latency 2480ms on GET /api/users/:id",
+            "/endpoints",
+            "Latency watch",
+        ),
+        (
+            "check_down",
+            "CRITICAL",
+            "[Acme Production] Check \"Checkout API\" is down",
+            "/monitors/7",
+            "Monitor alerts",
+        ),
+        (
+            "check_recovered",
+            "INFO",
+            "[Acme Production] Check \"Checkout API\" recovered",
+            "/monitors/7",
+            "Monitor alerts",
+        ),
+        (
+            "error_regression",
+            "CRITICAL",
+            "[Acme Production] Resolved error reappeared: *fmt.wrapError",
+            "/issues/9c7bc73da37328f2",
+            "Critical errors",
+        ),
+        (
+            "invitation",
+            "",
+            "Join Acme Inc on Traceway",
+            "/accept-invitation?token=sample",
+            "",
+        ),
+        (
+            "new_error",
+            "CRITICAL",
+            "[Acme Production] New error: *fmt.wrapError",
+            "/issues/9c7bc73da37328f2",
+            "Critical errors",
+        ),
+        (
+            "page",
+            "CRITICAL",
+            "[Page] [Acme Production] New error: *fmt.wrapError",
+            "/ack/twk_sample",
+            "",
+        ),
+        (
+            "password_reset",
+            "",
+            "Reset your password",
+            "/reset-password?token=sample",
+            "",
+        ),
+        ("test", "INFO", "Traceway Test Notification", "", ""),
+    ];
+    let name = c.path.strip_prefix("email-preview/").unwrap_or_default();
+    let mut list = String::from(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Traceway email previews</title></head><body><h1>Email previews</h1><ul>",
+    );
+    for (key, badge, title, path, rule) in cases {
+        let subject = match key {
+            "invitation" => "You've been invited to join Acme Inc on Traceway".to_owned(),
+            "password_reset" => "Reset your Traceway password".to_owned(),
+            _ => format!("[{badge}] {title}"),
+        };
+        if name.is_empty() {
+            list += &format!(
+                "<li><a href=\"/api/email-preview/{key}\">{key}</a> <code>{subject}</code></li>"
+            );
+            continue;
+        }
+        if key != name {
+            continue;
+        }
+        if get(&c.query, "format") == "text" {
+            return Ok(format!("Subject: {subject}\n\n").into_response());
+        }
+        let mut engine = Environment::new();
+        engine.set_auto_escape_callback(|_| AutoEscape::Html);
+        let color = match badge {
+            "CRITICAL" => "#cf222e",
+            "WARNING" => "#9a6700",
+            _ => "#0969da",
+        };
+        let footer=match key{
+            "password_reset"=>"This link expires in 1 hour. If you did not ask for a reset, you can safely ignore this email and your password stays unchanged.".to_owned(),
+            "invitation"=>"This invitation expires in 7 days. If you did not expect it, you can safely ignore this email.".to_owned(),
+            _ if rule.is_empty()=>String::new(),
+            _=>format!("You are receiving this because the notification rule {rule:?} fired.")
+        };
+        let project = "Acme Production";
+        let stack = "runtime error: invalid memory address or nil pointer dereference\n\tgithub.com/acme/api/handlers.(*UserHandler).Get\n\t\t/app/handlers/user.go:142";
+        let data = json!({"InviterName":"Dana Whitfield","OrgName":"Acme Inc",
+        "Test":{"Target":"notification channel"},
+        "Check":{"ProjectName":project,"CheckName":"Checkout API","ConsecutiveFailures":3,"LastError":"dial tcp 10.0.0.4:443: i/o timeout"},
+        "Alert":{"ProjectName":project,"ScopeLabel":"Endpoint","Scope":"GET /api/users/:id","Observed":"P95 2480ms","Threshold":"800ms","WindowMins":15,"Headline":"The P95 latency for GET /api/users/:id has reached 2480ms over the last 15 minutes (threshold: 800ms)."},
+        "Flagged":{"ProjectName":project,"ConversationId":"conv_7f21ac","UserId":"8412","Terms":["password","ssn"]},
+        "Page":{"BodyText":format!("A new error has been detected: *fmt.wrapError\n\nException ID: 01930f8c-2b1a-7f3e-9c4d-5a6b7c8d9e0f\nHash: 9c7bc73da37328f2\nEndpoint: GET /api/users/:id\n\nStack trace:\n{stack}"),"RuleName":"Critical errors","EventCount":4},
+        "Exception":{"ProjectName":project,"ErrorType":"*fmt.wrapError","ExceptionId":"01930f8c-2b1a-7f3e-9c4d-5a6b7c8d9e0f","Hash":"9c7bc73da37328f2","OccurredAt":"2026-08-24 09:41:12 UTC","AppVersion":"1.9.19","ServerName":"api-blue-3","TraceLabel":"Endpoint","TraceName":"GET /api/users/:id","Attributes":[{"Label":"tenant","Value":"acme-prod"},{"Label":"user_id","Value":"8412"}],"StackTrace":format!("{stack}\n\tgithub.com/acme/api/store.(*Users).ByID\n\t\t/app/store/users.go:88")}});
+        let url = if path.is_empty() {
+            String::new()
+        } else {
+            format!("https://traceway.example.com{path}")
+        };
+        let base = env::var("APP_BASE_URL").unwrap_or_default();
+        let html=engine.render_str(&template(name),json!({"Title":title,"Badge":badge,"BadgeColor":color,"LogoURL":format!("{base}/traceway-mark.png"),"URL":url,"Data":data,"Footer":footer})).map_err(internal)?;
+        return Ok(axum::response::Html(html).into_response());
+    }
+    if !name.is_empty() {
+        return Ok((
+            StatusCode::NOT_FOUND,
+            format!("no email template named {name:?}"),
+        )
+            .into_response());
+    }
+    list += "</ul></body></html>";
+    Ok(axum::response::Html(list).into_response())
 }

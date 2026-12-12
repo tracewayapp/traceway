@@ -385,9 +385,29 @@ fn expand(query: &str, step: i64, range: i64) -> String {
     }
     text
 }
+pub fn unsupported_variable(query: &str) -> bool {
+    static VARIABLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\$(?:\{)?[a-zA-Z_][a-zA-Z0-9_]*\}?|\[\[[^\]]+\]\]").unwrap()
+    });
+    VARIABLE.find_iter(query).any(|m| {
+        let v = m.as_str();
+        let key = v
+            .trim_start_matches('$')
+            .trim_start_matches('{')
+            .trim_end_matches('}');
+        let base = key
+            .strip_suffix("_ms")
+            .or_else(|| key.strip_suffix("_s"))
+            .unwrap_or(key);
+        !matches!(base, "__interval" | "__range" | "__rate_interval")
+    })
+}
 pub fn validate_widget(query: &str) -> Result<()> {
     if query.len() > 16384 {
         return Err(validation("query too long"));
+    }
+    if !query.contains("label_replace") && unsupported_variable(query) {
+        return Err(validation("Unsupported dashboard variable"));
     }
     let expr = parse_expr(&expand(query, 60000, 3600000)).map_err(|e| validation(&e.1))?;
     if matches!(

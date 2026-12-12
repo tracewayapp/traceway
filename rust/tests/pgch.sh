@@ -7,7 +7,9 @@ case_test() {
     python3 tests/storage.py case "$1"
 }
 case_test contract.Persistence
+case_test shards.Leases
 if [[ -n ${PEER:-} ]]; then
+    SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases
     RESTART="$(realpath "$PEER")" case_test contract.Persistence
     rust_server="$SERVER"
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test contract.Persistence

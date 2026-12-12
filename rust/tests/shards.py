@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import time
+from unittest.mock import patch
 import unittest
 
 from server import fresh
@@ -25,7 +26,8 @@ class Leases(unittest.TestCase):
         with fresh(SLO_POLL_SECONDS="5") as first:
             first.register()
             wait(["64"])
-            with fresh(SLO_POLL_SECONDS="5"):
+            peer=os.getenv("SHARD_PEER",os.environ["SERVER"])
+            with patch.dict(os.environ,SERVER=peer),fresh(SLO_POLL_SECONDS="5"):
                 wait(["32","32"])
                 self.assertEqual(query("SELECT count(*) FROM slo_workers"),"2")
             self.assertEqual(query("SELECT count(*) FROM slo_workers"),"1")

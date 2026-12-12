@@ -1,3 +1,5 @@
+#[cfg(feature = "pgch")]
+pub mod shards;
 use super::*;
 use std::collections::BTreeMap;
 pub(crate) mod compute;

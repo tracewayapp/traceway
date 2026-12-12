@@ -331,6 +331,10 @@ fn update(app: &App, obj: &Value) -> Result<()> {
     let fresh = window.compute(app)?;
     // Never republish buckets from a definition edited during the read.
     let _publish = app.slo_publish.lock().map_err(internal)?;
+    #[cfg(feature = "pgch")]
+    if !shards::owns(app, id)? {
+        return Ok(());
+    }
     if !app
         .db()?
         .prepare("SELECT 1 FROM slos WHERE id=? AND revision=? AND enabled=true")?
@@ -368,13 +372,19 @@ fn update(app: &App, obj: &Value) -> Result<()> {
     app.db()?.execute("UPDATE slos SET status=?,current_sli=?,budget_remaining=?,burn_rate_1h=?,burn_rate_6h=?,computed_at=?,history_from=?,last_bucket_at=? WHERE id=? AND revision=? AND enabled=true",params![status,sli.map(|s|100.*s),budget,burn(3600),burn(21600),now(),stamp(instant(from)),stamp(instant(to)),id,revision])?;
     Ok(())
 }
-fn refresh(app: &App) -> Result<()> {
+fn refresh(app: &App, _interval: u64) -> Result<()> {
+    #[cfg(feature = "pgch")]
+    let owned = shards::claim(app, _interval)?;
     let objectives = app
         .db()?
         .prepare("SELECT * FROM slos WHERE enabled=true")?
         .query_map([], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for obj in objectives {
+        #[cfg(feature = "pgch")]
+        if !owned.contains(&(num(&obj, "id") % 64)) {
+            continue;
+        }
         if let Err(e) = update(app, &obj) {
             eprintln!("SLO {} failed: {e:?}", obj["id"])
         }
@@ -382,18 +392,23 @@ fn refresh(app: &App) -> Result<()> {
     Ok(())
 }
 pub fn start(app: &Arc<App>, wakeups: std::sync::mpsc::Receiver<()>) {
+    let interval = env::var("SLO_POLL_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= 5)
+        .unwrap_or(60);
     let weak = Arc::downgrade(app);
     std::thread::spawn(move || {
         loop {
             if let Some(app) = weak.upgrade() {
-                if let Err(e) = refresh(&app) {
+                if let Err(e) = refresh(&app, interval) {
                     eprintln!("SLO refresh failed: {e:?}")
                 }
             } else {
                 break;
             }
             if matches!(
-                wakeups.recv_timeout(Duration::from_secs(60)),
+                wakeups.recv_timeout(Duration::from_secs(interval)),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
             ) {
                 break;

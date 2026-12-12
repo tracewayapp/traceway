@@ -1157,9 +1157,18 @@ async fn run() -> anyhow::Result<()> {
         Some(result)=servers.join_next()=>{result??;}
     }
     let _ = shutdown.send(true);
+    #[cfg(feature = "pgch")]
+    let release = {
+        let app = app.clone();
+        tokio::task::spawn_blocking(move || slo::shards::release(&app))
+    };
     let worker = app.clone();
     let handoff = tokio::task::spawn_blocking(move || worker.executor.stop(&worker));
     let _ = tokio::time::timeout(Duration::from_secs(5), servers.join_all()).await;
+    #[cfg(feature = "pgch")]
+    if let Err(e) = release.await? {
+        eprintln!("SLO handoff failed: {e:?}")
+    }
     if let Err(e) = handoff.await? {
         eprintln!("monitor handoff failed: {e:?}")
     }

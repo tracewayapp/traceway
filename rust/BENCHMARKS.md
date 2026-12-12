@@ -75,3 +75,7 @@ The same Rust runs measured 209.4/302.8 µs for ingestion and 1158.0/1213.5 µs 
 `python3 tests/issues.py --bench` starts with one six-log batch, repeats it 55 times and then runs 55 searches over the resulting 224 issue rows. After excluding five warmups each, the median of three Go runs gave median/p95 of 684.2/807.8 µs per upload and 924.3/1024.0 µs per search.
 
 The equivalent Rust runs measured 229.5/298.3 µs per upload and 345.4/428.9 µs per search. These records have plain-text stacks and require no symbolication.
+
+## Personal access token reads
+
+`python3 tests/tokens.py --bench` creates a read token, performs ten warmups and measures 100 sequential project lists with that token. The median of three Go runs was 214.4 µs at the median and 248.8 µs at p95.

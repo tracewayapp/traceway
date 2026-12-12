@@ -35,3 +35,9 @@ The mixed export in tests/traces.py has a root HTTP server, a local nested HTTP 
 Grouping defaults to descending count with hash ties ascending. The API accepts last_seen or first_seen and an optional _asc suffix. The CLI translates camel case names, defaulting to lastSeen. SQLite search uses a case-insensitive literal substring even for regex. The issues and messages filters select by type. The trend covers every occurrence of that hash over the last day independent of text filtering. Missing groups return 404, malformed occurrence UUIDs return 400. The CLI requires --recorded-at for occurrence and omits projectId from occurrence rows.
 
 An exception event on an HTTP server span yields an endpoint occurrence with its span ID. Span-level exception attributes are a fallback only, so they do not count a second time when the event is present.
+
+## Personal access tokens
+
+`tests/tokens.py` checks the default read scope, explicit traceway:read, write scope and invalid scopes. Trimmed names must be 1–100 Unicode characters. An expiry, when set, must be 1–3650 days. Write access requires an expiry of at most 90 days. The create response carries the token once. Lists include its first 12 characters. An agent cannot revoke tokens. A dashboard revocation invalidates the token immediately, removes it from lists and returns 404 on repeat.
+
+Creating a token with an agent requires write scope, a selected project and organization opt-in. Even then the new token must be read-only. The write CLI requires a selected project even to list tokens. An explicit expiry of zero is invalid. Noninteractive creation requires --yes.

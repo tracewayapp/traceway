@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+reference=$(mktemp -d)
+reference=$(cd "$reference" && pwd)
+trap 'rm -rf -- "$reference"' EXIT
+(cd ../backend && go build -ldflags="-s -w" -o "$reference/server" ./cmd/traceway)
+(cd ../cli && go build -ldflags="-s -w" -o "$reference/traceway" ./cmd/traceway &&
+  go build -tags write -ldflags="-s -w" -o "$reference/traceway-write" ./cmd/traceway)
+
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --release --locked -- -D warnings
+cargo test --workspace --release --locked
+cargo build --workspace --release --locked
+release=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')/release
+unset RESTART
+for backend in "$reference/server" "$release/traceway-rust"; do
+    export SERVER="$backend"
+    echo "Testing server $SERVER"
+    python3 tests/contract.py
+    python3 tests/traces.py
+    python3 tests/issues.py
+    python3 tests/tokens.py
+    for client in "$reference" "$release"; do
+        echo "Testing both CLI editions in $client"
+        CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli.py
+    done
+done
+SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
+SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence

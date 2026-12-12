@@ -108,6 +108,21 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.c.call("GET","endpoints/slow?endpoint=GET%20%2Forders",scoped=True),
                          {"offsetMs":200,"reason":"batch"})
 
+    def test_tokens(self):
+        self.login(write=True)
+        self.cli("tokens", "list", write=True, code=2)
+        self.cli("projects", "use", self.c.project, write=True)
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        args = ["tokens", "create", "--name", "private"]
+        self.cli(*args, write=True, code=2)
+        self.cli(*args, "--yes", "--expires-in-days", "0", write=True, code=2)
+        token = self.cli(*args, "--yes", "--expires-in-days", "1", write=True)
+        self.assertEqual(token["scope"], "traceway:read")
+        row, = self.cli("tokens", "list", write=True)
+        self.assertNotIn("token", row)
+        self.assertEqual(row["id"], token["id"])
+        self.c.call("GET", "projects", token=token["token"])
+
     def test_refresh(self):
         profile = self.login()
         req = dict(grant_type="refresh_token",refresh_token=profile["refresh_token"])

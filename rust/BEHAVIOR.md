@@ -95,3 +95,15 @@ The read CLI can validate structural JSON for a write action offline. A valid do
 ## Mobile build matching and grouping
 
 The Go reference passed all three mobile cases. An Android mapping is recognized by its contents. A missing build identifier returns 400, an identifier without hexadecimal digits or hyphens returns 422, and an ingest token cannot authorize the upload. The fixture checks an exact R8 build match and a missing build, including inlined Kotlin or Java frames. The same mapping is selected by OTLP resource attributes. Crash grouping ignores operating system frames if there are app frames. Tests pin hashes through APK path changes, build IDs, native offsets, Java line numbers, iOS image names, Swift symbols and an unparseable hang report.
+
+## External storage and restarts
+
+`tests/pgch.sh` runs each scenario against an isolated PostgreSQL and ClickHouse pair. The two servers use different ClickHouse transports. A single OTel resource in embedded storage splits into resource, scope and span protobufs in ClickHouse. The restart tests check the raw span after swapping binaries in both directions. Dirty migrations fail startup. Rust selects a storage pair at build time and rejects conflicting DB_TYPE values. These tests cover fresh schemas, a same-version restart and a subset of data. They do not prove compatibility for in-place upgrades or concurrent replicas.
+
+## Alert and chart boundaries
+
+A batch of repeated exceptions sends one signed new-error webhook per rule and hash. An ignore pattern matches the error class case-insensitively. A matching archived error triggers a regression on the next report. Rule cooldown applies independently to each rule and hash. Both native and OTLP reports are tested. The probe history and charts default to 24 hours. An invalid status filter is a 400. An absent monitor returns an empty series. The monitor series counts missed checks separately and excludes them from latency. A seven-minute step catches implementations anchored to midnight and tests the bundled SQLite build without optional math extensions. Notification history search includes the channel, rule and subject.
+
+## Query operators
+
+`tests/queries.py` compares vector filtering with bool comparisons, scalar-left expressions, group_left and group_right, ignoring and on, set membership, an offset, a clamp and an interpolated range quantile. The LogQL cases exercise a regex with a named capture, a numeric comparison, label substitution, positive and negative line filters, logfmt and a numeric unwrap. They are small fixtures. Neither query language has an exhaustive conformance suite here.

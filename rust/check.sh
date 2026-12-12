@@ -57,6 +57,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/client_metrics.py
     python3 tests/setup_flow.py
     python3 tests/mcp.py Mcp.test_http
+    GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3 tests/mcp_writes.py
     GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/mcp_reads.py
     python3 tests/paging.py
     python3 tests/slo.py

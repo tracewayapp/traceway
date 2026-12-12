@@ -318,7 +318,11 @@ impl Server {
             }
             "get_exception" => {
                 let hash = field(a, "hash");
-                if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                if hash.len() != 16
+                    || !hash
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                {
                     return Err(usage("Invalid exception hash"));
                 }
                 body = Some(json!({"pagination":pagination}));
@@ -352,6 +356,15 @@ impl Server {
             "discover_metrics" => {
                 let (from, to) = from_range()?;
                 query.extend([("from", from.as_str()), ("to", to.as_str())]);
+                let metric = field(a, "name");
+                let tag = field(a, "key");
+                if metric.is_empty() != tag.is_empty() {
+                    return Err(usage("supply both name and key for tag-value discovery"));
+                }
+                if !metric.is_empty() {
+                    query.extend([("name", metric), ("key", tag)]);
+                    return self.request("GET", "metrics/discover/tags", &query, None);
+                }
                 return self.request("GET", "metrics/discover", &query, None);
             }
             "query_logs"
@@ -389,22 +402,20 @@ impl Server {
                 body = Some(input);
                 "sdk-config/preview".into()
             }
+            "reorder_sdk_config_rules" => {
+                method = "PUT";
+                body = Some(input);
+                "sdk-config/rules/reorder".into()
+            }
             "delete_sdk_config_rule" => {
                 method = "DELETE";
                 format!("sdk-config/rules/{}", id()?)
             }
             "update_sdk_config_rule" => {
                 let id = id()?;
-                let rules = self.request("GET", "sdk-config/rules", &query, None)?;
-                let saved = rules["rules"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|r| r["id"] == id)
-                    .ok_or_else(|| fail(5, "not_found", "Rule not found"))?;
-                if saved["updatedAt"] != input["expectedUpdatedAt"] {
-                    return Err(usage("Rule changed since last read"));
-                }
+                chrono::DateTime::parse_from_rfc3339(field(&input,"expectedUpdatedAt"))
+                    .map_err(|_| usage("expected_updated_at must be the updatedAt timestamp from list_sdk_config_rules"))?;
+                input.as_object_mut().unwrap().remove("id");
                 method = "PUT";
                 body = Some(input);
                 format!("sdk-config/rules/{id}")
@@ -413,6 +424,11 @@ impl Server {
                 let path = format!("post-mortems/{}", id()?);
                 if !input["contentMd"].is_null() && input["expectedUpdatedAt"].is_null() {
                     return Err(usage("expected_updated_at is required"));
+                }
+                if a["unlink_incident"] == true
+                    && a["incident_id"].as_i64().is_some_and(|id| id != 0)
+                {
+                    return Err(usage("pass incident_id or unlink_incident, not both"));
                 }
                 let mut doc = self.request("GET", &path, &query, None)?;
                 doc["expectedUpdatedAt"] = doc["updatedAt"].clone();
@@ -423,6 +439,16 @@ impl Server {
                     doc["incidentId"] = Value::Null
                 }
                 method = "PUT";
+                select(
+                    &mut doc,
+                    &[
+                        "title",
+                        "contentMd",
+                        "tags",
+                        "incidentId",
+                        "expectedUpdatedAt",
+                    ],
+                );
                 body = Some(doc);
                 path
             }
@@ -442,13 +468,36 @@ impl Server {
                     "archive_exceptions" => "exception-stack-traces/archive".into(),
                     "unarchive_exceptions" => "exception-stack-traces/unarchive".into(),
                     "create_read_token" => {
-                        input["scope"] = json!("read");
+                        let name = field(a, "name").trim();
+                        if name.is_empty() {
+                            return Err(usage("a token name is required"));
+                        }
+                        if name.chars().count() > 100 {
+                            return Err(usage("the token name must be 100 characters or fewer"));
+                        }
+                        let days = a["expires_in_days"].as_i64().unwrap_or(0);
+                        if !(0..=3650).contains(&days) {
+                            return Err(usage(
+                                "the expiry must be between 1 and 3650 days, or 0 for none",
+                            ));
+                        }
+                        input = json!({"name":name,"scope":"read"});
+                        if days > 0 {
+                            input["expiresInDays"] = json!(days)
+                        }
                         "personal-access-tokens".into()
                     }
                     "create_post_mortem" => "post-mortems".into(),
                     "create_sdk_config_rule" => "sdk-config/rules".into(),
-                    "reorder_sdk_config_rules" => "sdk-config/rules/reorder".into(),
-                    "import_dashboards" => "dashboards/import".into(),
+                    "import_dashboards" => {
+                        let mode = a["mode"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("create");
+                        documents::validate_import(&a["data"], mode)?;
+                        input["mode"] = json!(mode);
+                        "dashboards/import".into()
+                    }
                     "set_slow_endpoint" => {
                         if field(a, "endpoint").is_empty() {
                             return Err(usage("endpoint is required"));
@@ -472,7 +521,30 @@ impl Server {
             method = "POST"
         }
         let mut out = self.request(method, &path, &query, body)?;
+        // Older servers toggle unconditionally, even when the requested state already held.
+        if name == "set_notification_rule_enabled"
+            && out["enabled"].is_boolean()
+            && out["enabled"] != a["enabled"]
+        {
+            out = self.request(method, &path, &query, Some(json!({"enabled":a["enabled"]})))?;
+            if out["enabled"].is_boolean() && out["enabled"] != a["enabled"] {
+                return Err(fail(
+                    7,
+                    "server_error",
+                    "Alert rule changed concurrently, check its state",
+                ));
+            }
+        }
         match name {
+            "acknowledge_page" => out = json!({"status":"acknowledged","id":a["id"]}),
+            "resolve_page" => {
+                out = json!({"status":"resolved","id":a["id"],"archivedIssue":a["archive_issue"]==true})
+            }
+            "archive_exceptions" | "unarchive_exceptions" => {
+                out = json!({"status":if name=="archive_exceptions"{"archived"}else{"unarchived"},"hashes":a["hashes"]})
+            }
+            "delete_sdk_config_rule" => out = json!({"status":"deleted","id":a["id"]}),
+            "reorder_sdk_config_rules" => out = json!({"status":"reordered","ids":a["ids"]}),
             "set_slow_endpoint" => {
                 out = json!({"status":"updated","endpoint":a["endpoint"],"offsetMs":a["offset_ms"]})
             }
@@ -482,7 +554,11 @@ impl Server {
             "query_logs" => log_page(&mut out),
             "list_endpoints" => endpoint_page(&mut out),
             "create_dashboard_embed" => {
-                out["url"] = json!(format!("{}{}", self.base, field(&out, "embedPath")))
+                out["url"] = json!(format!(
+                    "{}{}",
+                    self.base.trim_end_matches('/'),
+                    field(&out, "embedPath")
+                ))
             }
             _ => {}
         }

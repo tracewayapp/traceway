@@ -46,6 +46,13 @@ pub fn validate(path: &str, mode: &str) -> Result {
         return Err(usage("dashboard data exceeds 5 MiB"));
     }
     let data: Value = serde_json::from_str(&body).map_err(|e| usage(e.to_string()))?;
+    validate_import(&data, mode)?;
+    Ok(data)
+}
+pub(super) fn validate_import(data: &Value, mode: &str) -> Result<()> {
+    if !matches!(mode, "create" | "upsert") {
+        return Err(usage("mode must be create or upsert"));
+    }
     let docs = if let Some(bundle) = data.get("dashboards") {
         if data["schemaVersion"] != 1 {
             return Err(usage("bundle schemaVersion must be 1"));
@@ -56,7 +63,7 @@ pub fn validate(path: &str, mode: &str) -> Result {
             .ok_or_else(|| usage("dashboards must be a nonempty array"))?
             .as_slice()
     } else {
-        std::slice::from_ref(&data)
+        std::slice::from_ref(data)
     };
     let text = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
     for doc in docs {
@@ -134,7 +141,7 @@ pub fn validate(path: &str, mode: &str) -> Result {
             }
         }
     }
-    Ok(data)
+    Ok(())
 }
 fn timestamp(s: &str) -> Result<chrono::DateTime<Utc>> {
     s.parse()

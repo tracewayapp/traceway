@@ -69,6 +69,12 @@ class Reads(unittest.TestCase):
             if "since" in tool["inputSchema"].get("properties",{}):
                 self.args.setdefault(tool["name"],{}).update(times)
 
+    def test_tags(self):
+        args={"name":"temp","key":"room","from":WINDOW["fromDate"],"to":WINDOW["toDate"]}
+        a,b=[rpc.call("tools/call",name="discover_metrics",arguments=args) for rpc in self.clients]
+        self.assertFalse(a.get("isError"),a)
+        self.assertEqual(a["structuredContent"],b["structuredContent"])
+
     def test_reads(self):
         self.assertEqual(len(self.tools),45)
         for tool in self.tools:

@@ -91,3 +91,7 @@ The Go build with telemetry_duckdb passed tests/duckdb.sh, including restart, gr
 ## Alerting command editions
 
 The read CLI can validate structural JSON for a write action offline. A valid document can still fail nested or referenced-entity checks on the server. Unknown top-level fields, a second JSON document, non-positive IDs and invalid monitor bounds fail validation. A write needs a project context, a separate profile, confirmation and organization opt-in. The command returns the API object for creates, updates, toggles, snoozes and deletes. The Go channels validate create invocation with stdin took 2980.7/6281.5 µs median/p95 including process startup (100 runs after ten warmups during load).
+
+## Mobile build matching and grouping
+
+The Go reference passed all three mobile cases. An Android mapping is recognized by its contents. A missing build identifier returns 400, an identifier without hexadecimal digits or hyphens returns 422, and an ingest token cannot authorize the upload. The fixture checks an exact R8 build match and a missing build, including inlined Kotlin or Java frames. The same mapping is selected by OTLP resource attributes. Crash grouping ignores operating system frames if there are app frames. Tests pin hashes through APK path changes, build IDs, native offsets, Java line numbers, iOS image names, Swift symbols and an unparseable hang report.

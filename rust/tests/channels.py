@@ -16,6 +16,8 @@ class Mail(StreamRequestHandler):
     def handle(self):
         self.wfile.write(b"220 localhost SMTP\r\n")
         while line := self.rfile.readline():
+            if not line.strip():
+                return
             command = line.split()[0].upper()
             if command == b"QUIT":
                 self.wfile.write(b"221 bye\r\n")

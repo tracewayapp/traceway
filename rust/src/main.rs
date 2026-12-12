@@ -222,6 +222,9 @@ impl Call {
                                 issues::read(app, self, &project.id)?
                             }
                             ("POST", "spans/search") => spans::search(app, self, &project)?,
+                            ("GET", path) if path.starts_with("otel/spans/") => {
+                                return spans::raw(app, self, &project.id);
+                            }
                             ("GET", path) if path.starts_with("spans/traces/") => {
                                 spans::graph(app, self, &project)?
                             }

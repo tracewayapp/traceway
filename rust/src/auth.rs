@@ -84,7 +84,7 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
                 "logs" | "metrics/query" | "endpoints/grouped" | "tasks/grouped" | "spans/search",
             ) => {}
             ("POST", p) if issues::read_path(p) => {}
-            ("GET", p) if p.starts_with("spans/traces/") => {}
+            ("GET", p) if p.starts_with("spans/traces/") || p.starts_with("otel/spans/") => {}
             (
                 "POST",
                 "endpoints/slow"

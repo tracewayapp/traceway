@@ -382,15 +382,10 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         _ => return Err(err(404, "")),
     };
     let trace = trace.to_ascii_lowercase();
-    if trace.len() != 32
-        || !trace.bytes().all(|b| b.is_ascii_hexdigit())
-        || trace.trim_matches('0').is_empty()
-    {
+    if !valid_trace(&trace) || span.as_ref().is_some_and(|s| !valid_span(s)) {
         return Err(invalid());
     }
-    let at = date(get(&c.query, "at"))?;
-    let from = stamp(at - chrono::Duration::days(1));
-    let to = stamp(at + chrono::Duration::days(1));
+    let (from, to) = window(c)?;
     if let Some(span) = span {
         let sql =
             winning("project_id=? AND trace_id=? AND span_id=? AND recorded_at BETWEEN ? AND ?");
@@ -432,7 +427,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     if spans.is_empty() {
         return Err(err(404, "Trace not found"));
     }
-    spans.sort_by(|a, b| a["startTime"].as_str().cmp(&b["startTime"].as_str()));
+    spans.sort_by_cached_key(|row| row["startTime"].as_str().and_then(|v| date(v).ok()));
     let state = if spans.len() > 20000 {
         "partial"
     } else {
@@ -440,4 +435,66 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     };
     spans.truncate(20000);
     Ok(json!({"projects":present,"spans":spans,"spanGraphStatus":{"state":state}}))
+}
+
+fn valid_span(id: &str) -> bool {
+    matches!(id.len(), 16 | 32) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn valid_trace(id: &str) -> bool {
+    id.len() == 32 && valid_span(id) && !id.trim_matches('0').is_empty()
+}
+
+fn window(c: &Call) -> Result<(String, String)> {
+    let at = date(get(&c.query, "at")).map_err(|_| {
+        err(
+            400,
+            "An RFC 3339 `at` time is required: span reads are held to 24 hours either side of it",
+        )
+    })?;
+    let day = chrono::Duration::days(1);
+    Ok((
+        stamp(at.checked_sub_signed(day).ok_or_else(invalid)?),
+        stamp(at.checked_add_signed(day).ok_or_else(invalid)?),
+    ))
+}
+
+pub fn raw(app: &App, c: &Call, project: &str) -> Result<Response> {
+    let Some((trace, span)) = c
+        .path
+        .strip_prefix("otel/spans/")
+        .and_then(|s| s.split_once('/'))
+    else {
+        return Err(err(404, ""));
+    };
+    if !valid_trace(trace) || !valid_span(span) {
+        return Err(err(400, "Invalid OTLP trace/span ID"));
+    }
+    let (from, to) = window(c)?;
+    let sql = winning("project_id=? AND trace_id=? AND span_id=? AND recorded_at BETWEEN ? AND ?");
+    let payload: Vec<u8> = app
+        .store()?
+        .query_row(
+            &format!("SELECT otlp FROM {sql}"),
+            params![
+                project,
+                trace.to_ascii_lowercase(),
+                span.to_ascii_lowercase(),
+                from,
+                to
+            ],
+            |r| r.get(0),
+        )
+        .optional()?
+        .filter(|bytes: &Vec<u8>| !bytes.is_empty())
+        .ok_or(err(404, "Span not found"))?;
+    let resource = ResourceSpans::decode(&payload[..]).map_err(internal)?;
+    let response = ExportTraceServiceRequest {
+        resource_spans: vec![resource],
+    };
+    Ok((
+        [("content-type", "application/x-protobuf")],
+        response.encode_to_vec(),
+    )
+        .into_response())
 }

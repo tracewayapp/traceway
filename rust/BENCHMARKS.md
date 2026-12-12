@@ -97,3 +97,5 @@ Rust median/p95 across three runs was 177.3/241.8 µs per pair.
 ## Stored span
 
 `python3 tests/traces.py --raw-bench` reads the root span of the mixed trace as a protobuf export, with ten warmups and 100 requests per process. Go median/p95 across three runs was 188.9/259.5 µs.
+
+Rust median/p95 across three runs was 149.3/183.0 µs.

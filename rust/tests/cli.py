@@ -72,6 +72,21 @@ class Cli(unittest.TestCase):
         q = self.cli("metrics","query","--name","temp","--whole-range","--tag","room=A","--aggregation","sum")
         self.assertEqual(q["results"][0]["series"]["__all__"][0]["value"],3)
 
+    def test_issues(self):
+        from issues import batch, ID, HASH
+        from server import AT, iso
+        self.c.call("POST", "otel/v1/logs", batch(), token=self.c.ingest)
+        self.login()
+        self.cli("projects", "use", self.c.project)
+        items = self.cli("exceptions", "list", "--fields", "count,exceptionHash")["data"]
+        self.assertEqual(items[-1], {"count": 2, "exceptionHash": HASH})
+        info = self.cli("exceptions", "show", HASH)
+        self.assertEqual(info["occurrences"][0]["id"], ID)
+        self.assertNotIn("projectId", info["occurrences"][0])
+        self.cli("exceptions", "occurrence", ID, code=2)
+        item = self.cli("exceptions", "occurrence", ID, "--recorded-at", iso(AT + 1))
+        self.assertEqual(item["exception"]["exceptionHash"], HASH)
+
     def test_endpoints(self):
         from traces import batch
         self.c.call("POST","otel/v1/traces",batch(),token=self.c.ingest)

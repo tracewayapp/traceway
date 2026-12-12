@@ -87,6 +87,7 @@ fn request(client: &Client, kind: &str, cfg: &Value, msg: &Value) -> anyhow::Res
     let recovered = msg["Recovered"] == true;
     let now = Utc::now().timestamp();
     let request = match kind {
+        "sms" => return paging::sms::request(client, cfg, msg),
         "slack" => {
             let color = match text(msg, "Severity") {
                 _ if recovered => "#4CAF50",
@@ -222,9 +223,16 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
         "github" if msg["Recovered"] == true => return Ok(()),
         _ => (),
     }
-    let client = Client::builder()
-        .user_agent("Traceway")
-        .no_proxy()
+    let mut builder = Client::builder().user_agent("Traceway").no_proxy();
+    if kind == "sms"
+        && let Ok(proxy) = env::var("HTTPS_PROXY")
+    {
+        builder = builder.proxy(
+            reqwest::Proxy::https(proxy)
+                .map_err(|_| Failure("Invalid HTTPS proxy".into(), true))?,
+        );
+    }
+    let client = builder
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -242,6 +250,7 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
         .map_err(|e| e.to_string())?;
     let doc: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     let (name, ok, permanent) = match kind {
+        "sms" => ("Twilio", (200..300).contains(&status), false),
         "slack" => (
             "Slack",
             status == 200,

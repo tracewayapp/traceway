@@ -75,7 +75,7 @@ pub fn tick(app: &App) -> Result<bool> {
     }
     for user in recipients {
         if let Some(email)=tx.query_row("SELECT email FROM users u JOIN organization_users m ON m.user_id=u.id WHERE m.organization_id=? AND u.id=?",[org,user],|r|r.get::<_,String>(0)).optional()?{
-            let methods=contacts::methods(&tx,user)?.into_iter().map(|mut m|{contacts::prepare(&mut m,&email);m}).filter(|m|m["verified"]==true&&m["enabled"]==true&&m["methodType"]!="sms").collect::<Vec<_>>();
+            let methods=contacts::methods(&tx,user)?.into_iter().map(|mut m|{contacts::prepare(&mut m,&email);m}).filter(|m|m["verified"]==true&&m["enabled"]==true&&(m["methodType"]!="sms"||sms::enabled())).collect::<Vec<_>>();
             let chain=contacts::chain(&tx,user,text(&p,"urgency"))?;
             let mut scheduled=false;
             let mut offset=0;

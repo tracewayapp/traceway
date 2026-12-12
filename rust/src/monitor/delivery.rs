@@ -105,7 +105,7 @@ pub fn drain(app: &App) -> Result<bool> {
     let claimed = now();
     let cutoff = stamp(Utc::now() - chrono::Duration::minutes(5));
     let entry=app.db()?.query_row("UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
-        WHERE id=(SELECT id FROM notification_outbox WHERE adapter_type IN ('webhook','email','slack','telegram','github','pushover') AND kind IN ('rule','page')
+        WHERE id=(SELECT id FROM notification_outbox WHERE adapter_type IN ('webhook','email','slack','telegram','github','pushover','sms') AND kind IN ('rule','page','verification')
         AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2)) ORDER BY next_attempt_at,id LIMIT 1)
         RETURNING id,adapter_config,message,attempts,coalesce(project_id,'00000000-0000-0000-0000-000000000000'),coalesce(rule_id,0),channel_name,adapter_type,page_notification_id",
         params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?,r.get::<_,Value>(2)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?,r.get::<_,Option<i64>>(8)?))).optional()?;
@@ -142,7 +142,7 @@ pub fn drain(app: &App) -> Result<bool> {
     }
     tx.commit()?;
     drop(db);
-    if changed == 1 && status != "pending" && notification.is_none() {
+    if changed == 1 && status != "pending" && notification.is_none() && rule != 0 {
         app.store()?.execute("INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,rule,text(&msg,"RuleType"),text(&msg,"RuleName"),adapter,channel,text(&msg,"Severity"),text(&msg,"Subject"),text(&msg,"Body"),status,error,text(&msg,"URL"),at])?;
     }
     Ok(true)

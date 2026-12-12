@@ -10,7 +10,14 @@ pub fn chain(db: &Connection, user: i64, urgency: &str) -> Result<Vec<Value>> {
     Ok(db.prepare("SELECT id,contact_method_id,delay_minutes FROM user_notification_rules WHERE user_id=? AND urgency=? ORDER BY position")?.query_map(params![user,urgency],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"contactMethodId":r.get::<_,i64>(1)?,"delayMinutes":r.get::<_,i64>(2)?})))?.collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn handle(db: &Connection, c: &Call, path: &[&str], user: i64, data: &Value) -> Result {
+pub fn handle(
+    app: &App,
+    db: &Connection,
+    c: &Call,
+    path: &[&str],
+    user: i64,
+    data: &Value,
+) -> Result {
     let existing = methods(db, user)?;
     if path[0] == "user-notification-rules" {
         if c.method == "PUT" {
@@ -41,7 +48,7 @@ pub fn handle(db: &Connection, c: &Call, path: &[&str], user: i64, data: &Value)
         return Ok(json!({"high":chain(db,user,"high")?,"low":chain(db,user,"low")?}));
     }
     if c.method == "GET" {
-        return Ok(json!({"methods":existing,"smsEnabled":false}));
+        return Ok(json!({"methods":existing,"smsEnabled":sms::enabled()}));
     }
     let mut key = path.get(1).map(|s| id(s)).transpose()?.unwrap_or(0);
     let mut row = if key == 0 {
@@ -53,6 +60,7 @@ pub fn handle(db: &Connection, c: &Call, path: &[&str], user: i64, data: &Value)
             .ok_or(err(404, "Contact method not found"))?
     };
     if c.method == "DELETE" {
+        sms::cancel(db, key)?;
         db.execute(
             "DELETE FROM user_contact_methods WHERE id=? AND user_id=?",
             [key, user],
@@ -60,8 +68,24 @@ pub fn handle(db: &Connection, c: &Call, path: &[&str], user: i64, data: &Value)
         return Ok(json!({"message":"Contact method deleted"}));
     }
     if path.len() == 3 {
+        if path[2] == "verify" {
+            return sms::verify(db, key, data);
+        }
+        if path[2] == "resend-code" {
+            if row["methodType"] != "sms" {
+                return Err(validation("Only phone numbers need verification."));
+            }
+            if row["verified"] == true {
+                return Err(validation("This phone number is already verified."));
+            }
+            sms::begin(app, db, key, &row["config"])?;
+            return Ok(json!({"message":"Verification code sent"}));
+        }
+        if row["methodType"] == "sms" && !sms::enabled() {
+            return Err(validation(sms::UNAVAILABLE));
+        }
         if row["verified"] != true {
-            return Err(validation("Contact method is not verified"));
+            return Err(validation("Verify this phone number before testing it."));
         }
         let email = db.query_row("SELECT email FROM users WHERE id=?", [user], |r| {
             r.get::<_, String>(0)
@@ -69,17 +93,25 @@ pub fn handle(db: &Connection, c: &Call, path: &[&str], user: i64, data: &Value)
         prepare(&mut row, &email);
         return Ok(row);
     }
+    let old = row.clone();
     for k in ["config", "enabled", "methodType"] {
         if !data[k].is_null() {
             row[k] = data[k].clone()
         }
     }
     let kind = text(&row, "methodType");
-    if !matches!(kind, "email" | "slack" | "pushover" | "telegram") {
+    if !matches!(kind, "email" | "slack" | "pushover" | "telegram" | "sms") {
         return Err(validation("Unsupported contact method"));
     }
     let cfg = &row["config"];
-    if kind == "email" {
+    let reverify = kind == "sms"
+        && (old["methodType"] != "sms" || cfg["phoneNumber"] != old["config"]["phoneNumber"]);
+    if kind == "sms" {
+        if reverify && !sms::enabled() {
+            return Err(validation(sms::UNAVAILABLE));
+        }
+        sms::validate(cfg)?;
+    } else if kind == "email" {
         let addr = text(cfg, "email");
         if !addr.is_empty() {
             adapters::validate(kind, &json!({"recipients":[addr]}))?
@@ -89,9 +121,22 @@ pub fn handle(db: &Connection, c: &Call, path: &[&str], user: i64, data: &Value)
     }
     let enabled = row["enabled"].as_bool().ok_or_else(invalid)?;
     if key == 0 {
+        if methods(db, user)?
+            .iter()
+            .any(|m| m["methodType"] == kind && m["config"] == *cfg)
+        {
+            return Err(validation("You already have this contact method."));
+        }
         key=db.query_row("INSERT INTO user_contact_methods(user_id,method_type,config,enabled,created_at,verified) VALUES(?,?,?,?,?,true) RETURNING id",params![user,kind,cfg,enabled,now()],|r|r.get(0))?;
     } else {
-        db.execute("UPDATE user_contact_methods SET method_type=?,config=?,enabled=?,verified=true WHERE id=? AND user_id=?",params![kind,cfg,enabled,key,user])?;
+        let verified = kind != "sms" || (!reverify && old["verified"] == true);
+        db.execute("UPDATE user_contact_methods SET method_type=?,config=?,enabled=?,verified=? WHERE id=? AND user_id=?",params![kind,cfg,enabled,verified,key,user])?;
+        if kind != "sms" && old["methodType"] == "sms" {
+            sms::cancel(db, key)?;
+        }
+    }
+    if reverify {
+        sms::begin(app, db, key, cfg)?;
     }
     methods(db, user)?
         .into_iter()

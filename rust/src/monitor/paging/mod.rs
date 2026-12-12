@@ -4,6 +4,7 @@ mod escalate;
 mod pages;
 mod rotation;
 mod schedules;
+pub(super) mod sms;
 pub use escalate::{tick, trigger};
 pub use pages::ack_link;
 const ORG: &str = "organizations/:organizationId/";
@@ -58,6 +59,8 @@ pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
         }
         ("GET" | "POST", ["contact-methods"]) => "contact-methods",
         ("PUT" | "DELETE", ["contact-methods", _]) => "contact-methods/:id",
+        ("POST", ["contact-methods", _, "verify"]) => "contact-methods/:id/verify",
+        ("POST", ["contact-methods", _, "resend-code"]) => "contact-methods/:id/resend-code",
         ("POST", ["contact-methods", _, "test"]) => "contact-methods/:id/test",
         ("GET" | "PUT", ["user-notification-rules"]) => "user-notification-rules",
         _ => return None,
@@ -96,7 +99,23 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity, created: bool) -> Resu
             parse(&c.body)?
         };
         let result = if own {
-            let value = contacts::handle(&tx, c, &parts, user.id, &data)?;
+            if let Some((max, seconds)) = match (route, c.method.as_str()) {
+                ("contact-methods", "POST") => Some((20, 600)),
+                ("contact-methods/:id", "PUT") => Some((30, 600)),
+                ("contact-methods/:id/test", _) => Some((10, 600)),
+                ("contact-methods/:id/verify", _) => Some((10, 60)),
+                ("contact-methods/:id/resend-code", _) => Some((3, 300)),
+                _ => None,
+            } {
+                app.limit_key(format!("{} {route}", user.id), max, seconds)?;
+            }
+            let result = contacts::handle(app, &tx, c, &parts, user.id, &data);
+            if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, _))) {
+                // A failed code comparison consumes an attempt even though the response is a 422.
+                tx.commit()?;
+                return result;
+            }
+            let value = result?;
             if route == "contact-methods/:id/test" {
                 tx.commit()?;
                 drop(db);

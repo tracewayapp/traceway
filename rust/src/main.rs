@@ -172,7 +172,7 @@ struct App {
     telemetry: Mutex<telemetry::Connection>,
     secret: String,
     url: String,
-    limiter: Mutex<HashMap<(IpAddr, String), (Instant, u32)>>,
+    limiter: Mutex<HashMap<String, (Instant, u32)>>,
     issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
     histograms: Mutex<metrics::histogram::Cache>,
     rotations: Mutex<HashMap<String, (Instant, Value)>>,
@@ -186,11 +186,15 @@ impl App {
         self.telemetry.lock().map_err(internal)
     }
     fn limit(&self, ip: IpAddr, path: &str, max: u32) -> Result<()> {
+        self.limit_key(format!("{ip} {path}"), max, 60)
+    }
+    fn limit_key(&self, key: String, max: u32, seconds: u64) -> Result<()> {
         let mut limits = self.limiter.lock().map_err(internal)?;
-        limits.retain(|_, (start, _)| start.elapsed().as_secs() < 60);
+        let now = Instant::now();
+        limits.retain(|_, (end, _)| *end > now);
         let (_, n) = limits
-            .entry((ip, path.into()))
-            .or_insert((Instant::now(), 0));
+            .entry(key)
+            .or_insert((now + Duration::from_secs(seconds), 0));
         if *n >= max {
             return Err(err(429, "Too many requests"));
         }

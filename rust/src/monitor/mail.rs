@@ -153,25 +153,6 @@ pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn embedded_templates_compile() {
-        for name in [
-            "test",
-            "new_error",
-            "error_regression",
-            "check_down",
-            "check_recovered",
-            "alert",
-        ] {
-            Environment::new()
-                .template_from_str(&template(name))
-                .unwrap();
-        }
-    }
-}
 pub fn preview(c: &Call) -> Result<Response> {
     if env::var("EMAIL_PREVIEW_ENABLED").as_deref() != Ok("true") {
         return Err(err(404, ""));
@@ -304,4 +285,24 @@ pub fn preview(c: &Call) -> Result<Response> {
     }
     list += "</ul></body></html>";
     Ok(axum::response::Html(list).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn embedded_templates_compile() {
+        for name in [
+            "test",
+            "new_error",
+            "error_regression",
+            "check_down",
+            "check_recovered",
+            "alert",
+        ] {
+            Environment::new()
+                .template_from_str(&template(name))
+                .unwrap();
+        }
+    }
 }

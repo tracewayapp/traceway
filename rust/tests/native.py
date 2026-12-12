@@ -66,6 +66,28 @@ class Native(unittest.TestCase):
         response = self.c.call("POST","metrics/query",body,scoped=True)
         self.assertEqual(response["results"][0]["series"]["api"][0]["value"],42)
 
+    def test_recordings(self):
+        for segments in ([], [None]*101):
+            self.c.call("POST", "recordings", {"segments":segments}, token=self.c.ingest, status=400)
+        segment = dict(sessionId=SESSION, segmentIndex=5, events=[None,1,{"type":3}])
+        self.c.call("POST","recordings",dict(segments=[None,{},segment]),token=self.c.ingest)
+        record = frame()
+        f = record["collectionFrames"][0]
+        f["stackTraces"][0]["sessionRecordingId"] = "clip"
+        f["sessionRecordings"] = [dict(exceptionId="clip", events=[{"type":2}])]
+        self.send(record)
+        with closing(sqlite3.connect(self.c.directory/"traceway_telemetry.db")) as db:
+            for _ in range(60):
+                rows = db.execute("SELECT session_id,exception_id,file_path FROM session_recordings ORDER BY segment_index").fetchall()
+                if len(rows) == 2:
+                    break
+                time.sleep(.1)
+            self.assertEqual(len(rows),2)
+            self.assertEqual(rows[0][1],db.execute("SELECT id FROM exceptions_v2").fetchone()[0])
+            self.assertEqual(rows[1][0],SESSION)
+            path = self.c.directory / "storage" / rows[1][2]
+            self.assertEqual(json.loads(path.read_text())["events"],[{"type":3}])
+
     def test_session(self):
         self.send(frame())
         self.send(dict(collectionFrames=[dict(sessions=[dict(id=SESSION,startedAt=iso(AT))])]))

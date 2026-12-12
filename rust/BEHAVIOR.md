@@ -65,3 +65,7 @@ Organization activity includes successful agent writes and writes denied by opt-
 ## Legacy client compatibility
 
 The internal fixture in `tests/native.py` checks the stored rows after ingestion and the legacy response shape. A wrong top-level key is ignored. The whole batch fails validation for a null frame, exception or session, or a malformed timestamp. Null traces and child spans are skipped. A run becomes a root with its original UUID as both IDs. A child without an explicit parent attaches to the root. Protobuf export uses an eight-byte SHA-256 mapping and carries the original ID. A 404 groups as UNMATCHED. A healthy probe is dropped unless another frame in the same report contains an exception on that trace. The server name overrides a conflicting metric tag. A session update from another project must have no effect, and a repeated start preserves the stored end.
+
+The recording fixture checks 1–100 segments, discards non-object event entries and links a clip to a server-generated exception UUID. A recording keyed by session ID gets a separate file for each segment index. The test allows the Go upload queue six seconds to flush.
+
+With INGEST_MAX_CONCURRENT=2 and INGEST_ADMISSION_WAIT_SECONDS=0, Go started returning 503 with Retry-After at four simultaneous writers. The initial Rust binary accepted all 64 requests per step through 32 writers. Its p95 at 32 writers was 2489 ms. The overload test checks every successful batch by its unique body prefix, in addition to the API row count.

@@ -1,0 +1,19 @@
+# SQLite API characterization
+
+Reference commit `c0f5c3392`, default Go build. Each test starts with empty files. The process receives only PATH, PORTS, SQLITE_PATH, APP_BASE_URL and a fresh JWT_SECRET. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
+
+## Observed boundaries
+
+| Contract | Successful behavior | Edge cases and failures |
+|---|---|---|
+| Registration | A new self-hosted organization gives its first user the owner role. Project registration returns both a singular project and a projects list. | Malformed JSON, missing fields, short password, unknown framework or incomplete project pair return 400. Even the late project failure leaves no organization. A second organization returns 409. |
+| Password login | Returns the account, membership, visible projects and token. Login bundle re-reads the account. | Malformed input and bad credentials have the same 401. Unknown scope returns 400 after authentication. Above 64 KiB returns 413. Attempt 11 in one minute returns 429, even for invalid input. |
+| Access | A project bearer writes OTLP. A dashboard JWT reads account and project data. | Missing or invalid JWT and swapped credential types return 401. A missing project ID gives 400, an inaccessible UUID gives 403. Creating in an unrelated organization gives 403. Punctuation in a new project name gives 422. |
+| Preferences | Initial layout is tree, all three switches off, language empty. Language and layout update independently. Locale accepts en, zh-CN or empty. | Unsupported locales and layouts return 422, malformed bodies return 400. |
+| Saved filters | Trim names, order keys, preserve repeated value order, encode spaces with +, drop projectId and empty values. Renaming retains creator and query. | Empty or over 100 characters, case-insensitive duplicate, malformed escape, empty effective query and over 8 KiB encoded return 422. A second delete returns 404. Empty list is an array. |
+| OTLP logs | Plain and gzip JSON. Fall back to observed time. Lowercase hex IDs, uppercase severity, string-valued attributes, event.name populated. | Omit traceway.debug_ids. Bad JSON, gzip and malformed protobuf give 400. Decompressed body above 10 MiB gives 413. |
+| Log search | Newest first, 1-based pages, inclusive endpoints. Text substring ignores ASCII case. Exact service, scope, trace, severity floor, attribute equality, contains and existence work. Negated existence includes missing keys. Histogram includes empty buckets and groups by severity. | Empty search returns null data. Over 500 rows per page, malformed trace, whole trace without ID and retired selector give 400. Wide unfiltered body search and reversed histogram give 422. Separate projects remain isolated except for an explicit organization-wide trace. |
+| Metrics | Three OTLP gauge points 0, 1, 2 give mean 1, min 0, max 2, sum 3, count 3, last 2. Whole-range timestamp is the lower bound. Count uses unit count. Grouping and discovery expose room and server_name. | Missing tag match gives an empty series map. Unknown aggregation, missing name, reversed dates, over 50 queries or over 20 filters give 422. |
+| Restart | Existing JWT, language, password and three log rows survive a process restart with the same signing key and files. | Tests switch binaries only after stopping the writer. Never run two instances over the same files. |
+
+These observations cover the scenarios in tests/contract.py. They do not establish parity for the rest of the server. In particular, account recovery, SSO, scoped credentials, multi-user roles, browser-specific event promotion, alerts, spans, concurrent writes, large databases and the non-SQLite storage engines require additional tests.

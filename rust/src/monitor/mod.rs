@@ -4,8 +4,10 @@ use crate::remote::Row;
 #[cfg(not(feature = "pgch"))]
 use rusqlite::Row;
 
+mod adapters;
 mod delivery;
 mod events;
+mod mail;
 pub use events::Events;
 mod worker;
 pub use worker::start;
@@ -245,20 +247,16 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
         match base {
             CHECKS => save_check(&tx, id, project, &input, &old, name)?,
             CHANNELS => {
-                if input["channelType"] != "webhook" {
-                    return Err(validation("Unsupported channel type"));
-                }
-                if text(cfg, "url").is_empty() {
-                    return Err(validation("webhook URL is required"));
-                }
-                let enabled = input["enabled"]
-                    .as_bool()
-                    .or(old["enabled"].as_bool())
-                    .unwrap_or(true);
+                let kind = text(&input, "channelType");
+                adapters::validate(kind, cfg)?;
                 if id == 0 {
-                    tx.execute("INSERT INTO notification_channels(project_id,name,channel_type,config,enabled,created_by,created_at,updated_at) VALUES(?,?,'webhook',?,?,?,?6,?6)",params![project,name,cfg,enabled,uid,now()])?;
+                    tx.execute("INSERT INTO notification_channels(project_id,name,channel_type,config,enabled,created_by,created_at,updated_at) VALUES(?,?,?,?,true,?,?6,?6)",params![project,name,kind,cfg,uid,now()])?;
                 } else {
-                    tx.execute("UPDATE notification_channels SET name=?,config=?,enabled=?,updated_at=? WHERE id=? AND channel_type='webhook'",params![name,cfg,enabled,now(),id])?;
+                    let enabled = input["enabled"]
+                        .as_bool()
+                        .or(old["enabled"].as_bool())
+                        .unwrap_or(true);
+                    tx.execute("UPDATE notification_channels SET name=?,channel_type=?,config=?,enabled=?,updated_at=? WHERE id=?",params![name,kind,cfg,enabled,now(),id])?;
                 }
             }
             RULES => {
@@ -269,9 +267,7 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
                 let channel = number(&input, "channelId");
                 let target = one(&tx, CHANNELS, project, channel)
                     .map_err(|_| validation("Channel not found"))?;
-                if target["channelType"] != "webhook" {
-                    return Err(validation("Unsupported channel type"));
-                }
+                adapters::validate(text(&target, "channelType"), &target["config"])?;
                 let severity = text(&input, "severity");
                 if !matches!(severity, "" | "info" | "critical" | "warning") {
                     return Err(validation(

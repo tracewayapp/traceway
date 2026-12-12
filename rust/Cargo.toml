@@ -34,6 +34,8 @@ libpq = { version = "5", optional = true }
 proguard = "5.10.5"
 addr2line = { version = "0.25", default-features = false, features = ["std"] }
 object = "0.37"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
+minijinja = "2"
 
 [workspace]
 members = ["cli"]

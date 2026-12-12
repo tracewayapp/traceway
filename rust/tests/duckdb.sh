@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${SERVER:?provide a server built for DuckDB}"
-for suite in contract traces issues archive symbols mobile dwarf monitors; do
+for suite in contract traces issues archive symbols mobile dwarf monitors channels; do
     python3 "tests/$suite.py"
 done
 python3 tests/queries.py

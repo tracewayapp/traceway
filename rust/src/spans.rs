@@ -297,12 +297,14 @@ pub fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
         }
     }
     if preview {
-        let fields: Value = r.get("span_attributes")?;
-        if let Some(stmt) = fields["db.statement"]
-            .as_str()
-            .or(fields["db.query.text"].as_str())
-        {
-            row["dbStatement"] = json!(stmt.chars().take(240).collect::<String>())
+        for (col, key) in [
+            ("statement_preview", "dbStatement"),
+            ("http_status", "httpStatus"),
+        ] {
+            let value = s(col)?;
+            if !value.is_empty() {
+                row[key] = json!(value)
+            }
         }
     }
     Ok(row)
@@ -464,34 +466,62 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut present = Vec::new();
     let mut spans = Vec::new();
     let db = app.store()?;
-    let sql = winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
-    let mut stmt = db.prepare(&format!(
-        "SELECT * FROM {sql} ORDER BY recorded_at,span_id LIMIT ?"
-    ))?;
-    for (id, name) in projects {
-        let mut rows = stmt.query(telemetry::params![id, trace, from, to, 20001 - spans.len()])?;
-        let n = spans.len();
-        while let Some(row) = rows.next()? {
-            spans.push(topology(row, true)?)
-        }
-        if spans.len() > n {
-            present.push(json!({"id":id,"name":name}))
-        }
+    let marks = vec!["?"; projects.len()].join(",");
+    let sql = winning(&format!(
+        "project_id IN ({marks}) AND trace_id=? AND recorded_at BETWEEN ? AND ?"
+    ));
+    let preview = if cfg!(feature = "pgch") {
+        "substringUTF8(if(span_attributes['db.query.text']!='',span_attributes['db.query.text'],span_attributes['db.statement']),1,240) AS statement_preview,
+        substringUTF8(if(span_attributes['http.response.status_code']!='',span_attributes['http.response.status_code'],span_attributes['http.status_code']),1,8) AS http_status".to_owned()
+    } else {
+        let extract = if cfg!(feature = "duckdb") {
+            "json_extract_string"
+        } else {
+            "json_extract"
+        };
+        format!(
+            r#"substr(coalesce({extract}(span_attributes,'$."db.query.text"'),{extract}(span_attributes,'$."db.statement"'),''),1,240) AS statement_preview,
+        substr(coalesce(nullif({extract}(span_attributes,'$."http.response.status_code"'),''),{extract}(span_attributes,'$."http.status_code"'),''),1,8) AS http_status"#
+        )
+    };
+    let mut stmt = db.prepare(&format!("SELECT {},{preview} FROM {sql}
+        ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT 20001",details::graph::COLUMNS))?;
+    let mut args = projects
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect::<Vec<_>>();
+    args.extend([trace.as_str(), &from, &to]);
+    let mut rows = stmt.query(params_from_iter(args))?;
+    while let Some(row) = rows.next()? {
+        spans.push(topology(row, true)?)
     }
     if spans.is_empty() {
         return Err(err(404, "Trace not found"));
     }
-    spans.sort_by_cached_key(|row| row["startTime"].as_str().and_then(|v| date(v).ok()));
-    let state = if spans.len() > 20000 {
-        "partial"
+    let status = if spans.len() > 20000 {
+        spans.truncate(20000);
+        json!({"state":"partial","reasons":["row_limit","most_important"]})
     } else {
-        "complete"
+        json!({"state":"complete"})
     };
-    spans.truncate(20000);
-    Ok(json!({"projects":present,"spans":spans,"spanGraphStatus":{"state":state}}))
+    spans.sort_by_cached_key(|row| {
+        (
+            date(plan::field(row, "startTime")).ok(),
+            plan::field(row, "spanId").to_string(),
+        )
+    });
+    let ids = spans
+        .iter()
+        .map(|s| plan::field(s, "projectId"))
+        .collect::<std::collections::HashSet<_>>();
+    let present = projects
+        .into_iter()
+        .filter(|(id, _)| ids.contains(id.as_str()))
+        .map(|(id, name)| json!({"id":id,"name":name}))
+        .collect::<Vec<_>>();
+    Ok(json!({"projects":present,"spans":spans,"spanGraphStatus":status}))
 }
 
 fn valid_span(id: &str) -> bool {

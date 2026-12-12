@@ -9,6 +9,7 @@ mod delivery;
 mod events;
 mod mail;
 mod network;
+pub mod paging;
 pub use events::Events;
 pub mod runner;
 mod worker;
@@ -257,6 +258,9 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
             CHANNELS => {
                 let kind = text(&input, "channelType");
                 adapters::validate(kind, cfg)?;
+                if kind=="escalation" && !tx.prepare("SELECT 1 FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?")?.exists(params![project,number(cfg,"policyId")])?{
+                    return Err(validation("Escalation policy not found"))
+                }
                 if id == 0 {
                     tx.execute("INSERT INTO notification_channels(project_id,name,channel_type,config,enabled,created_by,created_at,updated_at) VALUES(?,?,?,?,true,?,?6,?6)",params![project,name,kind,cfg,uid,now()])?;
                 } else {

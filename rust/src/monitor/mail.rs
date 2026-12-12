@@ -43,6 +43,7 @@ fn template(name: &str) -> String {
         };
     }
     let html = match name {
+        "page" => source!("page"),
         "test" => source!("test"),
         "new_error" => source!("new_error"),
         "error_regression" => source!("error_regression"),
@@ -60,6 +61,9 @@ fn template(name: &str) -> String {
         if let Some(field) = tag.strip_prefix("if .") {
             ends.push("{% endif %}");
             output.push_str(&format!("{{% if {field} %}}"));
+        } else if let Some(field) = tag.strip_prefix("if not .") {
+            ends.push("{% endif %}");
+            output.push_str(&format!("{{% if not {field} %}}"));
         } else if let Some(field) = tag.strip_prefix("range .") {
             ends.push("{% endfor %}");
             output.push_str(&format!("{{% for item in {field} %}}"));

@@ -489,6 +489,17 @@ pub fn start(app: &Arc<App>) {
             }
         });
     }
+    let pager = weak.clone();
+    std::thread::spawn(move || {
+        while let Some(state) = pager.upgrade() {
+            match paging::tick(&state) {
+                Ok(true) => continue,
+                Err(e) => eprintln!("page escalation failed: {e:?}"),
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(250))
+        }
+    });
     let sender = weak.clone();
     std::thread::spawn(move || {
         while let Some(state) = sender.upgrade() {

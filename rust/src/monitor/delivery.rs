@@ -59,7 +59,7 @@ pub fn queue(tx: &Connection, check: &Value, base: &str, failures: i64, error: &
     let project = text(check, "projectId");
     let name = text(check, "name");
     let at = now();
-    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,c.config,p.name,c.channel_type FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?;
+    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,c.config,p.name,c.channel_type FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?;
     let mut rows = rules.query(params![project, at])?;
     while let Some(r) = rows.next()? {
         let rule: i64 = r.get(0)?;
@@ -92,6 +92,10 @@ pub fn queue(tx: &Connection, check: &Value, base: &str, failures: i64, error: &
         let msg = json!({"Subject":format!("[{project_name}] Check {name:?} {subject}"),"Body":body,"Severity":level,
           "RuleName":rule_name,"RuleType":"check_down","URL":format!("{base}/monitors/{id}?projectId={project}"),
           "Email":email,"Recovered":failures==0,"DedupToken":format!("check:{id}")});
+        if adapter == "escalation" {
+            paging::trigger(tx, project, rule, &config, &msg)?;
+            continue;
+        }
         tx.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![adapter,config,msg,at,rule,project,channel])?;
     }
     Ok(())
@@ -101,11 +105,11 @@ pub fn drain(app: &App) -> Result<bool> {
     let claimed = now();
     let cutoff = stamp(Utc::now() - chrono::Duration::minutes(5));
     let entry=app.db()?.query_row("UPDATE notification_outbox SET status='sending',claimed_at=?1,attempts=attempts+1
-        WHERE id=(SELECT id FROM notification_outbox WHERE adapter_type IN ('webhook','email','slack','telegram','github','pushover') AND kind='rule'
+        WHERE id=(SELECT id FROM notification_outbox WHERE adapter_type IN ('webhook','email','slack','telegram','github','pushover') AND kind IN ('rule','page')
         AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2)) ORDER BY next_attempt_at,id LIMIT 1)
-        RETURNING id,adapter_config,message,attempts,project_id,rule_id,channel_name,adapter_type",
-        params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?,r.get::<_,Value>(2)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?))).optional()?;
-    let Some((id, cfg, msg, attempt, project, rule, channel, adapter)) = entry else {
+        RETURNING id,adapter_config,message,attempts,coalesce(project_id,'00000000-0000-0000-0000-000000000000'),coalesce(rule_id,0),channel_name,adapter_type,page_notification_id",
+        params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?,r.get::<_,Value>(2)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?,r.get::<_,Option<i64>>(8)?))).optional()?;
+    let Some((id, cfg, msg, attempt, project, rule, channel, adapter, notification)) = entry else {
         return Ok(false);
     };
     let adapters::Failure(error, permanent) = adapters::send(&adapter, &cfg, &msg)
@@ -124,8 +128,21 @@ pub fn drain(app: &App) -> Result<bool> {
             ),
         )
     };
-    let changed=app.db()?.execute("UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL WHERE id=? AND claimed_at=? AND status='sending'",params![status,next,error,(status=="sent").then_some(&at),id,claimed])?;
-    if changed == 1 && status != "pending" {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let changed=tx.execute("UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL WHERE id=? AND claimed_at=? AND status='sending'",params![status,next,error,(status=="sent").then_some(&at),id,claimed])?;
+    if changed == 1
+        && status != "pending"
+        && let Some(n) = notification
+    {
+        tx.execute(
+            "UPDATE page_notifications SET status=?,error_msg=?,sent_at=? WHERE id=?",
+            params![status, error, (status == "sent").then_some(&at), n],
+        )?;
+    }
+    tx.commit()?;
+    drop(db);
+    if changed == 1 && status != "pending" && notification.is_none() {
         app.store()?.execute("INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,rule,text(&msg,"RuleType"),text(&msg,"RuleName"),adapter,channel,text(&msg,"Severity"),text(&msg,"Subject"),text(&msg,"Body"),status,error,text(&msg,"URL"),at])?;
     }
     Ok(true)

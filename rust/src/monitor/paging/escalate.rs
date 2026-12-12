@@ -1,0 +1,146 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::collections::BTreeSet;
+
+pub fn trigger(tx: &Connection, project: &str, rule: i64, config: &str, msg: &Value) -> Result<()> {
+    let key = format!("{rule}|{}", text(msg, "DedupToken"));
+    if msg["Recovered"] == true {
+        if let Some(page) = tx
+            .query_row(
+                "SELECT id FROM pages WHERE dedup_key=? AND project_id=? AND status<>'resolved'",
+                params![key, project],
+                |r| r.get(0),
+            )
+            .optional()?
+        {
+            pages::change(tx, page, None, "", true)?;
+        }
+        return Ok(());
+    }
+    let cfg: Value = serde_json::from_str(config).map_err(internal)?;
+    let policy = number(&cfg, "policyId");
+    let Some((org,definition))=tx.query_row("SELECT e.organization_id,e.definition FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?",params![project,policy],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?))).optional()?else{
+        eprintln!("escalation policy unavailable for rule {rule}");
+        return Ok(())
+    };
+    let urgency = match text(&definition, "urgency") {
+        "high" => "high",
+        "low" => "low",
+        _ if msg["Severity"] == "critical" => "high",
+        _ => "low",
+    };
+    tx.execute("INSERT INTO pages(organization_id,project_id,policy_id,policy_snapshot,rule_id,rule_name,rule_type,subject,body,url,severity,urgency,dedup_key,last_event_at,next_escalation_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?14,?14,?14) ON CONFLICT(dedup_key) WHERE status<>'resolved' DO UPDATE SET event_count=pages.event_count+1,last_event_at=excluded.last_event_at,updated_at=excluded.updated_at",
+        params![org,project,policy,definition,rule,text(msg,"RuleName"),text(msg,"RuleType"),text(msg,"Subject"),text(msg,"Body"),text(msg,"URL"),text(msg,"Severity"),urgency,key,now()])?;
+    Ok(())
+}
+
+pub fn tick(app: &App) -> Result<bool> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let time = Utc::now();
+    let at = stamp(time);
+    let lock = if cfg!(feature = "pgch") {
+        " FOR UPDATE SKIP LOCKED"
+    } else {
+        ""
+    };
+    let Some(p)=tx.query_row(&format!("SELECT * FROM pages WHERE status='open' AND next_escalation_at<=? ORDER BY next_escalation_at LIMIT 1{lock}"),[&at],pages::page).optional()?else{return Ok(false)};
+    let level = number(&p, "escalationLevel") + 1;
+    let iteration = number(&p, "repeatIteration");
+    let def = &p["policySnapshot"];
+    let key = number(&p, "id");
+    let step = &def["steps"][level as usize];
+    let mut recipients = BTreeSet::new();
+    let org = number(&p, "organizationId");
+    let dispatch = Dispatch {
+        db: &tx,
+        base: &app.url,
+        p: &p,
+        time,
+        level,
+        iteration,
+    };
+    for target in step["targets"].as_array().into_iter().flatten() {
+        let id = number(target, "id");
+        match text(target,"type"){
+            "user"=>{recipients.insert(id);}
+            "team"=>{for user in tx.prepare("SELECT user_id FROM team_members m JOIN teams t ON t.id=m.team_id WHERE t.organization_id=? AND t.id=?")?.query_map([org,id],|r|r.get::<_,i64>(0))?{recipients.insert(user?);}}
+            "channel"=>{
+                let channel=tx.query_row("SELECT c.channel_type,c.config,c.name FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=? AND c.enabled=true AND c.channel_type<>'escalation'",[org,id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Value>(1)?,r.get::<_,String>(2)?))).optional()?;
+                if let Some((kind,cfg,name))=channel{dispatch.queue(None,&name,&kind,&cfg,0)?}
+            }
+            _=>{}
+        }
+    }
+    for user in recipients {
+        if let Some(email)=tx.query_row("SELECT email FROM users u JOIN organization_users m ON m.user_id=u.id WHERE m.organization_id=? AND u.id=?",[org,user],|r|r.get::<_,String>(0)).optional()?{
+            let methods=contacts::methods(&tx,user)?.into_iter().map(|mut m|{contacts::prepare(&mut m,&email);m}).filter(|m|m["verified"]==true&&m["enabled"]==true&&m["methodType"]!="sms").collect::<Vec<_>>();
+            let chain=contacts::chain(&tx,user,text(&p,"urgency"))?;
+            let mut scheduled=false;
+            let mut offset=0;
+            for (index,step) in chain.iter().enumerate(){
+                if let Some(m)=methods.iter().find(|m|m["id"]==step["contactMethodId"]){
+                    if index>0 && !scheduled{offset=number(step,"delayMinutes")}
+                    dispatch.queue(Some(user),&email,text(m,"methodType"),&m["config"],number(step,"delayMinutes")-offset)?;
+                    scheduled=true;
+                }
+            }
+            if !scheduled{
+                if methods.is_empty(){dispatch.queue(Some(user),&email,"email",&json!({"recipients":[email]}),0)?}
+                for m in methods{dispatch.queue(Some(user),&email,text(&m,"methodType"),&m["config"],0)?}
+            }
+        }
+    }
+    let next = stamp(time + chrono::Duration::minutes(number(step, "delayMinutes").clamp(1, 1440)));
+    let (progress, repeat, due) = if !def["steps"][level as usize + 1].is_null() {
+        (level, iteration, Some(next))
+    } else if iteration < number(def, "repeatCount") {
+        (-1, iteration + 1, Some(next))
+    } else {
+        (level, iteration, None)
+    };
+    tx.execute("UPDATE pages SET escalation_level=?,repeat_iteration=?,next_escalation_at=?,last_escalated_at=?,updated_at=?4 WHERE id=?5",params![progress,repeat,due,at,key])?;
+    tx.commit()?;
+    Ok(true)
+}
+
+struct Dispatch<'a> {
+    db: &'a Connection,
+    base: &'a str,
+    p: &'a Value,
+    time: DateTime<Utc>,
+    level: i64,
+    iteration: i64,
+}
+impl Dispatch<'_> {
+    fn queue(
+        &self,
+        user: Option<i64>,
+        target: &str,
+        kind: &str,
+        cfg: &Value,
+        delay: i64,
+    ) -> Result<()> {
+        let at = stamp(self.time);
+        let due = stamp(self.time + chrono::Duration::minutes(delay.clamp(0, 120)));
+        let p = self.p;
+        let key = number(p, "id");
+        let (url, hash) = if user.is_some() {
+            let mut bytes = [0u8; 32];
+            openssl::rand::rand_bytes(&mut bytes).map_err(internal)?;
+            let token = format!("twk_{}", URL_SAFE_NO_PAD.encode(bytes));
+            (
+                format!("{}/ack/{token}", self.base.trim_end_matches('/')),
+                auth::hash(&token),
+            )
+        } else {
+            (text(p, "url").to_string(), String::new())
+        };
+        let notification:i64=self.db.query_row("INSERT INTO page_notifications(page_id,level,iteration,user_id,target_desc,method_type,scheduled_for,created_at,ack_token_hash) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
+            params![key,self.level,self.iteration,user,format!("{target} ({kind})"),kind,due,at,hash],|r|r.get(0))?;
+        let msg = json!({"Subject":p["subject"],"Body":p["body"],"Severity":p["severity"],"RuleName":p["ruleName"],"RuleType":p["ruleType"],"URL":url,"Email":{"Template":"page","Page":{"EscalationLevel":self.level,"Body":p["body"],"RuleName":p["ruleName"],"EventCount":p["eventCount"]}}});
+        self.db.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at,cancel_key,page_notification_id) VALUES('page',?,?,?,?,?,?,?,?,?,?)",
+            params![kind,cfg,msg,due,number(p,"ruleId"),text(p,"projectId"),target,at,format!("page:{key}"),notification])?;
+        Ok(())
+    }
+}

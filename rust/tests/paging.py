@@ -53,7 +53,7 @@ class Paging(unittest.TestCase):
 
     def test_contacts(self):
         self.assertEqual(self.api("contact-methods"),dict(methods=[],smsEnabled=False))
-        self.api("contact-methods",dict(methodType="email",config=dict(recipients=["owner@example.com"])),status=201)
+        self.api("contact-methods",dict(methodType="email",config=dict(email="owner@example.com")),status=201)
         self.assertTrue(self.api("contact-methods/1/test",{})["success"])
         chain=dict(high=[dict(contactMethodId=1,delayMinutes=0)],low=[])
         self.api("user-notification-rules",chain,"PUT")

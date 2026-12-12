@@ -20,6 +20,10 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    Pages {
+        #[command(subcommand)]
+        action: PageCmd,
+    },
     Opamp {
         #[command(subcommand)]
         action: sdk::Command,
@@ -519,5 +523,26 @@ pub enum MembersCmd {
     List {
         #[arg(long)]
         organization: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PageCmd {
+    List {
+        #[arg(long,default_value="active",value_parser=["active","open","acknowledged","resolved"])]
+        status: String,
+        #[command(flatten)]
+        pagination: Pagination,
+    },
+    Show {
+        id: i64,
+    },
+    Ack {
+        id: i64,
+    },
+    Resolve {
+        id: i64,
+        #[arg(long)]
+        archive_issue: bool,
     },
 }

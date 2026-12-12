@@ -11,6 +11,7 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
         }
     };
     match kind {
+        "escalation" if number(cfg, "policyId") > 0 => {}
         "slack" => required("webhookUrl", "Slack webhook URL is required")?,
         "webhook" => required("url", "webhook URL is required")?,
         "email" => {

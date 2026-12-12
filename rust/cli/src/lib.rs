@@ -140,6 +140,36 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             let id = project(&session, args)?;
             let project = [("projectId", id.as_str())];
             match cmd {
+                Cmd::Pages { action } => match action {
+                    PageCmd::List { status, pagination } => session.request(
+                        "pages",
+                        &project,
+                        Some(json!({"status":status,"pagination":pagination.body()?})),
+                    ),
+                    PageCmd::Show { id } => session.request(&format!("pages/{id}"), &project, None),
+                    PageCmd::Ack { id } if WRITE => {
+                        confirm(args, format!("Acknowledge page {id}?"))?;
+                        session.request(
+                            &format!("pages/{id}/acknowledge"),
+                            &project,
+                            Some(json!({})),
+                        )
+                    }
+                    PageCmd::Resolve { id, archive_issue } if WRITE => {
+                        let extra = if *archive_issue {
+                            " and archive its issue"
+                        } else {
+                            ""
+                        };
+                        confirm(args, format!("Resolve page {id}{extra}?"))?;
+                        session.request(
+                            &format!("pages/{id}/resolve"),
+                            &project,
+                            Some(json!({"archiveIssue":archive_issue})),
+                        )
+                    }
+                    _ => Err(usage("This command needs traceway-write")),
+                },
                 Cmd::Opamp { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::Dashboards { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::PostMortems { action } => action.run::<WRITE>(&mut session, args, &id),
@@ -478,6 +508,10 @@ pub fn run<const WRITE: bool>() {
     let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
     if !WRITE {
         cmd = cmd
+            .mut_subcommand("pages", |s| {
+                s.mut_subcommand("ack", |a| a.hide(true))
+                    .mut_subcommand("resolve", |a| a.hide(true))
+            })
             .mut_subcommand("opamp", |cmd| {
                 cmd.mut_subcommand("rules", |mut sub| {
                     for action in ["create", "update", "reorder", "delete"] {

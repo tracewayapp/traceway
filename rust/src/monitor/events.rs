@@ -37,7 +37,7 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
     let rules=app.db()?.prepare("SELECT r.id,r.name,r.rule_type,r.severity,r.cooldown_minutes,r.config,c.name,c.config,p.name,c.channel_type
         FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
         JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type IN ('new_error','error_regression')
-        AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?
+        AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?
         .query_map(params![project,now()],|r|Ok(Rule{id:r.get(0)?,name:r.get(1)?,kind:r.get(2)?,severity:r.get(3)?,cooldown:r.get(4)?,config:r.get(5)?,channel:r.get(6)?,adapter:r.get(7)?,project_name:r.get(8)?,adapter_type:r.get(9)?}))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if rules.is_empty() {
@@ -139,7 +139,14 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
             let email = json!({"Template":rule.kind,"Exception":{"ErrorType":kind,"ProjectName":rule.project_name,"ExceptionId":id,"Hash":hash,"OccurredAt":occurred,"AppVersion":version,"ServerName":server,"StackTrace":stack,"Attributes":fields}});
             let msg = json!({"Subject":format!("[{}] {title}: {kind}",rule.project_name),"Body":format!("{headline}: {kind}{details}"),
                 "Email":email,"Severity":severity,"RuleName":rule.name,"RuleType":rule.kind,"DedupToken":hash,"URL":format!("{url}?projectId={project}")});
-            app.db()?.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![rule.adapter_type,rule.adapter,msg,now(),rule.id,project,rule.channel])?;
+            if rule.adapter_type == "escalation" {
+                let mut db = app.db()?;
+                let tx = db.transaction()?;
+                paging::trigger(&tx, project, rule.id, &rule.adapter, &msg)?;
+                tx.commit()?;
+            } else {
+                app.db()?.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![rule.adapter_type,rule.adapter,msg,now(),rule.id,project,rule.channel])?;
+            }
             let duration = Duration::from_secs((rule.cooldown.max(0) as u64).saturating_mul(60));
             if let Some(until) = Instant::now().checked_add(duration) {
                 cooldowns.insert(key, until);

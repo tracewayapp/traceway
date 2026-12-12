@@ -215,6 +215,15 @@ impl Call {
         );
         let resource = self.path.split('/').next().unwrap_or_default();
         let created = matches!(route, ("POST", "sdk-config/rules" | "sdk-config/captures"))
+            || (route.0 == "POST"
+                && monitor::paging::agent(self).is_some_and(|(path, _)| {
+                    matches!(
+                        path,
+                        "contact-methods"
+                            | "organizations/:organizationId/teams"
+                            | "organizations/:organizationId/escalation-policies"
+                    )
+                }))
             || created
             || (route.0 == "POST"
                 && matches!(
@@ -222,6 +231,9 @@ impl Call {
                     "post-mortems" | "dashboards" | "dashboard-templates"
                 ));
         let value = match route {
+            ("GET" | "POST", p) if p.starts_with("ack/") => {
+                monitor::paging::ack_link(app, self, &p[4..])?
+            }
             ("POST", "otel/v1/opamp") => return sdk::poll(app, self),
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
@@ -270,6 +282,14 @@ impl Call {
                     ("GET", "me/preferences")
                     | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
                         account::preferences(app, self, user.id)?
+                    }
+                    _ if monitor::paging::agent(self).is_some()
+                        || matches!(
+                            route,
+                            ("POST", "pages/bulk-resolve" | "pages/bulk-acknowledge")
+                        ) =>
+                    {
+                        monitor::paging::handle(app, self, &user, created)?
                     }
                     ("GET" | "PUT", p) if p.starts_with("organizations/") => {
                         members::handle(app, self, user.id)?
@@ -458,6 +478,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let poll = path == "otel/v1/opamp";
     if (ingest || poll) && parts.method == "OPTIONS" {
         return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    if path.starts_with("ack/") {
+        app.limit(ip, "ack", 60)?;
     }
     let max = match path {
         "login" | "register" | "auth/device/authorize" => {

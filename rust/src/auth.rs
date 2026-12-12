@@ -69,10 +69,12 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
         }
     };
     if user.kind != "session" {
-        if let Some(write) = monitor::route(c)
-            .map(|r| r.3)
-            .or_else(|| documents::agent(c).or_else(|| sdk::agent(c)).map(|r| r.1))
-        {
+        if let Some(write) = monitor::route(c).map(|r| r.3).or_else(|| {
+            documents::agent(c)
+                .or_else(|| sdk::agent(c))
+                .or_else(|| monitor::paging::agent(c))
+                .map(|r| r.1)
+        }) {
             if !write || user.scope == "traceway:write" {
                 return Ok(user);
             }

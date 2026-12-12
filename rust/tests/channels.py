@@ -43,7 +43,7 @@ class Channels(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.sink.server_port}/"
         self.c = self.enterContext(fresh(SMTP_ENABLED="true", SMTP_HOST="127.0.0.1",
             SMTP_PORT=str(self.mail.server_address[1]),SMTP_FROM="test@example.com"))
-        self.c.register()
+        self.org=self.c.register()["organizations"][0]["id"]
 
     def create(self, kind, config, status=201):
         return self.c.call("POST", "notification-channels", dict(name=kind, channelType=kind, config=config),
@@ -65,6 +65,28 @@ class Channels(unittest.TestCase):
             ("github",dict(token="fake",owner="lab",repo="repo")),
             ("pushover",dict(appToken="fake",userKey="lab",priority=2,retry=30,expire=60))]:
             self.assertEqual(self.create(kind,config)["config"],config)
+
+    def test_ack_link(self):
+        import re
+        import paging
+        create=lambda path,body:self.c.call("POST",path,body,status=201,scoped=True)
+        for addr in ["first@example.com","later@example.com"]:
+            create("contact-methods",dict(methodType="email",config=dict(email=addr)))
+        self.c.call("PUT","user-notification-rules",dict(high=[
+            dict(contactMethodId=1,delayMinutes=0),dict(contactMethodId=2,delayMinutes=10)],low=[]),scoped=True)
+        paging.setup(self.c,self.org)
+        mail=self.mail.messages.get(timeout=8)
+        self.assertEqual(str(mail["To"]),"first@example.com")
+        link=re.search(r"ack/twk_[A-Za-z0-9_-]+",mail.get_body(("plain",)).get_content()).group()
+        for _ in range(2):
+            self.assertEqual(self.c.call("GET",link,token="")["status"],"open")
+        for _ in range(2):
+            self.assertEqual(self.c.call("POST",link,{},token="")["status"],"acknowledged")
+        detail=self.c.call("GET","pages/1",scoped=True)
+        self.assertEqual(detail["page"]["acknowledgedVia"],"link")
+        self.assertIn("cancelled",[n["status"] for n in detail["notifications"]])
+        self.c.call("POST","pages/1/resolve",{},scoped=True)
+        self.c.call("GET",link,token="",status=404)
 
     def test_delivery(self):
         mail = self.create("email",dict(recipients=["sink@example.com"]))

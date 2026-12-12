@@ -15,6 +15,6 @@ fi
 for test in paging.Paging.test_{team,contacts,pages} distributions.Distributions.test_histograms sdk.Sdk.test_{rules,wire} details.Details.test_{runs,sessions,browser} documents.Documents.test_{revision,widgets,templates,embed} contract.Contract.test_{otlp,log_query,metrics,filters} traces.Traces.test_{promotions,raw,search} \
             issues.Issues.test_grouping native.Native.test_ingest symbols.Symbols.test_debug_id_and_rotation \
             monitors.Monitors.test_{incident,issue_notifications} queries.Queries.test_{promql,promql_operators} tokens.Tokens.test_write_scope device.Device.test_approval \
-            mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines}; do
+            mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery,ack_link} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines}; do
     case_test "$test"
 done

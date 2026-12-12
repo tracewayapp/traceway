@@ -172,6 +172,51 @@ pub fn otel_id(bytes: &[u8], n: usize) -> String {
         String::new()
     }
 }
+#[cfg(any(feature = "pgch", feature = "duckdb"))]
+pub struct Writers {
+    next: std::sync::atomic::AtomicUsize,
+    writers: Vec<Mutex<telemetry::Connection>>,
+}
+
+#[cfg(any(feature = "pgch", feature = "duckdb"))]
+impl Writers {
+    pub fn new(db: &telemetry::Connection) -> anyhow::Result<Self> {
+        let n = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4);
+        let mut writers = Vec::with_capacity(n);
+        for _ in 0..n {
+            writers.push(Mutex::new(db.try_clone()?));
+        }
+        Ok(Self {
+            writers,
+            next: Default::default(),
+        })
+    }
+    fn acquire(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
+        let i = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.writers.len();
+        self.writers[i].lock().map_err(internal)
+    }
+}
+
+fn log_store<'a>(
+    app: &'a App,
+    _batch: &ExportLogsServiceRequest,
+) -> Result<std::sync::MutexGuard<'a, telemetry::Connection>> {
+    // Events can upsert sessions or link issues. Keep those transactions serialized.
+    #[cfg(any(feature = "pgch", feature = "duckdb"))]
+    if _batch
+        .resource_logs
+        .iter()
+        .flat_map(|r| &r.scope_logs)
+        .flat_map(|s| &s.log_records)
+        .all(|l| l.event_name.is_empty() && !l.attributes.iter().any(|a| a.key == "event.name"))
+    {
+        return app.log_writers.acquire();
+    }
+    app.store()
+}
+
 fn logs(
     app: &App,
     id: &str,
@@ -183,7 +228,7 @@ fn logs(
     let events = monitor::Events::default();
     let mut captures = sdk::progress::Captures::default();
     let mut sessions = sessions::Batch::default();
-    let mut db = app.store()?;
+    let mut db = log_store(app, &batch)?;
     let tx = db.transaction()?;
     #[cfg(feature = "duckdb")]
     let mut stmt = tx.appender("log_records")?;

@@ -15,6 +15,17 @@ pub struct Store {
     batches: RefCell<Option<BTreeMap<String, Vec<u8>>>>,
 }
 impl Store {
+    pub fn writer(&self) -> Self {
+        Self {
+            client: self.client.clone(),
+            url: self.url.clone(),
+            user: self.user.clone(),
+            password: self.password.clone(),
+            database: self.database.clone(),
+            batches: RefCell::default(),
+        }
+    }
+
     pub fn open() -> anyhow::Result<Self> {
         let url = std::env::var("CLICKHOUSE_HTTP_URL")?;
         let db = Self {

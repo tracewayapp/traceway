@@ -135,6 +135,13 @@ where
     values.into_iter().map(value).collect()
 }
 impl Connection {
+    pub fn try_clone(&self) -> Result<Self> {
+        match self {
+            Self::Ch(ch) => Ok(Self::Ch(ch.writer())),
+            Self::Pg(_) => Err(failure("cannot clone a PostgreSQL session")),
+        }
+    }
+
     pub fn transaction(&mut self) -> Result<Transaction<'_>> {
         match self {
             Self::Pg(pg) => pg.command("BEGIN")?,

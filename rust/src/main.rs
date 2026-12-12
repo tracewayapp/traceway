@@ -192,6 +192,8 @@ struct App {
     report_limit: usize,
     main: Mutex<Connection>,
     telemetry: Mutex<telemetry::Connection>,
+    #[cfg(any(feature = "pgch", feature = "duckdb"))]
+    log_writers: ingest::Writers,
     secret: String,
     url: String,
     limiter: Mutex<HashMap<String, (Instant, u32)>>,
@@ -1075,6 +1077,10 @@ async fn run() -> anyhow::Result<()> {
     }
     #[cfg(feature = "pgch")]
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
+    #[cfg(not(feature = "pgch"))]
+    let main_db = connect(&path, false, SQLITE)?;
+    #[cfg(not(feature = "pgch"))]
+    let telemetry_db = telemetry::open(&path)?;
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
     let (recordings, uploads) = recordings::Queue::new();
@@ -1118,14 +1124,10 @@ async fn run() -> anyhow::Result<()> {
             .filter(|v| *v > 0)
             .and_then(|v| v.checked_mul(1024 * 1024))
             .unwrap_or(64 * 1024 * 1024),
-        #[cfg(feature = "pgch")]
         main: Mutex::new(main_db),
-        #[cfg(feature = "pgch")]
+        #[cfg(any(feature = "pgch", feature = "duckdb"))]
+        log_writers: ingest::Writers::new(&telemetry_db)?,
         telemetry: Mutex::new(telemetry_db),
-        #[cfg(not(feature = "pgch"))]
-        main: Mutex::new(connect(&path, false, SQLITE)?),
-        #[cfg(not(feature = "pgch"))]
-        telemetry: Mutex::new(telemetry::open(&path)?),
         secret,
         url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
         limiter: Mutex::default(),

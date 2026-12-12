@@ -1,3 +1,4 @@
+use super::template::Template;
 use super::*;
 
 pub(super) fn split(s: &str, separator: char) -> (&str, &str) {
@@ -25,7 +26,7 @@ pub(super) fn literal(s: &str) -> Result<String> {
         serde_json::from_str(s).map_err(|_| invalid())
     }
 }
-fn list(mut s: &str) -> Result<Vec<&str>> {
+pub(super) fn list(mut s: &str) -> Result<Vec<&str>> {
     let mut items = vec![];
     loop {
         let (item, next) = split(s, ',');
@@ -73,56 +74,10 @@ pub(super) fn pattern(s: &str, filter: bool) -> Result<Regex> {
     Regex::new(&expr).map_err(|_| invalid())
 }
 
-fn output(line: &Line, template: &str) -> Result<String> {
-    let mut rest = template;
-    let mut out = String::new();
-    while let Some((prefix, other)) = rest.split_once("{{") {
-        let (expr, tail) = other.split_once("}}").ok_or_else(invalid)?;
-        rest = tail;
-        let mut segments = expr.split('|');
-        let mut first = segments.next().unwrap().split_whitespace();
-        let k = first.next_back().ok_or_else(invalid)?;
-        let mut value = if k == "__line__" {
-            line.body.clone()
-        } else if let Some(k) = k.strip_prefix('.') {
-            line.labels.get(k).cloned().unwrap_or_default()
-        } else {
-            literal(k)?
-        };
-        for op in first.rev().chain(segments) {
-            value = match op.trim() {
-                "lower" | "ToLower" => value.to_lowercase(),
-                "upper" | "ToUpper" => value.to_uppercase(),
-                "trim" => value.trim().to_owned(),
-                "len" => value.len().to_string(),
-                "title" => value
-                    .split_whitespace()
-                    .map(|word| {
-                        let mut chars = word.chars();
-                        format!("{}{}", chars.next().unwrap().to_uppercase(), chars.as_str())
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                other => return Err(err(400, &format!("invalid template function {other}"))),
-            }
-        }
-        if out.len() + prefix.len() + value.len() > 65536 {
-            return Err(validation("template output too long"));
-        }
-        out.push_str(prefix);
-        out.push_str(&value);
-    }
-    out.push_str(rest);
-    if out.len() > 65536 {
-        return Err(validation("template output too long"));
-    }
-    Ok(out)
-}
-
 pub(super) fn render(rows: &mut [Line], s: &str, labels: bool) -> Result<()> {
     let mut remaining = 64usize << 20;
     let mut assignments = vec![];
-    let mut line_template = String::new();
+    let mut line_template = Template::new("")?;
     if labels {
         let mut names = BTreeSet::new();
         for item in list(s)? {
@@ -132,13 +87,13 @@ pub(super) fn render(rows: &mut [Line], s: &str, labels: bool) -> Result<()> {
                 return Err(invalid());
             }
             if src.starts_with(['"', '`']) {
-                assignments.push((dst, None, literal(src)?))
+                assignments.push((dst, None, Template::new(&literal(src)?)?))
             } else {
-                assignments.push((dst, Some(src), String::new()))
+                assignments.push((dst, Some(src), Template::new("")?))
             }
         }
     } else {
-        line_template = literal(s)?
+        line_template = Template::new(&literal(s)?)?
     }
     for line in rows {
         if labels {
@@ -150,7 +105,7 @@ pub(super) fn render(rows: &mut [Line], s: &str, labels: bool) -> Result<()> {
                     };
                     v.clone()
                 } else {
-                    output(line, template)?
+                    template.output(line)?
                 };
                 remaining = remaining
                     .checked_sub(value.len())
@@ -170,7 +125,7 @@ pub(super) fn render(rows: &mut [Line], s: &str, labels: bool) -> Result<()> {
                 line.stream.remove(*dst);
             }
         } else {
-            line.body = output(line, &line_template)?;
+            line.body = line_template.output(line)?;
             remaining = remaining
                 .checked_sub(line.body.len())
                 .ok_or(validation("template output too long"))?;

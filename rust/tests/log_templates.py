@@ -48,6 +48,17 @@ class Templates(unittest.TestCase):
                 result,=self.api("query_range",q)["result"]
                 self.assertEqual(result["values"][0][1],expected)
 
+    def test_limits(self):
+        for expression,description in [('printf "%1001s" .region','over 1000'),
+                                       ('repeat 1000 (repeat 1000 .region)','more than 65536 bytes')]:
+            q='{service_name="orders"} | ms=2 | line_format `{{'+expression+'}}`'
+            result,=self.api("query_range",q)["result"]
+            self.assertEqual(result["stream"]["__error__"],"TemplateFormatErr")
+            self.assertIn(description,result["stream"]["__error_details__"])
+            self.assertEqual(result["values"][0][1],"Order 2")
+            self.assertEqual(self.api("query_range",q+' | __error__=""')["result"],[])
+        self.api("query_range",'{service_name="orders"} | line_format `{{unknown .region}}`',status=400)
+
     def test_parsers(self):
         data=logs(3)
         rows=data['resourceLogs'][0]['scopeLogs'][0]['logRecords']

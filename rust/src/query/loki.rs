@@ -1,4 +1,6 @@
+mod parse;
 mod stages;
+mod template;
 use super::*;
 use regex::Regex;
 
@@ -123,39 +125,18 @@ fn extract(labels: &mut Labels, name: &str, value: String) {
     labels.insert(name, value);
 }
 fn stage(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
-    if s == "json" {
-        for line in rows {
-            if let Ok(Value::Object(map)) = serde_json::from_str(&line.body) {
-                let mut fields: Vec<_> = map.into_iter().collect();
-                while let Some((k, v)) = fields.pop() {
-                    match v {
-                        Value::Object(nested) => fields.extend(
-                            nested
-                                .into_iter()
-                                .map(|(name, val)| (format!("{k}_{name}"), val)),
-                        ),
-                        Value::String(value) => extract(&mut line.labels, &k, value),
-                        Value::Null | Value::Array(_) => {}
-                        other => extract(&mut line.labels, &k, other.to_string()),
-                    }
-                }
-            } else {
-                line.labels
-                    .insert("__error__".into(), "JSONParserErr".into());
-            }
-        }
-    } else if s == "logfmt" {
-        let token = Regex::new(r#"(?:^|\s)([^\s=]+)=("(?:\\.|[^"\\])*"|[^\s]*)"#).unwrap();
-        for line in rows {
-            for cap in token.captures_iter(&line.body) {
-                let raw = &cap[2];
-                let v = if raw.starts_with('"') {
-                    serde_json::from_str(raw).unwrap_or_default()
-                } else {
-                    raw.to_owned()
-                };
-                extract(&mut line.labels, &cap[1], v);
-            }
+    if s == "unpack" || s == "json" || s.starts_with("json ") {
+        parse::json(
+            rows,
+            s.strip_prefix("json").unwrap_or_default().trim(),
+            s == "unpack",
+        )?;
+    } else if s == "logfmt" || s.starts_with("logfmt ") {
+        parse::logfmt(rows, s[6..].trim())?;
+    } else if s == "decolorize" {
+        let re = Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap();
+        for l in rows {
+            l.body = re.replace_all(&l.body, "").into_owned()
         }
     } else if let Some(raw) = s
         .strip_prefix("regexp ")
@@ -187,65 +168,42 @@ fn stage(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
     } else if let Some(t) = s.strip_prefix("keep ").or_else(|| s.strip_prefix("drop ")) {
         stages::retain(rows, t, s.starts_with("keep "))?;
     } else if let Some(label) = s.strip_prefix("unwrap ") {
-        let label = label.trim();
-        if !metric || label.is_empty() || label.contains(char::is_whitespace) {
+        if !metric {
             return Err(err(400, "invalid unwrap"));
         }
-        for line in rows {
-            if let Some(n) = line
-                .labels
-                .remove(label)
-                .and_then(|v| v.parse::<f64>().ok())
-            {
-                line.value = n;
-            } else {
-                line.labels
-                    .insert("__error__".into(), "SampleExtractionErr".into());
-            }
-        }
-    } else if let Some(c) =
-        Regex::new(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*(>=|<=|==|!=|>|<|=)\s*(-?[0-9]+(?:\.[0-9]+)?)$")
-            .unwrap()
-            .captures(s)
-    {
-        let rhs = c[3].parse::<f64>().map_err(|_| invalid())?;
-        rows.retain(|line| {
-            let Some(v) = line.labels.get(&c[1]).and_then(|s| s.parse::<f64>().ok()) else {
-                return false;
-            };
-            match &c[2] {
-                ">=" => v >= rhs,
-                "<=" => v <= rhs,
-                ">" => v > rhs,
-                "<" => v < rhs,
-                "!=" => v != rhs,
-                _ => v == rhs,
-            }
-        });
+        parse::unwrap(rows, label.trim())?;
     } else {
-        let filter = selector(&format!("{{{s}}}"))?;
-        rows.retain(|l| matches(&filter, &l.labels));
+        parse::filter(rows, s)?
     }
     Ok(())
 }
 
 fn pipeline(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
     let re = Regex::new(r#"^(\|=|!=|\|~|!~|\|>|!>)\s*("(?:\\.|[^"\\])*"|`[^`]*`)"#).unwrap();
+    let alternatives = Regex::new(r#"^(?:"(?:\\.|[^"\\])*"|`[^`]*`)"#).unwrap();
     let mut rest = s.trim();
     while !rest.is_empty() {
         if let Some(c) = re.captures(rest) {
-            let needle = stages::literal(&c[2])?;
-            let include = c[1].starts_with('|');
-            if c[1].ends_with('>') {
-                let pattern = stages::pattern(&needle, true)?;
-                rows.retain(|l| pattern.is_match(&l.body) == include)
-            } else if c[1].ends_with('~') {
-                let pattern = Regex::new(&needle).map_err(|e| err(400, &e.to_string()))?;
-                rows.retain(|l| pattern.is_match(&l.body) == include)
-            } else {
-                rows.retain(|l| l.body.contains(&needle) == include)
-            }
+            let mut tests = vec![stages::literal(&c[2])?];
+            let op = c[1].to_string();
             rest = rest[c[0].len()..].trim_start();
+            while let Some(more) = rest.strip_prefix("or ") {
+                let cap = alternatives
+                    .captures(more.trim_start())
+                    .ok_or_else(invalid)?;
+                tests.push(stages::literal(&cap[0])?);
+                rest = more.trim_start()[cap[0].len()..].trim_start()
+            }
+            let include = op.starts_with('|');
+            let patterns = tests
+                .into_iter()
+                .map(|needle| match op.as_bytes()[1] {
+                    b'>' => stages::pattern(&needle, true),
+                    b'~' => Regex::new(&needle).map_err(|e| err(400, &e.to_string())),
+                    _ => Regex::new(&regex::escape(&needle)).map_err(|_| invalid()),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            rows.retain(|l| patterns.iter().any(|r| r.is_match(&l.body)) == include)
         } else if let Some(r) = rest.strip_prefix('|') {
             let (command, next) = stages::split(r, '|');
             stage(rows, command.trim(), metric)?;

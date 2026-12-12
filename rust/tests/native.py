@@ -60,6 +60,10 @@ class Native(unittest.TestCase):
         entry, = self.post("exception-stack-traces")["data"]
         events = self.post("exception-stack-traces/" + entry["exceptionHash"])
         issue, = events["occurrences"]
+        owner = events["relatedEntity"]
+        self.assertEqual((owner["traceType"],owner["name"],owner["statusCode"],owner["traceId"]),("endpoint","GET /orders",500,HEX))
+        self.assertEqual(events["sessionId"],SESSION)
+        self.assertEqual(self.post("exception-stack-traces/by-id/"+issue["id"])["relatedEntity"],owner)
         self.assertEqual((issue["traceId"],issue["spanId"],issue["traceType"]),(HEX,HEX,"endpoint"))
         body = {"from":WINDOW["fromDate"],"to":WINDOW["toDate"],"wholeRange":True,
                 "queries":[dict(name="orders", groupBy="server_name", aggregation="sum")]}

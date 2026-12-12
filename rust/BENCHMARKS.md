@@ -127,3 +127,7 @@ At `d7abee6dc` I repeated the HTTP and CLI workloads above in three alternating 
 `python3 tests/native.py --bench` submits the gzip fixture, discards ten warmups and measures 100 mixed reports per run. It verifies all 110 task rows through the grouped API. Three Go runs gave median/p95 of 845.2/1363.8 µs per request.
 
 With the admission gate and matching SQLite cache settings, three Rust runs gave 265.5/383.1 µs. Both measurements use the median of three per-run statistics. These measurements omit recording uploads.
+
+## Query language smoke benchmark
+
+With three points and three log lines, the two range queries in tests/queries.py --bench took 160.4/238.3 µs (PromQL) and 329.2/380.4 µs (LogQL) in Rust. The Go LogQL branch gave 350.5/486.0 and 314.7/416.8 µs respectively. One run each, median/p95 after ten warmups. This exercises the HTTP, parsing, read and response paths with very small inputs. It does not measure large selectors.

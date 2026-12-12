@@ -72,6 +72,9 @@ class Cli(unittest.TestCase):
         q = self.cli("metrics","query","--name","temp","--whole-range","--tag","room=A","--aggregation","sum")
         self.assertEqual(q["results"][0]["series"]["__all__"][0]["value"],3)
 
+        q = self.cli("metrics","query","--promql","sum(max_over_time(temp[1h]))","--whole-range")
+        self.assertEqual(q["results"][0]["series"]["__all__"][0]["value"],2)
+
     def test_issues(self):
         from issues import batch, ID, HASH
         from server import AT, iso

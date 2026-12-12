@@ -30,7 +30,7 @@ def databases():
 <logger><level>warning</level><console>1</console></logger>
 <path>{escape(d)}/data/</path>
 <listen_host>127.0.0.1</listen_host><tcp_port>{ch}</tcp_port>
-<profiles><default><max_threads>4</max_threads></default></profiles>
+<profiles><default><allow_simdjson>0</allow_simdjson><async_insert>0</async_insert><max_threads>4</max_threads></default></profiles>
 <users><default><password>{password}</password><networks><ip>127.0.0.1</ip></networks>
 <profile>default</profile><quota>default</quota></default></users>
 <quotas><default/></quotas>
@@ -86,6 +86,7 @@ if __name__ == "__main__":
                                                           secrets.token_hex(32), settings=settings):
                 pass
             env = dict(os.environ)
+            env["PGPORT"] = settings["POSTGRES_PORT"]
             env.update({"TEST_"+k: v for k, v in settings.items()})
             subprocess.run(["go", "test", "-tags", "transactional_pg telemetry_ch", "-p", "2",
                             "-count=1", *(sys.argv[1:] or ["./..."])], check=True,

@@ -10,6 +10,7 @@ struct Item {
     tag_filters: Option<Query>,
     group_by: String,
     r#type: String,
+    query: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +32,7 @@ fn validate(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
     }
     Ok(())
 }
-fn registry(app: &App, id: &str) -> Result<BTreeMap<String, (String, String)>> {
+pub(super) fn registry(app: &App, id: &str) -> Result<BTreeMap<String, (String, String)>> {
     Ok(app
         .db()?
         .prepare_cached(
@@ -80,8 +81,21 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
                 "a maximum of 20 tag filters can be applied per query",
             ));
         }
-        if item.r#type == "promql" {
-            return Err(err(501, "PromQL is unavailable"));
+        if matches!(item.r#type.as_str(), "promql" | "logql") {
+            results.push(query::widget(
+                &db,
+                id,
+                &item.query,
+                query::Widget {
+                    from: q.from.timestamp_millis(),
+                    to: q.to.timestamp_millis(),
+                    minutes: interval,
+                    instant: q.whole_range,
+                    log: item.r#type == "logql",
+                    filters: &filters,
+                },
+            )?);
+            continue;
         }
         if item.name.is_empty() {
             return Err(validation("every query needs a metric name"));

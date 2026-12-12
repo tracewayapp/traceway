@@ -19,11 +19,13 @@ fn effective(role: String, override_role: Option<String>) -> String {
     }
 }
 pub fn access(app: &App, c: &Call, user: i64) -> Result<Project> {
-    let id = Uuid::parse_str(get(&c.query, "projectId"))
-        .ok()
-        .filter(|v| !v.is_nil())
-        .ok_or(err(400, ""))?
-        .to_string();
+    let id = Uuid::parse_str(
+        query::route(&c.path).map_or_else(|| get(&c.query, "projectId"), |(id, _, _)| id),
+    )
+    .ok()
+    .filter(|v| !v.is_nil())
+    .ok_or(err(400, ""))?
+    .to_string();
     app.db()?
         .query_row(
             &format!("SELECT p.organization_id,m.role,r.role {MEMBERSHIP} AND p.id=?"),

@@ -26,6 +26,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/contract.py
     python3 tests/traces.py
     python3 tests/native.py
+    python3 tests/queries.py Queries.test_promql
     python3 tests/issues.py
     python3 tests/archive.py
     python3 tests/tokens.py
@@ -37,6 +38,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     done
 done
 unset TEST_ROUTE_FILE
+SERVER="$release/traceway-rust" python3 tests/queries.py Queries.test_logql
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
 python3 tests/inventory.py "$reference" "$release" "$@"

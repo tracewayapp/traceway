@@ -11,6 +11,7 @@ mod logs;
 mod members;
 mod metrics;
 mod native;
+mod query;
 mod spans;
 mod tokens;
 
@@ -193,6 +194,14 @@ impl Call {
             }
             _ => {
                 let user = auth::authenticate(app, self)?;
+                if matches!(self.method.as_str(), "GET" | "POST")
+                    && let Some((_, log, endpoint)) = query::route(&self.path)
+                {
+                    let project = account::access(app, self, user.id)?;
+                    return Ok(
+                        Json(query::api(app, self, &project.id, log, endpoint)?).into_response()
+                    );
+                }
                 match route {
                     ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
                         device::consent(app, self, user.id)?
@@ -312,10 +321,21 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .unwrap_or_default()
     };
     let content = header("content-type");
-    let token = header("authorization")
+    let mut token = header("authorization")
         .strip_prefix("Bearer ")
         .unwrap_or_default()
         .to_owned();
+    if query::route(path).is_some()
+        && let Some(basic) = header("authorization").strip_prefix("Basic ")
+    {
+        use base64::Engine;
+        if let Ok(buf) = base64::engine::general_purpose::STANDARD.decode(basic)
+            && let Ok(pair) = std::str::from_utf8(&buf)
+            && let Some((_, password)) = pair.split_once(':')
+        {
+            token = password.to_owned();
+        }
+    }
     let ingest_project = if ingest {
         let app = app.clone();
         let credential = token.clone();
@@ -390,12 +410,36 @@ async fn handle(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    let protocol = req
+        .uri()
+        .path()
+        .strip_prefix("/api/")
+        .and_then(query::route)
+        .map(|(_, log, _)| log);
     let oauth = req.uri().path().starts_with("/api/auth/");
     let ingest = req.uri().path().starts_with("/api/otel/")
         || matches!(req.uri().path(), "/api/report" | "/api/recordings");
     let mut res = process(app, peer.ip(), req)
         .await
-        .unwrap_or_else(IntoResponse::into_response);
+        .unwrap_or_else(|e| match protocol {
+            Some(false) => {
+                let kind = match e.0 {
+                    400 => "bad_data",
+                    401 => "unauthorized",
+                    403 => "forbidden",
+                    422 => "execution",
+                    503 => "timeout",
+                    _ => "internal",
+                };
+                (
+                    StatusCode::from_u16(e.0).unwrap(),
+                    Json(json!({"status":"error","errorType":kind,"error":e.1})),
+                )
+                    .into_response()
+            }
+            Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
+            None => e.into_response(),
+        });
     let status = res.status();
     let h = res.headers_mut();
     h.insert("x-frame-options", "DENY".parse().unwrap());

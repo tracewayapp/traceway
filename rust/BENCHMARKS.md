@@ -125,3 +125,5 @@ At `d7abee6dc` I repeated the HTTP and CLI workloads above in three alternating 
 ## Legacy clients
 
 `python3 tests/native.py --bench` submits the gzip fixture, discards ten warmups and measures 100 mixed reports per run. It verifies all 110 task rows through the grouped API. Three Go runs gave median/p95 of 845.2/1363.8 µs per request.
+
+With the admission gate and matching SQLite cache settings, three Rust runs gave 265.5/383.1 µs. Both measurements use the median of three per-run statistics. These measurements omit recording uploads.

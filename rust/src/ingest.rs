@@ -17,38 +17,63 @@ fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
         parse(data)
     }
 }
-pub fn export(app: &App, c: &Call) -> Result<Response> {
-    if c.token.is_empty() {
+pub fn authorize(app: &App, token: &str) -> Result<String> {
+    if token.is_empty() {
         return Err(err(401, ""));
     }
     let id: String = app
         .db()?
-        .query_row("SELECT id FROM projects WHERE token=?", [&c.token], |r| {
+        .query_row("SELECT id FROM projects WHERE token=?", [token], |r| {
             r.get(0)
         })
         .optional()?
         .ok_or(err(401, ""))?;
+    Ok(id)
+}
+pub fn export(app: &App, c: &Call) -> Result<Response> {
+    let id = c.ingest_project.as_deref().ok_or(err(401, ""))?;
+    let limit = if matches!(c.path.as_str(), "report" | "recordings") {
+        app.report_limit
+    } else {
+        10 * 1024 * 1024
+    };
+    let oversized = || {
+        if c.path == "report" {
+            Ok((
+                [("x-traceway-discarded", "body_too_large")],
+                Json(json!({"discarded":"body_too_large"})),
+            )
+                .into_response())
+        } else {
+            Err(err(413, "request body exceeds the size limit"))
+        }
+    };
+    if c.body.len() > limit {
+        return oversized();
+    }
     let mut expanded = Vec::new();
     let data = if c.gzip {
-        const LIMIT: u64 = 10 * 1024 * 1024;
         flate2::read::MultiGzDecoder::new(&c.body[..])
-            .take(LIMIT + 1)
+            .take(limit as u64 + 1)
             .read_to_end(&mut expanded)
             .map_err(|_| invalid())?;
-        if expanded.len() as u64 > LIMIT {
-            return Err(err(413, "request body exceeds the size limit"));
+        if expanded.len() > limit {
+            return oversized();
         }
         &expanded
     } else {
         &c.body
     };
+    if matches!(c.path.as_str(), "report" | "recordings") {
+        return native::ingest(app, c.ip, id, data, c.path == "recordings");
+    }
     if c.path.ends_with("/traces") {
-        return spans::export(app, &id, decode(data, c.protobuf)?, c.protobuf);
+        return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf);
     }
     if c.path.ends_with("/logs") {
-        logs(app, &id, decode(data, c.protobuf)?)?
+        logs(app, id, decode(data, c.protobuf)?)?
     } else {
-        metrics(app, &id, decode(data, c.protobuf)?)?
+        metrics(app, id, decode(data, c.protobuf)?)?
     }
     if c.protobuf {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());

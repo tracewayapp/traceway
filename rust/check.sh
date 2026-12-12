@@ -25,6 +25,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     echo "Testing server $SERVER"
     python3 tests/contract.py
     python3 tests/traces.py
+    python3 tests/native.py
     python3 tests/issues.py
     python3 tests/archive.py
     python3 tests/tokens.py

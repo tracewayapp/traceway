@@ -1,4 +1,5 @@
 mod account;
+mod admission;
 mod auth;
 mod device;
 mod filters;
@@ -9,6 +10,7 @@ mod issues;
 mod logs;
 mod members;
 mod metrics;
+mod native;
 mod spans;
 mod tokens;
 
@@ -89,9 +91,23 @@ fn display_date(s: String) -> String {
 fn get<'a>(q: &'a Query, key: &str) -> &'a str {
     q.get(key).map(String::as_str).unwrap_or_default()
 }
-fn connect(path: &str, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
+fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
     let mut db = Connection::open(path)?;
-    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
+    db.busy_timeout(Duration::from_secs(5))?;
+    if telemetry {
+        let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
+            .ok()
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|v| *v > 0)
+            .and_then(|v| v.checked_mul(1024))
+            .unwrap_or(512 * 1024);
+        db.pragma_update(None, "cache_size", -cache_kib)?;
+        db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA synchronous=NORMAL;
+            PRAGMA temp_store=MEMORY; PRAGMA mmap_size=1073741824; PRAGMA wal_autocheckpoint=50000;")?;
+    } else {
+        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+    }
+    db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT (datetime('now')))")?;
     for (name, sql) in migrations {
         if db
@@ -110,6 +126,8 @@ fn connect(path: &str, migrations: &[(&str, &str)]) -> anyhow::Result<Connection
 }
 
 struct App {
+    gate: admission::Admission,
+    report_limit: usize,
     main: Mutex<Connection>,
     telemetry: Mutex<Connection>,
     secret: String,
@@ -139,6 +157,8 @@ impl App {
     }
 }
 struct Call {
+    ip: IpAddr,
+    ingest_project: Option<String>,
     method: String,
     path: String,
     query: Query,
@@ -165,7 +185,10 @@ impl Call {
             ("POST", "login" | "register") => auth::login(app, self)?,
             ("POST", "auth/device/authorize") => device::start(app, self)?,
             ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
-            ("POST", "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces") => {
+            (
+                "POST",
+                "report" | "recordings" | "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces",
+            ) => {
                 return ingest::export(app, self);
             }
             _ => {
@@ -261,7 +284,10 @@ impl Call {
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
-    let ingest = matches!(path, "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces");
+    let ingest = matches!(
+        path,
+        "report" | "recordings" | "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces"
+    );
     if ingest && parts.method == "OPTIONS" {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
@@ -273,6 +299,8 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         "auth/token" | "auth/device/token" => 65536,
         "auth/logout" => 65536,
         "metrics/query" => 256 * 1024,
+        "report" => app.report_limit.saturating_mul(2),
+        "recordings" => app.report_limit,
         _ if ingest => 10 * 1024 * 1024,
         _ => 8 * 1024 * 1024,
     };
@@ -284,6 +312,38 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .unwrap_or_default()
     };
     let content = header("content-type");
+    let token = header("authorization")
+        .strip_prefix("Bearer ")
+        .unwrap_or_default()
+        .to_owned();
+    let ingest_project = if ingest {
+        let app = app.clone();
+        let credential = token.clone();
+        Some(
+            tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
+                .await
+                .map_err(internal)??,
+        )
+    } else {
+        None
+    };
+    let prefetch = if ingest {
+        app.gate.prefetch(
+            header("content-length"),
+            if path == "report" {
+                app.report_limit
+            } else {
+                max
+            },
+        )
+    } else {
+        None
+    };
+    let mut permit = if ingest && prefetch.is_none() {
+        Some(app.gate.acquire().await?)
+    } else {
+        None
+    };
     let bytes = tokio::time::timeout(
         Duration::from_secs(if ingest { 120 } else { 600 }),
         to_bytes(body, max),
@@ -291,16 +351,18 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     .await
     .map_err(|_| err(if ingest { 503 } else { 408 }, "request body timeout"))?
     .map_err(|_| err(413, "request body exceeds the size limit"))?;
+    if prefetch.is_some() {
+        permit = Some(app.gate.acquire().await?);
+    }
     let call = Call {
+        ingest_project,
+        ip,
         method: parts.method.to_string(),
         path: path.into(),
         query: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .into_owned()
             .collect(),
-        token: header("authorization")
-            .strip_prefix("Bearer ")
-            .unwrap_or_default()
-            .into(),
+        token,
         body: bytes.to_vec(),
         gzip: header("content-encoding").eq_ignore_ascii_case("gzip"),
         protobuf: content.contains("application/x-protobuf")
@@ -315,9 +377,12 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
-    tokio::task::spawn_blocking(move || call.run(&app))
-        .await
-        .map_err(internal)?
+    tokio::task::spawn_blocking(move || {
+        let _permit = (permit, prefetch);
+        call.run(&app)
+    })
+    .await
+    .map_err(internal)?
 }
 
 async fn handle(
@@ -326,7 +391,8 @@ async fn handle(
     req: Request,
 ) -> Response {
     let oauth = req.uri().path().starts_with("/api/auth/");
-    let ingest = req.uri().path().starts_with("/api/otel/");
+    let ingest = req.uri().path().starts_with("/api/otel/")
+        || matches!(req.uri().path(), "/api/report" | "/api/recordings");
     let mut res = process(app, peer.ip(), req)
         .await
         .unwrap_or_else(IntoResponse::into_response);
@@ -349,7 +415,12 @@ async fn handle(
         h.insert("pragma", "no-cache".parse().unwrap());
     }
     if status == 429 || status == 503 {
-        h.insert("retry-after", "60".parse().unwrap());
+        h.insert(
+            "retry-after",
+            (if status == 503 && ingest { "2" } else { "60" })
+                .parse()
+                .unwrap(),
+        );
     }
     if ingest {
         h.insert("access-control-allow-origin", "*".parse().unwrap());
@@ -388,8 +459,15 @@ async fn main() -> anyhow::Result<()> {
     let store = format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(&path));
     let port = env::var("PORTS").unwrap_or("8082".into()).parse::<u16>()?;
     let app = App {
-        main: Mutex::new(connect(&path, SQLITE)?),
-        telemetry: Mutex::new(connect(&store, SQLITE_TELEMETRY)?),
+        gate: admission::Admission::from_env(),
+        report_limit: env::var("REPORT_MAX_BODY_MB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|v| *v > 0)
+            .and_then(|v| v.checked_mul(1024 * 1024))
+            .unwrap_or(64 * 1024 * 1024),
+        main: Mutex::new(connect(&path, false, SQLITE)?),
+        telemetry: Mutex::new(connect(&store, true, SQLITE_TELEMETRY)?),
         secret,
         url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
         limiter: Mutex::default(),

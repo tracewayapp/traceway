@@ -335,6 +335,9 @@ func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) (
 			p.exact = false
 		}
 	}
+	if err := p.checkBodySearch(until.Sub(after)); err != nil {
+		return nil, err
+	}
 	var step time.Duration
 	if len(ev.times) > 1 {
 		step = time.Duration(ev.times[1]-ev.times[0]) * time.Millisecond

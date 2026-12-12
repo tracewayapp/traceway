@@ -429,6 +429,9 @@ func TestReviewRegressions(t *testing.T) {
 		`{{regexReplaceAll "x" (repeat 1000 "x") (repeat 1000 "a")}}`,
 		`{{printf "%[1]*s" 100000 "a"}}`,
 		`{{printf "%0100000d" 1}}`,
+		`{{$v := repeat 1000 (repeat 40 "x")}}{{print $v $v}}`,
+		`{{$v := repeat 1000 (repeat 40 "x")}}{{html $v $v}}`,
+		`{{b64enc (repeat 1000 (repeat 50 "x"))}}`,
 		`{{printf "%*d" 100000 1}}`,
 	} {
 		res := runLogs(t, projectId, `{service_name="shadow"} | line_format "`+strings.ReplaceAll(tmpl, `"`, `\"`)+`"`, 1, false)
@@ -536,5 +539,63 @@ func TestInstantBeforeEpoch(t *testing.T) {
 	got := runMetric(t, id, `absent_over_time({service_name="api"}[1m])`, at, at, 0)
 	if len(got) != 1 || got[0].Floats[0].T != -1 {
 		t.Fatalf("submillisecond instant: %v", got)
+	}
+}
+
+func TestLogResultBudgets(t *testing.T) {
+	id, _ := setupLogs(t)
+	cells, size := maxCountCells, maxResultBytes
+	defer func() { maxCountCells, maxResultBytes = cells, size }()
+	req := MetadataRequest{ProjectId: id, Start: t0, End: t0.Add(time.Hour)}
+	maxCountCells = 1
+	if _, err := EstimateStats(t.Context(), req); err == nil || !strings.Contains(err.Error(), "service groups") {
+		t.Fatalf("index stats reported partial data: %v", err)
+	}
+	maxResultBytes = 4096
+	if _, err := LabelNames(t.Context(), req); err == nil || !strings.Contains(err.Error(), "response budget") {
+		t.Fatalf("metadata budget: %v", err)
+	}
+	for _, stage := range []string{`line_format "{{repeat 1000 \"<\"}}"`, `label_format key="{{repeat 1000 \"<\"}}"`} {
+		expr, err := ParseLogExpr(`{service_name="api"} | ` + stage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := RunLogs(t.Context(), LogsRequest{ProjectId: id, Expr: expr, Start: t0, End: req.End, Limit: 1})
+		if res != nil || err == nil || !strings.Contains(err.Error(), "response budget") {
+			t.Errorf("%s: %v", stage, err)
+		}
+	}
+}
+
+func TestWideBodySearch(t *testing.T) {
+	id, _ := setupLogs(t)
+	end := t0.Add(48 * time.Hour)
+	for _, selector := range []string{`{service_name=~".+"}`, `{detected_level=~".+"}`, `{service_name=~".+", region!="us"}`} {
+		search := selector + ` |= "error"`
+		expr, err := ParseLogExpr(search)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RunLogs(t.Context(), LogsRequest{ProjectId: id, Expr: expr, Start: t0, End: end}); err == nil || !strings.Contains(err.Error(), "24 hours") {
+			t.Errorf("%s: %v", search, err)
+		}
+		q, err := Parse("sum(count_over_time(" + search + "[48h]))")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = RunMetric(t.Context(), MetricRequest{ProjectId: id, Query: q.Metric, End: end}, func(MetricResult) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "24 hours") {
+			t.Errorf("metric %s: %v", search, err)
+		}
+	}
+	for _, selector := range []string{`{service_name="api"}`, `{detected_level="error"}`, `{region="eu"}`} {
+		expr, err := ParseLogExpr(selector + ` |= "error"`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := RunLogs(t.Context(), LogsRequest{ProjectId: id, Expr: expr, Start: t0, End: end})
+		if err != nil || len(res.Entries) == 0 {
+			t.Errorf("%s: %v", selector, err)
+		}
 	}
 }

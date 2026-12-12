@@ -1,7 +1,9 @@
 package logquery
 
 import (
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
@@ -15,6 +17,7 @@ type plan struct {
 	lineContains []string
 	lineExcludes []string
 	exact        bool
+	bodySearch   bool
 }
 
 func (p plan) filter() shared.LogQLFilter {
@@ -90,6 +93,7 @@ func planFor(e *LogExpr) plan {
 	for _, stage := range e.Stages {
 		switch s := stage.(type) {
 		case *LineFilterStage:
+			p.bodySearch = true
 			switch {
 			case lineChanged:
 				p.exact = false
@@ -127,6 +131,23 @@ func planFor(e *LogExpr) plan {
 		}
 	}
 	return p
+}
+
+// A selector such as service_name=~".+" still scans every body. For
+// longer searches require a positive constraint the store can apply.
+func (p plan) checkBodySearch(span time.Duration) error {
+	if !p.bodySearch || span <= shared.UnscopedBodySearchRange {
+		return nil
+	}
+	for _, c := range p.conditions {
+		if c.Negate || slices.Contains(c.Values, "") {
+			continue
+		}
+		if c.Field.Kind != shared.LogQLLevel || len(c.Values) < len(shared.LogQLLevelNames) {
+			return nil
+		}
+	}
+	return execution("body search over more than 24 hours requires a specific service, level or attribute filter; narrow the range or add a filter such as service_name=\"api\"")
 }
 
 // filterConditions turns a label filter of string comparisons joined with and

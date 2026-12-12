@@ -89,6 +89,36 @@ func (f *templateFuncs) render(tmpl *template.Template, line string, ts time.Tim
 	return b.String(), nil
 }
 
+// A variadic helper can be given the same large string or label map
+// many times. Check the combined input before fmt builds a temporary copy.
+func checkFormatArgs(args []any, padding int) error {
+	left := maxTemplateOutput - padding
+	for _, arg := range args {
+		switch v := arg.(type) {
+		case string:
+			left -= len(v)
+		case map[string]string:
+			// A width on a map is applied to every key and value.
+			for k, value := range v {
+				left -= len(k) + len(value) + 2 + 2*padding
+			}
+		}
+	}
+	if left < 0 {
+		return errTemplateTooLong
+	}
+	return nil
+}
+
+func boundedFormat(format func(...any) string) func(...any) (string, error) {
+	return func(args ...any) (string, error) {
+		if err := checkFormatArgs(args, 0); err != nil {
+			return "", err
+		}
+		return boundedString(format(args...))
+	}
+}
+
 // funcMap is the subset of Loki's template functions that need no state beyond
 // the line: strings, numbers, dates and encodings.
 func (f *templateFuncs) funcMap() template.FuncMap {
@@ -144,28 +174,47 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 		},
 		"regexReplaceAll":        boundedRegex(false),
 		"regexReplaceAllLiteral": boundedRegex(true),
-		"print":                  func(args ...any) (string, error) { return boundedString(fmt.Sprint(args...)) },
-		"println":                func(args ...any) (string, error) { return boundedString(fmt.Sprintln(args...)) },
+		"print":                  boundedFormat(fmt.Sprint),
+		"println":                boundedFormat(fmt.Sprintln),
 		// text/template's own printf pads to any width before writing it out.
 		"printf": func(format string, args ...any) (string, error) {
+			if len(format) > maxTemplateOutput {
+				return "", errTemplateTooLong
+			}
 			if printfStarRe.MatchString(format) {
 				return "", errors.New("printf requires fixed widths and sequential arguments")
 			}
+			padding := 0
 			for _, m := range printfWidthRe.FindAllStringSubmatch(format, -1) {
 				for _, n := range m[1:] {
-					if w, _ := strconv.Atoi(n); w > maxPrintfWidth {
+					w, _ := strconv.Atoi(n)
+					if w > maxPrintfWidth {
 						return "", fmt.Errorf("printf width or precision %d is over %d", w, maxPrintfWidth)
 					}
+					padding += w
 				}
+			}
+			if err := checkFormatArgs(args, padding); err != nil {
+				return "", err
 			}
 			return boundedString(fmt.Sprintf(format, args...))
 		},
-		"html":      func(args ...any) (string, error) { return boundedString(template.HTMLEscaper(args...)) },
-		"js":        func(args ...any) (string, error) { return boundedString(template.JSEscaper(args...)) },
-		"urlquery":  func(args ...any) (string, error) { return boundedString(template.URLQueryEscaper(args...)) },
-		"urlencode": func(s string) (string, error) { return boundedString(url.QueryEscape(s)) },
+		"html":     boundedFormat(template.HTMLEscaper),
+		"js":       boundedFormat(template.JSEscaper),
+		"urlquery": boundedFormat(template.URLQueryEscaper),
+		"urlencode": func(s string) (string, error) {
+			if len(s) > maxTemplateOutput {
+				return "", errTemplateTooLong
+			}
+			return boundedString(url.QueryEscape(s))
+		},
 		"urldecode": url.QueryUnescape,
-		"b64enc":    func(s string) (string, error) { return boundedString(base64.StdEncoding.EncodeToString([]byte(s))) },
+		"b64enc": func(s string) (string, error) {
+			if base64.StdEncoding.EncodedLen(len(s)) > maxTemplateOutput {
+				return "", errTemplateTooLong
+			}
+			return base64.StdEncoding.EncodeToString([]byte(s)), nil
+		},
 		"b64dec": func(s string) string {
 			out, err := base64.StdEncoding.DecodeString(s)
 			if err != nil {

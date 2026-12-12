@@ -139,7 +139,7 @@ Join comparisons with `and`, a comma or a space, or with `or`, and group them wi
 {service_name="api"} | json | line_format "{{.method}} {{.path}} {{.status}} in {{.duration}}"
 ```
 
-Templates support `if`, `with`, `eq`, `len` and `printf` with fixed widths and sequential arguments. Output is limited to 64 KiB. Loops and calls to other templates are disabled.
+Templates support `if`, `with`, `eq`, `len` and `printf` with fixed widths and sequential arguments. Output is limited to 64 KiB. Formatting helpers also check the size of their arguments and padding before they run. Loops and calls to other templates are disabled.
 
 The following functions are available.
 
@@ -269,8 +269,12 @@ The label endpoints, which fill Grafana's label browser, do not read every line 
 | Range of a query | 721 hours (30 days and 1 hour) | `400`; the label endpoints read the last 721 hours of a longer range |
 | Points per series of a metric query | 11,000 | `400` |
 | Lines a log query returns | 5,000 (100 by default) | `400` |
+| Log results and metadata samples | 32 MiB per request, including an allowance for labels and JSON escaping | `400` |
+| Service groups in index stats | 100,000 | `400` |
 | Log lines one query reads | 5,000,000 | `400` |
 | Series of one range aggregation | 50,000 | `400` |
+
+For a line filter such as `|= "timeout"` over more than 24 hours, add a filter that narrows the database read, such as `service_name="api"`, `region="eu"` or `detected_level="error"`. A matcher like `service_name=~".+"` still selects every service. The limit includes the lookback window of a metric query and allows five extra minutes for rounding.
 
 Errors are answered as plain text, as Loki does, so Grafana shows the reason. Narrow the stream selector, shorten the range or aggregate with `sum by (...)` when a query reaches a limit.
 

@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// The dashboard rounds the end of its 24h preset up to a minute boundary.
+const UnscopedBodySearchRange = 24*time.Hour + 5*time.Minute
+
 const (
 	LogLevelUnknown = iota
 	LogLevelTrace

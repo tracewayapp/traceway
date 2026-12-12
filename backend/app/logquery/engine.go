@@ -42,6 +42,8 @@ var (
 	// maxPoints bounds the samples all range aggregations of a query produce, as
 	// the engine bounds what it evaluates.
 	maxPoints = engineMaxSamples
+	// A line limit alone does not bound the memory held by formatted results.
+	maxResultBytes = 32 << 20
 	// countInSQL lets a sum of counted lines be counted by the database.
 	countInSQL = true
 )
@@ -141,6 +143,34 @@ func (s *Stats) add(lines, bytes int64) error {
 	return nil
 }
 
+type resultBudget int
+
+// Charge JSON escapes before keeping a line. Count repeated stream labels
+// each time, reserving space for the timestamp, wrappers and label maps.
+func (b *resultBudget) charge(line string, l *lineLabels) error {
+	*b -= 256 + textCost(line)
+	for name, e := range l.m {
+		*b -= 64 + textCost(name) + textCost(e.value)
+	}
+	if *b < 0 {
+		return execution("the log result exceeds the %d MiB response budget; reduce the limit, shorten the range or return fewer labels", maxResultBytes>>20)
+	}
+	return nil
+}
+
+func textCost(s string) resultBudget {
+	n := len(s)
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			n++
+		case r < ' ', r == '<', r == '>', r == '&', r == '\u2028', r == '\u2029', r == '\ufffd':
+			n += 5
+		}
+	}
+	return resultBudget(n)
+}
+
 type LogsRequest struct {
 	Interval  time.Duration
 	ProjectId uuid.UUID
@@ -180,6 +210,10 @@ func RunLogs(ctx context.Context, req LogsRequest) (*LogsResult, error) {
 		req.Limit = DefaultLimit
 	}
 	p := planFor(req.Expr)
+	if err := p.checkBodySearch(req.End.Sub(req.Start)); err != nil {
+		return nil, err
+	}
+	budget := resultBudget(maxResultBytes)
 	res := &LogsResult{}
 	window := firstLogWindow
 	lo, hi := req.Start, req.End
@@ -219,6 +253,9 @@ func RunLogs(ctx context.Context, req LogsRequest) (*LogsResult, error) {
 			line, keep := req.Expr.process(r.Timestamp, r.Body, l)
 			if !keep {
 				return nil
+			}
+			if err := budget.charge(line, l); err != nil {
+				return err
 			}
 			res.Entries = append(res.Entries, Entry{Time: r.Timestamp, Line: line, Stream: l.ofCategory(catStream), Meta: l.ofCategory(catMeta), Parsed: l.ofCategory(catParsed)})
 			if len(res.Entries) >= req.Limit {

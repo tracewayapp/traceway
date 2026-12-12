@@ -50,8 +50,9 @@ func (req MetadataRequest) sample(ctx context.Context) ([]*lineLabels, error) {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
 	var out []*lineLabels
+	budget := resultBudget(maxResultBytes)
 	for _, matchers := range req.selectors() {
-		lines, err := req.sampleSelector(ctx, matchers)
+		lines, err := req.sampleSelector(ctx, matchers, &budget)
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +61,7 @@ func (req MetadataRequest) sample(ctx context.Context) ([]*lineLabels, error) {
 	return out, nil
 }
 
-func (req MetadataRequest) sampleSelector(ctx context.Context, matchers []*labels.Matcher) ([]*lineLabels, error) {
+func (req MetadataRequest) sampleSelector(ctx context.Context, matchers []*labels.Matcher, budget *resultBudget) ([]*lineLabels, error) {
 	p := planFor(&LogExpr{Matchers: matchers})
 	slice := req.End.Sub(req.Start) / sampleSlices
 	var out []*lineLabels
@@ -92,6 +93,9 @@ func (req MetadataRequest) sampleSelector(ctx context.Context, matchers []*label
 					} else if strings.Contains(r.Body, "=") {
 						(&ParserStage{}).logfmt(r.Body, l)
 					}
+				}
+				if err := budget.charge("", l); err != nil {
+					return err
 				}
 				out = append(out, l)
 				if kept++; kept >= sampleLinesPerSlice {
@@ -242,8 +246,10 @@ func EstimateStats(ctx context.Context, req MetadataRequest) (IndexStats, error)
 		return IndexStats{}, nil
 	}
 	var stats IndexStats
-	services := map[string]bool{}
-	q := shared.LogQLCount{Origin: req.Start.Add(-time.Nanosecond), BucketNs: span, GroupBy: []shared.LogQLField{{Kind: shared.LogQLService}}}
+	q := shared.LogQLCount{
+		Origin: req.Start.Add(-time.Nanosecond), BucketNs: span, Limit: maxCountCells + 1,
+		GroupBy: []shared.LogQLField{{Kind: shared.LogQLService}},
+	}
 	q.ProjectId, q.After, q.Until = req.ProjectId, q.Origin, req.End.Add(-time.Nanosecond)
 	for _, matchers := range req.Selectors {
 		p := planFor(&LogExpr{Matchers: matchers})
@@ -253,12 +259,23 @@ func EstimateStats(ctx context.Context, req MetadataRequest) (IndexStats, error)
 	if err != nil {
 		return IndexStats{}, storageFailed(ctx, err)
 	}
+	if len(rows) > maxCountCells {
+		return IndexStats{}, execution("index stats exceed %d service groups; narrow the selector", maxCountCells)
+	}
+	// SQL groups by raw service. Only an empty and an explicit
+	// unknown_service can describe the same stream.
+	unknown := false
 	for _, row := range rows {
 		stats.Entries += row.Count
 		stats.Bytes += row.Bytes
-		services[countLabelValue(q.GroupBy[0], row.Values[0])] = true
+		if countLabelValue(q.GroupBy[0], row.Values[0]) == shared.LogQLUnknownService {
+			if unknown {
+				continue
+			}
+			unknown = true
+		}
+		stats.Streams++
 	}
-	stats.Streams = int64(len(services))
 	stats.Chunks = stats.Streams
 	return stats, nil
 }

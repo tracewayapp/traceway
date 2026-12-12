@@ -3124,6 +3124,7 @@ dependencies = [
  "hmac",
  "jsonwebtoken",
  "lettre",
+ "libc",
  "libpq",
  "minijinja",
  "object",

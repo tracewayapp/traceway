@@ -999,6 +999,7 @@ async fn main() -> anyhow::Result<()> {
         rotations: Mutex::default(),
     };
     let app = Arc::new(app);
+    monitor::runner::start(&app)?;
     monitor::start(&app);
     slo::start(&app, wakeups);
     let weak = Arc::downgrade(&app);

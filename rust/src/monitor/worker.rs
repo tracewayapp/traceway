@@ -107,7 +107,7 @@ fn schedule(app: &App) -> Result<()> {
     }
     let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for check in due {
-        if check["checkType"] == "browser" && !runner::remote() {
+        if check["checkType"] == "browser" && !runner::active() {
             continue;
         }
         let id = number(&check, "id");

@@ -14,6 +14,9 @@ cargo clippy --workspace --all-targets --release --locked -- -D warnings
 cargo test --workspace --release --locked
 cargo build --workspace --release --locked
 release=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')/release
+if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
+    (cd ../backend && go build -o "$reference/traceway-runner" ./cmd/traceway-runner)
+fi
 unset RESTART
 for backend in "$reference/server" "$release/traceway-rust"; do
     export SERVER="$backend"
@@ -32,6 +35,12 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/monitors.py
     python3 tests/probes.py
     python3 tests/runner.py
+    if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
+        python3 tests/browser.py Browser.test_embedded
+        for runner in "$reference" "$release"; do
+            RUNNER="$runner/traceway-runner" python3 tests/browser.py Browser.test_remote
+        done
+    fi
     python3 tests/channels.py
     python3 tests/queries.py Queries.test_promql Queries.test_promql_operators
     python3 tests/issues.py

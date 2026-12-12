@@ -6,8 +6,57 @@ use subtle::ConstantTimeEq;
 pub fn remote() -> bool {
     env::var("SYNTHETICS_BROWSER_MODE").is_ok_and(|s| s.trim().eq_ignore_ascii_case("remote"))
 }
-pub fn require_remote() -> Result<()> {
-    if !remote() {
+fn embedded() -> bool {
+    env::var("SYNTHETICS_BROWSER_MODE").is_ok_and(|s| s.trim().eq_ignore_ascii_case("embedded"))
+}
+pub fn active() -> bool {
+    remote() || embedded()
+}
+
+pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
+    if !embedded() {
+        return Ok(());
+    }
+    anyhow::ensure!(
+        env::var("CLOUD_MODE").as_deref() != Ok("true"),
+        "embedded browser checks are disabled in cloud mode"
+    );
+    let harness = Arc::new(traceway_rust::browser::Harness::load(
+        "/opt/traceway-playwright",
+    )?);
+    let count = env::var("SYNTHETICS_BROWSER_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(2);
+    for _ in 0..count {
+        let app = Arc::downgrade(app);
+        let harness = harness.clone();
+        std::thread::spawn(move || {
+            let owner = format!("embedded:{}", Uuid::new_v4());
+            while let Some(app) = app.upgrade() {
+                match run_next(&app, &owner, &harness) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => eprintln!("browser check failed: {e:?}"),
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+    }
+    Ok(())
+}
+fn run_next(app: &App, owner: &str, harness: &traceway_rust::browser::Harness) -> Result<bool> {
+    let Some(job) = claim(app, owner, 1)?.pop() else {
+        return Ok(false);
+    };
+    let run = number(&job, "runId");
+    let result = serde_json::from_value(harness.run(&job)).map_err(internal)?;
+    finish_browser(app, "embedded", owner, run, result)
+}
+
+pub fn require_browser() -> Result<()> {
+    if !active() {
         return Err(validation(
             "This instance is not running in a mode that can execute browser checks. An operator needs to enable SYNTHETICS_BROWSER_MODE=embedded (the :browser image) or connect a runner fleet with SYNTHETICS_BROWSER_MODE=remote. See https://docs.tracewayapp.com/server/runner",
         ));
@@ -36,7 +85,7 @@ fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Value>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut jobs = vec![];
     for (run, id, timeout, cfg) in candidates {
-        if tx.execute("UPDATE check_runs SET status='claimed',claimed_by=?,claimed_at=? WHERE id=? AND status='queued'",params![owner,at,run])?==1{
+        if tx.execute("UPDATE check_runs SET status='claimed',claimed_by=?,claimed_at=?,expires_at=CASE WHEN ? THEN created_at ELSE expires_at END WHERE id=? AND status='queued'",params![owner,at,owner.starts_with("embedded:"),run])?==1{
             jobs.push(json!({"runId":run,"checkId":id,"timeoutSeconds":timeout,"script":cfg["script"],"env":cfg["env"]}));
         }
     }
@@ -125,15 +174,13 @@ fn directory() -> PathBuf {
         .unwrap_or_else(|_| "storage".to_owned())
         .into()
 }
-fn save(key: String, bytes: &[u8]) -> String {
+fn save(key: String, bytes: &[u8]) {
     let path = directory().join(&key);
     if let Err(e) =
         std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(path, bytes))
     {
         eprintln!("failed to save browser artifact: {e}");
-        return String::new();
     }
-    key
 }
 pub fn artifact(project: &str, c: &Call) -> Result<Response> {
     let key = get(&c.query, "key");
@@ -175,35 +222,31 @@ pub fn artifact(project: &str, c: &Call) -> Result<Response> {
         .into_response())
 }
 fn submit(app: &App, name: &str, run: i64, result: Report) -> Result<bool> {
-    let owner = format!("runner:{name}");
+    finish_browser(app, name, &format!("runner:{name}"), run, result)
+}
+fn finish_browser(app: &App, name: &str, owner: &str, run: i64, result: Report) -> Result<bool> {
     let Some((id,project,scheduled))=app.db()?.query_row("SELECT check_id,project_id,scheduled_for FROM check_runs WHERE id=? AND claimed_by=? AND status='claimed' AND check_type='browser'",
         params![run,owner],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()? else{return Ok(false)};
     let down = result.status == "down";
-    let key = format!(
-        "synthetics/{project}/{id}/{}",
-        Utc::now().timestamp_nanos_opt().unwrap_or_default()
-    );
-    let mut screenshot = String::new();
-    let mut output = String::new();
-    if down {
-        if let Ok(bytes) =
-            base64::engine::general_purpose::STANDARD.decode(result.screenshot_base64)
-            && !bytes.is_empty()
-        {
-            screenshot = save(format!("{key}.png"), &bytes);
-        }
-        let tail = result.output_tail.trim().as_bytes();
-        if !tail.is_empty() {
-            output = save(
-                format!("{key}.log"),
-                &tail[tail.len().saturating_sub(16384)..],
-            )
-        }
-    }
-    worker::finish(
+    let key = format!("synthetics/{project}/{id}/{run}");
+    let screenshot = base64::engine::general_purpose::STANDARD
+        .decode(result.screenshot_base64)
+        .unwrap_or_default();
+    let tail = result.output_tail.trim().as_bytes();
+    let screenshot_key = if down && !screenshot.is_empty() {
+        format!("{key}.png")
+    } else {
+        String::new()
+    };
+    let output_key = if down && !tail.is_empty() {
+        format!("{key}.log")
+    } else {
+        String::new()
+    };
+    let won = worker::finish(
         app,
         worker::Outcome {
-            owner: &owner,
+            owner,
             run,
             scheduled: &scheduled,
             id,
@@ -214,8 +257,17 @@ fn submit(app: &App, name: &str, run: i64, result: Report) -> Result<bool> {
             ok: !down,
             error: &result.error_message,
             executor: name,
-            screenshot: &screenshot,
-            output: &output,
+            screenshot: &screenshot_key,
+            output: &output_key,
         },
-    )
+    )?;
+    if won {
+        if !screenshot_key.is_empty() {
+            save(screenshot_key, &screenshot);
+        }
+        if !output_key.is_empty() {
+            save(output_key, &tail[tail.len().saturating_sub(16384)..]);
+        }
+    }
+    Ok(won)
 }

@@ -165,7 +165,7 @@ fn save_check(
     let config = &input["config"];
     worker::validate(kind, config)?;
     if kind == "browser" && id == 0 {
-        runner::require_remote()?;
+        runner::require_browser()?;
     }
     let enabled = input["enabled"]
         .as_bool()
@@ -210,7 +210,7 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
     }
     if action == "run" {
         if old["checkType"] == "browser" {
-            runner::require_remote()?;
+            runner::require_browser()?;
         }
         worker::enqueue(&tx, project, id, text(&old, "checkType"))?;
         tx.commit()?;

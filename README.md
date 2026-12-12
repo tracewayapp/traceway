@@ -49,12 +49,12 @@ Traceway is an **OpenTelemetry-native** observability platform. It combines **lo
 
 All of it. One MIT repo, no paid tier holding the good parts back.
 
-- **Logs**: trace-linked, sub-second search
+- **Logs**: trace-linked, sub-second search, LogQL
 - **Traces**: one waterfall across every service
 - **Span explorer**: filter every span by any attribute
 - **Endpoints**: P50/P95/P99, Apdex, impact score
 - **Metrics**: host, runtime, custom
-- **Dashboards**: templates, PromQL, Grafana import, embeddable
+- **Dashboards**: templates, PromQL and LogQL, Grafana import, embeddable
 - **Exceptions**: grouped into ranked issues
 - **Symbolication**: source maps, dSYM, R8, Dart
 - **Mobile crashes**: native crashes, ANRs, app hangs
@@ -74,7 +74,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Incidents & post-mortems**: public updates, internal write-ups
 - **Alerts**: Slack, email, webhook, GitHub, Telegram, Pushover
 - **On-call**: schedules, overrides, escalations, SMS
-- **SLOs**: error budgets, burn-rate alerts
+- **SLOs**: [PromQL and LogQL objectives](https://docs.tracewayapp.com/learn/slos#promql-and-logql-objectives), error budgets, burn-rate alerts
 - **Fleet overview**: every server, every project, one page
 - **Kubernetes**: one `kubectl apply` per cluster
 - **Agent skills, CLI, MCP**: your agent debugs production
@@ -157,7 +157,7 @@ Open `http://localhost:8082`, log in, and hit your app to see traces appear. Ful
 
 ## Supported Integrations
 
-Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps are OpenTelemetry too, through a custom Traceway SDK that adds remote capture balancing: what each client collects is tuned from the dashboard, without a new build. Metrics can be read back with PromQL: every project answers the Prometheus HTTP API, so Grafana can use it as a Prometheus data source ([PromQL and Grafana](https://docs.tracewayapp.com/learn/promql)).
+Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps are OpenTelemetry too, through a custom Traceway SDK that adds remote capture balancing: what each client collects is tuned from the dashboard, without a new build. Metrics can be read back with PromQL: every project answers the Prometheus HTTP API, so Grafana can use it as a Prometheus data source ([PromQL and Grafana](https://docs.tracewayapp.com/learn/promql)). Logs answer LogQL the same way: every project serves the Loki HTTP API, so Grafana can use it as a Loki data source ([LogQL and Grafana](https://docs.tracewayapp.com/learn/logql)).
 
 > View the full list in the [documentation](https://docs.tracewayapp.com/client). Missing a framework? [Open an issue](https://github.com/tracewayapp/traceway/issues) to request it.
 

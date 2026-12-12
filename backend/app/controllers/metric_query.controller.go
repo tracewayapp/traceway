@@ -16,6 +16,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
@@ -60,8 +61,8 @@ func validateMetricQuery(req *MetricQueryRequest) string {
 		if len(q.TagFilters) > metricQueryMaxTagFilters {
 			return fmt.Sprintf("a maximum of %d tag filters can be applied per query", metricQueryMaxTagFilters)
 		}
-		if q.Type == MetricSourcePromQL {
-			if msg := validPromQLSource(q.Query); msg != "" {
+		if isQuerySource(q.Type) {
+			if msg := validQuerySource(q.Type, q.Query); msg != "" {
 				return msg
 			}
 			continue
@@ -190,13 +191,14 @@ type MetricQueryRequest struct {
 	// time series: what a stat, a rating bar or a breakdown table shows. A percentile
 	// of the range cannot be put together from the percentiles of its buckets.
 	WholeRange bool `json:"wholeRange,omitempty"`
-	// hideQueryText leaves a PromQL source's query out of its result, for viewers
-	// of a shared dashboard.
+	// hideQueryText leaves a PromQL or LogQL source's query out of its result, for
+	// viewers of a shared dashboard.
 	hideQueryText bool
 }
 
 type MetricQueryItem struct {
-	// Type MetricSourcePromQL evaluates Query; any other reads the metric Name.
+	// Type MetricSourcePromQL or MetricSourceLogQL evaluates Query; any other
+	// reads the metric Name.
 	Type        string            `json:"type,omitempty"`
 	Query       string            `json:"query,omitempty"`
 	Name        string            `json:"name"`
@@ -238,6 +240,9 @@ func (c *metricQueryController) Query(ctx *gin.Context) {
 
 func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRequest) {
 	if msg := validateMetricQuery(&req); msg != "" {
+		if req.hideQueryText {
+			msg = "This widget's query could not be evaluated."
+		}
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg})
 		return
 	}
@@ -248,7 +253,7 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 	unitMap := make(map[string]string)
 	histogramMetrics := make(map[string]bool)
 	registered := make(map[string]bool)
-	registry, regErr := loadMetricRegistry(queryCtx, projectId)
+	registry, regErr := promquery.LoadRegistry(queryCtx, projectId)
 	if regErr != nil && queryCtx.Err() == nil {
 		traceway.CaptureException(fmt.Errorf("failed to load metric registry for query: %w", regErr))
 	}
@@ -264,12 +269,25 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 
 	var results []MetricQueryResult
 	for _, q := range req.Queries {
-		if q.Type == MetricSourcePromQL {
-			spanCtx, span := traceway.StartSpan(queryCtx, "query promql")
-			series, truncated, status, problem, err := queryPromQLSeries(spanCtx, projectId, q, req, registryCounters(registry))
+		if isQuerySource(q.Type) {
+			language := "PromQL"
+			if q.Type == MetricSourceLogQL {
+				language = "LogQL"
+			}
+			spanCtx, span := traceway.StartSpan(queryCtx, "query "+q.Type)
+			var series map[string][]models.TimeSeriesPoint
+			var truncated bool
+			var status int
+			var problem string
+			var err error
+			if q.Type == MetricSourceLogQL {
+				series, truncated, status, problem, err = queryLogQLSeries(spanCtx, projectId, q, req)
+			} else {
+				series, truncated, status, problem, err = queryPromQLSeries(spanCtx, projectId, q, req, promquery.Counters(registry))
+			}
 			span.End()
 			if err != nil {
-				ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to evaluate PromQL %q: %w", q.Query, err))
+				ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to evaluate %s %q: %w", language, q.Query, err))
 				return
 			}
 			if problem != "" {
@@ -281,7 +299,7 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 			}
 			name := q.Query
 			if req.hideQueryText {
-				name = "PromQL"
+				name = language
 			}
 			results = append(results, MetricQueryResult{Name: name, Series: series, TruncatedGroups: truncated})
 			continue

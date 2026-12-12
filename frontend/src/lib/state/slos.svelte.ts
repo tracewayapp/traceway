@@ -38,6 +38,14 @@ export interface MonitorSliConfig {
 	checkIds: number[];
 }
 
+export interface QuerySliConfig {
+	type: 'promql' | 'logql';
+	query: string;
+	operator: MetricOperator;
+	threshold: number | null;
+	missingIsBad: boolean;
+}
+
 export interface MetricSliConfig {
 	metricName: string;
 	tags: Record<string, string>;
@@ -58,6 +66,7 @@ export type SliConfig =
 	| TaskSliConfig
 	| MonitorSliConfig
 	| MetricSliConfig
+	| QuerySliConfig
 	| SessionSliConfig;
 
 export interface SLO {

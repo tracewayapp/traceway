@@ -20,7 +20,7 @@
 	import WidgetRenderer from './widget-renderer.svelte';
 	import type { DashboardWidgetConfig } from '$lib/types/dashboard';
 	import { metricUnitLabel } from '$lib/utils/metric-format';
-	import { isPromQLSource } from '$lib/utils/metric-widgets';
+	import { isQuerySource } from '$lib/utils/metric-widgets';
 
 	type Widget = {
 		id: number | string;
@@ -72,7 +72,7 @@
 			return null;
 		}
 		const sources = widget.config?.sources ?? [];
-		if (sources.some(isPromQLSource)) return null;
+		if (sources.some(isQuerySource)) return null;
 		const aggregations = new Set<string>(
 			sources.map((s: { aggregation?: string }) => s.aggregation || 'avg')
 		);

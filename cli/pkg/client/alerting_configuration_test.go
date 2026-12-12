@@ -86,6 +86,8 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 		{"notification-history", "list", `{"pagination":{"page":1,"pageSize":0}}`, false},
 		{"teams", "create", `{"name":"Ops","unknown":true}`, false},
 		{"slos", "create", `{"name":"INP","sliKind":"metric","sliConfig":{"metricName":"browser.web_vital.inp","aggregation":"distribution","operator":"lte","threshold":200},"targetPercent":90,"windowDays":30,"bucketMinutes":1}`, true},
+		{"slos", "preview", `{"sliKind":"metric","sliConfig":{"type":"promql","query":"sum(up)","operator":"gt","threshold":0},"bucketMinutes":5}`, true},
+		{"slos", "create", `{"name":"Errors","sliKind":"metric","sliConfig":{"type":"logql","query":"sum(count_over_time({service_name=\"api\"}[$__auto]))","operator":"lt","threshold":10},"bucketMinutes":5,"targetPercent":99,"windowDays":7}`, true},
 		{"slos", "create", `{"name":"INP","sliKind":"metric","sliConfig":{},"targetPercent":90,"windowDays":30}`, false},
 		{"slos", "create", `{"name":"Crash free","sliKind":"session","sliConfig":{},"targetPercent":100,"windowDays":30}`, false},
 		{"slos", "create", `{"name":"Crash free","sliKind":"session","sliConfig":{},"targetPercent":99.5,"windowDays":14}`, false},

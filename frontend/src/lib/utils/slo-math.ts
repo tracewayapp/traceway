@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import type { SLO, SloSeriesBucket } from '$lib/state/slos.svelte';
 import { spanKindLabel } from '$lib/utils/span-fields';
 
@@ -208,7 +209,15 @@ export function sliSummary(slo: Pick<SLO, 'sliKind' | 'sliConfig' | 'bucketMinut
 		case 'metric': {
 			const operator =
 				{ gt: '>', gte: '≥', lt: '<', lte: '≤' }[cfg.operator as string] ?? cfg.operator;
-			return `${cfg.aggregation as string}(${cfg.metricName as string}) ${operator} ${cfg.threshold as number} · ${slo.bucketMinutes}m slices`;
+			const source = cfg.query
+				? `${cfg.type === 'logql' ? m.dashboards_source_logql() : m.dashboards_source_promql()} · ${cfg.query}`
+				: `${cfg.aggregation}(${cfg.metricName})`;
+			return m.slos_slice_summary({
+				source,
+				operator: String(operator),
+				threshold: String(cfg.threshold),
+				minutes: String(slo.bucketMinutes)
+			});
 		}
 	}
 	return slo.sliKind;

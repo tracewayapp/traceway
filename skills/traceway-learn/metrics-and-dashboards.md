@@ -46,7 +46,9 @@ The active tab's menu: **Rename Dashboard** (names are unique in the organizatio
 
 **As code**: every dashboard is one JSON document (`schemaVersion`, `name`, `widgets` in display order, each with `id`, `title`, `widgetType`, `config.sources`). Edit it in place, export it, or import a single dashboard or a whole organization bundle. The import API has an upsert mode that matches by name, so CI can keep dashboards in sync from files. Keep widget ids when editing so home page stars survive.
 
-**Grafana import**: paste a Grafana export. Time series and graph panels become line charts, stat becomes single value, gauge stays a gauge, and Prometheus queries are kept as PromQL sources. A label matcher on one of the Grafana dashboard's own template variables, such as `instance=~"$instance"`, is dropped (the variable's All); a query that uses a variable anywhere else is converted to a metric source instead. Anything that does not convert faithfully is listed as a warning, never silently dropped.
+**Grafana import** keeps supported Prometheus and Loki metric expressions as PromQL and LogQL widget sources. Check the warnings for saved selections fixed in place, dropped matchers, approximations and skipped panels. Verify names and data against this project. A query returning one number per slice can also power a metric SLO.
+
+**LogQL** reads project logs. Use a numeric query in a widget, or connect Grafana to `/api/loki/<project id>` as a Loki data source with a read token as the Basic auth password. Docs: https://docs.tracewayapp.com/learn/logql
 
 **PromQL**: a widget source can be a PromQL query instead of a metric and an aggregation, for ratios, sums across metrics and percentiles of distributions in one expression. Each project also answers the Prometheus HTTP API at `/api/prometheus/<project id>`, so Grafana can add it as a Prometheus data source with a read-only token as the Basic auth password. Docs: https://docs.tracewayapp.com/learn/promql
 

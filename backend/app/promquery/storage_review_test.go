@@ -223,7 +223,7 @@ func TestJoiningManySeriesIsLinearInTheirSamples(t *testing.T) {
 	}
 	join := func(all []*series) time.Duration {
 		start := time.Now()
-		out, err := mergeDuplicateSeries(context.Background(), all, shared.SeriesPickAvg)
+		out, err := mergeDuplicateSeries(context.Background(), all, shared.SeriesPickAvg, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -243,7 +243,7 @@ func TestJoiningManySeriesIsLinearInTheirSamples(t *testing.T) {
 
 	cancelled, stop := context.WithCancel(context.Background())
 	stop()
-	if _, err := mergeDuplicateSeries(cancelled, counters(2), shared.SeriesPickAvg); !errors.Is(err, context.Canceled) {
+	if _, err := mergeDuplicateSeries(cancelled, counters(2), shared.SeriesPickAvg, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled query stops the join: %v", err)
 	}
 }

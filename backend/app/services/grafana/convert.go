@@ -9,6 +9,7 @@ import (
 
 	"github.com/prometheus/prometheus/promql/parser"
 
+	"github.com/tracewayapp/traceway/backend/v2/app/logquery"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
 	dashboardsvc "github.com/tracewayapp/traceway/backend/v2/app/services/dashboards"
@@ -22,6 +23,15 @@ type ConvertResult struct {
 }
 
 type grafanaDashboard struct {
+	Inputs     []struct{ Name, Type, PluginID string } `json:"__inputs"`
+	Templating struct {
+		List []struct {
+			Name, Type string
+			Query      json.RawMessage
+			Current    struct{ Value json.RawMessage }
+		}
+	}
+
 	Dashboard   *grafanaDashboard `json:"dashboard"`
 	Title       string            `json:"title"`
 	Description string            `json:"description"`
@@ -109,8 +119,9 @@ func Convert(raw []byte) (*ConvertResult, error) {
 		result.Warnings = append(result.Warnings, "The dashboard has no panels.")
 	}
 
+	vars := root.variables()
 	for _, panel := range panels {
-		widget, warnings := convertPanel(panel)
+		widget, warnings := convertPanel(panel, vars)
 		result.Warnings = append(result.Warnings, warnings...)
 		if widget != nil {
 			result.Definition.Widgets = append(result.Definition.Widgets, *widget)
@@ -160,7 +171,7 @@ func widgetQueryProblem(expr string) error {
 	}
 }
 
-func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
+func convertPanel(panel grafanaPanel, vars dashboardVariables) (*models.DashboardWidget, []string) {
 	warnings := []string{}
 
 	widgetType, ok := panelTypeMap[panel.Type]
@@ -180,30 +191,45 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 		if expr == "" {
 			continue
 		}
-		if !isPrometheusTarget(target, panel.Datasource) {
-			warnings = append(warnings, fmt.Sprintf("Skipped a query of %s: only Prometheus queries can be converted.", panelLabel(panel)))
+		ds := vars.targetDatasource(target, panel.Datasource)
+		if ds != "" && ds != "prometheus" && ds != "loki" {
+			warnings = append(warnings, fmt.Sprintf("Skipped a query of %s: only Prometheus and Loki queries can be converted.", panelLabel(panel)))
 			continue
 		}
-		// Traceway evaluates PromQL itself, so a query is kept as it is. Only one
-		// it cannot run, such as one using the dashboard's template variables, is
-		// unwrapped into a metric source.
-		err := widgetQueryProblem(expr)
-		if err != nil {
-			// A matcher on one of the dashboard's variables is dropped, so its filter
-			// is gone; the rest of the query still runs as written.
-			if trimmed, dropped := dropVariableMatchers(expr); len(dropped) > 0 {
-				if widgetQueryProblem(trimmed) == nil {
-					warnings = append(warnings, fmt.Sprintf("Dropped %s from a query of %s: Traceway has no dashboard variables, so the query no longer filters on them. This can show more than the variable's All value did when it had a custom All value.", strings.Join(dropped, ", "), panelLabel(panel)))
-					expr, err = trimmed, nil
+		problem := func(query string) error {
+			if ds == "loki" {
+				_, err := logquery.ParseDashboardQuery(query, time.Minute, time.Hour)
+				return err
+			}
+			return widgetQueryProblem(query)
+		}
+		err := problem(expr)
+		if err != nil && len(expr) <= promquery.MaxQueryLength {
+			trimmed, dropped, pinned := vars.rewriteMatchers(expr)
+			if (len(dropped) > 0 || len(pinned) > 0) && len(trimmed) <= promquery.MaxQueryLength && problem(trimmed) == nil {
+				if len(pinned) > 0 {
+					warnings = append(warnings, fmt.Sprintf("Fixed %s at the saved selection in %s. Traceway has no dashboard variables.", strings.Join(pinned, ", "), panelLabel(panel)))
 				}
+				if len(dropped) > 0 {
+					warnings = append(warnings, fmt.Sprintf("Dropped %s from a query of %s: the query no longer filters on those variables and may show more data.", strings.Join(dropped, ", "), panelLabel(panel)))
+				}
+				expr, err = trimmed, nil
 			}
 		}
 		if err == nil {
-			source := map[string]any{"type": "promql", "query": expr}
+			sourceType := "promql"
+			if ds == "loki" {
+				sourceType = "logql"
+			}
+			source := map[string]any{"type": sourceType, "query": expr}
 			if label := strings.TrimSpace(target.LegendFormat); label != "" && label != "__auto" && !strings.Contains(label, "{{") {
 				source["label"] = label
 			}
 			sources = append(sources, source)
+			continue
+		}
+		if ds == "loki" {
+			warnings = append(warnings, fmt.Sprintf("Skipped a Loki query of %s: %v.", panelLabel(panel), err))
 			continue
 		}
 		warnings = append(warnings, fmt.Sprintf("Unwrapped a query of %s into a metric source: %v.", panelLabel(panel), err))
@@ -253,19 +279,26 @@ func convertPanel(panel grafanaPanel) (*models.DashboardWidget, []string) {
 	}, warnings
 }
 
-// isPrometheusTarget reads the target's data source type, else the panel's, as
-// older exports set it only on the panel. A data source given by name alone
-// cannot be told apart, so it counts as Prometheus.
-func isPrometheusTarget(target grafanaTarget, panelDatasource json.RawMessage) bool {
+// Prefer the target in mixed panels. Classic exports can refer to an
+// external input or a datasource variable instead of embedding a plugin type.
+func (v dashboardVariables) targetDatasource(target grafanaTarget, panelDatasource json.RawMessage) string {
 	for _, ds := range []json.RawMessage{target.Datasource, panelDatasource} {
-		var typed struct {
-			Type string `json:"type"`
+		var ref struct{ Type, UID string }
+		if json.Unmarshal(ds, &ref) != nil {
+			_ = json.Unmarshal(ds, &ref.UID)
 		}
-		if len(ds) > 0 && json.Unmarshal(ds, &typed) == nil && typed.Type != "" {
-			return typed.Type == "prometheus"
+		if ref.Type != "" {
+			return strings.ToLower(ref.Type)
+		}
+		if plugin := v.sources[referenceName(ref.UID)]; plugin != "" {
+			return strings.ToLower(plugin)
+		}
+		switch strings.ToLower(ref.UID) {
+		case "loki", "prometheus":
+			return strings.ToLower(ref.UID)
 		}
 	}
-	return true
+	return ""
 }
 
 var (
@@ -399,13 +432,13 @@ func sizeFromHeight(h int) string {
 // left in a matcher value once the dashboard's own variables are expanded.
 var templateVariableRe = regexp.MustCompile(`\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*\]\]`)
 
-// dropVariableMatchers removes the label matchers whose value uses a template
-// variable and returns the query with the matchers it removed. $__interval,
-// $__rate_interval and $__range are the dashboard's own, so they stay.
-func dropVariableMatchers(expr string) (string, []string) {
+func (v dashboardVariables) rewriteMatchers(expr string) (string, []string, []string) {
 	var out strings.Builder
-	var dropped []string
+	var dropped, pinned []string
 	for i := 0; i < len(expr); {
+		if out.Len() > promquery.MaxQueryLength {
+			return expr, nil, nil
+		}
 		switch c := expr[i]; {
 		case c == '"' || c == '\'' || c == '`':
 			end := quotedEnd(expr, i)
@@ -415,7 +448,7 @@ func dropVariableMatchers(expr string) (string, []string) {
 			end := strings.IndexByte(expr[i:], '}')
 			if end < 0 {
 				out.WriteString(expr[i:])
-				return out.String(), dropped
+				return out.String(), dropped, pinned
 			}
 			out.WriteString(expr[i : i+end+1])
 			i += end + 1
@@ -423,14 +456,18 @@ func dropVariableMatchers(expr string) (string, []string) {
 			body, end, ok := selectorBody(expr, i)
 			if !ok {
 				out.WriteString(expr[i:])
-				return out.String(), dropped
+				return out.String(), dropped, pinned
 			}
-			kept, removed := splitVariableMatchers(body)
-			if len(removed) == 0 {
+			kept, removed, bound, ok := v.splitVariableMatchers(body)
+			if !ok {
+				return expr, nil, nil
+			}
+			if len(removed)+len(bound) == 0 {
 				out.WriteString(expr[i : end+1])
 			} else {
 				out.WriteString("{" + strings.Join(kept, ", ") + "}")
 				dropped = append(dropped, removed...)
+				pinned = append(pinned, bound...)
 			}
 			i = end + 1
 		default:
@@ -438,7 +475,7 @@ func dropVariableMatchers(expr string) (string, []string) {
 			i++
 		}
 	}
-	return out.String(), dropped
+	return out.String(), dropped, pinned
 }
 
 // quotedEnd returns the index just past the string literal that starts at i, or
@@ -476,14 +513,21 @@ func selectorBody(s string, open int) (string, int, bool) {
 
 // splitVariableMatchers splits a selector body at the commas between matchers
 // and sorts the matchers into those kept and those using a template variable.
-func splitVariableMatchers(body string) ([]string, []string) {
-	var kept, removed []string
+func (v dashboardVariables) splitVariableMatchers(body string) ([]string, []string, []string, bool) {
+	var kept, removed, pinned []string
+	size := 0
 	add := func(m string) {
 		m = strings.TrimSpace(m)
 		switch {
 		case m == "":
 		case usesTemplateVariable(m):
-			removed = append(removed, m)
+			if bound, ok := v.bindMatcher(m); ok {
+				size += len(bound)
+				kept = append(kept, bound)
+				pinned = append(pinned, m)
+			} else {
+				removed = append(removed, m)
+			}
 		default:
 			kept = append(kept, m)
 		}
@@ -495,6 +539,9 @@ func splitVariableMatchers(body string) ([]string, []string) {
 			j = quotedEnd(body, j)
 		case ',':
 			add(body[start:j])
+			if size > promquery.MaxQueryLength {
+				return nil, nil, nil, false
+			}
 			j++
 			start = j
 		default:
@@ -502,7 +549,10 @@ func splitVariableMatchers(body string) ([]string, []string) {
 		}
 	}
 	add(body[start:])
-	return kept, removed
+	if size > promquery.MaxQueryLength {
+		return nil, nil, nil, false
+	}
+	return kept, removed, pinned, true
 }
 
 // usesTemplateVariable reports whether a matcher's value names a variable other
@@ -516,7 +566,7 @@ func usesTemplateVariable(matcher string) bool {
 				continue
 			}
 			end := quotedEnd(matcher, j)
-			value := promquery.ExpandVariables(matcher[j:end], time.Minute, time.Hour)
+			value := logquery.ExpandVariables(matcher[j:end], time.Minute, time.Hour)
 			return templateVariableRe.MatchString(value)
 		}
 	}

@@ -41,7 +41,7 @@ A widget is one chart. The editor starts it with one metric.
 5. Optional: once a metric is selected, **Tag Filters** limits the chart to some tag values and **Group By** draws one series per value of a tag. **Title**, **Unit** and the source's label default to the metric's own name and unit.
 6. Click **New Widget**.
 
-To chart something one metric cannot show on its own, such as an error ratio, switch the source from **Metric** to **PromQL** and write a query instead. [PromQL and Grafana](/learn/promql#promql-in-dashboard-widgets) covers the query and its variables.
+To chart something one metric cannot show on its own, such as an error ratio, switch the source from **Metric** to **PromQL** and write a query instead. [PromQL and Grafana](/learn/promql#promql-in-dashboard-widgets) covers the query and its variables. To chart log lines, such as errors per service, switch it to **LogQL** ([LogQL in dashboard widgets](/learn/logql#logql-in-dashboard-widgets)).
 
 <img src="/dashboards/dashboard-new-widget.png" alt="The New Widget panel with the fields Title, Widget Type set to Line Chart, Legend, Unit, a Select metric dropdown with the aggregation avg next to it, a label field and an Invert checkbox, above Cancel and New Widget buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} />
 
@@ -260,11 +260,20 @@ This needs [agent write access](/learn/agent-write-access). [Build dashboards wi
 
 ## Importing from Grafana
 
-Choose **Import from Grafana** in the search box (<kbd>⌘K</kbd>) and paste a Grafana dashboard JSON export. Traceway converts it on a best-effort basis: `timeseries` and `graph` panels become line charts, `stat` becomes a single value, `gauge` stays a gauge, and every Prometheus query is kept as a [PromQL source](/learn/promql#promql-in-dashboard-widgets), so it charts what it charted in Grafana. Grafana's `$__interval`, `$__interval_ms`, `$__rate_interval`, `$__rate_interval_ms`, `$__range`, `$__range_ms` and `$__range_s` keep working, also written as `${__interval}` and so on.
+Choose **Import from Grafana** in the search box (<kbd>⌘K</kbd>) and paste or upload the Grafana dashboard JSON. This creates a Traceway dashboard that runs against the current project's telemetry. You can also leave the dashboard in Grafana and connect the project as a [Prometheus](/learn/promql) or [Loki](/learn/logql) data source.
+
+Traceway converts time series and graph panels to line charts, stat panels to single values and gauges to gauges. A mixed panel can contain both [PromQL](/learn/promql#promql-in-dashboard-widgets) and [LogQL](/learn/logql#logql-in-dashboard-widgets) metric queries. The importer reads the target's data source before the panel's, including references to exported data source inputs and data source variables. For older exports, use the names `Loki` and `Prometheus` or include the plugin type. An unknown name alone defaults to Prometheus.
 
 <img src="/dashboards/dashboards-grafana-import.png" alt="The Import from Grafana dialog with a pasted Grafana export, a Load from file button and an Import Dashboard button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
-A label matcher that uses one of the Grafana dashboard's own template variables, such as `instance=~"$instance"` or `[[instance]]`, is dropped, since Traceway dashboards have no template variables: the query no longer filters on that label, and the import says which matcher it dropped. This matches the variable's **All** unless the variable had a custom All value, such as `prod.*`, which still filtered. A query that uses a variable anywhere else, such as `[$window]`, cannot run in Traceway, and neither can one that returns no number per series, such as a raw range vector (`up[5m]`). Such a query is unwrapped into a metric source instead (metric name, exact label matchers, `by (...)` grouping, aggregation), and the import reports what that changed: the variable, `rate()` approximations, dropped regex matchers. Unsupported panel types and queries that are not Prometheus are reported too, never silently dropped.
+**Check the import warnings before relying on a chart.**
+
+- Built-in time variables keep working, including `$__interval`, `$__rate_interval`, `$__range` and Loki's `$__auto`.
+- Dashboard variable pickers do not transfer. If a matcher uses a variable as its entire value, the importer can fix it at the saved selection. For example, `service_name="$service"` becomes `service_name="checkout"`. A regex matcher such as `env=~"${env:regex}"` can keep several selected values. The importer escapes the selected text and reports each fixed matcher.
+- When a selector variable has no usable selection, the importer can drop the matcher if the remaining query is valid. **This can widen the result**, especially for a custom **All** value. Review the listed matchers and restore any required filters in the widget.
+- An unsupported PromQL expression such as a raw range vector or a query with `[$window]` may be approximated with a named metric and aggregation. Unsupported Loki queries, raw log panels, unsupported panel types and other identified data sources are skipped. The warnings describe the changes.
+
+Compare a representative time range in both tools. Metric names, labels and units depend on what the project receives. Importing JSON copies neither data nor Grafana alert rules. To track a query over time, copy the numeric expression into a [Metric SLO](/learn/slos#promql-and-logql-objectives).
 
 ## Build dashboards with the CLI or an AI agent
 
@@ -373,7 +382,7 @@ Dashboards installed from the Server Agent template before these sources existed
 | Rating Bar | Share of good, needs-improvement and poor experiences of a web vital over the range |
 | Breakdown Table | The slowest pages, hosts or releases over the range, busiest first, with their counts |
 
-Each widget has one or more **sources**. A source is a metric name, an aggregation, optional tag filters, and an optional group-by that splits the chart into one series per tag value, or a [PromQL query](/learn/promql#promql-in-dashboard-widgets). Several sources overlay on the same chart.
+Each widget has one or more **sources**. A source is a metric name, an aggregation, optional tag filters, and an optional group-by that splits the chart into one series per tag value, or a [PromQL](/learn/promql#promql-in-dashboard-widgets) or [LogQL](/learn/logql#logql-in-dashboard-widgets) query. Several sources overlay on the same chart.
 
 The aggregations are `avg`, `min`, `max`, `sum`, `count`, `last` and `rate`. A distribution metric, such as a web vital or an OpenTelemetry histogram, also has `p50`, `p75`, `p90`, `p95`, `p99` and `good_ratio`, and has no `last`.
 

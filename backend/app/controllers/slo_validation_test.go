@@ -81,3 +81,37 @@ func TestClientMetricSLIRejectsIncompatibleCounting(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateMetricQuerySLI(t *testing.T) {
+	for _, tc := range []struct {
+		source, query string
+		valid         bool
+	}{
+		{"promql", "max(avg_over_time(queue_depth[$__interval]))", true},
+		{"logql", `sum(count_over_time({service_name="api"}[$__auto])) or vector(0)`, true},
+		{"logql", `{service_name="api"}`, false},
+		{"promql", "up[5m]", false},
+		{"promql", "up @ end()", false},
+		{"promql", "up offset -5m", false},
+		{"promql", "rate(up[$unknown])", false},
+		{"logql", "", false},
+		{"sql", "up", false},
+	} {
+		raw, _ := json.Marshal(map[string]any{"type": tc.source, "query": tc.query, "operator": "lt", "threshold": 2})
+		def, message, err := validateSLIDefinition(nil, uuid.New(), "metric", raw, 5)
+		if err != nil || (message == "") != tc.valid {
+			t.Errorf("%s %q: %q, %v", tc.source, tc.query, message, err)
+		}
+		if tc.valid {
+			if _, msg, err := validateSLIDefinition(nil, uuid.New(), "metric", def.Config, 5); err != nil || msg != "" {
+				t.Errorf("canonical config rejected: %s %v", msg, err)
+			}
+		}
+	}
+	for _, field := range []string{`"metricName":"x"`, `"aggregation":"avg"`, `"tags":{"region":"eu"}`} {
+		raw := json.RawMessage(`{"type":"promql","query":"up","operator":"lt","threshold":1,` + field + `}`)
+		if _, msg, _ := validateSLIDefinition(nil, uuid.New(), "metric", raw, 5); msg == "" {
+			t.Errorf("accepted mixed source %s", raw)
+		}
+	}
+}

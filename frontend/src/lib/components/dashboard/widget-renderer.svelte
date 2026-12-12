@@ -15,8 +15,8 @@
 		isDistributionAggregation,
 		needsWholeRange,
 		isAdditiveAggregation,
-		isPromQLSource,
-		promqlSeriesLabel,
+		isQuerySource,
+		querySeriesLabel,
 		ratingShares,
 		type BreakdownRow,
 		type RatingShare
@@ -163,8 +163,8 @@
 			let colorIdx = 0;
 
 			const queries = sources.map((s: DashboardWidgetSource) =>
-				isPromQLSource(s)
-					? { type: 'promql', query: s.query ?? '', tagFilters: { ...scopeTagFilters } }
+				isQuerySource(s)
+					? { type: s.type, query: s.query ?? '', tagFilters: { ...scopeTagFilters } }
 					: {
 							name: s.name,
 							aggregation: s.aggregation || 'avg',
@@ -212,17 +212,17 @@
 			const usedKeys = new SvelteSet<string>();
 			for (const [idx, result] of response.results.entries()) {
 				if (result.unit) units.add(result.unit);
-				const promql = isPromQLSource(sources[idx]);
+				const written = isQuerySource(sources[idx]);
 				const customLabel = sources[idx]?.label?.trim();
 				const baseName = customLabel || result.name;
 				const complement = sources[idx]?.complement === true;
 				const multiple = Object.keys(result.series).length > 1;
 				for (const [key, points] of Object.entries(result.series)) {
-					// A PromQL series is named by its labels, as Grafana's legend does.
-					const seriesLabel = promql ? promqlSeriesLabel(key) : key;
+					// A PromQL or LogQL series is named by its labels, as Grafana's legend does.
+					const seriesLabel = written ? querySeriesLabel(key) : key;
 					let label = multiple ? `${baseName} (${seriesLabel})` : baseName;
-					if (promql && !customLabel) label = seriesLabel || result.name;
-					else if (promql && multiple && !seriesLabel) label = baseName;
+					if (written && !customLabel) label = seriesLabel || result.name;
+					else if (written && multiple && !seriesLabel) label = baseName;
 					let uniqueKey = label;
 					for (let n = 2; usedKeys.has(uniqueKey); n++) {
 						uniqueKey = `${label} (${n})`;
@@ -245,7 +245,7 @@
 
 			if (widget.widgetType === 'single_value' || widget.widgetType === 'gauge') {
 				const first = widget.config.sources?.[0];
-				const aggregation = isPromQLSource(first) ? 'last' : first?.aggregation || 'avg';
+				const aggregation = isQuerySource(first) ? 'last' : first?.aggregation || 'avg';
 				singleValue = newSeries.length > 0 ? reduceSeries(newSeries[0].data, aggregation) : null;
 			}
 		} catch (e) {

@@ -159,7 +159,7 @@ impl Eval<'_> {
             }
             let mut result = vec![];
             for (mut labels, points) in series {
-                if op != "last_over_time" {
+                if self.log || op != "last_over_time" {
                     labels.remove("__name__");
                 }
                 if let Some(x) = range_value(op, &points, end, width, self.log, p)? {

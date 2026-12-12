@@ -1,3 +1,4 @@
+mod stages;
 use super::*;
 use regex::Regex;
 
@@ -114,23 +115,6 @@ fn split_selector(s: &str) -> Result<(&str, &str)> {
     Err(err(400, "expected closing brace"))
 }
 
-fn split_stage(s: &str) -> (&str, &str) {
-    let mut quoted = false;
-    let mut escape = false;
-    for (i, c) in s.char_indices() {
-        if escape {
-            escape = false;
-            continue;
-        }
-        match c {
-            '\\' if quoted => escape = true,
-            '"' => quoted = !quoted,
-            '|' if !quoted => return s.split_at(i),
-            _ => {}
-        }
-    }
-    (s, "")
-}
 fn extract(labels: &mut Labels, name: &str, value: String) {
     let mut name = escaped(name);
     if labels.contains_key(&name) {
@@ -138,43 +122,6 @@ fn extract(labels: &mut Labels, name: &str, value: String) {
     }
     labels.insert(name, value);
 }
-fn render(rows: &mut [Line], template: &str) -> Result<()> {
-    let re = Regex::new(r"\{\{\s*(\.[A-Za-z_][A-Za-z_0-9]*|__line__)\s*\}\}").unwrap();
-    let mut remaining = 64 << 20;
-    for line in rows {
-        let mut out = String::new();
-        let mut last = 0;
-        for cap in re.captures_iter(template) {
-            let hit = cap.get(0).unwrap();
-            let text = &template[last..hit.start()];
-            if text.contains("{{") {
-                return Err(err(400, "invalid template"));
-            }
-            let value = if &cap[1] == "__line__" {
-                line.body.as_str()
-            } else {
-                line.labels.get(&cap[1][1..]).map_or("", String::as_str)
-            };
-            if out.len() + text.len() + value.len() > 65536 {
-                return Err(validation("template output too long"));
-            }
-            out.push_str(text);
-            out.push_str(value);
-            last = hit.end();
-        }
-        if template[last..].contains("{{") {
-            return Err(err(400, "invalid template"));
-        }
-        out.push_str(&template[last..]);
-        if out.len() > 65536 || out.len() > remaining {
-            return Err(validation("template output too long"));
-        }
-        remaining -= out.len();
-        line.body = out;
-    }
-    Ok(())
-}
-
 fn stage(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
     if s == "json" {
         for line in rows {
@@ -210,9 +157,16 @@ fn stage(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
                 extract(&mut line.labels, &cap[1], v);
             }
         }
-    } else if let Some(raw) = s.strip_prefix("regexp ") {
-        let expr: String = serde_json::from_str(raw.trim()).map_err(|_| invalid())?;
-        let re = Regex::new(&expr).map_err(|_| err(400, "invalid regexp"))?;
+    } else if let Some(raw) = s
+        .strip_prefix("regexp ")
+        .or_else(|| s.strip_prefix("pattern "))
+    {
+        let expr = stages::literal(raw.trim())?;
+        let re = if s.starts_with("pattern ") {
+            stages::pattern(&expr, false)?
+        } else {
+            Regex::new(&expr).map_err(|_| err(400, "invalid regexp"))?
+        };
         let names: Vec<_> = re.capture_names().flatten().collect();
         if names.is_empty() {
             return Err(err(400, "regexp requires a named capture"));
@@ -227,8 +181,11 @@ fn stage(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
             }
         }
     } else if let Some(t) = s.strip_prefix("line_format ") {
-        let template: String = serde_json::from_str(t.trim()).map_err(|_| invalid())?;
-        render(rows, &template)?;
+        stages::render(rows, t.trim(), false)?;
+    } else if let Some(t) = s.strip_prefix("label_format ") {
+        stages::render(rows, t.trim(), true)?;
+    } else if let Some(t) = s.strip_prefix("keep ").or_else(|| s.strip_prefix("drop ")) {
+        stages::retain(rows, t, s.starts_with("keep "))?;
     } else if let Some(label) = s.strip_prefix("unwrap ") {
         let label = label.trim();
         if !metric || label.is_empty() || label.contains(char::is_whitespace) {
@@ -273,13 +230,16 @@ fn stage(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
 }
 
 fn pipeline(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
-    let re = Regex::new(r#"^(\|=|!=|\|~|!~)\s*("(?:\\.|[^"\\])*")"#).unwrap();
+    let re = Regex::new(r#"^(\|=|!=|\|~|!~|\|>|!>)\s*("(?:\\.|[^"\\])*"|`[^`]*`)"#).unwrap();
     let mut rest = s.trim();
     while !rest.is_empty() {
         if let Some(c) = re.captures(rest) {
-            let needle: String = serde_json::from_str(&c[2]).map_err(|_| invalid())?;
+            let needle = stages::literal(&c[2])?;
             let include = c[1].starts_with('|');
-            if c[1].ends_with('~') {
+            if c[1].ends_with('>') {
+                let pattern = stages::pattern(&needle, true)?;
+                rows.retain(|l| pattern.is_match(&l.body) == include)
+            } else if c[1].ends_with('~') {
                 let pattern = Regex::new(&needle).map_err(|e| err(400, &e.to_string()))?;
                 rows.retain(|l| pattern.is_match(&l.body) == include)
             } else {
@@ -287,7 +247,7 @@ fn pipeline(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
             }
             rest = rest[c[0].len()..].trim_start();
         } else if let Some(r) = rest.strip_prefix('|') {
-            let (command, next) = split_stage(r);
+            let (command, next) = stages::split(r, '|');
             stage(rows, command.trim(), metric)?;
             rest = next.trim_start();
         } else {
@@ -333,8 +293,10 @@ pub(super) fn streams(
         _ => return Err(err(400, "invalid direction")),
     }
     let mut streams = BTreeMap::<Labels, Vec<Value>>::new();
-    for line in lines.into_iter().take(limit) {
+    for mut line in lines.into_iter().take(limit) {
         if categorize {
+            line.metadata.retain(|k, _| line.labels.contains_key(k));
+            line.stream.retain(|k, _| line.labels.contains_key(k));
             let mut parsed = line.labels;
             parsed.retain(|k, _| !line.stream.contains_key(k) && !line.metadata.contains_key(k));
             let mut extra = json!({});
@@ -376,24 +338,101 @@ pub(super) fn metric(
     if q.len() > 16384 {
         return Err(err(400, "query too long"));
     }
-    let (prefix, rest) = q.split_at(q.find('{').ok_or(err(400, "expected selector"))?);
-    let (select, after) = split_selector(rest)?;
-    let selector = selector(select)?;
-    let (pipe, suffix) = after.split_at(after.rfind('[').ok_or(err(400, "expected range"))?);
-    let span = duration(suffix[1..].split_once(']').ok_or_else(invalid)?.0)?;
-    let expr = parse_expr(&format!("{prefix}{{service_name=~\".+\"}}{suffix}"))?;
-    let mut lines = read(db, id, w.start - span, w.end)?;
-    lines.retain(|l| matches(&selector, &l.labels));
-    pipeline(&mut lines, pipe, true)?;
-    if lines.iter().any(|l| l.labels.contains_key("__error__")) {
-        return Err(validation("pipeline error"));
-    }
     let mut series = Series::new();
-    for line in lines {
-        series
-            .entry(line.labels)
-            .or_default()
-            .push((line.at / 1000000, line.value));
+    let mut query = String::new();
+    let mut rest = q;
+    let mut index = 0;
+    let head = Regex::new(r"(?s)([a-z_]+)\s*\(\s*((?:[0-9.]+\s*,\s*)?)$").unwrap();
+    let tail = Regex::new(
+        r"(?s)^\[([^\]]+)\]\s*(?:offset\s+([0-9a-z.]+)\s*)?\)\s*(?:(by|without)\s*\(([^)]*)\))?",
+    )
+    .unwrap();
+    let mut total = 0;
+    loop {
+        let (prefix, after) = stages::split(rest, '{');
+        if after.is_empty() {
+            query.push_str(rest);
+            break;
+        }
+        index += 1;
+        if index > 100 {
+            return Err(validation("too many log selectors"));
+        }
+        let function = head.captures(prefix).ok_or_else(invalid)?;
+        query.push_str(&prefix[..function.get(0).unwrap().start()]);
+        let (select, pipe) = split_selector(after)?;
+        let selector = selector(select)?;
+        let (pipe, suffix) = stages::split(pipe, '[');
+        let args = tail.captures(suffix).ok_or_else(invalid)?;
+        rest = &suffix[args[0].len()..];
+        let width = duration(&args[1])?;
+        let offset = args
+            .get(2)
+            .map(|s| duration(s.as_str()))
+            .transpose()?
+            .unwrap_or(0);
+        let mut lines = read(db, id, w.start - width - offset, w.end - offset)?;
+        total += lines.len();
+        if total > 200000 {
+            return Err(validation("too many log lines"));
+        }
+        lines.retain(|l| matches(&selector, &l.labels));
+        pipeline(&mut lines, pipe, true)?;
+        if lines.iter().any(|l| l.labels.contains_key("__error__")) {
+            return Err(validation("pipeline error"));
+        }
+        let op = match &function[1] {
+            "bytes_over_time" => "sum_over_time",
+            "bytes_rate" => "rate",
+            other => other,
+        };
+        let name = format!("__logql_{index}__");
+        query.push_str(&format!("{op}({}{name}[{}]", &function[2], &args[1]));
+        if let Some(off) = args.get(2) {
+            query.push_str(&format!(" offset {}", off.as_str()));
+        }
+        query.push(')');
+        let group = args.get(3).map(|g| g.as_str() == "by");
+        let labels = args
+            .get(4)
+            .map(|v| {
+                v.as_str()
+                    .split(',')
+                    .map(str::trim)
+                    .collect::<BTreeSet<_>>()
+            })
+            .unwrap_or_default();
+        for mut line in lines {
+            if let Some(keep) = group {
+                line.labels
+                    .retain(|k, _| labels.contains(k.as_str()) == keep);
+            }
+            if function[1].starts_with("bytes_") {
+                line.value = line.body.len() as f64;
+            }
+            line.labels.insert("__name__".into(), name.clone());
+            series
+                .entry(line.labels)
+                .or_default()
+                .push((line.at / 1000000, line.value));
+        }
+        // Absent series inherit equality matchers, even when the pipeline discarded all rows.
+        if op == "absent_over_time" {
+            let values = selector
+                .matchers
+                .matchers
+                .iter()
+                .filter(|m| m.op == promql_parser::label::MatchOp::Equal)
+                .map(|m| format!("{}={}", m.name, json!(m.value)))
+                .collect::<Vec<_>>();
+            if !values.is_empty() {
+                let pos = query.rfind(&name).unwrap() + name.len();
+                query.insert_str(pos, &format!("{{{}}}", values.join(",")));
+            }
+        }
     }
-    Ok((expr, series))
+    if index == 0 {
+        return Err(err(400, "expected selector"));
+    }
+    Ok((parse_expr(&query)?, series))
 }

@@ -82,7 +82,9 @@ fn range_value(
         return Ok(None);
     }
     if op == "rate" && log {
-        return Ok(Some(points.len() as f64 * 1000. / range as f64));
+        return Ok(Some(
+            points.iter().map(|p| p.1).sum::<f64>() * 1000. / range as f64,
+        ));
     }
     if op == "quantile_over_time" {
         return Ok(Some(quantile(

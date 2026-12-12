@@ -132,6 +132,8 @@ To check a PromQL source outside the dashboard, run it with `traceway metrics qu
 
 Under **SLOs → New SLO**, set **Indicator** to **Metric** and **Source** to **PromQL**. Return one number per slice and set the threshold for a good slice. The [worked examples](/learn/slos#promql-and-logql-objectives) explain how the slice length sets the query interval, how to handle missing data and how to alert on the error budget.
 
+**Self-hosting?** If you [roll back to an older version](/learn/slos#rolling-back-a-self-hosted-instance) without query support for SLOs, these objectives stop updating and burn-rate alerts can clear while an incident is still open.
+
 ## Who can query
 
 Every member of the project's organization can query its metrics, and so can a read-only token, which is the right token for Grafana. The API never changes anything.

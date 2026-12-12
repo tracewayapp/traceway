@@ -333,6 +333,12 @@ If the backend was down, the first poll after it recomputes the last 24 hours, a
 
 Buckets are kept for 120 days whatever the raw telemetry retention is. On SQLite and DuckDB the raw retention defaults to 30 days (`SQLITE_RETENTION_DAYS`, `DUCKDB_RETENTION_DAYS`), so a 90-day window backfills only what is still retained, and buckets already computed survive the pruning of the raw rows. On ClickHouse, metric indicators backfill from the 1-minute rollups, which keep 30 days. The last value aggregation reads the raw points instead, which keep 7 days.
 
+### Rolling back a self-hosted instance
+
+Before rolling back to a version without PromQL and LogQL SLOs, arrange separate monitoring for those objectives. Older workers cannot evaluate them. The last budget can stay visible, and a burn-rate alert can clear when its window runs out of scores, even during an ongoing incident.
+
+After upgrading again, check the last evaluation time and the history on each affected SLO. Traceway can fill gaps only within the SLO window and only while the underlying telemetry is still available.
+
 ## Configuration
 
 These settings are for self-hosted instances.

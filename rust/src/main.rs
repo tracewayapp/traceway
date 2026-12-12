@@ -4,6 +4,7 @@ mod account;
 mod admission;
 mod ai;
 mod auth;
+mod bootstrap;
 mod charts;
 mod dashboards;
 mod details;
@@ -999,6 +1000,7 @@ async fn main() -> anyhow::Result<()> {
         rotations: Mutex::default(),
     };
     let app = Arc::new(app);
+    bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
     monitor::start(&app);
     slo::start(&app, wakeups);

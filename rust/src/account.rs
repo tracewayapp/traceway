@@ -278,7 +278,7 @@ pub fn agent_write(
     result
 }
 
-fn validate_name(name: &str) -> Result<()> {
+pub fn validate_name(name: &str) -> Result<()> {
     if !(1..=100).contains(&name.chars().count()) {
         return Err(validation(
             "Project name must be between 1 and 100 characters",

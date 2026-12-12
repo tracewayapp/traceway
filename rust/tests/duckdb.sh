@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${SERVER:?provide a server built for DuckDB}"
-for suite in contract rollups frontend shutdown upload_queue client_metrics loki_fields pipelines expressions progress alerts import_preview sms sso visitor profiles overview ai accounts status_pages charts slo setup_flow paging prom_histogram prom_metadata distributions sdk details documents traces issues archive symbols mobile dwarf monitors probes channels runner; do
+for suite in contract rollups frontend shutdown upload_queue client_metrics loki_fields log_templates pipelines expressions progress alerts import_preview sms sso visitor profiles overview ai accounts status_pages charts slo setup_flow paging prom_histogram prom_metadata distributions sdk details documents traces issues archive symbols mobile dwarf monitors probes channels runner; do
     python3 "tests/$suite.py"
 done
 python3 tests/queries.py

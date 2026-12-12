@@ -2,6 +2,7 @@
 compile_error!("choose one telemetry backend");
 mod account;
 mod admission;
+mod ai;
 mod auth;
 mod charts;
 mod dashboards;
@@ -434,6 +435,7 @@ impl Call {
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
                             }
+                            _ if ai::read(self) => ai::handle(app, self, &project.id)?,
                             _ if resource == "slos" => slo::handle(app, self, &project, &user)?,
                             _ if resource == "sdk-config" => {
                                 sdk::handle(app, self, &project, &user)?

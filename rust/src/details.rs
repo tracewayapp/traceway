@@ -264,7 +264,7 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     Ok(result)
 }
 // Only formatted UTC timestamps enter this clause, never the supplied string.
-fn bounds(c: &Call) -> Result<String> {
+pub(crate) fn bounds(c: &Call) -> Result<String> {
     #[derive(Deserialize)]
     struct Request {
         #[serde(rename = "recordedAt")]
@@ -291,7 +291,7 @@ fn bounds(c: &Call) -> Result<String> {
     }
     Ok(String::new())
 }
-fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Result {
+pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Result {
     let text = |k: &str| row[k].as_str().unwrap_or_default();
     let at = date(text("recordedAt"))?;
     let from = stamp(at - chrono::Duration::hours(24));
@@ -362,21 +362,36 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
     let mut nodes = vec![];
     let mut seen = HashSet::new();
     for (project, name) in &projects {
-        for (table, kind) in [("endpoints_v2", "endpoint"), ("tasks_v2", "task")] {
+        for (table, kind) in [
+            ("endpoints_v2", "endpoint"),
+            ("tasks_v2", "task"),
+            ("ai_traces_v2", "ai_trace"),
+        ] {
             let task = kind == "task";
             let mut stmt=db.prepare(&format!("SELECT * FROM {table} WHERE project_id=? AND trace_id=? {range} ORDER BY recorded_at LIMIT 1000"))?;
             let mut rows = stmt.query(telemetry::params![project, trace])?;
             while let Some(r) = rows.next()? {
-                let entity = run(r, task, true)?;
-                if !seen.insert((project.clone(), task, r.get::<_, String>("span_id")?)) {
+                let entity = if kind == "ai_trace" {
+                    ai::row(r)?
+                } else {
+                    run(r, task, true)?
+                };
+                if !seen.insert((project.clone(), kind, r.get::<_, String>("span_id")?)) {
                     continue;
                 }
                 let mut node = detail(&db, entity, task)?;
+                let key = if kind == "ai_trace" {
+                    let data = node.as_object_mut().unwrap().remove("endpoint").unwrap();
+                    node["aiTrace"] = data;
+                    "aiTrace"
+                } else {
+                    kind
+                };
                 node["projectId"] = json!(project);
                 node["projectName"] = json!(name);
                 node["traceType"] = json!(kind);
                 for k in ["traceId", "spanId"] {
-                    node[k] = node[kind][k].clone()
+                    node[k] = node[key][k].clone()
                 }
                 let obj = node.as_object_mut().unwrap();
                 obj.remove("hasSpans");
@@ -385,10 +400,37 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
             }
         }
     }
-    nodes.sort_by_cached_key(|n| {
-        n[n["traceType"].as_str().unwrap_or_default()]["recordedAt"]
-            .as_str()
-            .and_then(|s| date(s).ok())
-    });
+    let key = |v: &Value| match v["traceType"].as_str() {
+        Some("ai_trace") => "aiTrace",
+        Some("task") => "task",
+        _ => "endpoint",
+    };
+    let entities: HashSet<String> = nodes
+        .iter()
+        .filter_map(|n| n["spanId"].as_str().map(String::from))
+        .collect();
+    let mut parents = HashMap::<String, String>::new();
+    for n in &nodes {
+        for s in std::iter::once(&n[key(n)]).chain(n["spans"].as_array().into_iter().flatten()) {
+            if let (Some(id), Some(parent)) = (s["spanId"].as_str(), s["parentSpanId"].as_str()) {
+                parents.insert(id.into(), parent.into());
+            }
+        }
+    }
+    for n in &mut nodes {
+        let mut current = n["spanId"].as_str().unwrap_or_default();
+        let mut visited = HashSet::new();
+        while let Some(parent) = parents.get(current) {
+            if !visited.insert(parent) || *parent == n["spanId"] {
+                break;
+            }
+            if entities.contains(parent) {
+                n["parentEntitySpanId"] = json!(parent);
+                break;
+            }
+            current = parent;
+        }
+    }
+    nodes.sort_by_cached_key(|n| n[key(n)]["recordedAt"].as_str().and_then(|s| date(s).ok()));
     Ok(json!({"traceId":trace,"nodes":nodes}))
 }

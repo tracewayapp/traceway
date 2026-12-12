@@ -48,6 +48,17 @@ pub fn export(
     symbols_enabled: bool,
 ) -> Result<Response> {
     let project = Uuid::parse_str(id).map_err(internal)?;
+    let matcher = if batch
+        .resource_spans
+        .iter()
+        .flat_map(|r| &r.scope_spans)
+        .flat_map(|g| &g.spans)
+        .any(ai::ingest::is_model)
+    {
+        Some(ai::ingest::Matcher::load(app, id)?)
+    } else {
+        None
+    };
     let issue_events = monitor::Events::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
@@ -161,6 +172,23 @@ pub fn export(
                     tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client,json!(fields),version,service,root])?;
                     "task"
+                } else if let Some(matcher) = &matcher
+                    && ai::ingest::is_model(s)
+                {
+                    ai::ingest::CallData {
+                        project: id,
+                        uuid: &occurrence,
+                        trace: &trace,
+                        span: &span,
+                        parent: &parent,
+                        at: &at,
+                        duration,
+                        status: status.code,
+                        resource: &data,
+                        matcher,
+                    }
+                    .store(&tx, s, fields.clone())?;
+                    "ai_trace"
                 } else {
                     ""
                 };

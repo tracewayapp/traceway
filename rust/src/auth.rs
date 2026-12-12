@@ -107,7 +107,7 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
             ) => {}
             ("GET" | "POST", p) if query::route(p).is_some() => {}
             ("GET", p) if members::is_list(p) => {}
-            _ if details::read(c) => {}
+            _ if details::read(c) || ai::read(c) => {}
             ("POST", p) if issues::read_path(p) => {}
             ("GET", p) if p.starts_with("spans/traces/") || p.starts_with("otel/spans/") => {}
             (

@@ -20,6 +20,10 @@ class Calls(unittest.TestCase):
         c.call("POST","otel/v1/traces",payload(),token=c.ingest)
         def post(path,**extra):
             return c.call("POST",path,dict(WINDOW,**PAGE,**extra),scoped=True)
+        from server import TRACE, AT, iso
+        nodes = post("distributed-traces/"+TRACE,recordedAt=iso(AT))["nodes"]
+        self.assertEqual(nodes[0]["traceType"],"ai_trace")
+        self.assertEqual(nodes[1]["parentEntitySpanId"],nodes[0]["spanId"])
         group, = post("ai-traces/grouped")["data"]
         self.assertEqual((group["count"],group["totalTokens"],group["totalCost"]),(2,24,1))
         calls = post("ai-traces/trace?traceName=assistant")

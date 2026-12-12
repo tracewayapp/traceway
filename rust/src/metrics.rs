@@ -100,6 +100,7 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
                         hidden,
                         log: item.r#type == "logql",
                         filters: &filters,
+                        registry: &meta,
                     },
                 )
                 .map_err(|e| {

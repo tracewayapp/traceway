@@ -152,7 +152,10 @@ impl Eval<'_> {
                 "predict_linear" => self.scalar(&args[1], t)?,
                 _ => 0.,
             };
+            let saved = self.pick;
+            self.pick = op;
             let (series, end, width) = self.matrix(range, t)?;
+            self.pick = saved;
             if op == "absent_over_time" {
                 return Ok(if series.is_empty() {
                     absent(range)

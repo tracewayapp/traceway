@@ -1,5 +1,6 @@
 mod functions;
 pub(super) mod hist;
+mod rollup;
 use super::*;
 
 pub(super) fn points(
@@ -10,6 +11,11 @@ pub(super) fn points(
     filters: &Query,
     metadata: bool,
 ) -> Result<Series> {
+    let (table, start) = if metadata {
+        rollup::discovery(start)
+    } else {
+        ("metric_points", start)
+    };
     let select = if metadata {
         "DISTINCT name,tags,0,NULL"
     } else {
@@ -20,7 +26,9 @@ pub(super) fn points(
     } else {
         "ORDER BY recorded_at LIMIT 5000001"
     };
-    let mut statement=db.prepare(&format!("SELECT {select} FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ? {suffix}"))?;
+    let mut statement = db.prepare(&format!(
+        "SELECT {select} FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? {suffix}"
+    ))?;
     let mut rows = statement.query(telemetry::params![id, timestamp(start)?, timestamp(end)?])?;
     let mut series = Series::new();
     let mut n = 0;
@@ -199,6 +207,8 @@ fn selector_labels(v: &VectorSelector, m: &Labels, exact: bool, log: bool) -> Op
 struct Eval<'a> {
     histograms: &'a hist::Histograms,
     source: &'a Series,
+    extrema: &'a BTreeMap<Labels, Vec<(f64, f64)>>,
+    pick: &'static str,
     window: &'a Window,
     log: bool,
     remaining: usize,
@@ -229,7 +239,19 @@ impl Eval<'_> {
                 .remaining
                 .checked_sub(hi - lo)
                 .ok_or(validation("too many query samples"))?;
-            result.insert(labels, points[lo..hi].to_vec());
+            let mut samples = points[lo..hi].to_vec();
+            if matches!(self.pick, "min_over_time" | "max_over_time")
+                && let Some(limits) = self.extrema.get(m)
+            {
+                for (p, &(min, max)) in samples.iter_mut().zip(&limits[lo..hi]) {
+                    p.1 = if self.pick == "min_over_time" {
+                        min
+                    } else {
+                        max
+                    }
+                }
+            }
+            result.insert(labels, samples);
             if result.len() > 10000 {
                 return Err(validation("too many series"));
             }
@@ -361,6 +383,7 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
                 .filter(|n| *n <= 63158400000)
                 .ok_or(validation("range too long"))?;
             let inner = Window {
+                instant: w.instant,
                 lookback: w.lookback,
                 timeout: w.timeout,
                 start: modified_time(&s.at, &s.offset, w, w.start)? - range,
@@ -421,7 +444,16 @@ pub(super) fn evaluate(
     logs: Option<Series>,
     w: &Window,
     filters: &Query,
-) -> Result<(Series, hist::Histograms)> {
+    registry: &Registry,
+) -> Result<(Series, hist::Histograms, Option<String>)> {
+    let mut adjusted = w.clone();
+    let (resolution, note) = if logs.is_none() {
+        rollup::resolution(e, &mut adjusted)?
+    } else {
+        (0, None)
+    };
+    let w = &adjusted;
+    let mut extrema = BTreeMap::new();
     let mut histograms = hist::Histograms::new();
     let deadline = Instant::now() + w.timeout;
     let log = logs.is_some();
@@ -434,7 +466,15 @@ pub(super) fn evaluate(
                 None => Series::new(),
                 Some((start, end)) => {
                     histograms = hist::load(db, id, start, end, filters, false)?;
-                    let mut data = points(db, id, start, end, filters, false)?;
+                    let mut data = if resolution > 0 {
+                        let rolled = rollup::Rolled::load(
+                            db, id, start, end, filters, resolution, registry,
+                        )?;
+                        extrema = rolled.extrema;
+                        rolled.values
+                    } else {
+                        points(db, id, start, end, filters, false)?
+                    };
                     if !histograms.is_empty() {
                         let names = histograms
                             .keys()
@@ -450,6 +490,8 @@ pub(super) fn evaluate(
     let mut engine = Eval {
         histograms: &histograms,
         source: &source,
+        extrema: &extrema,
+        pick: "",
         window: w,
         log,
         remaining: 10000000,
@@ -461,7 +503,7 @@ pub(super) fn evaluate(
         } else {
             hist::Histograms::new()
         };
-        return Ok((engine.matrix(e, w.end)?.0, h));
+        return Ok((engine.matrix(e, w.end)?.0, h, note));
     }
     let mut result = Series::new();
     let mut hist_result = hist::Histograms::new();
@@ -476,5 +518,5 @@ pub(super) fn evaluate(
             result.entry(m).or_default().push((t, x));
         }
     }
-    Ok((result, hist_result))
+    Ok((result, hist_result, note))
 }

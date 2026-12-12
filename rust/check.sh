@@ -63,6 +63,8 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/shutdown.py
     python3 tests/frontend.py
     python3 tests/self_monitor.py
+    python3 tests/self_export.py
+    python3 tests/rollups.py
     python3 tests/objects.py
     python3 tests/upload_queue.py
     python3 tests/visitor.py
@@ -93,4 +95,5 @@ SERVER="$release/traceway-rust" python3 tests/pipelines.py
 SERVER="$release/traceway-rust" python3 tests/loki_fields.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
+python3 tests/cli_surface.py "$reference" "$release"
 python3 tests/inventory.py "$reference" "$release" "$@"

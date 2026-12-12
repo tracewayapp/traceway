@@ -6,6 +6,7 @@ mod binary;
 mod engine;
 mod loki;
 
+type Registry = BTreeMap<String, (String, String)>;
 type Labels = BTreeMap<String, String>;
 type Series = indexmap::IndexMap<Labels, Vec<(i64, f64)>>;
 type Vector = Vec<(Labels, f64)>;
@@ -94,7 +95,9 @@ fn matches(v: &VectorSelector, m: &Labels) -> bool {
             .all(|f| f.is_match(m.get(&f.name).map_or("", String::as_str)))
 }
 
+#[derive(Clone)]
 struct Window {
+    instant: bool,
     lookback: i64,
     timeout: Duration,
     start: i64,
@@ -139,7 +142,13 @@ fn execute(
     log: bool,
     window: &Window,
     filters: &Query,
-) -> Result<(Series, engine::hist::Histograms, parser::value::ValueType)> {
+    registry: &Registry,
+) -> Result<(
+    Series,
+    engine::hist::Histograms,
+    parser::value::ValueType,
+    Option<String>,
+)> {
     window.check()?;
     let (expression, lines) = if log {
         let (expression, lines) = loki::metric(db, id, q, window)?;
@@ -148,8 +157,9 @@ fn execute(
         (parse_expr(q)?, None)
     };
     let scalar = expression.value_type();
-    let (data, hist) = engine::evaluate(db, id, &expression, lines, window, filters)?;
-    Ok((data, hist, scalar))
+    let (data, hist, note) =
+        engine::evaluate(db, id, &expression, lines, window, filters, registry)?;
+    Ok((data, hist, scalar, note))
 }
 
 pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Result {
@@ -273,6 +283,11 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         x if x.starts_with("label/") && x.ends_with("/values") => {}
         _ => return Err(err(404, "")),
     }
+    let registry = if !log && matches!(endpoint, "query" | "query_range") {
+        metrics::registry(app, project)?
+    } else {
+        Registry::new()
+    };
     let db = app.store()?;
     if !matches!(endpoint, "query" | "query_range") {
         if end < start {
@@ -398,6 +413,7 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         raw => Duration::from_millis(duration(raw)?.min(30000) as u64),
     };
     let w = Window {
+        instant,
         start,
         end,
         step,
@@ -420,7 +436,19 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
             return Err(err(400, "invalid expression type for range query"));
         }
     }
-    let (data, hist, scalar) = execute(&db, project, query, log, &w, &Query::new())?;
+    let (data, hist, scalar, note) =
+        execute(&db, project, query, log, &w, &Query::new(), &registry)?;
+    let success = |v: Value| -> Result {
+        let mut reply = success(v)?;
+        if let Some(message) = note {
+            if let Some(warnings) = reply["warnings"].as_array_mut() {
+                warnings.push(json!(message))
+            } else {
+                reply["warnings"] = json!([message]);
+            }
+        }
+        Ok(reply)
+    };
     if instant
         && scalar == parser::value::ValueType::Scalar
         && let Some(&(_, v)) = data.values().flatten().next()
@@ -449,6 +477,7 @@ pub struct Widget<'a> {
     pub instant: bool,
     pub log: bool,
     pub filters: &'a Query,
+    pub registry: &'a Registry,
     pub hidden: bool,
 }
 pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget<'_>) -> Result {
@@ -459,10 +488,12 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         instant,
         log,
         filters,
+        registry,
         hidden,
     } = options;
     let step = minutes * 60000;
     let w = Window {
+        instant,
         lookback: 300000,
         timeout: Duration::from_secs(30),
         start: if instant {
@@ -474,7 +505,7 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         step,
     };
     let text = expand(query, step, to - from);
-    let (data, hist, ty) = execute(db, id, &text, log, &w, filters)
+    let (data, hist, ty, _) = execute(db, id, &text, log, &w, filters, registry)
         .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
     if !hist.is_empty() {
         return Err(validation(

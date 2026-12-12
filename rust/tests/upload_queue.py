@@ -17,7 +17,7 @@ class Blocked(Objects):
 
 class Uploads(unittest.TestCase):
     def test_pressure(self):
-        with ThreadingHTTPServer(('127.0.0.1',0), Blocked) as s:
+        with ThreadingHTTPServer(('127.0.0.2',0), Blocked) as s:
             s.arrival=threading.Event()
             s.release=threading.Event()
             s.objects={}
@@ -25,7 +25,7 @@ class Uploads(unittest.TestCase):
             threading.Thread(target=s.serve_forever,args=(.01,),daemon=True).start()
             with fresh(STORAGE_TYPE='s3',S3_BUCKET='artifacts',S3_REGION='us-east-1',
                        S3_ACCESS_KEY='local-fixture',S3_SECRET_KEY='synthetic-secret',
-                       S3_ENDPOINT=f'http://127.0.0.1:{s.server_port}',
+                       S3_ENDPOINT=f'http://127.0.0.2:{s.server_port}',
                        SESSION_RECORDING_UPLOAD_WORKERS='1',SESSION_RECORDING_UPLOAD_QUEUE_SIZE='1') as c:
                 c.register()
                 session=str(uuid.uuid4())
@@ -49,7 +49,7 @@ class Uploads(unittest.TestCase):
             s.shutdown()
 
     def test_symbols(self):
-        with ThreadingHTTPServer(('127.0.0.1',0), Blocked) as s:
+        with ThreadingHTTPServer(('127.0.0.2',0), Blocked) as s:
             s.arrival=threading.Event()
             s.release=threading.Event()
             s.objects={}
@@ -57,7 +57,7 @@ class Uploads(unittest.TestCase):
             threading.Thread(target=s.serve_forever,args=(.01,),daemon=True).start()
             with fresh(STORAGE_TYPE='s3',S3_BUCKET='artifacts',S3_REGION='us-east-1',
                        S3_ACCESS_KEY='local-fixture',S3_SECRET_KEY='synthetic-secret',
-                       S3_ENDPOINT=f'http://127.0.0.1:{s.server_port}',
+                       S3_ENDPOINT=f'http://127.0.0.2:{s.server_port}',
                        UPLOAD_MAX_CONCURRENT='1') as c:
                 c.register(framework="react")
                 token=c.call("POST","projects/source-map-token",scoped=True)["sourceMapToken"]

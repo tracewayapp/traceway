@@ -105,3 +105,19 @@ Rust median/p95 across three runs was 149.3/183.0 µs.
 `python3 tests/members.py --bench` lists two members as an owner. Ten warmups and 100 requests per process. Go median/p95 across three runs was 169.9/210.2 µs.
 
 Rust median/p95 across three runs was 68.8/82.5 µs.
+
+## Paired rerun after membership changes
+
+At `d7abee6dc` I repeated the HTTP and CLI workloads above in three alternating Go and Rust passes, with a new instance and matching CLI for each. Median of the per-run median and p95 in microseconds. The smaller feature set and disabled background work still apply. The log upload contains ordinary records without issue events.
+
+| Workload | Go median | Go p95 | Rust median | Rust p95 |
+|---|---:|---:|---:|---:|
+| List projects | 177.3 | 223.3 | 70.7 | 88.1 |
+| Preferences | 143.0 | 187.1 | 66.7 | 81.9 |
+| Ingest 64 logs | 3067.8 | 3372.2 | 698.9 | 1104.2 |
+| Latest 50 logs | 1702.2 | 1998.8 | 923.1 | 993.2 |
+| Log histogram | 11044.3 | 12513.3 | 2499.4 | 2529.2 |
+| Average metric | 276.1 | 324.4 | 105.4 | 147.2 |
+| CLI version | 1858.5 | 2903.5 | 551.3 | 1578.7 |
+| CLI projects list | 2350.9 | 2570.8 | 872.2 | 966.0 |
+| CLI logs query --fields body | 2710.5 | 3849.2 | 1002.6 | 1075.3 |

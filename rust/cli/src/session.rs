@@ -154,7 +154,7 @@ impl Session {
     pub fn state(&self) -> &Value {
         &self.state["profiles"][&self.name]
     }
-    fn url(&self) -> &str {
+    pub fn url(&self) -> &str {
         self.config["profiles"][&self.name]["url"]
             .as_str()
             .unwrap_or_default()

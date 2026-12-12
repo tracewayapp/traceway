@@ -25,7 +25,7 @@ pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity, success: 
         let output = if parts[0] == "post-mortems" {
             post_mortem(&tx, c, p, user.id, &parts[1..])?
         } else {
-            dashboards::handle(&tx, c, p, user, &parts)?
+            dashboards::handle(&tx, c, Some(p), user, &parts)?
         };
         tx.commit()?;
         Ok(output)

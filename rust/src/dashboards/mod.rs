@@ -386,15 +386,25 @@ fn import(db: &Connection, org: i64, user: i64, input: Input, projects: &[String
     }
     Ok(json!({"dashboards":result,"created":result.len()-updated,"updated":updated}))
 }
-fn projects(ids: &Option<Vec<Uuid>>, p: &Project) -> Vec<String> {
+fn projects(ids: &Option<Vec<Uuid>>, p: Option<&Project>) -> Vec<String> {
     ids.as_ref()
         .map(|ids| ids.iter().map(ToString::to_string).collect())
-        .unwrap_or_else(|| vec![p.id.clone()])
+        .unwrap_or_else(|| p.into_iter().map(|p| p.id.clone()).collect())
+}
+pub fn unscoped(c: &Call) -> bool {
+    !c.query.contains_key("projectId")
+        && !matches!(
+            c.path.as_str(),
+            "dashboards/populate-defaults" | "dashboards/starred" | "dashboards/reorder"
+        )
+        && !(c.path == "dashboards" && c.method == "GET")
+        && !c.path.ends_with("/embed-token")
+        && !c.path.ends_with("/star")
 }
 pub fn handle(
     db: &Connection,
     c: &Call,
-    p: &Project,
+    p: Option<&Project>,
     identity: &auth::Identity,
     parts: &[&str],
 ) -> Result {
@@ -423,6 +433,7 @@ pub fn handle(
             );
         }
         ("GET", ["dashboards"]) | ("POST", ["dashboards", "populate-defaults"]) => {
+            let p = p.ok_or_else(invalid)?;
             let (name, framework): (String, String) = db.query_row(
                 "SELECT name,framework FROM projects WHERE id=?",
                 [&p.id],
@@ -447,7 +458,10 @@ pub fn handle(
         }
         ("POST", ["dashboard-templates", key, "install"]) => {
             let req = input()?;
-            let org = req.organization_id.unwrap_or(p.org);
+            let org = req
+                .organization_id
+                .or(p.map(|p| p.org))
+                .ok_or_else(|| validation("An organization is required."))?;
             org_role(db, org, user, true)?;
             let board = install(db, org, user, key, "")?;
             board.apply(db, user, &projects(&req.project_ids, p), false)?;
@@ -462,7 +476,10 @@ pub fn handle(
                     "Agent imports use the selected project's organization and apply only to that project; omit organizationId and applyToProjectIds.",
                 ));
             }
-            let org = req.organization_id.unwrap_or(p.org);
+            let org = req
+                .organization_id
+                .or(p.map(|p| p.org))
+                .ok_or_else(|| validation("An organization is required."))?;
             org_role(db, org, user, true)?;
             let ids = projects(&req.apply_to_project_ids, p);
             if parts.len() == 2 {
@@ -486,7 +503,7 @@ pub fn handle(
         }
         ("GET", ["dashboards", "starred"])
         | ("PUT", ["starred-widgets", _] | ["dashboards", "reorder"]) => {
-            return widgets::home(db, c, p, parts[1]);
+            return widgets::home(db, c, p.ok_or_else(invalid)?, parts[1]);
         }
         _ => {}
     }
@@ -503,7 +520,7 @@ pub fn handle(
             v["appliedProjectIds"] = json!(b.applied(db)?);
             v["createdAt"] = json!(b.created);
             v["updatedAt"] = json!(b.updated);
-            let stars=db.prepare("SELECT widget_id FROM starred_dashboard_widgets WHERE dashboard_id=? AND project_id=?")?.query_map(params![b.id,p.id],|r|r.get(0))?.collect::<rusqlite::Result<HashSet<String>>>()?;
+            let stars=db.prepare("SELECT widget_id FROM starred_dashboard_widgets WHERE dashboard_id=? AND project_id=?")?.query_map(params![b.id,p.map(|x|x.id.as_str())],|r|r.get(0))?.collect::<rusqlite::Result<HashSet<String>>>()?;
             v["widgets"] = Value::Array(
                 b.def
                     .widgets

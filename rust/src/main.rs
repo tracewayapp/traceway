@@ -262,6 +262,23 @@ impl Call {
                     ("GET" | "PUT", p) if p.starts_with("organizations/") => {
                         members::handle(app, self, user.id)?
                     }
+                    _ if matches!(resource, "dashboard-templates" | "dashboards")
+                        && dashboards::unscoped(self)
+                        && !(user.kind != "session"
+                            && documents::agent(self).is_some_and(|r| r.1)) =>
+                    {
+                        let mut db = app.db()?;
+                        let tx = db.transaction()?;
+                        let result = dashboards::handle(
+                            &tx,
+                            self,
+                            None,
+                            &user,
+                            &self.path.split('/').collect::<Vec<_>>(),
+                        )?;
+                        tx.commit()?;
+                        result
+                    }
                     _ => {
                         let project = account::access(app, self, user.id)?;
                         match route {

@@ -20,6 +20,14 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    Dashboards {
+        #[command(subcommand)]
+        action: documents::Dashboards,
+    },
+    PostMortems {
+        #[command(subcommand)]
+        action: documents::PostMortems,
+    },
     #[command(flatten)]
     Operation(operations::Invocation),
     Login(Login),

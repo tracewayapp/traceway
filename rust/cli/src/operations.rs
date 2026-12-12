@@ -368,14 +368,17 @@ fn range(from: &str, to: &str, days: Option<i64>) -> Result<()> {
     }
     Ok(())
 }
-fn document(path: &str) -> Result {
+pub fn read_file(path: &str) -> Result<String> {
     let mut data = String::new();
     if path == "-" {
         io::stdin().read_to_string(&mut data).map_err(io_error)?;
     } else {
         data = std::fs::read_to_string(path).map_err(|e| usage(e.to_string()))?
     }
-    serde_json::from_str(&data).map_err(|e| usage(e.to_string()))
+    Ok(data)
+}
+fn document(path: &str) -> Result {
+    serde_json::from_str(&read_file(path)?).map_err(|e| usage(e.to_string()))
 }
 fn contains(words: &str, key: &str) -> bool {
     words.split_whitespace().any(|word| word == key)

@@ -67,7 +67,7 @@ fn toggle(db: &Connection, b: &Board, p: &Project, w: &Widget) -> Result {
 pub(super) fn edit(
     db: &Connection,
     c: &Call,
-    p: &Project,
+    p: Option<&Project>,
     user: i64,
     mut b: Board,
     tail: &[&str],
@@ -80,7 +80,9 @@ pub(super) fn edit(
             .ok_or(err(404, "Widget not found"))
     };
     let result = match (c.method.as_str(), tail) {
-        ("PUT", [id, "star"]) => return toggle(db, &b, p, &b.def.widgets[find(id)?]),
+        ("PUT", [id, "star"]) => {
+            return toggle(db, &b, p.ok_or_else(invalid)?, &b.def.widgets[find(id)?]);
+        }
         ("PUT", ["reorder"]) => {
             #[derive(Deserialize)]
             struct Order {

@@ -1,4 +1,5 @@
 mod args;
+mod documents;
 mod issues;
 mod operations;
 mod session;
@@ -73,6 +74,13 @@ fn confirm(args: &Args, prompt: String) -> Result<()> {
     Ok(())
 }
 fn execute<const WRITE: bool>(args: &Args) -> Result {
+    if let Cmd::Dashboards {
+        action: documents::Dashboards::Validate { file },
+    } = &args.cmd
+    {
+        documents::validate(file, "create")?;
+        return Ok(json!({"valid":true}));
+    }
     if let Cmd::Operation(op) = &args.cmd {
         return op.run::<WRITE>(args);
     }
@@ -105,6 +113,8 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             let id = project(&session, args)?;
             let project = [("projectId", id.as_str())];
             match cmd {
+                Cmd::Dashboards { action } => action.run::<WRITE>(&mut session, args, &id),
+                Cmd::PostMortems { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::OrganizationMembers {
                     action: MembersCmd::List { organization },
                 } => {
@@ -402,6 +412,14 @@ pub fn run<const WRITE: bool>() {
     let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
     if !WRITE {
         cmd = cmd
+            .mut_subcommand("dashboards", |sub| {
+                sub.mut_subcommand("embed", |c| c.hide(true))
+                    .mut_subcommand("import", |c| c.hide(true))
+            })
+            .mut_subcommand("post-mortems", |sub| {
+                sub.mut_subcommand("create", |c| c.hide(true))
+                    .mut_subcommand("update", |c| c.hide(true))
+            })
             .mut_subcommand("exceptions", |sub| {
                 sub.mut_subcommand("archive", |cmd| cmd.hide(true))
                     .mut_subcommand("unarchive", |cmd| cmd.hide(true))

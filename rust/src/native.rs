@@ -307,7 +307,12 @@ impl Batch<'_> {
         self.events.add(hash);
         Ok(key)
     }
-    fn recording(&self, mut item: Segment, exception: Uuid) -> Result<()> {
+    fn recording(
+        &self,
+        uploads: &recordings::Queue,
+        mut item: Segment,
+        exception: Uuid,
+    ) -> Result<()> {
         let session = Uuid::parse_str(&item.session_id)
             .ok()
             .map(|s| s.to_string());
@@ -333,9 +338,16 @@ impl Batch<'_> {
         if !keep {
             return Ok(());
         }
-        storage::write(&key, &serde_json::to_vec(&item).map_err(internal)?).map_err(internal)?;
-        self.db.execute("INSERT INTO session_recordings(id,project_id,exception_id,file_path,recorded_at,session_id,segment_index,ended_at)
-            VALUES(?,?,?,?,?,?,?,?)",telemetry::params![Uuid::new_v4().to_string(),self.project,exception.to_string(),key,now(),session,item.segment_index,item.ended_at.map(stamp)])?;
+        uploads.enqueue(recordings::Job {
+            project: self.project.to_string(),
+            exception,
+            key,
+            body: serde_json::to_vec(&item).map_err(internal)?,
+            recorded: now(),
+            session,
+            index: item.segment_index,
+            end: item.ended_at.map(stamp),
+        });
         Ok(())
     }
 }
@@ -490,7 +502,7 @@ pub fn ingest(
             } else {
                 clips.get(&segment.exception_id).copied()
             };
-            batch.recording(segment, key.unwrap_or_default())?;
+            batch.recording(&app.recordings, segment, key.unwrap_or_default())?;
         }
     }
     tx.commit()?;

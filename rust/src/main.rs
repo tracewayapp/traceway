@@ -27,6 +27,7 @@ mod overview;
 mod plan;
 mod profiles;
 mod query;
+mod recordings;
 mod recovery;
 #[cfg(feature = "pgch")]
 mod remote;
@@ -163,6 +164,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    recordings: recordings::Queue,
     executor: monitor::Executor,
     client_metrics: Mutex<client_metrics::Pipeline>,
     client_flush: Mutex<()>,
@@ -999,7 +1001,9 @@ async fn main() -> anyhow::Result<()> {
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
+    let (recordings, uploads) = recordings::Queue::new();
     let app = App {
+        recordings,
         executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
         client_flush: Mutex::default(),
@@ -1054,6 +1058,7 @@ async fn main() -> anyhow::Result<()> {
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
     start_progress(&app);
+    recordings::start(&app, uploads);
     client_metrics::start(&app);
     retention::start(&app);
     monitor::start(&app);

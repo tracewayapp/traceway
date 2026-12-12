@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 for suite in contract traces issues archive symbols mobile monitors; do
     python3 "tests/$suite.py"
 done
-python3 tests/queries.py Queries.test_promql
+python3 tests/queries.py Queries.test_promql Queries.test_promql_operators
 python3 tests/native.py Native.test_ingest Native.test_boundaries
 python3 tests/native.py --bench
 if [[ -n ${PEER:-} ]]; then

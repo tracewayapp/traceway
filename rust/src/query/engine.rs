@@ -1,5 +1,4 @@
 use super::*;
-use promql_parser::parser::value::ValueType;
 
 pub(super) fn points(
     db: &telemetry::Connection,
@@ -151,12 +150,21 @@ fn range_value(
 
 struct Eval<'a> {
     source: &'a Series,
+    window: &'a Window,
     log: bool,
     remaining: usize,
 }
 impl Eval<'_> {
-    fn select(&mut self, v: &VectorSelector, t: i64, range: i64, op: &str) -> Result<Vector> {
-        if v.at.is_some() || v.offset.is_some() || !v.matchers.or_matchers.is_empty() {
+    fn select(
+        &mut self,
+        v: &VectorSelector,
+        t: i64,
+        range: i64,
+        op: &str,
+        parameter: Option<f64>,
+    ) -> Result<Vector> {
+        let t = selector_time(v, self.window, t)?;
+        if !v.matchers.or_matchers.is_empty() {
             return Err(validation("unsupported selector modifier"));
         }
         let mut result = vec![];
@@ -195,6 +203,9 @@ impl Eval<'_> {
                 .ok_or(validation("too many query samples"))?;
             if op.is_empty() {
                 result.push((labels, points[hi - 1].1));
+            } else if let Some(q) = parameter {
+                labels.remove("__name__");
+                result.push((labels, quantile(q, &points[lo..hi])));
             } else if let Some(value) = range_value(op, &points[lo..hi], t, range, self.log)? {
                 if op != "last_over_time" {
                     labels.remove("__name__");
@@ -216,7 +227,7 @@ impl Eval<'_> {
                 .into_iter()
                 .map(|(m, x)| (m, -x))
                 .collect()),
-            Expr::VectorSelector(v) => self.select(v, t, 300000, ""),
+            Expr::VectorSelector(v) => self.select(v, t, 300000, "", None),
             Expr::Aggregate(a) => {
                 let mut groups = BTreeMap::<Labels, Vec<f64>>::new();
                 for (mut m, x) in self.eval(&a.expr, t)? {
@@ -239,13 +250,42 @@ impl Eval<'_> {
                 if op == "time" {
                     return Ok(vec![(Labels::new(), t as f64 / 1000.)]);
                 }
+                if op == "quantile_over_time"
+                    && let Expr::MatrixSelector(range) = &*f.args.args[1]
+                {
+                    let q = self.eval(&f.args.args[0], t)?[0].1;
+                    return self.select(&range.vs, t, range.range.as_millis() as i64, op, Some(q));
+                }
+                if matches!(op, "clamp" | "clamp_min" | "clamp_max") {
+                    let mut lo = f64::NEG_INFINITY;
+                    let mut hi = f64::INFINITY;
+                    if op != "clamp_max" {
+                        lo = self.eval(&f.args.args[1], t)?[0].1
+                    }
+                    if op != "clamp_min" {
+                        hi = self.eval(f.args.args.last().unwrap(), t)?[0].1
+                    }
+                    if lo > hi {
+                        return Ok(vec![]);
+                    }
+                    let mut data = self.eval(&f.args.args[0], t)?;
+                    for (m, x) in &mut data {
+                        m.remove("__name__");
+                        *x = if lo.is_nan() || hi.is_nan() {
+                            f64::NAN
+                        } else {
+                            x.clamp(lo, hi)
+                        }
+                    }
+                    return Ok(data);
+                }
                 if f.args.args.len() != 1 {
                     return Err(validation("unsupported function arguments"));
                 }
                 let arg = &*f.args.args[0];
                 if let Expr::MatrixSelector(r) = arg {
                     let range = r.range.as_millis().min(63158400001) as i64;
-                    return self.select(&r.vs, t, range, op);
+                    return self.select(&r.vs, t, range, op, None);
                 }
                 let input = self.eval(arg, t)?;
                 if op == "scalar" {
@@ -280,72 +320,91 @@ impl Eval<'_> {
                     })
                     .collect()
             }
-            Expr::Binary(b) => {
-                if b.modifier.is_some() {
-                    return Err(validation("unsupported vector matching"));
-                }
-                let mut lhs = self.eval(&b.lhs, t)?;
-                let mut rhs = self.eval(&b.rhs, t)?;
-                let flip = b.lhs.value_type() == ValueType::Scalar;
-                if flip {
-                    std::mem::swap(&mut lhs, &mut rhs);
-                }
-                let scalar = flip || b.rhs.value_type() == ValueType::Scalar;
-                let values: BTreeMap<_, _> = rhs
-                    .into_iter()
-                    .map(|(mut m, x)| {
-                        m.remove("__name__");
-                        (m, x)
-                    })
-                    .collect();
-                let mut output = vec![];
-                for (mut m, x) in lhs {
-                    m.remove("__name__");
-                    let empty = Labels::new();
-                    let Some(&y) = values.get(if scalar { &empty } else { &m }) else {
-                        continue;
-                    };
-                    let (l, r) = if flip { (y, x) } else { (x, y) };
-                    let v = match b.op.to_string().as_str() {
-                        "+" => l + r,
-                        "-" => l - r,
-                        "*" => l * r,
-                        "/" => l / r,
-                        "%" => l % r,
-                        "^" => l.powf(r),
-                        _ => return Err(validation("unsupported binary operator")),
-                    };
-                    output.push((m, v))
-                }
-                Ok(output)
-            }
+            Expr::Binary(b) => binary::combine(b, self.eval(&b.lhs, t)?, self.eval(&b.rhs, t)?),
             _ => Err(validation("unsupported expression type")),
         }
     }
 }
 
-fn history(e: &Expr) -> Result<i64> {
-    Ok(match e {
-        Expr::MatrixSelector(r) => i64::try_from(r.range.as_millis())
-            .ok()
-            .filter(|n| *n <= 63158400000)
-            .ok_or(validation("range too long"))?,
-        Expr::VectorSelector(_) => 300000,
-        Expr::Aggregate(a) => history(&a.expr)?,
-        Expr::Call(f) => f
-            .args
-            .args
-            .iter()
-            .map(|a| history(a))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .max()
-            .unwrap_or_default(),
-        Expr::Binary(b) => history(&b.lhs)?.max(history(&b.rhs)?),
-        Expr::Unary(u) => history(&u.expr)?,
-        Expr::Paren(p) => history(&p.expr)?,
-        _ => 0,
-    })
+fn selector_time(v: &VectorSelector, w: &Window, t: i64) -> Result<i64> {
+    let anchor = match v.at {
+        Some(parser::AtModifier::Start) => w.start,
+        Some(parser::AtModifier::End) => w.end,
+        Some(parser::AtModifier::At(at)) => {
+            let value = at
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i128)
+                .unwrap_or_else(|e| -(e.duration().as_millis() as i128));
+            i64::try_from(value).map_err(|_| invalid())?
+        }
+        None => t,
+    };
+    let shift = match &v.offset {
+        Some(parser::Offset::Pos(d)) => -(d.as_millis() as i128),
+        Some(parser::Offset::Neg(d)) => d.as_millis() as i128,
+        None => 0,
+    };
+    i64::try_from(anchor as i128 + shift)
+        .ok()
+        .filter(|x| DateTime::from_timestamp_millis(*x).is_some())
+        .ok_or(validation("invalid selector time"))
+}
+
+fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
+    let mut extend = |v: &VectorSelector, range: i64| -> Result<()> {
+        let start = selector_time(v, w, w.start)?
+            .checked_sub(range)
+            .ok_or_else(invalid)?;
+        let end = selector_time(v, w, w.end)?;
+        *bounds = Some(bounds.map_or((start, end), |(a, b)| (a.min(start), b.max(end))));
+        Ok(())
+    };
+    match e {
+        Expr::MatrixSelector(r) => extend(
+            &r.vs,
+            i64::try_from(r.range.as_millis())
+                .ok()
+                .filter(|n| *n <= 63158400000)
+                .ok_or(validation("range too long"))?,
+        )?,
+        Expr::VectorSelector(v) => extend(v, 300000)?,
+        Expr::Aggregate(a) => {
+            plan(&a.expr, w, bounds)?;
+            if let Some(p) = &a.param {
+                plan(p, w, bounds)?
+            }
+        }
+        Expr::Call(f) => {
+            for a in &f.args.args {
+                plan(a, w, bounds)?
+            }
+        }
+        Expr::Binary(b) => {
+            plan(&b.lhs, w, bounds)?;
+            plan(&b.rhs, w, bounds)?
+        }
+        Expr::Unary(u) => plan(&u.expr, w, bounds)?,
+        Expr::Paren(p) => plan(&p.expr, w, bounds)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+fn quantile(q: f64, points: &[(i64, f64)]) -> f64 {
+    if q.is_nan() || points.is_empty() {
+        return f64::NAN;
+    }
+    if q < 0. {
+        return f64::NEG_INFINITY;
+    }
+    if q > 1. {
+        return f64::INFINITY;
+    }
+    let mut values: Vec<_> = points.iter().map(|p| p.1).collect();
+    values.sort_by(f64::total_cmp);
+    let pos = q * (values.len() - 1) as f64;
+    let f = pos.fract();
+    values[pos.floor() as usize] * (1. - f) + values[pos.ceil() as usize] * f
 }
 pub(super) fn evaluate(
     db: &telemetry::Connection,
@@ -358,10 +417,18 @@ pub(super) fn evaluate(
     let log = logs.is_some();
     let source = match logs {
         Some(lines) => lines,
-        None => points(db, id, w.start - history(e)?, w.end, filters, false)?,
+        None => {
+            let mut bounds = None;
+            plan(e, w, &mut bounds)?;
+            match bounds {
+                None => Series::new(),
+                Some((start, end)) => points(db, id, start, end, filters, false)?,
+            }
+        }
     };
     let mut engine = Eval {
         source: &source,
+        window: w,
         log,
         remaining: 10000000,
     };

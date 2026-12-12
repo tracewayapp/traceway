@@ -2,6 +2,7 @@ use super::*;
 use promql_parser::parser::{self, Expr, LabelModifier, VectorSelector};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod binary;
 mod engine;
 mod loki;
 

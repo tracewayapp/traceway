@@ -6,6 +6,7 @@ pub(super) struct Line {
     pub labels: Labels,
     at: i64,
     body: String,
+    value: f64,
 }
 
 fn add(labels: &mut Labels, data: String) -> Result<()> {
@@ -87,6 +88,7 @@ pub(super) fn read(
             stream,
             labels,
             body,
+            value: 1.,
         });
     }
     Ok(lines)
@@ -110,7 +112,165 @@ fn split_selector(s: &str) -> Result<(&str, &str)> {
     Err(err(400, "expected closing brace"))
 }
 
-fn pipeline(rows: &mut Vec<Line>, s: &str) -> Result<()> {
+fn split_stage(s: &str) -> (&str, &str) {
+    let mut quoted = false;
+    let mut escape = false;
+    for (i, c) in s.char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        match c {
+            '\\' if quoted => escape = true,
+            '"' => quoted = !quoted,
+            '|' if !quoted => return s.split_at(i),
+            _ => {}
+        }
+    }
+    (s, "")
+}
+fn extract(labels: &mut Labels, name: &str, value: String) {
+    let mut name = escaped(name);
+    if labels.contains_key(&name) {
+        name.push_str("_extracted")
+    }
+    labels.insert(name, value);
+}
+fn render(rows: &mut [Line], template: &str) -> Result<()> {
+    let re = Regex::new(r"\{\{\s*(\.[A-Za-z_][A-Za-z_0-9]*|__line__)\s*\}\}").unwrap();
+    let mut remaining = 64 << 20;
+    for line in rows {
+        let mut out = String::new();
+        let mut last = 0;
+        for cap in re.captures_iter(template) {
+            let hit = cap.get(0).unwrap();
+            let text = &template[last..hit.start()];
+            if text.contains("{{") {
+                return Err(err(400, "invalid template"));
+            }
+            let value = if &cap[1] == "__line__" {
+                line.body.as_str()
+            } else {
+                line.labels.get(&cap[1][1..]).map_or("", String::as_str)
+            };
+            if out.len() + text.len() + value.len() > 65536 {
+                return Err(validation("template output too long"));
+            }
+            out.push_str(text);
+            out.push_str(value);
+            last = hit.end();
+        }
+        if template[last..].contains("{{") {
+            return Err(err(400, "invalid template"));
+        }
+        out.push_str(&template[last..]);
+        if out.len() > 65536 || out.len() > remaining {
+            return Err(validation("template output too long"));
+        }
+        remaining -= out.len();
+        line.body = out;
+    }
+    Ok(())
+}
+
+fn stage(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
+    if s == "json" {
+        for line in rows {
+            if let Ok(Value::Object(map)) = serde_json::from_str(&line.body) {
+                let mut fields: Vec<_> = map.into_iter().collect();
+                while let Some((k, v)) = fields.pop() {
+                    match v {
+                        Value::Object(nested) => fields.extend(
+                            nested
+                                .into_iter()
+                                .map(|(name, val)| (format!("{k}_{name}"), val)),
+                        ),
+                        Value::String(value) => extract(&mut line.labels, &k, value),
+                        Value::Null | Value::Array(_) => {}
+                        other => extract(&mut line.labels, &k, other.to_string()),
+                    }
+                }
+            } else {
+                line.labels
+                    .insert("__error__".into(), "JSONParserErr".into());
+            }
+        }
+    } else if s == "logfmt" {
+        let token = Regex::new(r#"(?:^|\s)([^\s=]+)=("(?:\\.|[^"\\])*"|[^\s]*)"#).unwrap();
+        for line in rows {
+            for cap in token.captures_iter(&line.body) {
+                let raw = &cap[2];
+                let v = if raw.starts_with('"') {
+                    serde_json::from_str(raw).unwrap_or_default()
+                } else {
+                    raw.to_owned()
+                };
+                extract(&mut line.labels, &cap[1], v);
+            }
+        }
+    } else if let Some(raw) = s.strip_prefix("regexp ") {
+        let expr: String = serde_json::from_str(raw.trim()).map_err(|_| invalid())?;
+        let re = Regex::new(&expr).map_err(|_| err(400, "invalid regexp"))?;
+        let names: Vec<_> = re.capture_names().flatten().collect();
+        if names.is_empty() {
+            return Err(err(400, "regexp requires a named capture"));
+        }
+        for line in rows {
+            if let Some(captures) = re.captures(&line.body) {
+                for name in &names {
+                    if let Some(hit) = captures.name(name) {
+                        extract(&mut line.labels, name, hit.as_str().into());
+                    }
+                }
+            }
+        }
+    } else if let Some(t) = s.strip_prefix("line_format ") {
+        let template: String = serde_json::from_str(t.trim()).map_err(|_| invalid())?;
+        render(rows, &template)?;
+    } else if let Some(label) = s.strip_prefix("unwrap ") {
+        let label = label.trim();
+        if !metric || label.is_empty() || label.contains(char::is_whitespace) {
+            return Err(err(400, "invalid unwrap"));
+        }
+        for line in rows {
+            if let Some(n) = line
+                .labels
+                .remove(label)
+                .and_then(|v| v.parse::<f64>().ok())
+            {
+                line.value = n;
+            } else {
+                line.labels
+                    .insert("__error__".into(), "SampleExtractionErr".into());
+            }
+        }
+    } else if let Some(c) =
+        Regex::new(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*(>=|<=|==|!=|>|<|=)\s*(-?[0-9]+(?:\.[0-9]+)?)$")
+            .unwrap()
+            .captures(s)
+    {
+        let rhs = c[3].parse::<f64>().map_err(|_| invalid())?;
+        rows.retain(|line| {
+            let Some(v) = line.labels.get(&c[1]).and_then(|s| s.parse::<f64>().ok()) else {
+                return false;
+            };
+            match &c[2] {
+                ">=" => v >= rhs,
+                "<=" => v <= rhs,
+                ">" => v > rhs,
+                "<" => v < rhs,
+                "!=" => v != rhs,
+                _ => v == rhs,
+            }
+        });
+    } else {
+        let filter = selector(&format!("{{{s}}}"))?;
+        rows.retain(|l| matches(&filter, &l.labels));
+    }
+    Ok(())
+}
+
+fn pipeline(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
     let re = Regex::new(r#"^(\|=|!=|\|~|!~)\s*("(?:\\.|[^"\\])*")"#).unwrap();
     let mut rest = s.trim();
     while !rest.is_empty() {
@@ -125,31 +285,8 @@ fn pipeline(rows: &mut Vec<Line>, s: &str) -> Result<()> {
             }
             rest = rest[c[0].len()..].trim_start();
         } else if let Some(r) = rest.strip_prefix('|') {
-            let (stage, next) = r.split_at(r.find('|').unwrap_or(r.len()));
-            if stage.trim() == "json" {
-                for line in rows.iter_mut() {
-                    if let Ok(Value::Object(map)) = serde_json::from_str(&line.body) {
-                        for (k, v) in map {
-                            let mut k = escaped(&k);
-                            if line.labels.contains_key(&k) {
-                                k.push_str("_extracted")
-                            }
-                            line.labels.insert(
-                                k,
-                                v.as_str()
-                                    .map(String::from)
-                                    .unwrap_or_else(|| v.to_string()),
-                            );
-                        }
-                    } else {
-                        line.labels
-                            .insert("__error__".into(), "JSONParserErr".into());
-                    }
-                }
-            } else {
-                let filter = selector(&format!("{{{stage}}}"))?;
-                rows.retain(|l| matches(&filter, &l.labels));
-            }
+            let (command, next) = split_stage(r);
+            stage(rows, command.trim(), metric)?;
             rest = next.trim_start();
         } else {
             return Err(err(400, "invalid pipeline"));
@@ -176,7 +313,7 @@ pub(super) fn streams(
     }
     let mut lines = read(db, id, start, end)?;
     lines.retain(|l| matches(&selector, &l.labels));
-    pipeline(&mut lines, pipe)?;
+    pipeline(&mut lines, pipe, false)?;
     match get(params, "direction").to_lowercase().as_str() {
         "forward" => {}
         "backward" | "" => lines.reverse(),
@@ -213,13 +350,16 @@ pub(super) fn metric(
     let expr = parse_expr(&format!("{prefix}{{service_name=~\".+\"}}{suffix}"))?;
     let mut lines = read(db, id, w.start - span, w.end)?;
     lines.retain(|l| matches(&selector, &l.labels));
-    pipeline(&mut lines, pipe)?;
+    pipeline(&mut lines, pipe, true)?;
+    if lines.iter().any(|l| l.labels.contains_key("__error__")) {
+        return Err(validation("pipeline error"));
+    }
     let mut series = Series::new();
     for line in lines {
         series
             .entry(line.labels)
             .or_default()
-            .push((line.at / 1000000, 1.));
+            .push((line.at / 1000000, line.value));
     }
     Ok((expr, series))
 }

@@ -85,6 +85,8 @@ def serve(binary, directory, secret, *, settings=None):
     env.update(settings or {})
     env = {k:v for k,v in env.items() if v is not None}
     env["PORTS"] = env["PORTS"].replace("{port}",str(port))
+    if "MONITORING_TRACEWAY_URL" in env:
+        env["MONITORING_TRACEWAY_URL"]=env["MONITORING_TRACEWAY_URL"].replace("{port}",str(port))
     with tempfile.TemporaryFile() as output:
         p = subprocess.Popen([str(Path(binary).resolve())], env=env, cwd=directory,
                              stdout=output, stderr=subprocess.STDOUT)

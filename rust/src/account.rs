@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "duckdb")]
+use duckdb::OptionalExt;
 use serde::Serialize;
 
 const FRAMEWORKS: &str = "gin, fiber, chi, fasthttp, stdlib, custom, react, svelte, vuejs, nextjs, nestjs, express, remix, jquery, react-native, hono, cloudflare, opentelemetry, symfony, laravel, django, flutter, android, ios";
@@ -229,7 +231,7 @@ pub fn slow(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
         if mark.endpoint.is_empty() {
             return Err(invalid());
         }
-        app.store()?.execute("INSERT OR REPLACE INTO slow_endpoints(project_id,endpoint,offset_ms,reason) VALUES(?,?,?,?)",params![p.id,mark.endpoint,mark.offset_ms,mark.reason])?;
+        app.store()?.execute("INSERT OR REPLACE INTO slow_endpoints(project_id,endpoint,offset_ms,reason) VALUES(?,?,?,?)",telemetry::params![p.id,mark.endpoint,mark.offset_ms,mark.reason])?;
         Ok(json!({"offsetMs":mark.offset_ms}))
     })
 }

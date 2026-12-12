@@ -2,7 +2,12 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     let mut source = String::new();
-    for dir in ["sqlite", "sqlite_telemetry"] {
+    let store = if env::var_os("CARGO_FEATURE_DUCKDB").is_some() {
+        "duckdb_telemetry"
+    } else {
+        "sqlite_telemetry"
+    };
+    for dir in ["sqlite", store] {
         let path = PathBuf::from("../backend/app/migrations")
             .join(dir)
             .canonicalize()

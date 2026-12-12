@@ -1,6 +1,6 @@
 use super::*;
-use rusqlite::params_from_iter;
 use std::collections::{BTreeMap, BTreeSet};
+use telemetry::params_from_iter;
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -109,13 +109,16 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
         let bucket = if q.whole_range {
             "0.0".to_string()
         } else {
-            format!("unixepoch(recorded_at)/{step}*{step}")
+            format!(
+                "CAST(floor({}/{step}) AS BIGINT)*{step}",
+                telemetry::epoch("recorded_at")
+            )
         };
         let group = if item.group_by.is_empty() {
-            "'__all__'"
+            "'__all__'".to_string()
         } else {
             args.push(format!("$.{}", json!(item.group_by)));
-            "coalesce(json_extract(tags,?),'__all__')"
+            format!("coalesce({},'__all__')", telemetry::json_string("tags"))
         };
         let mut source =
             "metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?"
@@ -126,6 +129,7 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
             "sum" => "sum(value)",
             "max" => "max(value)",
             "min" => "min(value)",
+            "last" if cfg!(feature = "duckdb") => "arg_max(value,recorded_at)",
             "last" => "value,max(recorded_at)",
             "count" => {
                 unit = "count".into();
@@ -161,7 +165,7 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
             args.extend([stamp(q.from), stamp(q.to)])
         }
         for (k, v) in filters {
-            source += " AND json_extract(tags,?)=?";
+            source += &format!(" AND {}=?", telemetry::json_string("tags"));
             args.extend([format!("$.{}", json!(k)), v]);
         }
         let sql = format!(
@@ -223,7 +227,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         return Err(err(400, "name and key query params are required"));
     }
     let mut stmt=db.prepare("SELECT DISTINCT name,tags FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ?")?;
-    let mut rows = stmt.query(params![id, stamp(from), stamp(to)])?;
+    let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
     while let Some(row) = rows.next()? {
         let metric: String = row.get(0)?;
         let fields: Value = row.get(1)?;

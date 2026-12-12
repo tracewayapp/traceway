@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "duckdb")]
+use duckdb::OptionalExt;
 use ingest::{attrs, otel_id, otel_time};
 use opentelemetry_proto::tonic::{
     collector::trace::v1::{
@@ -7,7 +9,7 @@ use opentelemetry_proto::tonic::{
     trace::v1::{ResourceSpans, ScopeSpans, Span},
 };
 use prost::Message;
-use rusqlite::params_from_iter;
+use telemetry::params_from_iter;
 
 fn http(span: &Span) -> bool {
     span.attributes.iter().any(|a| {
@@ -94,7 +96,7 @@ pub fn export(
                 let status = s.status.clone().unwrap_or_default();
                 let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
                 let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
-                tx.prepare_cached("INSERT INTO spans_v2(project_id,trace_id,span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![
+                tx.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp"))?.execute(telemetry::params![
                     id,trace,span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(fields),
                     json!({"attributes":data}),json!({"attributes":attrs(&scope.attributes),"name":scope.name,"version":scope.version}),json!(events),json!(links),payload])?;
                 let occurrence = Uuid::new_v5(
@@ -149,13 +151,13 @@ pub fn export(
                             .to_lowercase()
                             .starts_with("text/event-stream");
                     tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        params![occurrence,id,trace,span,parent,endpoint,duration,at,code,size,client,json!(fields),version,service,stream,root])?;
+                        telemetry::params![occurrence,id,trace,span,parent,endpoint,duration,at,code,size,client,json!(fields),version,service,stream,root])?;
                     "endpoint"
                 } else if s.kind == 5
                     || (s.kind == 1 && root && !field("console.command").is_empty())
                 {
                     tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        params![occurrence,id,trace,span,parent,s.name,duration,at,client,json!(fields),version,service,root])?;
+                        telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client,json!(fields),version,service,root])?;
                     "task"
                 } else {
                     ""
@@ -226,7 +228,7 @@ fn winning(scope: &str) -> String {
         "(SELECT *,row_number() OVER (PARTITION BY project_id,trace_id,span_id ORDER BY duration DESC,otlp DESC) AS version FROM spans_v2 WHERE {scope}) WHERE version=1"
     )
 }
-fn topology(r: &rusqlite::Row, preview: bool) -> rusqlite::Result<Value> {
+fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let at = display_date(s("recorded_at")?);
     let mut row = json!({"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?,"name":s("name")?,
@@ -341,20 +343,21 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         }
         args.push(format!("$.{}", json!(f.key)));
         sql += if f.exclude { " AND NOT (" } else { " AND (" };
+        let attr = telemetry::json_string("span_attributes");
         if f.exists {
-            sql += "json_extract(span_attributes,?) IS NOT NULL)"
+            sql += &format!("{attr} IS NOT NULL)")
         } else {
             args.push(f.value);
-            sql += if f.contains {
-                "instr(lower(coalesce(json_extract(span_attributes,?),'')),lower(?))>0)"
+            sql += &if f.contains {
+                format!("instr(lower(coalesce({attr},'')),lower(?))>0)")
             } else {
-                "coalesce(json_extract(span_attributes,?),'')=?)"
+                format!("coalesce({attr},'')=?)")
             };
         }
     }
     let db = app.store()?;
     let services=db.prepare("SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT 100")?
-        .query_map(params_from_iter(&args[..3]),|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        .query_map(params_from_iter(&args[..3]),|r|r.get::<_,String>(0))?.collect::<telemetry::Result<Vec<_>>>()?;
     let count = db.query_row(
         &format!("SELECT count(*) FROM {sql}"),
         params_from_iter(&args),
@@ -372,7 +375,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
             q.pagination.page_size
         ))?
         .query_map(params_from_iter(args), |r| topology(r, false))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<telemetry::Result<Vec<_>>>()?;
     Ok(json!({"data":data,"services":services,"pagination":q.pagination.response(count)}))
 }
 pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
@@ -396,7 +399,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
             .store()?
             .query_row(
                 &format!("SELECT span_attributes FROM {sql}"),
-                params![p.id, trace, span, from, to],
+                telemetry::params![p.id, trace, span, from, to],
                 |r| r.get(0),
             )
             .optional()?
@@ -418,7 +421,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         "SELECT * FROM {sql} ORDER BY recorded_at,span_id LIMIT ?"
     ))?;
     for (id, name) in projects {
-        let mut rows = stmt.query(params![id, trace, from, to, 20001 - spans.len()])?;
+        let mut rows = stmt.query(telemetry::params![id, trace, from, to, 20001 - spans.len()])?;
         let n = spans.len();
         while let Some(row) = rows.next()? {
             spans.push(topology(row, true)?)
@@ -479,7 +482,7 @@ pub fn raw(app: &App, c: &Call, project: &str) -> Result<Response> {
         .store()?
         .query_row(
             &format!("SELECT otlp FROM {sql}"),
-            params![
+            telemetry::params![
                 project,
                 trace.to_ascii_lowercase(),
                 span.to_ascii_lowercase(),

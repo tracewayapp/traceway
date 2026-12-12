@@ -146,6 +146,9 @@ pub fn otel_id(bytes: &[u8], n: usize) -> String {
 fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
     let mut db = app.store()?;
     let tx = db.transaction()?;
+    #[cfg(feature = "duckdb")]
+    let mut stmt = tx.appender("log_records")?;
+    #[cfg(not(feature="duckdb"))]
     let mut stmt=tx.prepare_cached("INSERT INTO log_records(id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
     for resource in batch.resource_logs {
         let resource_fields = resource.resource.unwrap_or_default().attributes;
@@ -196,7 +199,7 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
                 } else {
                     log.severity_text.to_uppercase()
                 };
-                stmt.execute(params![
+                let row = telemetry::params![
                     Uuid::new_v4().to_string(),
                     id,
                     otel_time(ts),
@@ -214,10 +217,16 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
                     scope.version,
                     scope_attrs,
                     json!(fields)
-                ])?;
+                ];
+                #[cfg(feature = "duckdb")]
+                stmt.append_row(row)?;
+                #[cfg(not(feature = "duckdb"))]
+                stmt.execute(row)?;
             }
         }
     }
+    #[cfg(feature = "duckdb")]
+    stmt.flush()?;
     drop(stmt);
     tx.commit()?;
     Ok(())
@@ -283,7 +292,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                     }
                     let mut tags = res.clone();
                     tags.extend(attrs(&point.attributes));
-                    stmt.execute(params![
+                    stmt.execute(telemetry::params![
                         id,
                         m.name,
                         n,

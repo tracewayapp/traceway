@@ -28,7 +28,11 @@ url = "2"
 uuid = { version = "1", features = ["v4","v5"] }
 promql-parser = "0.11.1"
 sourcemap = "9"
+duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional = true }
 
 [workspace]
 members = ["cli"]
 default-members = [".","cli"]
+
+[features]
+duckdb = ["dep:duckdb"]

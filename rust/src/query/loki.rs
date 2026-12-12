@@ -17,12 +17,17 @@ fn add(labels: &mut Labels, data: String) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn read(db: &Connection, id: &str, start: i64, end: i64) -> Result<Vec<Line>> {
+pub(super) fn read(
+    db: &telemetry::Connection,
+    id: &str,
+    start: i64,
+    end: i64,
+) -> Result<Vec<Line>> {
     if end < start || end - start > 63158400000 {
         return Err(err(400, "invalid range"));
     }
     let mut statement=db.prepare("SELECT timestamp,service_name,body,trace_id,span_id,scope_name,severity_text,severity_number,resource_attributes,log_attributes,scope_attributes FROM log_records WHERE project_id=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp LIMIT 200001")?;
-    let mut rows = statement.query(params![id, timestamp(start)?, timestamp(end)?])?;
+    let mut rows = statement.query(telemetry::params![id, timestamp(start)?, timestamp(end)?])?;
     let mut lines = vec![];
     let mut size = 0;
     while let Some(row) = rows.next()? {
@@ -154,7 +159,7 @@ fn pipeline(rows: &mut Vec<Line>, s: &str) -> Result<()> {
 }
 
 pub(super) fn streams(
-    db: &Connection,
+    db: &telemetry::Connection,
     id: &str,
     q: &str,
     start: i64,
@@ -191,7 +196,12 @@ pub(super) fn streams(
     Ok(json!({"resultType":"streams","result":result}))
 }
 
-pub(super) fn metric(db: &Connection, id: &str, q: &str, w: &Window) -> Result<(Expr, Series)> {
+pub(super) fn metric(
+    db: &telemetry::Connection,
+    id: &str,
+    q: &str,
+    w: &Window,
+) -> Result<(Expr, Series)> {
     if q.len() > 16384 {
         return Err(err(400, "query too long"));
     }

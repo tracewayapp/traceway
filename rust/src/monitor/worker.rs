@@ -111,7 +111,7 @@ fn schedule(app: &App) -> Result<()> {
     tx.commit()?;
     drop(db);
     for (run, id, project, kind, scheduled) in expired {
-        app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,'missed')",params![run,id,project,kind,scheduled,stamp(at)])?;
+        app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,'missed')",telemetry::params![run,id,project,kind,scheduled,stamp(at)])?;
     }
     Ok(())
 }
@@ -281,7 +281,7 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
     }
     tx.commit()?;
     drop(db);
-    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by) VALUES(?,?,?,?,?,?,?,?,?,?,'embedded')",params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err])?;
+    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by) VALUES(?,?,?,?,?,?,?,?,?,?,'embedded')",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err])?;
     Ok(true)
 }
 

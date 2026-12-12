@@ -341,18 +341,18 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
     }
     let total: i64 = db.query_row(
         &format!("SELECT count(*) FROM {condition}"),
-        params![project, from, to, status, id],
+        telemetry::params![project, from, to, status, id],
         |r| r.get(0),
     )?;
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM {condition} ORDER BY {time} DESC LIMIT ?6 OFFSET ?7"
     ))?;
-    let data=stmt.query_map(params![project,from,to,status,id,size,(page-1)*size],|r|{
+    let data=stmt.query_map(telemetry::params![project,from,to,status,id,size,(page-1)*size],|r|{
         let s=|k:&str|r.get::<_,String>(k);
         let n=|k:&str|r.get::<_,i64>(k);
         Ok(if id>0{json!({"runId":n("run_id")?,"checkType":s("check_type")?,"recordedAt":display_date(s("recorded_at")?),"executedAt":display_date(s("executed_at")?),"status":s("status")?,"latencyMs":r.get::<_,f64>("latency_ms")?,"statusCode":n("status_code")?,"errorMessage":s("error_message")?,"executedBy":s("executed_by")?,"screenshotKey":s("screenshot_key")?,"outputKey":s("output_key")?,"tlsDaysRemaining":n("tls_days_remaining")?})}
         else{json!({"ruleId":n("rule_id")?,"ruleName":s("rule_name")?,"ruleType":s("rule_type")?,"channelName":s("channel_name")?,"channelType":s("channel_type")?,"severity":s("severity")?,"subject":s("subject")?,"body":s("body")?,"status":s("status")?,"errorMessage":s("error_message")?,"url":s("url")?,"createdAt":display_date(s("fired_at")?)})})
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    })?.collect::<telemetry::Result<Vec<_>>>()?;
     Ok(
         json!({"data":data,"pagination":{"page":page,"pageSize":size,"total":total,"totalPages":(total+size-1)/size}}),
     )

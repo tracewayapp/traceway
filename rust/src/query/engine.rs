@@ -2,7 +2,7 @@ use super::*;
 use promql_parser::parser::value::ValueType;
 
 pub(super) fn points(
-    db: &Connection,
+    db: &telemetry::Connection,
     id: &str,
     start: i64,
     end: i64,
@@ -20,7 +20,7 @@ pub(super) fn points(
         "ORDER BY recorded_at LIMIT 5000001"
     };
     let mut statement=db.prepare(&format!("SELECT {select} FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ? {suffix}"))?;
-    let mut rows = statement.query(params![id, timestamp(start)?, timestamp(end)?])?;
+    let mut rows = statement.query(telemetry::params![id, timestamp(start)?, timestamp(end)?])?;
     let mut series = Series::new();
     let mut n = 0;
     while let Some(row) = rows.next()? {
@@ -348,7 +348,7 @@ fn history(e: &Expr) -> Result<i64> {
     })
 }
 pub(super) fn evaluate(
-    db: &Connection,
+    db: &telemetry::Connection,
     id: &str,
     e: &Expr,
     logs: Option<Series>,

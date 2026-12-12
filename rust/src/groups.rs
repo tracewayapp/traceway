@@ -200,7 +200,7 @@ pub fn list(app: &App, c: &Call, id: &str) -> Result {
     let mut stmt = db.prepare(&format!(
         "{source} WHERE e.project_id=? AND e.recorded_at BETWEEN ? AND ? ORDER BY e.recorded_at"
     ))?;
-    let mut rows = stmt.query(params![
+    let mut rows = stmt.query(telemetry::params![
         id,
         stamp(date(&q.from_date)?),
         stamp(date(&q.to_date)?)

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "duckdb")]
+use duckdb::OptionalExt;
 use ingest::{attrs, otel_time};
 use opentelemetry_proto::tonic::trace::v1::Span;
 use std::collections::BTreeMap;
@@ -49,7 +51,7 @@ impl Source<'_> {
     }
     pub fn log(
         &self,
-        db: &Connection,
+        db: &telemetry::Connection,
         ts: u64,
         event: &str,
         body: &str,
@@ -93,7 +95,7 @@ impl Source<'_> {
 
     pub fn span_events(
         &self,
-        db: &Connection,
+        db: &telemetry::Connection,
         span: &Span,
         kind: &str,
         fields: &Fields,
@@ -143,7 +145,7 @@ impl Source<'_> {
         Ok(())
     }
 
-    fn write(&self, db: &Connection, issue: Issue<'_>) -> Result<()> {
+    fn write(&self, db: &telemetry::Connection, issue: Issue<'_>) -> Result<()> {
         let Issue {
             ts,
             stack,
@@ -173,7 +175,7 @@ impl Source<'_> {
         db.prepare_cached("INSERT INTO exceptions_v2
             (id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at,
             attributes, app_version, server_name, is_message, session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
-            .execute(params![id.to_string(),self.project,self.trace,self.span,kind.unwrap_or_default(),hash,stack,recorded,json!(stored),field(self.resource,"service.version"),field(self.resource,"service.name"),message,session])?;
+            .execute(telemetry::params![id.to_string(),self.project,self.trace,self.span,kind.unwrap_or_default(),hash,stack,recorded,json!(stored),field(self.resource,"service.version"),field(self.resource,"service.name"),message,session])?;
         Ok(())
     }
 }
@@ -209,7 +211,7 @@ pub fn read_path(path: &str) -> bool {
     }
 }
 
-fn occurrence(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+fn occurrence(r: &telemetry::Row) -> telemetry::Result<Value> {
     let mut row = json!({
         "id":r.get::<_,String>("id")?, "projectId":r.get::<_,String>("project_id")?,
         "traceId":r.get::<_,String>("trace_id")?, "spanId":r.get::<_,String>("span_id")?,
@@ -224,6 +226,11 @@ fn occurrence(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(row)
 }
 
+const STACK: &str = if cfg!(feature = "duckdb") {
+    "arg_max(stack_trace,recorded_at)"
+} else {
+    "stack_trace"
+};
 pub fn read(app: &App, c: &Call, project: &str) -> Result {
     let q: Search = parse(&c.body)?;
     let db = app.store()?;
@@ -234,7 +241,7 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
             .query_row(
                 "SELECT * FROM exceptions_v2 WHERE project_id=? AND id=?
             ORDER BY recorded_at=? DESC LIMIT 1",
-                params![project, id.to_string(), q.recorded_at.map(stamp)],
+                telemetry::params![project, id.to_string(), q.recorded_at.map(stamp)],
                 occurrence,
             )
             .optional()?
@@ -248,13 +255,13 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
     let offset = q.pagination.offset()?;
     let size = q.pagination.page_size;
     if let Some(hash) = c.path.strip_prefix("exception-stack-traces/") {
-        let group=db.query_row("SELECT stack_trace, MAX(recorded_at), MIN(recorded_at), COUNT(*)
-            FROM exceptions_v2 WHERE project_id=? AND exception_hash=? GROUP BY exception_hash",
+        let group=db.query_row(&format!("SELECT {STACK}, MAX(recorded_at), MIN(recorded_at), COUNT(*)
+            FROM exceptions_v2 WHERE project_id=? AND exception_hash=? GROUP BY exception_hash"),
             [project,hash], |r| Ok(json!({"exceptionHash":hash,"stackTrace":r.get::<_,String>(0)?,
             "lastSeen":display_date(r.get(1)?),"firstSeen":display_date(r.get(2)?),"count":r.get::<_,usize>(3)?})))
             .optional()?.ok_or_else(missing)?;
         let rows=db.prepare_cached("SELECT * FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT ? OFFSET ?")?
-            .query_map(params![project,hash,size,offset],occurrence)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            .query_map(telemetry::params![project,hash,size,offset],occurrence)?.collect::<telemetry::Result<Vec<_>>>()?;
         let total = group["count"].as_u64().unwrap() as usize;
         return Ok(
             json!({"group":group,"occurrences":rows,"pagination":q.pagination.response(total)}),
@@ -282,16 +289,16 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
           AND (?4='' OR instr(lower(stack_trace),lower(?4))>0)
           AND (?5 IS NULL OR is_message=?5) GROUP BY exception_hash
         HAVING ?6 OR MAX(recorded_at)>COALESCE((SELECT MAX(a.archived_at) FROM archived_exceptions a
-            WHERE a.project_id=?1 AND a.exception_hash=e.exception_hash),'')";
+            WHERE a.project_id=?1 AND a.exception_hash=e.exception_hash),'0001-01-01')";
     let total: usize = db.query_row(
         &format!("SELECT COUNT(*) FROM (SELECT 1 {grouped})"),
-        params![project, from, to, q.search, kind, q.include_archived],
+        telemetry::params![project, from, to, q.search, kind, q.include_archived],
         |r| r.get(0),
     )?;
-    let sql=format!("SELECT exception_hash,stack_trace,MIN(recorded_at) AS first_seen,MAX(recorded_at) AS last_seen,COUNT(*) AS n
+    let sql=format!("SELECT exception_hash,{STACK},MIN(recorded_at) AS first_seen,MAX(recorded_at) AS last_seen,COUNT(*) AS n
         {grouped} ORDER BY {column} {direction}, exception_hash LIMIT ?7 OFFSET ?8");
     let mut stmt = db.prepare_cached(&sql)?;
-    let mut rows = stmt.query(params![
+    let mut rows = stmt.query(telemetry::params![
         project,
         from,
         to,
@@ -304,14 +311,14 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
     let end = Utc::now();
     let start = stamp(end - chrono::Duration::days(1));
     let end = stamp(end);
-    let mut trend=db.prepare_cached("SELECT substr(recorded_at,1,13) AS hour,COUNT(*) FROM exceptions_v2
+    let mut trend=db.prepare_cached("SELECT replace(substr(CAST(recorded_at AS VARCHAR),1,13),' ','T') AS hour,COUNT(*) FROM exceptions_v2
         WHERE project_id=? AND exception_hash=? AND recorded_at BETWEEN ? AND ? GROUP BY hour ORDER BY hour")?;
     let mut data = Vec::new();
     while let Some(row) = rows.next()? {
         let hash: String = row.get(0)?;
         let points=trend.query_map([project,&hash,&start,&end],|r|Ok(json!({
             "timestamp":format!("{}:00:00Z",r.get::<_,String>(0)?),"count":r.get::<_,u64>(1)?
-        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        })))?.collect::<telemetry::Result<Vec<_>>>()?;
         let mut item = json!({"exceptionHash":hash,"stackTrace":row.get::<_,String>(1)?,
             "firstSeen":display_date(row.get(2)?),"lastSeen":display_date(row.get(3)?),
             "count":row.get::<_,u64>(4)?});
@@ -352,7 +359,7 @@ pub fn archive(app: &App, c: &Call, p: &account::Project, user: &auth::Identity)
             let tx = store.transaction()?;
             for hash in &change.hashes {
                 if archive {
-                    tx.prepare_cached("INSERT OR REPLACE INTO archived_exceptions(project_id,exception_hash,archived_at) VALUES(?,?,?)")?.execute(params![p.id,hash,at])?;
+                    tx.prepare_cached("INSERT OR REPLACE INTO archived_exceptions(project_id,exception_hash,archived_at) VALUES(?,?,?)")?.execute(telemetry::params![p.id,hash,at])?;
                 } else {
                     tx.prepare_cached(
                         "DELETE FROM archived_exceptions WHERE project_id=? AND exception_hash=?",

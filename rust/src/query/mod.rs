@@ -128,7 +128,7 @@ fn selector(q: &str) -> Result<VectorSelector> {
 }
 
 fn execute(
-    db: &Connection,
+    db: &telemetry::Connection,
     id: &str,
     q: &str,
     log: bool,
@@ -297,7 +297,7 @@ pub struct Widget<'a> {
     pub log: bool,
     pub filters: &'a Query,
 }
-pub fn widget(db: &Connection, id: &str, query: &str, options: Widget<'_>) -> Result {
+pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget<'_>) -> Result {
     let Widget {
         from,
         to,

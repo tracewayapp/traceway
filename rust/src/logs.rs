@@ -1,5 +1,5 @@
 use super::*;
-use rusqlite::params_from_iter;
+use telemetry::params_from_iter;
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -39,9 +39,9 @@ struct Search {
     #[serde(flatten)]
     extra: HashMap<String, Value>,
 }
-fn log_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
-    let attrs = |name: &str| -> rusqlite::Result<Value> {
+    let attrs = |name: &str| -> telemetry::Result<Value> {
         let v: Value = r.get(name)?;
         Ok(if v == json!({}) { Value::Null } else { v })
     };
@@ -125,7 +125,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
             "log" => "log_attributes",
             _ => continue,
         };
-        let expr = format!("json_extract({col},?)");
+        let expr = telemetry::json_string(col);
         args.push(format!("$.{}", json!(f.key)));
         if f.exists {
             sql += &format!(" AND {expr} IS {}NULL", if f.exclude { "" } else { "NOT " });
@@ -196,7 +196,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
                 ),
                 log_row,
             )?
-            .collect::<rusqlite::Result<_>>()?,
+            .collect::<telemetry::Result<_>>()?,
         )
     };
     Ok(
@@ -204,7 +204,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     )
 }
 fn distribution(
-    db: &Connection,
+    db: &telemetry::Connection,
     sql: &str,
     args: &[String],
     from: i64,
@@ -232,7 +232,8 @@ fn distribution(
     })).collect::<Vec<_>>();
     let mut total = 0;
     let mut stmt = db.prepare(&format!(
-        "SELECT unixepoch(timestamp),severity_text,severity_number FROM log_records WHERE {sql}"
+        "SELECT {},severity_text,severity_number FROM log_records WHERE {sql}",
+        telemetry::epoch("timestamp")
     ))?;
     let mut rows = stmt.query(params_from_iter(args))?;
     while let Some(row) = rows.next()? {

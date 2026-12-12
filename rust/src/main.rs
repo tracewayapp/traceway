@@ -15,6 +15,7 @@ mod native;
 mod query;
 mod spans;
 mod symbols;
+mod telemetry;
 mod tokens;
 
 use axum::{
@@ -86,7 +87,11 @@ fn date(s: &str) -> Result<DateTime<Utc>> {
 }
 fn display_date(s: String) -> String {
     let s = s.replace(" +0000 UTC", "Z").replace(' ', "T");
-    let s = if s.len() == 19 { format!("{s}Z") } else { s };
+    let s = if s.len() >= 19 && !s[19..].contains(['Z', '+', '-']) {
+        format!("{s}Z")
+    } else {
+        s
+    };
     date(&s)
         .map(|d| d.to_rfc3339_opts(SecondsFormat::AutoSi, true))
         .unwrap_or(s)
@@ -132,7 +137,7 @@ struct App {
     gate: admission::Admission,
     report_limit: usize,
     main: Mutex<Connection>,
-    telemetry: Mutex<Connection>,
+    telemetry: Mutex<telemetry::Connection>,
     secret: String,
     url: String,
     limiter: Mutex<HashMap<(IpAddr, String), (Instant, u32)>>,
@@ -143,7 +148,7 @@ impl App {
     fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.main.lock().map_err(internal)
     }
-    fn store(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    fn store(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
         self.telemetry.lock().map_err(internal)
     }
     fn limit(&self, ip: IpAddr, path: &str, max: u32) -> Result<()> {
@@ -530,7 +535,6 @@ async fn main() -> anyhow::Result<()> {
         "JWT_SECRET must be unique and at least 32 bytes"
     );
     let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
-    let store = format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(&path));
     let port = env::var("PORTS").unwrap_or("8082".into()).parse::<u16>()?;
     let app = App {
         gate: admission::Admission::from_env(),
@@ -541,7 +545,7 @@ async fn main() -> anyhow::Result<()> {
             .and_then(|v| v.checked_mul(1024 * 1024))
             .unwrap_or(64 * 1024 * 1024),
         main: Mutex::new(connect(&path, false, SQLITE)?),
-        telemetry: Mutex::new(connect(&store, true, SQLITE_TELEMETRY)?),
+        telemetry: Mutex::new(telemetry::open(&path)?),
         secret,
         url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
         limiter: Mutex::default(),

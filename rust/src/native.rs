@@ -128,7 +128,7 @@ fn attr(key: &str, value: &str) -> KeyValue {
 struct Batch<'a> {
     ip: String,
     js: bool,
-    db: &'a Connection,
+    db: &'a telemetry::Connection,
     project: &'a str,
     server: &'a str,
     version: &'a str,
@@ -212,10 +212,9 @@ impl Batch<'_> {
         } else {
             ingest::otel_time(start)
         };
-        self.db.prepare_cached("INSERT INTO spans_v2
-            (project_id,trace_id,span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,
-             end_time_unix_nano,duration,recorded_at,span_attributes,resource,otlp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?
-            .execute(params![self.project,trace,span,parent,node.name,node.kind,node.status,self.server,start.to_string(),end.to_string(),node.duration,at,json!(node.fields),metadata,payload])?;
+        self.db.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,
+             end_time_unix_nano,duration,recorded_at,span_attributes,resource,otlp"))?
+            .execute(telemetry::params![self.project,trace,span,parent,node.name,node.kind,node.status,self.server,start.to_string(),end.to_string(),node.duration,at,json!(node.fields),metadata,payload])?;
         Ok(())
     }
     fn run(&self, run: Run, trace: Uuid) -> Result<()> {
@@ -224,7 +223,7 @@ impl Batch<'_> {
         let at = recorded(run.recorded_at);
         if run.is_task {
             self.db.prepare_cached("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![trace.to_string(),self.project,hex,hex,run.endpoint,run.duration,at,run.client_ip,json!(fields),self.version,self.server])?;
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![trace.to_string(),self.project,hex,hex,run.endpoint,run.duration,at,run.client_ip,json!(fields),self.version,self.server])?;
         } else {
             let endpoint = if run.status_code as i16 == 404 {
                 "UNMATCHED"
@@ -235,7 +234,7 @@ impl Batch<'_> {
                 .get("traceway.is_stream")
                 .is_some_and(|s| s == "true");
             self.db.prepare_cached("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![trace.to_string(),self.project,hex,hex,endpoint,run.duration,at,run.status_code as i16,run.body_size as i32,run.client_ip,json!(fields),self.version,self.server,stream])?;
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![trace.to_string(),self.project,hex,hex,endpoint,run.duration,at,run.status_code as i16,run.body_size as i32,run.client_ip,json!(fields),self.version,self.server,stream])?;
         }
         self.span(Node {
             trace,
@@ -276,7 +275,7 @@ impl Batch<'_> {
             VALUES(?,?,?,?,?,?,?,?,?,'') ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
             duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE sessions.duration END,
             attributes=excluded.attributes,app_version=excluded.app_version,server_name=excluded.server_name,trace_id=''
-            WHERE sessions.project_id=excluded.project_id")?.execute(params![Uuid::parse_str(&s.id).unwrap_or_else(|_|Uuid::new_v4()).to_string(),self.project,recorded(s.started_at),s.ended_at.map(stamp),duration,self.ip,json!(fields),self.version,self.server])?;
+            WHERE sessions.project_id=excluded.project_id")?.execute(telemetry::params![Uuid::parse_str(&s.id).unwrap_or_else(|_|Uuid::new_v4()).to_string(),self.project,recorded(s.started_at),s.ended_at.map(stamp),duration,self.ip,json!(fields),self.version,self.server])?;
         Ok(())
     }
     fn exception(&self, mut e: Exception) -> Result<Uuid> {
@@ -297,7 +296,7 @@ impl Batch<'_> {
         let hash = fingerprint::hash(&e.stack_trace, e.is_message);
         let key = Uuid::new_v4();
         self.db.prepare_cached("INSERT INTO exceptions_v2(id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![key.to_string(),self.project,trace,trace,if e.is_task{"task"}else{"endpoint"},hash,e.stack_trace,recorded(e.recorded_at),json!(e.attributes.unwrap_or_default()),self.version,self.server,e.is_message,session])?;
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![key.to_string(),self.project,trace,trace,if e.is_task{"task"}else{"endpoint"},hash,e.stack_trace,recorded(e.recorded_at),json!(e.attributes.unwrap_or_default()),self.version,self.server,e.is_message,session])?;
         Ok(key)
     }
     fn recording(&self, mut item: Segment, exception: Uuid) -> Result<()> {
@@ -335,7 +334,7 @@ impl Batch<'_> {
         serde_json::to_writer(&mut tmp, &item).map_err(internal)?;
         tmp.persist(file).map_err(internal)?;
         self.db.execute("INSERT INTO session_recordings(id,project_id,exception_id,file_path,recorded_at,session_id,segment_index,ended_at)
-            VALUES(?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),self.project,exception.to_string(),key,now(),session,item.segment_index,item.ended_at.map(stamp)])?;
+            VALUES(?,?,?,?,?,?,?,?)",telemetry::params![Uuid::new_v4().to_string(),self.project,exception.to_string(),key,now(),session,item.segment_index,item.ended_at.map(stamp)])?;
         Ok(())
     }
 }
@@ -476,7 +475,7 @@ pub fn ingest(
                 tags.insert("server_name".into(), batch.server.to_owned());
             }
             tx.prepare_cached("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)")?
-                .execute(params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
+                .execute(telemetry::params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
         }
         for segment in frame.session_recordings.into_iter().flatten().flatten() {
             let key = if recordings {

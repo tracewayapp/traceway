@@ -1,0 +1,84 @@
+#[cfg(feature = "duckdb")]
+pub use duckdb::{Connection, Result, Row, params, params_from_iter};
+#[cfg(not(feature = "duckdb"))]
+pub use rusqlite::{Connection, Result, Row, params, params_from_iter};
+
+#[cfg(not(feature = "duckdb"))]
+pub fn open(path: &str) -> anyhow::Result<Connection> {
+    super::connect(
+        &format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(path)),
+        true,
+        super::SQLITE_TELEMETRY,
+    )
+}
+
+#[cfg(feature = "duckdb")]
+impl From<duckdb::Error> for super::Error {
+    fn from(e: duckdb::Error) -> Self {
+        super::internal(e)
+    }
+}
+
+#[cfg(feature = "duckdb")]
+pub fn open(path: &str) -> anyhow::Result<Connection> {
+    // Match the Go driver's file format even when linked against DuckDB 2.x.
+    let config = duckdb::Config::default().with("storage_compatibility_version", "v1.5.0")?;
+    let mut db = Connection::open_with_flags(
+        format!(
+            "{}_telemetry.duckdb",
+            path.strip_suffix(".db").unwrap_or(path)
+        ),
+        config,
+    )?;
+    db.execute_batch("SET preserve_insertion_order=false;CREATE TABLE IF NOT EXISTS schema_migrations(version VARCHAR PRIMARY KEY, applied_at TIMESTAMP DEFAULT now())")?;
+    for setting in ["threads", "memory_limit", "checkpoint_threshold"] {
+        if let Ok(value) = std::env::var(format!("DUCKDB_{}", setting.to_ascii_uppercase()))
+            && !value.is_empty()
+        {
+            db.execute_batch(&format!("SET {setting}='{}'", value.replace('\'', "''")))?;
+        }
+    }
+    for (name, sql) in super::DUCKDB_TELEMETRY {
+        if db.query_row(
+            "SELECT count(*) FROM schema_migrations WHERE version=?",
+            [name],
+            |r| r.get::<_, usize>(0),
+        )? != 0
+        {
+            continue;
+        }
+        let tx = db.transaction()?;
+        tx.execute_batch(sql)
+            .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+        tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
+        tx.commit()?;
+    }
+    Ok(db)
+}
+
+pub fn json_string(column: &str) -> String {
+    let function = if cfg!(feature = "duckdb") {
+        "json_extract_string"
+    } else {
+        "json_extract"
+    };
+    format!("{function}({column},?)")
+}
+pub fn epoch(column: &str) -> String {
+    if cfg!(feature = "duckdb") {
+        format!("CAST(floor(epoch({column})) AS BIGINT)")
+    } else {
+        format!("unixepoch({column})")
+    }
+}
+
+pub fn span_insert(fields: &str) -> String {
+    let args = vec!["?"; fields.split(',').count()].join(",");
+    if cfg!(feature = "duckdb") {
+        format!(
+            "INSERT INTO spans_v2(project_id,trace_id,{fields},trace_key) VALUES(?,?,{args},?1||':'||?2)"
+        )
+    } else {
+        format!("INSERT INTO spans_v2(project_id,trace_id,{fields}) VALUES(?,?,{args})")
+    }
+}

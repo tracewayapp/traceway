@@ -186,6 +186,8 @@ class Persistence(unittest.TestCase):
                 self.assertEqual(issue["exception"]["exceptionHash"], HASH)
                 rows = other.call("POST", "spans/search", {**PAGE, **WINDOW}, scoped=True)
                 self.assertEqual(rows["pagination"]["total"], 4)
+                raw = other.call("GET", f"otel/spans/{TRACE}/{1:016x}?at={iso(AT)}", scoped=True)
+                self.assertTrue(raw)
                 query = {"from":WINDOW["fromDate"], "to":WINDOW["toDate"], "wholeRange": True,
                          "queries":[dict(name="temp", aggregation="sum")]}
                 result, = other.call("POST", "metrics/query", query, scoped=True)["results"]

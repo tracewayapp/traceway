@@ -21,7 +21,7 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["macros","rt-multi-thread","signal","net"] }
 url = "2"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4","v5"] }
 
 [workspace]
 members = ["cli"]

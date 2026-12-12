@@ -136,6 +136,53 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                     session.request(path, &params, None)
                 }
                 Cmd::Endpoints {
+                    action: EndpointCmd::Slow { endpoint },
+                } => session.request(
+                    "endpoints/slow",
+                    &[project[0], ("endpoint", endpoint)],
+                    None,
+                ),
+                Cmd::Endpoints {
+                    action:
+                        EndpointCmd::List {
+                            range,
+                            page,
+                            page_size,
+                            search,
+                            order_by,
+                            sort_direction,
+                        },
+                } => {
+                    if *page == 0
+                        || !(1..=100).contains(page_size)
+                        || !matches!(order_by.as_str(), "impact" | "count" | "lastSeen" | "p95")
+                        || !matches!(sort_direction.as_str(), "asc" | "desc")
+                    {
+                        return Err(usage("invalid pagination or sort option"));
+                    }
+                    let (from, to) = range.resolve()?;
+                    let mut data=session.request("endpoints/grouped",&project,Some(json!({"fromDate":from,"toDate":to,"orderBy":order_by,"search":search,"sortDirection":sort_direction,"pagination":{"page":page,"pageSize":page_size}})))?;
+                    if let Some(rows) = data["data"].as_array_mut() {
+                        for row in rows {
+                            select(
+                                row,
+                                &[
+                                    "endpoint",
+                                    "count",
+                                    "p50Duration",
+                                    "p95Duration",
+                                    "p99Duration",
+                                    "avgDuration",
+                                    "lastSeen",
+                                    "impact",
+                                    "impactReason",
+                                ],
+                            )
+                        }
+                    }
+                    Ok(data)
+                }
+                Cmd::Endpoints {
                     action:
                         EndpointCmd::MarkSlow {
                             endpoint,
@@ -217,6 +264,15 @@ fn render(mut result: Value, args: &Args) {
             };
             if let Some(rows) = items.as_array() {
                 let columns: &[&str] = match &args.cmd {
+                    Cmd::Endpoints { .. } => &[
+                        "endpoint",
+                        "count",
+                        "p50Duration",
+                        "p95Duration",
+                        "p99Duration",
+                        "impact",
+                        "lastSeen",
+                    ],
                     Cmd::Logs { .. } => &["timestamp", "severityText", "serviceName", "body"],
                     Cmd::Profiles { .. } => &["current", "name", "url", "username"],
                     _ => &["id", "name", "role"],
@@ -252,7 +308,9 @@ pub fn run<const WRITE: bool>() {
     let name = if WRITE { "traceway-write" } else { "traceway" };
     let mut cmd = Args::command().name(name).bin_name(name);
     if !WRITE {
-        cmd = cmd.mut_subcommand("endpoints", |sub| sub.hide(true));
+        cmd = cmd.mut_subcommand("endpoints", |sub| {
+            sub.mut_subcommand("mark-slow", |cmd| cmd.hide(true))
+        });
     }
     let args = Args::from_arg_matches(&cmd.get_matches()).unwrap_or_else(|e| e.exit());
     match execute::<WRITE>(&args) {

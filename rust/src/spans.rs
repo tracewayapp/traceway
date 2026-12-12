@@ -1,0 +1,432 @@
+use super::*;
+use ingest::{attrs, otel_id, otel_time};
+use opentelemetry_proto::tonic::{
+    collector::trace::v1::{
+        ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse,
+    },
+    trace::v1::{ResourceSpans, ScopeSpans, Span},
+};
+use prost::Message;
+use rusqlite::params_from_iter;
+
+fn http(span: &Span) -> bool {
+    span.attributes.iter().any(|a| {
+        matches!(
+            a.key.as_str(),
+            "http.request.method" | "http.method" | "http.route" | "url.path"
+        )
+    })
+}
+type Index<'a> = HashMap<(&'a [u8], &'a [u8]), &'a Span>;
+fn entry<'a>(mut span: &'a Span, index: &Index<'a>) -> bool {
+    for _ in 0..64 {
+        if span.parent_span_id.is_empty() || span.flags & 0x300 == 0x300 {
+            return true;
+        }
+        let Some(parent) = index.get(&(span.trace_id.as_slice(), span.parent_span_id.as_slice()))
+        else {
+            return true;
+        };
+        if matches!(parent.kind, 3 | 4) {
+            return true;
+        }
+        if parent.kind == 2 && http(parent) {
+            return false;
+        }
+        span = parent;
+    }
+    true
+}
+
+pub fn export(
+    app: &App,
+    id: &str,
+    batch: ExportTraceServiceRequest,
+    protobuf: bool,
+) -> Result<Response> {
+    let project = Uuid::parse_str(id).map_err(internal)?;
+    let mut db = app.store()?;
+    let tx = db.transaction()?;
+    let mut rejected = 0;
+    let ingested = now();
+    for resource in &batch.resource_spans {
+        let res = resource.resource.clone().unwrap_or_default();
+        let data = attrs(&res.attributes);
+        let service = data.get("service.name").cloned().unwrap_or_default();
+        let version = data.get("service.version").cloned().unwrap_or_default();
+        let index: Index = resource
+            .scope_spans
+            .iter()
+            .flat_map(|group| &group.spans)
+            .map(|s| ((s.trace_id.as_slice(), s.span_id.as_slice()), s))
+            .collect();
+        for group in &resource.scope_spans {
+            let scope = group.scope.clone().unwrap_or_default();
+            for s in &group.spans {
+                let trace = otel_id(&s.trace_id, 16);
+                let span = otel_id(&s.span_id, 8);
+                if trace.is_empty() || span.is_empty() || !matches!(s.parent_span_id.len(), 0 | 8) {
+                    rejected += 1;
+                    continue;
+                }
+                let parent = otel_id(&s.parent_span_id, 8);
+                let root = parent.is_empty();
+                let start = s.start_time_unix_nano;
+                let end = s.end_time_unix_nano;
+                let at = if start == 0 || start > 4_294_967_295_000_000_000 {
+                    ingested.clone()
+                } else {
+                    otel_time(start)
+                };
+                let duration = end.saturating_sub(start).min(i64::MAX as u64) as i64;
+                let mut fields = attrs(&s.attributes);
+                fields.remove("exception.stacktrace");
+                let payload = ResourceSpans {
+                    resource: resource.resource.clone(),
+                    schema_url: resource.schema_url.clone(),
+                    scope_spans: vec![ScopeSpans {
+                        scope: group.scope.clone(),
+                        schema_url: group.schema_url.clone(),
+                        spans: vec![s.clone()],
+                    }],
+                }
+                .encode_to_vec();
+                let status = s.status.clone().unwrap_or_default();
+                let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
+                let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
+                tx.prepare_cached("INSERT INTO spans_v2(project_id,trace_id,span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![
+                    id,trace,span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(fields),
+                    json!({"attributes":data}),json!({"attributes":attrs(&scope.attributes),"name":scope.name,"version":scope.version}),json!(events),json!(links),payload])?;
+                let occurrence = Uuid::new_v5(
+                    &project,
+                    &[s.trace_id.as_slice(), s.span_id.as_slice()].concat(),
+                )
+                .to_string();
+                let field = |key: &str| fields.get(key).map(String::as_str).unwrap_or_default();
+                let first = |k1: &str, k2: &str| {
+                    if field(k1).is_empty() {
+                        field(k2)
+                    } else {
+                        field(k1)
+                    }
+                };
+                let client = first("client.address", "net.peer.ip");
+                if http(s)
+                    && ((s.kind == 2 && entry(s, &index))
+                        || (s.kind == 1
+                            && root
+                            && !s
+                                .attributes
+                                .iter()
+                                .any(|kv| kv.key.starts_with("exception."))))
+                {
+                    let code = first("http.response.status_code", "http.status_code")
+                        .parse::<i16>()
+                        .unwrap_or_default();
+                    let size = first("http.response.body.size", "http.response_content_length")
+                        .parse::<i32>()
+                        .unwrap_or_default();
+                    let method = first("http.request.method", "http.method");
+                    let route = field("http.route");
+                    let path = if route.starts_with('/') {
+                        route
+                    } else {
+                        field("url.path")
+                    };
+                    let endpoint = if code == 404
+                        && (!route.starts_with('/') || route.trim_matches(['/', '*']).is_empty())
+                    {
+                        "UNMATCHED".to_string()
+                    } else if method.is_empty() {
+                        s.name.clone()
+                    } else {
+                        format!("{method} {}", if path.is_empty() { &s.name } else { path })
+                    };
+                    let stream = code == 101
+                        || field("traceway.is_stream") == "true"
+                        || field("http.response.header.content-type")
+                            .trim()
+                            .to_lowercase()
+                            .starts_with("text/event-stream");
+                    tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        params![occurrence,id,trace,span,parent,endpoint,duration,at,code,size,client,json!(fields),version,service,stream,root])?;
+                } else if s.kind == 5
+                    || (s.kind == 1 && root && !field("console.command").is_empty())
+                {
+                    tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        params![occurrence,id,trace,span,parent,s.name,duration,at,client,json!(fields),version,service,root])?;
+                }
+            }
+        }
+    }
+    tx.commit()?;
+    let message = format!("{rejected} spans need valid non-zero trace and span IDs");
+    if protobuf {
+        let reply = ExportTraceServiceResponse {
+            partial_success: (rejected > 0).then_some(ExportTracePartialSuccess {
+                rejected_spans: rejected,
+                error_message: message,
+            }),
+        };
+        return Ok((
+            [("content-type", "application/x-protobuf")],
+            reply.encode_to_vec(),
+        )
+            .into_response());
+    }
+    Ok(Json(if rejected == 0 {
+        json!({})
+    } else {
+        json!({"partialSuccess":{"rejectedSpans":rejected.to_string(),"errorMessage":message}})
+    })
+    .into_response())
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Filter {
+    key: String,
+    value: String,
+    exclude: bool,
+    contains: bool,
+    exists: bool,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Search {
+    from_date: Option<DateTime<Utc>>,
+    to_date: Option<DateTime<Utc>>,
+    service_name: String,
+    name: String,
+    trace_id: String,
+    kind: Option<i32>,
+    status: Option<i32>,
+    min_duration_ms: f64,
+    max_duration_ms: f64,
+    attribute_filters: Vec<Filter>,
+    order_by: String,
+    pagination: groups::Page,
+}
+fn winning(scope: &str) -> String {
+    format!(
+        "(SELECT *,row_number() OVER (PARTITION BY project_id,trace_id,span_id ORDER BY duration DESC,otlp DESC) AS version FROM spans_v2 WHERE {scope}) WHERE version=1"
+    )
+}
+fn topology(r: &rusqlite::Row, preview: bool) -> rusqlite::Result<Value> {
+    let s = |k: &str| r.get::<_, String>(k);
+    let at = display_date(s("recorded_at")?);
+    let mut row = json!({"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?,"name":s("name")?,
+        "duration":r.get::<_,i64>("duration")?,"startTime":at,"recordedAt":at});
+    for (col, key) in [
+        ("parent_span_id", "parentSpanId"),
+        ("service_name", "serviceName"),
+        ("scope_name", "scopeName"),
+        ("status_message", "statusMessage"),
+    ] {
+        let val = s(col)?;
+        if !val.is_empty() {
+            row[key] = json!(val)
+        }
+    }
+    for (col, key) in [("span_kind", "spanKind"), ("status_code", "statusCode")] {
+        let val: i32 = r.get(col)?;
+        if val != 0 {
+            row[key] = json!(val)
+        }
+    }
+    if preview {
+        let fields: Value = r.get("span_attributes")?;
+        if let Some(stmt) = fields["db.statement"]
+            .as_str()
+            .or(fields["db.query.text"].as_str())
+        {
+            row["dbStatement"] = json!(stmt.chars().take(240).collect::<String>())
+        }
+    }
+    Ok(row)
+}
+pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
+    let q: Search = parse(&c.body)?;
+    let (Some(from), Some(to)) = (q.from_date, q.to_date) else {
+        return Err(validation("A time range is required."));
+    };
+    if to < from {
+        return Err(validation("The time range ends before it starts."));
+    }
+    if to - from > chrono::Duration::days(31) {
+        return Err(validation(
+            "Span search covers at most 31 days. Narrow the time range.",
+        ));
+    }
+    if q.kind.is_some_and(|n| !(0..=5).contains(&n))
+        || q.status.is_some_and(|n| !(0..=2).contains(&n))
+    {
+        return Err(validation("Unknown span kind or status."));
+    }
+    if q.attribute_filters.len() > 10 {
+        return Err(validation("Too many attribute filters."));
+    }
+    if [q.min_duration_ms, q.max_duration_ms]
+        .iter()
+        .any(|v| *v < 0.0 || *v * 1e6 >= i64::MAX as f64)
+    {
+        return Err(validation(
+            "Duration limits must be non-negative and fit within 292 years.",
+        ));
+    }
+    if q.max_duration_ms > 0.0 && q.max_duration_ms < q.min_duration_ms {
+        return Err(validation(
+            "The maximum duration must be at least the minimum duration.",
+        ));
+    }
+    let offset = q.pagination.offset()?;
+    let mut args = vec![p.id.clone(), stamp(from), stamp(to)];
+    let mut scope = "project_id=? AND recorded_at BETWEEN ? AND ?".to_string();
+    if !q.trace_id.is_empty() {
+        let trace = Uuid::parse_str(&q.trace_id)
+            .ok()
+            .filter(|v| !v.is_nil())
+            .ok_or(validation("A trace ID is 32 hexadecimal characters."))?;
+        scope += " AND trace_id=?";
+        args.push(trace.simple().to_string())
+    }
+    let mut sql = winning(&scope);
+    for (key, v) in [("span_kind", q.kind), ("status_code", q.status)] {
+        if let Some(n) = v {
+            sql += &format!(" AND {key}=?");
+            args.push(n.to_string())
+        }
+    }
+    if !q.service_name.is_empty() {
+        sql += " AND service_name=?";
+        args.push(q.service_name)
+    }
+    if !q.name.is_empty() {
+        sql += " AND instr(lower(name),lower(?))>0";
+        args.push(q.name)
+    }
+    for (op, limit) in [(">=", q.min_duration_ms), ("<=", q.max_duration_ms)] {
+        if limit > 0.0 {
+            sql += &format!(" AND duration{op}?");
+            args.push(((limit * 1e6) as i64).to_string())
+        }
+    }
+    for f in q.attribute_filters {
+        if f.key.is_empty() {
+            continue;
+        }
+        if f.key.len() > 256 || f.key.contains(['"', '\\']) {
+            return Err(validation(
+                "Attribute keys cannot contain quotes or backslashes.",
+            ));
+        }
+        if !f.exists && f.value.is_empty() {
+            return Err(validation(
+                "An attribute filter needs a value. To find spans without an attribute, filter on the key not existing.",
+            ));
+        }
+        args.push(format!("$.{}", json!(f.key)));
+        sql += if f.exclude { " AND NOT (" } else { " AND (" };
+        if f.exists {
+            sql += "json_extract(span_attributes,?) IS NOT NULL)"
+        } else {
+            args.push(f.value);
+            sql += if f.contains {
+                "instr(lower(coalesce(json_extract(span_attributes,?),'')),lower(?))>0)"
+            } else {
+                "coalesce(json_extract(span_attributes,?),'')=?)"
+            };
+        }
+    }
+    let db = app.store()?;
+    let services=db.prepare("SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT 100")?
+        .query_map(params_from_iter(&args[..3]),|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let count = db.query_row(
+        &format!("SELECT count(*) FROM {sql}"),
+        params_from_iter(&args),
+        |r| r.get::<_, usize>(0),
+    )?;
+    let order = match q.order_by.as_str() {
+        "duration desc" => "duration DESC,recorded_at DESC",
+        "duration asc" => "duration,recorded_at DESC",
+        "start_time asc" => "recorded_at,span_id",
+        _ => "recorded_at DESC,span_id DESC",
+    };
+    let data = db
+        .prepare(&format!(
+            "SELECT * FROM {sql} ORDER BY {order},trace_id,span_id LIMIT {} OFFSET {offset}",
+            q.pagination.page_size
+        ))?
+        .query_map(params_from_iter(args), |r| topology(r, false))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"data":data,"services":services,"pagination":q.pagination.response(count)}))
+}
+pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
+    let path = c.path.split('/').collect::<Vec<_>>();
+    let (trace, span) = match path.as_slice() {
+        ["spans", "traces", trace] => (*trace, None),
+        ["spans", "traces", trace, "spans", span, "attributes"] => {
+            (*trace, Some(span.to_ascii_lowercase()))
+        }
+        _ => return Err(err(404, "")),
+    };
+    let trace = trace.to_ascii_lowercase();
+    if trace.len() != 32
+        || !trace.bytes().all(|b| b.is_ascii_hexdigit())
+        || trace.trim_matches('0').is_empty()
+    {
+        return Err(invalid());
+    }
+    let at = date(get(&c.query, "at"))?;
+    let from = stamp(at - chrono::Duration::days(1));
+    let to = stamp(at + chrono::Duration::days(1));
+    if let Some(span) = span {
+        let sql =
+            winning("project_id=? AND trace_id=? AND span_id=? AND recorded_at BETWEEN ? AND ?");
+        let attributes: Value = app
+            .store()?
+            .query_row(
+                &format!("SELECT span_attributes FROM {sql}"),
+                params![p.id, trace, span, from, to],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(err(404, "Span not found"))?;
+        return Ok(json!({"attributes":attributes}));
+    }
+    let projects = app
+        .db()?
+        .prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY created_at")?
+        .query_map([p.org], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut present = Vec::new();
+    let mut spans = Vec::new();
+    let db = app.store()?;
+    let sql = winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
+    let mut stmt = db.prepare(&format!(
+        "SELECT * FROM {sql} ORDER BY recorded_at,span_id LIMIT ?"
+    ))?;
+    for (id, name) in projects {
+        let mut rows = stmt.query(params![id, trace, from, to, 20001 - spans.len()])?;
+        let n = spans.len();
+        while let Some(row) = rows.next()? {
+            spans.push(topology(row, true)?)
+        }
+        if spans.len() > n {
+            present.push(json!({"id":id,"name":name}))
+        }
+    }
+    if spans.is_empty() {
+        return Err(err(404, "Trace not found"));
+    }
+    spans.sort_by(|a, b| a["startTime"].as_str().cmp(&b["startTime"].as_str()));
+    let state = if spans.len() > 20000 {
+        "partial"
+    } else {
+        "complete"
+    };
+    spans.truncate(20000);
+    Ok(json!({"projects":present,"spans":spans,"spanGraphStatus":{"state":state}}))
+}

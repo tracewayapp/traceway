@@ -17,7 +17,7 @@ fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
         parse(data)
     }
 }
-pub fn export(app: &App, c: &Call) -> Result<()> {
+pub fn export(app: &App, c: &Call) -> Result<Response> {
     if c.token.is_empty() {
         return Err(err(401, ""));
     }
@@ -42,11 +42,18 @@ pub fn export(app: &App, c: &Call) -> Result<()> {
     } else {
         &c.body
     };
-    if c.path.ends_with("/logs") {
-        logs(app, &id, decode(data, c.protobuf)?)
-    } else {
-        metrics(app, &id, decode(data, c.protobuf)?)
+    if c.path.ends_with("/traces") {
+        return spans::export(app, &id, decode(data, c.protobuf)?, c.protobuf);
     }
+    if c.path.ends_with("/logs") {
+        logs(app, &id, decode(data, c.protobuf)?)?
+    } else {
+        metrics(app, &id, decode(data, c.protobuf)?)?
+    }
+    if c.protobuf {
+        return Ok(([("content-type", "application/x-protobuf")], "").into_response());
+    }
+    Ok(Json(json!({})).into_response())
 }
 
 fn value(v: &AnyValue) -> Value {
@@ -66,14 +73,14 @@ fn value(v: &AnyValue) -> Value {
         _ => Value::Null,
     }
 }
-fn text(v: &AnyValue) -> String {
+pub fn text(v: &AnyValue) -> String {
     match value(v) {
         Value::String(s) => s,
         Value::Null => String::new(),
         v => v.to_string(),
     }
 }
-fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
+pub fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for kv in kvs {
         if kv.key == "traceway.debug_ids" {
@@ -101,10 +108,10 @@ fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
     }
     out
 }
-fn otel_time(t: u64) -> String {
+pub fn otel_time(t: u64) -> String {
     stamp(DateTime::from_timestamp((t / 1_000_000_000) as i64, (t % 1_000_000_000) as u32).unwrap())
 }
-fn otel_id(bytes: &[u8], n: usize) -> String {
+pub fn otel_id(bytes: &[u8], n: usize) -> String {
     if bytes.len() == n && bytes.iter().any(|b| *b != 0) {
         hex::encode(bytes)
     } else {

@@ -76,7 +76,9 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     }
     if !q.trace_id.is_empty() {
         q.trace_id = Uuid::parse_str(&q.trace_id)
-            .map_err(|_| err(400, "invalid traceId"))?
+            .ok()
+            .filter(|v| !v.is_nil())
+            .ok_or(err(400, "invalid traceId"))?
             .simple()
             .to_string();
     }

@@ -68,7 +68,11 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
                 | "metrics/discover/instances"
                 | "endpoints/slow",
             )
-            | ("POST", "logs" | "metrics/query") => {}
+            | (
+                "POST",
+                "logs" | "metrics/query" | "endpoints/grouped" | "tasks/grouped" | "spans/search",
+            ) => {}
+            ("GET", p) if p.starts_with("spans/traces/") => {}
             ("POST", "endpoints/slow") if user.scope == "traceway:write" => {}
             ("POST", "endpoints/slow") => {
                 return Err(err(

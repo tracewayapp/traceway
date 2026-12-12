@@ -67,3 +67,5 @@ for i in 1 2 3; do python3 tests/bench.py; python3 tests/cli.py --bench; done
 ## Traces
 
 `python3 tests/traces.py --bench` sends the same five-span batch 55 times and then searches the four distinct accepted spans 55 times. With five warmups discarded and the median of three runs, Go median/p95 in microseconds were 974.0/1624.4 for ingestion and 2969.0/3154.7 for search. This measures repeated IDs, not unique-trace throughput.
+
+The same Rust runs measured 209.4/302.8 µs for ingestion and 1158.0/1213.5 µs for search. The Rust path omits background processing, including notification evaluation.

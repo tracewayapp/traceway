@@ -67,6 +67,23 @@ pub enum MetricCmd {
 }
 #[derive(Subcommand)]
 pub enum EndpointCmd {
+    Slow {
+        endpoint: String,
+    },
+    List {
+        #[command(flatten)]
+        range: Range,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        #[arg(long, default_value_t = 50)]
+        page_size: u32,
+        #[arg(long, default_value = "")]
+        search: String,
+        #[arg(long, default_value = "impact")]
+        order_by: String,
+        #[arg(long, default_value = "desc")]
+        sort_direction: String,
+    },
     MarkSlow {
         endpoint: String,
         #[arg(long)]

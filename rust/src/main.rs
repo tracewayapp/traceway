@@ -1,9 +1,11 @@
 mod account;
 mod auth;
 mod filters;
+mod groups;
 mod ingest;
 mod logs;
 mod metrics;
+mod spans;
 
 use axum::{
     Json, Router,
@@ -151,12 +153,8 @@ impl Call {
             }
             ("POST", "login" | "register") => auth::login(app, self)?,
             ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
-            ("POST", "otel/v1/logs" | "otel/v1/metrics") => {
-                ingest::export(app, self)?;
-                if self.protobuf {
-                    return Ok(([("content-type", "application/x-protobuf")], "").into_response());
-                }
-                json!({})
+            ("POST", "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces") => {
+                return ingest::export(app, self);
             }
             _ => {
                 let user = auth::authenticate(app, self)?;
@@ -185,6 +183,13 @@ impl Call {
                             }
                             ("PUT" | "DELETE", p) if p.starts_with("saved-filters/") => {
                                 filters::handle(app, self, &project, user.id)?
+                            }
+                            ("POST", "spans/search") => spans::search(app, self, &project)?,
+                            ("GET", path) if path.starts_with("spans/traces/") => {
+                                spans::graph(app, self, &project)?
+                            }
+                            ("POST", "endpoints/grouped" | "tasks/grouped") => {
+                                groups::list(app, self, &project.id)?
                             }
                             ("POST", "logs" | "logs/histogram") => {
                                 logs::query(app, self, &project)?
@@ -220,7 +225,7 @@ impl Call {
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
-    let ingest = matches!(path, "otel/v1/logs" | "otel/v1/metrics");
+    let ingest = matches!(path, "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces");
     if ingest && parts.method == "OPTIONS" {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }

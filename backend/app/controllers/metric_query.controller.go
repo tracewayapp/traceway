@@ -239,6 +239,9 @@ func (c *metricQueryController) Query(ctx *gin.Context) {
 
 func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRequest) {
 	if msg := validateMetricQuery(&req); msg != "" {
+		if req.hideQueryText {
+			msg = "This widget's query could not be evaluated."
+		}
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg})
 		return
 	}

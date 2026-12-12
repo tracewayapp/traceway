@@ -3,7 +3,6 @@ package controllers
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -138,23 +137,62 @@ func parseLokiTime(value string, fallback time.Time) (time.Time, error) {
 	if value == "" {
 		return fallback, nil
 	}
-	if strings.Contains(value, ".") {
-		if f, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			sec, frac := math.Modf(f)
-			return time.Unix(int64(sec), int64(math.Round(frac*1e9))).UTC(), nil
+	var t time.Time
+	if whole, frac, ok := strings.Cut(value, "."); ok && !strings.Contains(value, "T") {
+		sec, err := strconv.ParseInt(whole, 10, 64)
+		if err != nil || len(frac) == 0 || len(frac) > 9 || strings.Trim(frac, "0123456789") != "" {
+			return time.Time{}, fmt.Errorf("invalid fractional seconds %q", value)
+		}
+		ns, _ := strconv.ParseInt(frac+strings.Repeat("0", 9-len(frac)), 10, 64)
+		if strings.HasPrefix(whole, "-") {
+			ns = -ns
+		}
+		t = time.Unix(sec, ns)
+	} else if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if len(strings.TrimLeft(value, "+-")) <= 10 {
+			t = time.Unix(n, 0)
+		} else {
+			t = time.Unix(0, n)
+		}
+	} else {
+		var err error
+		t, err = time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("cannot parse %q to a valid timestamp", value)
 		}
 	}
-	n, err := strconv.ParseInt(value, 10, 64)
+	if !time.Unix(0, t.UnixNano()).Equal(t) {
+		return time.Time{}, fmt.Errorf("timestamp %q outside nanosecond range", value)
+	}
+	return t.UTC(), nil
+}
+
+func lokiBounds(c *gin.Context, defaultRange time.Duration) (time.Time, time.Time, bool) {
+	form := c.Request.Form
+	end, err := parseLokiTime(form.Get("end"), time.Now().UTC())
 	if err != nil {
-		if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
-			return t.UTC(), nil
+		lokiBadData(c, "invalid end: %v", err)
+		return time.Time{}, time.Time{}, false
+	}
+	if raw := form.Get("since"); raw != "" && form.Get("start") == "" {
+		defaultRange, err = parsePrometheusDuration(raw)
+		if err != nil || defaultRange < 0 {
+			lokiBadData(c, "invalid since: %s", raw)
+			return time.Time{}, time.Time{}, false
 		}
-		return time.Time{}, fmt.Errorf("cannot parse %q to a valid timestamp", value)
 	}
-	if len(value) <= 10 {
-		return time.Unix(n, 0).UTC(), nil
+	start, err := parseLokiTime(form.Get("start"), end.Add(-defaultRange))
+	switch {
+	case err != nil:
+		lokiBadData(c, "invalid start: %v", err)
+	case end.Before(start):
+		lokiBadData(c, "the end timestamp must not be before the start time")
+	case !time.Unix(0, start.UnixNano()).Equal(start) || start.UnixNano() == -1<<63:
+		lokiBadData(c, "start outside nanosecond range")
+	default:
+		return start, end, true
 	}
-	return time.Unix(0, n).UTC(), nil
+	return time.Time{}, time.Time{}, false
 }
 
 func lokiLimit(c *gin.Context) (int, bool) {
@@ -214,18 +252,8 @@ func (l lokiAPIController) QueryRange(c *gin.Context) {
 		return
 	}
 	form := c.Request.Form
-	end, err := parseLokiTime(form.Get("end"), time.Now().UTC())
-	if err != nil {
-		lokiBadData(c, "invalid end: %v", err)
-		return
-	}
-	start, err := parseLokiTime(form.Get("start"), end.Add(-lokiDefaultQueryRange))
-	if err != nil {
-		lokiBadData(c, "invalid start: %v", err)
-		return
-	}
-	if end.Before(start) {
-		lokiBadData(c, "the end timestamp must not be before the start time")
+	start, end, ok := lokiBounds(c, lokiDefaultQueryRange)
+	if !ok {
 		return
 	}
 	if end.Sub(start) > logquery.MaxRange {
@@ -241,6 +269,7 @@ func (l lokiAPIController) QueryRange(c *gin.Context) {
 		return
 	}
 	step := defaultLokiStep(start, end)
+	var err error
 	if raw := form.Get("step"); raw != "" {
 		if step, err = parsePrometheusDuration(raw); err != nil {
 			lokiBadData(c, "invalid step: %v", err)
@@ -253,10 +282,6 @@ func (l lokiAPIController) QueryRange(c *gin.Context) {
 	}
 	if step < time.Millisecond {
 		lokiBadData(c, "the query resolution step must be at least 1ms")
-		return
-	}
-	if end.Sub(start)/step > logquery.MaxPointsPerSeries {
-		lokiBadData(c, "exceeded maximum resolution of %d points per timeseries. Try increasing the value of the step parameter", logquery.MaxPointsPerSeries)
 		return
 	}
 	l.runMetric(c, logquery.MetricRequest{ProjectId: projectId, Query: q.Metric, Text: form.Get("query"), Start: start, End: end, Step: step})
@@ -309,8 +334,17 @@ func (l lokiAPIController) runLogs(c *gin.Context, projectId uuid.UUID, expr *lo
 	if !ok {
 		return
 	}
-	spanCtx, span := traceway.StartSpan(c, "logql log query")
-	res, err := logquery.RunLogs(spanCtx, logquery.LogsRequest{ProjectId: projectId, Expr: expr, Start: start, End: end, Limit: limit, Forward: forward})
+	var interval time.Duration
+	if raw := c.Request.Form.Get("interval"); raw != "" {
+		var err error
+		interval, err = parsePrometheusDuration(raw)
+		if err != nil || interval < 0 {
+			lokiBadData(c, "invalid interval: %s", raw)
+			return
+		}
+	}
+	spanCtx, span := traceway.StartSpan(c.Request.Context(), "logql log query")
+	res, err := logquery.RunLogs(spanCtx, logquery.LogsRequest{Interval: interval, ProjectId: projectId, Expr: expr, Start: start, End: end, Limit: limit, Forward: forward})
 	span.End()
 	if err != nil {
 		lokiFail(c, err)
@@ -368,7 +402,7 @@ func nonEmptyMap(ls labels.Labels) map[string]string {
 }
 
 func (l lokiAPIController) runMetric(c *gin.Context, req logquery.MetricRequest) {
-	spanCtx, span := traceway.StartSpan(c, "logql metric query")
+	spanCtx, span := traceway.StartSpan(c.Request.Context(), "logql metric query")
 	defer span.End()
 	err := logquery.RunMetric(spanCtx, req, func(res logquery.MetricResult) error {
 		returned := 0
@@ -396,32 +430,22 @@ func (l lokiAPIController) metadataRequest(c *gin.Context, selectorParams ...str
 		return logquery.MetadataRequest{}, false
 	}
 	form := c.Request.Form
-	end, err := parseLokiTime(form.Get("end"), time.Now().UTC())
-	if err != nil {
-		lokiBadData(c, "invalid end: %v", err)
-		return logquery.MetadataRequest{}, false
-	}
-	start, err := parseLokiTime(form.Get("start"), end.Add(-lokiDefaultMetadataRange))
-	if err != nil {
-		lokiBadData(c, "invalid start: %v", err)
-		return logquery.MetadataRequest{}, false
-	}
-	if raw := form.Get("since"); raw != "" && form.Get("start") == "" {
-		since, err := parsePrometheusDuration(raw)
-		if err != nil {
-			lokiBadData(c, "invalid since: %v", err)
-			return logquery.MetadataRequest{}, false
-		}
-		start = end.Add(-since)
-	}
-	if end.Before(start) {
-		lokiBadData(c, "the end timestamp must not be before the start time")
+	start, end, ok := lokiBounds(c, lokiDefaultMetadataRange)
+	if !ok {
 		return logquery.MetadataRequest{}, false
 	}
 	if end.Sub(start) > logquery.MaxRange {
 		start = end.Add(-logquery.MaxRange)
 	}
 	req := logquery.MetadataRequest{ProjectId: projectId, Start: start, End: end}
+	count := 0
+	for _, param := range selectorParams {
+		count += len(form[param])
+	}
+	if count > logquery.MaxSelectors {
+		lokiBadData(c, "%d selectors were sent; send at most %d", count, logquery.MaxSelectors)
+		return logquery.MetadataRequest{}, false
+	}
 	for _, param := range selectorParams {
 		for _, selector := range form[param] {
 			matchers, err := logquery.ParseSelector(selector)
@@ -434,10 +458,6 @@ func (l lokiAPIController) metadataRequest(c *gin.Context, selectorParams ...str
 			}
 		}
 	}
-	if len(req.Selectors) > logquery.MaxSelectors {
-		lokiBadData(c, "%d selectors were sent; send at most %d", len(req.Selectors), logquery.MaxSelectors)
-		return logquery.MetadataRequest{}, false
-	}
 	return req, true
 }
 
@@ -446,7 +466,7 @@ func (l lokiAPIController) Labels(c *gin.Context) {
 	if !ok {
 		return
 	}
-	names, err := logquery.LabelNames(c, req)
+	names, err := logquery.LabelNames(c.Request.Context(), req)
 	if err != nil {
 		lokiFail(c, err)
 		return
@@ -459,7 +479,7 @@ func (l lokiAPIController) LabelValues(c *gin.Context) {
 	if !ok {
 		return
 	}
-	values, err := logquery.LabelValues(c, req, c.Param("name"))
+	values, err := logquery.LabelValues(c.Request.Context(), req, c.Param("name"))
 	if err != nil {
 		lokiFail(c, err)
 		return
@@ -472,7 +492,7 @@ func (l lokiAPIController) Series(c *gin.Context) {
 	if !ok {
 		return
 	}
-	series, err := logquery.Series(c, req)
+	series, err := logquery.Series(c.Request.Context(), req)
 	if err != nil {
 		lokiFail(c, err)
 		return
@@ -490,7 +510,7 @@ func (l lokiAPIController) IndexStats(c *gin.Context) {
 	if !ok {
 		return
 	}
-	stats, err := logquery.EstimateStats(c, req)
+	stats, err := logquery.EstimateStats(c.Request.Context(), req)
 	if err != nil {
 		lokiFail(c, err)
 		return
@@ -503,7 +523,7 @@ func (l lokiAPIController) DetectedFields(c *gin.Context) {
 	if !ok {
 		return
 	}
-	fields, err := logquery.DetectedFields(c, req)
+	fields, err := logquery.DetectedFields(c.Request.Context(), req)
 	if err != nil {
 		lokiFail(c, err)
 		return

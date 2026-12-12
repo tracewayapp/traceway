@@ -3,13 +3,17 @@ package logquery
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 )
 
@@ -30,9 +34,9 @@ type MetadataRequest struct {
 	ProjectId uuid.UUID
 	// Selectors are alternatives, as Loki reads several match[]: a line matching
 	// any of them counts. None selects every line.
-	Selectors  [][]*labels.Matcher
-	Start, End time.Time
-	Store      Store
+	Selectors    [][]*labels.Matcher
+	Start, End   time.Time
+	detectFields bool
 }
 
 func (req MetadataRequest) selectors() [][]*labels.Matcher {
@@ -45,13 +49,9 @@ func (req MetadataRequest) selectors() [][]*labels.Matcher {
 func (req MetadataRequest) sample(ctx context.Context) ([]*lineLabels, error) {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	store := req.Store
-	if store == nil {
-		store = DefaultStore
-	}
 	var out []*lineLabels
 	for _, matchers := range req.selectors() {
-		lines, err := req.sampleSelector(ctx, store, matchers)
+		lines, err := req.sampleSelector(ctx, matchers)
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +60,7 @@ func (req MetadataRequest) sample(ctx context.Context) ([]*lineLabels, error) {
 	return out, nil
 }
 
-func (req MetadataRequest) sampleSelector(ctx context.Context, store Store, matchers []*labels.Matcher) ([]*lineLabels, error) {
+func (req MetadataRequest) sampleSelector(ctx context.Context, matchers []*labels.Matcher) ([]*lineLabels, error) {
 	p := planFor(&LogExpr{Matchers: matchers})
 	slice := req.End.Sub(req.Start) / sampleSlices
 	var out []*lineLabels
@@ -74,18 +74,25 @@ func (req MetadataRequest) sampleSelector(ctx context.Context, store Store, matc
 			continue
 		}
 		sel := shared.LogQLSelect{LogQLFilter: p.filter(), Order: shared.LogQLDescending, Limit: sampleLinesPerSlice}
-		sel.ProjectId, sel.After, sel.Until = req.ProjectId, lo, hi
+		sel.ProjectId, sel.After, sel.Until = req.ProjectId, lo.Add(-time.Nanosecond), hi.Add(-time.Nanosecond)
 		if !p.exact {
 			sel.Limit = 0
 		}
 		kept, read := 0, 0
 		errDone := errors.New("done")
-		err := store.StreamLogs(ctx, sel, func(r *models.LogRecord) error {
+		err := telemetry.LogRecordRepository.StreamLogQL(ctx, sel, func(r *models.LogRecord) error {
 			if read++; read > sampleReadsPerSlice {
 				return errDone
 			}
 			l := recordLabels(r)
 			if l.matches(matchers) {
+				if req.detectFields {
+					if strings.HasPrefix(strings.TrimSpace(r.Body), "{") {
+						(&ParserStage{}).json(r.Body, l)
+					} else if strings.Contains(r.Body, "=") {
+						(&ParserStage{}).logfmt(r.Body, l)
+					}
+				}
 				out = append(out, l)
 				if kept++; kept >= sampleLinesPerSlice {
 					return errDone
@@ -98,6 +105,12 @@ func (req MetadataRequest) sampleSelector(ctx context.Context, store Store, matc
 		}
 	}
 	return out, nil
+}
+
+func sortedNames(set map[string]bool) []string {
+	names := slices.AppendSeq(make([]string, 0, len(set)), maps.Keys(set))
+	slices.Sort(names)
+	return names
 }
 
 // LabelNames lists the stream labels of the matching lines, and detected_level,
@@ -159,9 +172,10 @@ type DetectedField struct {
 	Cardinality int    `json:"cardinality"`
 }
 
-// DetectedFields lists the structured metadata of the matching lines with the
+// DetectedFields lists structured metadata and JSON or logfmt fields with the
 // type its values look like, as Loki's field detection does.
 func DetectedFields(ctx context.Context, req MetadataRequest) ([]DetectedField, error) {
+	req.detectFields = true
 	lines, err := req.sample(ctx)
 	if err != nil {
 		return nil, err
@@ -169,7 +183,7 @@ func DetectedFields(ctx context.Context, req MetadataRequest) ([]DetectedField, 
 	values := map[string]map[string]bool{}
 	for _, l := range lines {
 		for name, e := range l.m {
-			if e.cat != catMeta {
+			if e.cat == catStream || reservedLabel(name) {
 				continue
 			}
 			if values[name] == nil {
@@ -179,18 +193,10 @@ func DetectedFields(ctx context.Context, req MetadataRequest) ([]DetectedField, 
 		}
 	}
 	fields := make([]DetectedField, 0, len(values))
-	for _, name := range sortedNames(mapKeys(values)) {
+	for _, name := range slices.Sorted(maps.Keys(values)) {
 		fields = append(fields, DetectedField{Label: name, Type: fieldType(values[name]), Cardinality: len(values[name])})
 	}
 	return fields, nil
-}
-
-func mapKeys[V any](m map[string]V) map[string]bool {
-	out := make(map[string]bool, len(m))
-	for k := range m {
-		out[k] = true
-	}
-	return out
 }
 
 func fieldType(values map[string]bool) string {
@@ -231,29 +237,26 @@ type IndexStats struct {
 func EstimateStats(ctx context.Context, req MetadataRequest) (IndexStats, error) {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	store := req.Store
-	if store == nil {
-		store = DefaultStore
-	}
 	span := req.End.Sub(req.Start).Nanoseconds()
 	if span <= 0 {
 		return IndexStats{}, nil
 	}
 	var stats IndexStats
 	services := map[string]bool{}
-	for _, matchers := range req.selectors() {
+	q := shared.LogQLCount{Origin: req.Start.Add(-time.Nanosecond), BucketNs: span, GroupBy: []shared.LogQLField{{Kind: shared.LogQLService}}}
+	q.ProjectId, q.After, q.Until = req.ProjectId, q.Origin, req.End.Add(-time.Nanosecond)
+	for _, matchers := range req.Selectors {
 		p := planFor(&LogExpr{Matchers: matchers})
-		q := shared.LogQLCount{LogQLFilter: p.filter(), Origin: req.Start, BucketNs: span, GroupBy: []shared.LogQLField{{Kind: shared.LogQLService}}}
-		q.ProjectId, q.After, q.Until = req.ProjectId, req.Start, req.End
-		rows, err := store.CountLogs(ctx, q)
-		if err != nil {
-			return IndexStats{}, storageFailed(ctx, err)
-		}
-		for _, row := range rows {
-			stats.Entries += row.Count
-			stats.Bytes += row.Bytes
-			services[row.Values[0]] = true
-		}
+		q.Alternatives = append(q.Alternatives, p.conditions)
+	}
+	rows, err := telemetry.LogRecordRepository.CountLogQL(ctx, q)
+	if err != nil {
+		return IndexStats{}, storageFailed(ctx, err)
+	}
+	for _, row := range rows {
+		stats.Entries += row.Count
+		stats.Bytes += row.Bytes
+		services[countLabelValue(q.GroupBy[0], row.Values[0])] = true
 	}
 	stats.Streams = int64(len(services))
 	stats.Chunks = stats.Streams

@@ -1,6 +1,8 @@
 package shared
 
 import (
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +41,8 @@ type LogQLFilter struct {
 	After      time.Time
 	Until      time.Time
 	Conditions []LogQLCondition
+	// Alternatives are ORed selector groups for index stats.
+	Alternatives [][]LogQLCondition
 	// LineContains and LineExcludes are case-sensitive substrings of the body.
 	LineContains []string
 	LineExcludes []string
@@ -67,6 +71,7 @@ type LogQLCount struct {
 	Origin   time.Time
 	BucketNs int64
 	GroupBy  []LogQLField
+	Limit    int
 }
 
 type LogQLCountRow struct {
@@ -117,4 +122,119 @@ var LogQLLevelNames = [...]string{
 	LogLevelWarn:    "warn",
 	LogLevelError:   "error",
 	LogLevelFatal:   "critical",
+}
+
+// LogQLWhere adds label and line predicates to the backend's time and project bounds.
+func (f LogQLFilter) LogQLWhere(clauses []string, args []any, field func(LogQLField) string, position string) (string, []any) {
+	conditions := func(conditions []LogQLCondition) string {
+		var terms []string
+		for _, c := range conditions {
+			expr, values := field(c.Field), logqlConditionValues(c)
+			if len(values) == 0 {
+				if !c.Negate {
+					terms = append(terms, "1 = 0")
+				}
+				continue
+			}
+			op := " IN ("
+			if c.Negate {
+				op = " NOT IN ("
+			}
+			terms = append(terms, expr+op+strings.Repeat("?, ", len(values)-1)+"?)")
+			args = append(args, values...)
+		}
+		if len(terms) == 0 {
+			return "1 = 1"
+		}
+		return strings.Join(terms, " AND ")
+	}
+	if len(f.Conditions) > 0 {
+		clauses = append(clauses, conditions(f.Conditions))
+	}
+	if len(f.Alternatives) > 0 {
+		var selectors []string
+		for _, group := range f.Alternatives {
+			selectors = append(selectors, conditions(group))
+		}
+		clauses = append(clauses, "("+strings.Join(selectors, " OR ")+")")
+	}
+	for _, s := range f.LineContains {
+		clauses = append(clauses, position+" > 0")
+		args = append(args, s)
+	}
+	for _, s := range f.LineExcludes {
+		clauses = append(clauses, position+" = 0")
+		args = append(args, s)
+	}
+	return strings.Join(clauses, " AND "), args
+}
+
+func logqlConditionValues(c LogQLCondition) []any {
+	var values []any
+	switch c.Field.Kind {
+	case LogQLService:
+		for _, v := range LogQLServiceValues(c.Values) {
+			values = append(values, v)
+		}
+	case LogQLLevel:
+		for _, code := range LogQLLevelCodes(c.Values) {
+			values = append(values, code)
+		}
+	default:
+		for _, v := range c.Values {
+			values = append(values, v)
+		}
+	}
+	return values
+}
+
+func (q LogQLCount) Groups(expr func(LogQLField) string) string {
+	if len(q.GroupBy) == 0 {
+		return ""
+	}
+	fields := make([]string, len(q.GroupBy))
+	for i, f := range q.GroupBy {
+		fields[i] = expr(f)
+	}
+	return ", " + strings.Join(fields, ", ")
+}
+
+// SQL selects only the columns the pipeline sees.
+func (sel LogQLSelect) SQL(where string) string {
+	query := `SELECT timestamp,trace_id,span_id,severity_text,severity_number,service_name,body,
+  resource_attributes,scope_name,scope_attributes,log_attributes
+  FROM log_records WHERE ` + where
+	switch sel.Order {
+	case LogQLAscending:
+		query += " ORDER BY timestamp, id"
+	case LogQLDescending:
+		query += " ORDER BY timestamp DESC, id DESC"
+	}
+	if sel.Limit > 0 {
+		query += " LIMIT " + strconv.Itoa(sel.Limit)
+	}
+	return query
+}
+
+type countRows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}
+
+func (q LogQLCount) ReadRows(rows countRows) ([]LogQLCountRow, error) {
+	var out []LogQLCountRow
+	for rows.Next() {
+		row := LogQLCountRow{Values: make([]string, len(q.GroupBy))}
+		dest := []any{&row.Bucket}
+		for i := range row.Values {
+			dest = append(dest, &row.Values[i])
+		}
+		dest = append(dest, &row.Count, &row.Bytes)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }

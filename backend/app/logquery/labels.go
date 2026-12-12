@@ -1,7 +1,8 @@
 package logquery
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -116,13 +117,12 @@ func (l *lineLabels) addAttributes(attrs map[string]string, cat category) {
 	if len(attrs) == 0 {
 		return
 	}
-	keys := make([]string, 0, len(attrs))
-	for k := range attrs {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		l.add(escapeLabel(k), attrs[k], cat)
+	for _, k := range slices.Sorted(maps.Keys(attrs)) {
+		name := escapeLabel(k)
+		if reservedLabel(name) {
+			name += "_extracted"
+		}
+		l.add(name, attrs[k], cat)
 	}
 }
 
@@ -144,17 +144,20 @@ func (l *lineLabels) set(name, value string, cat category) {
 	l.m[name] = entry{value, cat}
 }
 
+func reservedLabel(name string) bool {
+	return name == LabelError || name == LabelErrorDetails || name == "__name__"
+}
+
 // setParsed sets a label a parser extracted. One that would overwrite a stream
 // label or structured metadata is named with _extracted instead, as in Loki.
 func (l *lineLabels) setParsed(name, value string) {
-	if e, ok := l.m[name]; ok && e.cat != catParsed {
+	if reservedLabel(name) {
 		name += "_extracted"
 	}
-	if value == "" {
-		delete(l.m, name)
-		return
+	for e, ok := l.m[name]; ok && e.cat != catParsed; e, ok = l.m[name] {
+		name += "_extracted"
 	}
-	l.m[name] = entry{value, catParsed}
+	l.set(name, value, catParsed)
 }
 
 func (l *lineLabels) del(name string) { delete(l.m, name) }
@@ -194,10 +197,6 @@ func (l *lineLabels) labelsOf(keep func(name string, e entry) bool) labels.Label
 
 func (l *lineLabels) ofCategory(cat category) labels.Labels {
 	return l.labelsOf(func(_ string, e entry) bool { return e.cat == cat })
-}
-
-func (l *lineLabels) all() labels.Labels {
-	return l.labelsOf(func(string, entry) bool { return true })
 }
 
 func (l *lineLabels) matches(matchers []*labels.Matcher) bool {

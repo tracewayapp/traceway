@@ -47,19 +47,22 @@ func validLogQLSource(query string) string {
 func queryLogQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryItem, req MetricQueryRequest) (map[string][]models.TimeSeriesPoint, bool, int, string, error) {
 	interval := time.Duration(req.IntervalMinutes) * time.Minute
 	rng := req.To.Sub(req.From)
+	if rng > logquery.MaxRange {
+		return nil, false, http.StatusUnprocessableEntity, "LogQL: the query range exceeds 721 hours", nil
+	}
+	if req.WholeRange {
+		interval = rng
+	}
 	mq, err := logquery.ParseDashboardQuery(q.Query, interval, rng)
 	if err != nil {
 		return nil, false, http.StatusUnprocessableEntity, "LogQL: " + err.Error(), nil
 	}
-	mq.AddFilters(q.TagFilters)
-	lreq := logquery.MetricRequest{ProjectId: projectId, Query: mq, Text: q.Query, Start: req.To, End: req.To}
+	lreq := logquery.MetricRequest{TagFilters: q.TagFilters, ProjectId: projectId, Query: mq, Text: q.Query, Start: req.To, End: req.To}
 	if !req.WholeRange {
 		lreq.Step = interval
-		lreq.Start = truncateUnix(req.From, interval)
-		lreq.End = truncateUnix(req.To, interval)
-		if lreq.End.Before(lreq.Start) {
-			lreq.End = lreq.Start
-		}
+		// LogQL samples look backwards. End at the requested time so the
+		// latest logs appear even before the next aligned chart tick.
+		lreq.Start = req.To.Add(-rng.Truncate(interval))
 	}
 
 	var series map[string][]models.TimeSeriesPoint

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
+	"text/template/parse"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -25,17 +27,46 @@ type templateFuncs struct {
 func newTemplateFuncs() *templateFuncs { return &templateFuncs{} }
 
 func (f *templateFuncs) parse(text string) (*template.Template, error) {
-	return template.New("").Option("missingkey=zero").Funcs(f.funcMap()).Parse(text)
+	t, err := template.New("").Option("missingkey=zero").Funcs(f.funcMap()).Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	// A loop or recursive call can do unbounded work without ever writing.
+	if !boundedActions(t.Tree.Root) {
+		return nil, errors.New("range and template calls are not supported")
+	}
+	return t, nil
+}
+
+func boundedActions(list *parse.ListNode) bool {
+	if list == nil {
+		return true
+	}
+	for _, node := range list.Nodes {
+		switch n := node.(type) {
+		case *parse.RangeNode, *parse.TemplateNode:
+			return false
+		case *parse.IfNode:
+			if !boundedActions(n.List) || !boundedActions(n.ElseList) {
+				return false
+			}
+		case *parse.WithNode:
+			if !boundedActions(n.List) || !boundedActions(n.ElseList) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 const maxPrintfWidth = 1000
 
-var printfStarRe = regexp.MustCompile(`%[-+# 0]*(?:\*|\d*\.\*)`)
+var printfStarRe = regexp.MustCompile(`%[-+# 0.\d]*[\[*]`)
 
 var printfWidthRe = regexp.MustCompile(`%[-+# 0]*(\d*)(?:\.(\d*))?`)
 
 // maxTemplateOutput bounds what one line_format or label_format renders:
-// {{range N}} and printf widths can otherwise ask for gigabytes per line.
+// formatters may expand even a short line many times.
 const maxTemplateOutput = 64 << 10
 
 var errTemplateTooLong = fmt.Errorf("the template renders more than %d bytes", maxTemplateOutput)
@@ -67,7 +98,7 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 
 		"ToLower":    strings.ToLower,
 		"ToUpper":    strings.ToUpper,
-		"Replace":    strings.Replace,
+		"Replace":    boundedReplace,
 		"Trim":       strings.Trim,
 		"TrimLeft":   strings.TrimLeft,
 		"TrimRight":  strings.TrimRight,
@@ -81,15 +112,21 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 		"trimAll":    func(cut, s string) string { return strings.Trim(s, cut) },
 		"trimPrefix": func(prefix, s string) string { return strings.TrimPrefix(s, prefix) },
 		"trimSuffix": func(suffix, s string) string { return strings.TrimSuffix(s, suffix) },
-		"replace":    func(old, new, s string) string { return strings.ReplaceAll(s, old, new) },
+		"replace":    func(old, new, s string) (string, error) { return boundedReplace(s, old, new, -1) },
 		"contains":   func(substr, s string) bool { return strings.Contains(s, substr) },
 		"hasPrefix":  func(prefix, s string) bool { return strings.HasPrefix(s, prefix) },
 		"hasSuffix":  func(suffix, s string) bool { return strings.HasSuffix(s, suffix) },
-		"repeat":     func(n int, s string) string { return strings.Repeat(s, max(0, min(n, 1000))) },
+		"repeat": func(n int, s string) (string, error) {
+			n = max(0, min(n, 1000))
+			if n > 0 && len(s) > maxTemplateOutput/n {
+				return "", errTemplateTooLong
+			}
+			return strings.Repeat(s, n), nil
+		},
 		"trunc":      truncate,
 		"substr":     substr,
-		"indent":     func(n int, s string) string { return indent(n, s) },
-		"nindent":    func(n int, s string) string { return "\n" + indent(n, s) },
+		"indent":     indent,
+		"nindent":    func(n int, s string) (string, error) { v, err := indent(n, s); return "\n" + v, err },
 		"alignLeft":  func(n int, s string) string { return align(n, s, false) },
 		"alignRight": func(n int, s string) string { return align(n, s, true) },
 		"default": func(d any, given ...any) any {
@@ -105,24 +142,14 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 			}
 			return len(re.FindAllStringIndex(s, -1)), nil
 		},
-		"regexReplaceAll": func(expr, s, repl string) (string, error) {
-			re, err := regexp.Compile(expr)
-			if err != nil {
-				return "", err
-			}
-			return re.ReplaceAllString(s, repl), nil
-		},
-		"regexReplaceAllLiteral": func(expr, s, repl string) (string, error) {
-			re, err := regexp.Compile(expr)
-			if err != nil {
-				return "", err
-			}
-			return re.ReplaceAllLiteralString(s, repl), nil
-		},
+		"regexReplaceAll":        boundedRegex(false),
+		"regexReplaceAllLiteral": boundedRegex(true),
+		"print":                  func(args ...any) (string, error) { return boundedString(fmt.Sprint(args...)) },
+		"println":                func(args ...any) (string, error) { return boundedString(fmt.Sprintln(args...)) },
 		// text/template's own printf pads to any width before writing it out.
 		"printf": func(format string, args ...any) (string, error) {
 			if printfStarRe.MatchString(format) {
-				return "", errors.New("printf cannot take its width or precision from an argument")
+				return "", errors.New("printf requires fixed widths and sequential arguments")
 			}
 			for _, m := range printfWidthRe.FindAllStringSubmatch(format, -1) {
 				for _, n := range m[1:] {
@@ -131,11 +158,14 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 					}
 				}
 			}
-			return fmt.Sprintf(format, args...), nil
+			return boundedString(fmt.Sprintf(format, args...))
 		},
-		"urlencode": url.QueryEscape,
+		"html":      func(args ...any) (string, error) { return boundedString(template.HTMLEscaper(args...)) },
+		"js":        func(args ...any) (string, error) { return boundedString(template.JSEscaper(args...)) },
+		"urlquery":  func(args ...any) (string, error) { return boundedString(template.URLQueryEscaper(args...)) },
+		"urlencode": func(s string) (string, error) { return boundedString(url.QueryEscape(s)) },
 		"urldecode": url.QueryUnescape,
-		"b64enc":    func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) },
+		"b64enc":    func(s string) (string, error) { return boundedString(base64.StdEncoding.EncodeToString([]byte(s))) },
 		"b64dec": func(s string) string {
 			out, err := base64.StdEncoding.DecodeString(s)
 			if err != nil {
@@ -146,9 +176,9 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 
 		"int":     toInt,
 		"float64": toFloat,
-		"add":     func(a, b any) int64 { return toInt(a) + toInt(b) },
-		"sub":     func(a, b any) int64 { return toInt(a) - toInt(b) },
-		"mul":     func(a, b any) int64 { return toInt(a) * toInt(b) },
+		"add":     checkedInteger((*big.Int).Add),
+		"sub":     checkedInteger((*big.Int).Sub),
+		"mul":     checkedInteger((*big.Int).Mul),
 		"div": func(a, b any) int64 {
 			if toInt(b) == 0 {
 				return 0
@@ -210,6 +240,59 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 	}
 }
 
+func checkedInteger(op func(*big.Int, *big.Int, *big.Int) *big.Int) func(any, any) (int64, error) {
+	return func(a, b any) (int64, error) {
+		v := op(new(big.Int), big.NewInt(toInt(a)), big.NewInt(toInt(b)))
+		if !v.IsInt64() {
+			return 0, errors.New("integer overflow")
+		}
+		return v.Int64(), nil
+	}
+}
+
+func boundedString(s string) (string, error) {
+	if len(s) > maxTemplateOutput {
+		return "", errTemplateTooLong
+	}
+	return s, nil
+}
+
+func boundedReplace(s, old, repl string, n int) (string, error) {
+	count := strings.Count(s, old)
+	if n >= 0 {
+		count = min(n, count)
+	}
+	if len(s)+count*(len(repl)-len(old)) > maxTemplateOutput {
+		return "", errTemplateTooLong
+	}
+	return strings.Replace(s, old, repl, n), nil
+}
+
+func boundedRegex(literal bool) func(string, string, string) (string, error) {
+	return func(expr, s, repl string) (string, error) {
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			return "", err
+		}
+		// Each capture reference can copy at most the matched bytes.
+		refs := 0
+		if !literal {
+			refs = strings.Count(repl, "$")
+		}
+		size := len(s)
+		for _, m := range re.FindAllStringIndex(s, -1) {
+			size += len(repl) + (refs-1)*(m[1]-m[0])
+			if size > maxTemplateOutput {
+				return "", errTemplateTooLong
+			}
+		}
+		if literal {
+			return re.ReplaceAllLiteralString(s, repl), nil
+		}
+		return re.ReplaceAllString(s, repl), nil
+	}
+}
+
 func titleCase(s string) string {
 	prev := ' '
 	return strings.Map(func(r rune) rune {
@@ -250,9 +333,10 @@ func substr(start, end int, s string) string {
 	return s[start:end]
 }
 
-func indent(n int, s string) string {
+func indent(n int, s string) (string, error) {
 	pad := strings.Repeat(" ", max(0, min(n, 100)))
-	return pad + strings.ReplaceAll(s, "\n", "\n"+pad)
+	v, err := boundedReplace(s, "\n", "\n"+pad, -1)
+	return pad + v, err
 }
 
 func align(n int, s string, right bool) string {

@@ -71,6 +71,7 @@ func testLogQLReads(t *testing.T) {
 	}{
 		{"newest first", shared.LogQLSelect{LogQLFilter: filter(), Order: shared.LogQLDescending, Limit: 2}, "über ok|no service"},
 		{"oldest first", shared.LogQLSelect{LogQLFilter: filter(), Order: shared.LogQLAscending}, "GET /a ok|GET /b failed|slow|no service|über ok"},
+		{"subsecond bounds", shared.LogQLSelect{LogQLFilter: shared.LogQLFilter{ProjectId: projectId, After: base.Add(1500*time.Millisecond - time.Nanosecond), Until: base.Add(2*time.Second - time.Nanosecond)}}, "GET /b failed"},
 		{"after is open", shared.LogQLSelect{LogQLFilter: shared.LogQLFilter{ProjectId: projectId, After: base, Until: base.Add(2 * time.Second)}, Order: shared.LogQLAscending}, "GET /b failed|slow"},
 		{"service", shared.LogQLSelect{LogQLFilter: filter(shared.LogQLCondition{Field: service, Values: []string{"web"}})}, "slow|über ok"},
 		{"unknown service", shared.LogQLSelect{LogQLFilter: filter(shared.LogQLCondition{Field: service, Values: []string{"unknown_service"}})}, "no service"},

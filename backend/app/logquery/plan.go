@@ -68,39 +68,11 @@ func matcherCondition(m *labels.Matcher) (shared.LogQLCondition, bool) {
 	case labels.MatchNotEqual:
 		return shared.LogQLCondition{Field: field, Values: []string{m.Value}, Negate: true}, true
 	}
-	values, ok := literalAlternatives(m.Value)
-	if !ok {
+	values := m.SetMatches()
+	if len(values) == 0 {
 		return shared.LogQLCondition{}, false
 	}
 	return shared.LogQLCondition{Field: field, Values: values, Negate: m.Type == labels.MatchNotRegexp}, true
-}
-
-// literalAlternatives reads a regular expression that only lists literal values,
-// such as api|web or a\.b|c, which is what Grafana sends for a variable holding
-// several values.
-func literalAlternatives(expr string) ([]string, bool) {
-	var values []string
-	var cur strings.Builder
-	for i := 0; i < len(expr); i++ {
-		c := expr[i]
-		switch {
-		case c == '\\' && i+1 < len(expr):
-			next := expr[i+1]
-			if isAlnum(next) {
-				return nil, false
-			}
-			cur.WriteByte(next)
-			i++
-		case c == '|':
-			values = append(values, cur.String())
-			cur.Reset()
-		case strings.IndexByte(`.+*?()[]{}^$`, c) >= 0:
-			return nil, false
-		default:
-			cur.WriteByte(c)
-		}
-	}
-	return append(values, cur.String()), true
 }
 
 // planFor works out what SQL can apply of a log expression: its matchers, and the

@@ -50,11 +50,11 @@ curl -s -H "Authorization: Bearer $TRACEWAY_TOKEN" \
 | `/loki/api/v1/label/<name>/values` | GET | The values of one label, structured metadata included |
 | `/loki/api/v1/series` | GET, POST | The stream label sets of the lines that match `match[]` |
 | `/loki/api/v1/index/stats` | GET, POST | An estimate of the lines and bytes a selector reads |
-| `/loki/api/v1/detected_fields` | GET | The structured metadata of the lines, with the type and number of values of each |
+| `/loki/api/v1/detected_fields` | GET | Structured metadata and fields from JSON and logfmt lines, with types and distinct value counts |
 | `/loki/api/v1/status/buildinfo` | GET | The Loki version the API follows (3.4.0) |
 | `/loki/api/v1/patterns`, `/detected_labels`, `/index/volume`, `/index/volume_range` | GET | Always empty: they serve Logs Drilldown |
 
-`query_range` takes `query`, `start` and `end` (default: the last hour), `step` for a metric query (default: about 250 points over the range), and for a log query `limit` (default 100, at most 5,000) and `direction` (`backward`, newest first, by default, or `forward`). A time can be nanoseconds or seconds since the epoch, with or without a fraction, or RFC 3339. A log query is refused by `/query`, as in Loki 3: run it as a range query. The label endpoints take `start`, `end` or `since`, and look at the last 6 hours when the request has none.
+`query_range` takes `query`, `start` and `end` (default: the last hour), `step` for a metric query (default: about 250 points over the range), and for a log query `limit` (default 100, at most 5,000) and `direction` (`backward`, newest first, by default, or `forward`). When you omit `start`, `since=2h` selects the two hours before `end`. For log queries, `interval=1m` leaves at least one minute between returned entries in the selected direction. Times can be integer nanoseconds, seconds with up to nine fractional digits, or RFC 3339 timestamps. A log query is refused by `/query`, as in Loki 3: run it as a range query. The label endpoints take `start`, `end` or `since`, and look at the last 6 hours when the request has none.
 
 Pushing logs, rules, alerts and `/tail` are not part of the API: Traceway receives logs over [OpenTelemetry](/client/otel/logs) and alerts with its own [rules](/learn/alerts).
 
@@ -139,7 +139,9 @@ Join comparisons with `and`, a comma or a space, or with `or`, and group them wi
 {service_name="api"} | json | line_format "{{.method}} {{.path}} {{.status}} in {{.duration}}"
 ```
 
-Besides Go's own actions and functions (`if`, `eq`, `printf`, `len`, ...), templates can call:
+Templates support `if`, `with`, `eq`, `len` and `printf` with fixed widths and sequential arguments. Output is limited to 64 KiB. Loops and calls to other templates are disabled.
+
+The following functions are available.
 
 - `__line__` and `__timestamp__`, the line and its time.
 - Text: `lower`, `upper`, `title`, `trim`, `trimAll`, `trimPrefix`, `trimSuffix`, `replace`, `contains`, `hasPrefix`, `hasSuffix`, `repeat`, `trunc`, `substr`, `indent`, `nindent`, `alignLeft`, `alignRight`, `default`, `count`, `regexReplaceAll`, `regexReplaceAllLiteral`, and Go's `ToLower`, `ToUpper`, `Replace`, `Trim`, `TrimLeft`, `TrimRight`, `TrimPrefix`, `TrimSuffix`, `TrimSpace`.
@@ -161,11 +163,13 @@ A stage that fails on a line does not drop it. It sets the label `__error__` to 
 | `TemplateFormatErr` | A `line_format` or `label_format` template that fails |
 | `SampleExtractionErr` | `unwrap` of a label that is missing or not a number |
 
-In a log query, add `| __error__=""` to skip such lines, or `| __error__!=""` to find them. In a metric query, a line that still carries `__error__` when it is counted fails the whole query, so a metric query over a parser filters it, as in `| json | __error__=""`, or drops it with `| drop __error__, __error_details__`.
+In a log query, add `| __error__=""` to skip such lines, or `| __error__!=""` to find them. In a metric query, a line that still carries `__error__` when it is counted fails the whole query, so use `| json | __error__=""` to skip malformed lines. To keep counting them, remove the error labels with `| drop __error__, __error_details__`.
 
 ## Metric queries
 
-A metric query turns lines into numbers with a range aggregation over a log query and a range, such as `count_over_time({service_name="api"}[5m])`. These count lines:
+A metric query turns lines into numbers with a range aggregation over a log query and a range, such as `count_over_time({service_name="api"}[5m])`. Each window includes the sample time and excludes the exact start of the window. For example, a five-minute count at 10:05 includes lines after 10:00 through 10:05.
+
+These functions count lines.
 
 | Function | Value at each point |
 | --- | --- |
@@ -288,9 +292,9 @@ In the dashboard's JSON, the source is:
 { "type": "logql", "query": "sum by (detected_level) (count_over_time({service_name=\"api\"} |= \"timeout\" [$__auto]))" }
 ```
 
-The instance filter of the Dashboards page selects the logs of that service (`service_name`), and the filters of a [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) are added to every stream selector as label matchers. As for a PromQL widget, the query of a shared dashboard's LogQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.
+The instance filter of the Dashboards page selects the logs of that service (`service_name`), and [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) filters apply to every stream before the pipeline runs. Use `server_name` for the service and the original OpenTelemetry key for any other filter. For example, `account.id` and `account_id` are distinct filters. If the same key has conflicting values across the resource, log and scope, Traceway excludes the line. As for a PromQL widget, the query of a shared dashboard's LogQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.
 
-[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps every Loki metric query as a LogQL source. A Loki log query, such as the one behind a **Logs** panel, has no number to chart, so the import skips it and says so.
+[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps supported Loki metric queries as LogQL sources. The importer skips selectors that depend on custom Grafana variables and reports them. A Loki log query, such as the one behind a **Logs** panel, has no number to chart, so the import skips it and says so.
 
 ## Who can query
 

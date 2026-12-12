@@ -99,6 +99,9 @@ func lex(input string) ([]token, error) {
 				}
 				i++
 			}
+			if strings.HasPrefix(input[i:], "µs") || strings.HasPrefix(input[i:], "μs") {
+				i += len("µs")
+			}
 			tokens = append(tokens, token{kind: tokNumber, text: input[start:i], pos: start, end: i})
 		case c == '_' || c < utf8.RuneSelf && unicode.IsLetter(rune(c)):
 			start := i

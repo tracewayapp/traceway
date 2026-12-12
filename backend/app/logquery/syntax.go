@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -174,7 +175,6 @@ var rangeFuncs = map[string]bool{
 var unwrapOptional = map[string]bool{"rate": true, "absent_over_time": true}
 
 type parser struct {
-	input  string
 	tokens []token
 	i      int
 	// inRange allows unwrap, which only a range aggregation reads.
@@ -230,7 +230,11 @@ func ParseLogExpr(query string) (*LogExpr, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &parser{input: query, tokens: tokens}
+	return parseLogTokens(tokens)
+}
+
+func parseLogTokens(tokens []token) (*LogExpr, error) {
+	p := &parser{tokens: tokens}
 	expr, err := p.parseLogExprParens()
 	if err != nil {
 		return nil, err
@@ -251,6 +255,9 @@ func ParseSelector(query string) ([]*labels.Matcher, error) {
 	expr, err := ParseLogExpr(query)
 	if err != nil {
 		return nil, err
+	}
+	if len(expr.Stages) > 0 {
+		return nil, fmt.Errorf("expected a stream selector without a pipeline")
 	}
 	return expr.Matchers, nil
 }
@@ -606,7 +613,7 @@ func (p *parser) parseLabelFormat() (*LabelFormatStage, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !validLabelName(dst.text) {
+		if !validLabelName(dst.text) || reservedLabel(dst.text) {
 			return nil, errAt(dst.pos, "invalid label name %q", dst.text)
 		}
 		if seen[dst.text] {
@@ -917,9 +924,14 @@ func (p *parser) parseGrouping() (*Grouping, error) {
 		if t.kind != tokIdent && t.kind != tokString {
 			return nil, errAt(t.pos, "expected a label name, found %s", t)
 		}
+		if slices.Contains(g.Labels, t.text) {
+			return nil, errAt(t.pos, "duplicate grouping label %q", t.text)
+		}
 		g.Labels = append(g.Labels, t.text)
-		if p.peek().is(",") {
-			p.next()
+		if !p.peek().is(")") {
+			if _, err := p.expect(","); err != nil {
+				return nil, err
+			}
 		}
 	}
 	p.next()
@@ -939,8 +951,8 @@ func (a *RangeAgg) validate(pos int) error {
 	case a.Func == "quantile_over_time" && (a.Param < 0 || a.Param > 1 || math.IsNaN(a.Param)):
 		return errAt(pos, "the quantile must be between 0 and 1")
 	}
-	if a.Range+a.Offset.Abs() > MaxRange {
-		return errAt(pos, "the range and offset of %s reach back %s; a query may read at most %s", a.Func, a.Range+a.Offset.Abs(), MaxRange)
+	if a.Range > MaxRange-a.Offset.Abs() {
+		return errAt(pos, "the range and offset of %s exceed the limit; a query may read at most %s", a.Func, MaxRange)
 	}
 	if a.Grouping != nil && a.Expr.Unwrap == nil && a.Func != "absent_over_time" {
 		return errAt(pos, "grouping is only allowed on range aggregations of unwrapped values; group with sum by (...) instead")

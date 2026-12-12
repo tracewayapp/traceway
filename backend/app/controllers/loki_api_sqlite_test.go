@@ -279,6 +279,12 @@ func TestLokiLabelEndpoints(t *testing.T) {
 }
 
 func TestParseLokiTime(t *testing.T) {
+	if got, err := parseLokiTime("1772359200.000000001", time.Time{}); err != nil || got.Nanosecond() != 1 {
+		t.Errorf("fractional timestamp: %s %v", got, err)
+	}
+	if _, err := parseLokiTime("3000-01-01T00:00:00Z", time.Time{}); err == nil {
+		t.Error("accepted a timestamp outside int64 nanoseconds")
+	}
 	want := time.Date(2026, 3, 1, 10, 0, 0, 500_000_000, time.UTC)
 	for _, value := range []string{"1772359200500000000", "1772359200.5", "2026-03-01T10:00:00.5Z"} {
 		got, err := parseLokiTime(value, time.Time{})
@@ -314,14 +320,16 @@ func TestLogQLWidgetSource(t *testing.T) {
 	if res.Results[0].Name != query["query"] || len(errors) == 0 || len(infos) == 0 {
 		t.Fatalf("%s", body)
 	}
-	// The last full ten minutes hold 60 api lines, 10 of them errors.
-	if last := errors[len(errors)-1]; last.Value != 10 {
+	// Errors fall on minute boundaries, from now-30m through now-1m.
+	// The last (now-10m, now] window excludes the one exactly at now-10m.
+	if last := errors[len(errors)-1]; last.Value != 9 || !last.Timestamp.Equal(now) {
 		t.Fatalf("errors %v", errors)
 	}
 
+	// The error exactly at now-30m is outside the open left edge.
 	status, body = post(map[string]any{"queries": []any{query}, "from": now.Add(-30 * time.Minute), "to": now, "wholeRange": true})
 	decodeLoki(t, status, body, &res)
-	if v := res.Results[0].Series[`{detected_level="error"}`]; len(v) != 1 || v[0].Value != 30 {
+	if v := res.Results[0].Series[`{detected_level="error"}`]; len(v) != 1 || v[0].Value != 29 {
 		t.Fatalf("whole range: %s", body)
 	}
 
@@ -369,5 +377,45 @@ func TestLokiCategorizedStreamsReadAsGrafanaReadsThem(t *testing.T) {
 		if len(v) != 3 || string(v[2]) != "{}" {
 			t.Fatalf("a line without labels must still have {} as its third element: %s", body)
 		}
+	}
+}
+
+func TestLokiIntervalAndMetadata(t *testing.T) {
+	router, id, end := setupLokiAPI(t)
+	params := url.Values{"since": {"4m"}, "end": {end.Format(time.RFC3339)}, "query": {`{service_name="api"}`}, "interval": {"1m"}, "limit": {"3"}, "direction": {"forward"}}
+	status, body := lokiGet(t, router, id, "/query_range", params, "X-Loki-Response-Encoding-Flags", "categorize-labels")
+	var result struct {
+		Data struct{ Result []struct{ Values [][]any } }
+	}
+	decodeLoki(t, status, body, &result)
+	if len(result.Data.Result) != 1 || len(result.Data.Result[0].Values) != 3 {
+		t.Fatal(body)
+	}
+	for i, v := range result.Data.Result[0].Values {
+		if v[0] != strconv.FormatInt(end.Add(time.Duration(i-4)*time.Minute).UnixNano(), 10) {
+			t.Fatalf("interval: %v", v)
+		}
+	}
+	params.Add("query", `{service_name=~"api|worker"}`)
+	status, body = lokiGet(t, router, id, "/index/stats", params)
+	var stats struct{ Entries int }
+	decodeLoki(t, status, body, &stats)
+	if stats.Entries != 28 {
+		t.Fatalf("overlapping selectors: %s", body)
+	}
+	params.Set("query", `{service_name="api"}`)
+	status, body = lokiGet(t, router, id, "/detected_fields", params)
+	if status != 200 || !strings.Contains(body, `"label":"status"`) || !strings.Contains(body, `"label":"took"`) {
+		t.Fatal(body)
+	}
+	params.Set("query", `{service_name="api"} |= "ignored"`)
+	if status, _ := lokiGet(t, router, id, "/labels", params); status != 400 {
+		t.Fatalf("selector with pipeline: %d", status)
+	}
+	params.Set("query", `vector(1)`)
+	params.Set("since", "12s")
+	params.Set("step", "0.0015")
+	if status, _ := lokiGet(t, router, id, "/query_range", params); status != 400 {
+		t.Fatalf("point limit: %d", status)
 	}
 }

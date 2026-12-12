@@ -8,12 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 )
 
@@ -37,8 +38,8 @@ var (
 	// maxSeries bounds the series a range aggregation produces before the query
 	// around it aggregates them.
 	maxSeries = 50_000
-	// maxCountCells bounds the buckets times groups a counted aggregation reads.
-	maxCountCells = 5_000_000
+	// Fall back to streaming when SQL would materialize too many rows.
+	maxCountCells = 100_000
 	// maxPoints bounds the samples all range aggregations of a query produce, as
 	// the engine bounds what it evaluates.
 	maxPoints = engineMaxSamples
@@ -105,7 +106,7 @@ func Parse(query string) (*Query, error) {
 		first++
 	}
 	if tokens[first].is("{") {
-		expr, err := ParseLogExpr(query)
+		expr, err := parseLogTokens(tokens)
 		if err != nil {
 			return nil, badData(err)
 		}
@@ -125,8 +126,12 @@ type Stats struct {
 }
 
 func (s *Stats) read(r *models.LogRecord) error {
-	s.LinesRead++
-	s.BytesRead += int64(len(r.Body))
+	return s.add(1, int64(len(r.Body)))
+}
+
+func (s *Stats) add(lines, bytes int64) error {
+	s.LinesRead += lines
+	s.BytesRead += bytes
 	if s.LinesRead > int64(maxLinesRead) {
 		return execution("the query would read more than %d log lines; shorten the range or narrow the stream selector", maxLinesRead)
 	}
@@ -134,13 +139,13 @@ func (s *Stats) read(r *models.LogRecord) error {
 }
 
 type LogsRequest struct {
+	Interval  time.Duration
 	ProjectId uuid.UUID
 	Expr      *LogExpr
 	// Start is inclusive and End exclusive, as in Loki.
 	Start, End time.Time
 	Limit      int
 	Forward    bool
-	Store      Store
 }
 
 // Entry is one line of a log query's result with its labels by kind.
@@ -168,10 +173,6 @@ func RunLogs(ctx context.Context, req LogsRequest) (*LogsResult, error) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	store := req.Store
-	if store == nil {
-		store = DefaultStore
-	}
 	if req.Limit <= 0 {
 		req.Limit = DefaultLimit
 	}
@@ -197,13 +198,16 @@ func RunLogs(ctx context.Context, req LogsRequest) (*LogsResult, error) {
 		}
 		sel.ProjectId = req.ProjectId
 		sel.After, sel.Until = lo.Add(-time.Nanosecond), hi.Add(-time.Nanosecond)
-		if p.exact {
+		if p.exact && req.Interval == 0 {
 			sel.Limit = req.Limit - len(res.Entries)
 		}
 		errDone := errors.New("done")
-		err := store.StreamLogs(ctx, sel, func(r *models.LogRecord) error {
+		err := telemetry.LogRecordRepository.StreamLogQL(ctx, sel, func(r *models.LogRecord) error {
 			if err := res.Stats.read(r); err != nil {
 				return err
+			}
+			if n := len(res.Entries); req.Interval > 0 && n > 0 && r.Timestamp.Sub(res.Entries[n-1].Time).Abs() < req.Interval {
+				return nil
 			}
 			l := recordLabels(r)
 			if !l.matches(req.Expr.Matchers) {
@@ -229,6 +233,9 @@ func RunLogs(ctx context.Context, req LogsRequest) (*LogsResult, error) {
 		}
 		window *= 4
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, storageFailed(ctx, err)
+	}
 	res.Stats.Duration = time.Since(started)
 	return res, nil
 }
@@ -245,14 +252,4 @@ func maxTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
-}
-
-// sortedNames returns a set's names in order.
-func sortedNames(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for name := range set {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }

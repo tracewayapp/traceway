@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -72,7 +74,8 @@ func (s *ParserStage) json(line string, l *lineLabels) {
 // flattenJSON adds every scalar of a JSON object as a label, nested keys joined
 // with underscores; arrays are skipped, as Loki does.
 func flattenJSON(prefix string, obj map[string]any, l *lineLabels) {
-	for k, v := range obj {
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
+		v := obj[k]
 		name := escapeLabel(k)
 		if prefix != "" {
 			name = prefix + "_" + name
@@ -118,20 +121,21 @@ func parseJSONPath(expr string) ([]jsonPathPart, error) {
 		case '.':
 			i++
 		case '[':
+			if i+1 < len(expr) && expr[i+1] == '"' {
+				end, key, err := lexQuoted(expr, i+1)
+				if err != nil || end >= len(expr) || expr[end] != ']' {
+					return nil, errors.New("invalid quoted key")
+				}
+				parts = append(parts, jsonPathPart{key: key})
+				i = end + 1
+				continue
+			}
 			end := strings.IndexByte(expr[i:], ']')
 			if end < 0 {
 				return nil, errors.New("unclosed [")
 			}
 			inner := expr[i+1 : i+end]
 			i += end + 1
-			if strings.HasPrefix(inner, `"`) {
-				key, err := strconv.Unquote(inner)
-				if err != nil {
-					return nil, fmt.Errorf("invalid key %s", inner)
-				}
-				parts = append(parts, jsonPathPart{key: key})
-				continue
-			}
 			n, err := strconv.Atoi(inner)
 			if err != nil || n < 0 {
 				return nil, fmt.Errorf("invalid index [%s]", inner)
@@ -181,7 +185,8 @@ func unpack(line string, l *lineLabels) string {
 		l.setErr(errJSON, err.Error())
 		return line
 	}
-	for k, v := range obj {
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
+		v := obj[k]
 		s, ok := v.(string)
 		if !ok {
 			continue
@@ -201,9 +206,6 @@ func (s *ParserStage) logfmt(line string, l *lineLabels) {
 	pairs, err := parseLogfmt(line, s.Strict)
 	if err != nil {
 		l.setErr(errLogfmt, err.Error())
-		if s.Strict {
-			return
-		}
 	}
 	if len(s.Params) == 0 {
 		for _, p := range pairs {
@@ -229,14 +231,14 @@ func parseLogfmt(line string, strict bool) ([]logfmtPair, error) {
 	var pairs []logfmtPair
 	i := 0
 	for i < len(line) {
-		for i < len(line) && line[i] == ' ' {
+		for i < len(line) && line[i] <= ' ' {
 			i++
 		}
 		if i >= len(line) {
 			break
 		}
 		start := i
-		for i < len(line) && line[i] != '=' && line[i] != ' ' && line[i] != '"' {
+		for i < len(line) && line[i] != '=' && line[i] > ' ' && line[i] != '"' {
 			i++
 		}
 		key := line[start:i]
@@ -244,12 +246,12 @@ func parseLogfmt(line string, strict bool) ([]logfmtPair, error) {
 			if strict {
 				return pairs, fmt.Errorf("unexpected character at position %d", i)
 			}
-			for i < len(line) && line[i] != ' ' {
+			for i < len(line) && line[i] > ' ' {
 				i++
 			}
 			continue
 		}
-		if i >= len(line) || line[i] == ' ' {
+		if i >= len(line) || line[i] <= ' ' {
 			pairs = append(pairs, logfmtPair{key: key})
 			continue
 		}
@@ -266,19 +268,21 @@ func parseLogfmt(line string, strict bool) ([]logfmtPair, error) {
 				if strict {
 					return pairs, fmt.Errorf("unterminated quoted value for %s", key)
 				}
-				pairs = append(pairs, logfmtPair{key: key, value: line[i+1:]})
 				break
 			}
 			value, err := strconv.Unquote(line[i : end+1])
+			i = end + 1
 			if err != nil {
-				value = line[i+1 : end]
+				if strict {
+					return pairs, fmt.Errorf("invalid quoted value for %s: %w", key, err)
+				}
+				continue
 			}
 			pairs = append(pairs, logfmtPair{key: key, value: value})
-			i = end + 1
 			continue
 		}
 		vstart := i
-		for i < len(line) && line[i] != ' ' {
+		for i < len(line) && line[i] > ' ' {
 			i++
 		}
 		pairs = append(pairs, logfmtPair{key: key, value: line[vstart:i]})

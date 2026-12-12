@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,15 +15,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/prometheus/common/model"
-	"github.com/prometheus/prometheus/model/histogram"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
 	promparser "github.com/prometheus/prometheus/promql/parser"
 	"github.com/prometheus/prometheus/storage"
-	"github.com/prometheus/prometheus/tsdb/chunkenc"
-	"github.com/prometheus/prometheus/tsdb/chunks"
 	"github.com/prometheus/prometheus/util/annotations"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 )
 
@@ -51,13 +50,16 @@ func parseMetric(query string, tokens []token) (*MetricQuery, error) {
 		if t.is("{") {
 			return nil, errAt(t.pos, "a stream selector can only appear in a log query or inside a range aggregation such as count_over_time({...}[5m])")
 		}
-		if t.kind != tokIdent || !tokens[i+1].is("(") {
+		if t.kind != tokIdent {
 			continue
 		}
-		if _, ok := rangeFuncs[t.text]; !ok {
+		if placeholderRe.MatchString(t.text) {
+			return nil, errAt(t.pos, "reserved selector name")
+		}
+		if _, ok := rangeFuncs[t.text]; !ok || !tokens[i+1].is("(") {
 			continue
 		}
-		p := &parser{input: query, tokens: tokens, i: i + 1}
+		p := &parser{tokens: tokens, i: i + 1}
 		agg, err := p.parseRangeAgg(t)
 		if err != nil {
 			return nil, err
@@ -77,6 +79,9 @@ func parseMetric(query string, tokens []token) (*MetricQuery, error) {
 		}
 		return nil, fmt.Errorf("%v (in the query with its range aggregations read as %s)", err, rewritten.String())
 	}
+	if expr.Type() != promparser.ValueTypeVector && expr.Type() != promparser.ValueTypeScalar {
+		return nil, errors.New("a metric query must return numbers")
+	}
 	if err := validateMetric(expr); err != nil {
 		return nil, err
 	}
@@ -91,6 +96,15 @@ func validateMetric(expr promparser.Expr) error {
 			return err
 		}
 		switch n := node.(type) {
+		case *promparser.AggregateExpr:
+			seen := map[string]bool{}
+			for _, name := range n.Grouping {
+				if seen[name] {
+					err = fmt.Errorf("duplicate grouping label %q", name)
+					break
+				}
+				seen[name] = true
+			}
 		case *promparser.VectorSelector:
 			if !placeholderRe.MatchString(n.Name) || len(n.LabelMatchers) != 1 {
 				err = fmt.Errorf("%s is not a LogQL expression; select logs with a range aggregation such as count_over_time({service_name=\"api\"}[5m])", n.String())
@@ -164,15 +178,15 @@ func metricHints(expr promparser.Expr) hints {
 }
 
 type MetricRequest struct {
-	ProjectId uuid.UUID
-	Query     *MetricQuery
+	TagFilters map[string]string
+	ProjectId  uuid.UUID
+	Query      *MetricQuery
 	// The text of the query, for the positions of warnings.
 	Text       string
 	Start, End time.Time
 	// Step is the evaluation interval of a range query. Zero asks for an instant
 	// query at End.
-	Step  time.Duration
-	Store Store
+	Step time.Duration
 }
 
 type MetricResult struct {
@@ -208,22 +222,21 @@ func RunMetric(ctx context.Context, req MetricRequest, consume func(MetricResult
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	store := req.Store
-	if store == nil {
-		store = DefaultStore
-	}
 	startMs, endMs, stepMs := req.Start.UnixMilli(), req.End.UnixMilli(), req.Step.Milliseconds()
 	if req.Step == 0 {
 		startMs = endMs
 	}
+	if req.Step != 0 && (stepMs < 1 || req.End.Before(req.Start) || req.End.Sub(req.Start) > MaxRange) {
+		return badData(errors.New("invalid LogQL time range or step"))
+	}
+	if stepMs > 0 && (endMs-startMs)/stepMs >= MaxPointsPerSeries {
+		return badData(fmt.Errorf("exceeded maximum resolution of %d points per timeseries", MaxPointsPerSeries))
+	}
 	var times []int64
 	for t := startMs; t <= endMs; t += max(stepMs, 1) {
 		times = append(times, t)
-		if stepMs == 0 {
-			break
-		}
 	}
-	ev := &evaluator{projectId: req.ProjectId, store: store, times: times, hints: metricHints(req.Query.Expr)}
+	ev := &evaluator{filters: req.TagFilters, projectId: req.ProjectId, times: times, hints: metricHints(req.Query.Expr)}
 	q := &queryable{series: map[string][]storage.Series{}}
 	for i, agg := range req.Query.Aggs {
 		series, err := ev.evalRangeAgg(ctx, i, agg)
@@ -279,8 +292,8 @@ func dropPlaceholderNames(v promparser.Value) promparser.Value {
 }
 
 type evaluator struct {
+	filters   map[string]string
 	projectId uuid.UUID
-	store     Store
 	// times are the evaluation times in milliseconds.
 	times []int64
 	hints hints
@@ -308,11 +321,25 @@ type aggSeries struct {
 }
 
 func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) ([]storage.Series, error) {
-	rangeNs, offsetNs := agg.Range.Nanoseconds(), agg.Offset.Nanoseconds()
-	after := time.Unix(0, ev.times[0]*int64(time.Millisecond)-offsetNs-rangeNs).UTC()
-	until := time.Unix(0, ev.times[len(ev.times)-1]*int64(time.Millisecond)-offsetNs).UTC()
+	after := time.UnixMilli(ev.times[0]).Add(-agg.Offset - agg.Range).UTC()
+	until := time.UnixMilli(ev.times[len(ev.times)-1]).Add(-agg.Offset).UTC()
+	if !time.Unix(0, after.UnixNano()).Equal(after) || !time.Unix(0, until.UnixNano()).Equal(until) {
+		return nil, badData(errors.New("the log window is outside the nanosecond timestamp range"))
+	}
 	p := planFor(agg.Expr)
-	if keep, ok := ev.hints.sumBy[idx]; ok && countInSQL && p.exact && agg.Grouping == nil {
+	for key, value := range ev.filters {
+		// Only service_name can be counted without inspecting the original maps.
+		if key == "server_name" && value != "" && value != shared.LogQLUnknownService {
+			p.conditions = append(p.conditions, shared.LogQLCondition{Field: shared.LogQLField{Kind: shared.LogQLService}, Values: []string{value}})
+		} else {
+			p.exact = false
+		}
+	}
+	var step time.Duration
+	if len(ev.times) > 1 {
+		step = time.Duration(ev.times[1]-ev.times[0]) * time.Millisecond
+	}
+	if keep, ok := ev.hints.sumBy[idx]; ok && countInSQL && p.exact && agg.Grouping == nil && step <= agg.Range {
 		if fields, ok := countFields(agg.Func, keep); ok {
 			if series, ok, err := ev.countRangeAgg(ctx, idx, agg, p, keep, fields, after); ok || err != nil {
 				return series, err
@@ -322,12 +349,19 @@ func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) (
 
 	sel := shared.LogQLSelect{LogQLFilter: p.filter()}
 	sel.ProjectId, sel.After, sel.Until = ev.projectId, after, until
-	byKey := map[uint64][]*aggSeries{}
-	var all []*aggSeries
+	groups := map[string]*aggSeries{}
 	var absentTimes []int64
-	err := ev.store.StreamLogs(ctx, sel, func(r *models.LogRecord) error {
+	err := telemetry.LogRecordRepository.StreamLogQL(ctx, sel, func(r *models.LogRecord) error {
 		if err := ev.stats.read(r); err != nil {
 			return err
+		}
+		// When the step exceeds the range, lines in the gaps must not
+		// contribute series or pipeline errors.
+		if step > agg.Range && (r.Timestamp.Sub(after)-1)%step >= agg.Range {
+			return nil
+		}
+		if !matchesTags(r, ev.filters) {
+			return nil
 		}
 		l := recordLabels(r)
 		if !l.matches(agg.Expr.Matchers) {
@@ -340,12 +374,13 @@ func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) (
 		value := 1.0
 		switch {
 		case agg.Expr.Unwrap != nil:
-			value, _ = agg.Expr.Unwrap.unwrap(l)
+			value = agg.Expr.Unwrap.unwrap(l)
 			for _, f := range agg.Expr.PostUnwrap {
 				if !evalLabelFilter(f.Expr, l) {
 					return nil
 				}
 			}
+			l.del(agg.Expr.Unwrap.Label)
 		case agg.Func == "bytes_over_time" || agg.Func == "bytes_rate":
 			value = float64(len(line))
 		}
@@ -358,40 +393,45 @@ func (ev *evaluator) evalRangeAgg(ctx context.Context, idx int, agg *RangeAgg) (
 			return nil
 		}
 		lbls := ev.seriesLabels(idx, agg, l)
-		h := lbls.Hash()
-		var s *aggSeries
-		for _, candidate := range byKey[h] {
-			if labels.Equal(candidate.labels, lbls) {
-				s = candidate
-				break
-			}
-		}
-		if s == nil {
-			if len(all) >= maxSeries {
-				return execution("the range aggregation %s produces more than %d series; aggregate it, as in sum by (service_name) (...)", agg.Func, maxSeries)
-			}
-			s = &aggSeries{labels: lbls}
-			byKey[h] = append(byKey[h], s)
-			all = append(all, s)
-		}
-		s.samples = append(s.samples, sample{ts, value})
-		return nil
+		return addSample(groups, lbls, sample{ts, value})
 	})
 	if err != nil {
 		return nil, err
 	}
 	if agg.Func == "absent_over_time" {
-		return ev.absent(idx, agg, absentTimes), nil
+		return ev.absent(idx, agg, absentTimes)
 	}
-	out := make([]storage.Series, 0, len(all))
-	for _, s := range all {
-		sort.Slice(s.samples, func(i, j int) bool { return s.samples[i].ts < s.samples[j].ts })
-		points := ev.windows(ctx, agg, s.samples)
+	return ev.evaluateGroups(ctx, idx, agg, groups)
+}
+
+func addSample(groups map[string]*aggSeries, lbls labels.Labels, point sample) error {
+	key := string(lbls.Bytes(nil))
+	g := groups[key]
+	if g == nil {
+		g = &aggSeries{labels: lbls}
+		groups[key] = g
+	}
+	g.samples = append(g.samples, point)
+	if len(groups) > maxSeries {
+		return execution("the range aggregation produces more than %d series; aggregate it with sum by (service_name)", maxSeries)
+	}
+	return nil
+}
+
+func (ev *evaluator) evaluateGroups(ctx context.Context, idx int, agg *RangeAgg, groups map[string]*aggSeries) ([]storage.Series, error) {
+	out := make([]storage.Series, 0, len(groups))
+	for _, g := range groups {
+		samples := g.samples
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		sort.Slice(samples, func(i, j int) bool { return samples[i].ts < samples[j].ts })
+		points := ev.windows(ctx, agg, samples)
 		if err := ev.addPoints(len(points)); err != nil {
 			return nil, err
 		}
 		if len(points) > 0 {
-			out = append(out, newSeries(withName(s.labels, idx), points))
+			out = append(out, newSeries(withName(g.labels, idx), points))
 		}
 	}
 	return out, ctx.Err()
@@ -408,7 +448,7 @@ func (ev *evaluator) seriesLabels(idx int, agg *RangeAgg, l *lineLabels) labels.
 		return pick(l, keep)
 	}
 	return l.labelsOf(func(name string, e entry) bool {
-		if agg.Grouping != nil && contains(agg.Grouping.Labels, name) {
+		if agg.Grouping != nil && slices.Contains(agg.Grouping.Labels, name) {
 			return false
 		}
 		return e.cat != catMeta || ev.hints.referenced[name]
@@ -424,15 +464,6 @@ func pick(l *lineLabels, names []string) labels.Labels {
 	}
 	b.Sort()
 	return b.Labels()
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // additive reports whether a range aggregation of a group of series is the
@@ -464,14 +495,16 @@ func withName(lbls labels.Labels, idx int) labels.Labels {
 func (ev *evaluator) windows(ctx context.Context, agg *RangeAgg, samples []sample) []promql.FPoint {
 	rangeNs, offsetNs := agg.Range.Nanoseconds(), agg.Offset.Nanoseconds()
 	seconds := agg.Range.Seconds()
-	prefix := make([]float64, len(samples)+1)
-	for i, s := range samples {
-		prefix[i+1] = prefix[i] + s.value
+	var stats windowStats
+	var ranks *windowRanks
+	if agg.Func == "quantile_over_time" {
+		ranks = newWindowRanks(samples)
 	}
 	var points []promql.FPoint
 	lo, hi := 0, 0
-	for n, t := range ev.times {
-		if n%1024 == 0 && ctx.Err() != nil {
+	first := sort.Search(len(ev.times), func(i int) bool { return ev.times[i]*int64(time.Millisecond)-offsetNs >= samples[0].ts })
+	for _, t := range ev.times[first:] {
+		if ctx.Err() != nil {
 			return nil
 		}
 		end := t*int64(time.Millisecond) - offsetNs
@@ -485,80 +518,47 @@ func (ev *evaluator) windows(ctx context.Context, agg *RangeAgg, samples []sampl
 		for hi < len(samples) && samples[hi].ts <= end {
 			hi++
 		}
+		if lo == len(samples) {
+			break
+		}
 		if hi <= lo {
 			continue
 		}
-		window := samples[lo:hi]
-		count := float64(len(window))
-		sum := prefix[hi] - prefix[lo]
 		var v float64
 		switch agg.Func {
-		case "count_over_time":
-			v = count
-		case "rate":
-			if agg.Expr.Unwrap != nil {
-				v = sum / seconds
-			} else {
-				v = count / seconds
-			}
-		case "bytes_over_time", "sum_over_time":
-			v = sum
-		case "bytes_rate":
-			v = sum / seconds
-		case "avg_over_time":
-			v = sum / count
-		case "min_over_time":
-			v = window[0].value
-			for _, s := range window[1:] {
-				v = math.Min(v, s.value)
-			}
-		case "max_over_time":
-			v = window[0].value
-			for _, s := range window[1:] {
-				v = math.Max(v, s.value)
-			}
 		case "first_over_time":
-			v = window[0].value
+			v = samples[lo].value
 		case "last_over_time":
-			v = window[len(window)-1].value
-		case "stdvar_over_time", "stddev_over_time":
-			var mean, m2 float64
-			for i, s := range window {
-				delta := s.value - mean
-				mean += delta / float64(i+1)
-				m2 += delta * (s.value - mean)
-			}
-			v = m2 / count
-			if agg.Func == "stddev_over_time" {
-				v = math.Sqrt(v)
-			}
+			v = samples[hi-1].value
 		case "quantile_over_time":
-			values := make([]float64, len(window))
-			for i, s := range window {
-				values[i] = s.value
+			v = ranks.quantile(samples, lo, hi, agg.Param)
+		default:
+			w := stats.get(samples, lo, hi, 1)
+			switch agg.Func {
+			case "min_over_time":
+				v = w.min
+			case "max_over_time":
+				v = w.max
+			case "avg_over_time":
+				v = w.sum / w.n
+			case "stdvar_over_time":
+				v = w.m2 / w.n
+			case "stddev_over_time":
+				v = math.Sqrt(w.m2 / w.n)
+			case "rate", "bytes_rate":
+				v = w.sum / seconds
+			default:
+				v = w.sum
 			}
-			v = quantile(agg.Param, values)
 		}
 		points = append(points, promql.FPoint{T: t, F: v})
 	}
 	return points
 }
 
-// quantile is Prometheus' quantile of a sample: linear interpolation between the
-// closest ranks.
-func quantile(q float64, values []float64) float64 {
-	sort.Float64s(values)
-	n := float64(len(values))
-	rank := q * (n - 1)
-	lower := math.Max(0, math.Floor(rank))
-	upper := math.Min(n-1, lower+1)
-	weight := rank - math.Floor(rank)
-	return values[int(lower)]*(1-weight) + values[int(upper)]*weight
-}
-
 // absent answers 1 at every evaluation time whose window has no line, labelled
 // with the selector's equality matchers, as Loki does.
-func (ev *evaluator) absent(idx int, agg *RangeAgg, times []int64) []storage.Series {
+func (ev *evaluator) absent(idx int, agg *RangeAgg, times []int64) ([]storage.Series, error) {
 	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
 	rangeNs, offsetNs := agg.Range.Nanoseconds(), agg.Offset.Nanoseconds()
 	var points []promql.FPoint
@@ -573,16 +573,18 @@ func (ev *evaluator) absent(idx int, agg *RangeAgg, times []int64) []storage.Ser
 		}
 	}
 	if len(points) == 0 {
-		return nil
+		return nil, nil
 	}
-	b := labels.NewScratchBuilder(len(agg.Expr.Matchers))
+	if err := ev.addPoints(len(points)); err != nil {
+		return nil, err
+	}
+	matched := map[string]string{}
 	for _, m := range agg.Expr.Matchers {
-		if m.Type == labels.MatchEqual {
-			b.Add(m.Name, m.Value)
+		if m.Type == labels.MatchEqual && m.Value != "" {
+			matched[m.Name] = m.Value
 		}
 	}
-	b.Sort()
-	return []storage.Series{newSeries(withName(b.Labels(), idx), points)}
+	return []storage.Series{newSeries(withName(labels.FromMap(matched), idx), points)}, nil
 }
 
 // countFields maps the labels a sum keeps to the SQL fields they are read from,
@@ -615,109 +617,41 @@ func (ev *evaluator) countRangeAgg(ctx context.Context, idx int, agg *RangeAgg, 
 	if len(ev.times) > 1 {
 		bucket = gcd(rangeNs, (ev.times[1]-ev.times[0])*int64(time.Millisecond))
 	}
-	originNs := origin.UnixNano()
 	lastNs := ev.times[len(ev.times)-1]*int64(time.Millisecond) - offsetNs
-	buckets := (lastNs - originNs) / bucket
-	if buckets > int64(maxCountCells) {
-		return nil, false, nil
-	}
-	q := shared.LogQLCount{LogQLFilter: p.filter(), Origin: origin, BucketNs: bucket, GroupBy: fields}
+	q := shared.LogQLCount{LogQLFilter: p.filter(), Origin: origin, BucketNs: bucket, GroupBy: fields, Limit: maxCountCells + 1}
 	q.ProjectId, q.After, q.Until = ev.projectId, origin, time.Unix(0, lastNs).UTC()
-	rows, err := ev.store.CountLogs(ctx, q)
+	rows, err := telemetry.LogRecordRepository.CountLogQL(ctx, q)
 	if err != nil {
 		return nil, true, err
 	}
-	type group struct {
-		labels       labels.Labels
-		count, bytes []float64
+	if len(rows) > maxCountCells {
+		return nil, false, nil
 	}
-	groups := map[string]*group{}
-	var order []*group
+
+	// A nonempty bucket contributes one weighted sample at its right edge.
+	// Reuse the streaming evaluator so sparse groups need no empty buckets.
+	groups := map[string]*aggSeries{}
 	for _, row := range rows {
-		ev.stats.LinesRead += row.Count
-		ev.stats.BytesRead += row.Bytes
-		if row.Bucket < 1 || row.Bucket > buckets {
-			continue
-		}
-		key := strings.Join(row.Values, "\xff")
-		gr := groups[key]
-		if gr == nil {
-			if int64(len(groups)+1)*buckets > int64(maxCountCells) {
-				return nil, false, nil
-			}
-			b := labels.NewScratchBuilder(len(keep))
-			for i, name := range keep {
-				if v := countLabelValue(fields[i], row.Values[i]); v != "" {
-					b.Add(name, v)
-				}
-			}
-			b.Sort()
-			gr = &group{labels: b.Labels(), count: make([]float64, buckets+1)}
-			if countsBytes {
-				gr.bytes = make([]float64, buckets+1)
-			}
-			groups[key] = gr
-			order = append(order, gr)
-		}
-		gr.count[row.Bucket] += float64(row.Count)
-		if countsBytes {
-			gr.bytes[row.Bucket] += float64(row.Bytes)
-		}
-	}
-	// Two SQL groups can carry the same labels, as an empty attribute and none.
-	merged := map[uint64]*group{}
-	var out []storage.Series
-	var final []*group
-	for _, gr := range order {
-		if prev, ok := merged[gr.labels.Hash()]; ok && labels.Equal(prev.labels, gr.labels) {
-			for i := range gr.count {
-				prev.count[i] += gr.count[i]
-				if countsBytes {
-					prev.bytes[i] += gr.bytes[i]
-				}
-			}
-			continue
-		}
-		merged[gr.labels.Hash()] = gr
-		final = append(final, gr)
-	}
-	seconds := agg.Range.Seconds()
-	for _, gr := range final {
-		for i := int64(1); i <= buckets; i++ {
-			gr.count[i] += gr.count[i-1]
-			if countsBytes {
-				gr.bytes[i] += gr.bytes[i-1]
-			}
-		}
-		var points []promql.FPoint
-		for _, t := range ev.times {
-			end := (t*int64(time.Millisecond) - offsetNs - originNs) / bucket
-			start := end - rangeNs/bucket
-			count := gr.count[end] - gr.count[max(start, 0)]
-			if count == 0 {
-				continue
-			}
-			var v float64
-			switch agg.Func {
-			case "count_over_time":
-				v = count
-			case "rate":
-				v = count / seconds
-			case "bytes_over_time":
-				v = gr.bytes[end] - gr.bytes[max(start, 0)]
-			case "bytes_rate":
-				v = (gr.bytes[end] - gr.bytes[max(start, 0)]) / seconds
-			}
-			points = append(points, promql.FPoint{T: t, F: v})
-		}
-		if err := ev.addPoints(len(points)); err != nil {
+		if err := ev.stats.add(row.Count, row.Bytes); err != nil {
 			return nil, true, err
 		}
-		if len(points) > 0 {
-			out = append(out, newSeries(withName(gr.labels, idx), points))
+		b := labels.NewScratchBuilder(len(keep))
+		for i, name := range keep {
+			if v := countLabelValue(fields[i], row.Values[i]); v != "" {
+				b.Add(name, v)
+			}
+		}
+		b.Sort()
+		value := row.Count
+		if countsBytes {
+			value = row.Bytes
+		}
+		if err := addSample(groups, b.Labels(), sample{origin.UnixNano() + row.Bucket*bucket, float64(value)}); err != nil {
+			return nil, true, err
 		}
 	}
-	return out, true, ctx.Err()
+	series, err := ev.evaluateGroups(ctx, idx, agg, groups)
+	return series, true, err
 }
 
 // countLabelValue is the label a SQL group value stands for.
@@ -743,35 +677,8 @@ func gcd(a, b int64) int64 {
 }
 
 func newSeries(lbls labels.Labels, points []promql.FPoint) storage.Series {
-	return &pointSeries{labels: lbls, points: points}
+	return promql.NewStorageSeries(promql.Series{Metric: lbls, Floats: points})
 }
-
-type pointSeries struct {
-	labels labels.Labels
-	points []promql.FPoint
-}
-
-func (s *pointSeries) Labels() labels.Labels { return s.labels }
-
-// Iterator walks the points with Prometheus' list iterator.
-func (s *pointSeries) Iterator(chunkenc.Iterator) chunkenc.Iterator {
-	return storage.NewListSeriesIterator(fpoints(s.points))
-}
-
-type fpoints []promql.FPoint
-
-func (s fpoints) Get(i int) chunks.Sample { return fpoint{&s[i]} }
-func (s fpoints) Len() int                { return len(s) }
-
-type fpoint struct{ p *promql.FPoint }
-
-func (s fpoint) T() int64                      { return s.p.T }
-func (s fpoint) ST() int64                     { return 0 }
-func (s fpoint) F() float64                    { return s.p.F }
-func (s fpoint) H() *histogram.Histogram       { return nil }
-func (s fpoint) FH() *histogram.FloatHistogram { return nil }
-func (s fpoint) Type() chunkenc.ValueType      { return chunkenc.ValFloat }
-func (s fpoint) Copy() chunks.Sample           { c := *s.p; return fpoint{&c} }
 
 // queryable hands the Prometheus engine the series of the range aggregations.
 type queryable struct {

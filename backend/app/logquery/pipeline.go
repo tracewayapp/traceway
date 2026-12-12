@@ -74,17 +74,14 @@ func (s *LineFilterStage) matches(line string) bool {
 
 func (s *LabelFormatStage) apply(ts time.Time, line string, l *lineLabels) {
 	// Every template of one stage reads the labels as they were before it.
-	var data map[string]string
-	for _, op := range s.Ops {
-		if op.tmpl != nil && data == nil {
-			data = l.values()
-		}
-	}
+	data := l.values()
 	renames := map[string]bool{}
+	written := map[string]bool{}
 	for _, op := range s.Ops {
 		if op.tmpl == nil {
-			if v, ok := l.m[op.Src]; ok {
-				l.m[op.Dst] = entry{v.value, catParsed}
+			if v, ok := data[op.Src]; ok {
+				l.m[op.Dst] = entry{v, catParsed}
+				written[op.Dst] = true
 				if op.Src != op.Dst {
 					renames[op.Src] = true
 				}
@@ -97,12 +94,12 @@ func (s *LabelFormatStage) apply(ts time.Time, line string, l *lineLabels) {
 			continue
 		}
 		l.set(op.Dst, out, catParsed)
-	}
-	for _, op := range s.Ops {
-		delete(renames, op.Dst)
+		written[op.Dst] = true
 	}
 	for name := range renames {
-		l.del(name)
+		if !written[name] {
+			l.del(name)
+		}
 	}
 }
 
@@ -181,14 +178,11 @@ func compare(a float64, op string, b float64) bool {
 	return false
 }
 
-// unwrap reads the value a range aggregation of unwrapped values aggregates and
-// takes its label off the line.
-func (u *Unwrap) unwrap(l *lineLabels) (float64, bool) {
+func (u *Unwrap) unwrap(l *lineLabels) float64 {
 	raw, ok := l.m[u.Label]
-	l.del(u.Label)
 	if !ok {
 		l.setErr(errSample, "the label "+u.Label+" is missing")
-		return 0, false
+		return 0
 	}
 	var value float64
 	var err error
@@ -202,7 +196,7 @@ func (u *Unwrap) unwrap(l *lineLabels) (float64, bool) {
 	}
 	if err != nil {
 		l.setErr(errSample, err.Error())
-		return 0, false
+		return 0
 	}
-	return value, true
+	return value
 }

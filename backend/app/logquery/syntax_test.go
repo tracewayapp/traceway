@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/models"
 )
 
 func TestParseLogQueries(t *testing.T) {
@@ -116,32 +118,6 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
-func TestLiteralAlternatives(t *testing.T) {
-	for _, tc := range []struct {
-		expr string
-		want []string
-	}{
-		{`api`, []string{"api"}},
-		{`api|web`, []string{"api", "web"}},
-		{`a\.b|c\-d`, []string{"a.b", "c-d"}},
-		{`api|`, []string{"api", ""}},
-		{`api.*`, nil},
-		{`\d+`, nil},
-		{`(api|web)`, nil},
-	} {
-		got, ok := literalAlternatives(tc.expr)
-		if tc.want == nil {
-			if ok {
-				t.Errorf("%s: got %q, want no literal list", tc.expr, got)
-			}
-			continue
-		}
-		if !ok || strings.Join(got, ",") != strings.Join(tc.want, ",") {
-			t.Errorf("%s: got %q %v, want %q", tc.expr, got, ok, tc.want)
-		}
-	}
-}
-
 func TestPlanPushesWhatSQLCanApply(t *testing.T) {
 	for _, tc := range []struct {
 		query    string
@@ -152,6 +128,8 @@ func TestPlanPushesWhatSQLCanApply(t *testing.T) {
 	}{
 		{`{service_name="api"}`, 1, nil, nil, true},
 		{`{service_name=~"api|web", detected_level!="debug"} |= "x" != "y" or "z"`, 2, []string{"x"}, []string{"y", "z"}, true},
+		{`{service_name=~"a\\.b|c-d"}`, 1, nil, nil, true},
+		{`{service_name=~"api.*"}`, 0, nil, nil, false},
 		{`{service_name="api", host_name="a"}`, 1, nil, nil, false},
 		{`{service_name="api", region="eu"} | detected_level="error" | __error__=""`, 3, nil, nil, true},
 		{`{service_name="api"} |~ "x" |= "y"`, 1, []string{"y"}, nil, false},
@@ -169,5 +147,53 @@ func TestPlanPushesWhatSQLCanApply(t *testing.T) {
 			strings.Join(p.lineExcludes, ",") != strings.Join(tc.excludes, ",") || p.exact != tc.exact {
 			t.Errorf("%s: got %+v", tc.query, p)
 		}
+	}
+}
+
+func TestInvalidDashboardQueries(t *testing.T) {
+	for _, q := range []string{
+		`sum(count_over_time({service_name="$service"}[$__auto]))`,
+		`"text"`,
+		`__logql_0__`,
+		`count_over_time({service_name="api"}[200y] offset 200y)`,
+		`count_over_time({service_name="api"} | line_format "{{range 10}}{{end}}" [5m])`,
+	} {
+		if _, err := ParseDashboardQuery(q, time.Minute, time.Hour); err == nil {
+			t.Errorf("accepted %s", q)
+		}
+	}
+}
+
+func TestParserLabels(t *testing.T) {
+	for _, parser := range []string{"json", "unpack"} {
+		expr, err := ParseLogExpr(`{service_name="app"} | ` + parser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := recordLabels(&models.LogRecord{ResourceAttributes: map[string]string{"status": "original", "status_extracted": "stored", "__error__": "data"}})
+		expr.process(time.Time{}, `{"status":"parsed","a.b":"first","a_b":"second","__error_details__":"text"}`, l)
+		if l.hasErr() || l.has(LabelErrorDetails) || l.get("status_extracted") != "stored" || l.get("status_extracted_extracted") != "parsed" || l.get("a_b") != "second" {
+			t.Errorf("%s: %v", parser, l.m)
+		}
+	}
+	pairs, err := parseLogfmt("a=1\tb=\"bad\\q\" c=3", true)
+	if err == nil || len(pairs) != 1 {
+		t.Errorf("strict: %v %v", pairs, err)
+	}
+	pairs, err = parseLogfmt("a=1\tb=\"bad\\q\" c=3", false)
+	if err != nil || len(pairs) != 2 || pairs[1].key != "c" {
+		t.Errorf("lenient: %v %v", pairs, err)
+	}
+}
+
+func TestPipelineEdgeCases(t *testing.T) {
+	expr, err := ParseLogExpr(`{service_name="api"} | json duration="headers[\"x]y\"]" | duration > 1µs | label_format dst=duration, duration=missing`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := recordLabels(&models.LogRecord{ServiceName: "api"})
+	_, keep := expr.process(time.Time{}, `{"headers":{"x]y":"2µs"}}`, l)
+	if !keep || l.get("dst") != "2µs" || l.has("duration") {
+		t.Fatal(l.m)
 	}
 }

@@ -235,7 +235,7 @@ func samePoints(a, b []promql.FPoint) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].T != b[i].T || math.Abs(a[i].F-b[i].F) > 1e-9 {
+		if a[i].T != b[i].T || !(math.Abs(a[i].F-b[i].F) <= 1e-9) {
 			return false
 		}
 	}
@@ -301,6 +301,7 @@ func TestMetricQueries(t *testing.T) {
 		want  string
 	}{
 		{`vector(1)+vector(1)`, `{} 2`},
+		{`min_over_time({service_name="api"} | json | unwrap duration(latency) | latency > 80ms [30m]) by (service_name)`, `{service_name="api"} 0.09`},
 		{`sum by (detected_level) (count_over_time({service_name="api"}[30m]))`, `{detected_level="error"} 30; {detected_level="info"} 150`},
 		{`count_over_time({service_name="api"} |= "error" [30m])`, `{host_name="h1", region="eu", service_name="api"} 30`},
 		{`sum by (http_route) (count_over_time({service_name="api"}[30m]))`, `{http_route="/checkout"} 30; {http_route="/home"} 150`},
@@ -421,7 +422,15 @@ func TestReviewRegressions(t *testing.T) {
 		}
 	}
 
-	for _, tmpl := range []string{`{{range 100000}}0123456789{{end}}`, `{{printf "%0100000d" 1}}`, `{{printf "%*d" 100000 1}}`} {
+	for _, tmpl := range []string{
+		`{{add 9223372036854775807 1}}`, `{{mul 9223372036854775807 2}}`,
+		`{{repeat 1000 (repeat 1000 "x")}}`,
+		`{{replace "x" (repeat 1000 "a") (repeat 1000 "x")}}`,
+		`{{regexReplaceAll "x" (repeat 1000 "x") (repeat 1000 "a")}}`,
+		`{{printf "%[1]*s" 100000 "a"}}`,
+		`{{printf "%0100000d" 1}}`,
+		`{{printf "%*d" 100000 1}}`,
+	} {
 		res := runLogs(t, projectId, `{service_name="shadow"} | line_format "`+strings.ReplaceAll(tmpl, `"`, `\"`)+`"`, 1, false)
 		if e := res.Entries[0]; e.Parsed.Get(LabelError) != errTemplate || len(e.Line) > maxTemplateOutput {
 			t.Errorf("%s: rendered %d bytes with %s", tmpl, len(e.Line), e.Parsed)
@@ -446,5 +455,77 @@ func TestReviewRegressions(t *testing.T) {
 	err = RunMetric(context.Background(), MetricRequest{ProjectId: projectId, Query: q.Metric, Start: t0, End: t0.Add(30 * time.Minute), Step: 10 * time.Second}, func(MetricResult) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "more than 100 samples") {
 		t.Errorf("the sample budget was not applied: %v", err)
+	}
+}
+
+func TestSQLCountLimitsAndFallback(t *testing.T) {
+	id, _ := setupLogs(t)
+	q, err := Parse(`sum by (service_name) (count_over_time({service_name=~"api|web"}[30m]))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, series, cells := maxLinesRead, maxSeries, maxCountCells
+	defer func() { maxLinesRead, maxSeries, maxCountCells = lines, series, cells }()
+	run := func() error {
+		return RunMetric(t.Context(), MetricRequest{ProjectId: id, Query: q.Metric, End: t0.Add(30 * time.Minute)}, func(r MetricResult) error {
+			if r.Stats.LinesRead != 270 || len(r.Value.(promql.Vector)) != 2 {
+				t.Errorf("fallback: %+v", r)
+			}
+			return nil
+		})
+	}
+	maxLinesRead = 269
+	if err := run(); err == nil || !strings.Contains(err.Error(), "269 log lines") {
+		t.Fatalf("line budget: %v", err)
+	}
+	maxLinesRead = 270
+	maxSeries = 1
+	if err := run(); err == nil || !strings.Contains(err.Error(), "1 series") {
+		t.Fatalf("series budget: %v", err)
+	}
+	maxSeries = 2
+	maxCountCells = 1
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMetricGaps(t *testing.T) {
+	id, _ := setupLogs(t)
+	// The orphan at 5m isn't JSON, but it is outside both evaluation windows.
+	got := runMetric(t, id, `sum(count_over_time({service_name=~"api|unknown_service"} | json [1m]))`, t0.Add(4*time.Minute), t0.Add(6*time.Minute), 2*time.Minute)
+	if len(got) != 1 || len(got[0].Floats) != 2 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestDashboardScopeUsesOriginalKeys(t *testing.T) {
+	id, _ := setupLogs(t)
+	var records []models.LogRecord
+	for _, attrs := range []map[string]string{
+		{"account.id": "other", "account_id": "one"},
+		{"account.id": "one", "account_id": "other"},
+		{"account.id": "one"},
+		{"account_id": "one"},
+	} {
+		records = append(records, models.LogRecord{Id: uuid.New(), ProjectId: id, Timestamp: t0, ServiceName: "checkout", ResourceAttributes: attrs})
+	}
+	records[3].LogAttributes = map[string]string{"account_id": "other"}
+	if err := telemetry.LogRecordRepository.InsertAsync(t.Context(), records); err != nil {
+		t.Fatal(err)
+	}
+	q, err := ParseDashboardQuery(`sum(count_over_time({service_name="checkout"}[1m])) + sum(count_over_time({service_name="checkout"} |~ ".*" [1m]))`, time.Minute, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := MetricRequest{ProjectId: id, Query: q, End: t0, TagFilters: map[string]string{"account_id": "one"}}
+	if err := RunMetric(t.Context(), req, func(result MetricResult) error {
+		v := result.Value.(promql.Vector)
+		if len(v) != 1 || v[0].F != 2 {
+			t.Fatalf("wanted one exact match per selector: %v", v)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

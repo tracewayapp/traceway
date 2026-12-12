@@ -11,6 +11,14 @@ pub struct Admission {
 }
 
 impl Admission {
+    pub fn uploads() -> Self {
+        let capacity = env::var("UPLOAD_MAX_CONCURRENT")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0 && n <= Semaphore::MAX_PERMITS / 16)
+            .unwrap_or(4);
+        Self::new(capacity, 30, 0)
+    }
     pub fn from_env() -> Self {
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
         let capacity = env::var("INGEST_MAX_CONCURRENT")
@@ -28,6 +36,9 @@ impl Admission {
             .and_then(|v| v.checked_mul(1 << 20))
             .filter(|&v| v <= Semaphore::MAX_PERMITS)
             .unwrap_or(64 << 20);
+        Self::new(capacity, seconds, budget)
+    }
+    fn new(capacity: usize, seconds: u32, budget: usize) -> Self {
         Self {
             rejected: Default::default(),
             budget: Arc::new(Semaphore::new(budget)),

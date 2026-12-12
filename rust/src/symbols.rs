@@ -37,8 +37,10 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     if token.is_empty() {
         return Ok(reject_unread(err(401, "")));
     }
+    let lookup = app.clone();
     let project = match tokio::task::spawn_blocking(move || -> Result<String> {
-        app.db()?
+        lookup
+            .db()?
             .query_row(
                 "SELECT id FROM projects WHERE source_map_token=?",
                 [token],
@@ -52,6 +54,12 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     {
         Ok(project) => project,
         Err(error) => return Ok(reject_unread(error)),
+    };
+    let Ok(permit) = app.upload_gate.acquire().await else {
+        return Ok(reject_unread(err(
+            503,
+            "upload queue saturated, retry later",
+        )));
     };
     let native = req.uri().path() == "/api/symbols/upload";
     let mut symbols = dwarf::Upload::default();
@@ -112,6 +120,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         return Err(err(400, "No files uploaded"));
     }
     tokio::task::spawn_blocking(move || {
+        let _permit=permit;
         let mut uploaded = 0;
         for (file, bytes) in files {
             if native {

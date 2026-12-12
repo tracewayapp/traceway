@@ -181,6 +181,7 @@ struct App {
     local: String,
     mcp: mcp::Sessions,
     gate: admission::Admission,
+    upload_gate: admission::Admission,
     polls: Arc<tokio::sync::Semaphore>,
     report_limit: usize,
     main: Mutex<Connection>,
@@ -895,6 +896,10 @@ async fn handle(
     let poll = req.uri().path() == "/api/otel/v1/opamp";
     let embed = req.uri().path().starts_with("/api/embedded-dashboards/")
         || req.uri().path().ends_with("/embed-token");
+    let upload = matches!(
+        req.uri().path(),
+        "/api/sourcemaps/upload" | "/api/symbols/upload"
+    );
     let cors = routes::cors(req.uri().path());
     let oauth = req.uri().path().starts_with("/api/auth/");
     let ingest = req.uri().path().starts_with("/api/otel/")
@@ -974,7 +979,7 @@ async fn handle(
     if status == 429 || status == 503 {
         h.insert(
             "retry-after",
-            (if status == 503 && ingest && !poll {
+            (if status == 503 && (upload || ingest && !poll) {
                 "2"
             } else {
                 "60"
@@ -1086,6 +1091,7 @@ async fn run() -> anyhow::Result<()> {
         local: format!("http://127.0.0.1:{port}"),
         mcp: mcp::Sessions::default(),
         gate: admission::Admission::from_env(),
+        upload_gate: admission::Admission::uploads(),
         polls: Arc::new(tokio::sync::Semaphore::new(
             env::var("OPAMP_MAX_CONCURRENT")
                 .ok()

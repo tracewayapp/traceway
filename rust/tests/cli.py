@@ -46,6 +46,19 @@ class Cli(unittest.TestCase):
         self.assertTrue(profile["refresh_token"].startswith("twr_"))
         return profile
 
+    def test_pages(self):
+        import paging
+        paging.setup(self.c,self.org)
+        self.c.call("PUT",f"organizations/{self.org}/agent-access",dict(agentWriteEnabled=True))
+        for write in [False, True]:
+            self.login(write=write)
+            self.cli("projects","use",self.c.project,write=write)
+            self.assertEqual(self.cli("pages","list",write=write)["data"][0]["id"],1)
+            self.assertEqual(self.cli("pages","show","1",write=write)["page"]["status"],"open")
+        self.cli("pages","ack","1","--yes",write=True)
+        self.cli("pages","resolve","1","--yes","--archive-issue",write=True)
+        self.assertEqual(self.cli("pages","list","--status","resolved")["data"][0]["status"],"resolved")
+
     def test_documents(self):
         doc = dict(name="Offline", widgets=[])
         self.assertTrue(self.cli("dashboards","validate","--file","-",stdin=json.dumps(doc))["valid"])

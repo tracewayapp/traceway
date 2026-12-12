@@ -265,7 +265,7 @@ pub fn agent_write(
     let result = write();
     if agent {
         let path = format!("/api/{}", c.path);
-        let route = if let Some((route, true)) = documents::agent(c) {
+        let route = if let Some((route, true)) = documents::agent(c).or_else(|| sdk::agent(c)) {
             format!("/api/{route}")
         } else if let Some((base, id, action, _)) = monitor::route(c)
             && id > 0

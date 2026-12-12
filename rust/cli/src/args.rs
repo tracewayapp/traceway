@@ -20,6 +20,10 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    Opamp {
+        #[command(subcommand)]
+        action: sdk::Command,
+    },
     Tasks {
         #[command(subcommand)]
         action: ShowCmd,

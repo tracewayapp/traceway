@@ -83,7 +83,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     Ok(Json(json!({})).into_response())
 }
 
-fn value(v: &AnyValue) -> Value {
+pub fn value(v: &AnyValue) -> Value {
     match v.value.as_ref() {
         Some(Field::IntValue(x)) => json!(x),
         Some(Field::DoubleValue(x)) => json!(x),

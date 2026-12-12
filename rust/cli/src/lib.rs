@@ -2,6 +2,7 @@ mod args;
 mod documents;
 mod issues;
 mod operations;
+mod sdk;
 mod session;
 use args::*;
 use chrono::Utc;
@@ -139,6 +140,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             let id = project(&session, args)?;
             let project = [("projectId", id.as_str())];
             match cmd {
+                Cmd::Opamp { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::Dashboards { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::PostMortems { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::OrganizationMembers {
@@ -476,6 +478,14 @@ pub fn run<const WRITE: bool>() {
     let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
     if !WRITE {
         cmd = cmd
+            .mut_subcommand("opamp", |cmd| {
+                cmd.mut_subcommand("rules", |mut sub| {
+                    for action in ["create", "update", "reorder", "delete"] {
+                        sub = sub.mut_subcommand(action, |c| c.hide(true))
+                    }
+                    sub
+                })
+            })
             .mut_subcommand("dashboards", |sub| {
                 sub.mut_subcommand("embed", |c| c.hide(true))
                     .mut_subcommand("import", |c| c.hide(true))

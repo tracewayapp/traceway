@@ -20,6 +20,7 @@ mod native;
 mod query;
 #[cfg(feature = "pgch")]
 mod remote;
+mod sdk;
 mod sessions;
 mod spans;
 mod symbols;
@@ -148,6 +149,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 
 struct App {
     gate: admission::Admission,
+    polls: Arc<tokio::sync::Semaphore>,
     report_limit: usize,
     main: Mutex<Connection>,
     telemetry: Mutex<telemetry::Connection>,
@@ -190,6 +192,7 @@ struct Call {
     body: Vec<u8>,
     gzip: bool,
     protobuf: bool,
+    uid: String,
     form: bool,
     categorize: bool,
 }
@@ -210,13 +213,15 @@ impl Call {
             )
         );
         let resource = self.path.split('/').next().unwrap_or_default();
-        let created = created
+        let created = matches!(route, ("POST", "sdk-config/rules" | "sdk-config/captures"))
+            || created
             || (route.0 == "POST"
                 && matches!(
                     resource,
                     "post-mortems" | "dashboards" | "dashboard-templates"
                 ));
         let value = match route {
+            ("POST", "otel/v1/opamp") => return sdk::poll(app, self),
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
             }
@@ -354,6 +359,9 @@ impl Call {
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
                             }
+                            _ if resource == "sdk-config" => {
+                                sdk::handle(app, self, &project, &user)?
+                            }
                             _ if resource == "sessions" => {
                                 sessions::handle(app, self, &project.id)?
                             }
@@ -441,7 +449,8 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         path,
         "report" | "recordings" | "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces"
     );
-    if ingest && parts.method == "OPTIONS" {
+    let poll = path == "otel/v1/opamp";
+    if (ingest || poll) && parts.method == "OPTIONS" {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let max = match path {
@@ -452,7 +461,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             65536
         }
         "auth/token" | "auth/device/token" => 65536,
-        "auth/logout" => 65536,
+        "auth/logout" | "otel/v1/opamp" => 65536,
         "metrics/query" => 256 * 1024,
         "report" => app.report_limit.saturating_mul(2),
         "recordings" => app.report_limit,
@@ -508,7 +517,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         .await
         .map_err(|_| err(408, "request body timeout"))?;
     }
-    let ingest_project = if ingest {
+    let ingest_project = if ingest || poll {
         let app = app.clone();
         let credential = token.clone();
         match tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
@@ -533,7 +542,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let mut permit = if ingest && prefetch.is_none() {
+    let mut permit = if poll {
+        Some(
+            app.polls
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| err(503, ""))?,
+        )
+    } else if ingest && prefetch.is_none() {
         match app.gate.acquire().await {
             Ok(slot) => Some(slot),
             Err(error) => return Ok(reject_busy(body, error).await),
@@ -542,7 +558,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         None
     };
     let bytes = tokio::time::timeout(
-        Duration::from_secs(if ingest { 120 } else { 600 }),
+        Duration::from_secs(if poll {
+            15
+        } else if ingest {
+            120
+        } else {
+            600
+        }),
         to_bytes(body, max),
     )
     .await
@@ -569,8 +591,12 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         token,
         body: bytes.to_vec(),
         gzip: header("content-encoding").eq_ignore_ascii_case("gzip"),
-        protobuf: content.contains("application/x-protobuf")
-            || content.contains("application/protobuf"),
+        uid: header("opamp-instance-uid").into(),
+        protobuf: if poll {
+            content.split(';').next() == Some("application/x-protobuf")
+        } else {
+            content.contains("application/x-protobuf") || content.contains("application/protobuf")
+        },
         categorize: header("x-loki-response-encoding-flags")
             .split(',')
             .any(|s| s.trim() == "categorize-labels"),
@@ -603,6 +629,7 @@ async fn handle(
         .strip_prefix("/api/")
         .and_then(query::route)
         .map(|(_, log, _)| log);
+    let poll = req.uri().path() == "/api/otel/v1/opamp";
     let embed = req.uri().path().starts_with("/api/embedded-dashboards/")
         || req.uri().path().ends_with("/embed-token");
     let oauth = req.uri().path().starts_with("/api/auth/");
@@ -650,9 +677,13 @@ async fn handle(
     if status == 429 || status == 503 {
         h.insert(
             "retry-after",
-            (if status == 503 && ingest { "2" } else { "60" })
-                .parse()
-                .unwrap(),
+            (if status == 503 && ingest && !poll {
+                "2"
+            } else {
+                "60"
+            })
+            .parse()
+            .unwrap(),
         );
     }
     if ingest {
@@ -663,9 +694,13 @@ async fn handle(
         );
         h.insert(
             "access-control-allow-headers",
-            "Content-Type, Content-Encoding, Authorization"
-                .parse()
-                .unwrap(),
+            if poll {
+                "Content-Type, Content-Encoding, Authorization, OpAMP-Instance-UID"
+            } else {
+                "Content-Type, Content-Encoding, Authorization"
+            }
+            .parse()
+            .unwrap(),
         );
         h.insert(
             "access-control-expose-headers",
@@ -706,6 +741,15 @@ async fn main() -> anyhow::Result<()> {
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     let app = App {
         gate: admission::Admission::from_env(),
+        polls: Arc::new(tokio::sync::Semaphore::new(
+            env::var("OPAMP_MAX_CONCURRENT")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|n| *n > 0 && *n <= tokio::sync::Semaphore::MAX_PERMITS)
+                .unwrap_or_else(|| {
+                    std::thread::available_parallelism().map_or(8, |n| (n.get() * 4).max(8))
+                }),
+        )),
         report_limit: env::var("REPORT_MAX_BODY_MB")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())

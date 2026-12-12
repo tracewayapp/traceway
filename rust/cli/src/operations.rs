@@ -377,7 +377,7 @@ pub fn read_file(path: &str) -> Result<String> {
     }
     Ok(data)
 }
-fn document(path: &str) -> Result {
+pub fn document(path: &str) -> Result {
     serde_json::from_str(&read_file(path)?).map_err(|e| usage(e.to_string()))
 }
 fn contains(words: &str, key: &str) -> bool {

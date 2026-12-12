@@ -133,6 +133,19 @@ class Cli(unittest.TestCase):
                     p.kill()
         self.assertEqual(self.cli("projects", "list")[0]["id"], self.c.project)
 
+    def test_archive(self):
+        from issues import batch, HASH
+        self.c.call("POST", "otel/v1/logs", batch(), token=self.c.ingest)
+        self.login(write=True)
+        self.cli("projects", "use", self.c.project, write=True)
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        self.cli("exceptions", "archive", HASH, write=True, code=2)
+        for action, count in [("archive", 2), ("unarchive", 3)]:
+            result = self.cli("exceptions", action, HASH, "--yes", write=True)
+            self.assertEqual(result, {"action":action,"count":1,"hashes":[HASH]})
+            page = self.cli("exceptions", "list", write=True)
+            self.assertEqual(page["pagination"]["total"], count)
+
     def test_tokens(self):
         self.login(write=True)
         self.cli("tokens", "list", write=True, code=2)

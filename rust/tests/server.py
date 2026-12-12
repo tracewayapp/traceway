@@ -82,6 +82,7 @@ def serve(binary, directory, secret):
         p = subprocess.Popen([str(Path(binary).resolve())], env=env, cwd=directory,
                              stdout=output, stderr=subprocess.STDOUT)
         c = Client(port)
+        c.directory = directory
         try:
             for _ in range(300):
                 if p.poll() is not None:

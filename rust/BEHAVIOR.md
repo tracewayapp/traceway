@@ -45,3 +45,7 @@ Creating a token with an agent requires write scope, a selected project and orga
 ## Device sign-in
 
 `tests/device.py` covers the CLI, MCP and write CLI client IDs. An empty client ID defaults to the read CLI. Unknown IDs fail with invalid_client. The verification code lasts 600 seconds and is case-insensitive. The first pending poll returns authorization_pending, a second immediate poll returns slow_down. A denied code stays denied and cannot be approved. The consent response shows the account, organization roles, project counts and write opt-in. Approval issues the client's fixed scope exactly once. A second redemption returns expired_token. The CLI declines a noninteractive browser login unless --no-browser is given. The end-to-end CLI test approves a real code via the local API and then lists projects.
+
+## Archive and restore
+
+`tests/archive.py` exercises both archive states. Empty input returns 400 and 101 hashes return 422. Repeating the same hash 100 times counts as 100 in the response. The group is hidden unless includeArchived is set. Restoring it shows the existing occurrences again. Archive alone leaves on-call pages open. With resolvePages the matching new_error and error_regression pages resolve once, pending notifications and queued deliveries are cancelled, and check_down pages stay open. Fixtures use a disposable database and outbox deliveries scheduled in the future. The write CLI requires confirmation.

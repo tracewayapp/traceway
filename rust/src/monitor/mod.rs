@@ -10,6 +10,7 @@ mod events;
 mod mail;
 mod network;
 pub use events::Events;
+pub mod runner;
 mod worker;
 pub use worker::start;
 
@@ -160,6 +161,9 @@ fn save_check(
     }
     let config = &input["config"];
     worker::validate(kind, config)?;
+    if kind == "browser" && id == 0 {
+        runner::require_remote()?;
+    }
     let enabled = input["enabled"]
         .as_bool()
         .or(old["enabled"].as_bool())
@@ -202,6 +206,9 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
         return Ok(json!({"deleted":true}));
     }
     if action == "run" {
+        if old["checkType"] == "browser" {
+            runner::require_remote()?;
+        }
         worker::enqueue(&tx, project, id, text(&old, "checkType"))?;
         tx.commit()?;
         return Ok(json!({"queued":true}));
@@ -302,6 +309,17 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
         return account::agent_write(app, c, p, user, if id == 0 { 201 } else { 200 }, || {
             if p.readonly {
                 return Err(err(403, "Access denied"));
+            }
+            if base == CHECKS
+                && action.is_empty()
+                && c.method != "DELETE"
+                && user.kind != "session"
+                && parse::<Value>(&c.body)?["checkType"] == "browser"
+            {
+                return Err(err(
+                    403,
+                    "Browser probes run Playwright code on a runner. A person must write the test by hand, test it manually and review it before saving the probe in the dashboard.",
+                ));
             }
             edit(app, c, &p.id, user.id)
         });

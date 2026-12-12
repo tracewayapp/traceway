@@ -58,8 +58,23 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
         if network::restricted() {
             network::validate(&parsed)?
         }
+    } else if kind == "browser" {
+        let script = text(cfg, "script");
+        if script.trim().is_empty() {
+            return Err(validation("A Playwright test script is required."));
+        }
+        if script.len() > 100 * 1024 {
+            return Err(validation("The test script must be 100KB or smaller."));
+        }
+        if let Some(fields) = cfg.get("env").filter(|v| !v.is_null())
+            && !fields
+                .as_object()
+                .is_some_and(|o| o.values().all(Value::is_string))
+        {
+            return Err(validation("The check configuration is not valid JSON."));
+        }
     } else {
-        return Err(validation("Unsupported check type"));
+        return Err(validation("Check type must be one of: http, tcp, browser."));
     }
     Ok(())
 }
@@ -82,16 +97,19 @@ fn schedule(app: &App) -> Result<()> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let at = Utc::now();
-    tx.execute("UPDATE check_runs SET status='queued',claimed_by='',claimed_at=NULL WHERE status='claimed' AND claimed_at<? AND check_type IN ('http','tcp')",[stamp(at-chrono::Duration::minutes(5))])?;
-    let expired=tx.prepare("SELECT id,check_id,project_id,check_type,scheduled_for FROM check_runs WHERE status='queued' AND expires_at<=? AND check_type IN ('http','tcp')")?.query_map([stamp(at)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    tx.execute("UPDATE check_runs SET status='queued',claimed_by='',claimed_at=NULL WHERE status='claimed' AND claimed_at<? AND check_type IN ('http','tcp','browser')",[stamp(at-chrono::Duration::minutes(5))])?;
+    let expired=tx.prepare("SELECT id,check_id,project_id,check_type,scheduled_for FROM check_runs WHERE status='queued' AND expires_at<=? AND check_type IN ('http','tcp','browser')")?.query_map([stamp(at)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (run, ..) in &expired {
         tx.execute(
             "DELETE FROM check_runs WHERE id=? AND status='queued'",
             [run],
         )?;
     }
-    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for check in due {
+        if check["checkType"] == "browser" && !runner::remote() {
+            continue;
+        }
         let id = number(&check, "id");
         enqueue(
             &tx,
@@ -352,6 +370,56 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
         .unwrap_or_default();
     let ok = err.is_empty();
     let latency = started.elapsed().as_secs_f64() * 1000.;
+    finish(
+        app,
+        Outcome {
+            owner,
+            run,
+            scheduled: &scheduled,
+            id,
+            project,
+            code,
+            days,
+            latency,
+            ok,
+            error: &err,
+            executor: "embedded",
+            screenshot: "",
+            output: "",
+        },
+    )
+}
+pub(super) struct Outcome<'a> {
+    pub owner: &'a str,
+    pub run: i64,
+    pub scheduled: &'a str,
+    pub id: i64,
+    pub project: &'a str,
+    pub code: u16,
+    pub days: i64,
+    pub latency: f64,
+    pub ok: bool,
+    pub error: &'a str,
+    pub executor: &'a str,
+    pub screenshot: &'a str,
+    pub output: &'a str,
+}
+pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
+    let Outcome {
+        owner,
+        run,
+        scheduled,
+        id,
+        project,
+        code,
+        days,
+        latency,
+        ok,
+        error: err,
+        executor,
+        screenshot,
+        output,
+    } = outcome;
     let at = now();
     let mut db = app.db()?;
     let tx = db.transaction()?;
@@ -360,7 +428,7 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
         params![run, owner],
     )? == 0
     {
-        return Ok(true);
+        return Ok(false);
     }
     let check = one(&tx, CHECKS, project, id)?;
     let old = text(&check, "currentStatus");
@@ -390,11 +458,11 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
                 params![incident, if ok { "resolved" } else { "investigating" }, at],
             )?;
         }
-        delivery::queue(&tx, &check, &app.url, failures, &err)?;
+        delivery::queue(&tx, &check, &app.url, failures, err)?;
     }
     tx.commit()?;
     drop(db);
-    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by,tls_days_remaining) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,"embedded",days])?;
+    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by,tls_days_remaining,screenshot_key,output_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,executor,days,screenshot,output])?;
     Ok(true)
 }
 

@@ -251,6 +251,9 @@ impl Call {
                     _ => {
                         let project = account::access(app, self, user.id)?;
                         match route {
+                            ("GET", "synthetics/output" | "synthetics/screenshot") => {
+                                return monitor::runner::artifact(&project.id, self);
+                            }
                             _ if monitor::route(self).is_some() => {
                                 monitor::handle(app, self, &project, &user)?
                             }
@@ -328,6 +331,15 @@ impl Call {
     }
 }
 
+// Do not advertise reuse after refusing a request with an unread body.
+fn reject_unread(error: Error) -> Response {
+    let mut response = error.into_response();
+    response
+        .headers_mut()
+        .insert("connection", "close".parse().unwrap());
+    response
+}
+
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
@@ -374,6 +386,24 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             token = password.to_owned();
         }
     }
+    if parts.method == "POST" && (path == "runners/poll" || path.starts_with("runners/results/")) {
+        if let Err(e) = monitor::runner::authorize(&token) {
+            return Ok(reject_unread(e));
+        }
+        let limit = if path == "runners/poll" { max } else { 6 << 20 };
+        let data = tokio::time::timeout(Duration::from_secs(600), to_bytes(body, limit))
+            .await
+            .map_err(|_| err(408, "request body timeout"))?
+            .map_err(|_| err(413, "request body exceeds the size limit"))?;
+        return monitor::runner::handle(
+            app,
+            path,
+            header("x-traceway-runner-name"),
+            header("x-traceway-runner-version"),
+            &data,
+        )
+        .await;
+    }
     if matches!(path, "sourcemaps/upload" | "symbols/upload") && parts.method == "POST" {
         return tokio::time::timeout(
             Duration::from_secs(1800),
@@ -406,7 +436,10 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         None
     };
     let mut permit = if ingest && prefetch.is_none() {
-        Some(app.gate.acquire().await?)
+        match app.gate.acquire().await {
+            Ok(slot) => Some(slot),
+            Err(error) => return Ok(reject_unread(error)),
+        }
     } else {
         None
     };

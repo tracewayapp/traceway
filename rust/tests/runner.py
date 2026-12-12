@@ -26,7 +26,10 @@ class Runner(unittest.TestCase):
 
     def test_remote(self):
         c=self.c=self.enterContext(fresh(SYNTHETICS_RUNNER_SECRET=self.secret,SYNTHETICS_BROWSER_MODE="remote"))
-        c.register()
+        org=c.register()["organizations"][0]["id"]
+        c.call("PUT",f"organizations/{org}/agent-access",dict(agentWriteEnabled=True))
+        pat=c.call("POST","personal-access-tokens",dict(name="runner test",scope="write",expiresInDays=1),status=201)["token"]
+        c.call("POST",self.base,self.check,scoped=True,status=403,token=pat)
         c.call("POST","runners/poll",{},token=c.ingest,status=401)
         self.runner("results/bad",{},status=400)
         self.runner("results/1",dict(status="missed"),status=422)

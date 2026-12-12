@@ -63,3 +63,7 @@ cargo build --locked --release
 export SERVER=./target/release/traceway-rust CLI=./target/release/traceway WRITE_CLI=./target/release/traceway-write
 for i in 1 2 3; do python3 tests/bench.py; python3 tests/cli.py --bench; done
 ```
+
+## Traces
+
+`python3 tests/traces.py --bench` sends the same five-span batch 55 times and then searches the four distinct accepted spans 55 times. With five warmups discarded and the median of three runs, Go median/p95 in microseconds were 974.0/1624.4 for ingestion and 2969.0/3154.7 for search. This measures repeated IDs, not unique-trace throughput.

@@ -72,6 +72,15 @@ class Cli(unittest.TestCase):
         q = self.cli("metrics","query","--name","temp","--whole-range","--tag","room=A","--aggregation","sum")
         self.assertEqual(q["results"][0]["series"]["__all__"][0]["value"],3)
 
+    def test_endpoints(self):
+        from traces import batch
+        self.c.call("POST","otel/v1/traces",batch(),token=self.c.ingest)
+        self.login()
+        self.cli("projects","use",self.c.project)
+        items=self.cli("endpoints","list","--fields","endpoint,count")["data"]
+        self.assertEqual(items,[{"endpoint":"GET /items","count":1}])
+        self.assertEqual(self.cli("endpoints","slow","GET /items")["offsetMs"],0)
+
     def test_write(self):
         self.login(write=True)
         self.cli("projects","list",code=4)

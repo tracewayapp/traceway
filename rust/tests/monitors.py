@@ -52,6 +52,35 @@ class Monitors(unittest.TestCase):
         self.assertEqual((msg["ruleType"],msg["severity"]),(rule,severity))
         return msg
 
+    def test_issue_notifications(self):
+        channel = self.api("notification-channels",dict(name="Sink",channelType="webhook",config=dict(url=self.url,secret="fixture")),201)
+        for kind in ("new_error","error_regression"):
+            cfg = dict(ignorePatterns=["*skip*"]) if kind=="new_error" else {}
+            self.api("notification-rules",dict(name=kind,channelId=channel["id"],ruleType=kind,config=cfg),201)
+        def report(*kinds):
+            rows = [dict(recordedAt=iso(time.time()),stackTrace=k+": failure") for k in kinds]
+            self.c.call("POST","report",dict(collectionFrames=[dict(stackTraces=rows)]),token=self.c.ingest)
+        report("SkipError","OrderError","OrderError")
+        msg = self.message("new_error","critical")
+        self.assertEqual(msg["subject"],"[Orders] New error: OrderError")
+        digest = hashlib.sha256(b"OrderError").hexdigest()[:16]
+        self.assertIn(digest,msg["body"])
+        self.assertIn("/issues/"+digest,msg["url"])
+        report("OrderError")
+        self.api("exception-stack-traces/archive",dict(hashes=[digest]))
+        report("OrderError")
+        msg = self.message("error_regression","critical")
+        self.assertEqual(msg["subject"],"[Orders] Resolved error reappeared: OrderError")
+        report("OrderError")
+        from server import logs
+        payload=logs(1)
+        payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0].update(
+            eventName="exception",attributes=[dict(key="exception.stacktrace",value=dict(stringValue="ApiError: failure"))])
+        self.c.call("POST","otel/v1/logs",payload,token=self.c.ingest)
+        self.assertEqual(self.message("new_error","critical")["subject"],"[Orders] New error: ApiError")
+        with self.assertRaises(queue.Empty):
+            self.target.messages.get(timeout=.25)
+
     def test_incident(self):
         channel = dict(name="Sink",channelType="webhook",config=dict(url=self.url,secret="fixture"))
         ch = self.api("notification-channels",channel,201)

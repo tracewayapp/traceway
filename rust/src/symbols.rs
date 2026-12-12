@@ -43,9 +43,9 @@ fn write(file: &Path, bytes: &[u8]) -> Result<()> {
 }
 pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Response> {
     if token.is_empty() {
-        return Err(err(401, ""));
+        return Ok(reject_unread(err(401, "")));
     }
-    let project = tokio::task::spawn_blocking(move || -> Result<String> {
+    let project = match tokio::task::spawn_blocking(move || -> Result<String> {
         app.db()?
             .query_row(
                 "SELECT id FROM projects WHERE source_map_token=?",
@@ -56,7 +56,11 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             .ok_or(err(401, ""))
     })
     .await
-    .map_err(internal)??;
+    .map_err(internal)?
+    {
+        Ok(project) => project,
+        Err(error) => return Ok(reject_unread(error)),
+    };
     let native = req.uri().path() == "/api/symbols/upload";
     let mut symbols = dwarf::Upload::default();
     let mut build = String::new();

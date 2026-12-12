@@ -376,7 +376,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     }
     let max = match path {
         "login" | "register" | "auth/device/authorize" => {
-            app.limit(ip, path, 10)?;
+            if let Err(e) = app.limit(ip, path, 10) {
+                return Ok(reject_unread(e));
+            }
             65536
         }
         "auth/token" | "auth/device/token" => 65536,
@@ -439,11 +441,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let ingest_project = if ingest {
         let app = app.clone();
         let credential = token.clone();
-        Some(
-            tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
-                .await
-                .map_err(internal)??,
-        )
+        match tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
+            .await
+            .map_err(internal)?
+        {
+            Ok(project) => Some(project),
+            Err(error) => return Ok(reject_unread(error)),
+        }
     } else {
         None
     };

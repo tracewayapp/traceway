@@ -69,3 +69,9 @@ The internal fixture in `tests/native.py` checks the stored rows after ingestion
 The recording fixture checks 1–100 segments, discards non-object event entries and links a clip to a server-generated exception UUID. A recording keyed by session ID gets a separate file for each segment index. The test allows the Go upload queue six seconds to flush.
 
 With INGEST_MAX_CONCURRENT=2 and INGEST_ADMISSION_WAIT_SECONDS=0, Go started returning 503 with Retry-After at four simultaneous writers. The initial Rust binary accepted all 64 requests per step through 32 writers. Its p95 at 32 writers was 2489 ms. The overload test checks every successful batch by its unique body prefix, in addition to the API row count.
+
+## Query language references
+
+The pinned Go commit provides PromQL. The additional LogQL reference is the local logql branch at 0a266b230. Run tests/queries.py against that build, or select Queries.test_promql alone at the pinned commit. Both cases use real ingested rows. They exercise range boundaries, instant evaluation, discovery, Basic credentials on form POSTs, bearer GETs and whole-range dashboard results. A conflicting query-string project must never displace the path project. Prometheus carries the last sample forward, handles a counter starting at zero in rate, and encodes samples as strings. Loki distinguishes stream labels from per-line metadata, returns log timestamps as nanosecond strings and refuses instant stream queries. Widgets use numeric values.
+
+The initial Go query_range microbenchmark (tests/queries.py --bench, logql branch) measured median/p95 of 350.5/486.0 µs for PromQL and 314.7/416.8 µs for LogQL over three rows, ten warmups and 100 requests each.

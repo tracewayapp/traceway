@@ -89,7 +89,7 @@ def serve(binary, directory, secret, *, settings=None):
         c.directory = directory
         c.pid = p.pid
         try:
-            for _ in range(300):
+            for _ in range(2400 if env.get("DB_TYPE")=="postgres" else 300):
                 if p.poll() is not None:
                     output.seek(0)
                     raise RuntimeError(output.read()[-1500:])

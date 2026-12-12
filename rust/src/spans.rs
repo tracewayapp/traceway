@@ -161,6 +161,9 @@ pub fn export(
                     ""
                 };
                 issues::Source {
+                    scope: &scope.name,
+                    debug_ids: symbols::ids(&s.attributes)
+                        .or_else(|| symbols::ids(&res.attributes)),
                     project: id,
                     trace: &trace,
                     span: &span,

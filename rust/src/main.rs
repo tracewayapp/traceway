@@ -13,6 +13,7 @@ mod metrics;
 mod native;
 mod query;
 mod spans;
+mod symbols;
 mod tokens;
 
 use axum::{
@@ -232,6 +233,17 @@ impl Call {
                                     tokens::create(app, self, &user)
                                 })?
                             }
+                            ("POST", "projects/source-map-token") => {
+                                if project.readonly {
+                                    return Err(err(403, "Access denied"));
+                                }
+                                let token = Uuid::new_v4().simple().to_string();
+                                app.db()?.execute(
+                                    "UPDATE projects SET source_map_token=? WHERE id=?",
+                                    params![token, project.id],
+                                )?;
+                                json!({"sourceMapToken":token})
+                            }
                             ("POST", "projects") => {
                                 account::create(app, self, user.id, project.org)?
                             }
@@ -335,6 +347,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         {
             token = password.to_owned();
         }
+    }
+    if path == "sourcemaps/upload" && parts.method == "POST" {
+        return tokio::time::timeout(
+            Duration::from_secs(1800),
+            symbols::upload(app, Request::from_parts(parts, body), token),
+        )
+        .await
+        .map_err(|_| err(408, "request body timeout"))?;
     }
     let ingest_project = if ingest {
         let app = app.clone();
@@ -517,7 +537,10 @@ async fn main() -> anyhow::Result<()> {
         limiter: Mutex::default(),
         rotations: Mutex::default(),
     };
-    let router = Router::new().fallback(handle).with_state(Arc::new(app));
+    let router = Router::new()
+        .fallback(handle)
+        .layer(axum::extract::DefaultBodyLimit::max(250 << 20))
+        .with_state(Arc::new(app));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     axum::serve(
         listener,

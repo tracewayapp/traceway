@@ -131,3 +131,5 @@ With the admission gate and matching SQLite cache settings, three Rust runs gave
 ## Query language smoke benchmark
 
 With three points and three log lines, the two range queries in tests/queries.py --bench took 160.4/238.3 µs (PromQL) and 329.2/380.4 µs (LogQL) in Rust. The Go LogQL branch gave 350.5/486.0 and 314.7/416.8 µs respectively. One run each, median/p95 after ten warmups. This exercises the HTTP, parsing, read and response paths with very small inputs. It does not measure large selectors.
+
+The Rust source map fixture verified all 110 grouped reports at 186.9/241.0 µs median/p95 using the same ten warmups and tiny fixture as Go.

@@ -64,6 +64,7 @@ struct Exception {
     trace_id: Option<String>,
     session_id: Option<String>,
     stack_trace: String,
+    debug_ids: Option<Fields>,
     is_task: bool,
     is_message: bool,
     recorded_at: Option<DateTime<Utc>>,
@@ -126,6 +127,7 @@ fn attr(key: &str, value: &str) -> KeyValue {
 
 struct Batch<'a> {
     ip: String,
+    js: bool,
     db: &'a Connection,
     project: &'a str,
     server: &'a str,
@@ -277,7 +279,7 @@ impl Batch<'_> {
             WHERE sessions.project_id=excluded.project_id")?.execute(params![Uuid::parse_str(&s.id).unwrap_or_else(|_|Uuid::new_v4()).to_string(),self.project,recorded(s.started_at),s.ended_at.map(stamp),duration,self.ip,json!(fields),self.version,self.server])?;
         Ok(())
     }
-    fn exception(&self, e: Exception) -> Result<Uuid> {
+    fn exception(&self, mut e: Exception) -> Result<Uuid> {
         let trace = e
             .trace_id
             .as_deref()
@@ -288,6 +290,10 @@ impl Batch<'_> {
             .session_id
             .and_then(|s| Uuid::parse_str(&s).ok())
             .map(|v| v.to_string());
+        if self.js {
+            e.stack_trace =
+                symbols::resolve(self.project, &e.stack_trace, e.debug_ids.as_ref(), false);
+        }
         let hash = fingerprint::hash(&e.stack_trace, e.is_message);
         let key = Uuid::new_v4();
         self.db.prepare_cached("INSERT INTO exceptions_v2(id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id)
@@ -423,6 +429,18 @@ pub fn ingest(
     let tx = db.transaction()?;
     let batch = Batch {
         ip: ip.to_string(),
+        js: matches!(
+            framework.as_str(),
+            "react"
+                | "svelte"
+                | "vuejs"
+                | "jquery"
+                | "nextjs"
+                | "nestjs"
+                | "express"
+                | "remix"
+                | "react-native"
+        ),
         db: &tx,
         project,
         server: &input.server_name,

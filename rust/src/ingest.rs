@@ -148,7 +148,8 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
     let tx = db.transaction()?;
     let mut stmt=tx.prepare_cached("INSERT INTO log_records(id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
     for resource in batch.resource_logs {
-        let res = attrs(&resource.resource.unwrap_or_default().attributes);
+        let resource_fields = resource.resource.unwrap_or_default().attributes;
+        let res = attrs(&resource_fields);
         let service = res.get("service.name").cloned().unwrap_or_default();
         let res_json = json!(res).to_string();
         for group in resource.scope_logs {
@@ -178,6 +179,9 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
                     &log.event_name
                 };
                 issues::Source {
+                    scope: &scope.name,
+                    debug_ids: symbols::ids(&log.attributes)
+                        .or_else(|| symbols::ids(&resource_fields)),
                     project: id,
                     trace: &trace,
                     span: &span,

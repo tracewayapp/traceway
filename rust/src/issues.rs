@@ -32,11 +32,21 @@ fn format_stack(fields: &Fields) -> String {
 
 pub struct Source<'a> {
     pub project: &'a str,
+    pub scope: &'a str,
+    pub debug_ids: Option<Fields>,
     pub trace: &'a str,
     pub span: &'a str,
     pub resource: &'a Fields,
 }
 impl Source<'_> {
+    fn stack(&self, fields: &Fields, ids: Option<&Fields>) -> String {
+        let stack = format_stack(fields);
+        if symbols::js(field(self.resource, "telemetry.sdk.language"), self.scope) {
+            symbols::resolve(self.project, &stack, ids.or(self.debug_ids.as_ref()), true)
+        } else {
+            stack
+        }
+    }
     pub fn log(
         &self,
         db: &Connection,
@@ -46,7 +56,7 @@ impl Source<'_> {
         fields: &Fields,
     ) -> Result<()> {
         let stack = match event {
-            "exception" => format_stack(fields),
+            "exception" => self.stack(fields, None),
             "traceway.message" => {
                 let text = if body.is_empty() {
                     field(fields, "exception.message")
@@ -88,12 +98,12 @@ impl Source<'_> {
         kind: &str,
         fields: &Fields,
     ) -> Result<()> {
-        let record = |ts, own: &Fields| {
+        let record = |ts, own: &Fields, ids: Option<Fields>| {
             self.write(
                 db,
                 Issue {
                     ts,
-                    stack: format_stack(own),
+                    stack: self.stack(own, ids.as_ref()),
                     message: field(own, "traceway.is_message") == "true",
                     kind: Some(kind),
                     fields: own,
@@ -104,7 +114,11 @@ impl Source<'_> {
         let mut found = false;
         for event in span.events.iter().filter(|e| e.name == "exception") {
             found = true;
-            record(event.time_unix_nano, &attrs(&event.attributes))?;
+            record(
+                event.time_unix_nano,
+                &attrs(&event.attributes),
+                symbols::ids(&event.attributes),
+            )?;
         }
         if !found
             && span.attributes.iter().any(|a| {
@@ -123,7 +137,7 @@ impl Source<'_> {
             .iter()
             .any(|k| !field(&own, k).is_empty())
             {
-                record(span.start_time_unix_nano, &own)?;
+                record(span.start_time_unix_nano, &own, None)?;
             }
         }
         Ok(())

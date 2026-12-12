@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 base64 = "0.22"
 anyhow = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 bcrypt = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = "1"
@@ -25,6 +25,7 @@ tokio = { version = "1", features = ["macros","rt-multi-thread","signal","net","
 url = "2"
 uuid = { version = "1", features = ["v4","v5"] }
 promql-parser = "0.11.1"
+sourcemap = "9"
 
 [workspace]
 members = ["cli"]

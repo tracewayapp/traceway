@@ -1,3 +1,4 @@
+mod validate;
 use super::*;
 use plan::field;
 use reqwest::blocking::Client;
@@ -152,25 +153,20 @@ impl Server {
                 else {
                     return error(-32602, &format!("unknown tool {name:?}"));
                 };
-                let a = &p["arguments"];
-                let schema = &tool["inputSchema"];
-                if a.as_object()
-                    .is_some_and(|args| args.keys().any(|k| schema["properties"].get(k).is_none()))
-                    || schema["required"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|k| a.get(k.as_str().unwrap_or("")).is_none())
-                {
-                    return error(-32602, "Invalid tool arguments");
-                }
-                match self.tool(name, a) {
-                    Ok(result) => {
-                        json!({"content":[{"type":"text","text":result.to_string()}],"structuredContent":result})
+                let empty = json!({});
+                let a = p.get("arguments").unwrap_or(&empty);
+                match validate::arguments(&tool["inputSchema"], a) {
+                    Err(message) => {
+                        json!({"content":[{"type":"text","text":message}],"isError":true})
                     }
-                    Err(e) => {
-                        json!({"content":[{"type":"text","text":format!("error={}: {}",if e.kind=="usage_error"{"invalid_argument"}else{e.kind},e.message)}],"isError":true})
-                    }
+                    Ok(()) => match self.tool(name, a) {
+                        Ok(result) => {
+                            json!({"content":[{"type":"text","text":result.to_string()}],"structuredContent":result})
+                        }
+                        Err(e) => {
+                            json!({"content":[{"type":"text","text":format!("error={}: {}",if e.kind=="usage_error"{"invalid_argument"}else{e.kind},e.message)}],"isError":true})
+                        }
+                    },
                 }
             }
             _ => return error(-32601, "Method not found"),

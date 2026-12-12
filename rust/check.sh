@@ -96,4 +96,5 @@ SERVER="$release/traceway-rust" python3 tests/loki_fields.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
 python3 tests/cli_surface.py "$reference" "$release"
+python3 tests/mcp_inputs.py "$reference" "$release"
 python3 tests/inventory.py "$reference" "$release" "$@"

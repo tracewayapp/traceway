@@ -6,6 +6,7 @@ pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
     match (c.method.as_str(), path.as_slice()) {
         ("POST", ["post-mortems"]) => Some(("post-mortems", true)),
         ("PUT", ["post-mortems", _]) => Some(("post-mortems/:id", true)),
+        ("POST", ["dashboards", _, "embed-token"]) => Some(("", false)),
         ("POST", ["dashboards", "import"]) => Some(("dashboards/import", true)),
         ("GET", ["dashboards" | "dashboard-templates" | "post-mortems"])
         | ("GET", ["dashboards", "library" | "starred"])

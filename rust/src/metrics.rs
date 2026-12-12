@@ -23,7 +23,7 @@ struct RequestBody {
     #[serde(default)]
     whole_range: bool,
 }
-fn validate(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
+pub fn validate(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
     if to < from {
         return Err(validation("to must not be before from"));
     }
@@ -42,7 +42,10 @@ pub(super) fn registry(app: &App, id: &str) -> Result<BTreeMap<String, (String, 
         .collect::<rusqlite::Result<_>>()?)
 }
 pub fn query(app: &App, c: &Call, id: &str) -> Result {
-    let q: RequestBody = parse(&c.body)?;
+    execute(app, id, &c.body, false)
+}
+pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
+    let q: RequestBody = parse(body)?;
     if q.queries.is_empty() {
         return Err(invalid());
     }
@@ -82,19 +85,29 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
             ));
         }
         if matches!(item.r#type.as_str(), "promql" | "logql") {
-            results.push(query::widget(
-                &db,
-                id,
-                &item.query,
-                query::Widget {
-                    from: q.from.timestamp_millis(),
-                    to: q.to.timestamp_millis(),
-                    minutes: interval,
-                    instant: q.whole_range,
-                    log: item.r#type == "logql",
-                    filters: &filters,
-                },
-            )?);
+            results.push(
+                query::widget(
+                    &db,
+                    id,
+                    &item.query,
+                    query::Widget {
+                        from: q.from.timestamp_millis(),
+                        to: q.to.timestamp_millis(),
+                        minutes: interval,
+                        instant: q.whole_range,
+                        hidden,
+                        log: item.r#type == "logql",
+                        filters: &filters,
+                    },
+                )
+                .map_err(|e| {
+                    if hidden {
+                        validation("Unable to run the query")
+                    } else {
+                        e
+                    }
+                })?,
+            );
             continue;
         }
         if item.name.is_empty() {

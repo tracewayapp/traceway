@@ -1,3 +1,4 @@
+pub mod embed;
 use super::*;
 use account::Project;
 use serde::Serialize;

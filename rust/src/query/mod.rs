@@ -305,6 +305,7 @@ pub struct Widget<'a> {
     pub instant: bool,
     pub log: bool,
     pub filters: &'a Query,
+    pub hidden: bool,
 }
 pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget<'_>) -> Result {
     let Widget {
@@ -314,6 +315,7 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         instant,
         log,
         filters,
+        hidden,
     } = options;
     let step = minutes * 60000;
     let w = Window {
@@ -329,7 +331,15 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     let (data, _) = execute(db, id, &text, log, &w, filters)
         .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
     let mut series = BTreeMap::new();
-    for (labels, values) in data {
+    let mut common = Labels::new();
+    if hidden && let Some(first) = data.keys().next() {
+        common = first.clone();
+        for row in data.keys() {
+            common.retain(|k, v| row.get(k) == Some(v))
+        }
+    }
+    for (mut labels, values) in data {
+        labels.retain(|k, _| !common.contains_key(k));
         let key = if labels.is_empty() {
             "__all__".into()
         } else {
@@ -351,7 +361,8 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
             series.insert(key, points);
         }
     }
-    Ok(json!({"name":query,"unit":"","series":series}))
+    let name = if hidden { "PromQL" } else { query };
+    Ok(json!({"name":name,"unit":"","series":series}))
 }
 
 fn expand(query: &str, step: i64, range: i64) -> String {

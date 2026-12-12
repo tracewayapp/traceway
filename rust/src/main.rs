@@ -183,6 +183,7 @@ struct Call {
     path: String,
     query: Query,
     tags: Vec<String>,
+    timeframes: usize,
     token: String,
     body: Vec<u8>,
     gzip: bool,
@@ -214,6 +215,9 @@ impl Call {
                     "post-mortems" | "dashboards" | "dashboard-templates"
                 ));
         let value = match route {
+            ("GET", path) if path.starts_with("embedded-dashboards/") => {
+                dashboards::embed::read(app, self)?
+            }
             ("GET", "has-organizations") => {
                 json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
             }
@@ -261,6 +265,18 @@ impl Call {
                     _ => {
                         let project = account::access(app, self, user.id)?;
                         match route {
+                            ("POST", path)
+                                if path.starts_with("dashboards/")
+                                    && path.ends_with("/embed-token") =>
+                            {
+                                dashboards::embed::issue(
+                                    app,
+                                    self,
+                                    &project,
+                                    path[11..].trim_end_matches("/embed-token"),
+                                )?
+                            }
+
                             _ if matches!(
                                 resource,
                                 "dashboards"
@@ -512,6 +528,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         ip,
         method: parts.method.to_string(),
         path: path.into(),
+        timeframes: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "timeframe")
+            .count(),
         tags: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .filter(|(k, _)| k == "tag")
             .map(|(_, v)| v.into_owned())
@@ -556,6 +575,8 @@ async fn handle(
         .strip_prefix("/api/")
         .and_then(query::route)
         .map(|(_, log, _)| log);
+    let embed = req.uri().path().starts_with("/api/embedded-dashboards/")
+        || req.uri().path().ends_with("/embed-token");
     let oauth = req.uri().path().starts_with("/api/auth/");
     let ingest = req.uri().path().starts_with("/api/otel/")
         || matches!(req.uri().path(), "/api/report" | "/api/recordings");
@@ -594,7 +615,7 @@ async fn handle(
         "strict-origin-when-cross-origin".parse().unwrap(),
     );
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
-    if oauth {
+    if oauth || embed {
         h.insert("cache-control", "no-store".parse().unwrap());
         h.insert("pragma", "no-cache".parse().unwrap());
     }

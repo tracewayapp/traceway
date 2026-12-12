@@ -92,6 +92,24 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cli("sessions","list")["data"][0]["id"],SESSION)
         self.assertEqual(self.cli("sessions","show",SESSION,"--started-at",iso(AT))["session"]["id"],SESSION)
 
+    def test_sdk(self):
+        from sdk import rule
+        browser=self.c.call("POST","projects",dict(name="Browser",framework="react"),scoped=True,status=201)
+        self.c.call("PUT",f"organizations/{self.org}/agent-access",dict(agentWriteEnabled=True))
+        self.login(True)
+        self.cli("projects","use",browser["id"],write=True)
+        def run(*args,body=None):
+            data=[] if body is None else ["--file","-"]
+            return self.cli("opamp",*args,*data,"--yes",write=True,stdin=json.dumps(body))
+        a=run("rules","create",body=dict(rule("stream"),conditions={}))
+        key=str(a["id"])
+        self.assertEqual(run("rules","list")["data"][0]["id"],a["id"])
+        self.assertEqual(run("preview",body={"attributes":{}})["settings"]["signals"]["console"]["mode"],"stream")
+        run("rules","update",key,"--expected-updated-at",a["updatedAt"],body=dict(rule("buffer"),conditions={}))
+        run("rules","reorder",key)
+        run("rules","delete",key)
+        self.assertEqual(run("rules","list")["data"],[])
+
     def test_account(self):
         self.assertEqual(self.cli("version"), {"version":"dev"})
         self.assertEqual(self.cli("projects","list",code=4), "not_authenticated")

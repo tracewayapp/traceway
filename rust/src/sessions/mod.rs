@@ -1,6 +1,7 @@
 use super::*;
 use chrono::Duration as Delta;
 use std::collections::BTreeMap;
+mod list;
 mod timeline;
 pub mod visitor;
 
@@ -280,17 +281,17 @@ fn resolve(row: &mut Value, segments: &[Segment]) -> Result<Time> {
     }
     Ok(if past { end } else { limit })
 }
-fn reasons(db: &telemetry::Connection, p: &str, id: Option<&str>) -> Result<Vec<Value>> {
-    let sql = if id.is_some() {
-        "SELECT trigger_id,MIN(name),MIN(sequence),revision,MIN(fired_at) FROM session_recording_reasons WHERE project_id=? AND session_id=? GROUP BY trigger_id,revision ORDER BY MIN(fired_at) LIMIT 2000"
-    } else {
-        "SELECT trigger_id,name,sequence,revision,MAX(fired_at) FROM session_recording_reasons WHERE project_id=? GROUP BY trigger_id,name,sequence,revision ORDER BY MAX(fired_at) DESC LIMIT 200"
-    };
-    let mut stmt = db.prepare(sql)?;
-    let mut rows = stmt.query(telemetry::params_from_iter(std::iter::once(p).chain(id)))?;
+fn reason(r: &telemetry::Row) -> Result {
+    Ok(
+        json!({"triggerId":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"sequence":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?,"firedAt":DateTime::from_timestamp_millis(r.get(4)?)}),
+    )
+}
+fn reasons(db: &telemetry::Connection, p: &str) -> Result<Vec<Value>> {
+    let mut stmt=db.prepare("SELECT trigger_id,name,sequence,revision,MAX(fired_at) FROM session_recording_reasons WHERE project_id=? GROUP BY trigger_id,name,sequence,revision ORDER BY MAX(fired_at) DESC LIMIT 200")?;
+    let mut rows = stmt.query(telemetry::params![p])?;
     let mut data = vec![];
     while let Some(r) = rows.next()? {
-        data.push(json!({"triggerId":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"sequence":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?,"firedAt":DateTime::from_timestamp_millis(r.get(4)?)}))
+        data.push(reason(r)?)
     }
     Ok(data)
 }
@@ -316,43 +317,12 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     } else {
         "sessions"
     };
+    if c.method == "POST" && parts.len() == 1 {
+        return list::read(app, c, p, table);
+    }
     let db = app.store()?;
     let (raw, action) = match (c.method.as_str(), parts.as_slice()) {
-        ("GET", [_, "recording-reasons"]) => return Ok(json!({"reasons":reasons(&db,p,None)?})),
-        ("POST", [_]) => {
-            let query: details::Search = parse(&c.body)?;
-            let (from, to) = query.times()?;
-            let mut stmt=db.prepare(&format!("SELECT * FROM {table} WHERE project_id=? AND started_at BETWEEN ? AND ? ORDER BY started_at DESC"))?;
-            let mut rows = stmt.query(telemetry::params![p, stamp(from), stamp(to)])?;
-            let mut data = vec![];
-            while let Some(r) = rows.next()? {
-                let mut row = session_row(r)?;
-                if !query.matching(&row, &["id", "clientIP"]) {
-                    continue;
-                }
-                let id = r.get::<_, String>("id")?;
-                let segs = segments(&db, p, &id)?;
-                resolve(&mut row, &segs)?;
-                let why = reasons(&db, p, Some(&id))?;
-                if !query.trigger_id.is_empty()
-                    && !why.iter().any(|v| v["triggerId"] == query.trigger_id)
-                {
-                    continue;
-                }
-                if !why.is_empty() {
-                    row["recordingReasons"] = json!(why)
-                }
-                data.push(row)
-            }
-            return query.paginate(
-                data,
-                if query.order_by == "duration" {
-                    "duration"
-                } else {
-                    "startedAt"
-                },
-            );
-        }
+        ("GET", [_, "recording-reasons"]) => return Ok(json!({"reasons":reasons(&db,p)?})),
         ("POST", [_, id]) => (*id, "detail"),
         ("GET", [_, id, act @ ("timeline" | "recording")]) => (*id, *act),
         _ => return Err(err(404, "")),

@@ -20,7 +20,6 @@ pub fn read(c: &Call) -> bool {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Search {
-    pub trigger_id: String,
     pub from_date: Option<DateTime<Utc>>,
     pub to_date: Option<DateTime<Utc>>,
     pub pagination: groups::Page,

@@ -1,0 +1,114 @@
+"""Both editions, with isolated profiles and a real disposable server."""
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from server import fresh, logs, metrics, REGISTRATION
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = dict(PATH=os.environ["PATH"], HOME=str(self.home),
+                        XDG_STATE_HOME=str(self.home / "state"), XDG_CONFIG_HOME=str(self.home / "config"))
+        self.c = self.enterContext(fresh())
+        self.org = self.c.register()["organizations"][0]["id"]
+        self.c.call("POST", "otel/v1/logs", logs(4), token=self.c.ingest)
+        self.c.call("POST", "otel/v1/metrics", metrics(), token=self.c.ingest)
+
+    def cli(self, *args, write=False, code=0, stdin=""):
+        binary = os.environ["WRITE_CLI" if write else "CLI"]
+        p = subprocess.run([binary, *args], env=self.env, input=stdin, text=True,
+                           timeout=15, capture_output=True)
+        self.assertEqual(p.returncode, code, p.stderr)
+        if code:
+            self.assertFalse(p.stdout)
+            err = json.loads(p.stderr)
+            self.assertEqual(err["exit_code"], code)
+            return err["error"]
+        if p.stdout.startswith(("{", "[")):
+            return json.loads(p.stdout)
+        return p.stdout
+
+    def login(self, write=False):
+        self.cli("login", "--url", f"http://127.0.0.1:{self.c.conn.port}", "--username",
+                 REGISTRATION["email"], "--password-stdin", stdin=REGISTRATION["password"]+"\n", write=write)
+        name = "traceway-write" if write else "traceway"
+        path = self.home / "state" / name / "state.json"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        profile = json.loads(path.read_text())["profiles"]["default"]
+        self.assertTrue(profile["refresh_token"].startswith("twr_"))
+        return profile
+
+    def test_account(self):
+        self.assertEqual(self.cli("version"), {"version":"dev"})
+        self.assertEqual(self.cli("projects","list",code=4), "not_authenticated")
+        profile = self.login()
+        self.assertEqual(self.cli("profiles", "list")["current"], "default")
+        self.assertEqual(self.cli("projects","list"), [dict(id=self.c.project,name="Orders",role="owner",
+                                                            organizationId=self.org)])
+        self.assertEqual(self.cli("logs","query",code=2), "no_project")
+        self.c.call("GET", "me/preferences", token=profile["jwt"], status=403)
+        self.cli("logout")
+        self.cli("projects","list",code=4)
+        self.c.call("POST","auth/token",dict(grant_type="refresh_token",
+                    refresh_token=profile["refresh_token"]),status=400)
+
+    def test_queries(self):
+        self.login()
+        self.cli("projects","use",self.c.project)
+        for args, error in [(("--page","0"),"usage_error"), (("--page-size","101"),"usage_error"),
+                            (("--since","abc"),"invalid_time_range"), (("--sort-direction","bad"),"usage_error")]:
+            self.assertEqual(self.cli("logs","query",*args,code=2),error)
+        page = self.cli("logs","query","--min-severity","17","--since","1h","--fields","body")
+        self.assertEqual(page["data"],[{"body":"Order 2"},{"body":"Order 0"}])
+        self.assertEqual(page["pagination"]["total"],2)
+        q = self.cli("metrics","query","--name","temp","--whole-range","--tag","room=A","--aggregation","sum")
+        self.assertEqual(q["results"][0]["series"]["__all__"][0]["value"],3)
+
+    def test_write(self):
+        self.login(write=True)
+        self.cli("projects","list",code=4)
+        self.cli("projects","use",self.c.project,write=True)
+        args = ["endpoints","mark-slow","GET /orders","--offset-ms","200","--reason","batch"]
+        self.cli(*args,write=True,code=2)
+        self.cli(*args,"--yes",write=True,code=4)
+        self.c.call("PUT",f"organizations/{self.org}/agent-access",dict(agentWriteEnabled=True))
+        self.assertEqual(self.cli(*args,"--yes",write=True)["offsetMs"],200)
+        self.assertEqual(self.c.call("GET","endpoints/slow?endpoint=GET%20%2Forders",scoped=True),
+                         {"offsetMs":200,"reason":"batch"})
+
+    def test_refresh(self):
+        profile = self.login()
+        req = dict(grant_type="refresh_token",refresh_token=profile["refresh_token"])
+        result = self.c.call("POST","auth/token",req)
+        self.assertEqual(result["scope"],"traceway:read")
+        self.assertNotEqual(result["refresh_token"], req["refresh_token"])
+        self.assertEqual(self.c.call("POST","auth/token",req),result)
+        self.c.call("POST","auth/logout",req)
+        self.c.call("POST","auth/token",dict(req,refresh_token=result["refresh_token"]),status=400)
+
+    def benchmark(self):
+        self.login()
+        self.cli("projects","use",self.c.project)
+        for args in [("version",),("projects","list"),("logs","query","--fields","body")]:
+            samples=[]
+            for _ in range(33):
+                start=time.perf_counter_ns()
+                self.cli(*args)
+                samples.append((time.perf_counter_ns()-start)/1000)
+            print(args, "median/p95 us", statistics.median(samples[3:]), sorted(samples[3:])[28])
+
+
+if __name__ == "__main__":
+    if "--bench" in sys.argv:
+        case=Cli("benchmark")
+        case.debug()
+    else:
+        unittest.main(verbosity=2)

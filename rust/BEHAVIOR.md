@@ -1,6 +1,6 @@
 # SQLite API characterization
 
-Reference commit `c0f5c3392`, default Go build. Each test starts with empty files. The process receives only PATH, PORTS, SQLITE_PATH, APP_BASE_URL and a fresh JWT_SECRET. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
+Reference commit `f11723ebc`, default Go build. Each test starts with empty files. The process receives only PATH, PORTS, SQLITE_PATH, APP_BASE_URL and a fresh JWT_SECRET. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
 
 ## Observed boundaries
 
@@ -17,3 +17,9 @@ Reference commit `c0f5c3392`, default Go build. Each test starts with empty file
 | Restart | Existing JWT, language, password and three log rows survive a process restart with the same signing key and files. | Tests switch binaries only after stopping the writer. Never run two instances over the same files. |
 
 These observations cover the scenarios in tests/contract.py. They do not establish parity for the rest of the server. In particular, account recovery, SSO, scoped credentials, multi-user roles, browser-specific event promotion, alerts, spans, concurrent writes, large databases and the non-SQLite storage engines require additional tests.
+
+## CLI and agent access
+
+The two editions use separate XDG directories. A password from stdin produces a scoped session, a refresh token and a private state file (0600). A fresh login leaves the project unselected. The JSON project list omits ingest tokens. A field projection on logs keeps pagination intact. CLI pagination stops at 100 even though the API accepts 500. Invalid page, sort direction and duration exit 2 with JSON errors, as does a missing project. Missing credentials exit 4. A scoped JWT cannot read account preferences.
+
+Refresh replaces the token and preserves scope. An immediate retry returns the same token set. Logout revokes the family, including a rotated token. The write edition needs confirmation in addition to the organization's agent opt-in. Noninteractive mark-slow without confirmation exits 2, a refused write exits 4, and an authorized change is visible to the dashboard. The read edition cannot use the write edition's state.

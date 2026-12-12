@@ -140,13 +140,22 @@ impl Eval<'_> {
                 _ => calendar(op, t as f64 / 1000.)?,
             });
         }
-        let arg = &*args[0];
-        let range = if op == "quantile_over_time" {
+        let mut arg = &*args[0];
+        while let Expr::Paren(p) = arg {
+            arg = &p.expr
+        }
+        let mut range = if op == "quantile_over_time" {
             &*args[1]
         } else {
             arg
         };
-        if matches!(range, Expr::MatrixSelector(_) | Expr::Subquery(_)) {
+        while let Expr::Paren(p) = range {
+            range = &p.expr
+        }
+        if matches!(
+            range,
+            Expr::MatrixSelector(_) | Expr::Subquery(_) | Expr::Extension(_)
+        ) {
             let p = match op {
                 "quantile_over_time" => self.scalar(arg, t)?,
                 "predict_linear" => self.scalar(&args[1], t)?,
@@ -165,7 +174,7 @@ impl Eval<'_> {
             }
             let mut result = vec![];
             for (mut labels, points) in series {
-                if self.log || op != "last_over_time" {
+                if self.log || !matches!(op, "first_over_time" | "last_over_time") {
                     labels.remove("__name__");
                 }
                 if let Some(x) = range_value(op, &points, end, width, self.log, p)? {

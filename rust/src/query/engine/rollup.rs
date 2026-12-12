@@ -13,6 +13,7 @@ struct Limits {
 impl Limits {
     fn visit(&mut self, e: &Expr, parent: &str) {
         match e {
+            Expr::Extension(_) => self.exact = true,
             Expr::Call(f) => {
                 for a in &f.args.args {
                     self.visit(a, f.func.name);

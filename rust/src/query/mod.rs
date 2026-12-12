@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod binary;
 mod engine;
 mod loki;
+mod modifiers;
 
 type Registry = BTreeMap<String, (String, String)>;
 type Labels = BTreeMap<String, String>;
@@ -124,7 +125,7 @@ fn parse_expr(s: &str) -> Result<Expr> {
     if s.bytes().filter(|b| *b == b'(').count() > 256 {
         return Err(err(400, "expression too complex"));
     }
-    parser::parse(s).map_err(|e| err(400, &e))
+    modifiers::parse(s)
 }
 
 fn selector(q: &str) -> Result<VectorSelector> {
@@ -246,7 +247,13 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
             return success(value);
         }
         "query_exemplars" if !log => return success(json!([])),
-        "format_query" if !log => return success(json!(parse_expr(query)?.to_string())),
+        "format_query" if !log => {
+            let expr = parse_expr(query)?;
+            if query.contains("anchored") || query.contains("smoothed") {
+                return success(json!(query.trim()));
+            }
+            return success(json!(expr.to_string()));
+        }
         "metadata" if !log => {
             let mut metadata=app.db()?.prepare_cached("SELECT name,metric_type,COALESCE(unit,''),COALESCE(description,'') FROM metric_registry WHERE project_id=?")?.query_map([project],|r|{
                 let ty:String=r.get(1)?;

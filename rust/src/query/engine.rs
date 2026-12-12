@@ -64,8 +64,8 @@ fn aggregate(op: &str, values: &[f64]) -> Result<f64> {
         "group" | "present" => 1.,
         "last" => values[values.len() - 1],
         "first" => values[0],
-        "max" => values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-        "min" => values.iter().copied().fold(f64::INFINITY, f64::min),
+        "max" => values.iter().copied().fold(f64::NAN, f64::max),
+        "min" => values.iter().copied().fold(f64::NAN, f64::min),
         "stdvar" | "stddev" => {
             let mean = sum() / n;
             let variance = values.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
@@ -306,6 +306,29 @@ impl Eval<'_> {
                 }
                 Ok((series, end, width))
             }
+            Expr::Extension(_) => {
+                let mode = modifiers::extended(e).ok_or_else(invalid)?;
+                let op = self.pick;
+                if !matches!(op, "" | "rate" | "increase" | "delta")
+                    && (mode.smooth || !matches!(op, "changes" | "resets"))
+                {
+                    return Err(validation("invalid range function for extended selector"));
+                }
+                let sel = &mode.selector;
+                let width = sel.range.as_millis() as i64;
+                let end = selector_time(&sel.vs, self.window, t)?;
+                let extra = if mode.smooth { self.window.lookback } else { 0 };
+                let mut v = sel.vs.clone();
+                v.at = None;
+                v.offset = None;
+                let mut series =
+                    self.select(&v, end + extra, width + self.window.lookback + extra, false)?;
+                series.retain(|_, values| {
+                    *values = modifiers::boundaries(values, end - width, end, mode.smooth, op);
+                    !values.is_empty()
+                });
+                Ok((series, end, width))
+            }
             Expr::Paren(p) => self.matrix(&p.expr, t),
             _ => Err(validation("expected range vector")),
         }
@@ -391,6 +414,19 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
                 step: w.step,
             };
             plan(&s.expr, &inner, bounds)?;
+        }
+        Expr::Extension(_) => {
+            let m = modifiers::extended(e).ok_or_else(invalid)?;
+            let width = i64::try_from(m.selector.range.as_millis())
+                .ok()
+                .filter(|n| *n <= 63158400000)
+                .ok_or(validation("range too long"))?;
+            extend(&m.selector.vs, width + w.lookback)?;
+            if m.smooth
+                && let Some((_, end)) = bounds
+            {
+                *end = (*end).max(selector_time(&m.selector.vs, w, w.end)? + w.lookback);
+            }
         }
         Expr::MatrixSelector(r) => extend(
             &r.vs,

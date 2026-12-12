@@ -296,7 +296,7 @@ The last point includes logs through the selected end time. The chart places eac
 
 The instance filter of the Dashboards page selects the logs of that service (`service_name`), and [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) filters apply to every stream before the pipeline runs. Use `server_name` for the service and the original OpenTelemetry key for any other filter. For example, `account.id` and `account_id` are distinct filters. If the same key has conflicting values across the resource, log and scope, Traceway excludes the line. As for a PromQL widget, the query of a shared dashboard's LogQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.
 
-[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps supported Loki metric queries as LogQL sources. The importer skips queries whose selectors or line filters depend on custom Grafana variables and reports them. A Loki log query, such as the one behind a **Logs** panel, has no number to chart, so the import skips it and says so.
+[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps supported Loki metric queries as LogQL sources. The importer skips queries whose selectors, line filters or label filters depend on custom Grafana variables and reports them. A Loki log query, such as the one behind a **Logs** panel, has no number to chart, so the import skips it and says so.
 
 ## Who can query
 

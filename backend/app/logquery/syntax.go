@@ -178,7 +178,8 @@ type parser struct {
 	tokens []token
 	i      int
 	// inRange allows unwrap, which only a range aggregation reads.
-	inRange bool
+	inRange   bool
+	dashboard bool
 }
 
 func (p *parser) peek() token { return p.tokens[p.i] }
@@ -350,7 +351,10 @@ func (p *parser) parseMatcher() (*labels.Matcher, error) {
 	if name.kind != tokIdent && name.kind != tokString {
 		return nil, errAt(name.pos, "expected a label name, found %s", name)
 	}
-	op := p.next()
+	return p.stringMatcher(name, p.next())
+}
+
+func (p *parser) stringMatcher(name, op token) (*labels.Matcher, error) {
 	var mt labels.MatchType
 	switch {
 	case op.is("="):
@@ -364,7 +368,7 @@ func (p *parser) parseMatcher() (*labels.Matcher, error) {
 	default:
 		return nil, errAt(op.pos, "expected =, !=, =~ or !~ after %s, found %s", name.text, op)
 	}
-	value, err := p.expectString("the label value")
+	value, err := p.filterString("the label value")
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +385,7 @@ func (p *parser) parseLineFilter(op token) (*LineFilterStage, error) {
 		if t := p.peek(); t.isIdent("ip") {
 			return nil, errAt(t.pos, "the ip() line filter is not supported")
 		}
-		value, err := p.expectString("the line filter")
+		value, err := p.filterString("the line filter")
 		if err != nil {
 			return nil, err
 		}
@@ -762,53 +766,41 @@ func (p *parser) parseLabelFilterPrimary() (LabelFilter, error) {
 	if t := p.peek(); t.isIdent("ip") {
 		return nil, errAt(t.pos, "the ip() label filter is not supported")
 	}
-	value := p.next()
-	negative := false
-	if value.is("-") {
-		negative = true
-		value = p.next()
-		if value.kind != tokNumber {
-			return nil, errAt(value.pos, "expected a number after -, found %s", value)
-		}
-	}
-	switch value.kind {
-	case tokString:
-		var mt labels.MatchType
+	if p.peek().kind == tokString {
 		switch op.text {
-		case "=", "==":
-			mt = labels.MatchEqual
-		case "!=":
-			mt = labels.MatchNotEqual
-		case "=~":
-			mt = labels.MatchRegexp
-		case "!~":
-			mt = labels.MatchNotRegexp
-		default:
-			return nil, errAt(op.pos, "%s compares numbers, durations or sizes, not the string %q", op.text, value.text)
+		case ">", ">=", "<", "<=":
+			return nil, errAt(op.pos, "%s compares numbers, durations or sizes, not the string %q", op.text, p.peek().text)
+		case "==":
+			op.text = "="
 		}
-		m, err := labels.NewMatcher(mt, name.text, value.text)
-		if err != nil {
-			return nil, errAt(value.pos, "invalid regular expression %q: %v", value.text, err)
-		}
-		return &StringLabelFilter{Matcher: m}, nil
-	case tokNumber:
-		if op.text == "=~" || op.text == "!~" {
-			return nil, errAt(op.pos, "%s needs a string", op.text)
-		}
-		cmp := op.text
-		if cmp == "=" {
-			cmp = "=="
-		}
-		filter, err := numericFilter(name.text, cmp, value)
+		m, err := p.stringMatcher(name, op)
 		if err != nil {
 			return nil, err
 		}
-		if negative {
-			filter.Value = -filter.Value
-		}
-		return filter, nil
+		return &StringLabelFilter{Matcher: m}, nil
 	}
-	return nil, errAt(value.pos, "expected a value after %s %s, found %s", name.text, op.text, value)
+	negative := p.peek().is("-")
+	if negative {
+		p.next()
+	}
+	value := p.next()
+	if value.kind != tokNumber {
+		return nil, errAt(value.pos, "expected a value after %s %s, found %s", name.text, op.text, value)
+	}
+	if op.text == "=~" || op.text == "!~" {
+		return nil, errAt(op.pos, "%s needs a string", op.text)
+	}
+	if op.text == "=" {
+		op.text = "=="
+	}
+	filter, err := numericFilter(name.text, op.text, value)
+	if err != nil {
+		return nil, err
+	}
+	if negative {
+		filter.Value = -filter.Value
+	}
+	return filter, nil
 }
 
 func numericFilter(name, op string, value token) (*NumericLabelFilter, error) {

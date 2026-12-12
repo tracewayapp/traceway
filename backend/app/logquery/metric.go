@@ -41,7 +41,7 @@ var placeholderRe = regexp.MustCompile(`^__logql_(\d+)__$`)
 
 var promParser = promparser.NewParser(promparser.Options{})
 
-func parseMetric(query string, tokens []token) (*MetricQuery, error) {
+func parseMetric(query string, tokens []token, dashboard bool) (*MetricQuery, error) {
 	mq := &MetricQuery{}
 	var rewritten strings.Builder
 	last := 0
@@ -59,7 +59,7 @@ func parseMetric(query string, tokens []token) (*MetricQuery, error) {
 		if _, ok := rangeFuncs[t.text]; !ok || !tokens[i+1].is("(") {
 			continue
 		}
-		p := &parser{tokens: tokens, i: i + 1}
+		p := &parser{tokens: tokens, i: i + 1, dashboard: dashboard}
 		agg, err := p.parseRangeAgg(t)
 		if err != nil {
 			return nil, err

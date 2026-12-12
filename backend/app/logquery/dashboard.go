@@ -2,7 +2,6 @@ package logquery
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -28,7 +27,7 @@ func ParseDashboardQuery(query string, interval, rng time.Duration) (*MetricQuer
 	if len(query) > MaxQueryLength {
 		return nil, badData(errors.New("the query is too long"))
 	}
-	q, err := Parse(ExpandVariables(query, interval, rng))
+	q, err := parseQuery(ExpandVariables(query, interval, rng), true)
 	if err != nil {
 		if strings.Contains(err.Error(), "variable the client should have replaced") {
 			return nil, errors.New("a dashboard query can use $__interval, $__auto, $__rate_interval and $__range, and no other variable")
@@ -38,23 +37,19 @@ func ParseDashboardQuery(query string, interval, rng time.Duration) (*MetricQuer
 	if q.Log != nil {
 		return nil, errors.New("a widget charts numbers, so its query must be a metric query, such as sum(count_over_time({service_name=\"api\"}[$__auto]))")
 	}
-	for _, agg := range q.Metric.Aggs {
-		for _, matcher := range agg.Expr.Matchers {
-			if v := dashboardVariable.FindString(matcher.Value); v != "" {
-				return nil, fmt.Errorf("unknown dashboard variable %s in %s", v, matcher.Name)
-			}
-		}
-		for _, stage := range agg.Expr.Stages {
-			if filter, ok := stage.(*LineFilterStage); ok {
-				for _, value := range filter.Values {
-					if v := dashboardVariable.FindString(value); v != "" {
-						return nil, fmt.Errorf("unknown dashboard variable %s in line filter", v)
-					}
-				}
-			}
+	return q.Metric, nil
+}
+
+// Check operands as we parse them. Templates and label_replace can have
+// their own variables and capture references.
+func (p *parser) filterString(what string) (token, error) {
+	t, err := p.expectString(what)
+	if err == nil && p.dashboard {
+		if v := dashboardVariable.FindString(t.text); v != "" {
+			return t, errAt(t.pos, "unknown dashboard variable $%s", strings.TrimLeft(v, "${["))
 		}
 	}
-	return q.Metric, nil
+	return t, err
 }
 
 // Signed embed filters name original attributes. Escaping a key or choosing

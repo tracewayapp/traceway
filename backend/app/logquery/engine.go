@@ -93,6 +93,10 @@ type Query struct {
 
 // Parse parses a query and tells a log query from a metric query.
 func Parse(query string) (*Query, error) {
+	return parseQuery(query, false)
+}
+
+func parseQuery(query string, dashboard bool) (*Query, error) {
 	if len(query) > MaxQueryLength {
 		return nil, badData(fmt.Errorf("the query is %d bytes long; a query may be at most %d", len(query), MaxQueryLength))
 	}
@@ -111,7 +115,7 @@ func Parse(query string) (*Query, error) {
 		}
 		return &Query{Log: expr}, nil
 	}
-	metric, err := parseMetric(query, tokens)
+	metric, err := parseMetric(query, tokens, dashboard)
 	if err != nil {
 		return nil, badData(err)
 	}

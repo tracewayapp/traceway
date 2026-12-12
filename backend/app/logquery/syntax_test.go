@@ -155,6 +155,8 @@ func TestInvalidDashboardQueries(t *testing.T) {
 		`sum(count_over_time({service_name="$service"}[$__auto]))`,
 		`count_over_time({service_name="api"} |= "${needle}" [5m])`,
 		`count_over_time({service_name="api"} |= "text" or "$needle" [5m])`,
+		`count_over_time({service_name="api"} | status="[[code]]" [5m])`,
+		`sum_over_time({service_name="api"} | unwrap size | status="$code" [5m])`,
 		`"text"`,
 		`__logql_0__`,
 		`count_over_time({service_name="api"}[200y] offset 200y)`,
@@ -212,5 +214,12 @@ func TestRegexReplacementLimit(t *testing.T) {
 	got, err = replace("(?P<key>x)", "a x b", "$$${key}-$0")
 	if err != nil || got != "a $x-x b" {
 		t.Fatalf("escaped dollar: %q, %v", got, err)
+	}
+}
+
+func TestDashboardCaptureReferences(t *testing.T) {
+	q := `label_replace(count_over_time({service_name="api"} | line_format "{{$msg := __line__}}{{$msg}}" |= "$1" [5m]), "svc", "${service}", "service_name", "(?P<service>.*)")`
+	if _, err := ParseDashboardQuery(q, time.Minute, time.Hour); err != nil {
+		t.Fatal(err)
 	}
 }

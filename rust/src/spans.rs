@@ -89,6 +89,9 @@ pub fn export(
                 let start = s.start_time_unix_nano;
                 let end = s.end_time_unix_nano;
                 let at = if start == 0 || start > 4_294_967_295_000_000_000 {
+                    app.health
+                        .span_fallback
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     ingested.clone()
                 } else {
                     otel_time(start)

@@ -73,7 +73,7 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
 pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
     let user = identity(app, &c.token)?;
     if user.kind != "session" {
-        if monitor::status::read(c) {
+        if monitor::status::read(c) || overview::org_path(c) {
             return Ok(user);
         }
         if let Some(write) = monitor::route(c).map(|r| r.3).or_else(|| {
@@ -97,6 +97,11 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
                 "projects"
                 | "personal-access-tokens"
                 | "metrics/discover"
+                | "dashboard"
+                | "dashboard/overview"
+                | "metrics/application"
+                | "metrics/stats"
+                | "metrics/server"
                 | "metrics/discover/tags"
                 | "metrics/discover/instances"
                 | "endpoints/slow",

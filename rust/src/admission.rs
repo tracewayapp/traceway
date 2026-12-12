@@ -2,6 +2,7 @@ use super::*;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub struct Admission {
+    pub rejected: std::sync::atomic::AtomicU64,
     slots: Arc<Semaphore>,
     budget: Arc<Semaphore>,
     share: usize,
@@ -28,6 +29,7 @@ impl Admission {
             .filter(|&v| v <= Semaphore::MAX_PERMITS)
             .unwrap_or(64 << 20);
         Self {
+            rejected: Default::default(),
             budget: Arc::new(Semaphore::new(budget)),
             share: budget / 4,
             slots: Arc::new(Semaphore::new(capacity)),
@@ -48,7 +50,11 @@ impl Admission {
     }
 
     pub async fn acquire(&self) -> Result<OwnedSemaphorePermit> {
-        let busy = || err(503, "ingest saturated, retry later");
+        let busy = || {
+            self.rejected
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            err(503, "ingest saturated, retry later")
+        };
         if let Ok(permit) = self.slots.clone().try_acquire_owned() {
             return Ok(permit);
         }
@@ -69,6 +75,7 @@ mod tests {
     #[tokio::test]
     async fn capacity_recovers_and_waiters_are_bounded() {
         let gate = Admission {
+            rejected: Default::default(),
             budget: Arc::new(Semaphore::new(4)),
             share: 1,
             slots: Arc::new(Semaphore::new(1)),

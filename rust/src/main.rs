@@ -21,6 +21,7 @@ mod metrics;
 mod monitor;
 mod native;
 mod oauth;
+mod overview;
 mod plan;
 mod query;
 mod recovery;
@@ -156,6 +157,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    health: overview::Health,
     slo_publish: Mutex<()>,
     slo_wake: std::sync::mpsc::SyncSender<()>,
     local: String,
@@ -261,6 +263,7 @@ impl Call {
             ("GET", path) if path.starts_with("embedded-dashboards/") => {
                 dashboards::embed::read(app, self)?
             }
+            ("GET", "health/deep") => return overview::health(app, self),
             ("GET", "has-organizations") => {
                 json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
             }
@@ -281,7 +284,13 @@ impl Call {
                 "POST",
                 "report" | "recordings" | "otel/v1/logs" | "otel/v1/metrics" | "otel/v1/traces",
             ) => {
-                return ingest::export(app, self);
+                let result = ingest::export(app, self);
+                if matches!(result, Err(Error(500, _))) {
+                    app.health
+                        .failures
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                return result;
             }
             _ => {
                 let user = auth::authenticate(app, self)?;
@@ -309,6 +318,7 @@ impl Call {
                     ("POST", p) if p.starts_with("distributed-traces/") => {
                         details::distributed(app, self, user.id)?
                     }
+                    _ if overview::org_path(self) => overview::organization(app, self, user.id)?,
                     ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
                     ("POST", "personal-access-tokens") if user.kind == "session" => {
@@ -435,6 +445,15 @@ impl Call {
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
                             }
+                            ("GET", "dashboard/overview") => overview::home(app, &project.id)?,
+                            (
+                                "GET",
+                                "dashboard"
+                                | "metrics/application"
+                                | "metrics/stats"
+                                | "metrics/server",
+                            )
+                            | ("POST", "stats") => overview::metrics(app, self, &project.id)?,
                             _ if ai::read(self) => ai::handle(app, self, &project.id)?,
                             _ if resource == "slos" => slo::handle(app, self, &project, &user)?,
                             _ if resource == "sdk-config" => {
@@ -870,6 +889,7 @@ async fn main() -> anyhow::Result<()> {
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let app = App {
+        health: overview::Health::default(),
         slo_publish: Mutex::default(),
         slo_wake,
         local: format!("http://127.0.0.1:{port}"),

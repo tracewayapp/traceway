@@ -251,10 +251,13 @@ const STACK: &str = if cfg!(feature = "pgch") {
     "stack_trace"
 };
 pub fn read(app: &App, c: &Call, project: &str) -> Result {
-    let q: Search = parse(&c.body)?;
+    list(app, &c.path, &c.body, project, false)
+}
+pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Result {
+    let q: Search = parse(body)?;
     let db = app.store()?;
     let missing = || err(404, "Exception not found");
-    if let Some(id) = c.path.strip_prefix("exception-stack-traces/by-id/") {
+    if let Some(id) = path.strip_prefix("exception-stack-traces/by-id/") {
         let id = Uuid::parse_str(id).map_err(|_| err(400, "Invalid exception id"))?;
         let item = db
             .query_row(
@@ -271,9 +274,13 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
         }
         return Ok(reply);
     }
-    let offset = q.pagination.offset()?;
+    let offset = if org && q.pagination.page == 1 && q.pagination.page_size <= 1000 {
+        0
+    } else {
+        q.pagination.offset()?
+    };
     let size = q.pagination.page_size;
-    if let Some(hash) = c.path.strip_prefix("exception-stack-traces/") {
+    if let Some(hash) = path.strip_prefix("exception-stack-traces/") {
         let group=db.query_row(&format!("SELECT {STACK}, MAX(recorded_at), MIN(recorded_at), COUNT(*)
             FROM exceptions_v2 WHERE project_id=? AND exception_hash=? GROUP BY exception_hash"),
             [project,hash], |r| Ok(json!({"exceptionHash":hash,"stackTrace":r.get::<_,String>(0)?,

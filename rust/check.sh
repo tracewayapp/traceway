@@ -46,6 +46,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/mcp.py Mcp.test_http
     python3 tests/paging.py
     python3 tests/slo.py
+    python3 tests/overview.py
     python3 tests/ai.py
     python3 tests/accounts.py
     python3 tests/status_pages.py

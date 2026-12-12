@@ -187,9 +187,12 @@ impl Stats {
     }
 }
 pub fn list(app: &App, c: &Call, id: &str) -> Result {
-    let q: RequestBody = parse(&c.body)?;
+    grouped(app, c.path.starts_with("tasks"), &c.body, id)
+}
+pub fn grouped(app: &App, task: bool, body: &[u8], id: &str) -> Result {
+    let q: RequestBody = parse(body)?;
     let offset = q.pagination.offset()?;
-    let task = c.path.starts_with("tasks");
+
     let source = if task {
         "SELECT task_name,duration,recorded_at,is_root,0,0,0 FROM tasks_v2 e"
     } else {

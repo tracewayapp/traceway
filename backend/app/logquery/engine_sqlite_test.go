@@ -575,8 +575,14 @@ func TestLogResultBudgets(t *testing.T) {
 func TestWideBodySearch(t *testing.T) {
 	id, _ := setupLogs(t)
 	end := t0.Add(48 * time.Hour)
-	for _, selector := range []string{`{service_name=~".+"}`, `{detected_level=~".+"}`, `{service_name=~".+", region!="us"}`} {
-		search := selector + ` |= "error"`
+	for _, search := range []string{
+		`{service_name=~".+"} |= "error"`,
+		`{detected_level=~".+"} |= "error"`,
+		`{service_name=~".+", region!="us"} |= "error"`,
+		`{service_name=~".+"} | json | status="500"`,
+		`{service_name=~".+"} | logfmt | duration > 100ms`,
+		`{service_name=~".+"} | label_format text="{{ __line__ }}" | text=~".*error.*"`,
+	} {
 		expr, err := ParseLogExpr(search)
 		if err != nil {
 			t.Fatal(err)
@@ -593,8 +599,24 @@ func TestWideBodySearch(t *testing.T) {
 			t.Errorf("metric %s: %v", search, err)
 		}
 	}
-	for _, selector := range []string{`{service_name="api"}`, `{detected_level="error"}`, `{region="eu"}`} {
-		expr, err := ParseLogExpr(selector + ` |= "error"`)
+	q, err := Parse(`sum_over_time({service_name=~".+"} | json | unwrap latency | __error__="" [48h])`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = RunMetric(t.Context(), MetricRequest{ProjectId: id, Query: q.Metric, End: end}, func(MetricResult) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "24 hours") {
+		t.Errorf("post-unwrap: %v", err)
+	}
+
+	for _, selector := range []string{
+		`{service_name="api"} |= "error"`,
+		`{detected_level="error"} |= "error"`,
+		`{region="eu"} |= "error"`,
+		`{service_name=~".+"} | json`,
+		`{service_name="api"} | json | status!="500"`,
+		`{service_name=~".+"} | label_format svc=service_name | svc="api"`,
+	} {
+		expr, err := ParseLogExpr(selector)
 		if err != nil {
 			t.Fatal(err)
 		}

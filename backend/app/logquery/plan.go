@@ -81,7 +81,7 @@ func matcherCondition(m *labels.Matcher) (shared.LogQLCondition, bool) {
 // planFor works out what SQL can apply of a log expression: its matchers, and the
 // filters of its pipeline up to the first stage that changes what they would see.
 func planFor(e *LogExpr) plan {
-	p := plan{exact: e.Unwrap == nil}
+	p := plan{exact: e.Unwrap == nil, bodySearch: e.searchesBody()}
 	for _, m := range e.Matchers {
 		if c, ok := matcherCondition(m); ok {
 			p.conditions = append(p.conditions, c)
@@ -93,7 +93,6 @@ func planFor(e *LogExpr) plan {
 	for _, stage := range e.Stages {
 		switch s := stage.(type) {
 		case *LineFilterStage:
-			p.bodySearch = true
 			switch {
 			case lineChanged:
 				p.exact = false
@@ -131,6 +130,32 @@ func planFor(e *LogExpr) plan {
 		}
 	}
 	return p
+}
+
+// Parsing for display alone is fine. Once a parser or template can put
+// body data into labels (including __error__), a later label filter can
+// search that data just like a line filter.
+func (e *LogExpr) searchesBody() bool {
+	var bodyLabels bool
+	for _, stage := range e.Stages {
+		switch s := stage.(type) {
+		case *LineFilterStage:
+			return true
+		case *ParserStage:
+			bodyLabels = true
+		case *LineFormatStage:
+			bodyLabels = bodyLabels || strings.Contains(s.Template, "__line__")
+		case *LabelFormatStage:
+			for _, op := range s.Ops {
+				bodyLabels = bodyLabels || strings.Contains(op.Template, "__line__")
+			}
+		case *LabelFilterStage:
+			if bodyLabels {
+				return true
+			}
+		}
+	}
+	return bodyLabels && len(e.PostUnwrap) > 0
 }
 
 // A selector such as service_name=~".+" still scans every body. For

@@ -118,16 +118,10 @@ def serve(binary, directory, secret, *, settings=None):
 
 
 @contextmanager
-def fresh():
+def fresh(**settings):
     with tempfile.TemporaryDirectory() as d:
-        with serve(os.environ["SERVER"], Path(d), secrets.token_hex(32)) as c:
-            try:
-                yield c
-            except Exception:
-                if os.getenv("SHOW_TEST_LOGS"):
-                    output.seek(0)
-                    print(output.read()[-1500:])
-                raise
+        with serve(os.environ["SERVER"], Path(d), secrets.token_hex(32), settings=settings) as c:
+            yield c
 
 
 def metrics():

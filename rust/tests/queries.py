@@ -51,6 +51,24 @@ class Queries(unittest.TestCase):
         self.assertEqual(self.widget(q), {'{room="A"}':[dict(timestamp=iso(AT+3),value=2)]})
         self.api("query", "sum(", status=400)
 
+    def test_promql_operators(self):
+        self.kind = "promql"
+        labels = dict(__name__="temp", room="A", server_name="orders")
+        tags = dict(room="A",server_name="orders")
+        for q,metric,value in [
+            ("temp > 1",labels,"2"),("temp < bool 1",tags,"0"),("1 < temp",labels,"2"),
+            ("temp / on(room) group_left sum by(room)(temp)",tags,"1"),
+            ("sum by(room)(temp) - on(room) group_right temp",tags,"0"),
+            ("temp + ignoring(server_name) sum by(room)(temp)",dict(room="A"),"4"),
+            ("temp and on(room) sum by(room)(temp)",labels,"2"),
+            ("temp or temp",labels,"2"),("temp unless absent_metric",labels,"2"),
+            ("temp offset 1s",labels,"1"),("clamp_max(temp,1)",tags,"1"),
+            ("quantile_over_time(0.75,temp[1m])",tags,"1.5")]:
+            with self.subTest(q=q):
+                self.assertEqual(self.api("query",q)["result"],[dict(metric=metric,value=[AT+2,value])])
+        self.assertEqual(self.api("query","temp > 2")["result"], [])
+        self.assertEqual(self.api("query","temp unless temp")["result"], [])
+
     def test_logql(self):
         self.kind = "logql"
         stream = '{service_name="orders"}'
@@ -67,6 +85,20 @@ class Queries(unittest.TestCase):
         self.assertEqual(self.api("query_range", q)["result"][0]["values"],
                          [[AT,"1"], [AT+1,"2"], [AT+2,"3"], [AT+3,"3"]])
         self.assertEqual(self.widget(q), {"__all__":[dict(timestamp=iso(AT+3), value=3)]})
+
+    def test_logql_pipelines(self):
+        self.kind="logql"
+        stream = '{service_name="orders"}'
+        for stage, expected in [
+            ('| regexp "Order (?P<order_id>[0-9]+)" | order_id="2"', "Order 2"),
+            ('| ms >= 2 | line_format "{{.region}}: {{.ms}}"', "South: 2"),
+            ('|~ "Order (1|2)" != "1"', "Order 2"),
+            ('| logfmt | ms = "2"', "Order 2")]:
+            with self.subTest(stage=stage):
+                line, = self.api("query_range", stream+" "+stage)["result"]
+                self.assertEqual(line["values"],[[str((AT+2)*10**9),expected]])
+        q='sum(sum_over_time('+stream+' | unwrap ms [1m]))'
+        self.assertEqual(self.api("query", q)["result"],[dict(metric={},value=[AT+2,"3"])])
 
     def bench(self):
         for self.kind, q in [("promql","sum by(room)(temp)"), ("logql",'sum(count_over_time({service_name="orders"}[1m]))')]:

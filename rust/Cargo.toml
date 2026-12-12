@@ -46,6 +46,9 @@ chrono-tz = "0.10"
 serde_yaml_ng = "0.10.0"
 indexmap = "2"
 rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcrypto"] }
+dotenvy = "0.15"
+tower-http = { version = "0.6", features = ["compression-gzip"] }
+matchit = "0.8.4"
 
 [workspace]
 members = ["cli"]

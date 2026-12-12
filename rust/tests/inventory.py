@@ -60,6 +60,9 @@ def commands(binary, home, path=()):
 
 def report(reference, release):
     all_routes = routes()
+    manifest = Path(__file__).resolve().parents[1] / "src/routes.txt"
+    if set(manifest.read_text().splitlines()) != all_routes:
+        raise SystemExit("The Rust router manifest differs from the Go route list.")
     covered = hits(reference / "go.requests", all_routes) & hits(reference / "rust.requests", all_routes)
     print(f"Direct HTTP tests reached {len(covered)} of {len(all_routes)} controller routes on both servers.")
     gaps = {"HTTP calls without a shared success": sorted(all_routes - covered)}

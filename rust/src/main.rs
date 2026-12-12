@@ -13,6 +13,7 @@ mod device;
 mod documents;
 mod filters;
 mod fingerprint;
+mod frontend;
 mod groups;
 mod ingest;
 mod issues;
@@ -32,6 +33,7 @@ mod recovery;
 #[cfg(feature = "pgch")]
 mod remote;
 mod retention;
+mod routes;
 mod sdk;
 mod sessions;
 mod setup;
@@ -616,10 +618,29 @@ async fn reject_busy(mut body: axum::body::Body, error: Error) -> Response {
 }
 
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
-    if matches!(req.uri().path(), "/mcp" | "/mcp/write")
-        || req.uri().path().starts_with("/.well-known/oauth-")
+    let path = req.uri().path();
+    if req.method() == "OPTIONS" && routes::cors(path).is_some() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    if req.method() == "GET" {
+        match path {
+            "/health" => return Ok("OK".into_response()),
+            "/version" => return Ok(Json(json!({"version":"0.0.1"})).into_response()),
+            _ => {}
+        }
+    }
+    if matches!(
+        req.uri().path(),
+        "/mcp" | "/mcp/write" | "/mcp/" | "/mcp/write/"
+    ) || req.uri().path().starts_with("/.well-known/oauth-")
     {
         return mcp::handle(app, req).await;
+    }
+    if !req.uri().path().starts_with("/api/") {
+        return frontend::handle(app, req).await;
+    }
+    if req.method() != "OPTIONS" && routes::pattern(req.method().as_str(), &path[4..]).is_none() {
+        return routes::redirect_or_missing(&req);
     }
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
@@ -872,12 +893,22 @@ async fn handle(
     let poll = req.uri().path() == "/api/otel/v1/opamp";
     let embed = req.uri().path().starts_with("/api/embedded-dashboards/")
         || req.uri().path().ends_with("/embed-token");
+    let cors = routes::cors(req.uri().path());
     let oauth = req.uri().path().starts_with("/api/auth/");
     let ingest = req.uri().path().starts_with("/api/otel/")
         || matches!(
             req.uri().path(),
             "/api/report" | "/api/recordings" | "/api/profiles/ingest"
         );
+    let plain = [
+        "/api/report",
+        "/api/otel/",
+        "/api/profiles/ingest",
+        "/api/runners/",
+        "/mcp",
+    ]
+    .iter()
+    .any(|prefix| req.uri().path().starts_with(prefix));
     let mut res = process(app, peer.ip(), req)
         .await
         .unwrap_or_else(|e| match protocol {
@@ -899,9 +930,12 @@ async fn handle(
             Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
             None => e.into_response(),
         });
+    if plain {
+        res.extensions_mut().insert(frontend::Plain);
+    }
     let status = res.status();
     let h = res.headers_mut();
-    if !frameable {
+    if !frameable && !h.contains_key("content-security-policy") {
         h.insert("x-frame-options", "DENY".parse().unwrap());
         h.insert(
             "content-security-policy",
@@ -915,6 +949,18 @@ async fn handle(
         "strict-origin-when-cross-origin".parse().unwrap(),
     );
     h.insert("x-content-type-options", "nosniff".parse().unwrap());
+    if let Some(methods) = cors {
+        h.insert("access-control-allow-origin", "*".parse().unwrap());
+        h.insert("access-control-allow-methods", methods.parse().unwrap());
+        h.insert("access-control-allow-headers","Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID".parse().unwrap());
+        h.insert("access-control-max-age", "600".parse().unwrap());
+        if methods.contains("DELETE") {
+            h.insert(
+                "access-control-expose-headers",
+                "Mcp-Session-Id, WWW-Authenticate".parse().unwrap(),
+            );
+        }
+    }
     if oauth || embed {
         h.insert("cache-control", "no-store".parse().unwrap());
         h.insert("pragma", "no-cache".parse().unwrap());
@@ -956,8 +1002,12 @@ async fn handle(
     res
 }
 
+fn main() -> anyhow::Result<()> {
+    let _ = dotenvy::from_path(".env");
+    run()
+}
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     let secret = env::var("JWT_SECRET")?;
     tokio::task::spawn_blocking(storage::init).await??;
     anyhow::ensure!(
@@ -1078,6 +1128,11 @@ async fn main() -> anyhow::Result<()> {
     });
     let router = Router::new()
         .fallback(handle)
+        .layer(
+            tower_http::compression::CompressionLayer::new()
+                .gzip(true)
+                .compress_when(frontend::compression()),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(250 << 20))
         .with_state(app.clone());
     let mut servers = tokio::task::JoinSet::new();

@@ -50,7 +50,7 @@ fn metadata(app: &App, path: &str) -> Result<Response> {
 
 pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     let (parts, body) = req.into_parts();
-    let path = parts.uri.path();
+    let path = parts.uri.path().trim_end_matches('/');
     if path.starts_with("/.well-known/oauth-") && parts.method == "GET" {
         return metadata(&app, path);
     }

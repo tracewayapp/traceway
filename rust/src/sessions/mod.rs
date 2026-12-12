@@ -145,43 +145,100 @@ fn segments(db: &telemetry::Connection, p: &str, id: &str) -> Result<Vec<Segment
     }
     Ok(data)
 }
-fn playback(p: &str, segments: Vec<Segment>, cutoff: Time) -> Result {
+pub fn clip(app: &App, p: &str, id: &str) -> Result<Option<Value>> {
+    let mut parts = std::collections::BTreeMap::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut legacy = None;
+    {
+        let db = app.store()?;
+        let mut stmt=db.prepare("SELECT file_path,session_id,segment_index FROM session_recordings WHERE project_id=? AND exception_id=? ORDER BY recorded_at DESC")?;
+        let mut rows = stmt.query(telemetry::params![p, id])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            if row.get::<_, Option<String>>(1)?.is_none() {
+                legacy.get_or_insert(path);
+            } else if seen.insert(path.clone()) {
+                parts.insert((row.get::<_, i64>(2)?, path), ());
+            }
+        }
+    }
+    let keys = parts
+        .into_keys()
+        .map(|(_, key)| key)
+        .chain(legacy)
+        .collect::<Vec<_>>();
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let merge = keys.len() > 1;
+    let v = playback(p, keys, merge);
+    Ok(["events", "logs", "actions"]
+        .iter()
+        .any(|k| v[*k].as_array().is_some_and(|a| !a.is_empty()))
+        .then_some(v))
+}
+
+fn playback(p: &str, keys: Vec<String>, merge: bool) -> Value {
     let mut result = json!({"events":[]});
-    for segment in segments {
-        let key = std::path::Path::new(&segment.path);
-        if segment.activity > cutoff
-            || !key.starts_with(format!("recordings/{p}"))
-            || !key
-                .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_)))
-        {
+    if keys.len() > 2000 {
+        result["truncated"] = json!(true)
+    }
+    let mut budget = 64usize << 20;
+    for key in keys.into_iter().take(2000) {
+        if !key.starts_with(&format!("recordings/{p}/")) {
             continue;
         }
         let Ok(file) = storage::read(key) else {
             continue;
         };
-        let Ok(v) = serde_json::from_slice::<Value>(&file) else {
+        if file.len() > budget {
+            result["truncated"] = json!(true);
+            break;
+        }
+        budget -= file.len();
+        let Ok(mut v) = serde_json::from_slice::<Value>(&file) else {
             continue;
         };
+        if v.is_array() {
+            v = json!({"events":v})
+        }
+        if !v.is_object() {
+            continue;
+        }
+        let start = v["startedAt"].clone();
+        let end = v["endedAt"].clone();
         for k in ["events", "logs", "actions"] {
-            if let Some(items) = v[k].as_array() {
-                if result[k].is_null() {
-                    result[k] = json!([])
+            if let Some(items) = v[k].as_array_mut() {
+                for mut item in items.drain(..).filter(Value::is_object) {
+                    if merge
+                        && k == "events"
+                        && item["type"] == "flutter_video"
+                        && item.get("startedAt").is_none()
+                        && !start.is_null()
+                    {
+                        item["startedAt"] = start.clone();
+                        if !end.is_null() {
+                            item["endedAt"] = end.clone()
+                        }
+                    }
+                    if result[k].is_null() {
+                        result[k] = json!([])
+                    }
+                    result[k].as_array_mut().unwrap().push(item);
                 }
-                result[k]
-                    .as_array_mut()
-                    .unwrap()
-                    .extend(items.iter().cloned())
             }
         }
-        if !v["startedAt"].is_null() && result.get("startedAt").is_none() {
-            result["startedAt"] = v["startedAt"].clone()
-        }
-        if !v["endedAt"].is_null() {
-            result["endedAt"] = v["endedAt"].clone()
+        for k in ["startedAt", "endedAt"] {
+            let instant = |v: &Value| v.as_str().and_then(|s| date(s).ok());
+            if let Some(t) = instant(&v[k])
+                && instant(&result[k])
+                    .is_none_or(|old| if k == "startedAt" { t < old } else { t > old })
+            {
+                result[k] = json!(t);
+            }
         }
     }
-    Ok(result)
+    result
 }
 fn resolve(row: &mut Value, segments: &[Segment]) -> Result<Time> {
     let start = date(row["startedAt"].as_str().ok_or_else(invalid)?)?;
@@ -309,7 +366,15 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     let segs = segments(&db, p, &id)?;
     let cutoff = resolve(&mut row, &segs)?;
     if action == "recording" {
-        return playback(p, segs, cutoff);
+        drop(rows);
+        drop(stmt);
+        drop(db);
+        let keys = segs
+            .into_iter()
+            .filter(|s| s.activity <= cutoff)
+            .map(|s| s.path)
+            .collect();
+        return Ok(playback(p, keys, true));
     }
     let mut stmt=db.prepare("SELECT id,exception_hash,stack_trace,recorded_at,is_message FROM exceptions_v2 WHERE project_id=? AND session_id=? AND recorded_at<=? ORDER BY recorded_at")?;
     let mut rows = stmt.query(telemetry::params![p, id, stamp(cutoff)])?;

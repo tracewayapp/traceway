@@ -167,6 +167,18 @@ pub fn js(language: &str, scope: &str) -> bool {
 }
 
 pub fn resolve(project: &str, stack: &str, ids: Option<&Ids>, otel: bool) -> String {
+    resolve_stack(project, stack, ids, otel, false)
+}
+pub fn recording(project: &str, stack: &str, ids: Option<&Ids>) -> String {
+    resolve_stack(project, stack, ids, true, true)
+}
+fn resolve_stack(
+    project: &str,
+    stack: &str,
+    ids: Option<&Ids>,
+    otel: bool,
+    preserve_unmapped: bool,
+) -> String {
     static FRAME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(\s{4})(.+):(\d+):(\d+)$").unwrap());
     static V8: LazyLock<Regex> =
@@ -234,6 +246,9 @@ pub fn resolve(project: &str, stack: &str, ids: Option<&Ids>, otel: bool) -> Str
             }
         }
         output.push(line);
+    }
+    if preserve_unmapped && resolved == 0 {
+        return stack.to_owned();
     }
     output.join("\n")
 }

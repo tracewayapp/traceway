@@ -93,6 +93,8 @@ struct Segment {
 }
 #[derive(Deserialize)]
 struct Recordings {
+    #[serde(rename = "debugIds")]
+    debug_ids: Option<Fields>,
     segments: Vec<Option<Segment>>,
 }
 
@@ -310,6 +312,7 @@ impl Batch<'_> {
     fn recording(
         &self,
         uploads: &recordings::Queue,
+        ids: Option<&Fields>,
         mut item: Segment,
         exception: Uuid,
     ) -> Result<()> {
@@ -337,6 +340,19 @@ impl Batch<'_> {
         }
         if !keep {
             return Ok(());
+        }
+        if self.js
+            && let Some(entries) = item.logs.as_array_mut()
+        {
+            for entry in entries {
+                if entry["level"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("error"))
+                    && let Some(text) = entry["message"].as_str()
+                {
+                    entry["message"] = json!(symbols::recording(self.project, text, ids));
+                }
+            }
         }
         uploads.enqueue(recordings::Job {
             project: self.project.to_string(),
@@ -395,8 +411,13 @@ pub fn ingest(
     recordings: bool,
     symbols_enabled: bool,
 ) -> Result<Response> {
+    let mut ids = None;
     let input: Report = if recordings {
-        let Recordings { segments } = parse(data)?;
+        let Recordings {
+            segments,
+            debug_ids,
+        } = parse(data)?;
+        ids = debug_ids;
         if !(1..=100).contains(&segments.len()) {
             return Err(err(
                 400,
@@ -447,18 +468,19 @@ pub fn ingest(
         mobile: (symbols_enabled && matches!(framework.as_str(), "flutter" | "ios"))
             .then_some(framework.as_str()),
         android_build: (framework == "android").then_some(&input.proguard_uuid),
-        js: matches!(
-            framework.as_str(),
-            "react"
-                | "svelte"
-                | "vuejs"
-                | "jquery"
-                | "nextjs"
-                | "nestjs"
-                | "express"
-                | "remix"
-                | "react-native"
-        ),
+        js: symbols_enabled
+            && matches!(
+                framework.as_str(),
+                "react"
+                    | "svelte"
+                    | "vuejs"
+                    | "jquery"
+                    | "nextjs"
+                    | "nestjs"
+                    | "express"
+                    | "remix"
+                    | "react-native"
+            ),
         db: &tx,
         project,
         server: &input.server_name,
@@ -502,7 +524,12 @@ pub fn ingest(
             } else {
                 clips.get(&segment.exception_id).copied()
             };
-            batch.recording(&app.recordings, segment, key.unwrap_or_default())?;
+            batch.recording(
+                &app.recordings,
+                ids.as_ref(),
+                segment,
+                key.unwrap_or_default(),
+            )?;
         }
     }
     tx.commit()?;

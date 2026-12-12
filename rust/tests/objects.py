@@ -17,6 +17,7 @@ class Objects(BaseHTTPRequestHandler):
         signed=self.headers.get('Authorization','').startswith('AWS4-HMAC-SHA256 Credential=local-fixture/')
         signed|=query.get('X-Amz-Credential',[''])[0].startswith('local-fixture/') and 'X-Amz-Signature' in query
         if not signed or not path.path.startswith('/artifacts/'):
+            print('Invalid S3 request',self.command,path.path,sorted(query),signed)
             self.server.invalid=True
         key=unquote(path.path[len('/artifacts/'):])
         self.server.requests.append((self.command,key))

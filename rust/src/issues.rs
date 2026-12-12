@@ -269,9 +269,8 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
             .optional()?
             .ok_or_else(missing)?;
         let mut reply = json!({"exception":item});
-        if let Some(session) = item.get("sessionId") {
-            reply["sessionId"] = session.clone();
-        }
+        drop(db);
+        attach(app, project, &item, &mut reply);
         return Ok(reply);
     }
     let offset = if org && q.pagination.page == 1 && q.pagination.page_size <= 1000 {
@@ -289,9 +288,13 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         let rows=db.prepare_cached("SELECT * FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT ? OFFSET ?")?
             .query_map(telemetry::params![project,hash,size,offset],occurrence)?.collect::<telemetry::Result<Vec<_>>>()?;
         let total = group["count"].as_u64().unwrap() as usize;
-        return Ok(
-            json!({"group":group,"occurrences":rows,"pagination":q.pagination.response(total)}),
-        );
+        drop(db);
+        let mut reply = json!({"group":group,"pagination":q.pagination.response(total)});
+        if let Some(item) = rows.first() {
+            attach(app, project, item, &mut reply);
+        }
+        reply["occurrences"] = Value::Array(rows);
+        return Ok(reply);
     }
     let from = stamp(date(&q.from_date)?);
     let to = stamp(date(&q.to_date)?);
@@ -430,4 +433,78 @@ pub fn archive(app: &App, c: &Call, p: &account::Project, user: &auth::Identity)
         }
         Ok(json!({"archived":change.hashes.len(),"resolvedPages":resolved}))
     })
+}
+
+fn attach(app: &App, p: &str, item: &Value, response: &mut Value) {
+    if let Some(session) = item.get("sessionId") {
+        response["sessionId"] = session.clone()
+    }
+    if let Ok(Some(entity)) = owner(app, p, item) {
+        response["relatedEntity"] = entity
+    }
+    if let Some(id) = item["id"].as_str()
+        && let Ok(Some(clip)) = sessions::clip(app, p, id)
+    {
+        response["sessionRecording"] = clip;
+    }
+}
+
+fn owner(app: &App, p: &str, item: &Value) -> Result<Option<Value>> {
+    let s = |k: &str| item[k].as_str().unwrap_or_default();
+    let trace = s("traceId");
+    let span = s("spanId");
+    if trace.is_empty() || span.is_empty() {
+        return Ok(None);
+    }
+    let db = app.store()?;
+    let at = date(s("recordedAt"))?;
+    let lookback = chrono::Duration::hours(24);
+    let from = stamp(at.checked_sub_signed(lookback).ok_or_else(invalid)?);
+    let to = stamp(at.checked_add_signed(lookback).ok_or_else(invalid)?);
+    let window =
+        "WHERE project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at";
+    let mut owners = HashMap::new();
+    for (kind, table, name, status) in [
+        ("endpoint", "endpoints_v2", "endpoint", "status_code"),
+        ("task", "tasks_v2", "task_name", "0"),
+        ("ai_trace", "ai_traces_v2", "trace_name", "0"),
+    ] {
+        let mut stmt = db.prepare(&format!(
+            "SELECT span_id,id,{name},duration,recorded_at,{status} FROM {table} {window}"
+        ))?;
+        let mut rows = stmt.query(telemetry::params![p, trace, from, to])?;
+        while let Some(r) = rows.next()? {
+            let key: String = r.get(0)?;
+            let info = json!({"id":r.get::<_,String>(1)?,"traceId":trace,"traceType":kind,"name":r.get::<_,String>(2)?,"duration":r.get::<_,i64>(3)?,"recordedAt":display_date(r.get(4)?),"statusCode":r.get::<_,i64>(5)?});
+            if key == span {
+                return Ok(Some(info));
+            }
+            owners.entry(key).or_insert(info);
+        }
+    }
+    if owners.is_empty() {
+        return Ok(None);
+    }
+    let mut stmt = db.prepare(&format!(
+        "SELECT span_id,parent_span_id FROM spans_v2 {window}"
+    ))?;
+    let mut parents = stmt
+        .query_map(telemetry::params![p, trace, from, to], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<telemetry::Result<HashMap<_, _>>>()?;
+    let mut current = span.to_owned();
+    for _ in 0..10_000 {
+        let Some(next) = parents.remove(&current) else {
+            break;
+        };
+        if next.is_empty() {
+            break;
+        }
+        if let Some(info) = owners.remove(&next) {
+            return Ok(Some(info));
+        }
+        current = next;
+    }
+    Ok(None)
 }

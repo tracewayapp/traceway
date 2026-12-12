@@ -172,6 +172,7 @@ impl Store {
                         || matches!(
                             *field,
                             "tags"
+                                | "dims"
                                 | "labels"
                                 | "resource_attributes"
                                 | "log_attributes"

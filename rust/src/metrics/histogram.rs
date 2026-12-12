@@ -202,29 +202,9 @@ impl Batch {
                 return Ok(());
             }
         }
-        let seconds = if s.time == 0 {
-            Utc::now().timestamp()
-        } else {
-            (s.time / 1_000_000_000) as i64
-        };
-        let at = DateTime::from_timestamp(seconds.div_euclid(60) * 60, 0).ok_or_else(invalid)?;
-        let (col, buckets, timestamp) = if cfg!(feature = "pgch") {
-            (
-                "tags",
-                format!(
-                    "({:?},{:?})",
-                    h.buckets.keys().collect::<Vec<_>>(),
-                    h.buckets.values().collect::<Vec<_>>()
-                ),
-                at.format("%Y-%m-%d %H:%M:%S").to_string(),
-            )
-        } else {
-            ("dims", json!(h.buckets).to_string(), stamp(at))
-        };
-        db.prepare_cached(&format!("INSERT INTO metric_histograms(project_id,name,recorded_at,{col},cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares) VALUES(?,?,?,?,?,?,?,?,?,?,?)"))?.execute(telemetry::params![s.project,s.name,timestamp,dims,h.count,h.total,h.min,h.max,h.zero,buckets,h.count])?;
-        Ok(())
+        let squares = h.count;
+        write(db, s, h, squares)
     }
-    // Advance cumulative baselines only after the telemetry commit succeeds.
     pub fn commit(self, cache: &mut Cache) {
         if self.0.is_empty() {
             return;
@@ -367,3 +347,34 @@ pub(super) fn query(
     }
     Ok(res)
 }
+
+pub(crate) fn write(
+    db: &telemetry::Connection,
+    s: Sample<'_>,
+    h: Histogram,
+    squares: f64,
+) -> Result<()> {
+    let dims = json!(s.tags).to_string();
+    let seconds = if s.time == 0 {
+        Utc::now().timestamp()
+    } else {
+        (s.time / 1_000_000_000) as i64
+    };
+    let at = DateTime::from_timestamp(seconds.div_euclid(60) * 60, 0).ok_or_else(invalid)?;
+    let (col, buckets, timestamp) = if cfg!(feature = "pgch") {
+        (
+            "tags",
+            format!(
+                "({:?},{:?})",
+                h.buckets.keys().collect::<Vec<_>>(),
+                h.buckets.values().collect::<Vec<_>>()
+            ),
+            at.format("%Y-%m-%d %H:%M:%S").to_string(),
+        )
+    } else {
+        ("dims", json!(h.buckets).to_string(), stamp(at))
+    };
+    db.prepare_cached(&format!("INSERT INTO metric_histograms(project_id,name,recorded_at,{col},cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares) VALUES(?,?,?,?,?,?,?,?,?,?,?)"))?.execute(telemetry::params![s.project,s.name,timestamp,dims,h.count,h.total,h.min,h.max,h.zero,buckets,squares])?;
+    Ok(())
+}
+// Advance cumulative baselines only after the telemetry commit succeeds.

@@ -17,24 +17,26 @@ fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
         parse(data)
     }
 }
-pub fn authorize(app: &App, token: &str) -> Result<(String, bool)> {
+pub fn authorize(app: &App, token: &str) -> Result<(String, bool, bool)> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
     let id = app
         .db()?
         .query_row(
-            "SELECT id,source_map_token IS NOT NULL FROM projects WHERE token=?",
+            "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android') FROM projects WHERE token=?",
             [token],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
         )
         .optional()?
         .ok_or(err(401, ""))?;
     Ok(id)
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
-    let (id, enabled) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
-    let limit = if matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest") {
+    let (id, enabled, client) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
+    let limit = if *client && c.path.ends_with("/metrics") {
+        65536
+    } else if matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest") {
         app.report_limit
     } else {
         10 * 1024 * 1024
@@ -79,7 +81,13 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf, *enabled);
     }
     if c.path.ends_with("/logs") {
-        logs(app, id, decode(data, c.protobuf)?, *enabled, c.ip)?
+        logs(app, id, decode(data, c.protobuf)?, *enabled, *client, c.ip)?
+    } else if *client {
+        let batch = decode(data, c.protobuf)?;
+        app.client_metrics
+            .lock()
+            .map_err(internal)?
+            .ingest(id, c.ip, batch);
     } else {
         metrics(app, id, decode(data, c.protobuf)?)?
     }
@@ -156,6 +164,7 @@ fn logs(
     id: &str,
     batch: ExportLogsServiceRequest,
     symbols_enabled: bool,
+    client: bool,
     ip: IpAddr,
 ) -> Result<()> {
     let events = monitor::Events::default();
@@ -198,6 +207,9 @@ fn logs(
                 } else {
                     &log.event_name
                 };
+                if client && event.starts_with("browser.") {
+                    client_metrics::observe(app, id, ip, event, ts, &res, &fields)?;
+                }
                 captures.observe(&fields);
                 if event == "traceway.trigger.fired"
                     && let Err(e) = sdk::reasons::record(&tx, id, ts, &fields, &res)

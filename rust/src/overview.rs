@@ -71,6 +71,7 @@ pub fn health(app: &App, c: &Call) -> Result<Response> {
         data["synthetics"] = json!({"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_|"off".into()),"queuedRuns":count("SELECT count(*) FROM check_runs WHERE status='queued'"),"claimedRuns":count("SELECT count(*) FROM check_runs WHERE status='claimed'"),"checksDown":count("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")});
         data["slo"] = json!({"freshness":{"enabled":count("SELECT count(*) FROM slos WHERE enabled=true"),"backfillPending":count("SELECT count(*) FROM slos WHERE enabled=true AND history_from IS NULL")}});
     }
+    data["clientMetrics"] = app.client_metrics.lock().map_err(internal)?.health();
     Ok((status, Json(data)).into_response())
 }
 pub fn home(app: &App, p: &str) -> Result {

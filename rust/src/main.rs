@@ -6,6 +6,7 @@ mod ai;
 mod auth;
 mod bootstrap;
 mod charts;
+mod client_metrics;
 mod dashboards;
 mod details;
 mod device;
@@ -161,6 +162,9 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    client_metrics: Mutex<client_metrics::Pipeline>,
+    client_flush: Mutex<()>,
+    client_slots: Arc<tokio::sync::Semaphore>,
     progress: sdk::progress::Progress,
     providers: Vec<sso::Provider>,
     health: overview::Health,
@@ -209,7 +213,7 @@ struct Call {
     sso_cookie: String,
     host: String,
     ip: IpAddr,
-    ingest_project: Option<(String, bool)>,
+    ingest_project: Option<(String, bool, bool)>,
     method: String,
     path: String,
     query: Query,
@@ -735,7 +739,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let prefetch = if ingest {
+    let client = path == "otel/v1/metrics" && ingest_project.as_ref().is_some_and(|p| p.2);
+    let max = if client { 65536 } else { max };
+    let prefetch = if ingest && !client {
         app.gate.prefetch(
             header("content-length"),
             if path == "report" {
@@ -747,7 +753,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let mut permit = if poll {
+    let mut permit = if client {
+        Some(
+            app.client_slots
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| err(503, ""))?,
+        )
+    } else if poll {
         Some(
             app.polls
                 .clone()
@@ -965,6 +978,17 @@ async fn main() -> anyhow::Result<()> {
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
     let app = App {
+        client_metrics: Mutex::default(),
+        client_flush: Mutex::default(),
+        client_slots: Arc::new(tokio::sync::Semaphore::new(
+            env::var("CLIENT_METRICS_MAX_CONCURRENT")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|n| *n > 0 && *n <= tokio::sync::Semaphore::MAX_PERMITS)
+                .unwrap_or_else(|| {
+                    std::thread::available_parallelism().map_or(256, |p| (p.get() * 64).max(256))
+                }),
+        )),
         progress,
         providers: tokio::task::spawn_blocking(sso::providers).await?,
         health: overview::Health::default(),
@@ -1007,6 +1031,7 @@ async fn main() -> anyhow::Result<()> {
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
     start_progress(&app);
+    client_metrics::start(&app);
     retention::start(&app);
     monitor::start(&app);
     slo::start(&app, wakeups);
@@ -1021,7 +1046,7 @@ async fn main() -> anyhow::Result<()> {
     let router = Router::new()
         .fallback(handle)
         .layer(axum::extract::DefaultBodyLimit::max(250 << 20))
-        .with_state(app);
+        .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     axum::serve(
         listener,
@@ -1033,6 +1058,9 @@ async fn main() -> anyhow::Result<()> {
         tokio::select! { _=term.recv()=>{},_=tokio::signal::ctrl_c()=>{} }
     })
     .await?;
+    tokio::task::spawn_blocking(move || client_metrics::flush(&app))
+        .await?
+        .map_err(|_| anyhow::anyhow!("could not flush client metrics during shutdown"))?;
     Ok(())
 }
 

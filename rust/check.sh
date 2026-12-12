@@ -53,6 +53,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/sdk.py
     python3 tests/progress.py
     python3 tests/expressions.py
+    python3 tests/client_metrics.py
     python3 tests/setup_flow.py
     python3 tests/mcp.py Mcp.test_http
     python3 tests/paging.py
@@ -81,6 +82,7 @@ for cli in traceway traceway-write; do
     CLI="$release/$cli" SERVER="$release/traceway-rust" python3 tests/cli_logql.py
 done
 SERVER="$release/traceway-rust" python3 tests/queries.py Queries.test_logql Queries.test_logql_pipelines
+SERVER="$release/traceway-rust" python3 tests/pipelines.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
 python3 tests/inventory.py "$reference" "$release" "$@"

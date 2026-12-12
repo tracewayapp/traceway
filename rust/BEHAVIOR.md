@@ -87,3 +87,7 @@ tests/monitors.py uses one local HTTP server as a probe target and webhook recei
 ## DuckDB storage
 
 The Go build with telemetry_duckdb passed tests/duckdb.sh, including restart, grouped issues and monitor delivery. Telemetry uses the DuckDB migrations and a separate _telemetry.duckdb file. Config data stays in SQLite. DuckDB stores timestamps at microsecond precision, JSON strings as VARCHAR and trace times as unsigned integers. An aggregate read needs explicit selection of its representative row. Go measured 8408.4/11606.3 µs median/p95 per mixed native report (tests/native.py --bench). The ramp measured 144,501 log rows/s with 64 clients.
+
+## Alerting command editions
+
+The read CLI can validate structural JSON for a write action offline. A valid document can still fail nested or referenced-entity checks on the server. Unknown top-level fields, a second JSON document, non-positive IDs and invalid monitor bounds fail validation. A write needs a project context, a separate profile, confirmation and organization opt-in. The command returns the API object for creates, updates, toggles, snoozes and deletes. The Go channels validate create invocation with stdin took 2980.7/6281.5 µs median/p95 including process startup (100 runs after ten warmups during load).

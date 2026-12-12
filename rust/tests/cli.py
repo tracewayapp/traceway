@@ -119,6 +119,39 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.c.call("GET","endpoints/slow?endpoint=GET%20%2Forders",scoped=True),
                          {"offsetMs":200,"reason":"batch"})
 
+    def test_operations(self):
+        check = {"name":"API","checkType":"http","config":{"url":"http://127.0.0.1:1/"},
+                 "enabled":False,"intervalSeconds":60,"timeoutSeconds":1,"failureThreshold":1}
+        for resource,body in [
+            ("monitors",check),
+            ("channels",dict(name="Sink",channelType="webhook",config={})),
+            ("alerts",dict(name="Down",channelId=1,ruleType="check_down",config={})),
+            ("notification-chains",dict(high=[],low=[])),
+            ("slos",dict(name="Uptime",targetPercent=99.9,windowDays=30,sliKind="monitor",sliConfig={}))]:
+            args=(resource,"validate","replace" if resource=="notification-chains" else "create","--file","-")
+            self.assertTrue(self.cli(*args,stdin=json.dumps(body))["valid"])
+            self.assertEqual(self.cli(*args,stdin=json.dumps(dict(body,typo=1)),code=2),"usage_error")
+        self.login(write=True)
+        self.cli("projects","use",self.c.project,write=True)
+        self.c.call("PUT",f"organizations/{self.org}/agent-access",dict(agentWriteEnabled=True))
+        def write(*args, body=None):
+            extra=["--file","-"] if body else []
+            return self.cli(*args,*extra,"--yes",write=True,stdin=json.dumps(body) if body else "")
+        self.assertEqual(write("monitors","create",body=check)["name"],"API")
+        self.assertFalse(write("monitors","show","1")["check"]["enabled"])
+        self.assertEqual(write("monitors","update","1",body=dict(check,name="Updated"))["name"],"Updated")
+        self.assertEqual(len(write("monitors","list")["checks"]),1)
+        self.assertTrue(write("monitors","delete","1")["deleted"])
+        self.assertTrue(write("channels","create",body=dict(name="Sink",channelType="webhook",config=dict(url=check["config"]["url"])))["enabled"])
+        self.assertEqual(write("channels","list")["channels"][0]["name"],"Sink")
+        self.assertTrue(write("alerts","create",body=dict(name="Down",channelId=1,ruleType="check_down",config={}))["enabled"])
+        self.assertFalse(write("alerts","disable","1")["enabled"])
+        self.assertTrue(write("alerts","enable","1")["enabled"])
+        self.assertTrue(write("alerts","snooze","1","--minutes","15")["snoozedUntil"])
+        self.assertEqual(write("alerts","list")["rules"][0]["name"],"Down")
+        self.assertTrue(write("alerts","delete","1")["deleted"])
+        self.assertTrue(write("channels","delete","1")["deleted"])
+
     def test_device(self):
         import re
         import selectors

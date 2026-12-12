@@ -1,0 +1,74 @@
+"""Trigger rule evaluation through real ingestion and inspect a signed local webhook."""
+from http.server import HTTPServer
+import queue
+import threading
+import time
+import unittest
+from uuid import uuid4
+
+from ai import payload
+from monitors import Endpoint
+from server import fresh, iso
+
+
+class Alerts(unittest.TestCase):
+    def setUp(self):
+        target = self.enterContext(HTTPServer(('127.0.0.1',0),Endpoint))
+        self.messages = target.messages = queue.Queue()
+        threading.Thread(target=target.serve_forever,args=(.01,),daemon=True).start()
+        self.addCleanup(target.shutdown)
+        self.c = self.enterContext(fresh(NOTIFICATION_POLL_SECONDS='5'))
+        self.c.register()
+        cfg = dict(url=f'http://127.0.0.1:{target.server_port}/',secret='fixture')
+        self.channel = self.c.call('POST','notification-channels',dict(name='Sink',channelType='webhook',config=cfg),scoped=True,status=201)
+
+    def rules(self,rules):
+        for kind,cfg in rules.items():
+            body = dict(name=kind,ruleType=kind,config=cfg,channelId=self.channel['id'])
+            self.c.call('POST','notification-rules',body,scoped=True,status=201)
+
+    def expect(self,rules):
+        received = {}
+        deadline = time.time()+12
+        while set(received)!=set(rules):
+            try:
+                msg, signed = self.messages.get(timeout=max(0,deadline-time.time()))
+            except queue.Empty:
+                self.fail(f'missing {set(rules)-set(received)} received {received}')
+            self.assertTrue(signed)
+            received[msg['ruleType']] = msg['subject']
+        print(received)
+        return received
+
+    def test_ai(self):
+        self.c.call('PUT','projects',dict(name='Orders',framework='opentelemetry',aiFlaggedLanguages=[],
+                                           aiFlaggedTerms=['review code']),scoped=True)
+        rules = dict(ai_trace_cost=dict(thresholdCost=0.4),ai_conversation_cost=dict(thresholdCost=0.75),
+                     ai_flagged_content=dict(terms=['review code']))
+        self.rules(rules)
+        self.c.call('POST','otel/v1/traces',payload(),token=self.c.ingest)
+        self.assertIn('review code',self.expect(rules)['ai_flagged_content'])
+
+    def test_poll(self):
+        rules = dict(error_rate_threshold=dict(thresholdPercent=50,minRequests=1),
+                     endpoint_p95_threshold=dict(endpoint='GET /',thresholdMs=100),
+                     endpoint_p99_threshold=dict(endpoint='GET /',thresholdMs=100),
+                     apdex_drop=dict(thresholdApdex=0.95,minRequests=1),
+                     error_count_threshold=dict(thresholdCount=1),
+                     endpoint_error_rate=dict(endpoint='GET /',thresholdPercent=50,minRequests=1),
+                     task_duration_threshold=dict(taskName='send',thresholdMs=100),
+                     metric_threshold=dict(metricName='cpu',aggregation='avg',thresholdValue=3,operator='gt'))
+        self.rules(rules)
+        at=iso(time.time()-1)
+        traces=[dict(id=str(uuid4()),endpoint=name,duration=200000000,statusCode=500,
+                     recordedAt=at,isTask=task) for name,task in [('GET /',False),('send',True)]]
+        frame=dict(traces=traces,metrics=[dict(name='cpu',value=5,recordedAt=at)],
+                   stackTraces=[dict(stackTrace='OrderError: failure',recordedAt=at)])
+        self.c.call('POST','report',dict(collectionFrames=[frame]),token=self.c.ingest)
+        messages=self.expect(rules)
+        self.assertIn('200ms',messages['endpoint_p95_threshold'])
+        self.assertIn('100.0%',messages['error_rate_threshold'])
+
+
+if __name__ == '__main__':
+    unittest.main()

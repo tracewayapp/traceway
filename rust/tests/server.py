@@ -81,6 +81,7 @@ def serve(binary, directory, secret, *, settings=None):
         port = sock.getsockname()[1]
     env = dict(PATH=os.environ["PATH"], PORTS=str(port), JWT_SECRET=secret,
                APP_BASE_URL=f"http://127.0.0.1:{port}", SQLITE_PATH=str(directory / "traceway.db"))
+    env.update(json.loads(os.getenv("TEST_DATABASES", "{}")))
     env.update(settings or {})
     with tempfile.TemporaryFile() as output:
         p = subprocess.Popen([str(Path(binary).resolve())], env=env, cwd=directory,
@@ -101,7 +102,13 @@ def serve(binary, directory, secret, *, settings=None):
                     time.sleep(.05)
             else:
                 raise TimeoutError("backend did not start")
-            yield c
+            try:
+                yield c
+            except Exception:
+                if os.getenv("SHOW_TEST_LOGS"):
+                    output.seek(0)
+                    print(output.read()[-1500:])
+                raise
         finally:
             c.conn.close()
             if p.poll() is None:
@@ -117,7 +124,13 @@ def serve(binary, directory, secret, *, settings=None):
 def fresh():
     with tempfile.TemporaryDirectory() as d:
         with serve(os.environ["SERVER"], Path(d), secrets.token_hex(32)) as c:
-            yield c
+            try:
+                yield c
+            except Exception:
+                if os.getenv("SHOW_TEST_LOGS"):
+                    output.seek(0)
+                    print(output.read()[-1500:])
+                raise
 
 
 def metrics():

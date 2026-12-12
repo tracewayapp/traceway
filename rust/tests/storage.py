@@ -23,13 +23,13 @@ def port():
 def databases():
     with tempfile.TemporaryDirectory() as d:
         path = Path(d)
-        pg, ch = port(), port()
+        pg, ch, http = port(), port(), port()
         password = secrets.token_hex(16)
         conf = path / "config.xml"
         conf.write_text(f"""<clickhouse>
 <logger><level>warning</level><console>1</console></logger>
 <path>{escape(d)}/data/</path>
-<listen_host>127.0.0.1</listen_host><tcp_port>{ch}</tcp_port>
+<listen_host>127.0.0.1</listen_host><tcp_port>{ch}</tcp_port><http_port>{http}</http_port>
 <profiles><default><allow_simdjson>0</allow_simdjson><async_insert>0</async_insert><max_threads>4</max_threads></default></profiles>
 <users><default><password>{password}</password><networks><ip>127.0.0.1</ip></networks>
 <profile>default</profile><quota>default</quota></default></users>
@@ -62,7 +62,7 @@ def databases():
                            POSTGRES_USERNAME="traceway", POSTGRES_PASSWORD=password,
                            POSTGRES_DATABASE="postgres", POSTGRES_SSLMODE="disable",
                            CLICKHOUSE_SERVER="127.0.0.1:"+ch, CLICKHOUSE_DATABASE="traceway_test",
-                           CLICKHOUSE_TLS="false", CLICKHOUSE_USERNAME="default", CLICKHOUSE_PASSWORD=password)
+                           CLICKHOUSE_HTTP_URL="http://127.0.0.1:"+http, CLICKHOUSE_TLS="false", CLICKHOUSE_USERNAME="default", CLICKHOUSE_PASSWORD=password)
             finally:
                 if server.poll() is None:
                     server.terminate()
@@ -77,7 +77,13 @@ def databases():
 
 if __name__ == "__main__":
     with databases() as settings:
-        if sys.argv[1:2] == ["load"]:
+        if sys.argv[1:2] == ["case"]:
+            import json
+            # One fresh cluster per case, shared only across its restarts.
+            subprocess.run([sys.executable, "-m", "unittest", "-v", sys.argv[2]],
+                           env=dict(os.environ, TEST_DATABASES=json.dumps(settings)),
+                           cwd=Path(__file__).parent, check=True)
+        elif sys.argv[1:2] == ["load"]:
             import load
             del sys.argv[1]
             load.run(load.options(), settings)

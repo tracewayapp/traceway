@@ -46,6 +46,34 @@ class Cli(unittest.TestCase):
         self.assertTrue(profile["refresh_token"].startswith("twr_"))
         return profile
 
+    def test_documents(self):
+        doc = dict(name="Offline", widgets=[])
+        self.assertTrue(self.cli("dashboards","validate","--file","-",stdin=json.dumps(doc))["valid"])
+        self.cli("dashboards","validate","--file","-",stdin='{"name":"bad"}',code=2)
+        for write in [False, True]:
+            self.login(write=write)
+            self.cli("projects","use",self.c.project,write=write)
+            row, = self.cli("dashboards","list",write=write)["dashboards"]
+            self.assertEqual(self.cli("dashboards","export",str(row["id"]),write=write)["name"],row["name"])
+            self.assertTrue(self.cli("dashboards","library",write=write)["organizations"])
+        def change(*args, **kw):
+            return self.cli(*args,"--yes",write=True,**kw)
+        link = change("dashboards","embed",str(row["id"]),"--tag","room=A","--theme","light")
+        self.assertIn("theme=light#token=",link["url"])
+        self.c.call("PUT",f"organizations/{self.org}/agent-access",dict(agentWriteEnabled=True))
+        self.assertEqual(change("dashboards","import","--file","-",stdin=json.dumps(doc))["created"],1)
+        p = "post-mortems"
+        item = change(p,"create","--title","Outage","--tag","Server","--content-file","-",stdin="Draft")
+        key = str(item["id"])
+        self.assertEqual(self.cli(p,"show",key)["contentMd"],"Draft")
+        change(p,"update",key,"--content-file","-",stdin="bad",code=2)
+        result = change(p,"update",key,"--title","Edited")
+        self.assertEqual(result["contentMd"],"Draft")
+        result = change(p,"update",key,"--content-file","-","--expected-updated-at",result["updatedAt"],stdin="Final")
+        self.assertEqual(result["contentMd"],"Final")
+        row, = self.cli(p,"list","--tag","server","--search","Edited")["data"]
+        self.assertEqual(row["id"],item["id"])
+
     def test_account(self):
         self.assertEqual(self.cli("version"), {"version":"dev"})
         self.assertEqual(self.cli("projects","list",code=4), "not_authenticated")

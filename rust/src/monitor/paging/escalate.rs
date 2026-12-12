@@ -37,6 +37,8 @@ pub fn trigger(tx: &Connection, project: &str, rule: i64, config: &str, msg: &Va
 pub fn tick(app: &App) -> Result<bool> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    #[cfg(feature = "pgch")]
+    tx.query_row("SELECT pg_advisory_xact_lock(824737002)", [], |_| Ok(()))?;
     let time = Utc::now();
     let at = stamp(time);
     let lock = if cfg!(feature = "pgch") {

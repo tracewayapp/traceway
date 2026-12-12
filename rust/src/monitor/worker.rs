@@ -96,6 +96,8 @@ pub fn enqueue(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()
 fn schedule(app: &App) -> Result<()> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    #[cfg(feature = "pgch")]
+    tx.query_row("SELECT pg_advisory_xact_lock(824737004)", [], |_| Ok(()))?;
     let at = Utc::now();
     tx.execute("UPDATE check_runs SET status='queued',claimed_by='',claimed_at=NULL WHERE status='claimed' AND claimed_at<? AND check_type IN ('http','tcp','browser')",[stamp(at-chrono::Duration::minutes(5))])?;
     let expired=tx.prepare("SELECT id,check_id,project_id,check_type,scheduled_for FROM check_runs WHERE status='queued' AND expires_at<=? AND check_type IN ('http','tcp','browser')")?.query_map([stamp(at)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -441,6 +443,12 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     {
         return Ok(false);
     }
+    #[cfg(feature = "pgch")]
+    tx.query_row(
+        "SELECT id FROM synthetic_checks WHERE project_id=? AND id=? FOR NO KEY UPDATE",
+        params![project, id],
+        |_| Ok(()),
+    )?;
     let check = one(&tx, CHECKS, project, id)?;
     let old = text(&check, "currentStatus");
     let failures = if ok {

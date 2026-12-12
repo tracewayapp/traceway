@@ -3,6 +3,7 @@ compile_error!("choose one telemetry backend");
 mod account;
 mod admission;
 mod auth;
+mod charts;
 mod dashboards;
 mod details;
 mod device;
@@ -419,7 +420,9 @@ impl Call {
                             _ if details::read(self) && resource != "sessions" => {
                                 details::handle(app, self, &project.id)?
                             }
-                            ("POST", "spans/search") => spans::search(app, self, &project)?,
+                            ("POST", "spans/search" | "spans/distribution" | "spans/series") => {
+                                spans::search(app, self, &project)?
+                            }
                             ("GET", path) if path.starts_with("otel/spans/") => {
                                 return spans::raw(app, self, &project.id);
                             }
@@ -429,9 +432,13 @@ impl Call {
                             ("POST", "endpoints/grouped" | "tasks/grouped") => {
                                 groups::list(app, self, &project.id)?
                             }
-                            ("POST", "logs" | "logs/histogram") => {
-                                logs::query(app, self, &project)?
-                            }
+                            (
+                                "POST",
+                                "logs"
+                                | "logs/histogram"
+                                | "logs/attribute-distribution"
+                                | "logs/attribute-series",
+                            ) => logs::query(app, self, &project)?,
                             ("PUT", "metrics/registry") => metrics::update(app, self, &project)?,
                             ("POST", "metrics/exemplars") => {
                                 metrics::exemplars(app, self, &project.id)?

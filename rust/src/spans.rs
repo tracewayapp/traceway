@@ -301,7 +301,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
             "The maximum duration must be at least the minimum duration.",
         ));
     }
-    let offset = q.pagination.offset()?;
+
     let mut args = vec![p.id.clone(), stamp(from), stamp(to)];
     let mut scope = "project_id=? AND recorded_at BETWEEN ? AND ?".to_string();
     if !q.trace_id.is_empty() {
@@ -362,6 +362,10 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         }
     }
     let db = app.store()?;
+    if c.path != "spans/search" {
+        return charts::query(&db, c, &sql, args, from, to);
+    }
+    let offset = q.pagination.offset()?;
     let services=db.prepare("SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT 100")?
         .query_map(params_from_iter(&args[..3]),|r|r.get::<_,String>(0))?.collect::<telemetry::Result<Vec<_>>>()?;
     let count = db.query_row(

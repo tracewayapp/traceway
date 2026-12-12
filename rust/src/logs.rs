@@ -56,6 +56,7 @@ fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
 }
 pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     let mut q: Search = parse(&c.body)?;
+    let chart = c.path.starts_with("logs/attribute-");
     let histogram = c.path.ends_with("/histogram");
     for key in ["distributedTraceId", "excludeTraceId"] {
         if q.extra.contains_key(key) {
@@ -66,12 +67,12 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         }
     }
     let Page { page, page_size } = q.pagination;
-    if !histogram && (page < 1 || !(1..=500).contains(&page_size)) {
+    if !histogram && !chart && (page < 1 || !(1..=500).contains(&page_size)) {
         return Err(invalid());
     }
     let from = date(&q.from_date)?;
     let to = date(&q.to_date)?;
-    if histogram && to < from {
+    if (histogram || chart) && to < from {
         return Err(validation("toDate must not be before fromDate"));
     }
     if !q.trace_id.is_empty() {
@@ -157,6 +158,9 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         args.push(q.search);
     }
     let db = app.store()?;
+    if chart {
+        return charts::query(&db, c, &format!("log_records WHERE {sql}"), args, from, to);
+    }
     if histogram {
         return distribution(
             &db,
@@ -211,21 +215,7 @@ fn distribution(
     to: i64,
     max: i64,
 ) -> Result {
-    let max = if max == 0 { 80 } else { max.clamp(10, 200) };
-    let fits = |step: &i64| to.div_euclid(*step) - from.div_euclid(*step) < max;
-    let step = [
-        1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400,
-        172800, 604800,
-    ]
-    .into_iter()
-    .find(fits)
-    .unwrap_or_else(|| {
-        let mut s = ((to - from) / 86400 / max + 1) * 86400;
-        while !fits(&s) {
-            s += 86400
-        }
-        s
-    });
+    let step = interval(from, to, max);
     let first = from.div_euclid(step);
     let mut buckets=(first..=to.div_euclid(step)).map(|n|json!({
         "start":DateTime::from_timestamp(n*step,0),"fatal":0,"error":0,"warn":0,"info":0,"debug":0,"trace":0,"unknown":0
@@ -255,4 +245,22 @@ fn distribution(
         }
     }
     Ok(json!({"total":total,"intervalSeconds":step,"buckets":buckets}))
+}
+
+pub fn interval(from: i64, to: i64, max: i64) -> i64 {
+    let max = if max == 0 { 80 } else { max.clamp(10, 200) };
+    let fits = |step: &i64| to.div_euclid(*step) - from.div_euclid(*step) < max;
+    [
+        1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400,
+        172800, 604800,
+    ]
+    .into_iter()
+    .find(fits)
+    .unwrap_or_else(|| {
+        let mut s = ((to - from) / 86400 / max + 1) * 86400;
+        while !fits(&s) {
+            s += 86400
+        }
+        s
+    })
 }

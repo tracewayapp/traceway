@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -15,34 +14,13 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
 	"github.com/prometheus/prometheus/promql/parser"
-	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
 // MetricSourcePromQL is the source type of a widget source that holds a PromQL
 // query instead of a metric name and aggregation.
 const MetricSourcePromQL = "promql"
-
-// loadMetricRegistry reads the registry within ctx's deadline: the read changes
-// nothing, so a query that timed out or was abandoned need not wait for the main
-// DB's connection.
-func loadMetricRegistry(ctx context.Context, projectId uuid.UUID) ([]*models.MetricRegistry, error) {
-	return db.ExecuteCancellableTransaction(ctx, func(tx *sql.Tx) ([]*models.MetricRegistry, error) {
-		return transactional.MetricRegistryRepository.FindByProject(tx, projectId)
-	})
-}
-
-func registryCounters(registry []*models.MetricRegistry) map[string]bool {
-	counters := make(map[string]bool)
-	for _, r := range registry {
-		if r.MetricType == models.MetricTypeCounter {
-			counters[r.Name] = true
-		}
-	}
-	return counters
-}
 
 // promSeriesKey names a series of a PromQL result in a widget's legend.
 func promSeriesKey(lset labels.Labels) string {

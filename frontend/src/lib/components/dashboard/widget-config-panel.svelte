@@ -490,7 +490,7 @@
 							role="radiogroup"
 							aria-label={m.dashboards_widget_source_type_aria()}
 						>
-							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: 'PromQL' }, { value: 'logql', label: 'LogQL' }] as option (option.value)}
+							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: m.dashboards_source_promql() }, { value: 'logql', label: m.dashboards_source_logql() }] as option (option.value)}
 								<button
 									type="button"
 									role="radio"

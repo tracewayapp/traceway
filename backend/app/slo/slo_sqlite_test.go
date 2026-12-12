@@ -425,3 +425,51 @@ func TestDistributionSLIThresholdEquality(t *testing.T) {
 		}
 	}
 }
+
+func TestQuerySLISlicesAndWorker(t *testing.T) {
+	project := setupSLODB(t)
+	ctx := context.Background()
+	end := time.Now().UTC().Truncate(5 * time.Minute)
+	start := end.Add(-15 * time.Minute)
+	var logs []models.LogRecord
+	var points []models.MetricPoint
+	for _, minute := range []int{1, 5, 12} {
+		at := start.Add(time.Duration(minute) * time.Minute)
+		logs = append(logs, models.LogRecord{ProjectId: project, Id: uuid.New(), Timestamp: at, ServiceName: "api", Body: "failed"})
+		points = append(points, models.MetricPoint{ProjectId: project, Name: "queue.depth", Value: 1, RecordedAt: at, Tags: map[string]string{"node": "a"}})
+	}
+	logs = append(logs, models.LogRecord{ProjectId: uuid.New(), Id: uuid.New(), Timestamp: end, ServiceName: "api", Body: "failed"})
+	if err := telemetry.LogRecordRepository.InsertAsync(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.MetricPointRepository.InsertAsync(ctx, points); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range []string{
+		`{"type":"logql","query":"sum(count_over_time({service_name=\"api\"} |= \"failed\" [$__auto]))","operator":"lt","threshold":2,"missingIsBad":true}`,
+		`{"type":"promql","query":"sum(sum_over_time(queue_depth[$__range]))","operator":"lt","threshold":2,"missingIsBad":true}`,
+	} {
+		entity := createTestSLO(t, project, "metric", config, 99, 7, 5)
+		entity.SliSince = &start
+		got, err := ComputeBuckets(ctx, entity, start, end)
+		if err != nil || len(got) != 3 || got[0].Good != 0 || got[0].Total != 1 || got[1].Total != 1 || got[1].Good != 0 || got[2].Good != 1 || !got[2].Bucket.Equal(end.Add(-5*time.Minute)) {
+			t.Fatalf("%s: %+v %v", config, got, err)
+		}
+		RunOnce(ctx, end.Add(time.Second))
+		saved := reloadSLO(t, entity.Id)
+		if saved.CurrentSli == nil || *saved.CurrentSli != 50 || saved.Status != models.SLOStatusBreached {
+			t.Fatalf("%s: %+v", config, saved)
+		}
+	}
+}
+
+func TestQuerySLIRejectsMultipleValues(t *testing.T) {
+	project := setupSLODB(t)
+	end := time.Now().UTC().Truncate(time.Minute)
+	entity := createTestSLO(t, project, "metric", `{"type":"promql","query":"vector(1) or label_replace(vector(2), \"job\", \"b\", \"job\", \".*\")","operator":"gt","threshold":0}`, 99, 7, 1)
+	if _, err := ComputeBuckets(context.Background(), entity, end.Add(-time.Minute), end); err == nil {
+		t.Fatal("silently selected one series")
+	} else if _, ok := err.(*QueryProblem); !ok {
+		t.Fatal(err)
+	}
+}

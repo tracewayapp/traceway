@@ -793,8 +793,15 @@
 		}
 	}
 
+	function openGrafanaDialog() {
+		grafanaError = '';
+		grafanaWarnings = [];
+		showGrafanaDialog = true;
+	}
+
 	async function importGrafana() {
 		grafanaError = '';
+		grafanaWarnings = [];
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(grafanaText);
@@ -822,6 +829,9 @@
 		} catch (e) {
 			if (getErrorStatus(e) === 422) {
 				grafanaError = getErrorMessage(e);
+				const warnings = (e as { body?: { warnings?: unknown } }).body?.warnings;
+				if (Array.isArray(warnings))
+					grafanaWarnings = warnings.filter((item): item is string => typeof item === 'string');
 			} else {
 				grafanaError = getErrorMessage(e) || m.dashboards_error_import_grafana();
 			}
@@ -1098,7 +1108,7 @@
 
 		if (action === 'create') showCreateDialog = true;
 		else if (action === 'import') showImportDialog = true;
-		else if (action === 'grafana') showGrafanaDialog = true;
+		else if (action === 'grafana') openGrafanaDialog();
 
 		if (dashboardParam || addMetric) {
 			loadDashboards().then(() => {
@@ -1465,7 +1475,7 @@
 	bind:open={showPalette}
 	onCreateNew={() => (showCreateDialog = true)}
 	onImportJson={() => (showImportDialog = true)}
-	onImportGrafana={() => (showGrafanaDialog = true)}
+	onImportGrafana={openGrafanaDialog}
 	onApplied={handlePaletteApplied}
 	onAddMetric={openAddWidgetWithMetric}
 />
@@ -1657,15 +1667,7 @@
 	</AlertDialog.Content>
 </AlertDialog.Root>
 
-<AlertDialog.Root
-	bind:open={showGrafanaDialog}
-	onOpenChange={(o) => {
-		if (!o) {
-			grafanaError = '';
-			grafanaWarnings = [];
-		}
-	}}
->
+<AlertDialog.Root bind:open={showGrafanaDialog}>
 	<AlertDialog.Content interactOutsideBehavior="close" class="sm:max-w-2xl">
 		<AlertDialog.Header>
 			<AlertDialog.Title>{m.dashboards_dialog_grafana_title()}</AlertDialog.Title>
@@ -1675,14 +1677,19 @@
 		</AlertDialog.Header>
 		<ErrorAlert error={grafanaError} />
 		{#if grafanaWarnings.length > 0}
-			<WarningCallout title={m.dashboards_dialog_grafana_warnings_title()}>
+			<WarningCallout
+				title={grafanaError
+					? m.dashboards_dialog_grafana_problems()
+					: m.dashboards_dialog_grafana_warnings_title()}
+			>
 				<div class="max-h-48 space-y-1 overflow-y-auto">
 					{#each grafanaWarnings as warning, __index (__index)}
 						<div class="text-xs">{warning}</div>
 					{/each}
 				</div>
 			</WarningCallout>
-		{:else}
+		{/if}
+		{#if grafanaError || grafanaWarnings.length === 0}
 			<div class="space-y-2">
 				<textarea
 					bind:value={grafanaText}
@@ -1697,7 +1704,7 @@
 			</div>
 		{/if}
 		<AlertDialog.Footer>
-			{#if grafanaWarnings.length > 0}
+			{#if !grafanaError && grafanaWarnings.length > 0}
 				<Button onclick={() => (showGrafanaDialog = false)}>
 					<Check class="mr-2 h-4 w-4" />
 					{m.dashboards_done()}

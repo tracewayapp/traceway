@@ -152,9 +152,11 @@ type SessionSLIConfig struct {
 }
 
 type MetricSLIConfig struct {
-	MetricName   string            `json:"metricName"`
+	Type         string            `json:"type,omitempty"`
+	Query        string            `json:"query,omitempty"`
+	MetricName   string            `json:"metricName,omitempty"`
 	Tags         map[string]string `json:"tags"`
-	Aggregation  string            `json:"aggregation"`
+	Aggregation  string            `json:"aggregation,omitempty"`
 	Operator     string            `json:"operator"`
 	Threshold    float64           `json:"threshold"`
 	MissingIsBad bool              `json:"missingIsBad"`

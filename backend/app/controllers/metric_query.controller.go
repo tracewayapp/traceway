@@ -16,6 +16,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
@@ -252,7 +253,7 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 	unitMap := make(map[string]string)
 	histogramMetrics := make(map[string]bool)
 	registered := make(map[string]bool)
-	registry, regErr := loadMetricRegistry(queryCtx, projectId)
+	registry, regErr := promquery.LoadRegistry(queryCtx, projectId)
 	if regErr != nil && queryCtx.Err() == nil {
 		traceway.CaptureException(fmt.Errorf("failed to load metric registry for query: %w", regErr))
 	}
@@ -282,7 +283,7 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 			if q.Type == MetricSourceLogQL {
 				series, truncated, status, problem, err = queryLogQLSeries(spanCtx, projectId, q, req)
 			} else {
-				series, truncated, status, problem, err = queryPromQLSeries(spanCtx, projectId, q, req, registryCounters(registry))
+				series, truncated, status, problem, err = queryPromQLSeries(spanCtx, projectId, q, req, promquery.Counters(registry))
 			}
 			span.End()
 			if err != nil {

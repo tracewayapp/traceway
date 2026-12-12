@@ -301,7 +301,7 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 			"span":     "serviceName name kind attributes good latencyThresholdMs",
 			"task":     "taskName",
 			"monitor":  "checkIds",
-			"metric":   "metricName aggregation operator threshold tags missingIsBad",
+			"metric":   "metricName aggregation operator threshold tags missingIsBad type query",
 			"session":  "appVersion includeMessages",
 		}[kind]
 		var config map[string]json.RawMessage

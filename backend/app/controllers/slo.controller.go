@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -159,22 +160,38 @@ func validateSLIDefinition(tx *sql.Tx, projectId uuid.UUID, kind string, raw jso
 	case models.SLIKindMetric:
 		c := cfg.Metric
 		c.MetricName = strings.TrimSpace(c.MetricName)
-		if c.MetricName == "" {
-			return def, "Metric name is required.", nil
+		c.Query = strings.TrimSpace(c.Query)
+		if c.Type == "metric" {
+			c.Type = ""
 		}
-		if !models.SLOMetricAggregations[c.Aggregation] {
-			return def, "Aggregation must be one of: avg, min, max, sum, last, distribution.", nil
-		}
-		if metric, known := clientmetrics.Lookup(c.MetricName); known {
-			if metric.Shape == clientmetrics.Distribution && c.Aggregation != models.SLOAggregationDistribution {
-				return def, "Use Every observation for a client distribution metric.", nil
+		if c.Type != "" || c.Query != "" {
+			if !isQuerySource(c.Type) {
+				return def, "Choose promql or logql for a query source.", nil
 			}
-			if metric.Shape != clientmetrics.Distribution && c.Aggregation == models.SLOAggregationDistribution {
-				return def, "Every observation requires a distribution metric, not a counter.", nil
+			if c.MetricName != "" || c.Aggregation != "" || len(c.Tags) > 0 {
+				return def, "Put metric names, filters and aggregations in the query.", nil
 			}
-		}
-		if c.Aggregation == models.SLOAggregationDistribution && c.MissingIsBad {
-			return def, "Missing data cannot be counted as bad observations for a distribution.", nil
+			if c.Query == "" {
+				return def, "Query is required.", nil
+			}
+		} else {
+			if c.MetricName == "" {
+				return def, "Metric name is required.", nil
+			}
+			if !models.SLOMetricAggregations[c.Aggregation] {
+				return def, "Aggregation must be one of: avg, min, max, sum, last, distribution.", nil
+			}
+			if metric, known := clientmetrics.Lookup(c.MetricName); known {
+				if metric.Shape == clientmetrics.Distribution && c.Aggregation != models.SLOAggregationDistribution {
+					return def, "Use Every observation for a client distribution metric.", nil
+				}
+				if metric.Shape != clientmetrics.Distribution && c.Aggregation == models.SLOAggregationDistribution {
+					return def, "Every observation requires a distribution metric, not a counter.", nil
+				}
+			}
+			if c.Aggregation == models.SLOAggregationDistribution && c.MissingIsBad {
+				return def, "Missing data cannot be counted as bad observations for a distribution.", nil
+			}
 		}
 		if !models.SLOMetricOperators[c.Operator] {
 			return def, "Operator must be one of: gt, gte, lt, lte.", nil
@@ -199,6 +216,11 @@ func validateSLIDefinition(tx *sql.Tx, projectId uuid.UUID, kind string, raw jso
 		}
 		if !validSlice {
 			return def, "Slice length must be 1, 5, 15 or 60 minutes.", nil
+		}
+		if c.Type != "" {
+			if err := slo.ValidateQuery(c, time.Duration(bucketMinutes)*time.Minute); err != nil {
+				return def, err.Error(), nil
+			}
 		}
 		def.BucketMinutes = bucketMinutes
 		canonical = c
@@ -564,8 +586,17 @@ func (ctrl *sloController) Preview(ctx *gin.Context) {
 	to := time.Now().UTC().Truncate(draft.BucketDuration())
 	draft.SliSince = &to
 	from := to.Add(-sloPreviewWindow)
-	points, err := slo.ComputeBuckets(ctx, draft, from, to)
+	points, err := slo.ComputeBuckets(ctx.Request.Context(), draft, from, to)
 	if err != nil {
+		var problem *slo.QueryProblem
+		if errors.As(err, &problem) {
+			ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": problem.Error()})
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			ctx.JSON(http.StatusGatewayTimeout, gin.H{"error": "SLO preview timed out."})
+			return
+		}
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to preview SLO: %w", err))
 		return
 	}

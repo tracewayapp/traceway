@@ -56,6 +56,23 @@ class Probes(unittest.TestCase):
             time.sleep(.02)
         self.fail("no result")
 
+    def test_restricted(self):
+        self.c=self.enterContext(fresh(SYNTHETICS_ALLOW_PRIVATE_TARGETS="false"))
+        body=dict(name="Probe",checkType="http",intervalSeconds=3600,timeoutSeconds=3,
+                  failureThreshold=1)
+        self.c.register()
+        for host in ("127.0.0.1","localhost","[::1]","[::ffff:127.0.0.1]","100.64.0.1","169.254.1.1","192.168.0.1"):
+            with self.subTest(host=host):
+                result=self.c.call("POST","synthetics/checks",dict(body,config=dict(url=f"http://{host}/")),
+                                   scoped=True,status=422)
+                self.assertEqual(result["error"],"The URL must point at a public address.")
+        self.c.call("POST","synthetics/checks",dict(body,enabled=False,config=dict(url="https://192.0.2.1/")),
+                    scoped=True,status=201)
+        cfg=dict(host="127.0.0.1",port=self.target(TCPServer,Echo,False))
+        result=self.run_probe("tcp",cfg)
+        self.assertEqual(result["status"],"down")
+        self.assertIn("private address",result["errorMessage"])
+
     def test_https(self):
         port=self.target(HTTPServer,Endpoint,True)
         result=self.run_probe("http",dict(url=f"https://127.0.0.1:{port}/",skipTlsVerify=True,

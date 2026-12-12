@@ -65,6 +65,7 @@ pub fn tick(app: &App) -> Result<bool> {
         match text(target,"type"){
             "user"=>{recipients.insert(id);}
             "team"=>{for user in tx.prepare("SELECT user_id FROM team_members m JOIN teams t ON t.id=m.team_id WHERE t.organization_id=? AND t.id=?")?.query_map([org,id],|r|r.get::<_,i64>(0))?{recipients.insert(user?);}}
+            "schedule"=>{if let Some(user)=schedules::active(&tx,org,id,time)?{recipients.insert(user);}}
             "channel"=>{
                 let channel=tx.query_row("SELECT c.channel_type,c.config,c.name FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=? AND c.enabled=true AND c.channel_type<>'escalation'",[org,id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Value>(1)?,r.get::<_,String>(2)?))).optional()?;
                 if let Some((kind,cfg,name))=channel{dispatch.queue(None,&name,&kind,&cfg,0)?}

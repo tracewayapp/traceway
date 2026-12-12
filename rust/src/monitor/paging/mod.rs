@@ -2,6 +2,8 @@ use super::*;
 mod contacts;
 mod escalate;
 mod pages;
+mod rotation;
+mod schedules;
 pub use escalate::{tick, trigger};
 pub use pages::ack_link;
 const ORG: &str = "organizations/:organizationId/";
@@ -16,6 +18,21 @@ pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
         ("POST", ["pages", _, "acknowledge"]) => "pages/:id/acknowledge",
         ("POST", ["pages", _, "resolve"]) => "pages/:id/resolve",
         ("GET", ["escalation-policies"]) => "escalation-policies",
+        ("GET" | "POST", ["organizations", _, "schedules"]) => {
+            "organizations/:organizationId/schedules"
+        }
+        ("GET" | "PUT" | "DELETE", ["organizations", _, "schedules", _]) => {
+            "organizations/:organizationId/schedules/:scheduleId"
+        }
+        ("GET", ["organizations", _, "schedules", _, "timeline"]) => {
+            "organizations/:organizationId/schedules/:scheduleId/timeline"
+        }
+        ("POST", ["organizations", _, "schedules", _, "overrides"]) => {
+            "organizations/:organizationId/schedules/:scheduleId/overrides"
+        }
+        ("DELETE", ["organizations", _, "schedules", _, "overrides", _]) => {
+            "organizations/:organizationId/schedules/:scheduleId/overrides/:overrideId"
+        }
         ("GET", ["oncall", "current"]) => "oncall/current",
         ("GET", ["organizations", _, "oncall", "now"]) => {
             "organizations/:organizationId/oncall/now"
@@ -98,12 +115,13 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity, created: bool) -> Resu
                 if project.as_ref().is_some_and(|p| p.org != org) {
                     return Err(err(403, "Access denied"));
                 }
-                member(&tx, org, user.id, write)?;
+                member(&tx, org, user.id, write && !route.contains("/overrides"))?;
             }
             let tail = if org_route { &parts[2..] } else { &parts[..] };
             match tail[0] {
                 "escalation-policies" => policies(&tx, c, tail, org, user.id, &data)?,
                 "teams" => teams(&tx, c, tail, org, &data)?,
+                "schedules" => schedules::handle(&tx, c, tail, org, user.id, &data)?,
                 "oncall" => current(&tx, org, project.as_ref())?,
                 _ => return Err(err(404, "")),
             }
@@ -258,12 +276,12 @@ fn current(db: &Connection, org: i64, project: Option<&account::Project>) -> Res
             !matches!(k.as_str(), "members" | "projects")
                 && (project.is_none() || !k.ends_with("Count"))
         });
-        list.push(json!({"team":team,"schedules":[]}))
+        list.push(schedules::overview(db, &team, project.is_some())?)
     }
     if project.is_some() {
-        let mut v = list.pop().unwrap_or(json!({"team":null,"schedules":[]}));
-        v["oncall"] = json!([]);
-        Ok(v)
+        Ok(list
+            .pop()
+            .unwrap_or(json!({"team":null,"schedules":[],"oncall":[]})))
     } else {
         Ok(json!({"teams":list}))
     }

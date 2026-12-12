@@ -221,6 +221,8 @@ impl Call {
                         path,
                         "contact-methods"
                             | "organizations/:organizationId/teams"
+                            | "organizations/:organizationId/schedules"
+                            | "organizations/:organizationId/schedules/:scheduleId/overrides"
                             | "organizations/:organizationId/escalation-policies"
                     )
                 }))

@@ -38,6 +38,7 @@ object = "0.37"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 minijinja = "2"
 openssl = "0.10"
+chrono-tz = "0.10"
 
 [workspace]
 members = ["cli"]

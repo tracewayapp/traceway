@@ -1,0 +1,360 @@
+mod account;
+mod auth;
+mod filters;
+mod ingest;
+mod logs;
+mod metrics;
+
+use axum::{
+    Json, Router,
+    body::to_bytes,
+    extract::{ConnectInfo, Request, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    env,
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
+
+type Result<T = Value> = std::result::Result<T, Error>;
+type Query = HashMap<String, String>;
+#[derive(Debug)]
+struct Error(u16, String);
+fn err(status: u16, message: &str) -> Error {
+    Error(status, message.into())
+}
+fn invalid() -> Error {
+    err(400, "Invalid request body")
+}
+fn validation(msg: &str) -> Error {
+    err(422, msg)
+}
+fn internal(e: impl std::fmt::Display) -> Error {
+    eprintln!("request failed: {e}");
+    err(500, "")
+}
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        internal(e)
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = StatusCode::from_u16(self.0).unwrap();
+        if self.1.is_empty() {
+            status.into_response()
+        } else {
+            (status, Json(json!({"error":self.1}))).into_response()
+        }
+    }
+}
+fn parse<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
+    serde_json::from_slice(data).map_err(|_| invalid())
+}
+fn stamp(d: DateTime<Utc>) -> String {
+    d.to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
+fn now() -> String {
+    stamp(Utc::now())
+}
+fn date(s: &str) -> Result<DateTime<Utc>> {
+    s.parse().map_err(|_| invalid())
+}
+fn display_date(s: String) -> String {
+    let s = s.replace(" +0000 UTC", "Z").replace(' ', "T");
+    let s = if s.len() == 19 { format!("{s}Z") } else { s };
+    date(&s)
+        .map(|d| d.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        .unwrap_or(s)
+}
+fn get<'a>(q: &'a Query, key: &str) -> &'a str {
+    q.get(key).map(String::as_str).unwrap_or_default()
+}
+fn connect(path: &str, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
+    let mut db = Connection::open(path)?;
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
+        CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT (datetime('now')))")?;
+    for (name, sql) in migrations {
+        if db
+            .prepare_cached("SELECT 1 FROM schema_migrations WHERE version=?")?
+            .exists([name])?
+        {
+            continue;
+        }
+        let tx = db.transaction()?;
+        tx.execute_batch(sql)
+            .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+        tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
+        tx.commit()?;
+    }
+    Ok(db)
+}
+
+struct App {
+    main: Mutex<Connection>,
+    telemetry: Mutex<Connection>,
+    secret: String,
+    url: String,
+    limiter: Mutex<HashMap<(IpAddr, String), (Instant, u32)>>,
+    rotations: Mutex<HashMap<String, (Instant, Value)>>,
+}
+
+impl App {
+    fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.main.lock().map_err(internal)
+    }
+    fn store(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.telemetry.lock().map_err(internal)
+    }
+    fn limit(&self, ip: IpAddr, path: &str, max: u32) -> Result<()> {
+        let mut limits = self.limiter.lock().map_err(internal)?;
+        limits.retain(|_, (start, _)| start.elapsed().as_secs() < 60);
+        let (_, n) = limits
+            .entry((ip, path.into()))
+            .or_insert((Instant::now(), 0));
+        if *n >= max {
+            return Err(err(429, "Too many requests"));
+        }
+        *n += 1;
+        Ok(())
+    }
+}
+struct Call {
+    method: String,
+    path: String,
+    query: Query,
+    token: String,
+    body: Vec<u8>,
+    gzip: bool,
+    protobuf: bool,
+    form: bool,
+}
+impl Call {
+    fn run(&self, app: &App) -> Result<Response> {
+        let route = (self.method.as_str(), self.path.as_str());
+        let created = matches!(route, ("POST", "register" | "projects" | "saved-filters"));
+        let value = match route {
+            ("GET", "has-organizations") => {
+                json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
+            }
+            ("POST", "login" | "register") => auth::login(app, self)?,
+            ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
+            ("POST", "otel/v1/logs" | "otel/v1/metrics") => {
+                ingest::export(app, self)?;
+                if self.protobuf {
+                    return Ok(([("content-type", "application/x-protobuf")], "").into_response());
+                }
+                json!({})
+            }
+            _ => {
+                let user = auth::authenticate(app, self)?;
+                match route {
+                    ("GET", "projects") => {
+                        Value::Array(account::projects(&*app.db()?, user.id, &app.url)?)
+                    }
+                    ("GET", "me/login-bundle") => account::bundle(&*app.db()?, user.id, &app.url)?,
+                    ("GET", "me/preferences")
+                    | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
+                        account::preferences(app, self, user.id)?
+                    }
+                    ("PUT", p)
+                        if p.starts_with("organizations/") && p.ends_with("/agent-access") =>
+                    {
+                        account::agent_access(app, self, user.id)?
+                    }
+                    _ => {
+                        let project = account::access(app, self, user.id)?;
+                        match route {
+                            ("POST", "projects") => {
+                                account::create(app, self, user.id, project.org)?
+                            }
+                            ("GET" | "POST", "saved-filters") => {
+                                filters::handle(app, self, &project, user.id)?
+                            }
+                            ("PUT" | "DELETE", p) if p.starts_with("saved-filters/") => {
+                                filters::handle(app, self, &project, user.id)?
+                            }
+                            ("POST", "logs" | "logs/histogram") => {
+                                logs::query(app, self, &project)?
+                            }
+                            ("POST", "metrics/query") => metrics::query(app, self, &project.id)?,
+                            (
+                                "GET",
+                                "metrics/discover"
+                                | "metrics/discover/tags"
+                                | "metrics/discover/instances",
+                            ) => metrics::discover(app, self, &project.id)?,
+                            ("POST" | "GET", "endpoints/slow") => {
+                                account::slow(app, self, &project, &user)?
+                            }
+                            _ => return Err(err(404, "")),
+                        }
+                    }
+                }
+            }
+        };
+        Ok((
+            if created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            Json(value),
+        )
+            .into_response())
+    }
+}
+
+async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
+    let (parts, body) = req.into_parts();
+    let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
+    let ingest = matches!(path, "otel/v1/logs" | "otel/v1/metrics");
+    if ingest && parts.method == "OPTIONS" {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let max = match path {
+        "login" | "register" => {
+            app.limit(ip, path, 10)?;
+            65536
+        }
+        "auth/token" | "auth/device/token" => {
+            app.limit(ip, "auth/token", 60)?;
+            65536
+        }
+        "auth/logout" => 65536,
+        "metrics/query" => 256 * 1024,
+        _ if ingest => 10 * 1024 * 1024,
+        _ => 8 * 1024 * 1024,
+    };
+    let header = |k: &str| {
+        parts
+            .headers
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+    };
+    let content = header("content-type");
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(if ingest { 120 } else { 600 }),
+        to_bytes(body, max),
+    )
+    .await
+    .map_err(|_| err(if ingest { 503 } else { 408 }, "request body timeout"))?
+    .map_err(|_| err(413, "request body exceeds the size limit"))?;
+    let call = Call {
+        method: parts.method.to_string(),
+        path: path.into(),
+        query: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .into_owned()
+            .collect(),
+        token: header("authorization")
+            .strip_prefix("Bearer ")
+            .unwrap_or_default()
+            .into(),
+        body: bytes.to_vec(),
+        gzip: header("content-encoding").eq_ignore_ascii_case("gzip"),
+        protobuf: content.contains("application/x-protobuf")
+            || content.contains("application/protobuf"),
+        form: content.starts_with("application/x-www-form-urlencoded"),
+    };
+    tokio::task::spawn_blocking(move || call.run(&app))
+        .await
+        .map_err(internal)?
+}
+
+async fn handle(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let ingest = req.uri().path().starts_with("/api/otel/");
+    let mut res = process(app, peer.ip(), req)
+        .await
+        .unwrap_or_else(IntoResponse::into_response);
+    let status = res.status();
+    let h = res.headers_mut();
+    h.insert("x-frame-options", "DENY".parse().unwrap());
+    h.insert(
+        "content-security-policy",
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            .parse()
+            .unwrap(),
+    );
+    h.insert(
+        "referrer-policy",
+        "strict-origin-when-cross-origin".parse().unwrap(),
+    );
+    h.insert("x-content-type-options", "nosniff".parse().unwrap());
+    if status == 429 || status == 503 {
+        h.insert("retry-after", "60".parse().unwrap());
+    }
+    if ingest {
+        h.insert("access-control-allow-origin", "*".parse().unwrap());
+        h.insert(
+            "access-control-allow-methods",
+            "POST, OPTIONS".parse().unwrap(),
+        );
+        h.insert(
+            "access-control-allow-headers",
+            "Content-Type, Content-Encoding, Authorization"
+                .parse()
+                .unwrap(),
+        );
+        h.insert(
+            "access-control-expose-headers",
+            "Retry-After".parse().unwrap(),
+        );
+        h.insert("access-control-max-age", "7200".parse().unwrap());
+    }
+    res
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let secret = env::var("JWT_SECRET")?;
+    anyhow::ensure!(
+        secret.len() >= 32
+            && !matches!(
+                hex::encode(Sha256::digest(&secret)).as_str(),
+                "87710a3651ef56a2d43bfaafce1ee73dc8228c3c071788c8165bcf313e873127"
+                    | "e7e45a50bcc0f78bf9cf470d4600937c1eeb0bda41d7eba67e3951a536f39221"
+            ),
+        "JWT_SECRET must be unique and at least 32 bytes"
+    );
+    let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
+    let store = format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(&path));
+    let port = env::var("PORTS").unwrap_or("8082".into()).parse::<u16>()?;
+    let app = App {
+        main: Mutex::new(connect(&path, SQLITE)?),
+        telemetry: Mutex::new(connect(&store, SQLITE_TELEMETRY)?),
+        secret,
+        url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
+        limiter: Mutex::default(),
+        rotations: Mutex::default(),
+    };
+    let router = Router::new().fallback(handle).with_state(Arc::new(app));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+        tokio::select! { _=term.recv()=>{},_=tokio::signal::ctrl_c()=>{} }
+    })
+    .await?;
+    Ok(())
+}

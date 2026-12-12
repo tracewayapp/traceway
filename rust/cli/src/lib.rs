@@ -1,0 +1,275 @@
+mod args;
+mod session;
+use args::*;
+use chrono::Utc;
+use clap::{CommandFactory, FromArgMatches};
+use serde_json::{Value, json};
+use session::*;
+use std::io::{self, IsTerminal};
+
+#[derive(Debug)]
+struct Failure {
+    code: i32,
+    kind: &'static str,
+    message: String,
+    hint: String,
+}
+type Result<T = Value> = std::result::Result<T, Failure>;
+fn fail(code: i32, kind: &'static str, message: impl Into<String>) -> Failure {
+    Failure {
+        code,
+        kind,
+        message: message.into(),
+        hint: String::new(),
+    }
+}
+fn usage(msg: impl Into<String>) -> Failure {
+    fail(2, "usage_error", msg)
+}
+fn io_error(e: impl std::fmt::Display) -> Failure {
+    fail(1, "io_error", e.to_string())
+}
+fn auth_error(msg: impl Into<String>) -> Failure {
+    fail(4, "not_authenticated", msg)
+}
+fn project(session: &Session, args: &Args) -> Result<String> {
+    let id = args
+        .project
+        .as_deref()
+        .or_else(|| session.state()["current_project_id"].as_str())
+        .unwrap_or_default();
+    if id.is_empty() {
+        return Err(fail(
+            2,
+            "no_project",
+            format!(
+                "session: no project selected: profile {:?} has no current project",
+                session.name
+            ),
+        ));
+    }
+    Ok(id.into())
+}
+fn select(row: &mut Value, fields: &[&str]) {
+    if let Some(obj) = row.as_object_mut() {
+        obj.retain(|key, _| fields.contains(&key.as_str()))
+    }
+}
+fn execute<const WRITE: bool>(args: &Args) -> Result {
+    if matches!(args.cmd, Cmd::Version) {
+        return Ok(json!({"version":"dev"}));
+    }
+    let mut session = Session::load(WRITE, args.profile.as_deref())?;
+    match &args.cmd {
+        Cmd::Version => unreachable!(),
+        Cmd::Login(login) => session.login(login, WRITE),
+        Cmd::Logout => session.logout(),
+        Cmd::Profiles { action } => session.profiles(action),
+        Cmd::Projects {
+            action: Choose::Use { id },
+        } => session.use_project(id),
+        Cmd::Projects {
+            action: Choose::List,
+        } => {
+            let mut rows = session.request("projects", &[], None)?;
+            for row in rows
+                .as_array_mut()
+                .ok_or_else(|| fail(7, "server_error", "Invalid project list"))?
+            {
+                select(row, &["id", "name", "role", "organizationId"]);
+            }
+            Ok(rows)
+        }
+        cmd => {
+            session.require()?;
+            let id = project(&session, args)?;
+            let project = [("projectId", id.as_str())];
+            match cmd {
+                Cmd::Logs {
+                    action: LogCmd::Query(q),
+                } => {
+                    let mut page = session.request("logs", &project, Some(q.body()?))?;
+                    if let Some(rows) = page["data"].as_array_mut() {
+                        for row in rows {
+                            select(
+                                row,
+                                &[
+                                    "id",
+                                    "timestamp",
+                                    "severityText",
+                                    "severityNumber",
+                                    "serviceName",
+                                    "body",
+                                    "traceId",
+                                    "spanId",
+                                    "resourceAttributes",
+                                    "scopeName",
+                                    "logAttributes",
+                                ],
+                            );
+                            if let Some(obj) = row.as_object_mut() {
+                                obj.retain(|k, v| {
+                                    matches!(k.as_str(), "serviceName" | "body" | "severityText")
+                                        || !(v.is_null() || v == "")
+                                });
+                            }
+                        }
+                    }
+                    Ok(page)
+                }
+                Cmd::Metrics {
+                    action: MetricCmd::Query(q),
+                } => session.request("metrics/query", &project, Some(q.body()?)),
+                Cmd::Metrics {
+                    action: MetricCmd::Discover { range, name, key },
+                } => {
+                    if name.is_some() != key.is_some() {
+                        return Err(usage("pass both --name and --key to discover tag values"));
+                    }
+                    let (from, to) = range.resolve()?;
+                    let mut params = vec![project[0], ("from", &from), ("to", &to)];
+                    let mut path = "metrics/discover";
+                    if let (Some(n), Some(k)) = (name, key) {
+                        params.extend([("name", n.as_str()), ("key", k.as_str())]);
+                        path = "metrics/discover/tags"
+                    }
+                    session.request(path, &params, None)
+                }
+                Cmd::Endpoints {
+                    action:
+                        EndpointCmd::MarkSlow {
+                            endpoint,
+                            offset_ms,
+                            reason,
+                        },
+                } if WRITE => {
+                    if !args.yes {
+                        if !io::stdin().is_terminal() {
+                            return Err(usage("pass --yes to confirm this change"));
+                        }
+                        eprintln!(
+                            "Change the accepted latency of {endpoint:?} to {offset_ms}ms? [y/N]"
+                        );
+                        let mut answer = String::new();
+                        io::stdin().read_line(&mut answer).map_err(io_error)?;
+                        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+                            return Err(usage("Cancelled"));
+                        }
+                    }
+                    session.request(
+                        "endpoints/slow",
+                        &project,
+                        Some(json!({"endpoint":endpoint,"offsetMs":offset_ms,"reason":reason})),
+                    )?;
+                    let message = if *offset_ms == 0 {
+                        format!("Removed the expected-slow mark from {endpoint}.")
+                    } else {
+                        format!("Set the accepted latency of {endpoint} to {offset_ms}ms.")
+                    };
+                    Ok(
+                        json!({"action":"mark-slow","endpoint":endpoint,"offsetMs":offset_ms,"message":message}),
+                    )
+                }
+                _ => Err(usage("Unknown command")),
+            }
+        }
+    }
+}
+
+fn render(mut result: Value, args: &Args) {
+    if let Some(s) = result.as_str() {
+        println!("{s}");
+        return;
+    }
+    let fields = args
+        .fields
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    if !fields.is_empty() {
+        let rows = if result.is_array() {
+            Some(&mut result)
+        } else {
+            result.get_mut("data")
+        };
+        if let Some(rows) = rows.and_then(Value::as_array_mut) {
+            for row in rows {
+                select(row, &fields)
+            }
+        }
+    }
+    let mode = args
+        .output
+        .as_deref()
+        .unwrap_or(if io::stdout().is_terminal() {
+            "table"
+        } else {
+            "json"
+        });
+    match mode {
+        "yaml" => print!("{}", serde_yaml::to_string(&result).unwrap()),
+        "table" => {
+            let items = if result.is_array() {
+                &result
+            } else {
+                &result["data"]
+            };
+            if let Some(rows) = items.as_array() {
+                let columns: &[&str] = match &args.cmd {
+                    Cmd::Logs { .. } => &["timestamp", "severityText", "serviceName", "body"],
+                    Cmd::Profiles { .. } => &["current", "name", "url", "username"],
+                    _ => &["id", "name", "role"],
+                };
+                println!("{}", columns.join("\t").to_uppercase());
+                for row in rows {
+                    println!(
+                        "{}",
+                        columns
+                            .iter()
+                            .map(|&k| {
+                                let v = &row[k];
+                                v.as_str()
+                                    .map(|s| s.lines().next().unwrap_or_default().into())
+                                    .unwrap_or_else(|| v.to_string())
+                            })
+                            .collect::<Vec<String>>()
+                            .join("\t")
+                    )
+                }
+            } else if let Some(message) = result["message"].as_str() {
+                println!("{message}")
+            } else if let Some(version) = result["version"].as_str() {
+                println!("{version}")
+            } else {
+                println!("{}", serde_json::to_string_pretty(&result).unwrap())
+            }
+        }
+        _ => println!("{result}"),
+    }
+}
+pub fn run<const WRITE: bool>() {
+    let name = if WRITE { "traceway-write" } else { "traceway" };
+    let mut cmd = Args::command().name(name).bin_name(name);
+    if !WRITE {
+        cmd = cmd.mut_subcommand("endpoints", |sub| sub.hide(true));
+    }
+    let args = Args::from_arg_matches(&cmd.get_matches()).unwrap_or_else(|e| e.exit());
+    match execute::<WRITE>(&args) {
+        Ok(value) => render(value, &args),
+        Err(mut e) => {
+            if e.hint.is_empty() {
+                e.hint = match e.kind {
+                    "not_authenticated" => format!("{name} login"),
+                    "no_project" => format!("{name} projects use <project-id> (or pass --project)"),
+                    _ => format!("{name} --help"),
+                }
+            }
+            eprintln!(
+                "{}",
+                json!({"error":e.kind,"message":e.message,"hint":e.hint,"exit_code":e.code})
+            );
+            std::process::exit(e.code)
+        }
+    }
+}

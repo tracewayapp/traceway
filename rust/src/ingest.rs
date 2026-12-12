@@ -1,0 +1,247 @@
+use super::*;
+use opentelemetry_proto::tonic::{
+    collector::{logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest},
+    common::v1::{AnyValue, KeyValue, any_value::Value as Field},
+    metrics::v1::{metric::Data, number_data_point::Value as Number},
+};
+use std::collections::BTreeMap;
+use std::io::Read;
+
+fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
+    data: &[u8],
+    protobuf: bool,
+) -> Result<T> {
+    if protobuf {
+        T::decode(data).map_err(|_| invalid())
+    } else {
+        parse(data)
+    }
+}
+pub fn export(app: &App, c: &Call) -> Result<()> {
+    if c.token.is_empty() {
+        return Err(err(401, ""));
+    }
+    let id: String = app
+        .db()?
+        .query_row("SELECT id FROM projects WHERE token=?", [&c.token], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .ok_or(err(401, ""))?;
+    let mut expanded = Vec::new();
+    let data = if c.gzip {
+        const LIMIT: u64 = 10 * 1024 * 1024;
+        flate2::read::MultiGzDecoder::new(&c.body[..])
+            .take(LIMIT + 1)
+            .read_to_end(&mut expanded)
+            .map_err(|_| invalid())?;
+        if expanded.len() as u64 > LIMIT {
+            return Err(err(413, "request body exceeds the size limit"));
+        }
+        &expanded
+    } else {
+        &c.body
+    };
+    if c.path.ends_with("/logs") {
+        logs(app, &id, decode(data, c.protobuf)?)
+    } else {
+        metrics(app, &id, decode(data, c.protobuf)?)
+    }
+}
+
+fn value(v: &AnyValue) -> Value {
+    match v.value.as_ref() {
+        Some(Field::IntValue(x)) => json!(x),
+        Some(Field::DoubleValue(x)) => json!(x),
+        Some(Field::BoolValue(x)) => json!(x),
+        Some(Field::StringValue(x)) => json!(x),
+        Some(Field::BytesValue(x)) => json!(String::from_utf8_lossy(x)),
+        Some(Field::ArrayValue(a)) => Value::Array(a.values.iter().map(value).collect()),
+        Some(Field::KvlistValue(a)) => Value::Object(
+            a.values
+                .iter()
+                .filter_map(|kv| Some((kv.key.clone(), value(kv.value.as_ref()?))))
+                .collect(),
+        ),
+        _ => Value::Null,
+    }
+}
+fn text(v: &AnyValue) -> String {
+    match value(v) {
+        Value::String(s) => s,
+        Value::Null => String::new(),
+        v => v.to_string(),
+    }
+}
+fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for kv in kvs {
+        if kv.key == "traceway.debug_ids" {
+            continue;
+        }
+        if let Some(v) = &kv.value
+            && matches!(
+                v.value,
+                Some(
+                    Field::StringValue(_)
+                        | Field::DoubleValue(_)
+                        | Field::BoolValue(_)
+                        | Field::IntValue(_)
+                )
+            )
+        {
+            let mut s = text(v);
+            if kv.key == "session.id"
+                && let Ok(id) = Uuid::parse_str(&s)
+            {
+                s = id.to_string()
+            }
+            out.insert(kv.key.clone(), s);
+        }
+    }
+    out
+}
+fn otel_time(t: u64) -> String {
+    stamp(DateTime::from_timestamp((t / 1_000_000_000) as i64, (t % 1_000_000_000) as u32).unwrap())
+}
+fn otel_id(bytes: &[u8], n: usize) -> String {
+    if bytes.len() == n && bytes.iter().any(|b| *b != 0) {
+        hex::encode(bytes)
+    } else {
+        String::new()
+    }
+}
+fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
+    let mut db = app.store()?;
+    let tx = db.transaction()?;
+    let mut stmt=tx.prepare_cached("INSERT INTO log_records(id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
+    for resource in batch.resource_logs {
+        let res = attrs(&resource.resource.unwrap_or_default().attributes);
+        let service = res.get("service.name").cloned().unwrap_or_default();
+        let res_json = json!(res).to_string();
+        for group in resource.scope_logs {
+            let scope = group.scope.unwrap_or_default();
+            let scope_attrs = json!(attrs(&scope.attributes)).to_string();
+            for log in group.log_records {
+                let ts = if log.time_unix_nano == 0 {
+                    log.observed_time_unix_nano
+                } else {
+                    log.time_unix_nano
+                };
+                let mut fields = attrs(&log.attributes);
+                if !log.event_name.is_empty()
+                    && fields.get("event.name").is_none_or(String::is_empty)
+                {
+                    fields.insert("event.name".into(), log.event_name);
+                }
+                let n = log.severity_number as u8;
+                let label = if log.severity_text.is_empty() {
+                    ["", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
+                        [n.div_ceil(4).min(6) as usize]
+                        .into()
+                } else {
+                    log.severity_text.to_uppercase()
+                };
+                stmt.execute(params![
+                    Uuid::new_v4().to_string(),
+                    id,
+                    otel_time(ts),
+                    otel_id(&log.trace_id, 16),
+                    otel_id(&log.span_id, 8),
+                    log.flags as u8,
+                    label,
+                    n,
+                    service,
+                    log.body.as_ref().map(text).unwrap_or_default(),
+                    resource.schema_url,
+                    res_json,
+                    group.schema_url,
+                    scope.name,
+                    scope.version,
+                    scope_attrs,
+                    json!(fields)
+                ])?;
+            }
+        }
+    }
+    drop(stmt);
+    tx.commit()?;
+    Ok(())
+}
+const TAGS: &[&str] = &[
+    "host.name",
+    "host.id",
+    "host.arch",
+    "os.type",
+    "os.description",
+    "cloud.provider",
+    "cloud.region",
+    "cloud.availability_zone",
+    "process.pid",
+    "process.executable.name",
+    "process.command_line",
+    "process.owner",
+    "container.name",
+    "container.image.name",
+    "k8s.pod.name",
+    "k8s.namespace.name",
+    "k8s.node.name",
+    "k8s.deployment.name",
+    "k8s.container.name",
+    "k8s.cluster.name",
+    "postgresql.database.name",
+];
+
+fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()> {
+    let mut main = app.db()?;
+    let registry = main.transaction()?;
+    let mut db = app.store()?;
+    let tx = db.transaction()?;
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)",
+    )?;
+    for resource in batch.resource_metrics {
+        let mut res = attrs(&resource.resource.unwrap_or_default().attributes);
+        let service = res.remove("service.name");
+        res.retain(|k, _| TAGS.contains(&k.as_str()));
+        if let Some(s) = service {
+            res.insert("server_name".into(), s);
+        }
+        for group in resource.scope_metrics {
+            for m in group.metrics {
+                let (kind, points) = match m.data {
+                    Some(Data::Gauge(g)) => ("gauge", g.data_points),
+                    Some(Data::Sum(s)) => (
+                        if s.is_monotonic { "counter" } else { "gauge" },
+                        s.data_points,
+                    ),
+                    _ => return Err(err(501, "Only gauges and sums are supported")),
+                };
+                registry.execute("INSERT OR IGNORE INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?)",params![id,m.name,kind,m.unit,now()])?;
+                for point in points {
+                    let n = match point.value {
+                        Some(Number::AsInt(v)) => v as f64,
+                        Some(Number::AsDouble(v)) => v,
+                        None => continue,
+                    };
+                    if !n.is_finite() {
+                        continue;
+                    }
+                    let mut tags = res.clone();
+                    tags.extend(attrs(&point.attributes));
+                    stmt.execute(params![
+                        id,
+                        m.name,
+                        n,
+                        json!(tags),
+                        otel_time(point.time_unix_nano)
+                    ])?;
+                }
+            }
+        }
+    }
+    drop(stmt);
+    registry.commit()?;
+    tx.commit()?;
+    Ok(())
+}

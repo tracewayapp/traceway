@@ -38,3 +38,28 @@ export CLI=../cli/bin/traceway WRITE_CLI=../cli/bin/traceway-write
 python3 tests/cli.py
 for i in 1 2 3; do python3 tests/cli.py --bench; done
 ```
+
+## Initial Rust measurements
+
+Rust 1.100.1, Cargo release builds, same machine and harness. The Rust CLI measurements used the Rust server. The values include fewer features than the reference, particularly background jobs, event processing, instrumentation, and middleware. Do not extrapolate the differences to the complete backend or attribute them entirely to the language.
+
+| Request | Rust median | Rust p95 | Rust req/s |
+|---|---:|---:|---:|
+| List projects | 70.9 | 98.8 | 13524.1 |
+| Preferences | 74.0 | 113.0 | 12295.1 |
+| Ingest 64 logs | 662.3 | 1013.9 | 1416.5 |
+| Latest 50 logs | 911.0 | 973.1 | 1079.7 |
+| Log histogram | 2524.3 | 2595.6 | 394.9 |
+| Average metric | 91.3 | 109.6 | 10671.3 |
+
+| Command | Rust median | Rust p95 |
+|---|---:|---:|
+| version | 563.5 | 1561.0 |
+| projects list | 867.2 | 1202.6 |
+| logs query --fields body | 982.0 | 1093.5 |
+
+```sh
+cargo build --locked --release
+export SERVER=./target/release/traceway-rust CLI=./target/release/traceway WRITE_CLI=./target/release/traceway-write
+for i in 1 2 3; do python3 tests/bench.py; python3 tests/cli.py --bench; done
+```

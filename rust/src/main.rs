@@ -22,6 +22,7 @@ mod mcp;
 mod members;
 mod metrics;
 mod monitor;
+mod monitoring;
 mod native;
 mod oauth;
 mod overview;
@@ -166,6 +167,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    reporter: Option<monitoring::Reporter>,
     recordings: recordings::Queue,
     executor: monitor::Executor,
     client_metrics: Mutex<client_metrics::Pipeline>,
@@ -909,7 +911,8 @@ async fn handle(
     ]
     .iter()
     .any(|prefix| req.uri().path().starts_with(prefix));
-    let mut res = process(app, peer.ip(), req)
+    let span = app.reporter.as_ref().and_then(|r| r.request(&req));
+    let mut res = process(app.clone(), peer.ip(), req)
         .await
         .unwrap_or_else(|e| match protocol {
             Some(false) => {
@@ -930,6 +933,9 @@ async fn handle(
             Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
             None => e.into_response(),
         });
+    if let (Some(s), Some(r)) = (span, &app.reporter) {
+        r.record(s, &res);
+    }
     if plain {
         res.extensions_mut().insert(frontend::Plain);
     }
@@ -1058,6 +1064,7 @@ async fn run() -> anyhow::Result<()> {
     let (progress, start_progress) = sdk::progress::Progress::new();
     let (recordings, uploads) = recordings::Queue::new();
     let app = App {
+        reporter: monitoring::Reporter::start(),
         recordings,
         executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
@@ -1172,9 +1179,15 @@ async fn run() -> anyhow::Result<()> {
     if let Err(e) = handoff.await? {
         eprintln!("monitor handoff failed: {e:?}")
     }
-    tokio::task::spawn_blocking(move || client_metrics::flush(&app))
-        .await?
-        .map_err(|_| anyhow::anyhow!("could not flush client metrics during shutdown"))?;
+    tokio::task::spawn_blocking(move || {
+        let result = client_metrics::flush(&app);
+        if let Some(reporter) = &app.reporter {
+            reporter.stop()
+        }
+        result
+    })
+    .await?
+    .map_err(|_| anyhow::anyhow!("could not flush client metrics during shutdown"))?;
     Ok(())
 }
 

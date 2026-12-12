@@ -81,7 +81,20 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf, *enabled);
     }
     if c.path.ends_with("/logs") {
-        logs(app, id, decode(data, c.protobuf)?, *enabled, *client, c.ip)?
+        let batch: ExportLogsServiceRequest = decode(data, c.protobuf)?;
+        let n = batch
+            .resource_logs
+            .iter()
+            .flat_map(|r| &r.scope_logs)
+            .map(|s| s.log_records.len() as u64)
+            .sum();
+        if let Some(r) = &app.reporter {
+            r.logs(n, false)
+        }
+        logs(app, id, batch, *enabled, *client, c.ip)?;
+        if let Some(r) = &app.reporter {
+            r.logs(n, true)
+        }
     } else if *client {
         let batch = decode(data, c.protobuf)?;
         app.client_metrics

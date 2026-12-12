@@ -1,3 +1,5 @@
+#[cfg(all(feature = "duckdb", feature = "pgch"))]
+compile_error!("choose one telemetry backend");
 mod account;
 mod admission;
 mod auth;
@@ -13,6 +15,8 @@ mod metrics;
 mod monitor;
 mod native;
 mod query;
+#[cfg(feature = "pgch")]
+mod remote;
 mod spans;
 mod symbols;
 mod telemetry;
@@ -26,7 +30,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, params};
+#[cfg(feature = "pgch")]
+use remote::Connection;
+#[cfg(not(feature = "pgch"))]
+use rusqlite::Connection;
+use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -99,6 +107,7 @@ fn display_date(s: String) -> String {
 fn get<'a>(q: &'a Query, key: &str) -> &'a str {
     q.get(key).map(String::as_str).unwrap_or_default()
 }
+#[cfg(not(feature = "pgch"))]
 fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
     let mut db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
@@ -534,8 +543,22 @@ async fn main() -> anyhow::Result<()> {
             ),
         "JWT_SECRET must be unique and at least 32 bytes"
     );
+    #[cfg(not(feature = "pgch"))]
     let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
     let port = env::var("PORTS").unwrap_or("8082".into()).parse::<u16>()?;
+    let expected = if cfg!(feature = "pgch") {
+        "postgres"
+    } else {
+        "sqlite"
+    };
+    if let Ok(kind) = env::var("DB_TYPE") {
+        anyhow::ensure!(
+            kind.is_empty() || kind == expected,
+            "This binary requires DB_TYPE={expected}"
+        );
+    }
+    #[cfg(feature = "pgch")]
+    let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     let app = App {
         gate: admission::Admission::from_env(),
         report_limit: env::var("REPORT_MAX_BODY_MB")
@@ -544,7 +567,13 @@ async fn main() -> anyhow::Result<()> {
             .filter(|v| *v > 0)
             .and_then(|v| v.checked_mul(1024 * 1024))
             .unwrap_or(64 * 1024 * 1024),
+        #[cfg(feature = "pgch")]
+        main: Mutex::new(main_db),
+        #[cfg(feature = "pgch")]
+        telemetry: Mutex::new(telemetry_db),
+        #[cfg(not(feature = "pgch"))]
         main: Mutex::new(connect(&path, false, SQLITE)?),
+        #[cfg(not(feature = "pgch"))]
         telemetry: Mutex::new(telemetry::open(&path)?),
         secret,
         url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),

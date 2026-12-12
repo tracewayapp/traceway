@@ -30,9 +30,12 @@ promql-parser = "0.11.1"
 sourcemap = "9"
 duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional = true }
 
+libpq = { version = "5", optional = true }
+
 [workspace]
 members = ["cli"]
 default-members = [".","cli"]
 
 [features]
+pgch = ["dep:libpq"]
 duckdb = ["dep:duckdb"]

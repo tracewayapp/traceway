@@ -95,3 +95,5 @@ SOURCEMAP_CACHE_TYPE=memory           # memory (default) or disk (mmap-backed .t
 SOURCEMAP_DISK_CACHE_PATH=./twcache   # only used when SOURCEMAP_CACHE_TYPE=disk
 SOURCEMAP_DISK_CACHE_MAX_MB=2048      # capacity-based LRU eviction of local .tw files
 ```
+
+The experimental Rust `pgch` build requires `CLICKHOUSE_HTTP_URL` (for example `http://127.0.0.1:8123`). Its URL scheme controls TLS. It uses the same database, username and password as Go. The Go backend continues to use the native address in `CLICKHOUSE_SERVER`.

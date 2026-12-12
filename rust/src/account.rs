@@ -94,7 +94,7 @@ pub fn insert_project(
     )
     .then(|| Uuid::new_v4().simple().to_string());
     db.execute(r#"INSERT INTO projects(id,name,framework,token,organization_id,source_map_token,created_at,drop_healthy_healthchecks,healthcheck_paths,profile_label_allowlist,ai_flagged_terms,ai_flagged_languages)
-        VALUES(?,?,?,?,?,?,?,1,'[]','[]','[]','["en"]')"#,params![id,name,framework,Uuid::new_v4().simple().to_string(),org,source,now()])?;
+        VALUES(?,?,?,?,?,?,?,true,'[]','[]','[]','["en"]')"#,params![id,name,framework,Uuid::new_v4().simple().to_string(),org,source,now()])?;
     Ok(id)
 }
 pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {

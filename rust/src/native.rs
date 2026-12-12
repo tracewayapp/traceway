@@ -272,10 +272,10 @@ impl Batch<'_> {
             (end - start).num_nanoseconds().unwrap_or_default().max(0)
         });
         self.db.prepare_cached("INSERT INTO sessions(id,project_id,started_at,ended_at,duration,client_ip,attributes,app_version,server_name,trace_id)
-            VALUES(?,?,?,?,?,?,?,?,?,'') ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
             duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE sessions.duration END,
             attributes=excluded.attributes,app_version=excluded.app_version,server_name=excluded.server_name,trace_id=''
-            WHERE sessions.project_id=excluded.project_id")?.execute(telemetry::params![Uuid::parse_str(&s.id).unwrap_or_else(|_|Uuid::new_v4()).to_string(),self.project,recorded(s.started_at),s.ended_at.map(stamp),duration,self.ip,json!(fields),self.version,self.server])?;
+            WHERE sessions.project_id=excluded.project_id")?.execute(telemetry::params![Uuid::parse_str(&s.id).unwrap_or_else(|_|Uuid::new_v4()).to_string(),self.project,recorded(s.started_at),s.ended_at.map(stamp),duration,self.ip,json!(fields),self.version,self.server,""])?;
         Ok(())
     }
     fn exception(&self, mut e: Exception) -> Result<Uuid> {

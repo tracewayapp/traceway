@@ -280,7 +280,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                     ),
                     _ => return Err(err(501, "Only gauges and sums are supported")),
                 };
-                registry.execute("INSERT OR IGNORE INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?)",params![id,m.name,kind,m.unit,now()])?;
+                registry.execute("INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",params![id,m.name,kind,m.unit,now()])?;
                 for point in points {
                     let n = match point.value {
                         Some(Number::AsInt(v)) => v as f64,

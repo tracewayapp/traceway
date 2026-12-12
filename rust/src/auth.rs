@@ -35,7 +35,7 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
     let unauthorized = || err(401, "");
     let user = if c.token.starts_with("twp_") || c.token.starts_with("tww_") {
         let db = app.db()?;
-        let pat=db.query_row("SELECT p.user_id,p.id,p.scope FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=0 AND (p.expires_at IS NULL OR p.expires_at>?)",
+        let pat=db.query_row("SELECT p.user_id,p.id,p.scope FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
             params![hash(&c.token),now()],|r|Ok(Identity{id:r.get(0)?,kind:"pat",reference:r.get(1)?,scope:r.get(2)?})).optional()?.ok_or_else(unauthorized)?;
         let t = Utc::now();
         db.execute("UPDATE personal_access_tokens SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)",params![stamp(t),pat.reference,stamp(t-chrono::Duration::minutes(1))])?;
@@ -310,7 +310,7 @@ pub fn grant(app: &App, c: &Call) -> Result {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     if c.path == "auth/logout" {
-        tx.execute("UPDATE refresh_tokens SET revoked=1 WHERE family_id IN (SELECT family_id FROM refresh_tokens WHERE token_hash=?)",[digest])?;
+        tx.execute("UPDATE refresh_tokens SET revoked=true WHERE family_id IN (SELECT family_id FROM refresh_tokens WHERE token_hash=?)",[digest])?;
         tx.commit()?;
         return Ok(json!({"status":"ok"}));
     }
@@ -319,7 +319,7 @@ pub fn grant(app: &App, c: &Call) -> Result {
     }
     let bad = || err(400, "invalid_grant");
     let (id,email,cid,scope,family,used,used_at):(i64,String,String,String,String,bool,Option<String>)=tx.query_row(
-        "SELECT t.user_id,u.email,t.client_id,t.scope,t.family_id,t.used,t.used_at FROM refresh_tokens t JOIN users u ON u.id=t.user_id WHERE token_hash=? AND revoked=0 AND expires_at>?",
+        "SELECT t.user_id,u.email,t.client_id,t.scope,t.family_id,t.used,t.used_at FROM refresh_tokens t JOIN users u ON u.id=t.user_id WHERE token_hash=? AND revoked=false AND expires_at>?",
         params![digest,now()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional()?.ok_or_else(bad)?;
     let mut cache = app.rotations.lock().map_err(internal)?;
     cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(30));
@@ -334,14 +334,14 @@ pub fn grant(app: &App, c: &Call) -> Result {
                 .ok_or_else(bad);
         }
         tx.execute(
-            "UPDATE refresh_tokens SET revoked=1 WHERE family_id=?",
+            "UPDATE refresh_tokens SET revoked=true WHERE family_id=?",
             [family],
         )?;
         tx.commit()?;
         return Err(bad());
     }
     tx.execute(
-        "UPDATE refresh_tokens SET used=1,used_at=? WHERE token_hash=?",
+        "UPDATE refresh_tokens SET used=true,used_at=? WHERE token_hash=?",
         params![now(), digest],
     )?;
     let out = issue(app, &tx, id, &email, &scope, &cid, &family)?;

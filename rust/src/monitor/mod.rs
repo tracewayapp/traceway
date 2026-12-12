@@ -1,5 +1,9 @@
 use super::*;
+#[cfg(feature = "pgch")]
+use crate::remote::Row;
+#[cfg(not(feature = "pgch"))]
 use rusqlite::Row;
+
 mod delivery;
 mod worker;
 pub use worker::start;
@@ -308,7 +312,7 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
     let db = app.db()?;
     match base {
         "synthetics/open-count" => Ok(
-            json!({"count":db.query_row("SELECT count(*) FROM synthetic_checks WHERE project_id=? AND enabled=1 AND current_status='down'",[&p.id],|r|r.get::<_,i64>(0))?}),
+            json!({"count":db.query_row("SELECT count(*) FROM synthetic_checks WHERE project_id=? AND enabled=true AND current_status='down'",[&p.id],|r|r.get::<_,i64>(0))?}),
         ),
         CHECKS if id > 0 => get_check(&db, &p.id, id),
         _ => list(&db, base, &p.id),

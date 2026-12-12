@@ -62,7 +62,7 @@ pub fn queue(tx: &Connection, check: &Value, base: &str, failures: i64, error: &
     let project = text(check, "projectId");
     let name = text(check, "name");
     let at = now();
-    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,c.config,p.name FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=1 AND c.enabled=1 AND c.channel_type='webhook' AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?;
+    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,c.config,p.name FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=true AND c.enabled=true AND c.channel_type='webhook' AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?;
     let mut rows = rules.query(params![project, at])?;
     while let Some(r) = rows.next()? {
         let rule: i64 = r.get(0)?;
@@ -125,7 +125,7 @@ pub fn drain(app: &App) -> Result<bool> {
     };
     let changed=app.db()?.execute("UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL WHERE id=? AND claimed_at=? AND status='sending'",params![status,next,error,(status=="sent").then_some(&at),id,claimed])?;
     if changed == 1 && status != "pending" {
-        app.store()?.execute("INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,'webhook',?,?,?,?,?,?,?,?)",telemetry::params![project,rule,text(&msg,"RuleType"),text(&msg,"RuleName"),channel,text(&msg,"Severity"),text(&msg,"Subject"),text(&msg,"Body"),status,error,text(&msg,"URL"),at])?;
+        app.store()?.execute("INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,rule,text(&msg,"RuleType"),text(&msg,"RuleName"),"webhook",channel,text(&msg,"Severity"),text(&msg,"Subject"),text(&msg,"Body"),status,error,text(&msg,"URL"),at])?;
     }
     Ok(true)
 }

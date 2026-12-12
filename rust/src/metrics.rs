@@ -129,6 +129,7 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
             "sum" => "sum(value)",
             "max" => "max(value)",
             "min" => "min(value)",
+            "last" if cfg!(feature = "pgch") => "argMax(value,recorded_at)",
             "last" if cfg!(feature = "duckdb") => "arg_max(value,recorded_at)",
             "last" => "value,max(recorded_at)",
             "count" => {

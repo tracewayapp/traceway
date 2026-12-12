@@ -102,14 +102,11 @@ def serve(binary, directory, secret, *, settings=None):
                     time.sleep(.05)
             else:
                 raise TimeoutError("backend did not start")
-            try:
-                yield c
-            except Exception:
-                if os.getenv("SHOW_TEST_LOGS"):
-                    output.seek(0)
-                    print(output.read()[-1500:])
-                raise
+            yield c
         finally:
+            if os.getenv("SHOW_TEST_LOGS"):
+                output.seek(0)
+                print(output.read()[-1800:])
             c.conn.close()
             if p.poll() is None:
                 p.terminate()

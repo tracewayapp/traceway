@@ -68,9 +68,14 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
 
 pub fn enqueue(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()> {
     let at = Utc::now();
-    if db.execute("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
-        SELECT id,project_id,check_type,?1,strftime('%Y-%m-%dT%H:%M:%fZ',?1,'+'||min(interval_seconds,300)||' seconds'),?1 FROM synthetic_checks
-        WHERE id=?2 AND project_id=?3 AND check_type=?4 AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=?2)",
+    let expiry = if cfg!(feature = "pgch") {
+        "?1::timestamptz + least(interval_seconds,300) * interval '1 second'"
+    } else {
+        "strftime('%Y-%m-%dT%H:%M:%fZ',?1,'+'||min(interval_seconds,300)||' seconds')"
+    };
+    if db.execute(&format!("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
+        SELECT id,project_id,check_type,?1,{expiry},?1 FROM synthetic_checks
+        WHERE id=?2 AND project_id=?3 AND check_type=?4 AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=?2)"),
         params![stamp(at),id,project,kind])?==0{return Err(validation("A run for this check is already queued."))}
     Ok(())
 }
@@ -87,7 +92,7 @@ fn schedule(app: &App) -> Result<()> {
             [run],
         )?;
     }
-    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=1 AND next_run_at<=? AND check_type IN ('http','tcp') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for check in due {
         let id = number(&check, "id");
         enqueue(
@@ -111,7 +116,7 @@ fn schedule(app: &App) -> Result<()> {
     tx.commit()?;
     drop(db);
     for (run, id, project, kind, scheduled) in expired {
-        app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,'missed')",telemetry::params![run,id,project,kind,scheduled,stamp(at)])?;
+        app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"])?;
     }
     Ok(())
 }
@@ -225,7 +230,7 @@ fn probe(check: &Value, code: &mut u16) -> std::result::Result<(), String> {
 fn execute(app: &App, owner: &str) -> Result<bool> {
     let (run, scheduled, check) = {
         let db = app.db()?;
-        let Some((run,scheduled,check))=db.query_row("SELECT c.*,r.id AS run,r.scheduled_for FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=1 AND r.expires_at>? AND r.check_type IN ('http','tcp') ORDER BY r.scheduled_for LIMIT 1",[now()],|r|Ok((r.get::<_,i64>("run")?,r.get::<_,String>("scheduled_for")?,row(r,CHECKS)?))).optional()?else{return Ok(false)};
+        let Some((run,scheduled,check))=db.query_row("SELECT c.*,r.id AS run,r.scheduled_for FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=true AND r.expires_at>? AND r.check_type IN ('http','tcp') ORDER BY r.scheduled_for LIMIT 1",[now()],|r|Ok((r.get::<_,i64>("run")?,r.get::<_,String>("scheduled_for")?,row(r,CHECKS)?))).optional()?else{return Ok(false)};
         let method = text(&check["config"], "method").to_uppercase();
         let replay = check["checkType"] == "tcp"
             || matches!(method.as_str(), "" | "GET" | "HEAD" | "OPTIONS");
@@ -281,7 +286,7 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
     }
     tx.commit()?;
     drop(db);
-    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by) VALUES(?,?,?,?,?,?,?,?,?,?,'embedded')",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err])?;
+    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,"embedded"])?;
     Ok(true)
 }
 

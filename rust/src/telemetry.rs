@@ -1,9 +1,13 @@
+#[cfg(feature = "pgch")]
+pub use super::remote::{Connection, Row, params_from_iter};
 #[cfg(feature = "duckdb")]
 pub use duckdb::{Connection, Result, Row, params, params_from_iter};
-#[cfg(not(feature = "duckdb"))]
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub use rusqlite::{Connection, Result, Row, params, params_from_iter};
+#[cfg(feature = "pgch")]
+pub use rusqlite::{Result, params};
 
-#[cfg(not(feature = "duckdb"))]
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub fn open(path: &str) -> anyhow::Result<Connection> {
     super::connect(
         &format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(path)),
@@ -57,6 +61,9 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
 }
 
 pub fn json_string(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        return format!("arrayElementOrNull({column}, JSONExtractString(substring(?, 3)))");
+    }
     let function = if cfg!(feature = "duckdb") {
         "json_extract_string"
     } else {
@@ -65,6 +72,9 @@ pub fn json_string(column: &str) -> String {
     format!("{function}({column},?)")
 }
 pub fn epoch(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        return format!("toInt64(toUnixTimestamp({column}))");
+    }
     if cfg!(feature = "duckdb") {
         format!("CAST(floor(epoch({column})) AS BIGINT)")
     } else {

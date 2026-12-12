@@ -81,7 +81,7 @@ if __name__ == "__main__":
             import json
             # One fresh cluster per case, shared only across its restarts.
             subprocess.run([sys.executable, "-m", "unittest", "-v", sys.argv[2]],
-                           env=dict(os.environ, TEST_DATABASES=json.dumps(settings)),
+                           env=dict(os.environ, SERVER=str(Path(os.environ["SERVER"]).resolve()), TEST_DATABASES=json.dumps(settings)),
                            cwd=Path(__file__).parent, check=True)
         elif sys.argv[1:2] == ["load"]:
             import load

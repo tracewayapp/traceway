@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(feature = "pgch")]
+use crate::remote::Row;
+#[cfg(not(feature = "pgch"))]
+use rusqlite::Row;
 use std::collections::BTreeMap;
 
 fn page(s: &str) -> bool {
@@ -49,7 +53,7 @@ fn query(page: &str, s: &str) -> Result<String> {
     }
     Ok(encoded)
 }
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+fn row(r: &Row) -> rusqlite::Result<Value> {
     Ok(
         json!({"id":r.get::<_,i64>("id")?,"projectId":r.get::<_,String>("project_id")?,
         "page":r.get::<_,String>("page")?,"name":r.get::<_,String>("name")?,"query":r.get::<_,String>("query")?,

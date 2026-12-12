@@ -7,7 +7,12 @@ fn main() {
     } else {
         "sqlite_telemetry"
     };
-    for dir in ["sqlite", store] {
+    let dirs = if env::var_os("CARGO_FEATURE_PGCH").is_some() {
+        ["pg", "ch"]
+    } else {
+        ["sqlite", store]
+    };
+    for dir in dirs {
         let path = PathBuf::from("../backend/app/migrations")
             .join(dir)
             .canonicalize()

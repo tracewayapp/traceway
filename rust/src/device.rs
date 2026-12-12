@@ -76,7 +76,7 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
         })?;
     let orgs=db.prepare_cached("SELECT o.id,o.name,m.role,o.agent_write_enabled,COUNT(p.id)
         FROM organization_users m JOIN organizations o ON o.id=m.organization_id
-        LEFT JOIN projects p ON p.organization_id=o.id WHERE m.user_id=? GROUP BY o.id ORDER BY o.id")?
+        LEFT JOIN projects p ON p.organization_id=o.id WHERE m.user_id=? GROUP BY o.id,m.role ORDER BY o.id")?
         .query_map([user],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,
             "role":r.get::<_,String>(2)?,"agentWriteEnabled":r.get::<_,bool>(3)?,"projectCount":r.get::<_,u64>(4)?})))?
         .collect::<rusqlite::Result<Vec<_>>>()?;

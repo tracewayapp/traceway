@@ -226,7 +226,9 @@ fn occurrence(r: &telemetry::Row) -> telemetry::Result<Value> {
     Ok(row)
 }
 
-const STACK: &str = if cfg!(feature = "duckdb") {
+const STACK: &str = if cfg!(feature = "pgch") {
+    "argMax(stack_trace,recorded_at)"
+} else if cfg!(feature = "duckdb") {
     "arg_max(stack_trace,recorded_at)"
 } else {
     "stack_trace"
@@ -284,12 +286,21 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
         "issues" => Some(false),
         _ => None,
     };
-    let grouped = "FROM exceptions_v2 e
+    let grouped = if cfg!(feature = "pgch") {
+        "FROM exceptions_v2 e LEFT JOIN (SELECT exception_hash,MAX(archived_at) AS cutoff
+        FROM archived_exceptions WHERE project_id=?1 GROUP BY exception_hash) a USING (exception_hash)
+        WHERE e.project_id=?1 AND e.recorded_at BETWEEN ?2 AND ?3
+          AND (?4='' OR position(lower(e.stack_trace),lower(?4))>0)
+          AND (?5 IS NULL OR e.is_message=?5) GROUP BY exception_hash
+        HAVING ?6 OR MAX(e.recorded_at)>MAX(a.cutoff)"
+    } else {
+        "FROM exceptions_v2 e
         WHERE project_id=?1 AND recorded_at BETWEEN ?2 AND ?3
           AND (?4='' OR instr(lower(stack_trace),lower(?4))>0)
           AND (?5 IS NULL OR is_message=?5) GROUP BY exception_hash
         HAVING ?6 OR MAX(recorded_at)>COALESCE((SELECT MAX(a.archived_at) FROM archived_exceptions a
-            WHERE a.project_id=?1 AND a.exception_hash=e.exception_hash),'0001-01-01')";
+            WHERE a.project_id=?1 AND a.exception_hash=e.exception_hash),'0001-01-01')"
+    };
     let total: usize = db.query_row(
         &format!("SELECT COUNT(*) FROM (SELECT 1 {grouped})"),
         telemetry::params![project, from, to, q.search, kind, q.include_archived],

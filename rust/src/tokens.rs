@@ -48,7 +48,7 @@ pub fn create(app: &App, c: &Call, user: &auth::Identity) -> Result {
     app.db()?.execute(
         "INSERT INTO personal_access_tokens
         (id,token_hash,prefix,user_id,name,scope,revoked,expires_at,created_at)
-        VALUES(?,?,?,?,?,?,0,?,?)",
+        VALUES(?,?,?,?,?,?,false,?,?)",
         params![
             id,
             auth::hash(&token),
@@ -67,7 +67,7 @@ pub fn create(app: &App, c: &Call, user: &auth::Identity) -> Result {
 
 pub fn list(app: &App, user: i64) -> Result {
     let rows=app.db()?.prepare_cached("SELECT id,prefix,name,scope,last_used_at,expires_at,created_at
-        FROM personal_access_tokens WHERE user_id=? AND revoked=0 ORDER BY created_at DESC")?
+        FROM personal_access_tokens WHERE user_id=? AND revoked=false ORDER BY created_at DESC")?
         .query_map([user],|r|Ok(json!({
             "id":r.get::<_,String>(0)?,"prefix":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
             "scope":r.get::<_,String>(3)?,"lastUsedAt":r.get::<_,Option<String>>(4)?.map(display_date),
@@ -83,7 +83,7 @@ pub fn revoke(app: &App, c: &Call, user: i64) -> Result {
         .and_then(|s| s.strip_prefix('/'))
         .ok_or_else(invalid)?;
     if app.db()?.execute(
-        "UPDATE personal_access_tokens SET revoked=1 WHERE user_id=? AND id=? AND revoked=0",
+        "UPDATE personal_access_tokens SET revoked=true WHERE user_id=? AND id=? AND revoked=false",
         params![user, id],
     )? == 0
     {

@@ -17,6 +17,11 @@ release=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'imp
 unset RESTART
 for backend in "$reference/server" "$release/traceway-rust"; do
     export SERVER="$backend"
+    if [[ "$backend" == "$reference/server" ]]; then
+        export TEST_ROUTE_FILE="$reference/go.requests"
+    else
+        export TEST_ROUTE_FILE="$reference/rust.requests"
+    fi
     echo "Testing server $SERVER"
     python3 tests/contract.py
     python3 tests/traces.py
@@ -29,5 +34,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
         CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli.py
     done
 done
+unset TEST_ROUTE_FILE
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
+python3 tests/inventory.py "$reference" "$release" "$@"

@@ -14,9 +14,9 @@ Reference commit `f11723ebc`, default Go build. Each test starts with empty file
 | OTLP logs | Plain and gzip JSON. Fall back to observed time. Lowercase hex IDs, uppercase severity, string-valued attributes, event.name populated. | Omit traceway.debug_ids. Bad JSON, gzip and malformed protobuf give 400. Decompressed body above 10 MiB gives 413. |
 | Log search | Newest first, 1-based pages, inclusive endpoints. Text substring ignores ASCII case. Exact service, scope, trace, severity floor, attribute equality, contains and existence work. Negated existence includes missing keys. Histogram includes empty buckets and groups by severity. | Empty search returns null data. Over 500 rows per page, malformed trace, whole trace without ID and retired selector give 400. Wide unfiltered body search and reversed histogram give 422. Separate projects remain isolated except for an explicit organization-wide trace. |
 | Metrics | Three OTLP gauge points 0, 1, 2 give mean 1, min 0, max 2, sum 3, count 3, last 2. Whole-range timestamp is the lower bound. Count uses unit count. Grouping and discovery expose room and server_name. | Missing tag match gives an empty series map. Unknown aggregation, missing name, reversed dates, over 50 queries or over 20 filters give 422. |
-| Restart | Existing JWT, language, password and three log rows survive a process restart with the same signing key and files. | Tests switch binaries only after stopping the writer. Never run two instances over the same files. |
+| Restart | Existing JWT, language, password and six log rows survive a process restart with the same signing key and files. | Tests switch binaries only after stopping the writer. Never run two instances over the same files. |
 
-These observations cover the scenarios in tests/contract.py. They do not establish parity for the rest of the server. In particular, account recovery, SSO, scoped credentials, multi-user roles, browser-specific event promotion, alerts, spans, concurrent writes, large databases and the non-SQLite storage engines require additional tests.
+These observations cover the scenarios in tests/contract.py. They do not establish parity for the rest of the server. In particular, account recovery, SSO, multi-user roles, browser-specific event promotion, alerts, concurrent writes, large databases and the non-SQLite storage engines require additional tests.
 
 ## CLI and agent access
 
@@ -49,3 +49,9 @@ Creating a token with an agent requires write scope, a selected project and orga
 ## Archive and restore
 
 `tests/archive.py` exercises both archive states. Empty input returns 400 and 101 hashes return 422. Repeating the same hash 100 times counts as 100 in the response. The group is hidden unless includeArchived is set. Restoring it shows the existing occurrences again. Archive alone leaves on-call pages open. With resolvePages the matching new_error and error_regression pages resolve once, pending notifications and queued deliveries are cancelled, and check_down pages stay open. Fixtures use a disposable database and outbox deliveries scheduled in the future. The write CLI requires confirmation.
+
+## Stored OTLP and cross-runtime restarts
+
+`tests/traces.py` reads one stored span as an OTLP export. The original debug IDs survive there, adjacent spans stay out, and re-exporting the gzip-compressed protobuf into another project preserves its bytes for this fixture. An uppercase trace ID resolves. Missing time and malformed span IDs give 400. A different project or a time anchor over 24 hours away gives 404. Chronological order puts an exact second before a later fractional timestamp within that second.
+
+The restart test uses six log rows, four accepted spans, a message/exception batch and three metric points. The next process reuses the dashboard JWT, password, language, PAT and refresh family, searches the spans, finds the issue by UUID and sums the metric. Both restart directions use disposable databases.

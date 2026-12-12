@@ -59,6 +59,46 @@ class Traces(unittest.TestCase):
         self.assertEqual(attrs["attributes"],{"http.route":"/items","http.request.method":"GET"})
         self.c.call("GET",url+"?at="+iso(AT-90000),scoped=True,status=404)
 
+    def test_raw(self):
+        import gzip
+        self.send()
+        path = f"otel/spans/{TRACE.upper()}/{1:016x}"
+        url = path + "?at=" + iso(AT)
+        raw = self.c.call("GET", url, scoped=True)
+        self.assertIn(b"traceway.debug_ids", raw)
+        self.assertIn(b"request", raw)
+        self.assertNotIn(b"SELECT 1", raw)
+        self.c.call("GET", path, scoped=True, status=400)
+        self.c.call("GET", path + "?at=" + iso(AT + 90000), scoped=True, status=404)
+        self.c.call("GET", f"otel/spans/{TRACE}/bad?at=" + iso(AT), scoped=True, status=400)
+        second = self.c.call("POST", "projects", dict(name="Other", framework="gin"),
+                             scoped=True, status=201)
+        self.c.project = second["id"]
+        self.c.call("GET", url, scoped=True, status=404)
+        self.c.call("POST", "otel/v1/traces", gzip.compress(raw), token=second["token"],
+                    headers={"Content-Type":"application/x-protobuf","Content-Encoding":"gzip"})
+        row, = self.post("spans/search")["data"]
+        self.assertEqual(row["name"], "request")
+        self.assertEqual(self.c.call("GET", url, scoped=True), raw)
+
+    def test_order(self):
+        data = batch()
+        root = data["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        root["startTimeUnixNano"] = str(AT * 10**9)
+        self.c.call("POST", "otel/v1/traces", data, token=self.c.ingest)
+        result = self.c.call("GET", f"spans/traces/{TRACE}?at=" + iso(AT), scoped=True)
+        self.assertEqual(result["spans"][0]["name"], "request")
+
+    def raw_bench(self):
+        self.send()
+        path = f"otel/spans/{TRACE}/{1:016x}?at=" + iso(AT)
+        samples = []
+        for _ in range(110):
+            start = time.perf_counter_ns()
+            self.c.call("GET", path, scoped=True)
+            samples.append((time.perf_counter_ns()-start)/1000)
+        print(statistics.median(samples[10:]), sorted(samples[10:])[94])
+
     def test_search(self):
         self.send()
         for filters,n in [(dict(name="lect"),1),(dict(kind=2),2),(dict(traceId=TRACE),4),
@@ -82,7 +122,9 @@ class Traces(unittest.TestCase):
         self.assertEqual(self.post("spans/search")["pagination"]["total"],4)
 
 if __name__ == "__main__":
-    if "--bench" in sys.argv:
+    if "--raw-bench" in sys.argv:
+        Traces("raw_bench").debug()
+    elif "--bench" in sys.argv:
         Traces("bench").debug()
     else:
         unittest.main(verbosity=2)

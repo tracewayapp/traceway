@@ -166,11 +166,30 @@ class Persistence(unittest.TestCase):
             with serve(os.environ["SERVER"], Path(d), key) as c:
                 c.register()
                 c.call("PUT", "me/preferences/language", dict(locale="zh-CN"))
-                c.call("POST", "otel/v1/logs", logs(3), token=c.ingest)
+                from issues import batch, ID, HASH
+                from traces import batch as spans
+                c.call("POST", "otel/v1/logs", batch(), token=c.ingest)
+                c.call("POST", "otel/v1/traces", spans(), token=c.ingest)
+                c.call("POST", "otel/v1/metrics", metrics(), token=c.ingest)
+                pat = c.call("POST", "personal-access-tokens", dict(name="test"), status=201)
+                login = c.call("POST", "login", dict(REGISTRATION, scope="traceway:read"))
             with serve(os.getenv("RESTART", os.environ["SERVER"]), Path(d), key) as other:
                 other.token, other.project = c.token, c.project
                 self.assertEqual(other.call("GET", "me/preferences")["language"]["locale"], "zh-CN")
-                self.assertEqual(other.query()["pagination"]["total"], 3)
+                self.assertEqual(other.query()["pagination"]["total"], 6)
+                other.call("GET", "projects", token=pat["token"])
+                rotated = other.call("POST", "auth/token", dict(
+                    grant_type="refresh_token", refresh_token=login["refreshToken"]))
+                self.assertEqual(rotated["scope"], "traceway:read")
+                issue = other.call("POST", "exception-stack-traces/by-id/" + ID,
+                                   dict(recordedAt=iso(AT+1)), scoped=True)
+                self.assertEqual(issue["exception"]["exceptionHash"], HASH)
+                rows = other.call("POST", "spans/search", {**PAGE, **WINDOW}, scoped=True)
+                self.assertEqual(rows["pagination"]["total"], 4)
+                query = {"from":WINDOW["fromDate"], "to":WINDOW["toDate"], "wholeRange": True,
+                         "queries":[dict(name="temp", aggregation="sum")]}
+                result, = other.call("POST", "metrics/query", query, scoped=True)["results"]
+                self.assertEqual(result["series"]["__all__"][0]["value"], 3)
                 other.call("POST", "login", REGISTRATION)
 
 

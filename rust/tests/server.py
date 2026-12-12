@@ -56,6 +56,9 @@ class Client:
         raw = r.read()
         if r.status != status:
             raise AssertionError(f"{method} {path}: expected {status}, got {r.status} {raw[:300]!r}")
+        if (report := os.getenv("TEST_ROUTE_FILE")) and 200 <= status < 300:
+            with open(report, "a") as out:
+                print(method, "/" + path.split("?", 1)[0], file=out)
         if raw and "application/json" in r.getheader("Content-Type", ""):
             return json.loads(raw)
         return raw

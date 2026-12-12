@@ -173,7 +173,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     {
         return Err(err(
             409,
-            "This post-mortem has changed since you opened it. Reload and try again.",
+            "The post-mortem was changed since it was read. Read it again and reapply the change.",
         ));
     }
     if let Some(link) = edit.incident_id {

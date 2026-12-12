@@ -304,6 +304,9 @@ fn session_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     if !trace.is_empty() {
         v["traceId"] = json!(trace)
     }
+    if v["attributes"] == json!({}) {
+        v["attributes"] = Value::Null
+    }
     Ok(v)
 }
 pub fn handle(app: &App, c: &Call, p: &str) -> Result {

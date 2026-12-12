@@ -305,12 +305,29 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
     let mut children: HashMap<String, Vec<Value>> = HashMap::new();
     let mut count = 0;
     let mut present = false;
+    let mut remaining = 32 << 20;
+    let mut omissions = HashMap::<String, &str>::new();
     while let Some(r) = rows.next()? {
-        let s = spans::topology(r, true)?;
+        let mut s = spans::topology(r, true)?;
         count += 1;
         if s["spanId"] == root {
             present = true;
             continue;
+        }
+        let encoded: String = r.get("span_attributes")?;
+        if encoded.len() > remaining || encoded.len() > 256 << 10 {
+            omissions.insert(
+                r.get("span_id")?,
+                if encoded.len() > 256 << 10 {
+                    "attribute_size"
+                } else {
+                    "attribute_budget"
+                },
+            );
+            s["attributesOmitted"] = json!(true);
+        } else if encoded != "{}" && encoded != "null" {
+            remaining -= encoded.len();
+            s["attributes"] = serde_json::from_str(&encoded).map_err(internal)?;
         }
         if let Some(parent) = s["parentSpanId"].as_str() {
             children.entry(parent.into()).or_default().push(s)
@@ -327,17 +344,42 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
     spans.sort_by_cached_key(|s| s["startTime"].as_str().and_then(|t| date(t).ok()));
     let mut messages = vec![];
     let mut exception = None;
-    let mut stmt=db.prepare("SELECT exception_hash,stack_trace,recorded_at,is_message FROM exceptions_v2 WHERE project_id=? AND trace_id=? AND span_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at DESC")?;
-    let mut rows = stmt.query(telemetry::params![id, trace, root, from, to])?;
+    let mut reasons = vec![];
+    if count > 20000 {
+        reasons.push("row_limit")
+    }
+    let mut omitted = 0;
+    let mut subtree = HashSet::from([root]);
+    for child in &spans {
+        let id = child["spanId"].as_str().unwrap_or_default();
+        subtree.insert(id);
+        if let Some(&reason) = omissions.get(id) {
+            omitted += 1;
+            if !reasons.contains(&reason) {
+                reasons.push(reason)
+            }
+        }
+    }
+    let mut stmt=db.prepare("SELECT exception_hash,stack_trace,recorded_at,is_message,span_id,id,attributes FROM exceptions_v2 WHERE project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at")?;
+    let mut rows = stmt.query(telemetry::params![id, trace, from, to])?;
     while let Some(r) = rows.next()? {
-        let value = json!({"exceptionHash":r.get::<_,String>(0)?,"stackTrace":r.get::<_,String>(1)?,"recordedAt":display_date(r.get(2)?)});
+        if trace.is_empty() || !subtree.contains(r.get::<_, String>(4)?.as_str()) {
+            continue;
+        }
+        let at = display_date(r.get(2)?);
+        let mut value = json!({"exceptionHash":r.get::<_,String>(0)?,"stackTrace":r.get::<_,String>(1)?,"recordedAt":date(&at)?.to_rfc3339_opts(SecondsFormat::Secs,true)});
         if r.get::<_, bool>(3)? {
+            value["id"] = json!(r.get::<_, String>(5)?);
+            let fields: Value = r.get(6)?;
+            if fields.as_object().is_some_and(|o| !o.is_empty()) {
+                value["attributes"] = fields
+            }
             messages.push(value)
         } else if exception.is_none() {
             exception = Some(value)
         }
     }
-    let state = if count > 20000 {
+    let state = if !reasons.is_empty() {
         "partial"
     } else if present {
         "complete"
@@ -345,6 +387,12 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
         "missing"
     };
     let mut result = json!({"spans":spans,"spanGraphStatus":{"state":state},"hasSpans":!spans.is_empty(),"messages":messages});
+    if omitted > 0 {
+        result["spanGraphStatus"]["omittedAttributes"] = json!(omitted)
+    }
+    if !reasons.is_empty() {
+        result["spanGraphStatus"]["reasons"] = json!(reasons)
+    }
     if let Some(e) = exception {
         result["exception"] = e
     }

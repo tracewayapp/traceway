@@ -5,7 +5,7 @@ mod pages;
 mod rotation;
 mod schedules;
 pub(super) mod sms;
-pub use escalate::{tick, trigger};
+pub use escalate::{test_page, tick, trigger};
 pub use pages::ack_link;
 const ORG: &str = "organizations/:organizationId/";
 pub fn agent(c: &Call) -> Option<(&'static str, bool)> {

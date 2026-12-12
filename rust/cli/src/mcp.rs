@@ -154,7 +154,10 @@ impl Server {
                     return error(-32602, &format!("unknown tool {name:?}"));
                 };
                 let empty = json!({});
-                let a = p.get("arguments").unwrap_or(&empty);
+                let a = p
+                    .get("arguments")
+                    .filter(|v| !v.is_null())
+                    .unwrap_or(&empty);
                 match validate::arguments(&tool["inputSchema"], a) {
                     Err(message) => {
                         json!({"content":[{"type":"text","text":message}],"isError":true})
@@ -216,6 +219,13 @@ impl Server {
         if let Some(pair) = CATALOG["operations"][name].as_str() {
             let (method, path, body, scoped) = operations::mcp(pair, a)?;
             if scoped {
+                if project.is_empty() {
+                    return Err(fail(
+                        2,
+                        "no_project",
+                        "no project selected. Hint: pass project_id (find ids with list_projects)",
+                    ));
+                }
                 query.push(("projectId", project.as_str()))
             }
             if name == "get_oncall_timeline" {
@@ -225,7 +235,11 @@ impl Server {
         }
         if !matches!(name, "dashboard_library" | "get_trace") {
             if project.is_empty() {
-                return Err(usage("project_id is required"));
+                return Err(fail(
+                    2,
+                    "no_project",
+                    "no project selected. Hint: pass project_id (find ids with list_projects)",
+                ));
             }
             query.push(("projectId", project.as_str()))
         }
@@ -435,7 +449,12 @@ impl Server {
                     "create_sdk_config_rule" => "sdk-config/rules".into(),
                     "reorder_sdk_config_rules" => "sdk-config/rules/reorder".into(),
                     "import_dashboards" => "dashboards/import".into(),
-                    "set_slow_endpoint" => "endpoints/slow".into(),
+                    "set_slow_endpoint" => {
+                        if field(a, "endpoint").is_empty() {
+                            return Err(usage("endpoint is required"));
+                        }
+                        "endpoints/slow".into()
+                    }
                     "resolve_page" => format!("pages/{}/resolve", id()?),
                     "acknowledge_page" => format!("pages/{}/acknowledge", id()?),
                     "set_notification_rule_enabled" => {
@@ -454,6 +473,9 @@ impl Server {
         }
         let mut out = self.request(method, &path, &query, body)?;
         match name {
+            "set_slow_endpoint" => {
+                out = json!({"status":"updated","endpoint":a["endpoint"],"offsetMs":a["offset_ms"]})
+            }
             "get_exception_occurrence" => issues::filter(&mut out["exception"]),
             "get_exception" => {
                 if let Some(rows) = out["occurrences"].as_array_mut() {

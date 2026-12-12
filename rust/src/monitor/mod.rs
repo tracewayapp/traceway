@@ -146,10 +146,11 @@ fn save_check(
     old: &Value,
     name: &str,
 ) -> Result<()> {
-    let kind = text(input, "checkType");
-    if id != 0 && old["checkType"] != kind {
-        return Err(validation("Check type cannot be changed."));
-    }
+    let kind = if id == 0 {
+        text(input, "checkType")
+    } else {
+        text(old, "checkType")
+    };
     let interval = number(input, "intervalSeconds");
     let timeout = number(input, "timeoutSeconds");
     let threshold = number(input, "failureThreshold");
@@ -164,7 +165,7 @@ fn save_check(
     if !(1..=10).contains(&threshold) {
         return Err(validation("Failure threshold must be between 1 and 10."));
     }
-    let config = &input["config"];
+    let config = input.get("config").unwrap_or(&old["config"]);
     worker::validate(kind, config)?;
     if kind == "browser" && id == 0 {
         runner::require_browser()?;
@@ -193,7 +194,8 @@ fn save_check(
     Ok(())
 }
 
-fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
+fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
+    let uid = user.id;
     let (base, id, action, _) = route(c).ok_or_else(invalid)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
@@ -219,11 +221,29 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
         return Ok(json!({"queued":true}));
     }
     if action == "test" {
+        if old["channelType"] == "escalation" {
+            paging::test_page(&tx, project, &old)?;
+            tx.commit()?;
+            return Ok(json!({"success":true}));
+        }
         drop(tx);
         drop(db);
         return delivery::test(&old);
     }
     let input: Value = parse(&c.body)?;
+    if base == CHECKS
+        && user.kind != "session"
+        && (if id == 0 {
+            input["checkType"] == "browser"
+        } else {
+            old["checkType"] == "browser" && input.get("config").is_some()
+        })
+    {
+        return Err(err(
+            403,
+            "Browser probes run Playwright code on a runner. A person must write the test by hand, test it manually and review it before saving the probe in the dashboard.",
+        ));
+    }
     if !input.is_object() {
         return Err(invalid());
     }
@@ -316,18 +336,7 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
             if p.readonly {
                 return Err(err(403, "Access denied"));
             }
-            if base == CHECKS
-                && action.is_empty()
-                && c.method != "DELETE"
-                && user.kind != "session"
-                && parse::<Value>(&c.body)?["checkType"] == "browser"
-            {
-                return Err(err(
-                    403,
-                    "Browser probes run Playwright code on a runner. A person must write the test by hand, test it manually and review it before saving the probe in the dashboard.",
-                ));
-            }
-            edit(app, c, &p.id, user.id)
+            edit(app, c, &p.id, user)
         });
     }
     if base == "synthetics/overview" || action == "series" {

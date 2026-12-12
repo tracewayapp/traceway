@@ -240,6 +240,9 @@ fn occurrence(r: &telemetry::Row) -> telemetry::Result<Value> {
     if let Some(session) = r.get::<_, Option<String>>("session_id")? {
         row["sessionId"] = json!(session)
     }
+    if row["attributes"] == json!({}) {
+        row["attributes"] = Value::Null
+    }
     Ok(row)
 }
 

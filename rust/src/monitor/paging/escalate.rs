@@ -34,6 +34,26 @@ pub fn trigger(tx: &Connection, project: &str, rule: i64, config: &str, msg: &Va
     Ok(())
 }
 
+pub fn test_page(tx: &Connection, project: &str, channel: &Value) -> Result<()> {
+    let policy = number(&channel["config"], "policyId");
+    let (org,definition)=tx.query_row("SELECT e.organization_id,e.definition FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?",params![project,policy],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?))).optional()?.ok_or(validation("An escalation policy is required."))?;
+    let urgency = if definition["urgency"] == "high" {
+        "high"
+    } else {
+        "low"
+    };
+    let subject = format!("Test page from channel {:?}", text(channel, "name"));
+    let key = format!("test|channel:{}", number(channel, "id"));
+    let n=tx.execute("INSERT INTO pages(organization_id,project_id,policy_id,policy_snapshot,rule_name,rule_type,subject,body,url,severity,urgency,dedup_key,last_event_at,next_escalation_at,created_at,updated_at) VALUES(?,?,?,?,'Channel test','test',?,?,'','info',?,?,?9,?9,?9,?9) ON CONFLICT(dedup_key) WHERE status<>'resolved' DO NOTHING",
+        params![org,project,policy,definition,subject,"This is a test page sent from the escalation channel test button. Acknowledge or resolve it from the On-Call page.",urgency,key,now()])?;
+    if n == 0 {
+        return Err(validation(
+            "A test page for this channel is still open. Resolve it before testing again.",
+        ));
+    }
+    Ok(())
+}
+
 pub fn tick(app: &App) -> Result<bool> {
     let mut db = app.db()?;
     let tx = db.transaction()?;

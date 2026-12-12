@@ -179,13 +179,15 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
     };
     let start = if instant {
         end
+    } else if log && !q.contains_key("start") {
+        let range = match q.get("since") {
+            Some(raw) => duration(raw)?,
+            None if endpoint == "query_range" => 3600000,
+            None => 6 * 3600000,
+        };
+        end - range
     } else {
-        time(
-            &q,
-            "start",
-            end - if log { 3600000 } else { 63158400000 },
-            log,
-        )?
+        time(&q, "start", end - 63158400000, log)?
     };
     let query = get(&q, "query");
     if query.len() > 16384 {
@@ -258,6 +260,14 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
             }
             return success(json!(metadata));
         }
+        "detected_labels" if log => return Ok(json!({"detectedLabels":[]})),
+        "patterns" if log => return success(json!([])),
+        "index/volume" | "index/volume_range" if log => {
+            return success(
+                json!({"resultType":if endpoint.ends_with("_range"){"matrix"}else{"vector"},"result":[],"stats":{"summary":{"bytesProcessedPerSecond":0,"linesProcessedPerSecond":0,"totalBytesProcessed":0,"totalLinesProcessed":0,"execTime":0,"totalEntriesReturned":0}}}),
+            );
+        }
+        "detected_fields" | "index/stats" if log => {}
         "query" | "query_range" => {}
         "series" | "labels" | "label" if endpoint != "label" || log => {}
         x if x.starts_with("label/") && x.ends_with("/values") => {}
@@ -267,6 +277,37 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
     if !matches!(endpoint, "query" | "query_range") {
         if end < start {
             return Err(err(400, "end timestamp must not be before start time"));
+        }
+        if log {
+            if endpoint == "series" {
+                if let Some(raw) = q.get("match") {
+                    selectors.push(raw.clone())
+                }
+            } else {
+                selectors.clear();
+                if !query.is_empty() {
+                    selectors.push(query.to_string())
+                }
+            }
+            selectors.retain(|v| !matches!(v.trim(), "" | "{}"));
+            if selectors.len() > 16 {
+                return Err(err(
+                    400,
+                    &format!("{} selectors were sent; send at most 16", selectors.len()),
+                ));
+            }
+            let selectors = selectors
+                .iter()
+                .map(|s| selector(s))
+                .collect::<Result<Vec<_>>>()?;
+            return loki::metadata(
+                &db,
+                project,
+                endpoint,
+                &selectors,
+                start.max(end - 721 * 3600000),
+                end,
+            );
         }
         let start = start.max(end.saturating_sub(63158400000));
         if !log && selectors.len() > 100 {
@@ -297,9 +338,6 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
                 }
                 "labels" | "label" => {
                     vals.extend(labels.into_keys());
-                    if log {
-                        vals.insert("detected_level".into());
-                    }
                 }
                 _ => {
                     if let Some(v) = full.get(endpoint.split('/').nth(1).unwrap_or_default()) {
@@ -308,11 +346,7 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
                 }
             }
         };
-        if log {
-            for row in loki::read(&db, project, start, end)? {
-                visit(row.stream, &row.labels);
-            }
-        } else {
+        {
             for labels in
                 engine::hist::load(&db, project, start, end, &Query::new(), true)?.into_keys()
             {

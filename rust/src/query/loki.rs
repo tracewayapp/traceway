@@ -436,3 +436,105 @@ pub(super) fn metric(
     }
     Ok((parse_expr(&query)?, series))
 }
+
+fn field_type(values: &BTreeSet<String>) -> &'static str {
+    if values.iter().all(|v| v.parse::<i64>().is_ok()) {
+        "int"
+    } else if values.iter().all(|v| v.parse::<f64>().is_ok()) {
+        "float"
+    } else if values.iter().all(|v| {
+        matches!(
+            v.as_str(),
+            "1" | "0"
+                | "t"
+                | "T"
+                | "true"
+                | "True"
+                | "TRUE"
+                | "f"
+                | "F"
+                | "false"
+                | "False"
+                | "FALSE"
+        )
+    }) {
+        "boolean"
+    } else if values
+        .iter()
+        .all(|v| promql_parser::util::parse_duration(v).is_ok())
+    {
+        "duration"
+    } else {
+        "string"
+    }
+}
+
+pub(super) fn metadata(
+    db: &telemetry::Connection,
+    id: &str,
+    endpoint: &str,
+    selectors: &[VectorSelector],
+    start: i64,
+    end: i64,
+) -> Result {
+    let mut fields = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut streams = BTreeSet::new();
+    let mut vals = BTreeSet::new();
+    let mut sizes = [0; 8];
+    let mut entries = 0;
+    let mut bytes = 0;
+    if end > start {
+        let span = (end - start) * 1_000_000;
+        for row in read(db, id, start, end)?.into_iter().rev() {
+            if !selectors.is_empty() && !selectors.iter().any(|s| matches(s, &row.labels)) {
+                continue;
+            }
+            if endpoint == "index/stats" {
+                entries += 1;
+                bytes += row.body.len();
+                streams.insert(row.stream);
+                continue;
+            }
+            let slice = (((end * 1_000_000 - row.at) * 8 / span) as usize).min(7);
+            if sizes[slice] >= 500 {
+                continue;
+            }
+            sizes[slice] += 1;
+            match endpoint {
+                "series" => {
+                    streams.insert(row.stream);
+                }
+                "labels" | "label" => {
+                    vals.extend(row.stream.into_keys());
+                    vals.insert("detected_level".to_string());
+                }
+                "detected_fields" => {
+                    for (key, value) in row.labels {
+                        if !row.stream.contains_key(&key) {
+                            fields.entry(key).or_default().insert(value);
+                        }
+                    }
+                }
+                _ => {
+                    if let Some(value) = row
+                        .labels
+                        .get(endpoint.split('/').nth(1).unwrap_or_default())
+                    {
+                        vals.insert(value.clone());
+                    }
+                }
+            }
+        }
+    }
+    Ok(match endpoint {
+        "index/stats" => {
+            json!({"entries":entries,"streams":streams.len(),"chunks":streams.len(),"bytes":bytes})
+        }
+        "detected_fields" => {
+            let fields=fields.into_iter().map(|(key,values)|json!({"label":key,"type":field_type(&values),"cardinality":values.len()})).collect::<Vec<_>>();
+            json!({"limit":fields.len(),"fields":fields})
+        }
+        "series" => json!({"status":"success","data":streams}),
+        _ => json!({"status":"success","data":vals}),
+    })
+}

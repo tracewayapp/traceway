@@ -89,6 +89,7 @@ for cli in traceway traceway-write; do
 done
 SERVER="$release/traceway-rust" python3 tests/queries.py Queries.test_logql Queries.test_logql_pipelines
 SERVER="$release/traceway-rust" python3 tests/pipelines.py
+SERVER="$release/traceway-rust" python3 tests/loki_fields.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
 python3 tests/inventory.py "$reference" "$release" "$@"

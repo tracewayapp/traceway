@@ -42,6 +42,20 @@ class Frontend(unittest.TestCase):
         self.assertEqual(h['Content-Encoding'],'gzip')
         self.assertEqual(gzip.decompress(body),script.read_bytes())
 
+    def test_origin(self):
+        self.assertEqual(self.request('/health')[1],b'OK')
+        self.assertEqual(self.request('/version')[1],b'{"version":"0.0.1"}')
+        for path,methods in [('/api/auth/token','POST, OPTIONS'),('/api/oauth/register','POST, OPTIONS'),
+                             ('/mcp','GET, POST, DELETE, OPTIONS'),('/.well-known/oauth-authorization-server','GET, OPTIONS')]:
+            self.c.conn.request('OPTIONS',path,headers={'Origin':'https://example.test'})
+            response=self.c.conn.getresponse()
+            self.assertEqual(response.read(),b'')
+            self.assertEqual(response.status,204)
+            self.assertEqual(response.headers['Access-Control-Allow-Origin'],'*')
+            self.assertEqual(response.headers['Access-Control-Allow-Methods'],methods)
+        self.c.call('POST','has-organizations',status=404)
+        self.assertEqual(self.request('/api/projects/?a=1',301)[0]['Location'],'/api/projects?a=1')
+
     def test_domain(self):
         c=self.c
         org=c.register()["organizations"][0]["id"]

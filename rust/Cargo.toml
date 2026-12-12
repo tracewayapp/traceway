@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 libc = "0.2"
+ipnet = "2"
 futures-util = "0.3"
 traceway-cli = { path = "cli" }
 hmac = "0.12"

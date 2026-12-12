@@ -29,6 +29,7 @@ mod oauth;
 mod overview;
 mod plan;
 mod profiles;
+mod proxies;
 mod query;
 mod recordings;
 mod recovery;
@@ -171,6 +172,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    proxies: proxies::Proxies,
     reporter: Option<monitoring::Reporter>,
     recordings: recordings::Queue,
     executor: monitor::Executor,
@@ -923,7 +925,8 @@ async fn handle(
     .iter()
     .any(|prefix| req.uri().path().starts_with(prefix));
     let span = app.reporter.as_ref().and_then(|r| r.request(&req));
-    let mut res = process(app.clone(), peer.ip(), req)
+    let client = app.proxies.client(peer.ip(), req.headers());
+    let mut res = process(app.clone(), client, req)
         .await
         .unwrap_or_else(|e| match protocol {
             Some(false) => {
@@ -1025,6 +1028,7 @@ fn main() -> anyhow::Result<()> {
 }
 #[tokio::main]
 async fn run() -> anyhow::Result<()> {
+    let proxies = proxies::Proxies::from_env()?;
     let secret = env::var("JWT_SECRET")?;
     tokio::task::spawn_blocking(storage::init).await??;
     anyhow::ensure!(
@@ -1075,6 +1079,7 @@ async fn run() -> anyhow::Result<()> {
     let (progress, start_progress) = sdk::progress::Progress::new();
     let (recordings, uploads) = recordings::Queue::new();
     let app = App {
+        proxies,
         reporter: monitoring::Reporter::start(),
         recordings,
         executor: monitor::Executor::default(),

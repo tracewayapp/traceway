@@ -85,9 +85,16 @@ pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
             ) => {}
             ("POST", p) if issues::read_path(p) => {}
             ("GET", p) if p.starts_with("spans/traces/") => {}
-            ("POST", "endpoints/slow" | "personal-access-tokens")
-                if user.scope == "traceway:write" => {}
-            ("POST", "endpoints/slow" | "personal-access-tokens") => {
+            (
+                "POST",
+                "endpoints/slow"
+                | "personal-access-tokens"
+                | "exception-stack-traces/archive"
+                | "exception-stack-traces/unarchive",
+            ) => {
+                if user.scope == "traceway:write" {
+                    return Ok(user);
+                }
                 return Err(err(
                     403,
                     "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.",

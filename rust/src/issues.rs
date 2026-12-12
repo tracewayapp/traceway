@@ -308,3 +308,70 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
     }
     Ok(json!({"data":data,"pagination":q.pagination.response(total)}))
 }
+
+pub fn archive(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) -> Result {
+    account::agent_write(app, c, p, user, 200, || {
+        if p.readonly {
+            return Err(err(403, "Access denied"));
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default, rename_all = "camelCase")]
+        struct Change {
+            hashes: Vec<String>,
+            resolve_pages: bool,
+        }
+        let change: Change = parse(&c.body)?;
+        let archive = c.path.ends_with("/archive");
+        if change.hashes.is_empty() {
+            return Err(err(400, "hashes array is required"));
+        }
+        if change.hashes.len() > 100 {
+            return Err(validation(if archive {
+                "a maximum of 100 issues can be archived at once"
+            } else {
+                "a maximum of 100 issues can be unarchived at once"
+            }));
+        }
+        let at = now();
+        {
+            let mut store = app.store()?;
+            let tx = store.transaction()?;
+            for hash in &change.hashes {
+                if archive {
+                    tx.prepare_cached("INSERT OR REPLACE INTO archived_exceptions(project_id,exception_hash,archived_at) VALUES(?,?,?)")?.execute(params![p.id,hash,at])?;
+                } else {
+                    tx.prepare_cached(
+                        "DELETE FROM archived_exceptions WHERE project_id=? AND exception_hash=?",
+                    )?
+                    .execute([&p.id, hash])?;
+                }
+            }
+            tx.commit()?;
+        }
+        if !archive {
+            return Ok(json!({"unarchived":change.hashes.len()}));
+        }
+        let mut resolved = 0;
+        if change.resolve_pages {
+            let mut db = app.db()?;
+            let tx = db.transaction()?;
+            for hash in &change.hashes {
+                let pages=tx.prepare_cached("UPDATE pages SET status='resolved',resolved_by=?1,resolved_at=?2,next_escalation_at=NULL,updated_at=?2
+                    WHERE project_id=?3 AND status<>'resolved' AND rule_type IN ('new_error','error_regression')
+                    AND substr(dedup_key,-length(?4)-1)='|'||?4 RETURNING id")?
+                    .query_map(params![user.id,at,p.id,hash],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                resolved += pages.len();
+                for page in pages {
+                    let ids=tx.prepare_cached("UPDATE notification_outbox SET status='cancelled',sent_at=?
+                        WHERE cancel_key=? AND status IN ('pending','sending') RETURNING page_notification_id")?
+                        .query_map(params![at,format!("page:{page}")],|r|r.get::<_,Option<i64>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                    for id in ids.into_iter().flatten() {
+                        tx.prepare_cached("UPDATE page_notifications SET status='cancelled',sent_at=? WHERE id=? AND status='pending'")?.execute(params![at,id])?;
+                    }
+                }
+            }
+            tx.commit()?;
+        }
+        Ok(json!({"archived":change.hashes.len(),"resolvedPages":resolved}))
+    })
+}

@@ -302,6 +302,14 @@ impl Pagination {
 
 #[derive(Subcommand)]
 pub enum ExceptionCmd {
+    Archive {
+        #[arg(required = true)]
+        hashes: Vec<String>,
+    },
+    Unarchive {
+        #[arg(required = true)]
+        hashes: Vec<String>,
+    },
     List {
         #[command(flatten)]
         range: Range,

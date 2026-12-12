@@ -213,6 +213,11 @@ impl Call {
                             ("PUT" | "DELETE", p) if p.starts_with("saved-filters/") => {
                                 filters::handle(app, self, &project, user.id)?
                             }
+                            (
+                                "POST",
+                                "exception-stack-traces/archive"
+                                | "exception-stack-traces/unarchive",
+                            ) => issues::archive(app, self, &project, &user)?,
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
                             }

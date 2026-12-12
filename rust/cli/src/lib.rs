@@ -131,7 +131,9 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                     )?;
                     session.request("personal-access-tokens", &project, Some(body))
                 }
-                Cmd::Exceptions { action } => issues::run(&mut session, &project, action),
+                Cmd::Exceptions { action } => {
+                    issues::run::<WRITE>(args, &mut session, &project, action)
+                }
                 Cmd::Logs {
                     action: LogCmd::Query(q),
                 } => {
@@ -349,6 +351,10 @@ pub fn run<const WRITE: bool>() {
     let mut cmd = Args::command().name(name).bin_name(name);
     if !WRITE {
         cmd = cmd
+            .mut_subcommand("exceptions", |sub| {
+                sub.mut_subcommand("archive", |cmd| cmd.hide(true))
+                    .mut_subcommand("unarchive", |cmd| cmd.hide(true))
+            })
             .mut_subcommand("tokens", |sub| sub.hide(true))
             .mut_subcommand("endpoints", |sub| {
                 sub.mut_subcommand("mark-slow", |cmd| cmd.hide(true))

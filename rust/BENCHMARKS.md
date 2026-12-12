@@ -91,3 +91,5 @@ The same Rust measurement gave 75.9 µs at the median and 107.9 µs at p95.
 ## Archive and restore
 
 `python3 tests/archive.py --bench` measures a pair of HTTP requests to archive and restore one group with a dashboard session. Five warmups and 50 pairs per run. Go median/p95 across three runs was 439.5/555.4 µs per pair.
+
+Rust median/p95 across three runs was 177.3/241.8 µs per pair.

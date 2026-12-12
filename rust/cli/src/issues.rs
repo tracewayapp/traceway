@@ -31,9 +31,34 @@ fn filter(row: &mut Value) {
     }
 }
 
-pub fn run(session: &mut Session, project: &[(&str, &str)], action: &ExceptionCmd) -> Result {
+pub fn run<const WRITE: bool>(
+    args: &Args,
+    session: &mut Session,
+    project: &[(&str, &str)],
+    action: &ExceptionCmd,
+) -> Result {
     let base = "exception-stack-traces";
     match action {
+        ExceptionCmd::Archive { hashes } | ExceptionCmd::Unarchive { hashes } => {
+            if !WRITE {
+                return Err(usage("Unknown command"));
+            }
+            let verb = if matches!(action, ExceptionCmd::Archive { .. }) {
+                "archive"
+            } else {
+                "unarchive"
+            };
+            confirm(
+                args,
+                format!("Confirm {verb} of exception groups {hashes:?}?"),
+            )?;
+            session.request(
+                &format!("{base}/{verb}"),
+                project,
+                Some(json!({"hashes":hashes})),
+            )?;
+            Ok(json!({"action":verb,"count":hashes.len(),"hashes":hashes}))
+        }
         ExceptionCmd::List {
             range,
             pagination,

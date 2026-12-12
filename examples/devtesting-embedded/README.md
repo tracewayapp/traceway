@@ -10,8 +10,10 @@ go run .
 
 Then:
 - App: http://localhost:8080/cdn (no build step) or http://localhost:8080 (requires `cd frontend && npm install && npm run build` first)
-- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLASCLOUD_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
+- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
 - Dashboard: http://localhost:8082 — login `admin@localhost.com` / `admin`
+
+The demo listens on all network interfaces and does not authenticate chat callers. Run it only on a trusted network or behind an access boundary; anyone who can reach it can use the configured provider key.
 
 ## Ports and storage
 
@@ -76,6 +78,10 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # NODECODE_API_KEY=sk-nc-...
 # NODECODE_MODEL=nodecode-cyber-v1
 
+# Atlara, local-first OpenAI-compatible API (https://cloud.atlara.ai/docs)
+# ATLARA_API_KEY=...
+# ATLARA_MODEL=DeepSeek-V4.1-Flash
+
 # Atlas Cloud (https://www.atlascloud.ai)
 # ATLASCLOUD_API_KEY=...
 # ATLASCLOUD_MODEL=deepseek-ai/deepseek-v4-flash
@@ -85,7 +91,7 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # OPENROUTER_MODEL=anthropic/claude-sonnet-5
 ```
 
-Set one provider API key. If multiple keys are set, the example checks them in this order: `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLASCLOUD_API_KEY`, then `OPENROUTER_API_KEY`.
+Set one provider API key. If multiple keys are set, the example checks them in this order: `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, then `OPENROUTER_API_KEY`.
 
 How it maps to Traceway:
 

@@ -62,7 +62,7 @@
      them from Google Fonts at build time made the deploy depend on its response. */
   --font-display: "JetBrains Mono Variable", "IBM Plex Mono", ui-monospace, monospace;
   --font-mono: "IBM Plex Mono", "JetBrains Mono Variable", ui-monospace, monospace;
-  --font-body: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-inter), "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
   /* Radius */
   --radius: 6px;
@@ -395,6 +395,58 @@
       top: calc(10px - var(--stair-gap));
       width: 80px;
       height: 59px;
+    }
+  }
+
+  /* The services page's consulting steps: the stair's arrows, laid out as one row.
+     Stacked below 1024px with a down arrow above each step; from 1024px four
+     columns, each joined to the one before by an arched arrow in the 56px gap. */
+  .step-row {
+    display: grid;
+    gap: 44px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .step-row-item {
+    position: relative;
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    min-width: 0;
+  }
+  .step-row-arrow {
+    position: absolute;
+    overflow: visible;
+    fill: none;
+    stroke: var(--blue-deep);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .step-row-arrow-down {
+    left: 0;
+    bottom: calc(100% + 8px);
+    width: 16px;
+    height: 30px;
+  }
+  .step-row-arrow-curve {
+    display: none;
+  }
+  @media (min-width: 1024px) {
+    .step-row {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 56px;
+    }
+    .step-row-arrow-down {
+      display: none;
+    }
+    .step-row-arrow-curve {
+      display: block;
+      right: calc(100% + 6px);
+      top: 0;
+      width: 44px;
+      height: 32px;
     }
   }
 
@@ -1584,10 +1636,11 @@
     letter-spacing: -0.032em;
     margin: 18px 0 0;
   }
+  /* An image cover sits at the width of the text column, uncropped. */
   .blog-hero {
-    max-width: 1040px;
+    max-width: 720px;
     margin: 48px auto 0;
-    aspect-ratio: 1040 / 400;
+    aspect-ratio: 1200 / 630;
   }
   .blog-cover {
     position: relative;
@@ -1780,7 +1833,6 @@
     }
     .blog-hero {
       margin-top: 32px;
-      aspect-ratio: 16 / 9;
       border-radius: 12px;
     }
     .blog-layout {
@@ -2277,6 +2329,25 @@
   color: var(--fg-0);
 }
 
+/* Hero entrance: quick, small, once. In CSS so it starts with the first paint; run from
+   JavaScript it hid a title that was already on screen and faded it back in. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero h1 {
+    animation: hero-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    --hero-rise: 14px;
+  }
+  .hero .hero-sub {
+    animation: hero-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+    --hero-rise: 10px;
+  }
+}
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--hero-rise));
+  }
+}
+
 /* Winter holiday decorations: hidden unless the head script marked the season. */
 html:not(.holiday-season) .holiday {
   display: none;
@@ -2296,5 +2367,232 @@ html:not(.holiday-season) .holiday {
   }
   50% {
     transform: rotate(5deg);
+  }
+}
+
+/* The pull-cord section on /cant-my-ai-just-do-this (components/lights-on-stack.tsx): a dark
+   stack of screens that lifts apart and lights up. The cord's --pull and --sway come from JS. */
+.lights-on {
+  --lit: #ffd98a;
+  --lit-hot: #fff4d6;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  min-height: 540px;
+  border-radius: 18px;
+}
+.lights-glow {
+  position: absolute;
+  left: 70%;
+  top: 55%;
+  z-index: 0;
+  width: 1100px;
+  height: 1100px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgba(255, 214, 140, 0.2), rgba(255, 214, 140, 0.06) 45%, transparent 75%);
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  pointer-events: none;
+}
+.lights-on.is-on .lights-glow {
+  opacity: 1;
+}
+
+.lights-cord {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  left: 72px;
+  width: 44px;
+  margin-left: -22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform-origin: 50% 0;
+  transform: rotate(var(--sway, 0deg));
+}
+.lights-cord-links {
+  height: calc(140px + var(--pull, 0px));
+  border-left: 2px dotted #6b7489;
+}
+.lights-cord-handle {
+  width: 18px;
+  height: 28px;
+  border: 0;
+  padding: 0;
+  border-radius: 9px 9px 6px 6px;
+  background: linear-gradient(180deg, #eef1f6, #8a93a6);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+  cursor: grab;
+  touch-action: none;
+}
+.lights-cord-handle:active {
+  cursor: grabbing;
+}
+.lights-cord-handle:focus-visible {
+  outline: 2px solid var(--a1);
+  outline-offset: 3px;
+}
+.lights-cord-cap {
+  margin-top: 10px;
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg-3);
+  transition: color 0.3s ease;
+}
+.lights-on.is-on .lights-cord-cap {
+  color: var(--lit);
+}
+
+.lights-copy {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 26px;
+  padding: 76px 0 48px 140px;
+}
+.lights-bulb {
+  display: block;
+  width: 64px;
+  height: auto;
+  overflow: visible;
+}
+.lights-bulb .glass {
+  fill: #131823;
+  stroke: #39415a;
+  stroke-width: 1.5;
+  transition: fill 0.3s ease, stroke 0.3s ease;
+}
+.lights-bulb .neck {
+  fill: #2a3142;
+}
+.lights-bulb .thread {
+  stroke: #4a5366;
+  stroke-width: 2;
+  fill: none;
+}
+.lights-bulb .filament {
+  stroke: #4b5366;
+  stroke-width: 1.6;
+  fill: none;
+  transition: stroke 0.25s ease;
+}
+.lights-on.is-on .lights-bulb {
+  filter: drop-shadow(0 0 18px rgba(255, 205, 110, 0.9)) drop-shadow(0 0 70px rgba(255, 190, 90, 0.5));
+}
+.lights-on.is-on .lights-bulb .glass {
+  fill: var(--lit-hot);
+  stroke: var(--lit);
+}
+.lights-on.is-on .lights-bulb .filament {
+  stroke: #ff9d2e;
+}
+
+.lights-headline {
+  display: grid;
+  color: var(--fg-0);
+  font-size: clamp(30px, 4.4vw, 58px);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+.lights-headline > span {
+  grid-area: 1 / 1;
+  transition: opacity 0.5s ease, transform 0.5s ease;
+}
+.lights-lit-line {
+  opacity: 0;
+  transform: translateY(10px);
+}
+.lights-lit-line em {
+  font-style: normal;
+  color: var(--lit);
+}
+.lights-on.is-on .lights-dark-line {
+  opacity: 0;
+  transform: translateY(-10px);
+}
+.lights-on.is-on .lights-lit-line {
+  opacity: 1;
+  transform: none;
+}
+.lights-label {
+  font: 500 12px/1.4 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-3);
+}
+
+.lights-stack {
+  --gap: 8px;
+  position: relative;
+  min-height: 540px;
+  perspective: 2400px;
+}
+.lights-on.is-on .lights-stack {
+  --gap: 64px;
+}
+.lights-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 78%;
+  margin-left: -39%;
+  transform-style: preserve-3d;
+  transform: translateY(-50%) rotateX(54deg) rotateZ(-32deg) translateZ(calc(var(--i) * var(--gap)));
+  transition: transform 1s cubic-bezier(0.2, 0.9, 0.25, 1) calc(var(--i) * 0.07s);
+}
+.lights-frame {
+  padding: 5px;
+  border-radius: 14px;
+  background: #10141d;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 24px 40px -24px #000;
+}
+.lights-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top left;
+  border-radius: 9px;
+  opacity: 0.05;
+  filter: grayscale(1) brightness(0.5);
+  transition:
+    opacity 0.8s ease calc(0.25s + (4 - var(--i)) * 0.12s),
+    filter 0.8s ease calc(0.25s + (4 - var(--i)) * 0.12s);
+}
+.lights-on.is-on .lights-frame img {
+  opacity: 1;
+  filter: none;
+}
+
+@media (max-width: 820px) {
+  .lights-on {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .lights-cord {
+    left: calc(100% - 40px);
+  }
+  .lights-copy {
+    padding: 40px 70px 0 22px;
+  }
+  .lights-stack {
+    min-height: 400px;
+    margin-top: 30px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lights-on *,
+  .lights-on *::before {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
 }

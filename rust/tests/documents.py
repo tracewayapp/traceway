@@ -32,6 +32,32 @@ class Documents(unittest.TestCase):
         self.assertTrue(f("DELETE", path)["deleted"])
         f("GET", path, status=404)
 
+    def test_embed(self):
+        f = self.call
+        b = f("POST", "dashboards", dict(name="Public"), 201)
+        p = f"dashboards/{b['id']}"
+        widget = dict(title="Total", widgetType="line_chart",
+                      config=dict(sources=[dict(type="promql", query="vector(42)", label="Example",
+                                                tagFilters={"tenant":"private"})]))
+        w = f("POST", p+"/widgets", widget, 201)
+        issue = p+"/embed-token"
+        f("POST", issue, {"extra":True}, 400)
+        for opts in (dict(expiresInDays=91),dict(tagFilters={"a":""}),dict(tagFilters={"__name__":"x"})):
+            f("POST", issue, opts, 422)
+        f("POST", issue+"?timeframe=1m&timeframe=2m", {}, 422)
+        link = f("POST", issue+"?timeframe=30m&theme=dark", dict(expiresInDays=1), 201)
+        path = "embedded-dashboards/"+link["dashboardUuid"]
+        self.assertIn("&theme=dark#token=", link["embedPath"])
+        f("GET", "projects", token=link["token"],status=401)
+        f("GET", path, status=401)
+        view = f("GET", path, token=link["token"])
+        self.assertEqual(view["widgets"][0]["config"]["sources"], [dict(type="promql",label="Example")])
+        r = f("GET", path+"/widgets/"+w["id"], token=view["widgetToken"])["results"][0]
+        self.assertEqual(r["name"],"PromQL")
+        self.assertEqual(r["series"]["__all__"][0]["value"],42)
+        f("DELETE", p+"/apply/"+self.c.project)
+        f("GET", path, status=404, token=link["token"])
+
     def test_widgets(self):
         f = self.call
         d = "dashboards"

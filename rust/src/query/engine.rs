@@ -1,4 +1,5 @@
 mod functions;
+pub(super) mod hist;
 use super::*;
 
 pub(super) fn points(
@@ -177,7 +178,26 @@ fn range_value(
     ))
 }
 
+fn selector_labels(v: &VectorSelector, m: &Labels, exact: bool, log: bool) -> Option<Labels> {
+    let mut labels = m.clone();
+    if !log {
+        for (name, value) in m {
+            let esc = escaped(name);
+            if !m.contains_key(&esc) && v.matchers.matchers.iter().any(|f| f.name == esc) {
+                labels.insert(esc, value.clone());
+            }
+        }
+        if !exact
+            && let Some(name) = &v.name
+            && escaped(&m["__name__"]) == *name
+        {
+            labels.insert("__name__".into(), name.clone());
+        }
+    }
+    matches(v, &labels).then_some(labels)
+}
 struct Eval<'a> {
+    histograms: &'a hist::Histograms,
     source: &'a Series,
     window: &'a Window,
     log: bool,
@@ -196,24 +216,9 @@ impl Eval<'_> {
             .as_ref()
             .is_some_and(|s| self.source.keys().any(|m| m.get("__name__") == Some(s)));
         for (m, points) in self.source {
-            let mut labels = m.clone();
-            if !self.log {
-                for (name, value) in m {
-                    let esc = escaped(name);
-                    if !m.contains_key(&esc) && v.matchers.matchers.iter().any(|f| f.name == esc) {
-                        labels.insert(esc, value.clone());
-                    }
-                }
-                if !exact
-                    && let Some(name) = &v.name
-                    && escaped(&m["__name__"]) == *name
-                {
-                    labels.insert("__name__".into(), name.clone());
-                }
-            }
-            if !matches(v, &labels) {
+            let Some(labels) = selector_labels(v, m, exact, self.log) else {
                 continue;
-            }
+            };
             let lo = points.partition_point(|p| p.0 <= t - range);
             let hi = points.partition_point(|p| p.0 <= t);
             if hi <= lo {
@@ -414,7 +419,8 @@ pub(super) fn evaluate(
     logs: Option<Series>,
     w: &Window,
     filters: &Query,
-) -> Result<Series> {
+) -> Result<(Series, hist::Histograms)> {
+    let mut histograms = hist::Histograms::new();
     let deadline = Instant::now() + Duration::from_secs(30);
     let log = logs.is_some();
     let source = match logs {
@@ -424,11 +430,23 @@ pub(super) fn evaluate(
             plan(e, w, &mut bounds)?;
             match bounds {
                 None => Series::new(),
-                Some((start, end)) => points(db, id, start, end, filters, false)?,
+                Some((start, end)) => {
+                    histograms = hist::load(db, id, start, end, filters, false)?;
+                    let mut data = points(db, id, start, end, filters, false)?;
+                    if !histograms.is_empty() {
+                        let names = histograms
+                            .keys()
+                            .map(|m| &m["__name__"])
+                            .collect::<BTreeSet<_>>();
+                        data.retain(|m, _| !names.contains(&m["__name__"]));
+                    }
+                    data
+                }
             }
         }
     };
     let mut engine = Eval {
+        histograms: &histograms,
         source: &source,
         window: w,
         log,
@@ -436,16 +454,25 @@ pub(super) fn evaluate(
         deadline,
     };
     if e.value_type() == parser::value::ValueType::Matrix {
-        return Ok(engine.matrix(e, w.end)?.0);
+        let h = if let Expr::MatrixSelector(r) = e {
+            engine.hist_select(&r.vs, w.end, r.range.as_millis() as i64, false)?
+        } else {
+            hist::Histograms::new()
+        };
+        return Ok((engine.matrix(e, w.end)?.0, h));
     }
     let mut result = Series::new();
+    let mut hist_result = hist::Histograms::new();
     for t in (w.start..=w.end).step_by(w.step as usize) {
         if Instant::now() > deadline {
             return Err(err(503, "query timed out"));
+        }
+        for (m, h) in engine.hist_eval(e, t)? {
+            hist_result.entry(m).or_default().push((t, h));
         }
         for (m, x) in engine.eval(e, t)? {
             result.entry(m).or_default().push((t, x));
         }
     }
-    Ok(result)
+    Ok((result, hist_result))
 }

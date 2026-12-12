@@ -71,7 +71,7 @@ fn order(v: &mut Vector, descending: bool) {
     });
 }
 impl Eval<'_> {
-    fn scalar(&mut self, expr: &Expr, t: i64) -> Result<f64> {
+    pub(super) fn scalar(&mut self, expr: &Expr, t: i64) -> Result<f64> {
         let values = self.eval(expr, t)?;
         Ok(if values.len() == 1 {
             values[0].1
@@ -128,6 +128,9 @@ impl Eval<'_> {
     }
     pub(super) fn function(&mut self, f: &parser::Call, t: i64) -> Result<Vector> {
         let op = f.func.name;
+        if op.starts_with("histogram_") {
+            return self.hist_function(f, t);
+        }
         let args = &f.args.args;
         let single = |x| Ok(vec![(Labels::new(), x)]);
         if args.is_empty() {

@@ -137,7 +137,7 @@ fn execute(
     log: bool,
     window: &Window,
     filters: &Query,
-) -> Result<(Series, parser::value::ValueType)> {
+) -> Result<(Series, engine::hist::Histograms, parser::value::ValueType)> {
     window.check()?;
     let (expression, lines) = if log {
         let (expression, lines) = loki::metric(db, id, q, window)?;
@@ -146,8 +146,8 @@ fn execute(
         (parse_expr(q)?, None)
     };
     let scalar = expression.value_type();
-    let data = engine::evaluate(db, id, &expression, lines, window, filters)?;
-    Ok((data, scalar))
+    let (data, hist) = engine::evaluate(db, id, &expression, lines, window, filters)?;
+    Ok((data, hist, scalar))
 }
 
 pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Result {
@@ -249,6 +249,11 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
                 visit(row.stream, &row.labels);
             }
         } else {
+            for labels in
+                engine::hist::load(&db, project, start, end, &Query::new(), true)?.into_keys()
+            {
+                visit(labels.clone(), &labels);
+            }
             for labels in engine::points(&db, project, start, end, &Query::new(), true)?.into_keys()
             {
                 visit(labels.clone(), &labels);
@@ -303,7 +308,7 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
             return Err(err(400, "invalid expression type for range query"));
         }
     }
-    let (data, scalar) = execute(&db, project, query, log, &w, &Query::new())?;
+    let (data, hist, scalar) = execute(&db, project, query, log, &w, &Query::new())?;
     if instant
         && scalar == parser::value::ValueType::Scalar
         && let Some(&(_, v)) = data.values().flatten().next()
@@ -311,10 +316,17 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         return success(json!({"resultType":"scalar","result":sample(end,v)}));
     }
     let instant = instant && scalar != parser::value::ValueType::Matrix;
-    let result: Vec<_>=data.into_iter().map(|(labels,values)|{
+    let mut result: Vec<_>=data.into_iter().map(|(labels,values)|{
         if instant{json!({"metric":labels,"value":sample(end,values[0].1)})}
         else {json!({"metric":labels,"values":values.into_iter().map(|(t,v)|sample(t,v)).collect::<Vec<_>>()})}
     }).collect();
+    for (m, values) in hist {
+        if instant {
+            result.push(json!({"metric":m,"histogram":engine::hist::sample(end,&values[0].1)}));
+        } else {
+            result.push(json!({"metric":m,"histograms":values.iter().map(|(t,h)|engine::hist::sample(*t,h)).collect::<Vec<_>>()}));
+        }
+    }
     success(json!({"resultType":if instant{"vector"}else{"matrix"},"result":result}))
 }
 
@@ -348,8 +360,13 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         step,
     };
     let text = expand(query, step, to - from);
-    let (data, ty) = execute(db, id, &text, log, &w, filters)
+    let (data, hist, ty) = execute(db, id, &text, log, &w, filters)
         .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
+    if !hist.is_empty() {
+        return Err(validation(
+            "PromQL returned histograms. Use histogram_quantile or histogram_avg to return numbers.",
+        ));
+    }
     if ty == parser::value::ValueType::Matrix {
         return Err(validation("expected scalar or instant vector"));
     }

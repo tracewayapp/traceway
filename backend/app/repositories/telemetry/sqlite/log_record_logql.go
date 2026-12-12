@@ -26,7 +26,10 @@ func (r *logRecordRepository) StreamLogQL(ctx context.Context, sel shared.LogQLS
 func (r *logRecordRepository) CountLogQL(ctx context.Context, q shared.LogQLCount) ([]shared.LogQLCountRow, error) {
 	where, args := logqlWhere(q.LogQLFilter)
 	bucket := "(" + timestampNs + " - ? + ? - 1) / ?"
-	query := q.SQL(where, bucket, "length(CAST(body AS BLOB))", logqlFieldExpr)
+	query := q.SQL(where, bucket, "length(CAST(body AS BLOB))", func(f shared.LogQLField) string {
+		// SQLite substr on TEXT stops at an embedded NUL.
+		return "CAST(" + logqlFieldExpr(f) + " AS BLOB)"
+	})
 	args = append([]any{q.Origin.UnixNano(), q.BucketNs, q.BucketNs}, args...)
 	rows, err := db.TelemetryDB.QueryContext(ctx, query, args...)
 	if err != nil {

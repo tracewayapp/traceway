@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +125,17 @@ func testLogQLReads(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("counted\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	wide := record(4*time.Second, strings.Repeat("x", 1024), "INFO", "large service", nil, nil)
+	if err := LogRecordRepository.InsertAsync(ctx, []models.LogRecord{wide}); err != nil {
+		t.Fatal(err)
+	}
+	count.InputLimit = 10
+	count.GroupBy = []shared.LogQLField{service}
+	count.MaxGroupBytes = 1 << 20
+	if _, err := LogRecordRepository.CountLogQL(ctx, count); !errors.Is(err, shared.ErrLogQLGroupBytes) {
+		t.Fatalf("expected fallback for wide SQL key, got %v", err)
+	}
+
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

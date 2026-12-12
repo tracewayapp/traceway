@@ -234,3 +234,21 @@ func TestPrintfStringPrecision(t *testing.T) {
 		t.Fatal("accepted oversized output")
 	}
 }
+
+func TestTemplateWorkBounds(t *testing.T) {
+	large := strings.Repeat("語", maxTemplateOutput+1)
+	if align(2, large+"a", true) != "語a" || align(2, "a"+large, false) != "a語" || align(3, "語", true) != "  語" || align(3, "語", false) != "語  " {
+		t.Fatal("alignment changed")
+	}
+	if _, err := boundedRegex(true)("語", large, ""); err != errTooManyMatches {
+		t.Fatalf("expected match limit, got %v", err)
+	}
+	f := newTemplateFuncs()
+	tmpl, err := f.parse(`{{count "語" (__line__)}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.render(tmpl, large, time.Time{}, nil); err == nil {
+		t.Fatal("expected count to reject too many matches")
+	}
+}

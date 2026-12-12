@@ -191,6 +191,10 @@ func logqlConditionValues(c LogQLCondition) []any {
 	return values
 }
 
+// Group on at most one byte (or character) beyond the allowed width.
+// ReadRows rejects that marker so truncated keys never reach a result.
+const maxSQLLabelBytes = 256
+
 // Limit matching lines before grouping as well as groups after it. Callers
 // request one extra line and reject the count if it crosses their budget.
 func (q LogQLCount) SQL(where, bucket, size string, expr func(LogQLField) string) string {
@@ -199,7 +203,12 @@ func (q LogQLCount) SQL(where, bucket, size string, expr func(LogQLField) string
 	for i, f := range q.GroupBy {
 		key := "g" + strconv.Itoa(i)
 		keys = append(keys, key)
-		fields = append(fields, expr(f)+" AS "+key)
+		value := expr(f)
+		if q.MaxGroupBytes > 0 && f.Kind != LogQLLevel {
+			// SQLite returns NULL for substr of an empty BLOB.
+			value = "coalesce(substr(" + value + ", 1, " + strconv.Itoa(maxSQLLabelBytes+1) + "), '')"
+		}
+		fields = append(fields, value+" AS "+key)
 	}
 	input := "SELECT " + strings.Join(fields, ", ") + " FROM log_records WHERE " + where
 	if q.InputLimit > 0 {
@@ -254,6 +263,9 @@ func (q LogQLCount) ReadRows(rows countRows) ([]LogQLCountRow, error) {
 		}
 		if q.MaxGroupBytes > 0 {
 			for _, value := range row.Values {
+				if len(value) > maxSQLLabelBytes {
+					return nil, ErrLogQLGroupBytes
+				}
 				remaining -= len(value) + 16
 			}
 			if remaining < 0 {

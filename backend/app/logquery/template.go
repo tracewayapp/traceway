@@ -67,6 +67,7 @@ var printfVerb = regexp.MustCompile(`(?s)%[-+# 0]*(\d*)(\.\d*)?(.)`)
 // formatters may expand even a short line many times.
 const maxTemplateOutput = 64 << 10
 
+var errTooManyMatches = errors.New("too many regular expression matches")
 var errTemplateTooLong = fmt.Errorf("the template renders more than %d bytes", maxTemplateOutput)
 
 type cappedWriter struct{ strings.Builder }
@@ -222,7 +223,11 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 			if err != nil {
 				return 0, err
 			}
-			return len(re.FindAllStringIndex(s, -1)), nil
+			matches := re.FindAllStringIndex(s, maxTemplateOutput+1)
+			if len(matches) > maxTemplateOutput {
+				return 0, errTooManyMatches
+			}
+			return len(matches), nil
 		},
 		"regexReplaceAll":        boundedRegex(false),
 		"regexReplaceAllLiteral": boundedRegex(true),
@@ -356,19 +361,25 @@ func boundedRegex(literal bool) func(string, string, string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if len(repl) > maxTemplateOutput {
+			return "", errTemplateTooLong
+		}
 		expand := !literal && strings.Contains(repl, "$")
 		var parts []string
 		var matches [][]int
 		if expand {
 			parts = replacementParts.FindAllString(repl, -1)
 			// Bound the capture offsets even for empty matches with many groups.
-			limit := 1 << 20 / (re.NumSubexp() + 1)
+			limit := min(maxTemplateOutput, 1<<20/(re.NumSubexp()+1))
 			matches = re.FindAllStringSubmatchIndex(s, limit+1)
 			if len(matches) > limit {
 				return "", errors.New("too many regular expression captures")
 			}
 		} else {
-			matches = re.FindAllStringIndex(s, -1)
+			matches = re.FindAllStringIndex(s, maxTemplateOutput+1)
+			if len(matches) > maxTemplateOutput {
+				return "", errTooManyMatches
+			}
 		}
 		var out []byte
 		last := 0
@@ -447,19 +458,27 @@ func indent(n int, s string) (string, error) {
 
 func align(n int, s string, right bool) string {
 	n = max(0, min(n, 1000))
-	width := utf8.RuneCountInString(s)
-	if width >= n {
-		r := []rune(s)
-		if right {
-			return string(r[len(r)-n:])
+	start, end := 0, len(s)
+	for i := 0; i < n; i++ {
+		if start == end {
+			pad := strings.Repeat(" ", n-i)
+			if right {
+				return pad + s
+			}
+			return s + pad
 		}
-		return string(r[:n])
+		if right {
+			_, size := utf8.DecodeLastRuneInString(s[:end])
+			end -= size
+		} else {
+			_, size := utf8.DecodeRuneInString(s[start:])
+			start += size
+		}
 	}
-	pad := strings.Repeat(" ", n-width)
 	if right {
-		return pad + s
+		return s[end:]
 	}
-	return s + pad
+	return s[:start]
 }
 
 func toFloat(v any) float64 {

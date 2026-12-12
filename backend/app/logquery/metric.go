@@ -597,6 +597,10 @@ func countFields(fn string, keep []string) ([]shared.LogQLField, bool) {
 	default:
 		return nil, false
 	}
+	// Stream wide grouping keys so SQL does not materialize them for every input row.
+	if len(keep) > 8 {
+		return nil, false
+	}
 	fields := make([]shared.LogQLField, len(keep))
 	for i, name := range keep {
 		f, ok := sqlField(name)

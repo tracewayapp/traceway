@@ -62,6 +62,7 @@ def report(reference, release):
     all_routes = routes()
     covered = hits(reference / "go.requests", all_routes) & hits(reference / "rust.requests", all_routes)
     print(f"Direct HTTP tests reached {len(covered)} of {len(all_routes)} controller routes on both servers.")
+    gaps = {"HTTP calls without a shared success": sorted(all_routes - covered)}
     if "--missing" in sys.argv:
         print(*sorted(all_routes - covered), sep="\n")
     with tempfile.TemporaryDirectory() as home:
@@ -69,8 +70,25 @@ def report(reference, release):
             go = commands(reference / name, home)
             rust = commands(release / name, home)
             print(f"{name} advertises {len(go & rust)} of {len(go)} Go leaf commands.")
+            gaps[f"{name} commands missing from Rust help"] = sorted(go - rust)
             if "--missing" in sys.argv:
                 print(*sorted(go - rust), sep="\n")
+
+    if "--report" in sys.argv:
+        lines = [
+            "# Remaining parity checks",
+            "",
+            "Run `./check.sh --report` in the Rust workspace to regenerate this file. The reference is the Go checkout in the same worktree. The separate LogQL branch is outside this inventory.",
+            "",
+            "HTTP entries are controller routes without a successful direct call to both SQLite servers. Some have partial implementations or indirect coverage. CLI entries compare visible leaf commands. A passing route or a matching command name still needs checks for data, permissions, side effects, errors and limits. Root handlers, workers and embedded APIs need separate coverage.",
+        ]
+        for group, items in gaps.items():
+            lines.extend(["", f"## {group} ({len(items)})", ""])
+            lines.extend(f"- `{item}`" for item in items)
+        target = Path(__file__).resolve().parents[1] / "PARITY.md"
+        target.write_text("\n".join(lines)+"\n")
+    if "--require-coverage" in sys.argv and any(gaps.values()):
+        raise SystemExit("The Go controller and CLI inventories still contain uncovered entries.")
 
 
 if __name__ == "__main__":

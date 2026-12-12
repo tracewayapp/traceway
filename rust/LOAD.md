@@ -29,6 +29,20 @@ python3 tests/load.py --clients 256 --batch 1024 --requests 512 --audit --prefet
 python3 tests/storage.py load --clients 256 --batch 1024 --requests 512 --audit
 ```
 
+### Rust response handling after the first burst
+
+Telling clients to close the connection on early rejection still left 18 broken pipes on the next default-budget run. Rust now consumes a rejected body one frame at a time for up to 250 ms when its length is known and at most 512 KiB. This work runs outside the ingest slots. A larger or unknown body, an error or an elapsed deadline still closes the connection. This is a deliberate change from the original failure behavior. It gives the sender time to read the retry instruction. The storage and prefetch limits are unchanged.
+
+All three fresh SQLite reruns used the default 64 MiB budget and the same 256 writers, 512 attempts and 1,024 rows per request. No client reported a broken pipe or timeout. Every 503 carried Retry-After. Every acknowledged batch was present once. Overload remains significant. The server accepted 41–51% of the requests in these short runs.
+
+| Run | HTTP 200 | HTTP 503 | Rows/s | p95 ms | Peak MiB | Rows confirmed and stored |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 210 | 302 | 13,636 | 8,666 | 394.2 | 215,040 |
+| 2 | 259 | 253 | 18,349 | 7,268 | 430.4 | 265,216 |
+| 3 | 250 | 262 | 17,550 | 7,523 | 438.4 | 256,000 |
+
+With prefetch disabled and just two admission slots, 128 clients sent another 256 batches of 1,024 rows. Nine requests succeeded and 247 received a retryable 503. All 9,216 acknowledged rows were verified. The same test can be run with `python3 tests/load.py --clients 128 --requests 256 --batch 1024 --prefetch-mb 0 --slots 2`.
+
 ## Mixed traffic
 
 The mixed test exercises native symbolication and both query languages while the asynchronous monitor and delivery workers are running. Eight clients send 2,048 JavaScript exceptions across 256 compressed reports. Sixteen send 65,536 OTLP logs. Four run 64 PromQL and 64 LogQL requests. The test also queues a failure followed by a recovery and verifies both webhook signatures and severities. Each run checked the exact symbolicated stack and count, total log count, a filtered time window, PromQL output and final monitor state. All six passed. Notification latency includes the time from the run request through receipt by the local HTTP server.

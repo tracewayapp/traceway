@@ -1,0 +1,78 @@
+"""Known-answer cases from the separate LogQL branch."""
+import unittest
+import queries
+from server import AT, logs
+
+
+class Templates(unittest.TestCase):
+    api = queries.Queries.api
+    setUp = queries.Queries.setUp
+    kind = "logql"
+
+    def test_templates(self):
+        for expression,expected in [
+            ('__line__','Order 2'), ('__timestamp__ | unixEpoch',str(AT+2)),
+            ('__timestamp__ | unixEpochMillis',str((AT+2)*1000)),
+            ('__timestamp__ | unixEpochNanos',str((AT+2)*10**9)),
+            ('.region | ToLower','south'), ('ToUpper .region','SOUTH'),
+            ('Replace .region "o" "oo" 1','Soouth'), ('Trim .region "Sh"','out'),
+            ('TrimLeft .region "So"','uth'), ('TrimRight .region "th"','Sou'),
+            ('TrimPrefix .region "So"','uth'), ('TrimSuffix .region "th"','Sou'),
+            ('TrimSpace "  a  "','a'), ('"  hi  " | trim','hi'),
+            ('"one word" | title','One Word'), ('.region | trimAll "Sh"','out'),
+            ('.region | trimPrefix "So"','uth'), ('.region | trimSuffix "th"','Sou'),
+            ('.region | replace "o" "a"','Sauth'), ('.region | contains "ou"','true'),
+            ('.region | hasPrefix "S"','true'), ('.region | hasSuffix "x"','false'),
+            ('.ms | repeat 3','222'), ('trunc -2 .region','th'),
+            ('substr 1 4 .region','out'), ('.ms | indent 2','  2'), ('.ms | nindent 2','\n  2'),
+            ('alignLeft 4 .ms','2   '),('alignRight 4 .ms','   2'),
+            ('.missing | default "none"','none'), ('count "o" .region','1'),
+            ('regexReplaceAll "S(o)" .region "$1"','outh'),
+            ('regexReplaceAllLiteral "S(o)" .region "$1"','$1uth'),
+            ('printf "%s:%03d" .region (int .ms)','South:002'),
+            ('__line__ | urlencode','Order+2'), ('urldecode "a+b"','a b'),
+            ('.region | b64enc','U291dGg='), ('b64dec "U291dGg="','South'),
+            ('int "2.7"','2'), ('float64 "2.70"','2.7'),
+            ('add .ms 4','6'), ('sub 10 .ms','8'), ('mul 3 .ms','6'), ('div 7 .ms','3'),
+            ('mod 7 .ms','1'), ('div .ms 0','0'), ('addf .ms 0.5','2.5'),
+            ('subf .ms 0.5','1.5'), ('mulf .ms 0.5','1'), ('divf 5 .ms','2.5'),
+            ('max .ms 8','8'), ('min .ms 8','2'), ('maxf .ms 2.5','2.5'), ('minf .ms 0.5','0.5'),
+            ('ceil 1.1','2'), ('floor 1.9','1'), ('round -1.5','-2'),
+            ('"1735689600" | unixToTime | date "2006-01-02"','2025-01-01'),
+            ('toDate "2006-01-02" "2025-01-01" | unixEpoch','1735689600'),
+            ('toDateInZone "2006-01-02" "America/New_York" "2025-01-01" | unixEpoch','1735707600'),
+            ('if eq .ms "2"}}yes{{else}}no{{end','yes'),
+        ]:
+            with self.subTest(expression=expression):
+                q='{service_name="orders"} | ms=2 | line_format `{{'+expression+'}}`'
+                result,=self.api("query_range",q)["result"]
+                self.assertEqual(result["values"][0][1],expected)
+
+    def test_parsers(self):
+        data=logs(3)
+        rows=data['resourceLogs'][0]['scopeLogs'][0]['logRecords']
+        for row,body in zip(rows,['{"obj":{"ids":["checkout"]},"_entry":"ok","field":"api"}',
+                                 'took=25ms size=2KiB msg="work done"', '\x1b[31mred\x1b[0m']):
+            row["timeUnixNano"]=str(int(row["timeUnixNano"])+100)
+            row["body"]["stringValue"]=body
+        self.c.call('POST','otel/v1/logs',data,token=self.c.ingest)
+        for stage,expected in [
+            ('|= "_entry" | unpack | line_format "{{.field}} {{__line__}}"','api ok'),
+            ('|= "_entry" | json first="obj.ids[0]" | line_format "{{.first}}"','checkout'),
+            ('|= "took=" | logfmt elapsed="took",msg | line_format "{{.elapsed}} {{.msg}}"','25ms work done'),
+            ('|= "took=" | logfmt | took > 20ms and size >= 2KiB | line_format "{{.msg}}"','work done'),
+            ('|= "red" | decolorize','red'),
+            ('|= "none" or "Order 2"','Order 2'),
+            ('| ms=2 and region="South" |~ "Order"','Order 2'),
+        ]:
+            with self.subTest(stage=stage):
+                q='{service_name="orders"} '+stage
+                result,=self.api("query_range",q)["result"]
+                self.assertEqual(result["values"][0][1],expected)
+        for expr,expected in [('duration(took)','0.025'),('bytes(size)','2048')]:
+            query='sum(sum_over_time({service_name="orders"} |= "took=" | logfmt | unwrap '+expr+' [1m]))'
+            self.assertEqual(self.api("query",query)["result"][0]["value"][1],expected)
+
+
+if __name__=="__main__":
+    unittest.main()

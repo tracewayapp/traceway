@@ -111,7 +111,7 @@ pub fn export(
                     }
                 };
                 let client = first("client.address", "net.peer.ip");
-                if http(s)
+                let kind = if http(s)
                     && ((s.kind == 2 && entry(s, &index))
                         || (s.kind == 1
                             && root
@@ -150,12 +150,23 @@ pub fn export(
                             .starts_with("text/event-stream");
                     tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         params![occurrence,id,trace,span,parent,endpoint,duration,at,code,size,client,json!(fields),version,service,stream,root])?;
+                    "endpoint"
                 } else if s.kind == 5
                     || (s.kind == 1 && root && !field("console.command").is_empty())
                 {
                     tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         params![occurrence,id,trace,span,parent,s.name,duration,at,client,json!(fields),version,service,root])?;
+                    "task"
+                } else {
+                    ""
+                };
+                issues::Source {
+                    project: id,
+                    trace: &trace,
+                    span: &span,
+                    resource: &data,
                 }
+                .span_events(&tx, s, kind, &fields)?;
             }
         }
     }

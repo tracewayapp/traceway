@@ -1,4 +1,5 @@
 mod args;
+mod issues;
 mod session;
 use args::*;
 use chrono::Utc;
@@ -85,6 +86,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             let id = project(&session, args)?;
             let project = [("projectId", id.as_str())];
             match cmd {
+                Cmd::Exceptions { action } => issues::run(&mut session, &project, action),
                 Cmd::Logs {
                     action: LogCmd::Query(q),
                 } => {
@@ -273,6 +275,7 @@ fn render(mut result: Value, args: &Args) {
                         "impact",
                         "lastSeen",
                     ],
+                    Cmd::Exceptions { .. } => &["exceptionHash", "count", "lastSeen", "stackTrace"],
                     Cmd::Logs { .. } => &["timestamp", "severityText", "serviceName", "body"],
                     Cmd::Profiles { .. } => &["current", "name", "url", "username"],
                     _ => &["id", "name", "role"],

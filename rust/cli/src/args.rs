@@ -31,6 +31,10 @@ pub enum Cmd {
         #[command(subcommand)]
         action: Choose,
     },
+    Exceptions {
+        #[command(subcommand)]
+        action: ExceptionCmd,
+    },
     Logs {
         #[command(subcommand)]
         action: LogCmd,
@@ -272,4 +276,48 @@ impl MetricQuery {
             json!({"from":from,"to":to,"intervalMinutes":self.interval_minutes,"wholeRange":self.whole_range,"queries":[item]}),
         )
     }
+}
+
+#[derive(clap::Args)]
+pub struct Pagination {
+    #[arg(long, default_value_t = 1)]
+    page: u32,
+    #[arg(long, default_value_t = 50)]
+    page_size: u32,
+}
+impl Pagination {
+    pub fn body(&self) -> Result {
+        if self.page == 0 || !(1..=100).contains(&self.page_size) {
+            return Err(usage("invalid pagination"));
+        }
+        Ok(json!({"page":self.page,"pageSize":self.page_size}))
+    }
+}
+
+#[derive(Subcommand)]
+pub enum ExceptionCmd {
+    List {
+        #[command(flatten)]
+        range: Range,
+        #[command(flatten)]
+        pagination: Pagination,
+        #[arg(long, default_value = "lastSeen")]
+        order_by: String,
+        #[arg(long, default_value = "")]
+        search: String,
+        #[arg(long, default_value = "text")]
+        search_type: String,
+        #[arg(long)]
+        include_archived: bool,
+    },
+    Show {
+        hash: String,
+        #[command(flatten)]
+        pagination: Pagination,
+    },
+    Occurrence {
+        id: String,
+        #[arg(long)]
+        recorded_at: Option<String>,
+    },
 }

@@ -139,8 +139,26 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
                 if !log.event_name.is_empty()
                     && fields.get("event.name").is_none_or(String::is_empty)
                 {
-                    fields.insert("event.name".into(), log.event_name);
+                    fields.insert("event.name".into(), log.event_name.clone());
                 }
+                let trace = otel_id(&log.trace_id, 16);
+                let span = otel_id(&log.span_id, 8);
+                let body = log.body.as_ref().map(text).unwrap_or_default();
+                let event = if log.event_name.is_empty() {
+                    fields
+                        .get("event.name")
+                        .map(String::as_str)
+                        .unwrap_or_default()
+                } else {
+                    &log.event_name
+                };
+                issues::Source {
+                    project: id,
+                    trace: &trace,
+                    span: &span,
+                    resource: &res,
+                }
+                .log(&tx, ts, event, &body, &fields)?;
                 let n = log.severity_number as u8;
                 let label = if log.severity_text.is_empty() {
                     ["", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
@@ -153,13 +171,13 @@ fn logs(app: &App, id: &str, batch: ExportLogsServiceRequest) -> Result<()> {
                     Uuid::new_v4().to_string(),
                     id,
                     otel_time(ts),
-                    otel_id(&log.trace_id, 16),
-                    otel_id(&log.span_id, 8),
+                    trace,
+                    span,
                     log.flags as u8,
                     label,
                     n,
                     service,
-                    log.body.as_ref().map(text).unwrap_or_default(),
+                    body,
                     resource.schema_url,
                     res_json,
                     group.schema_url,

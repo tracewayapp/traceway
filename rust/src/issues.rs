@@ -1,0 +1,310 @@
+use super::*;
+use ingest::{attrs, otel_time};
+use opentelemetry_proto::tonic::trace::v1::Span;
+use std::collections::BTreeMap;
+type Fields = BTreeMap<String, String>;
+
+fn field<'a>(fields: &'a Fields, key: &str) -> &'a str {
+    fields.get(key).map(String::as_str).unwrap_or_default()
+}
+
+fn format_stack(fields: &Fields) -> String {
+    let ty = field(fields, "exception.type");
+    let message = field(fields, "exception.message");
+    let stack = field(fields, "exception.stacktrace");
+    let header = [ty, message]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(": ");
+    if stack.is_empty() {
+        if header.is_empty() {
+            "unknown exception".into()
+        } else {
+            header
+        }
+    } else if header.is_empty() || (!ty.is_empty() && stack.starts_with(ty)) {
+        stack.to_owned()
+    } else {
+        format!("{header}\n{stack}")
+    }
+}
+
+pub struct Source<'a> {
+    pub project: &'a str,
+    pub trace: &'a str,
+    pub span: &'a str,
+    pub resource: &'a Fields,
+}
+impl Source<'_> {
+    pub fn log(
+        &self,
+        db: &Connection,
+        ts: u64,
+        event: &str,
+        body: &str,
+        fields: &Fields,
+    ) -> Result<()> {
+        let stack = match event {
+            "exception" => format_stack(fields),
+            "traceway.message" => {
+                let text = if body.is_empty() {
+                    field(fields, "exception.message")
+                } else {
+                    body
+                };
+                if text.is_empty() {
+                    return Ok(());
+                }
+                text.to_owned()
+            }
+            _ => return Ok(()),
+        };
+        let mut stored = fields.clone();
+        for key in [
+            "event.name",
+            "exception.stacktrace",
+            "traceway.exception.id",
+        ] {
+            stored.remove(key);
+        }
+        self.write(
+            db,
+            Issue {
+                ts,
+                stack,
+                message: event == "traceway.message",
+                kind: None,
+                fields,
+                stored: &stored,
+            },
+        )
+    }
+
+    pub fn span_events(
+        &self,
+        db: &Connection,
+        span: &Span,
+        kind: &str,
+        fields: &Fields,
+    ) -> Result<()> {
+        let record = |ts, own: &Fields| {
+            self.write(
+                db,
+                Issue {
+                    ts,
+                    stack: format_stack(own),
+                    message: field(own, "traceway.is_message") == "true",
+                    kind: Some(kind),
+                    fields: own,
+                    stored: fields,
+                },
+            )
+        };
+        let mut found = false;
+        for event in span.events.iter().filter(|e| e.name == "exception") {
+            found = true;
+            record(event.time_unix_nano, &attrs(&event.attributes))?;
+        }
+        if !found
+            && span.attributes.iter().any(|a| {
+                matches!(
+                    a.key.as_str(),
+                    "exception.type" | "exception.message" | "exception.stacktrace"
+                )
+            })
+        {
+            let own = attrs(&span.attributes);
+            if [
+                "exception.type",
+                "exception.message",
+                "exception.stacktrace",
+            ]
+            .iter()
+            .any(|k| !field(&own, k).is_empty())
+            {
+                record(span.start_time_unix_nano, &own)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&self, db: &Connection, issue: Issue<'_>) -> Result<()> {
+        let Issue {
+            ts,
+            stack,
+            message,
+            kind,
+            fields,
+            stored,
+        } = issue;
+        let hash = fingerprint::hash(&stack, message);
+        let id = match Uuid::parse_str(field(fields, "traceway.exception.id")) {
+            Ok(id) => id,
+            Err(_) if kind.is_some() => Uuid::new_v4(),
+            Err(_) => Uuid::new_v5(
+                &Uuid::parse_str(self.project).map_err(internal)?,
+                format!("log|{ts}|{}|{}|{hash}", self.trace, self.span).as_bytes(),
+            ),
+        };
+        let session = [fields, stored, self.resource]
+            .iter()
+            .find_map(|f| Uuid::parse_str(field(f, "session.id")).ok())
+            .map(|v| v.to_string());
+        let recorded = if ts == 0 || ts > 4_294_967_295_000_000_000 {
+            now()
+        } else {
+            otel_time(ts)
+        };
+        db.prepare_cached("INSERT INTO exceptions_v2
+            (id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at,
+            attributes, app_version, server_name, is_message, session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
+            .execute(params![id.to_string(),self.project,self.trace,self.span,kind.unwrap_or_default(),hash,stack,recorded,json!(stored),field(self.resource,"service.version"),field(self.resource,"service.name"),message,session])?;
+        Ok(())
+    }
+}
+struct Issue<'a> {
+    ts: u64,
+    stack: String,
+    message: bool,
+    kind: Option<&'a str>,
+    fields: &'a Fields,
+    stored: &'a Fields,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Search {
+    from_date: String,
+    to_date: String,
+    search: String,
+    search_type: String,
+    order_by: String,
+    include_archived: bool,
+    pagination: groups::Page,
+    recorded_at: Option<DateTime<Utc>>,
+}
+
+const BASE: &str = "exception-stack-traces";
+
+pub fn read_path(path: &str) -> bool {
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        [BASE] | [BASE, "by-id", _] => true,
+        [BASE, hash] => !matches!(*hash, "archive" | "unarchive"),
+        _ => false,
+    }
+}
+
+fn occurrence(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    let mut row = json!({
+        "id":r.get::<_,String>("id")?, "projectId":r.get::<_,String>("project_id")?,
+        "traceId":r.get::<_,String>("trace_id")?, "spanId":r.get::<_,String>("span_id")?,
+        "traceType":r.get::<_,String>("trace_type")?, "exceptionHash":r.get::<_,String>("exception_hash")?,
+        "stackTrace":r.get::<_,String>("stack_trace")?, "recordedAt":display_date(r.get("recorded_at")?),
+        "attributes":r.get::<_,Value>("attributes")?, "appVersion":r.get::<_,String>("app_version")?,
+        "serverName":r.get::<_,String>("server_name")?, "isMessage":r.get::<_,bool>("is_message")?
+    });
+    if let Some(session) = r.get::<_, Option<String>>("session_id")? {
+        row["sessionId"] = json!(session)
+    }
+    Ok(row)
+}
+
+pub fn read(app: &App, c: &Call, project: &str) -> Result {
+    let q: Search = parse(&c.body)?;
+    let db = app.store()?;
+    let missing = || err(404, "Exception not found");
+    if let Some(id) = c.path.strip_prefix("exception-stack-traces/by-id/") {
+        let id = Uuid::parse_str(id).map_err(|_| err(400, "Invalid exception id"))?;
+        let item = db
+            .query_row(
+                "SELECT * FROM exceptions_v2 WHERE project_id=? AND id=?
+            ORDER BY recorded_at=? DESC LIMIT 1",
+                params![project, id.to_string(), q.recorded_at.map(stamp)],
+                occurrence,
+            )
+            .optional()?
+            .ok_or_else(missing)?;
+        let mut reply = json!({"exception":item});
+        if let Some(session) = item.get("sessionId") {
+            reply["sessionId"] = session.clone();
+        }
+        return Ok(reply);
+    }
+    let offset = q.pagination.offset()?;
+    let size = q.pagination.page_size;
+    if let Some(hash) = c.path.strip_prefix("exception-stack-traces/") {
+        let group=db.query_row("SELECT stack_trace, MAX(recorded_at), MIN(recorded_at), COUNT(*)
+            FROM exceptions_v2 WHERE project_id=? AND exception_hash=? GROUP BY exception_hash",
+            [project,hash], |r| Ok(json!({"exceptionHash":hash,"stackTrace":r.get::<_,String>(0)?,
+            "lastSeen":display_date(r.get(1)?),"firstSeen":display_date(r.get(2)?),"count":r.get::<_,usize>(3)?})))
+            .optional()?.ok_or_else(missing)?;
+        let rows=db.prepare_cached("SELECT * FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT ? OFFSET ?")?
+            .query_map(params![project,hash,size,offset],occurrence)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let total = group["count"].as_u64().unwrap() as usize;
+        return Ok(
+            json!({"group":group,"occurrences":rows,"pagination":q.pagination.response(total)}),
+        );
+    }
+    let from = stamp(date(&q.from_date)?);
+    let to = stamp(date(&q.to_date)?);
+    let column = match q.order_by.trim_end_matches("_asc") {
+        "last_seen" => "last_seen",
+        "first_seen" => "first_seen",
+        _ => "n",
+    };
+    let direction = if q.order_by.ends_with("_asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    let kind = match q.search_type.as_str() {
+        "messages" => Some(true),
+        "issues" => Some(false),
+        _ => None,
+    };
+    let grouped = "FROM exceptions_v2 e
+        WHERE project_id=?1 AND recorded_at BETWEEN ?2 AND ?3
+          AND (?4='' OR instr(lower(stack_trace),lower(?4))>0)
+          AND (?5 IS NULL OR is_message=?5) GROUP BY exception_hash
+        HAVING ?6 OR MAX(recorded_at)>COALESCE((SELECT MAX(a.archived_at) FROM archived_exceptions a
+            WHERE a.project_id=?1 AND a.exception_hash=e.exception_hash),'')";
+    let total: usize = db.query_row(
+        &format!("SELECT COUNT(*) FROM (SELECT 1 {grouped})"),
+        params![project, from, to, q.search, kind, q.include_archived],
+        |r| r.get(0),
+    )?;
+    let sql=format!("SELECT exception_hash,stack_trace,MIN(recorded_at) AS first_seen,MAX(recorded_at) AS last_seen,COUNT(*) AS n
+        {grouped} ORDER BY {column} {direction}, exception_hash LIMIT ?7 OFFSET ?8");
+    let mut stmt = db.prepare_cached(&sql)?;
+    let mut rows = stmt.query(params![
+        project,
+        from,
+        to,
+        q.search,
+        kind,
+        q.include_archived,
+        size,
+        offset
+    ])?;
+    let end = Utc::now();
+    let start = stamp(end - chrono::Duration::days(1));
+    let end = stamp(end);
+    let mut trend=db.prepare_cached("SELECT substr(recorded_at,1,13) AS hour,COUNT(*) FROM exceptions_v2
+        WHERE project_id=? AND exception_hash=? AND recorded_at BETWEEN ? AND ? GROUP BY hour ORDER BY hour")?;
+    let mut data = Vec::new();
+    while let Some(row) = rows.next()? {
+        let hash: String = row.get(0)?;
+        let points=trend.query_map([project,&hash,&start,&end],|r|Ok(json!({
+            "timestamp":format!("{}:00:00Z",r.get::<_,String>(0)?),"count":r.get::<_,u64>(1)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut item = json!({"exceptionHash":hash,"stackTrace":row.get::<_,String>(1)?,
+            "firstSeen":display_date(row.get(2)?),"lastSeen":display_date(row.get(3)?),
+            "count":row.get::<_,u64>(4)?});
+        if !points.is_empty() {
+            item["hourlyTrend"] = json!(points);
+        }
+        data.push(item);
+    }
+    Ok(json!({"data":data,"pagination":q.pagination.response(total)}))
+}

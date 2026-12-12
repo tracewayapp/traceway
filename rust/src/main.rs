@@ -1,8 +1,10 @@
 mod account;
 mod auth;
 mod filters;
+mod fingerprint;
 mod groups;
 mod ingest;
+mod issues;
 mod logs;
 mod metrics;
 mod spans;
@@ -168,7 +170,10 @@ impl Call {
                         account::preferences(app, self, user.id)?
                     }
                     ("PUT", p)
-                        if p.starts_with("organizations/") && p.ends_with("/agent-access") =>
+                        if matches!(
+                            p.split('/').collect::<Vec<_>>().as_slice(),
+                            ["organizations", _, "agent-access"]
+                        ) =>
                     {
                         account::agent_access(app, self, user.id)?
                     }
@@ -183,6 +188,9 @@ impl Call {
                             }
                             ("PUT" | "DELETE", p) if p.starts_with("saved-filters/") => {
                                 filters::handle(app, self, &project, user.id)?
+                            }
+                            ("POST", p) if issues::read_path(p) => {
+                                issues::read(app, self, &project.id)?
                             }
                             ("POST", "spans/search") => spans::search(app, self, &project)?,
                             ("GET", path) if path.starts_with("spans/traces/") => {

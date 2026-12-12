@@ -52,6 +52,28 @@ class Symbols(unittest.TestCase):
         self.send()
         self.verify(1)
 
+    def test_replay(self):
+        from issues import batch, ID, PATH
+        self.upload("renamed.js")
+        stack="Error: boom\n    at anonymous (https://site.test/assets/bundle.js?v=3:1:11)"
+        session="541cce93-0d44-41c4-8bf5-fef5c0042b8a"
+        segments=[dict(sessionId=session,segmentIndex=i,exceptionId=ID,
+                       events=[dict(type=3,timestamp=(AT+i)*1000)],
+                       logs=[dict(level=level,message=stack)]) for i,level in [(3,"warn"),(1,"ERROR")]]
+        self.c.call("POST","recordings",dict(segments=segments,debugIds={"bundle.js":DEBUG}),token=self.c.ingest)
+        self.c.call("POST","otel/v1/logs",batch(),token=self.c.ingest)
+        def detail(key):
+            return self.c.call("POST",PATH+"/"+key,{**WINDOW,**PAGE},scoped=True)
+        for _ in range(60):
+            item=detail("by-id/"+ID)
+            if len(item.get("sessionRecording",{}).get("events",[]))==2:
+                break
+            time.sleep(.1)
+        clip=item["sessionRecording"]
+        self.assertEqual([x["message"] for x in clip["logs"]],[RESOLVED,stack])
+        self.assertEqual([x["timestamp"] for x in clip["events"]],[(AT+1)*1000,(AT+3)*1000])
+        self.assertEqual(detail(item["exception"]["exceptionHash"])["sessionRecording"],clip)
+
     def test_otel_filename_fallback(self):
         self.upload("bundle.js")
         payload = logs(1)

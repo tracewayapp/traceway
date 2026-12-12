@@ -162,6 +162,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    executor: monitor::Executor,
     client_metrics: Mutex<client_metrics::Pipeline>,
     client_flush: Mutex<()>,
     client_slots: Arc<tokio::sync::Semaphore>,
@@ -961,7 +962,26 @@ async fn main() -> anyhow::Result<()> {
     );
     #[cfg(not(feature = "pgch"))]
     let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
-    let port = env::var("PORTS").unwrap_or("8082".into()).parse::<u16>()?;
+    let ports = env::var("PORTS")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("80,8082".into());
+    let mut listeners = vec![];
+    for value in ports.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let Ok(port) = value.parse::<u16>() else {
+            eprintln!("WARNING: invalid port {value}");
+            continue;
+        };
+        match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => listeners.push(listener),
+            Err(e) => eprintln!("WARNING: not listening on :{port}: {e}"),
+        }
+    }
+    anyhow::ensure!(
+        !listeners.is_empty(),
+        "could not listen on any port in PORTS"
+    );
+    let port = listeners[0].local_addr()?.port();
     let expected = if cfg!(feature = "pgch") {
         "postgres"
     } else {
@@ -978,6 +998,7 @@ async fn main() -> anyhow::Result<()> {
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
     let app = App {
+        executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
         client_flush: Mutex::default(),
         client_slots: Arc::new(tokio::sync::Semaphore::new(
@@ -1047,17 +1068,34 @@ async fn main() -> anyhow::Result<()> {
         .fallback(handle)
         .layer(axum::extract::DefaultBodyLimit::max(250 << 20))
         .with_state(app.clone());
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async {
-        let mut term =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-        tokio::select! { _=term.recv()=>{},_=tokio::signal::ctrl_c()=>{} }
-    })
-    .await?;
+    let mut servers = tokio::task::JoinSet::new();
+    let (shutdown, stop) = tokio::sync::watch::channel(false);
+    for listener in listeners {
+        let service = router
+            .clone()
+            .into_make_service_with_connect_info::<SocketAddr>();
+        let mut stop = stop.clone();
+        servers.spawn(async move {
+            axum::serve(listener, service)
+                .with_graceful_shutdown(async move {
+                    let _ = stop.changed().await;
+                })
+                .await
+        });
+    }
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        _=term.recv()=>{},
+        _=tokio::signal::ctrl_c()=>{},
+        Some(result)=servers.join_next()=>{result??;}
+    }
+    let _ = shutdown.send(true);
+    let worker = app.clone();
+    let handoff = tokio::task::spawn_blocking(move || worker.executor.stop(&worker));
+    let _ = tokio::time::timeout(Duration::from_secs(5), servers.join_all()).await;
+    if let Err(e) = handoff.await? {
+        eprintln!("monitor handoff failed: {e:?}")
+    }
     tokio::task::spawn_blocking(move || client_metrics::flush(&app))
         .await?
         .map_err(|_| anyhow::anyhow!("could not flush client metrics during shutdown"))?;

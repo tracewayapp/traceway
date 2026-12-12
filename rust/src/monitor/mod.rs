@@ -13,8 +13,10 @@ mod network;
 pub mod paging;
 pub(crate) mod rules;
 pub use events::Events;
+mod lifecycle;
 pub mod runner;
 mod worker;
+pub use lifecycle::Executor;
 pub use worker::start;
 
 const CHECKS: &str = "synthetics/checks";
@@ -179,11 +181,11 @@ fn save_check(
         db.execute("UPDATE synthetic_checks SET name=?,enabled=?,interval_seconds=?,timeout_seconds=?,config=?,failure_threshold=?,updated_at=? WHERE id=? AND project_id=?",params![name,enabled,interval,timeout,config,threshold,at,id,project])?;
         if !enabled && old["enabled"] == true {
             db.execute(
-                "DELETE FROM check_runs WHERE check_id=? AND status='queued'",
+                "DELETE FROM check_runs WHERE check_id=? AND status='queued' AND claimed_by=''",
                 [id],
             )?;
             db.execute(
-                "UPDATE check_runs SET expires_at=? WHERE check_id=?",
+                "UPDATE check_runs SET expires_at=created_at,status='claimed',claimed_at=coalesce(claimed_at,?) WHERE check_id=? AND claimed_by<>''",
                 params![at, id],
             )?;
         }

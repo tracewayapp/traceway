@@ -14,6 +14,10 @@ pub fn active() -> bool {
 }
 
 pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !remote() || env::var("SYNTHETICS_RUNNER_SECRET").is_ok_and(|s| !s.is_empty()),
+        "remote browser checks require SYNTHETICS_RUNNER_SECRET"
+    );
     if !embedded() {
         return Ok(());
     }
@@ -33,9 +37,11 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
         let app = Arc::downgrade(app);
         let harness = harness.clone();
         std::thread::spawn(move || {
-            let owner = format!("embedded:{}", Uuid::new_v4());
             while let Some(app) = app.upgrade() {
-                match run_next(&app, &owner, &harness) {
+                if app.executor.stopped() {
+                    break;
+                }
+                match run_next(&app, &app.executor.owner, &harness) {
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(e) => eprintln!("browser check failed: {e:?}"),
@@ -47,6 +53,9 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
     Ok(())
 }
 fn run_next(app: &App, owner: &str, harness: &traceway_rust::browser::Harness) -> Result<bool> {
+    let Some(_attempt) = app.executor.enter() else {
+        return Ok(false);
+    };
     let Some(job) = claim(app, owner, 1)?.pop() else {
         return Ok(false);
     };
@@ -78,6 +87,9 @@ pub fn authorize(token: &str) -> Result<()> {
 }
 fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Value>> {
     let mut db = app.db()?;
+    if app.executor.stopped() {
+        return Ok(vec![]);
+    }
     let tx = db.transaction()?;
     let at = now();
     let candidates=tx.prepare("SELECT r.id,c.id,c.timeout_seconds,c.config FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=true AND r.expires_at>? AND r.check_type='browser' ORDER BY r.scheduled_for,r.id LIMIT ?")?
@@ -85,7 +97,7 @@ fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Value>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut jobs = vec![];
     for (run, id, timeout, cfg) in candidates {
-        if tx.execute("UPDATE check_runs SET status='claimed',claimed_by=?,claimed_at=?,expires_at=CASE WHEN ? THEN created_at ELSE expires_at END WHERE id=? AND status='queued'",params![owner,at,owner.starts_with("embedded:"),run])?==1{
+        if tx.execute("UPDATE check_runs SET status='claimed',claimed_by=?,claimed_at=?,expires_at=CASE WHEN ? THEN created_at ELSE expires_at END WHERE id=? AND status='queued' AND expires_at>? AND EXISTS(SELECT 1 FROM synthetic_checks WHERE id=check_runs.check_id AND enabled=true)",params![owner,at,owner.starts_with("embedded:"),run,at])?==1{
             jobs.push(json!({"runId":run,"checkId":id,"timeoutSeconds":timeout,"script":cfg["script"],"env":cfg["env"]}));
         }
     }

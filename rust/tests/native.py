@@ -1,0 +1,108 @@
+"""Private regression fixtures for legacy clients."""
+from contextlib import closing
+import gzip
+import hashlib
+import json
+import sqlite3
+import statistics
+import sys
+import time
+import unittest
+from uuid import UUID
+
+from server import AT, PAGE, WINDOW, fresh, iso
+
+ROOT, CHILD, LEAF, SESSION = [str(UUID(int=n)) for n in (33, 34, 35, 36)]
+HEX = UUID(ROOT).hex
+
+
+def frame():
+    return dict(serverName="api", appVersion="v2", collectionFrames=[dict(
+        traces=[dict(id=ROOT, endpoint="GET /orders", recordedAt=iso(AT), duration=50000000,
+                     statusCode=500, bodySize=312, clientIP="192.0.2.1",
+                     attributes={"customer":"north"}, spans=[
+                         dict(id=CHILD, name="db", startTime=iso(AT), duration=20000000),
+                         dict(id=LEAF, parentSpanId=CHILD, name="find", startTime=iso(AT),
+                              duration=10000000), None]),
+                dict(endpoint="cleanup", isTask=True, duration=10000000, recordedAt=iso(AT)),
+                dict(endpoint="GET /missing", statusCode=404, recordedAt=iso(AT)), None],
+        stackTraces=[dict(stackTrace="Error: failed", recordedAt=iso(AT), traceId=ROOT,
+                          sessionId=SESSION, attributes={"user":"test"})],
+        metrics=[dict(name="orders", value=42, recordedAt=iso(AT), tags={"server_name":"wrong"})],
+        sessions=[dict(id=SESSION, startedAt=iso(AT), endedAt=iso(AT+15), clientIP="192.0.2.42")])])
+
+
+class Native(unittest.TestCase):
+    def setUp(self):
+        self.c = self.enterContext(fresh())
+        self.c.register()
+
+    def post(self, path, **extra):
+        return self.c.call("POST", path, {**PAGE,**WINDOW,**extra}, scoped=True)
+
+    def send(self, data, status=200):
+        return self.c.call("POST", "report", data, token=self.c.ingest, status=status)
+
+    def test_ingest(self):
+        raw = gzip.compress(json.dumps(frame()).encode())
+        self.assertEqual(self.c.call("POST", "report", raw, headers={"Content-Encoding":"gzip"},
+                                     token=self.c.ingest), {})
+        self.assertEqual({e["endpoint"] for e in self.post("endpoints/grouped")["data"]},
+                         {"GET /orders", "UNMATCHED"})
+        self.assertEqual(self.post("tasks/grouped")["data"][0]["taskName"], "cleanup")
+        spans = {s["name"]:s for s in self.post("spans/search",traceId=HEX)["data"]}
+        self.assertEqual(spans["GET /orders"]["statusCode"], 2)
+        self.assertEqual(spans["db"]["parentSpanId"], HEX)
+        self.assertEqual(spans["find"]["parentSpanId"], UUID(CHILD).hex)
+        raw = self.c.call("GET", f"otel/spans/{HEX}/{HEX}?at={iso(AT)}", scoped=True)
+        self.assertIn(b"traceway.native.span_id", raw)
+        self.assertIn(hashlib.sha256(b"traceway.native.span-id.v1:"+UUID(ROOT).bytes).digest()[:8],raw)
+        entry, = self.post("exception-stack-traces")["data"]
+        events = self.post("exception-stack-traces/" + entry["exceptionHash"])
+        issue, = events["occurrences"]
+        self.assertEqual((issue["traceId"],issue["spanId"],issue["traceType"]),(HEX,HEX,"endpoint"))
+        body = {"from":WINDOW["fromDate"],"to":WINDOW["toDate"],"wholeRange":True,
+                "queries":[dict(name="orders", groupBy="server_name", aggregation="sum")]}
+        response = self.c.call("POST","metrics/query",body,scoped=True)
+        self.assertEqual(response["results"][0]["series"]["api"][0]["value"],42)
+
+    def test_session(self):
+        self.send(frame())
+        self.send(dict(collectionFrames=[dict(sessions=[dict(id=SESSION,startedAt=iso(AT))])]))
+        other = self.c.call("POST","projects",dict(name="Second",framework="gin"),scoped=True,status=201)
+        self.c.call("POST","report",dict(collectionFrames=[dict(sessions=[
+            dict(id=SESSION,startedAt=iso(AT),endedAt=iso(AT+30))])]),token=other["token"])
+        with closing(sqlite3.connect(self.c.directory/"traceway_telemetry.db")) as db:
+            row, = db.execute("SELECT project_id,duration,client_ip FROM sessions WHERE id=?",(SESSION,))
+        self.assertEqual(row,(self.c.project,15000000000,"127.0.0.1"))
+
+    def test_boundaries(self):
+        self.c.call("POST", "report", {}, token=self.c.token, status=401)
+        self.send({"metrics":[{}]})
+        for item in [None,dict(stackTraces=[None]),dict(sessions=[None]),
+                     dict(traces=[dict(recordedAt="not a date")])]:
+            self.send(dict(collectionFrames=[frame()["collectionFrames"][0],item]),400)
+        self.assertEqual(self.post("spans/search")["pagination"]["total"],0)
+        trace = dict(id=ROOT,endpoint="GET /health",statusCode=200,recordedAt=iso(AT))
+        self.send(dict(collectionFrames=[dict(traces=[trace])]))
+        self.assertEqual(self.post("spans/search")["pagination"]["total"],0)
+        self.send(dict(collectionFrames=[dict(traces=[trace]),dict(stackTraces=[
+            dict(traceId=ROOT,stackTrace="oops",recordedAt=iso(AT))])]))
+        self.assertEqual(self.post("spans/search")["pagination"]["total"],1)
+
+    def bench(self):
+        raw = gzip.compress(json.dumps(frame()).encode())
+        samples = []
+        for _ in range(110):
+            start = time.perf_counter_ns()
+            self.c.call("POST","report",raw,headers={"Content-Encoding":"gzip"},token=self.c.ingest)
+            samples.append((time.perf_counter_ns()-start)/1000)
+        self.assertEqual(self.post("tasks/grouped")["data"][0]["count"],110)
+        print(statistics.median(samples[10:]),sorted(samples[10:])[94])
+
+
+if __name__ == "__main__":
+    if "--bench" in sys.argv:
+        Native("bench").debug()
+    else:
+        unittest.main()

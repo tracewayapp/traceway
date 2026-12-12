@@ -121,3 +121,7 @@ At `d7abee6dc` I repeated the HTTP and CLI workloads above in three alternating 
 | CLI version | 1858.5 | 2903.5 | 551.3 | 1578.7 |
 | CLI projects list | 2350.9 | 2570.8 | 872.2 | 966.0 |
 | CLI logs query --fields body | 2710.5 | 3849.2 | 1002.6 | 1075.3 |
+
+## Legacy clients
+
+`python3 tests/native.py --bench` submits the gzip fixture, discards ten warmups and measures 100 mixed reports per run. It verifies all 110 task rows through the grouped API. Three Go runs gave median/p95 of 845.2/1363.8 µs per request.

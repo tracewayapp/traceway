@@ -75,17 +75,19 @@ class Client:
 
 
 @contextmanager
-def serve(binary, directory, secret):
+def serve(binary, directory, secret, *, settings=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     env = dict(PATH=os.environ["PATH"], PORTS=str(port), JWT_SECRET=secret,
                APP_BASE_URL=f"http://127.0.0.1:{port}", SQLITE_PATH=str(directory / "traceway.db"))
+    env.update(settings or {})
     with tempfile.TemporaryFile() as output:
         p = subprocess.Popen([str(Path(binary).resolve())], env=env, cwd=directory,
                              stdout=output, stderr=subprocess.STDOUT)
         c = Client(port)
         c.directory = directory
+        c.pid = p.pid
         try:
             for _ in range(300):
                 if p.poll() is not None:

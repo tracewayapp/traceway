@@ -1,5 +1,6 @@
 mod args;
 mod issues;
+mod operations;
 mod session;
 use args::*;
 use chrono::Utc;
@@ -72,6 +73,9 @@ fn confirm(args: &Args, prompt: String) -> Result<()> {
     Ok(())
 }
 fn execute<const WRITE: bool>(args: &Args) -> Result {
+    if let Cmd::Operation(op) = &args.cmd {
+        return op.run::<WRITE>(args);
+    }
     if matches!(args.cmd, Cmd::Version) {
         return Ok(json!({"version":"dev"}));
     }
@@ -358,7 +362,7 @@ fn render(mut result: Value, args: &Args) {
 }
 pub fn run<const WRITE: bool>() {
     let name = if WRITE { "traceway-write" } else { "traceway" };
-    let mut cmd = Args::command().name(name).bin_name(name);
+    let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
     if !WRITE {
         cmd = cmd
             .mut_subcommand("exceptions", |sub| {

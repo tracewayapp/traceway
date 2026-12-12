@@ -20,6 +20,8 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    #[command(flatten)]
+    Operation(operations::Invocation),
     Login(Login),
     Logout,
     Version,

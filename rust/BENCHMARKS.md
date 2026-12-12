@@ -135,3 +135,5 @@ With three points and three log lines, the two range queries in tests/queries.py
 The Rust source map fixture verified all 110 grouped reports at 186.9/241.0 µs median/p95 using the same ten warmups and tiny fixture as Go.
 
 Listing one paused monitor in Rust took 91.2/112.3 µs median/p95 using tests/monitors.py --bench. Probe execution and delivery run in separate background threads.
+
+The Rust offline channels validate invocation measured 606.9/768.9 µs median/p95 after ten warmups with 100 fresh CLI processes reading the same document from stdin. Concurrent load varied between the Go and Rust CLI runs.

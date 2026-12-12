@@ -49,12 +49,33 @@ fn send(
     query: &[(&str, &str)],
     body: Option<&Value>,
 ) -> Result {
+    send_method(
+        client,
+        url,
+        path,
+        token,
+        query,
+        body,
+        if body.is_some() { "POST" } else { "GET" },
+    )
+}
+fn send_method(
+    client: &Client,
+    url: &str,
+    path: &str,
+    token: &str,
+    query: &[(&str, &str)],
+    body: Option<&Value>,
+    method: &str,
+) -> Result {
     let endpoint = format!("{}/api/{path}", url.trim_end_matches('/'));
-    let mut req = if let Some(body) = body {
-        client.post(endpoint).json(body)
-    } else {
-        client.get(endpoint)
-    };
+    let mut req = client.request(
+        method.parse().map_err(|_| usage("Invalid HTTP method"))?,
+        endpoint,
+    );
+    if let Some(data) = body {
+        req = req.json(data);
+    }
     if !token.is_empty() {
         req = req.bearer_auth(token)
     }
@@ -304,15 +325,30 @@ impl Session {
         )))
     }
     pub fn request(&mut self, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result {
+        self.method(
+            if body.is_some() { "POST" } else { "GET" },
+            path,
+            query,
+            body,
+        )
+    }
+    pub fn method(
+        &mut self,
+        method: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result {
         self.require()?;
         let call = |s: &Self| {
-            send(
+            send_method(
                 &s.client,
                 s.url(),
                 path,
                 s.state()["jwt"].as_str().unwrap_or_default(),
                 query,
                 body.as_ref(),
+                method,
             )
         };
         let result = call(self);

@@ -48,14 +48,14 @@ class Objects(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    with ThreadingHTTPServer(('127.0.0.1',0),Objects) as s:
+    with ThreadingHTTPServer(('127.0.0.2',0),Objects) as s:
         s.objects={}
         s.requests=[]
         s.invalid=False
         threading.Thread(target=s.serve_forever,args=(.01,),daemon=True).start()
         os.environ['TEST_DATABASES']=json.dumps(dict(PROFILE_ARCHIVE_RAW='true',STORAGE_TYPE='s3',S3_BUCKET='artifacts',
                 S3_REGION='us-east-1',S3_ACCESS_KEY='local-fixture',S3_SECRET_KEY='synthetic-secret',
-                S3_ENDPOINT=f'http://127.0.0.1:{s.server_port}'))
+                S3_ENDPOINT=f'http://127.0.0.2:{s.server_port}'))
         cases=['symbols.Symbols.test_debug_id_and_rotation','status_pages.Status.test_history',
                'ai.Calls.test_grouping','details.Details.test_sessions','dwarf.Dwarf.test_ios',
                'runner.Runner.test_remote','profiles.Profiles.test_ingest']

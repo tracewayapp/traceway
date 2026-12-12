@@ -16,7 +16,7 @@ Reference commit `f11723ebc`, default Go build. Each test starts with empty file
 | Metrics | Three OTLP gauge points 0, 1, 2 give mean 1, min 0, max 2, sum 3, count 3, last 2. Whole-range timestamp is the lower bound. Count uses unit count. Grouping and discovery expose room and server_name. | Missing tag match gives an empty series map. Unknown aggregation, missing name, reversed dates, over 50 queries or over 20 filters give 422. |
 | Restart | Existing JWT, language, password and six log rows survive a process restart with the same signing key and files. | Tests switch binaries only after stopping the writer. Never run two instances over the same files. |
 
-These observations cover the scenarios in tests/contract.py. They do not establish parity for the rest of the server. In particular, account recovery, SSO, multi-user roles, browser-specific event promotion, alerts, concurrent writes, large databases and the non-SQLite storage engines require additional tests.
+These observations cover the scenarios in tests/contract.py. They do not establish parity for the rest of the server. In particular, account recovery, SSO, concurrent membership changes, browser-specific event promotion, alerts, concurrent writes, large databases and the non-SQLite storage engines require additional tests.
 
 ## CLI and agent access
 
@@ -55,3 +55,9 @@ Creating a token with an agent requires write scope, a selected project and orga
 `tests/traces.py` reads one stored span as an OTLP export. The original debug IDs survive there, adjacent spans stay out, and re-exporting the gzip-compressed protobuf into another project preserves its bytes for this fixture. An uppercase trace ID resolves. Missing time and malformed span IDs give 400. A different project or a time anchor over 24 hours away gives 404. Chronological order puts an exact second before a later fractional timestamp within that second.
 
 The restart test uses six log rows, four accepted spans, a message/exception batch and three metric points. The next process reuses the dashboard JWT, password, language, PAT and refresh family, searches the spans, finds the issue by UUID and sums the metric. Both restart directions use disposable databases.
+
+## Members, overrides and agent activity
+
+`tests/members.py` adds a second account to a disposable database. Read-only members see masked project tokens. A project-level user override restores the token but leaves organization-level project creation forbidden. Promotion to admin makes stored overrides inert. Demotion reactivates them. Setting an override on an admin returns 422. Clearing it restores the organization role. A role outside the allowed set returns 400, an owner cannot be demoted, and a missing member returns 404.
+
+Organization activity includes successful agent writes and writes denied by opt-in. It lists the latest first, caps pageSize at 100 and returns the credential reference and name. An agent and a regular read-only member both get 403 on this route. The CLI member list requires an explicit positive organization ID and admin rights.

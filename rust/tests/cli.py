@@ -87,6 +87,14 @@ class Cli(unittest.TestCase):
         item = self.cli("exceptions", "occurrence", ID, "--recorded-at", iso(AT + 1))
         self.assertEqual(item["exception"]["exceptionHash"], HASH)
 
+    def test_members(self):
+        self.login()
+        self.cli("projects", "use", self.c.project)
+        self.cli("organization-members", "list", code=2)
+        owner, = self.cli("organization-members", "list", "--organization", str(self.org))
+        self.assertEqual(owner["role"], "owner")
+        self.cli("organization-members", "list", "--organization", "998", code=4)
+
     def test_endpoints(self):
         from traces import batch
         self.c.call("POST","otel/v1/traces",batch(),token=self.c.ingest)

@@ -7,6 +7,7 @@ pub(super) struct Line {
     at: i64,
     body: String,
     value: f64,
+    metadata: Labels,
 }
 
 fn add(labels: &mut Labels, data: String) -> Result<()> {
@@ -89,6 +90,7 @@ pub(super) fn read(
             labels,
             body,
             value: 1.,
+            metadata: Labels::new(),
         });
     }
     Ok(lines)
@@ -302,6 +304,7 @@ pub(super) fn streams(
     start: i64,
     end: i64,
     params: &Query,
+    categorize: bool,
 ) -> Result {
     let (select, pipe) = split_selector(q.trim())?;
     let selector = selector(select)?;
@@ -313,6 +316,16 @@ pub(super) fn streams(
     }
     let mut lines = read(db, id, start, end)?;
     lines.retain(|l| matches(&selector, &l.labels));
+    if categorize {
+        for line in &mut lines {
+            line.metadata = line
+                .labels
+                .iter()
+                .filter(|(k, _)| !line.stream.contains_key(*k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+        }
+    }
     pipeline(&mut lines, pipe, false)?;
     match get(params, "direction").to_lowercase().as_str() {
         "forward" => {}
@@ -321,16 +334,37 @@ pub(super) fn streams(
     }
     let mut streams = BTreeMap::<Labels, Vec<Value>>::new();
     for line in lines.into_iter().take(limit) {
-        streams
-            .entry(line.labels)
-            .or_default()
-            .push(json!([line.at.to_string(), line.body]));
+        if categorize {
+            let mut parsed = line.labels;
+            parsed.retain(|k, _| !line.stream.contains_key(k) && !line.metadata.contains_key(k));
+            let mut extra = json!({});
+            if !line.metadata.is_empty() {
+                extra["structuredMetadata"] = json!(line.metadata)
+            }
+            if !parsed.is_empty() {
+                extra["parsed"] = json!(parsed)
+            }
+            streams.entry(line.stream).or_default().push(json!([
+                line.at.to_string(),
+                line.body,
+                extra
+            ]));
+        } else {
+            streams
+                .entry(line.labels)
+                .or_default()
+                .push(json!([line.at.to_string(), line.body]));
+        }
     }
     let result = streams
         .into_iter()
         .map(|(stream, values)| json!({"stream":stream,"values":values}))
         .collect::<Vec<_>>();
-    Ok(json!({"resultType":"streams","result":result}))
+    let mut data = json!({"resultType":"streams","result":result});
+    if categorize {
+        data["encodingFlags"] = json!(["categorize-labels"])
+    }
+    Ok(data)
 }
 
 pub(super) fn metric(

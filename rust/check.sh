@@ -41,6 +41,9 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     done
 done
 unset TEST_ROUTE_FILE
+for cli in traceway traceway-write; do
+    CLI="$release/$cli" SERVER="$release/traceway-rust" python3 tests/cli_logql.py
+done
 SERVER="$release/traceway-rust" python3 tests/queries.py Queries.test_logql Queries.test_logql_pipelines
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence

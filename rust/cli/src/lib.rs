@@ -151,6 +151,15 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                 Cmd::Logs {
                     action: LogCmd::Query(q),
                 } => {
+                    if let Some(form) = q.logql()? {
+                        let encoded: String =
+                            url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
+                        return session.request(
+                            &format!("loki/{encoded}/loki/api/v1/query_range"),
+                            &[],
+                            Some(form),
+                        );
+                    }
                     let mut page = session.request("logs", &project, Some(q.body()?))?;
                     if let Some(rows) = page["data"].as_array_mut() {
                         for row in rows {
@@ -310,6 +319,34 @@ fn render(mut result: Value, args: &Args) {
         });
     match mode {
         "yaml" => print!("{}", serde_yaml::to_string(&result).unwrap()),
+        "table" if result["data"]["resultType"] == "streams" => {
+            let mut lines = vec![];
+            for group in result["data"]["result"].as_array().into_iter().flatten() {
+                let service = group["stream"]["service_name"].as_str().unwrap_or_default();
+                for entry in group["values"].as_array().into_iter().flatten() {
+                    let Some(ns) = entry[0].as_str().and_then(|s| s.parse::<i64>().ok()) else {
+                        continue;
+                    };
+                    let level = entry[2]["structuredMetadata"]["detected_level"]
+                        .as_str()
+                        .unwrap_or_default();
+                    lines.push((ns, level, service, entry[1].as_str().unwrap_or_default()));
+                }
+            }
+            lines.sort_by_key(|row| row.0);
+            if let Cmd::Logs {
+                action: LogCmd::Query(q),
+            } = &args.cmd
+                && q.newest_first()
+            {
+                lines.reverse()
+            }
+            println!("TIMESTAMP\tLEVEL\tSERVICE\tLINE");
+            for (ns, level, service, text) in lines {
+                let ts = chrono::DateTime::from_timestamp_nanos(ns).format("%Y-%m-%d %H:%M:%S%.3f");
+                println!("{ts}\t{level}\t{service}\t{text}");
+            }
+        }
         "table" => {
             let items = if result.is_array() {
                 &result

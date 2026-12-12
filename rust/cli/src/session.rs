@@ -74,7 +74,12 @@ fn send_method(
         endpoint,
     );
     if let Some(data) = body {
-        req = req.json(data);
+        req = if path.starts_with("loki/") {
+            req.header("X-Loki-Response-Encoding-Flags", "categorize-labels")
+                .form(data)
+        } else {
+            req.json(data)
+        };
     }
     if !token.is_empty() {
         req = req.bearer_auth(token)

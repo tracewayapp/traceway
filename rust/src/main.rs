@@ -185,6 +185,7 @@ struct Call {
     gzip: bool,
     protobuf: bool,
     form: bool,
+    categorize: bool,
 }
 impl Call {
     fn run(&self, app: &App) -> Result<Response> {
@@ -432,6 +433,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         gzip: header("content-encoding").eq_ignore_ascii_case("gzip"),
         protobuf: content.contains("application/x-protobuf")
             || content.contains("application/protobuf"),
+        categorize: header("x-loki-response-encoding-flags")
+            .split(',')
+            .any(|s| s.trim() == "categorize-labels"),
         form: content.starts_with("application/x-www-form-urlencoded"),
     };
     if matches!(path, "auth/token" | "auth/device/token")

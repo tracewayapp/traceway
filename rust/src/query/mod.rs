@@ -264,7 +264,15 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
                 "log queries are not supported as an instant query type, please change your query to a range query type",
             ));
         }
-        return success(loki::streams(&db, project, query, start, end, &q)?);
+        return success(loki::streams(
+            &db,
+            project,
+            query,
+            start,
+            end,
+            &q,
+            c.categorize,
+        )?);
     }
     let step = if instant {
         1

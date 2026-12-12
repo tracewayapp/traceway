@@ -1,5 +1,6 @@
 """The local logql CLI and server branches are the supplemental references."""
 import unittest
+import os
 import cli
 
 
@@ -8,7 +9,11 @@ class LogQL(unittest.TestCase):
         c = cli.Cli("test_queries")
         c.setUp()
         self.addCleanup(c.doCleanups)
-        c.login()
+        if os.environ["CLI"].endswith("traceway-write"):
+            os.environ["WRITE_CLI"] = os.environ["CLI"]
+            c.login(write=True)
+        else:
+            c.login()
         c.cli("projects","use",c.c.project)
         q = ["logs","query","--logql",'{service_name="orders"} | regexp "Order (?P<n>[0-9])"']
         for flag, val in [("--limit","5001"),("--page","1"),("--service","orders")]:

@@ -174,44 +174,109 @@ impl Range {
 pub struct LogQuery {
     #[command(flatten)]
     range: Range,
-    #[arg(long, default_value_t = 1)]
-    page: u32,
-    #[arg(long, default_value_t = 50)]
-    page_size: u32,
-    #[arg(long, default_value = "")]
-    service: String,
-    #[arg(long, default_value_t = 0)]
-    min_severity: u8,
-    #[arg(long, default_value = "")]
-    trace_id: String,
-    #[arg(long, default_value = "")]
-    search: String,
-    #[arg(long, default_value = "body")]
-    search_type: String,
-    #[arg(long, default_value = "timestamp")]
-    order_by: String,
-    #[arg(long, default_value = "desc")]
-    sort_direction: String,
+    #[arg(long)]
+    page: Option<u32>,
+    #[arg(long)]
+    page_size: Option<u32>,
+    #[arg(long)]
+    service: Option<String>,
+    #[arg(long)]
+    min_severity: Option<u8>,
+    #[arg(long)]
+    trace_id: Option<String>,
+    #[arg(long)]
+    search: Option<String>,
+    #[arg(long)]
+    search_type: Option<String>,
+    #[arg(long)]
+    order_by: Option<String>,
+    #[arg(long)]
+    sort_direction: Option<String>,
+    #[arg(long)]
+    logql: Option<String>,
+    #[arg(long)]
+    limit: Option<i64>,
+    #[arg(long)]
+    step: Option<String>,
 }
 impl LogQuery {
+    pub fn newest_first(&self) -> bool {
+        self.sort_direction.as_deref() != Some("asc")
+    }
+    pub fn logql(&self) -> Result<Option<Value>> {
+        let Some(query) = self
+            .logql
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            if self.limit.is_some() || self.step.is_some() {
+                return Err(usage("--limit and --step require --logql"));
+            }
+            return Ok(None);
+        };
+        if self.page.is_some()
+            || self.page_size.is_some()
+            || self.service.is_some()
+            || self.min_severity.is_some()
+            || self.trace_id.is_some()
+            || self.search.is_some()
+            || self.order_by.is_some()
+            || self.search_type.is_some()
+        {
+            return Err(usage(
+                "write filters in the LogQL expression and use --limit for the number of lines",
+            ));
+        }
+        let limit = self.limit.unwrap_or(100);
+        if !(1..=5000).contains(&limit) {
+            return Err(usage("--limit must be between 1 and 5000"));
+        }
+        let direction = match self.sort_direction.as_deref() {
+            Some("asc") => "forward",
+            None | Some("desc") => "backward",
+            _ => return Err(usage("--sort-direction must be asc or desc")),
+        };
+        let (start, end) = self.range.resolve()?;
+        let ns = |s: &str| {
+            DateTime::parse_from_rfc3339(s)
+                .ok()
+                .and_then(|d| d.timestamp_nanos_opt())
+                .ok_or_else(|| usage("time outside nanosecond range"))
+        };
+        let mut body = json!({"query":query,"direction":direction,"limit":limit,"start":ns(&start)?,"end":ns(&end)?});
+        if let Some(step) = self
+            .step
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            body["step"] = json!(step)
+        }
+        Ok(Some(body))
+    }
     pub fn body(&self) -> Result {
         let (from, to) = self.range.resolve()?;
-        if self.page == 0 {
+        let page = self.page.unwrap_or(1);
+        let size = self.page_size.unwrap_or(50);
+        let search_type = self.search_type.as_deref().unwrap_or("body");
+        let direction = self.sort_direction.as_deref().unwrap_or("desc");
+        if page == 0 {
             return Err(usage("--page must be 1 or greater"));
         }
-        if !(1..=100).contains(&self.page_size) {
+        if !(1..=100).contains(&size) {
             return Err(usage("--page-size must be between 1 and 100"));
         }
-        if !matches!(self.search_type.as_str(), "body" | "attribute") {
+        if !matches!(search_type, "body" | "attribute") {
             return Err(usage("--search-type must be body or attribute"));
         }
-        if !matches!(self.sort_direction.as_str(), "asc" | "desc") {
+        if !matches!(direction, "asc" | "desc") {
             return Err(usage("--sort-direction must be asc or desc"));
         }
         Ok(
-            json!({"fromDate":from,"toDate":to,"serviceName":self.service,"minSeverity":self.min_severity,
-            "traceId":self.trace_id,"search":self.search,"searchType":self.search_type,"orderBy":self.order_by,
-            "sortDirection":self.sort_direction,"pagination":{"page":self.page,"pageSize":self.page_size}}),
+            json!({"fromDate":from,"toDate":to,"serviceName":self.service.as_deref().unwrap_or_default(),"minSeverity":self.min_severity.unwrap_or(0),
+            "traceId":self.trace_id.as_deref().unwrap_or_default(),"search":self.search.as_deref().unwrap_or_default(),"searchType":search_type,"orderBy":self.order_by.as_deref().unwrap_or("timestamp"),
+            "sortDirection":direction,"pagination":{"page":page,"pageSize":size}}),
         )
     }
 }

@@ -1208,12 +1208,12 @@ mod overload_tests {
 
     #[tokio::test]
     async fn overloaded_uploads_drain_only_bounded_bodies() {
-        for size in [0, 512 * 1024, 512 * 1024 + 1] {
+        for size in [0, 512 * 1024, 700 * 1024, 2 * 1024 * 1024, 2 * 1024 * 1024 + 1] {
             let response = reject_busy(Body::from(vec![0u8; size]), err(503, "busy")).await;
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(
                 response.headers().contains_key("connection"),
-                size > 512 * 1024
+                size > 2 * 1024 * 1024
             );
         }
     }

@@ -83,6 +83,7 @@ def serve(binary, directory, secret, *, settings=None):
                APP_BASE_URL=f"http://127.0.0.1:{port}", SQLITE_PATH=str(directory / "traceway.db"))
     env.update(json.loads(os.getenv("TEST_DATABASES", "{}")))
     env.update(settings or {})
+    env["PORTS"] = env["PORTS"].replace("{port}",str(port))
     with tempfile.TemporaryFile() as output:
         p = subprocess.Popen([str(Path(binary).resolve())], env=env, cwd=directory,
                              stdout=output, stderr=subprocess.STDOUT)

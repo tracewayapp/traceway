@@ -69,6 +69,7 @@ type LogQLSelect struct {
 // k*BucketNs. GroupBy splits each bucket by the fields' values.
 type LogQLCount struct {
 	LogQLFilter
+	InputLimit    int
 	MaxGroupBytes int
 	Origin        time.Time
 	BucketNs      int64
@@ -190,15 +191,27 @@ func logqlConditionValues(c LogQLCondition) []any {
 	return values
 }
 
-func (q LogQLCount) Groups(expr func(LogQLField) string) string {
-	if len(q.GroupBy) == 0 {
-		return ""
-	}
-	fields := make([]string, len(q.GroupBy))
+// Limit matching lines before grouping as well as groups after it. Callers
+// request one extra line and reject the count if it crosses their budget.
+func (q LogQLCount) SQL(where, bucket, size string, expr func(LogQLField) string) string {
+	keys := []string{"bucket"}
+	fields := []string{bucket + " AS bucket", size + " AS line_bytes"}
 	for i, f := range q.GroupBy {
-		fields[i] = expr(f)
+		key := "g" + strconv.Itoa(i)
+		keys = append(keys, key)
+		fields = append(fields, expr(f)+" AS "+key)
 	}
-	return ", " + strings.Join(fields, ", ")
+	input := "SELECT " + strings.Join(fields, ", ") + " FROM log_records WHERE " + where
+	if q.InputLimit > 0 {
+		input += " LIMIT " + strconv.Itoa(q.InputLimit)
+	}
+	group := strings.Join(keys, ", ")
+	query := "SELECT " + group + ", CAST(count(*) AS BIGINT), CAST(sum(line_bytes) AS BIGINT)" +
+		" FROM (" + input + ") AS matched GROUP BY " + group
+	if q.Limit > 0 {
+		query += " LIMIT " + strconv.Itoa(q.Limit)
+	}
+	return query
 }
 
 // SQL selects only the columns the pipeline sees.

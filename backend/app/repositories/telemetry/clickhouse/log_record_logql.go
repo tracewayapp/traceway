@@ -4,7 +4,6 @@ package clickhouse
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/chdb"
@@ -37,14 +36,8 @@ func (r *logRecordRepository) StreamLogQL(ctx context.Context, sel shared.LogQLS
 // group.
 func (r *logRecordRepository) CountLogQL(ctx context.Context, q shared.LogQLCount) ([]shared.LogQLCountRow, error) {
 	where, args := logqlWhere(q.LogQLFilter)
-	groups := q.Groups(func(f shared.LogQLField) string { return "toString(" + logqlFieldExpr(f) + ")" })
-	query := `SELECT intDiv(toUnixTimestamp64Nano(timestamp) - ? + ? - 1, ?) AS bucket` + groups + `,
-		toInt64(count()), toInt64(sum(length(body)))
-	FROM log_records WHERE ` + where + `
-	GROUP BY bucket` + groups
-	if q.Limit > 0 {
-		query += " LIMIT " + strconv.Itoa(q.Limit)
-	}
+	bucket := "intDiv(toUnixTimestamp64Nano(timestamp) - ? + ? - 1, ?)"
+	query := q.SQL(where, bucket, "length(body)", func(f shared.LogQLField) string { return "toString(" + logqlFieldExpr(f) + ")" })
 	args = append([]any{q.Origin.UnixNano(), q.BucketNs, q.BucketNs}, args...)
 	rows, err := chdb.Conn.Query(ctx, query, args...)
 	if err != nil {

@@ -4,7 +4,6 @@ package sqlite
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -26,14 +25,8 @@ func (r *logRecordRepository) StreamLogQL(ctx context.Context, sel shared.LogQLS
 // group.
 func (r *logRecordRepository) CountLogQL(ctx context.Context, q shared.LogQLCount) ([]shared.LogQLCountRow, error) {
 	where, args := logqlWhere(q.LogQLFilter)
-	groups := q.Groups(logqlFieldExpr)
-	query := `SELECT (` + timestampNs + ` - ? + ? - 1) / ? AS bucket` + groups + `,
-		COUNT(*), SUM(length(CAST(body AS BLOB)))
-	FROM log_records WHERE ` + where + `
-	GROUP BY bucket` + groups
-	if q.Limit > 0 {
-		query += " LIMIT " + strconv.Itoa(q.Limit)
-	}
+	bucket := "(" + timestampNs + " - ? + ? - 1) / ?"
+	query := q.SQL(where, bucket, "length(CAST(body AS BLOB))", logqlFieldExpr)
 	args = append([]any{q.Origin.UnixNano(), q.BucketNs, q.BucketNs}, args...)
 	rows, err := db.TelemetryDB.QueryContext(ctx, query, args...)
 	if err != nil {

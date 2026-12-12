@@ -247,7 +247,8 @@ func EstimateStats(ctx context.Context, req MetadataRequest) (IndexStats, error)
 	}
 	var stats IndexStats
 	q := shared.LogQLCount{
-		Origin: req.Start.Add(-time.Nanosecond), BucketNs: span, Limit: maxCountCells + 1,
+		Origin: req.Start.Add(-time.Nanosecond), BucketNs: span,
+		InputLimit: maxLinesRead + 1, Limit: maxCountCells + 1,
 		GroupBy: []shared.LogQLField{{Kind: shared.LogQLService}}, MaxGroupBytes: maxResultBytes,
 	}
 	q.ProjectId, q.After, q.Until = req.ProjectId, q.Origin, req.End.Add(-time.Nanosecond)
@@ -278,6 +279,9 @@ func EstimateStats(ctx context.Context, req MetadataRequest) (IndexStats, error)
 			unknown = true
 		}
 		stats.Streams++
+	}
+	if stats.Entries > int64(maxLinesRead) {
+		return IndexStats{}, execution("index stats exceed %d log lines; narrow the selector or shorten the range", maxLinesRead)
 	}
 	stats.Chunks = stats.Streams
 	return stats, nil

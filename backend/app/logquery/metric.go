@@ -622,7 +622,7 @@ func (ev *evaluator) countRangeAgg(ctx context.Context, idx int, agg *RangeAgg, 
 	lastNs := ev.times[len(ev.times)-1]*int64(time.Millisecond) - offsetNs
 	q := shared.LogQLCount{
 		LogQLFilter: p.filter(), Origin: origin, BucketNs: bucket, GroupBy: fields,
-		Limit: maxCountCells + 1, MaxGroupBytes: maxResultBytes,
+		InputLimit: maxLinesRead - int(ev.stats.LinesRead) + 1, Limit: maxCountCells + 1, MaxGroupBytes: maxResultBytes,
 	}
 	q.ProjectId, q.After, q.Until = ev.projectId, origin, time.Unix(0, lastNs).UTC()
 	rows, err := telemetry.LogRecordRepository.CountLogQL(ctx, q)

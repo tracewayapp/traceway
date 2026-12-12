@@ -544,9 +544,14 @@ func TestInstantBeforeEpoch(t *testing.T) {
 
 func TestLogResultBudgets(t *testing.T) {
 	id, _ := setupLogs(t)
-	cells, size := maxCountCells, maxResultBytes
-	defer func() { maxCountCells, maxResultBytes = cells, size }()
+	cells, size, lines := maxCountCells, maxResultBytes, maxLinesRead
+	defer func() { maxCountCells, maxResultBytes, maxLinesRead = cells, size, lines }()
 	req := MetadataRequest{ProjectId: id, Start: t0, End: t0.Add(time.Hour)}
+	maxLinesRead = 50
+	if stats, err := EstimateStats(t.Context(), req); err == nil || !strings.Contains(err.Error(), "50 log lines") || stats.Entries != 0 {
+		t.Fatalf("index stats line budget: %+v, %v", stats, err)
+	}
+	maxLinesRead = lines
 	maxCountCells = 1
 	if _, err := EstimateStats(t.Context(), req); err == nil || !strings.Contains(err.Error(), "service groups") {
 		t.Fatalf("index stats reported partial data: %v", err)

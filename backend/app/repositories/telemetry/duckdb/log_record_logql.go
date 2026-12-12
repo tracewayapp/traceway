@@ -4,7 +4,6 @@ package duckdb
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
@@ -22,14 +21,8 @@ func (r *logRecordRepository) StreamLogQL(ctx context.Context, sel shared.LogQLS
 // group.
 func (r *logRecordRepository) CountLogQL(ctx context.Context, q shared.LogQLCount) ([]shared.LogQLCountRow, error) {
 	where, args := logqlWhere(q.LogQLFilter)
-	groups := q.Groups(func(f shared.LogQLField) string { return "CAST(" + logqlFieldExpr(f) + " AS VARCHAR)" })
-	query := `SELECT CAST((epoch_ns(timestamp) - ? + ? - 1) // ? AS BIGINT) AS bucket` + groups + `,
-		CAST(COUNT(*) AS BIGINT), CAST(SUM(strlen(body)) AS BIGINT)
-	FROM log_records WHERE ` + where + `
-	GROUP BY bucket` + groups
-	if q.Limit > 0 {
-		query += " LIMIT " + strconv.Itoa(q.Limit)
-	}
+	bucket := "CAST((epoch_ns(timestamp) - ? + ? - 1) // ? AS BIGINT)"
+	query := q.SQL(where, bucket, "strlen(body)", func(f shared.LogQLField) string { return "CAST(" + logqlFieldExpr(f) + " AS VARCHAR)" })
 	args = append([]any{q.Origin.UnixNano(), q.BucketNs, q.BucketNs}, args...)
 	rows, err := db.TelemetryDB.QueryContext(ctx, query, args...)
 	if err != nil {

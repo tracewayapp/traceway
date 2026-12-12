@@ -91,9 +91,18 @@ func testLogQLReads(t *testing.T) {
 		}
 	}
 
+	count := shared.LogQLCount{
+		LogQLFilter: filter(), Origin: base.Add(-time.Second), BucketNs: int64(time.Minute),
+		InputLimit: 3,
+	}
+	rows, err := LogRecordRepository.CountLogQL(ctx, count)
+	if err != nil || len(rows) != 1 || rows[0].Count != 3 {
+		t.Fatalf("limit must apply before grouping: %+v, %v", rows, err)
+	}
+
 	// One-second buckets after base - 1s: the line at 1.5s is in bucket 3 and the
 	// one two seconds after base, on a bucket edge, in bucket 3 too.
-	rows, err := LogRecordRepository.CountLogQL(ctx, shared.LogQLCount{
+	rows, err = LogRecordRepository.CountLogQL(ctx, shared.LogQLCount{
 		LogQLFilter: filter(), Origin: base.Add(-time.Second), BucketNs: int64(time.Second),
 		GroupBy: []shared.LogQLField{service, level, region},
 	})

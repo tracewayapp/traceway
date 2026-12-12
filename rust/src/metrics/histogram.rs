@@ -3,12 +3,12 @@ use opentelemetry_proto::tonic::metrics::v1::{ExponentialHistogramDataPoint, His
 
 #[derive(Default, Clone)]
 pub struct Histogram {
-    count: f64,
-    total: f64,
-    min: f64,
-    max: f64,
-    zero: f64,
-    buckets: BTreeMap<i32, f64>,
+    pub(crate) count: f64,
+    pub(crate) total: f64,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) zero: f64,
+    pub(crate) buckets: BTreeMap<i32, f64>,
 }
 
 fn bound(i: i32) -> f64 {
@@ -116,7 +116,7 @@ impl Histogram {
             *n > 0.
         });
     }
-    fn merge(&mut self, row: Self) {
+    pub(crate) fn merge(&mut self, row: Self) {
         if self.count == 0. {
             *self = row;
             return;
@@ -130,7 +130,7 @@ impl Histogram {
             *self.buckets.entry(i).or_default() += n;
         }
     }
-    fn percentile(&self, q: f64) -> f64 {
+    pub(crate) fn percentile(&self, q: f64) -> f64 {
         let rank = q * self.count;
         let mut seen = self.zero;
         if rank <= seen {
@@ -145,7 +145,7 @@ impl Histogram {
         }
         self.max
     }
-    fn ratio(&self, threshold: f64) -> f64 {
+    pub(crate) fn ratio(&self, threshold: f64) -> f64 {
         if threshold < self.min {
             return 0.;
         }

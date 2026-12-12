@@ -133,7 +133,7 @@ pub struct CallData<'a> {
     pub matcher: &'a Matcher,
 }
 impl CallData<'_> {
-    pub fn store(&self, db: &telemetry::Connection, s: &Span, mut fields: Fields) -> Result<()> {
+    pub fn store(&self, db: &telemetry::Connection, s: &Span, mut fields: Fields) -> Result {
         for kv in &s.attributes {
             if matches!(
                 kv.key.as_str(),
@@ -258,6 +258,8 @@ impl CallData<'_> {
             .collect::<BTreeMap<_, _>>();
         db.execute("INSERT INTO ai_traces_v2(id,project_id,trace_id,span_id,parent_span_id,recorded_at,duration,status_code,model,response_model,provider,operation,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens,input_cost,output_cost,total_cost,trace_name,user_id,finish_reason,server_name,app_version,storage_key,attributes,is_root,conversation_id,tool_call_count,tool_names,flagged,flagged_terms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![
  self.uuid,self.project,self.trace,self.span,self.parent,self.at,self.duration,self.status,value(&["gen_ai.request.model","llm.request.model_name","llm.model_name"]),value(&["gen_ai.response.model","llm.response.model_name"]),value(&["gen_ai.system","gen_ai.provider.name","llm.provider","llm.system"]),value(&["gen_ai.operation.name"]),a,b,total,cached,reasoning,input_cost,output_cost,sum,name,value(&["user.id"]),value(&["gen_ai.response.finish_reason","gen_ai.response.finish_reasons","llm.finish_reason"]),resource("service.name"),resource("service.version"),key,json!(custom),self.parent.is_empty(),conversation,tool_count,names,!terms.is_empty(),terms])?;
-        Ok(())
+        Ok(
+            json!({"cost":sum,"name":name,"conversation":conversation,"terms":terms,"user":value(&["user.id"])}),
+        )
     }
 }

@@ -11,6 +11,7 @@ mod events;
 pub(crate) mod mail;
 mod network;
 pub mod paging;
+pub(crate) mod rules;
 pub use events::Events;
 pub mod runner;
 mod worker;
@@ -274,9 +275,7 @@ fn edit(app: &App, c: &Call, project: &str, uid: i64) -> Result {
             }
             RULES => {
                 let kind = text(&input, "ruleType");
-                if !matches!(kind, "check_down" | "new_error" | "error_regression") {
-                    return Err(validation("Unsupported rule type"));
-                }
+                rules::validate(&tx, project, kind, cfg)?;
                 let channel = number(&input, "channelId");
                 let target = one(&tx, CHANNELS, project, channel)
                     .map_err(|_| validation("Channel not found"))?;

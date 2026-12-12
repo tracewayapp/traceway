@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
-mod compute;
+pub(crate) mod compute;
 pub use compute::start;
 #[cfg(feature = "pgch")]
 use remote::Row;

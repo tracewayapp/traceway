@@ -14,6 +14,7 @@ from server import fresh, iso
 class Alerts(unittest.TestCase):
     def setUp(self):
         target = self.enterContext(HTTPServer(('127.0.0.1',0),Endpoint))
+        target.code = 200
         self.messages = target.messages = queue.Queue()
         threading.Thread(target=target.serve_forever,args=(.01,),daemon=True).start()
         self.addCleanup(target.shutdown)
@@ -37,7 +38,6 @@ class Alerts(unittest.TestCase):
                 self.fail(f'missing {set(rules)-set(received)} received {received}')
             self.assertTrue(signed)
             received[msg['ruleType']] = msg['subject']
-        print(received)
         return received
 
     def test_ai(self):

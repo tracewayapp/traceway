@@ -59,6 +59,7 @@ pub fn export(
     } else {
         None
     };
+    let mut ai_calls = vec![];
     let issue_events = monitor::Events::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
@@ -178,19 +179,21 @@ pub fn export(
                 } else if let Some(matcher) = &matcher
                     && ai::ingest::is_model(s)
                 {
-                    ai::ingest::CallData {
-                        project: id,
-                        uuid: &occurrence,
-                        trace: &trace,
-                        span: &span,
-                        parent: &parent,
-                        at: &at,
-                        duration,
-                        status: status.code,
-                        resource: &data,
-                        matcher,
-                    }
-                    .store(&tx, s, fields.clone())?;
+                    ai_calls.push(
+                        ai::ingest::CallData {
+                            project: id,
+                            uuid: &occurrence,
+                            trace: &trace,
+                            span: &span,
+                            parent: &parent,
+                            at: &at,
+                            duration,
+                            status: status.code,
+                            resource: &data,
+                            matcher,
+                        }
+                        .store(&tx, s, fields.clone())?,
+                    );
                     "ai_trace"
                 } else {
                     ""
@@ -213,6 +216,9 @@ pub fn export(
     tx.commit()?;
     drop(db);
     issue_events.publish(app, id);
+    if let Err(e) = monitor::rules::ai(app, id, ai_calls) {
+        eprintln!("AI notification failed: {e:?}")
+    }
     let message = format!("{rejected} spans need valid non-zero trace and span IDs");
     if protobuf {
         let reply = ExportTraceServiceResponse {

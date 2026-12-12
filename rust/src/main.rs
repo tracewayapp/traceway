@@ -204,6 +204,7 @@ struct Call {
     path: String,
     query: Query,
     tags: Vec<String>,
+    visitor_filters: Vec<String>,
     timeframes: usize,
     token: String,
     body: Vec<u8>,
@@ -451,6 +452,9 @@ impl Call {
                             ) => issues::archive(app, self, &project, &user)?,
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
+                            }
+                            ("GET", "visitor-paths") => {
+                                sessions::visitor::query(app, self, &project.id)?
                             }
                             ("GET", "dashboard/overview") => overview::home(app, &project.id)?,
                             (
@@ -740,6 +744,10 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         timeframes: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .filter(|(k, _)| k == "timeframe")
             .count(),
+        visitor_filters: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "filter")
+            .map(|(_, v)| v.into_owned())
+            .collect(),
         tags: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .filter(|(k, _)| k == "tag")
             .map(|(_, v)| v.into_owned())

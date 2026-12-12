@@ -18,18 +18,6 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
     }
     let newest = get(q, "anchor") == "end";
     let order = if newest { "DESC" } else { "ASC" };
-    let field = |col: &str, key: &str| {
-        if cfg!(feature = "pgch") {
-            format!("{col}['{key}']")
-        } else {
-            let func = if cfg!(feature = "duckdb") {
-                "json_extract_string"
-            } else {
-                "json_extract"
-            };
-            format!("{func}({col},'$.\"{key}\"')")
-        }
-    };
     let mut records = vec![];
     let mut spans = vec![];
     let select = |col: &str| {
@@ -179,4 +167,17 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
     Ok(
         json!({"actions":actions.into_iter().map(|r|r.1).collect::<Vec<_>>(),"logs":logs,"truncated":truncated}),
     )
+}
+
+pub(super) fn field(col: &str, key: &str) -> String {
+    if cfg!(feature = "pgch") {
+        format!("{col}['{key}']")
+    } else {
+        let func = if cfg!(feature = "duckdb") {
+            "json_extract_string"
+        } else {
+            "json_extract"
+        };
+        format!("{func}({col},'$.\"{key}\"')")
+    }
 }

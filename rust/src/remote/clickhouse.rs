@@ -274,7 +274,7 @@ fn escaped(buf: &mut Vec<u8>, s: &[u8]) {
 type BoundQuery = (String, Vec<(String, String)>);
 fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
     static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at|start_time|end_time)(?:[<>]?=| BETWEEN (?:\?[0-9]* AND )?)$").unwrap()
+        regex::Regex::new(r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at|start_time|end_time)(?:[<>]?=|[<>]| BETWEEN (?:\?[0-9]* AND )?)$").unwrap()
     });
     let mut params = BTreeMap::new();
     let mut missing = false;

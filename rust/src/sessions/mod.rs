@@ -2,6 +2,7 @@ use super::*;
 use chrono::Duration as Delta;
 use std::collections::BTreeMap;
 mod timeline;
+pub mod visitor;
 
 const MAX: Delta = Delta::minutes(65);
 const IDLE: Delta = Delta::minutes(15);

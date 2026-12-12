@@ -192,6 +192,7 @@ impl App {
     }
 }
 struct Call {
+    host: String,
     ip: IpAddr,
     ingest_project: Option<(String, bool)>,
     method: String,
@@ -247,6 +248,7 @@ impl Call {
                     "post-mortems" | "dashboards" | "dashboard-templates"
                 ));
         let value = match route {
+            ("GET", p) if p.starts_with("status/") => return monitor::status::public(app, self),
             ("GET" | "POST", p) if p.starts_with("ack/") => {
                 monitor::paging::ack_link(app, self, &p[4..])?
             }
@@ -311,6 +313,9 @@ impl Call {
                     ("GET", "me/preferences")
                     | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
                         account::preferences(app, self, user.id)?
+                    }
+                    _ if monitor::status::route(self) => {
+                        return monitor::status::handle(app, self, user.id);
                     }
                     _ if monitor::paging::agent(self).is_some()
                         || matches!(
@@ -651,6 +656,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         permit = Some(app.gate.acquire().await?);
     }
     let call = Call {
+        host: header("host").into(),
         ingest_project,
         ip,
         method: parts.method.to_string(),
@@ -706,6 +712,9 @@ async fn handle(
         .strip_prefix("/api/")
         .and_then(query::route)
         .map(|(_, log, _)| log);
+    let frameable = req.uri().path().starts_with("/api/status/")
+        || req.uri().path().starts_with("/status/")
+        || req.uri().path() == "/embed/dashboard";
     let poll = req.uri().path() == "/api/otel/v1/opamp";
     let embed = req.uri().path().starts_with("/api/embedded-dashboards/")
         || req.uri().path().ends_with("/embed-token");
@@ -735,13 +744,15 @@ async fn handle(
         });
     let status = res.status();
     let h = res.headers_mut();
-    h.insert("x-frame-options", "DENY".parse().unwrap());
-    h.insert(
-        "content-security-policy",
-        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-            .parse()
-            .unwrap(),
-    );
+    if !frameable {
+        h.insert("x-frame-options", "DENY".parse().unwrap());
+        h.insert(
+            "content-security-policy",
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+                .parse()
+                .unwrap(),
+        );
+    }
     h.insert(
         "referrer-policy",
         "strict-origin-when-cross-origin".parse().unwrap(),

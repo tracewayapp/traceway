@@ -1,3 +1,4 @@
+pub mod status;
 use super::*;
 #[cfg(feature = "pgch")]
 use crate::remote::Row;
@@ -418,8 +419,11 @@ fn range(input: &Value, history: bool) -> Result<(String, String)> {
 
 fn aggregates(app: &App, c: &Call, project: &str, id: i64) -> Result {
     let input: Value = parse(&c.body)?;
-    let (from, to) = range(&input, false)?;
-    let step = match number(&input, "intervalMinutes") {
+    aggregate_range(app, &input, project, id)
+}
+fn aggregate_range(app: &App, input: &Value, project: &str, id: i64) -> Result {
+    let (from, to) = range(input, false)?;
+    let step = match number(input, "intervalMinutes") {
         n if n < 1 => 300,
         n => n.min(1440) * 60,
     };

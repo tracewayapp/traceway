@@ -6,7 +6,7 @@ pub fn is_list(path: &str) -> bool {
         ["organizations", _, "members"]
     )
 }
-fn role(db: &Connection, org: i64, user: i64) -> Result<Option<String>> {
+pub(crate) fn role(db: &Connection, org: i64, user: i64) -> Result<Option<String>> {
     Ok(db
         .query_row(
             "SELECT role FROM organization_users WHERE organization_id=? AND user_id=?",

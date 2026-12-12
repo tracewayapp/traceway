@@ -73,6 +73,9 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
 pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
     let user = identity(app, &c.token)?;
     if user.kind != "session" {
+        if monitor::status::read(c) {
+            return Ok(user);
+        }
         if let Some(write) = monitor::route(c).map(|r| r.3).or_else(|| {
             documents::agent(c)
                 .or_else(|| sdk::agent(c))

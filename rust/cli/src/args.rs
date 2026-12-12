@@ -27,6 +27,10 @@ pub enum Cmd {
         #[command(subcommand)]
         action: Choose,
     },
+    OrganizationMembers {
+        #[command(subcommand)]
+        action: MembersCmd,
+    },
     Projects {
         #[command(subcommand)]
         action: Choose,
@@ -344,5 +348,13 @@ pub enum TokenCmd {
         name: String,
         #[arg(long)]
         expires_in_days: Option<i64>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum MembersCmd {
+    List {
+        #[arg(long)]
+        organization: Option<String>,
     },
 }

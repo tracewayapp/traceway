@@ -196,18 +196,6 @@ pub fn preferences(app: &App, c: &Call, user: i64) -> Result {
         ON CONFLICT(user_id,pref_key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![user,key,pref,now()])?;
     Ok(pref)
 }
-pub fn agent_access(app: &App, c: &Call, user: i64) -> Result {
-    let org = c
-        .path
-        .split('/')
-        .nth(1)
-        .and_then(|v| v.parse::<i64>().ok())
-        .ok_or_else(invalid)?;
-    let value: Value = parse(&c.body)?;
-    let enabled = value["agentWriteEnabled"].as_bool().ok_or_else(invalid)?;
-    if app.db()?.execute("UPDATE organizations SET agent_write_enabled=? WHERE id=? AND EXISTS (SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=? AND role IN ('owner','admin'))",params![enabled,org,org,user])?==0{return Err(err(403,"Access denied"))}
-    Ok(json!({"agentWriteEnabled":enabled}))
-}
 pub fn slow(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
     if c.method == "GET" {
         let endpoint = get(&c.query, "endpoint");

@@ -7,6 +7,7 @@ mod groups;
 mod ingest;
 mod issues;
 mod logs;
+mod members;
 mod metrics;
 mod spans;
 mod tokens;
@@ -188,13 +189,8 @@ impl Call {
                     | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
                         account::preferences(app, self, user.id)?
                     }
-                    ("PUT", p)
-                        if matches!(
-                            p.split('/').collect::<Vec<_>>().as_slice(),
-                            ["organizations", _, "agent-access"]
-                        ) =>
-                    {
-                        account::agent_access(app, self, user.id)?
+                    ("GET" | "PUT", p) if p.starts_with("organizations/") => {
+                        members::handle(app, self, user.id)?
                     }
                     _ => {
                         let project = account::access(app, self, user.id)?;

@@ -101,6 +101,16 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             let id = project(&session, args)?;
             let project = [("projectId", id.as_str())];
             match cmd {
+                Cmd::OrganizationMembers {
+                    action: MembersCmd::List { organization },
+                } => {
+                    let org = organization
+                        .as_ref()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| usage("organizationId must be a positive integer"))?;
+                    session.request(&format!("organizations/{org}/members"), &project, None)
+                }
                 Cmd::Tokens {
                     action: TokenCmd::List,
                 } if WRITE => session.request("personal-access-tokens", &[], None),

@@ -241,8 +241,10 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
             .iter()
             .filter_map(Value::as_str)
         {
-            let t = now();
-            db.execute("UPDATE sdk_captures SET delivered_at=coalesce(delivered_at,?), applied_at=coalesce(applied_at,?) WHERE project_id=? AND id=? AND (delivered_at IS NULL OR (applied_at IS NULL AND ?))",params![t,applied.then_some(&t),p,id,applied])?;
+            app.progress.mark(p, id, progress::Stage::Delivered);
+            if applied {
+                app.progress.mark(p, id, progress::Stage::Applied);
+            }
         }
     }
     Ok(response.response())

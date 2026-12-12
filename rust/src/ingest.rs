@@ -159,6 +159,7 @@ fn logs(
     ip: IpAddr,
 ) -> Result<()> {
     let events = monitor::Events::default();
+    let mut captures = sdk::progress::Captures::default();
     let mut sessions = sessions::Batch::default();
     let mut db = app.store()?;
     let tx = db.transaction()?;
@@ -197,6 +198,12 @@ fn logs(
                 } else {
                     &log.event_name
                 };
+                captures.observe(&fields);
+                if event == "traceway.trigger.fired"
+                    && let Err(e) = sdk::reasons::record(&tx, id, ts, &fields, &res)
+                {
+                    eprintln!("replay trigger could not be saved: {e:?}")
+                }
                 sessions.record(event, ts, &fields, &res);
                 issues::Source {
                     symbols_enabled,
@@ -250,6 +257,7 @@ fn logs(
     sessions.write(&tx, id, ip)?;
     tx.commit()?;
     drop(db);
+    captures.commit(app, id);
     events.publish(app, id);
     Ok(())
 }

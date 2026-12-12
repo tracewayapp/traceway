@@ -161,6 +161,7 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
 }
 
 struct App {
+    progress: sdk::progress::Progress,
     providers: Vec<sso::Provider>,
     health: overview::Health,
     slo_publish: Mutex<()>,
@@ -962,7 +963,9 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(feature = "pgch")]
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
+    let (progress, start_progress) = sdk::progress::Progress::new();
     let app = App {
+        progress,
         providers: tokio::task::spawn_blocking(sso::providers).await?,
         health: overview::Health::default(),
         slo_publish: Mutex::default(),
@@ -1003,6 +1006,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Arc::new(app);
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
+    start_progress(&app);
     retention::start(&app);
     monitor::start(&app);
     slo::start(&app, wakeups);

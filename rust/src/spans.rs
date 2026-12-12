@@ -47,6 +47,7 @@ pub fn export(
     protobuf: bool,
     symbols_enabled: bool,
 ) -> Result<Response> {
+    let mut captures = sdk::progress::Captures::default();
     let project = Uuid::parse_str(id).map_err(internal)?;
     let matcher = if batch
         .resource_spans
@@ -99,6 +100,7 @@ pub fn export(
                 };
                 let duration = end.saturating_sub(start).min(i64::MAX as u64) as i64;
                 let mut fields = attrs(&s.attributes);
+                captures.observe(&fields);
                 fields.remove("exception.stacktrace");
                 let payload = ResourceSpans {
                     resource: resource.resource.clone(),
@@ -215,6 +217,7 @@ pub fn export(
     }
     tx.commit()?;
     drop(db);
+    captures.commit(app, id);
     issue_events.publish(app, id);
     if let Err(e) = monitor::rules::ai(app, id, ai_calls) {
         eprintln!("AI notification failed: {e:?}")

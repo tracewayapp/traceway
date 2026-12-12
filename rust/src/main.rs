@@ -8,6 +8,7 @@ mod issues;
 mod logs;
 mod metrics;
 mod spans;
+mod tokens;
 
 use axum::{
     Json, Router,
@@ -148,7 +149,13 @@ struct Call {
 impl Call {
     fn run(&self, app: &App) -> Result<Response> {
         let route = (self.method.as_str(), self.path.as_str());
-        let created = matches!(route, ("POST", "register" | "projects" | "saved-filters"));
+        let created = matches!(
+            route,
+            (
+                "POST",
+                "register" | "projects" | "saved-filters" | "personal-access-tokens"
+            )
+        );
         let value = match route {
             ("GET", "has-organizations") => {
                 json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
@@ -161,6 +168,13 @@ impl Call {
             _ => {
                 let user = auth::authenticate(app, self)?;
                 match route {
+                    ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
+                    ("POST", "personal-access-tokens") if user.kind == "session" => {
+                        tokens::create(app, self, &user)?
+                    }
+                    ("DELETE", p) if p.starts_with("personal-access-tokens/") => {
+                        tokens::revoke(app, self, user.id)?
+                    }
                     ("GET", "projects") => {
                         Value::Array(account::projects(&*app.db()?, user.id, &app.url)?)
                     }
@@ -180,6 +194,11 @@ impl Call {
                     _ => {
                         let project = account::access(app, self, user.id)?;
                         match route {
+                            ("POST", "personal-access-tokens") => {
+                                account::agent_write(app, self, &project, &user, 201, || {
+                                    tokens::create(app, self, &user)
+                                })?
+                            }
                             ("POST", "projects") => {
                                 account::create(app, self, user.id, project.org)?
                             }

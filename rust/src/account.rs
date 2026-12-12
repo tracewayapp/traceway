@@ -224,20 +224,7 @@ pub fn slow(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
             .optional()?
             .unwrap_or(json!({"offsetMs":0,"reason":""})));
     }
-    let agent = user.kind != "session";
-    let write = || -> Result {
-        if agent
-            && !app.db()?.query_row(
-                "SELECT agent_write_enabled FROM organizations WHERE id=?",
-                [p.org],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            return Err(err(
-                403,
-                "Agent write access is turned off for this organization. An organization admin can turn it on in Settings > Agent Access.",
-            ));
-        }
+    agent_write(app, c, p, user, 200, || {
         if p.readonly {
             return Err(err(403, "Access denied"));
         }
@@ -254,11 +241,38 @@ pub fn slow(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
         }
         app.store()?.execute("INSERT OR REPLACE INTO slow_endpoints(project_id,endpoint,offset_ms,reason) VALUES(?,?,?,?)",params![p.id,mark.endpoint,mark.offset_ms,mark.reason])?;
         Ok(json!({"offsetMs":mark.offset_ms}))
+    })
+}
+
+pub fn agent_write(
+    app: &App,
+    c: &Call,
+    p: &Project,
+    user: &auth::Identity,
+    success: u16,
+    action: impl FnOnce() -> Result,
+) -> Result {
+    let agent = user.kind != "session";
+    let write = || -> Result {
+        if agent
+            && !app.db()?.query_row(
+                "SELECT agent_write_enabled FROM organizations WHERE id=?",
+                [p.org],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(err(
+                403,
+                "Agent write access is turned off for this organization. An organization admin can turn it on in Settings > Agent Access.",
+            ));
+        }
+        action()
     };
     let result = write();
     if agent {
+        let route = format!("/api/{}", c.path);
         app.db()?.execute("INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,credential_ref,method,route,path,status_code,created_at)
-            VALUES(?,?,?,?,?,?,'POST','/api/endpoints/slow','/api/endpoints/slow',?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,result.as_ref().map_or_else(|e|e.0,|_|200),now()])?;
+            VALUES(?,?,?,?,?,?,'POST',?7,?7,?8,?9)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,route,result.as_ref().map_or_else(|e|e.0,|_|success),now()])?;
     }
     result
 }

@@ -56,6 +56,21 @@ fn select(row: &mut Value, fields: &[&str]) {
         obj.retain(|key, _| fields.contains(&key.as_str()))
     }
 }
+fn confirm(args: &Args, prompt: String) -> Result<()> {
+    if args.yes {
+        return Ok(());
+    }
+    if !io::stdin().is_terminal() {
+        return Err(usage("pass --yes to confirm this change"));
+    }
+    eprintln!("{prompt} [y/N]");
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer).map_err(io_error)?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        return Err(usage("Cancelled"));
+    }
+    Ok(())
+}
 fn execute<const WRITE: bool>(args: &Args) -> Result {
     if matches!(args.cmd, Cmd::Version) {
         return Ok(json!({"version":"dev"}));
@@ -86,6 +101,36 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             let id = project(&session, args)?;
             let project = [("projectId", id.as_str())];
             match cmd {
+                Cmd::Tokens {
+                    action: TokenCmd::List,
+                } if WRITE => session.request("personal-access-tokens", &[], None),
+                Cmd::Tokens {
+                    action:
+                        TokenCmd::Create {
+                            name,
+                            expires_in_days,
+                        },
+                } if WRITE => {
+                    let name = name.trim();
+                    if name.is_empty() || name.chars().count() > 100 {
+                        return Err(usage("Name must have 1 to 100 characters"));
+                    }
+                    let mut body = json!({"name":name,"scope":"read"});
+                    let lifetime = if let Some(days) = expires_in_days {
+                        if !(1..=3650).contains(days) {
+                            return Err(usage("--expires-in-days must be between 1 and 3650"));
+                        }
+                        body["expiresInDays"] = json!(days);
+                        format!("expires in {days} days")
+                    } else {
+                        "never expires".to_string()
+                    };
+                    confirm(
+                        args,
+                        format!("Create read-only personal access token {name:?} that {lifetime}?"),
+                    )?;
+                    session.request("personal-access-tokens", &project, Some(body))
+                }
                 Cmd::Exceptions { action } => issues::run(&mut session, &project, action),
                 Cmd::Logs {
                     action: LogCmd::Query(q),
@@ -192,19 +237,10 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                             reason,
                         },
                 } if WRITE => {
-                    if !args.yes {
-                        if !io::stdin().is_terminal() {
-                            return Err(usage("pass --yes to confirm this change"));
-                        }
-                        eprintln!(
-                            "Change the accepted latency of {endpoint:?} to {offset_ms}ms? [y/N]"
-                        );
-                        let mut answer = String::new();
-                        io::stdin().read_line(&mut answer).map_err(io_error)?;
-                        if !matches!(answer.trim(), "y" | "Y" | "yes") {
-                            return Err(usage("Cancelled"));
-                        }
-                    }
+                    confirm(
+                        args,
+                        format!("Change the accepted latency of {endpoint:?} to {offset_ms}ms?"),
+                    )?;
                     session.request(
                         "endpoints/slow",
                         &project,
@@ -275,6 +311,7 @@ fn render(mut result: Value, args: &Args) {
                         "impact",
                         "lastSeen",
                     ],
+                    Cmd::Tokens { .. } => &["prefix", "name", "scope", "expiresAt"],
                     Cmd::Exceptions { .. } => &["exceptionHash", "count", "lastSeen", "stackTrace"],
                     Cmd::Logs { .. } => &["timestamp", "severityText", "serviceName", "body"],
                     Cmd::Profiles { .. } => &["current", "name", "url", "username"],
@@ -311,9 +348,11 @@ pub fn run<const WRITE: bool>() {
     let name = if WRITE { "traceway-write" } else { "traceway" };
     let mut cmd = Args::command().name(name).bin_name(name);
     if !WRITE {
-        cmd = cmd.mut_subcommand("endpoints", |sub| {
-            sub.mut_subcommand("mark-slow", |cmd| cmd.hide(true))
-        });
+        cmd = cmd
+            .mut_subcommand("tokens", |sub| sub.hide(true))
+            .mut_subcommand("endpoints", |sub| {
+                sub.mut_subcommand("mark-slow", |cmd| cmd.hide(true))
+            });
     }
     let args = Args::from_arg_matches(&cmd.get_matches()).unwrap_or_else(|e| e.exit());
     match execute::<WRITE>(&args) {

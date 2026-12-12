@@ -31,6 +31,10 @@ pub enum Cmd {
         #[command(subcommand)]
         action: Choose,
     },
+    Tokens {
+        #[command(subcommand)]
+        action: TokenCmd,
+    },
     Exceptions {
         #[command(subcommand)]
         action: ExceptionCmd,
@@ -319,5 +323,16 @@ pub enum ExceptionCmd {
         id: String,
         #[arg(long)]
         recorded_at: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TokenCmd {
+    List,
+    Create {
+        #[arg(long, default_value = "")]
+        name: String,
+        #[arg(long)]
+        expires_in_days: Option<i64>,
     },
 }

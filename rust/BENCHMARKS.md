@@ -79,3 +79,5 @@ The equivalent Rust runs measured 229.5/298.3 µs per upload and 345.4/428.9 µs
 ## Personal access token reads
 
 `python3 tests/tokens.py --bench` creates a read token, performs ten warmups and measures 100 sequential project lists with that token. The median of three Go runs was 214.4 µs at the median and 248.8 µs at p95.
+
+The same Rust measurement gave 95.3 µs at the median and 132.7 µs at p95.

@@ -22,6 +22,7 @@ mod native;
 mod oauth;
 mod plan;
 mod query;
+mod recovery;
 #[cfg(feature = "pgch")]
 mod remote;
 mod sdk;
@@ -262,6 +263,15 @@ impl Call {
             ("GET", "has-organizations") => {
                 json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
             }
+            ("POST", "forgot-password") => recovery::reset(app, self)?,
+            ("POST" | "GET", p) if p.starts_with("password-reset/") => recovery::reset(app, self)?,
+            (_, p)
+                if p.starts_with("invitations/")
+                    || p == "me/invitations"
+                    || p.starts_with("me/invitations/") =>
+            {
+                return recovery::accept(app, self);
+            }
             ("POST", "login" | "register") => auth::login(app, self)?,
             ("POST", "oauth/register") => oauth::register(app, self)?,
             ("POST", "auth/device/authorize") => device::start(app, self)?,
@@ -325,7 +335,13 @@ impl Call {
                     {
                         monitor::paging::handle(app, self, &user, created)?
                     }
-                    ("GET" | "PUT", p) if p.starts_with("organizations/") => {
+                    (_, p)
+                        if p.starts_with("organizations/")
+                            && p.split('/').nth(2) == Some("invitations") =>
+                    {
+                        return recovery::admin(app, self, user.id);
+                    }
+                    ("GET" | "PUT" | "DELETE", p) if p.starts_with("organizations/") => {
                         members::handle(app, self, user.id)?
                     }
                     _ if matches!(resource, "dashboard-templates" | "dashboards")
@@ -397,6 +413,9 @@ impl Call {
                                     params![token, project.id],
                                 )?;
                                 json!({"sourceMapToken":token})
+                            }
+                            ("PUT" | "DELETE", "projects") => {
+                                account::edit(app, self, &project, user.id)?
                             }
                             ("POST", "projects") => {
                                 account::create(app, self, user.id, project.org)?
@@ -536,6 +555,26 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         app.limit(ip, "ack", 60)?;
     }
     let max = match path {
+        "forgot-password" => {
+            app.limit(ip, path, 5)?;
+            65536
+        }
+        p if p.starts_with("password-reset/")
+            || p.starts_with("invitations/") && !p.ends_with("/accept-existing") =>
+        {
+            let k = if p.starts_with("password-reset/") {
+                "password-reset"
+            } else {
+                "invitations"
+            };
+            let write = parts.method == "POST";
+            app.limit(
+                ip,
+                &format!("{} {k}", parts.method),
+                if write { 10 } else { 30 },
+            )?;
+            65536
+        }
         "login" | "register" | "auth/device/authorize" | "oauth/register" => {
             if let Err(e) = app.limit(ip, path, 10) {
                 return Ok(reject_unread(e));

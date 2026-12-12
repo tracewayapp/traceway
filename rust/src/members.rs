@@ -87,6 +87,25 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
     let parts = parts.collect::<Vec<_>>();
     let method = c.method.as_str();
     let target = match (method, parts.as_slice()) {
+        ("GET", ["settings"]) => {
+            let (org_info,enabled)=tx.query_row("SELECT name,timezone,created_at,agent_write_enabled FROM organizations WHERE id=?",[org],|r|Ok((json!({"id":org,"name":r.get::<_,String>(0)?,"timezone":r.get::<_,String>(1)?,"createdAt":display_date(r.get(2)?)}),r.get::<_,bool>(3)?)))?;
+            return Ok(
+                json!({"organization":org_info,"members":members(&tx,org)?,"invitations":recovery::pending(&tx,org)?,"agentWriteEnabled":enabled,"userRole":admin}),
+            );
+        }
+        ("PUT", ["settings"]) => {
+            let req = parse(&c.body)?;
+            let zone = plan::field(&req, "timezone");
+            if zone != "Local" && zone.parse::<chrono_tz::Tz>().is_err() {
+                return Err(err(400, "Invalid timezone"));
+            }
+            tx.execute(
+                "UPDATE organizations SET timezone=? WHERE id=?",
+                params![zone, org],
+            )?;
+            tx.commit()?;
+            return Ok(json!({"timezone":zone}));
+        }
         ("GET", ["members"]) => return members(&tx, org),
         ("GET", ["agent-activity"]) => return activity(&tx, org, c),
         ("PUT", ["agent-access"]) => {
@@ -105,6 +124,54 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
     let current =
         role(&tx, org, target)?.ok_or(err(404, "User is not a member of this organization"))?;
     let reply = match (method, parts.as_slice()) {
+        ("DELETE", ["members", _]) => {
+            if target == user {
+                return Err(err(403, "Cannot remove yourself from the organization"));
+            }
+            if current == "owner" || current == admin {
+                return Err(err(
+                    403,
+                    "Cannot remove the owner or a member with the same role",
+                ));
+            }
+            tx.execute(
+                "DELETE FROM organization_users WHERE organization_id=? AND user_id=?",
+                [org, target],
+            )?;
+            for (table, col, parent) in [
+                ("team_members", "team_id", "teams"),
+                ("project_user_roles", "project_id", "projects"),
+                ("oncall_overrides", "schedule_id", "oncall_schedules"),
+            ] {
+                tx.execute(&format!("DELETE FROM {table} WHERE user_id=? AND {col} IN (SELECT id FROM {parent} WHERE organization_id=?)"),[target,org])?;
+            }
+            let schedules = tx
+                .prepare("SELECT id,definition FROM oncall_schedules WHERE organization_id=?")?
+                .query_map([org], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Value>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (key, mut def) in schedules {
+                let Some(layers) = def["layers"].as_array_mut() else {
+                    continue;
+                };
+                let mut changed = false;
+                layers.retain_mut(|layer| {
+                    let Some(ids) = layer["userIds"].as_array_mut() else {
+                        return true;
+                    };
+                    let count = ids.len();
+                    ids.retain(|v| *v != target);
+                    changed |= count != ids.len();
+                    !ids.is_empty()
+                });
+                if changed {
+                    tx.execute(
+                        "UPDATE oncall_schedules SET definition=?,updated_at=? WHERE id=?",
+                        params![def, now(), key],
+                    )?;
+                }
+            }
+            json!({"message":"Member removed"})
+        }
         ("PUT", ["members", _]) => {
             let next = requested(c, &["admin", "user", "readonly"])?;
             if current == "owner" {

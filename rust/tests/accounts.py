@@ -6,7 +6,11 @@ from server import REGISTRATION, fresh
 
 class Accounts(unittest.TestCase):
     receiver = channels.Channels.receiver
-    setUp = channels.Channels.setUp
+    def setUp(self):
+        self.mail = self.receiver(channels.TCPServer, channels.Mail)
+        self.c = self.enterContext(fresh(SMTP_ENABLED="true", SMTP_HOST="127.0.0.1",
+            SMTP_PORT=str(self.mail.server_address[1]),SMTP_FROM="test@example.com"))
+        self.org = self.c.register()["organizations"][0]["id"]
 
     def link(self, path):
         msg = self.mail.messages.get(timeout=5)

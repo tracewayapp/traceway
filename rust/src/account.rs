@@ -112,20 +112,7 @@ pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
     if req.framework.is_empty() {
         return Err(invalid());
     }
-    if !(1..=100).contains(&req.name.chars().count()) {
-        return Err(validation(
-            "Project name must be between 1 and 100 characters",
-        ));
-    }
-    if !req
-        .name
-        .chars()
-        .all(|v| v.is_ascii_alphanumeric() || v.is_ascii_whitespace() || matches!(v, '-' | '_'))
-    {
-        return Err(validation(
-            "Project name can only contain letters, numbers, spaces, hyphens, and underscores",
-        ));
-    }
+    validate_name(&req.name)?;
     let org = req.organization_id.unwrap_or(org);
     let mut db = app.db()?;
     let tx = db.transaction()?;
@@ -289,4 +276,150 @@ pub fn agent_write(
             VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,c.method,route,path,result.as_ref().map_or_else(|e|e.0,|_|success),now()])?;
     }
     result
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    if !(1..=100).contains(&name.chars().count()) {
+        return Err(validation(
+            "Project name must be between 1 and 100 characters",
+        ));
+    }
+    if !name
+        .chars()
+        .all(|v| v.is_ascii_alphanumeric() || v.is_ascii_whitespace() || matches!(v, '-' | '_'))
+    {
+        return Err(validation(
+            "Project name can only contain letters, numbers, spaces, hyphens, and underscores",
+        ));
+    }
+    Ok(())
+}
+fn clean(values: &Value, key: &str) -> Result<Option<Value>> {
+    if values.is_null() {
+        return Ok(None);
+    }
+    let raw: Vec<String> = serde_json::from_value(values.clone()).map_err(|_| invalid())?;
+    let max = match key {
+        "healthcheckPaths" => 50,
+        "profileLabelAllowlist" => 20,
+        "aiFlaggedTerms" => 200,
+        _ => usize::MAX,
+    };
+    if raw.len() > max {
+        return Err(validation(&format!("At most {max} entries are allowed")));
+    }
+    let mut out = Vec::new();
+    for x in raw {
+        let s = x.trim();
+        if s.is_empty() {
+            continue;
+        }
+        let mut value = s.to_string();
+        match key {
+            "healthcheckPaths" => {
+                if s.chars().count() > 200 {
+                    return Err(validation(
+                        "Healthcheck paths must be at most 200 characters",
+                    ));
+                }
+                let path = s.strip_prefix('*').unwrap_or(s);
+                let path = path.strip_suffix('*').unwrap_or(path);
+                if !path.starts_with('/') || path.contains('*') || path == "/" && path != s {
+                    return Err(validation("Invalid healthcheck path or wildcard"));
+                }
+            }
+            "profileLabelAllowlist" => {
+                if s.eq_ignore_ascii_case("endpoint") {
+                    continue;
+                }
+                if s.len() > 100
+                    || !s
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                {
+                    return Err(validation("Invalid profile label key"));
+                }
+            }
+            "aiFlaggedTerms" => {
+                value = s.to_lowercase();
+                if value.chars().count() > 100 {
+                    return Err(validation("Flagged terms must be at most 100 characters"));
+                }
+            }
+            _ => {
+                value = s.to_lowercase();
+                if !matches!(
+                    value.as_str(),
+                    "en" | "de" | "es" | "fr" | "it" | "pt" | "sr"
+                ) {
+                    return Err(validation(&format!(
+                        "Unknown flagged-term language pack: {value}"
+                    )));
+                }
+            }
+        }
+        if key == "healthcheckPaths" || !out.contains(&value) {
+            out.push(value)
+        }
+    }
+    Ok(Some(json!(out)))
+}
+pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
+    if p.readonly {
+        return Err(err(403, "Access denied"));
+    }
+    let req: Value = parse(&c.body)?;
+    let name = plan::field(&req, "name");
+    if name.is_empty() {
+        return Err(invalid());
+    }
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    if c.method == "DELETE" {
+        if !tx
+            .prepare("SELECT 1 FROM projects WHERE id=? AND name=?")?
+            .exists(params![p.id, name])?
+        {
+            return Err(validation("Project name does not match"));
+        }
+        tx.execute("UPDATE notification_outbox SET status='cancelled' WHERE project_id=? AND status='pending'",[&p.id])?;
+        tx.execute(
+            "DELETE FROM projects WHERE id=? AND name=?",
+            params![p.id, name],
+        )?;
+        tx.commit()?;
+        return Ok(json!({}));
+    }
+    validate_name(name)?;
+    let framework = plan::field(&req, "framework");
+    if framework.is_empty() {
+        return Err(invalid());
+    }
+    if !FRAMEWORKS.split(", ").any(|s| s == framework) {
+        return Err(validation(&format!(
+            "Framework must be one of: {FRAMEWORKS}"
+        )));
+    }
+    let drop_healthy = req["dropHealthyHealthchecks"].as_bool();
+    tx.execute("UPDATE projects SET name=?,framework=?,drop_healthy_healthchecks=coalesce(?,drop_healthy_healthchecks) WHERE id=?",params![name,framework,drop_healthy,p.id])?;
+    for (key, column) in [
+        ("healthcheckPaths", "healthcheck_paths"),
+        ("profileLabelAllowlist", "profile_label_allowlist"),
+        ("aiFlaggedTerms", "ai_flagged_terms"),
+        ("aiFlaggedLanguages", "ai_flagged_languages"),
+    ] {
+        if let Some(value) = clean(&req[key], key)? {
+            tx.execute(
+                &format!("UPDATE projects SET {column}=? WHERE id=?"),
+                params![value, p.id],
+            )?;
+        }
+    }
+    let mut project = projects(&tx, user, &app.url)?
+        .into_iter()
+        .find(|r| r["id"] == p.id)
+        .ok_or(err(404, "Project not found"))?;
+    project["role"] = json!("");
+    tx.commit()?;
+    Ok(project)
 }

@@ -8,7 +8,7 @@ use rusqlite::Row;
 mod adapters;
 mod delivery;
 mod events;
-mod mail;
+pub(crate) mod mail;
 mod network;
 pub mod paging;
 pub use events::Events;

@@ -43,6 +43,8 @@ fn template(name: &str) -> String {
         };
     }
     let html = match name {
+        "invitation" => source!("invitation"),
+        "password_reset" => source!("password_reset"),
         "page" => source!("page"),
         "test" => source!("test"),
         "new_error" => source!("new_error"),

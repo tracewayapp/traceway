@@ -2,11 +2,15 @@ package notifications
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 func TestSmsValidateE164(t *testing.T) {
@@ -115,6 +119,53 @@ func TestTwilioEnabledRequiresSender(t *testing.T) {
 	for _, tc := range cases {
 		if got := tc.cfg.TwilioEnabled(); got != tc.want {
 			t.Errorf("%s: TwilioEnabled() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSmsRejectionIsNotRetried(t *testing.T) {
+	prev := config.Config
+	t.Cleanup(func() { config.Config = prev })
+	config.Config = &config.Cfg{TwilioAccountSID: "AC123", TwilioAuthToken: "t", TwilioFromNumber: "+12025550100"}
+
+	respond := func(status int, body string) error {
+		transport := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		defer func() { http.DefaultTransport = transport }()
+		return (&SmsAdapter{PhoneNumber: "+12025550123"}).Send(context.Background(), Message{Subject: "s", Severity: SeverityCritical})
+	}
+
+	var permanent *outbox.PermanentError
+	refusals := []string{
+		`{"code":21211,"message":"Invalid 'To' Phone Number: +12025550123","status":400}`,
+		`{"code":21614,"message":"'To' number +12025550123 is not a valid mobile number","status":400}`,
+		`{"code":21610,"message":"Attempt to send to unsubscribed recipient","status":400}`,
+		`<html>bad request</html>`,
+	}
+	for _, body := range refusals {
+		if err := respond(http.StatusBadRequest, body); !errors.As(err, &permanent) {
+			t.Errorf("400 %s = %v, want a permanent error", body, err)
+		}
+	}
+
+	err := respond(http.StatusBadRequest, refusals[0])
+	if want := "twilio returned 400 (code 21211): Invalid 'To' Phone Number: ***0123"; err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+
+	retryable := map[int]string{
+		http.StatusBadRequest:          `{"code":21611,"message":"This 'From' number has exceeded the maximum number of queued messages","status":400}`,
+		http.StatusUnauthorized:        `{"code":20003,"message":"Authenticate","status":401}`,
+		http.StatusNotFound:            `{"code":20404,"message":"The requested resource was not found","status":404}`,
+		http.StatusTooManyRequests:     `{"code":20429,"message":"Too Many Requests","status":429}`,
+		http.StatusInternalServerError: `{"code":20500,"message":"Internal Server Error","status":500}`,
+		http.StatusBadGateway:          "upstream",
+	}
+	for status, body := range retryable {
+		if err := respond(status, body); err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a retryable error", status, err)
 		}
 	}
 }

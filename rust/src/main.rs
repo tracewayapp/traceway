@@ -157,6 +157,7 @@ struct App {
     url: String,
     limiter: Mutex<HashMap<(IpAddr, String), (Instant, u32)>>,
     issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
+    histograms: Mutex<metrics::histogram::Cache>,
     rotations: Mutex<HashMap<String, (Instant, Value)>>,
 }
 
@@ -254,6 +255,7 @@ impl Call {
                     ("POST", p) if p.starts_with("distributed-traces/") => {
                         details::distributed(app, self, user.id)?
                     }
+                    ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
                     ("POST", "personal-access-tokens") if user.kind == "session" => {
                         tokens::create(app, self, &user)?
@@ -381,6 +383,10 @@ impl Call {
                             ("POST", "logs" | "logs/histogram") => {
                                 logs::query(app, self, &project)?
                             }
+                            ("PUT", "metrics/registry") => metrics::update(app, self, &project)?,
+                            ("POST", "metrics/exemplars") => {
+                                metrics::exemplars(app, self, &project.id)?
+                            }
                             ("POST", "metrics/query") => metrics::query(app, self, &project.id)?,
                             (
                                 "GET",
@@ -462,7 +468,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         "auth/token" | "auth/device/token" => 65536,
         "auth/logout" | "otel/v1/opamp" => 65536,
-        "metrics/query" => 256 * 1024,
+        "metrics/query" | "metrics/exemplars" => 256 * 1024,
         "report" => app.report_limit.saturating_mul(2),
         "recordings" => app.report_limit,
         _ if ingest => 10 * 1024 * 1024,
@@ -768,6 +774,7 @@ async fn main() -> anyhow::Result<()> {
         url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
         limiter: Mutex::default(),
         issue_cooldowns: Mutex::default(),
+        histograms: Mutex::default(),
         rotations: Mutex::default(),
     };
     let app = Arc::new(app);

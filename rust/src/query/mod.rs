@@ -198,6 +198,7 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
             }
             return success(value);
         }
+        "query_exemplars" if !log => return success(json!([])),
         "format_query" if !log => return success(json!(parse_expr(query)?.to_string())),
         "metadata" if !log => {
             let metadata: BTreeMap<_, _> = metrics::registry(app, project)?

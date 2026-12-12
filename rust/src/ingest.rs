@@ -273,7 +273,13 @@ const TAGS: &[&str] = &[
 
 fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()> {
     let mut main = app.db()?;
+    use metrics::histogram::{Batch, Histogram, Sample};
+    let mut cache = app.histograms.lock().map_err(internal)?;
+    let mut histograms = Batch::default();
     let registry = main.transaction()?;
+    let register = |name: &str, kind: &str, unit: &str| {
+        registry.execute("INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",params![id,name,kind,unit,now()])
+    };
     let mut db = app.store()?;
     let tx = db.transaction()?;
     let mut stmt = tx.prepare_cached(
@@ -294,9 +300,72 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                         if s.is_monotonic { "counter" } else { "gauge" },
                         s.data_points,
                     ),
-                    _ => return Err(err(501, "Only gauges and sums are supported")),
+                    Some(Data::Histogram(h)) => {
+                        register(&m.name, "histogram", &m.unit)?;
+                        let avg = format!("{}.avg", m.name);
+                        let count = format!("{}.count", m.name);
+                        register(&avg, "gauge", &m.unit)?;
+                        register(&count, "counter", "count")?;
+                        for p in h.data_points {
+                            let mut tags = res.clone();
+                            tags.extend(attrs(&p.attributes));
+                            let ts = otel_time(p.time_unix_nano);
+                            if p.count > 0
+                                && let Some(sum) = p.sum.filter(|s| s.is_finite())
+                            {
+                                stmt.execute(telemetry::params![
+                                    id,
+                                    avg,
+                                    sum / p.count as f64,
+                                    json!(tags),
+                                    ts
+                                ])?;
+                            }
+                            stmt.execute(telemetry::params![
+                                id,
+                                count,
+                                p.count as f64,
+                                json!(tags),
+                                ts
+                            ])?;
+                            histograms.insert(
+                                &tx,
+                                &cache,
+                                Sample {
+                                    project: id,
+                                    name: &m.name,
+                                    tags: &tags,
+                                    time: p.time_unix_nano,
+                                    cumulative: h.aggregation_temporality != 1,
+                                },
+                                Histogram::explicit(&p),
+                            )?;
+                        }
+                        continue;
+                    }
+                    Some(Data::ExponentialHistogram(h)) => {
+                        register(&m.name, "histogram", &m.unit)?;
+                        for p in h.data_points {
+                            let mut tags = res.clone();
+                            tags.extend(attrs(&p.attributes));
+                            histograms.insert(
+                                &tx,
+                                &cache,
+                                Sample {
+                                    project: id,
+                                    name: &m.name,
+                                    tags: &tags,
+                                    time: p.time_unix_nano,
+                                    cumulative: h.aggregation_temporality != 1,
+                                },
+                                Histogram::exponential(&p),
+                            )?;
+                        }
+                        continue;
+                    }
+                    _ => continue,
                 };
-                registry.execute("INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",params![id,m.name,kind,m.unit,now()])?;
+                register(&m.name, kind, &m.unit)?;
                 for point in points {
                     let n = match point.value {
                         Some(Number::AsInt(v)) => v as f64,
@@ -322,5 +391,6 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
     drop(stmt);
     registry.commit()?;
     tx.commit()?;
+    histograms.commit(&mut cache);
     Ok(())
 }

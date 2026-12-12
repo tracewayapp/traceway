@@ -1,3 +1,4 @@
+pub mod histogram;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use telemetry::params_from_iter;
@@ -7,6 +8,7 @@ use telemetry::params_from_iter;
 struct Item {
     name: String,
     aggregation: String,
+    threshold: Option<f64>,
     tag_filters: Option<Query>,
     group_by: String,
     r#type: String,
@@ -77,8 +79,8 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
     let meta = registry(app, id)?;
     let db = app.store()?;
     let mut results = vec![];
-    for item in q.queries {
-        let filters = item.tag_filters.unwrap_or_default();
+    for item in &q.queries {
+        let filters = item.tag_filters.clone().unwrap_or_default();
         if filters.len() > 20 {
             return Err(validation(
                 "a maximum of 20 tag filters can be applied per query",
@@ -115,7 +117,8 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
         }
         let (kind, mut unit) = meta.get(&item.name).cloned().unwrap_or_default();
         if kind == "histogram" {
-            return Err(err(501, "Distributions are unavailable"));
+            results.push(histogram::query(&db, id, &q, item, interval, &unit)?);
+            continue;
         }
         let mut args = vec![];
         let step = interval * 60;
@@ -237,23 +240,28 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
     if tags && (name.is_empty() || key.is_empty()) {
         return Err(err(400, "name and key query params are required"));
     }
-    let mut stmt=db.prepare("SELECT DISTINCT name,tags FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ?")?;
-    let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
-    while let Some(row) = rows.next()? {
-        let metric: String = row.get(0)?;
-        let fields: Value = row.get(1)?;
-        if tags || instances {
-            if (instances || name == metric)
-                && let Some(v) = fields[key].as_str()
-                && !v.is_empty()
-            {
-                values.insert(v.to_string());
+    for (table, col) in [
+        ("metric_points", "tags"),
+        ("metric_histograms", histogram::dimensions()),
+    ] {
+        let mut stmt=db.prepare(&format!("SELECT DISTINCT name,{col} FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ?"))?;
+        let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
+        while let Some(row) = rows.next()? {
+            let metric: String = row.get(0)?;
+            let fields: Value = row.get(1)?;
+            if tags || instances {
+                if (instances || name == metric)
+                    && let Some(v) = fields[key].as_str()
+                    && !v.is_empty()
+                {
+                    values.insert(v.to_string());
+                }
+            } else if let Some(fields) = fields.as_object() {
+                names
+                    .entry(metric)
+                    .or_default()
+                    .extend(fields.keys().cloned())
             }
-        } else if let Some(fields) = fields.as_object() {
-            names
-                .entry(metric)
-                .or_default()
-                .extend(fields.keys().cloned())
         }
     }
     if instances {
@@ -273,4 +281,109 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         })
         .collect::<Vec<_>>();
     Ok(json!({"metrics":metrics}))
+}
+
+pub fn organization(app: &App, c: &Call, user: i64) -> Result {
+    let org = get(&c.query, "organizationId")
+        .parse::<i64>()
+        .map_err(|_| err(400, "organizationId query param is required"))?;
+    let ids = {
+        let db = app.db()?;
+        if !db
+            .prepare("SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=?")?
+            .exists([org, user])?
+        {
+            return Err(err(404, "Organization not found"));
+        }
+        db.prepare("SELECT id FROM projects WHERE organization_id=? ORDER BY created_at LIMIT 26")?
+            .query_map([org], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut merged = BTreeMap::new();
+    for id in ids.iter().take(25) {
+        let response = discover(app, c, id)?;
+        for m in response["metrics"].as_array().into_iter().flatten() {
+            let name = m["name"].as_str().unwrap_or_default();
+            let entry = merged
+                .entry(name.to_string())
+                .or_insert_with(|| json!({"name":name,"tagKeys":m["tagKeys"],"projectIds":[]}));
+            entry["projectIds"].as_array_mut().unwrap().push(json!(id));
+        }
+    }
+    Ok(json!({"metrics":merged.into_values().collect::<Vec<_>>(),"truncated":ids.len()>25}))
+}
+
+pub fn update(app: &App, c: &Call, project: &account::Project) -> Result {
+    if project.readonly {
+        return Err(err(403, "Access denied"));
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Update {
+        name: String,
+        metric_type: String,
+        unit: String,
+        description: String,
+    }
+    let u: Update = parse(&c.body)?;
+    if u.name.is_empty() {
+        return Err(invalid());
+    }
+    if !matches!(u.metric_type.as_str(), "" | "gauge" | "counter") {
+        return Err(err(400, "metricType must be 'gauge' or 'counter'"));
+    }
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let row=tx.query_row("UPDATE metric_registry SET metric_type=CASE WHEN metric_type='histogram' OR ?='' THEN metric_type ELSE ? END,unit=coalesce(nullif(?,''),unit),description=? WHERE project_id=? AND name=? RETURNING id,metric_type,unit,created_at",params![u.metric_type,u.metric_type,u.unit,u.description,project.id,u.name],|r|Ok(json!({
+        "id":r.get::<_,i64>(0)?,"projectId":project.id,"name":u.name,"metricType":r.get::<_,String>(1)?,"unit":r.get::<_,Option<String>>(2)?.unwrap_or_default(),"createdAt":display_date(r.get(3)?),"description":u.description
+    }))).optional()?.ok_or(err(404,"metric not found in registry"))?;
+    tx.commit()?;
+    Ok(row)
+}
+
+pub fn exemplars(app: &App, c: &Call, id: &str) -> Result {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Request {
+        name: String,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        tag_filters: Option<Query>,
+    }
+    let req: Request = parse(&c.body)?;
+    if req.name.is_empty() {
+        return Err(invalid());
+    }
+    validate(req.from, req.to)?;
+    let tags = req.tag_filters.unwrap_or_default();
+    if tags.len() > 20 {
+        return Err(validation(
+            "a maximum of 20 tag filters can be applied per query",
+        ));
+    }
+    let mut args = vec![
+        id.to_string(),
+        req.name.clone(),
+        stamp(req.from),
+        stamp(req.to),
+    ];
+    let mut sql="SELECT recorded_at,dims,value,session_id,target FROM metric_exemplars WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?".to_string();
+    for (k, v) in tags {
+        sql += &format!(" AND {}=?", telemetry::json_string("dims"));
+        args.extend([format!("$.{}", json!(k)), v]);
+    }
+    sql += " ORDER BY value DESC LIMIT 20";
+    let db = app.store()?;
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(args))?;
+    let mut items = vec![];
+    while let Some(row) = rows.next()? {
+        let mut item = json!({"name":req.name,"recordedAt":display_date(row.get(0)?),"dims":row.get::<_,Value>(1)?,"value":row.get::<_,f64>(2)?,"sessionId":row.get::<_,String>(3)?});
+        let target: String = row.get(4)?;
+        if !target.is_empty() {
+            item["target"] = json!(target)
+        }
+        items.push(item)
+    }
+    Ok(json!({"exemplars":items}))
 }

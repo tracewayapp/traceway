@@ -601,7 +601,11 @@ fn reject_unread(error: Error) -> Response {
 async fn reject_busy(mut body: axum::body::Body, error: Error) -> Response {
     use axum::body::HttpBody;
     use std::{future::poll_fn, pin::Pin};
-    if body.size_hint().upper().is_some_and(|n| n <= 512 * 1024) {
+    if body
+        .size_hint()
+        .upper()
+        .is_some_and(|n| n <= 2 * 1024 * 1024)
+    {
         let drain = async {
             while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
                 if frame.is_err() {
@@ -610,7 +614,7 @@ async fn reject_busy(mut body: axum::body::Body, error: Error) -> Response {
             }
             true
         };
-        if tokio::time::timeout(Duration::from_millis(250), drain)
+        if tokio::time::timeout(Duration::from_secs(1), drain)
             .await
             .unwrap_or(false)
         {
@@ -1208,7 +1212,13 @@ mod overload_tests {
 
     #[tokio::test]
     async fn overloaded_uploads_drain_only_bounded_bodies() {
-        for size in [0, 512 * 1024, 700 * 1024, 2 * 1024 * 1024, 2 * 1024 * 1024 + 1] {
+        for size in [
+            0,
+            512 * 1024,
+            700 * 1024,
+            2 * 1024 * 1024,
+            2 * 1024 * 1024 + 1,
+        ] {
             let response = reject_busy(Body::from(vec![0u8; size]), err(503, "busy")).await;
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(

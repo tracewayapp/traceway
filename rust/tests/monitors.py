@@ -120,6 +120,19 @@ class Monitors(unittest.TestCase):
                 break
             time.sleep(.025)
         self.assertEqual([x["status"] for x in history],["sent","sent"])
+        self.assertEqual(len(self.api("notification-history",dict(**PAGE,search="sInK"))["data"]),2)
+        self.assertEqual(len(self.api("notification-history",dict(**PAGE,search="absent"))["data"]),0)
+        self.api(path+"/results", dict(**PAGE,status="invalid"),400)
+        self.assertEqual(self.api(path+"/results",dict(**PAGE,status="down"))["pagination"]["total"],3)
+        overview=self.api("synthetics/overview",{})["checks"][0]["aggregates"]
+        self.assertEqual([overview[k] for k in ("total","up","down","missed")],[4,1,3,0])
+        self.assertGreaterEqual(overview["avgLatencyMs"],0)
+        series=self.api(path+"/series",dict(intervalMinutes=7))["series"]
+        self.assertEqual(sum(r["total"] for r in series),4)
+        self.assertEqual(sum(r["up"] for r in series),1)
+        self.assertTrue(all(r["maxLatencyMs"]>=r["avgLatencyMs"] for r in series))
+        self.assertEqual(self.api("synthetics/checks/999/series",{}),dict(series=[]))
+        self.api("synthetics/overview",dict(fromDate="bad"),400)
         self.assertFalse(self.api("notification-rules/1/toggle",{"enabled":False})["enabled"])
         self.assertIsNotNone(self.api("notification-rules/1/snooze",{"durationMinutes":30})["snoozedUntil"])
         for resource in ["notification-rules/1","notification-channels/1",path]:

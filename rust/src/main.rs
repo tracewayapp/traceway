@@ -340,6 +340,30 @@ fn reject_unread(error: Error) -> Response {
     response
 }
 
+// A client may still be sending when admission expires. Drain small uploads a
+// frame at a time so the SDK can read Retry-After without holding an ingest slot.
+async fn reject_busy(mut body: axum::body::Body, error: Error) -> Response {
+    use axum::body::HttpBody;
+    use std::{future::poll_fn, pin::Pin};
+    if body.size_hint().upper().is_some_and(|n| n <= 512 * 1024) {
+        let drain = async {
+            while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+                if frame.is_err() {
+                    return false;
+                }
+            }
+            true
+        };
+        if tokio::time::timeout(Duration::from_millis(250), drain)
+            .await
+            .unwrap_or(false)
+        {
+            return error.into_response();
+        }
+    }
+    reject_unread(error)
+}
+
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
@@ -438,7 +462,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let mut permit = if ingest && prefetch.is_none() {
         match app.gate.acquire().await {
             Ok(slot) => Some(slot),
-            Err(error) => return Ok(reject_unread(error)),
+            Err(error) => return Ok(reject_busy(body, error).await),
         }
     } else {
         None
@@ -637,4 +661,22 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod overload_tests {
+    use super::*;
+    use axum::body::Body;
+
+    #[tokio::test]
+    async fn overloaded_uploads_drain_only_bounded_bodies() {
+        for size in [0, 512 * 1024, 512 * 1024 + 1] {
+            let response = reject_busy(Body::from(vec![0u8; size]), err(503, "busy")).await;
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                response.headers().contains_key("connection"),
+                size > 512 * 1024
+            );
+        }
+    }
 }

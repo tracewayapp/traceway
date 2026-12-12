@@ -54,7 +54,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Span explorer**: filter every span by any attribute
 - **Endpoints**: P50/P95/P99, Apdex, impact score
 - **Metrics**: host, runtime, custom
-- **Dashboards**: templates, PromQL, Grafana import, embeddable
+- **Dashboards**: templates, PromQL and LogQL, Grafana import, embeddable
 - **Exceptions**: grouped into ranked issues
 - **Symbolication**: source maps, dSYM, R8, Dart
 - **Mobile crashes**: native crashes, ANRs, app hangs
@@ -74,7 +74,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Incidents & post-mortems**: public updates, internal write-ups
 - **Alerts**: Slack, email, webhook, GitHub, Telegram, Pushover
 - **On-call**: schedules, overrides, escalations, SMS
-- **SLOs**: error budgets, burn-rate alerts
+- **SLOs**: [PromQL and LogQL objectives](https://docs.tracewayapp.com/learn/slos#promql-and-logql-objectives), error budgets, burn-rate alerts
 - **Fleet overview**: every server, every project, one page
 - **Kubernetes**: one `kubectl apply` per cluster
 - **Agent skills, CLI, MCP**: your agent debugs production

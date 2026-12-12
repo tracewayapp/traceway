@@ -139,7 +139,7 @@ Join comparisons with `and`, a comma or a space, or with `or`, and group them wi
 {service_name="api"} | json | line_format "{{.method}} {{.path}} {{.status}} in {{.duration}}"
 ```
 
-Templates support `if`, `with`, `eq`, `len` and `printf` with fixed widths and sequential arguments. Output is limited to 64 KiB. Formatting helpers also check the size of their arguments and padding before they run. Loops and calls to other templates are disabled.
+Templates support `if`, `with`, `eq`, `len` and `printf` with fixed widths and sequential arguments. Output is limited to 64 KiB. Regular expression counting and replacement accept up to 65,536 matches, fewer when there are many capture groups. Formatting helpers also check the size of their arguments and padding before they run. Loops and calls to other templates are disabled.
 
 The following functions are available.
 
@@ -271,7 +271,7 @@ The label endpoints, which fill Grafana's label browser, do not read every line 
 | Lines a log query returns | 5,000 (100 by default) | `400` |
 | Log results and metadata samples | 32 MiB per request, including an allowance for labels and JSON escaping | `400` |
 | Metric series labels | 32 MiB across all range aggregations in a query | `400` |
-| Service groups in index stats | 100,000 | `400` |
+| Service groups in index stats | 100,000 groups, service names up to 256 bytes | `400` |
 | Log lines one query or index estimate reads | 5,000,000 | `400` |
 | Series of one range aggregation | 50,000 | `400` |
 
@@ -301,7 +301,11 @@ The last point includes logs through the selected end time. The chart places eac
 
 The instance filter of the Dashboards page selects the logs of that service (`service_name`), and [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) filters apply to every stream before the pipeline runs. Use `server_name` for the service and the original OpenTelemetry key for any other filter. For example, `account.id` and `account_id` are distinct filters. If the same key has conflicting values across the resource, log and scope, Traceway excludes the line. As for a PromQL widget, the query of a shared dashboard's LogQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.
 
-[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps supported Loki metric queries as LogQL sources. The importer skips queries whose selectors, line filters or label filters depend on custom Grafana variables and reports them. A Loki log query, such as the one behind a **Logs** panel, has no number to chart, so the import skips it and says so.
+[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps supported LogQL metric expressions as widget sources. Review the warnings for any filters fixed to saved values, filters removed or panels skipped.
+
+## LogQL in SLOs
+
+Under **SLOs → New SLO**, set **Indicator** to **Metric** and **Source** to **LogQL**. Return one number per slice and set the threshold for a good slice. The [worked examples](/learn/slos#promql-and-logql-objectives) explain how the slice length sets the query interval, how to handle missing data and how to alert on the error budget.
 
 ## Who can query
 

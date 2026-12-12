@@ -124,9 +124,13 @@ The instance filter of the Dashboards page and the filters of a [shared dashboar
 
 A widget draws numbers, so a query that returns a range vector (`x[5m]` instead of `rate(x[5m])`) is refused when you save it, and one that ends in a native histogram when it runs; reduce it with `histogram_quantile()` or another `histogram_*()` function. A **Single Value** or **Gauge** shows the last point of the first series. **Rating Bar** and **Breakdown Table** read a distribution's buckets per group and take metric sources only.
 
-[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps every Prometheus query as a PromQL source. Traceway dashboards have no template variables of their own, so a label matcher that uses one, such as `instance=~"$instance"` (also written `${instance}` or `[[instance]]`), is dropped and the query no longer filters on that label; the import says so. That matches the variable's **All** unless it had a custom All value, such as `prod.*`. A query that uses a variable anywhere else, such as `[$window]`, or that returns a range vector or a string instead of a number per series, is converted to a metric source instead, with a warning.
+[Importing a Grafana dashboard](/learn/dashboards#importing-from-grafana) keeps supported PromQL metric expressions as widget sources. Review the warnings for any filters fixed to saved values, filters removed or panels skipped.
 
 To check a PromQL source outside the dashboard, run it with `traceway metrics query --promql '<query>'`, or as a `query_metrics` query with `promql` from an [MCP client](/learn/mcp). `$__interval`, `$__rate_interval` and `$__range` are expanded there for the query's time range, as they are on a dashboard.
+
+## PromQL in SLOs
+
+Under **SLOs → New SLO**, set **Indicator** to **Metric** and **Source** to **PromQL**. Return one number per slice and set the threshold for a good slice. The [worked examples](/learn/slos#promql-and-logql-objectives) explain how the slice length sets the query interval, how to handle missing data and how to alert on the error budget.
 
 ## Who can query
 

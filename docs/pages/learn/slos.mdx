@@ -115,7 +115,7 @@ The service level indicator (SLI) is the share of good events. The kind decides 
 | Span | Spans matching [span explorer](/learn/spans#span-explorer) filters: service, name, kind and exact attribute values | The span status is not error, or the span took at most a threshold |
 | Task | Background task runs, all tasks or one by name | No exception or captured message was recorded on the run's own span |
 | Monitor | Probes of the selected [monitors](/learn/monitors) | The probe came back up; missed probes do not count |
-| Metric | Fixed time slices of a metric (1, 5, 15 or 60 minutes), optionally filtered by tags. With **Every observation** on a distribution metric, each observation is an event instead | The slice's aggregate (average, minimum, maximum, sum or last value) satisfies the comparison; with **Every observation**, the observation itself does ("75% of page views have an LCP at most 2500 ms") |
+| Metric | Fixed time slices of a metric, [PromQL or LogQL query](#promql-and-logql-objectives) (1, 5, 15 or 60 minutes). With **Every observation** on a distribution metric, each observation is an event instead | The slice's aggregate (average, minimum, maximum, sum or last value) satisfies the comparison; with **Every observation**, the observation itself does ("75% of page views have an LCP at most 2500 ms") |
 | Session | Sessions reported by the SDK, all versions or one app version | No exception was recorded in the session; captured messages count only if you say so |
 
 Backend projects get the first five kinds. Browser projects (React, Vue, Svelte, jQuery) and Flutter, Android, iOS and React Native projects get the session kind, the classic crash-free sessions objective, and the metric kind for their [client metrics](/learn/client-metrics).
@@ -133,6 +133,46 @@ Endpoint latency indicators leave streaming endpoints out, since a connection li
 When **Drop healthy healthcheck requests** is on (the default, see [Healthchecks](/learn/healthchecks)), healthy probes are never stored, so an endpoint SLO only sees the failing ones. To hold a health endpoint to a target, use a monitor SLO, or turn the toggle off for that project.
 
 An SLO can watch at most 50 monitors, 20 metric tags and 10 span attribute filters.
+
+## PromQL and LogQL objectives
+
+Choose **Metric** as the indicator, then choose **PromQL** or **LogQL** under **Source**. Paste a numeric query, set **Slice length**, and choose the comparison that makes a slice good. Use **Preview last 24h** to check how many slices actually have a result. The query runs against the current project. You can copy it from a dashboard widget, including one [imported from Grafana](/learn/dashboards#importing-from-grafana). Later widget edits and dashboard filters have no effect on the SLO.
+
+For example, to keep the busiest queue's average depth below 100 in 99% of five-minute slices, select [PromQL](/learn/promql), **below**, threshold **100**, **5 minutes**, and a target of **99**. Replace `queue_depth` with your gauge.
+
+```promql
+max(avg_over_time(queue_depth[$__interval]))
+```
+
+For an objective that allows at most two failed checkouts in a five-minute slice, choose [LogQL](/learn/logql), **at most**, and **2**. Match the service and message your application sends.
+
+```logql
+sum(count_over_time({service_name="checkout"} |= "payment failed" [$__auto])) or vector(0)
+```
+
+The final `or vector(0)` scores a quiet slice as zero failures. That includes periods when logging stopped and history before the service started. Omit it to ignore empty results, or use **Slices without data count as bad** if the absence of a result means failure. Nonfinite numbers also count as missing. Query errors fail the computation and never count as a good or bad slice.
+
+Each evaluation needs **one number**. Combine multiple series with `sum`, `max`, `min` or `avg`. Reduce native histograms with a function such as `histogram_quantile`. A raw stream of log lines cannot be scored. Saving checks the query syntax. Preview and the background worker check how many values the data actually returns, so preview the expression before saving it. The example above gives a quiet five minutes the same weight as a busy five minutes. To measure a percentage of individual requests or observations, use **Endpoint** or **Every observation** instead.
+
+Traceway evaluates at the close of each slice. A five-minute range at 12:05 includes samples after 12:00 through 12:05. Both `$__interval` and `$__range` mean one slice here, as does LogQL's `$__auto`. The usual `$__rate_interval` calculation still applies. A longer lookback gives overlapping windows. A bare PromQL selector can reuse the last sample within its lookback. Use a range function to measure only samples in the slice. Negative offsets and PromQL's `@ start()` and `@ end()` are unavailable because the worker recomputes history in chunks.
+
+The [CLI and MCP](#manage-slos-with-the-cli-or-mcp) use the same metric indicator. In the preview body, replace `metricName`, `aggregation` and `tags` with `type` and `query`. Put filters inside the expression.
+
+```json
+{
+  "sliKind": "metric",
+  "bucketMinutes": 5,
+  "sliConfig": {
+    "type": "promql",
+    "query": "max(avg_over_time(queue_depth[$__interval]))",
+    "operator": "lt",
+    "threshold": 100,
+    "missingIsBad": false
+  }
+}
+```
+
+After saving, use [SLO Burn Rate](#burn-rate-alerting) or **SLO Budget Consumed** rules to alert on the objective. Choose alert windows long enough to contain completed slices.
 
 ## Frontend performance objectives
 
@@ -244,7 +284,7 @@ Replace the example id and endpoint name with your own. `sliKind` is `endpoint`,
 | `span` | `serviceName`, `name`, `kind`, `attributes` (`[{key, value}]`), `good`, `latencyThresholdMs` |
 | `task` | `taskName` (empty for every task) |
 | `monitor` | `checkIds` |
-| `metric` | `metricName`, `aggregation` (`avg`, `min`, `max`, `sum`, `last`, or `distribution` for Every observation), `operator` (`gt`, `gte`, `lt`, `lte`), `threshold`, `tags`, `missingIsBad`; the slice length is the top-level `bucketMinutes` |
+| `metric` | For a named metric, use `metricName`, `tags` and `aggregation` (`avg`, `min`, `max`, `sum`, `last` or `distribution`). For a [query](#promql-and-logql-objectives), use `type` (`promql` or `logql`) and `query`. Both accept `operator` (`gt`, `gte`, `lt`, `lte`), `threshold` and `missingIsBad`. Set `bucketMinutes` at the top level. |
 | `session` | `appVersion`, `includeMessages` |
 
 A few things to know:

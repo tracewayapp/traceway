@@ -42,6 +42,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/documents.py
     python3 tests/details.py
     python3 tests/sdk.py
+    python3 tests/setup_flow.py
     python3 tests/paging.py
     python3 tests/distributions.py
     for client in "$reference" "$release"; do

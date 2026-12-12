@@ -46,6 +46,36 @@ class Cli(unittest.TestCase):
         self.assertTrue(profile["refresh_token"].startswith("twr_"))
         return profile
 
+    def test_setup(self):
+        info=self.c.call("POST","setup-tokens",dict(organizationId=self.org),status=201)
+        plan=self.home/"setup.json"
+        plan.write_text(json.dumps(dict(url=info["backendUrl"],projects=[
+            dict(name="Mobile",framework="ios",envFile="app/keys.xcconfig",envVar="APP_TOKEN",uploadTokenEnvFile=".env.upload"),
+            dict(name="Android",framework="android",envFile="local.properties",envVar="traceway.token")])))
+        with subprocess.Popen([os.environ["CLI"],"setup","apply","--plan",str(plan),"--token-stdin","--wait-timeout","15s"],
+                env=self.env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as proc:
+            proc.stdin.write(info["token"]+"\n")
+            proc.stdin.flush()
+            proc.stdin.close()
+            proc.stdin=None
+            for _ in range(80):
+                draft=self.c.call("GET",f"setup/drafts?organizationId={self.org}")["draft"]
+                if draft or proc.poll() is not None:
+                    break
+                time.sleep(.05)
+            if draft:
+                decision=self.c.call("POST","setup/drafts/"+draft["id"]+"/approve",{})
+            out,err=proc.communicate(timeout=18)
+            self.assertEqual(proc.returncode,0,err)
+        project=decision["projects"][0]
+        for secret in [project["token"],project["sourceMapToken"],info["token"]]:
+            self.assertNotIn(secret,out+err)
+        self.assertEqual(json.loads(out)["projects"][0]["envResult"],"created")
+        self.assertIn("APP_TOKEN="+project["token"],(self.home/"app/keys.xcconfig").read_text())
+        self.assertIn("APP_URL=http:/$()/",(self.home/"app/keys.xcconfig").read_text())
+        self.assertIn("TRACEWAY_UPLOAD_TOKEN="+project["sourceMapToken"],(self.home/".env.upload").read_text())
+        self.assertIn("traceway.url="+info["backendUrl"],(self.home/"local.properties").read_text())
+
     def test_pages(self):
         import paging
         paging.setup(self.c,self.org)

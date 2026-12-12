@@ -110,7 +110,7 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity, created: bool) -> Resu
                 app.limit_key(format!("{} {route}", user.id), max, seconds)?;
             }
             let result = contacts::handle(app, &tx, c, &parts, user.id, &data);
-            if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, _))) {
+            if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, ..))) {
                 // A failed code comparison consumes an attempt even though the response is a 422.
                 tx.commit()?;
                 return result;

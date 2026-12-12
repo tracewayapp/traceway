@@ -103,6 +103,11 @@ pub fn session(app: &App, c: &Call) -> Result {
 }
 
 pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
+    match c.path.as_str() {
+        "setup-tokens" => app.limit_key(format!("{user} setup-tokens"), 10, 3600)?,
+        "setup/drafts" => app.limit_key(format!("{user} setup-drafts"), 60, 60)?,
+        _ => {}
+    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let input = if c.body.is_empty() {

@@ -4,6 +4,7 @@ mod account;
 mod admission;
 mod ai;
 mod auth;
+mod body;
 mod bootstrap;
 mod charts;
 mod client_metrics;
@@ -48,7 +49,6 @@ mod tokens;
 
 use axum::{
     Json, Router,
-    body::to_bytes,
     extract::{ConnectInfo, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -76,9 +76,9 @@ include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
 type Result<T = Value> = std::result::Result<T, Error>;
 type Query = HashMap<String, String>;
 #[derive(Debug)]
-struct Error(u16, String);
+struct Error(u16, String, Option<u64>);
 fn err(status: u16, message: &str) -> Error {
-    Error(status, message.into())
+    Error(status, message.into(), None)
 }
 fn invalid() -> Error {
     err(400, "Invalid request body")
@@ -101,7 +101,11 @@ impl IntoResponse for Error {
         if self.1.is_empty() {
             status.into_response()
         } else {
-            (status, Json(json!({"error":self.1}))).into_response()
+            let mut response = (status, Json(json!({"error":self.1}))).into_response();
+            if let Some(after) = self.2 {
+                response.headers_mut().insert("retry-after", after.into());
+            }
+            response
         }
     }
 }
@@ -208,11 +212,16 @@ impl App {
         let mut limits = self.limiter.lock().map_err(internal)?;
         let now = Instant::now();
         limits.retain(|_, (end, _)| *end > now);
-        let (_, n) = limits
+        let (end, n) = limits
             .entry(key)
             .or_insert((now + Duration::from_secs(seconds), 0));
         if *n >= max {
-            return Err(err(429, "Too many requests"));
+            let remaining = (*end - now).as_secs_f64().ceil().max(1.) as u64;
+            return Err(Error(
+                429,
+                format!("Too many requests, try again in {remaining}s"),
+                Some(remaining),
+            ));
         }
         *n += 1;
         Ok(())
@@ -347,7 +356,7 @@ impl Call {
                 | "otel/v1/traces",
             ) => {
                 let result = ingest::export(app, self);
-                if matches!(result, Err(Error(500, _))) {
+                if matches!(result, Err(Error(500, ..))) {
                     app.health
                         .failures
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -673,7 +682,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         )?;
     }
     if path.starts_with("ack/") {
-        app.limit(ip, "ack", 60)?;
+        if parts.method == "POST" {
+            app.limit(ip, "ack-post", 10)?
+        } else {
+            app.limit(ip, "ack-get", 30)?
+        }
     }
     let max = match path {
         "forgot-password" => {
@@ -703,7 +716,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             65536
         }
         "auth/token" | "auth/device/token" => 65536,
-        "auth/logout" | "otel/v1/opamp" => 65536,
+        "auth/logout" => {
+            app.limit(ip, path, 20)?;
+            65536
+        }
+        "otel/v1/opamp" => 65536,
         "metrics/query" | "metrics/exemplars" => 256 * 1024,
         "report" => app.report_limit.saturating_mul(2),
         "recordings" | "profiles/ingest" => app.report_limit,
@@ -738,10 +755,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             return Ok(reject_unread(e));
         }
         let limit = if path == "runners/poll" { max } else { 6 << 20 };
-        let data = tokio::time::timeout(Duration::from_secs(600), to_bytes(body, limit))
-            .await
-            .map_err(|_| err(408, "request body timeout"))?
-            .map_err(|_| err(413, "request body exceeds the size limit"))?;
+        let data = body::read(body, path, limit, false).await?;
         return monitor::runner::handle(
             app,
             path,
@@ -808,19 +822,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let bytes = tokio::time::timeout(
-        Duration::from_secs(if poll {
-            15
-        } else if ingest {
-            120
-        } else {
-            600
-        }),
-        to_bytes(body, max),
-    )
-    .await
-    .map_err(|_| err(if ingest { 503 } else { 408 }, "request body timeout"))?
-    .map_err(|_| err(413, "request body exceeds the size limit"))?;
+    let bytes = body::read(body, path, max, ingest).await?;
     if prefetch.is_some() {
         permit = Some(app.gate.acquire().await?);
     }
@@ -854,7 +856,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .into_owned()
             .collect(),
         token,
-        body: bytes.to_vec(),
+        body: bytes,
         gzip: header("content-encoding").eq_ignore_ascii_case("gzip"),
         uid: header("opamp-instance-uid").into(),
         protobuf: if poll {
@@ -980,7 +982,7 @@ async fn handle(
         h.insert("cache-control", "no-store".parse().unwrap());
         h.insert("pragma", "no-cache".parse().unwrap());
     }
-    if status == 429 || status == 503 {
+    if (status == 429 || status == 503) && !h.contains_key("retry-after") {
         h.insert(
             "retry-after",
             (if status == 503 && (upload || ingest && !poll) {

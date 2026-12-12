@@ -90,7 +90,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
             );
         }
         Ok(user) => user.id,
-        Err(Error(401, _)) => return challenge(StatusCode::UNAUTHORIZED, ""),
+        Err(Error(401, ..)) => return challenge(StatusCode::UNAUTHORIZED, ""),
         Err(e) => return Err(e),
     };
     let session = header("mcp-session-id").to_owned();
@@ -139,11 +139,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     if !accept.contains("application/json") || !accept.contains("text/event-stream") {
         return Err(err(406, ""));
     }
-    let request: Value = parse(
-        &to_bytes(body, 8 << 20)
-            .await
-            .map_err(|_| err(413, "Request too large"))?,
-    )?;
+    let request: Value = parse(&body::read(body, "mcp", 8 << 20, false).await?)?;
     let init = request["method"] == "initialize";
     if session.is_empty() && !init {
         return Err(err(400, "Session id required"));

@@ -1,0 +1,62 @@
+use super::*;
+use axum::body::{Body, HttpBody};
+use futures_util::StreamExt;
+use tokio::time::{Instant, timeout_at};
+
+pub fn too_large() -> Error {
+    err(413, "Request body too large")
+}
+
+pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Vec<u8>> {
+    let (idle, total) = if path == "otel/v1/opamp" {
+        (15, 15)
+    } else if ingest && path.starts_with("otel/") {
+        (20, 120)
+    } else if ingest {
+        (20, 600)
+    } else {
+        (30, 600)
+    };
+    let slow = || {
+        err(
+            if ingest { 503 } else { 408 },
+            "Request body arrived too slowly",
+        )
+    };
+    let declared = body.size_hint().exact();
+    let mut buffer =
+        Vec::with_capacity((declared.unwrap_or_default() as usize).min(max).min(65536));
+    let mut frames = body.into_data_stream();
+    let idle = Duration::from_secs(idle);
+    // Admission and authorization are server-side waits and do not count against the sender.
+    let start = Instant::now();
+    let stop = start + Duration::from_secs(total);
+    let mut armed = start;
+    while let Some(frame) = timeout_at((armed + idle).min(stop), frames.next())
+        .await
+        .map_err(|_| slow())?
+    {
+        let data = frame.map_err(|_| invalid())?;
+        if data.is_empty() {
+            continue;
+        }
+        if data.len() > max - buffer.len() {
+            return Err(too_large());
+        }
+        buffer.extend_from_slice(&data);
+        if declared == Some(buffer.len() as u64) {
+            break;
+        }
+        let now = Instant::now();
+        let elapsed = now - start;
+        if elapsed > Duration::from_secs(20)
+            && (buffer.len() as f64) < 1024. * elapsed.as_secs_f64()
+        {
+            return Err(slow());
+        }
+        if now - armed >= idle / 4 {
+            armed = now
+        }
+    }
+    Ok(buffer)
+}

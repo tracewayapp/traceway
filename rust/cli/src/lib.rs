@@ -539,6 +539,7 @@ fn read_only(action: &'static str) -> clap::Command {
         .disable_help_flag(true)
         .arg(
             clap::Arg::new("write_only")
+                .default_value("")
                 .num_args(0..)
                 .trailing_var_arg(true)
                 .allow_hyphen_values(true),
@@ -609,7 +610,7 @@ pub fn run<const WRITE: bool>() {
         m = next;
     }
     let path = path.join(" ");
-    if !WRITE && m.try_contains_id("write_only").is_ok() {
+    if !WRITE && m.ids().any(|id| id == "write_only") {
         let mut e = fail(
             2,
             "write_required",

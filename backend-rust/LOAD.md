@@ -4,6 +4,36 @@ These are single runs on a shared Linux host with eight logical CPUs and 16 GiB 
 
 The client uses persistent HTTP connections. Each worker starts its next request when the last one finishes, without retry. Every request carries a distinct batch of OTLP JSON log records. The database grows across steps within each run. Rates and percentiles count only complete HTTP 200 responses. Readback time is separate. The verifier checks the cumulative total through the API. On SQLite it also checks batch identity and distinct bodies in each batch. The 256-writer tests also verify DuckDB and ClickHouse batch identities after shutdown. For the earlier runs, counts alone on the other two stores cannot rule out duplicates cancelling out losses. Every observed 503 supplied Retry-After.
 
+## Go and Rust at 128 and 512 concurrent writers
+
+The December 13 audit used Go at `f11723ebc` and the Rust release at `88be652a1`. Each server handled two waves of 512 requests, each carrying 512 distinct OTLP log records. The waves shared a fresh database. Default admission settings applied, with no client retries. The first wave attempted 262,144 rows and the second attempted another 262,144. The table shows accepted requests and throughput for each wave separately.
+
+| Store | Runtime | Writers | 200 | 503 | Rows/s | p95 ms | Peak server MiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| SQLite | Go | 128 | 470 | 42 | 10,549 | 8,915.92 | 338.0 |
+| SQLite | Rust | 128 | 512 | 0 | 16,971 | 5,357.86 | 375.3 |
+| SQLite | Go | 512 | 134 | 378 | 9,827 | 6,442.90 | 516.2 |
+| SQLite | Rust | 512 | 127 | 385 | 10,089 | 6,020.38 | 566.2 |
+| DuckDB | Go | 128 | 512 | 0 | 103,593 | 891.94 | 454.6 |
+| DuckDB | Rust | 128 | 512 | 0 | 264,871 | 263.90 | 312.5 |
+| DuckDB | Go | 512 | 512 | 0 | 97,032 | 2,520.58 | 584.7 |
+| DuckDB | Rust | 512 | 512 | 0 | 244,313 | 944.11 | 393.5 |
+| PostgreSQL + ClickHouse | Go | 128 | 512 | 0 | 151,781 | 503.97 | 224.5 |
+| PostgreSQL + ClickHouse | Rust | 128 | 512 | 0 | 223,347 | 319.25 | 130.0 |
+| PostgreSQL + ClickHouse | Go | 512 | 512 | 0 | 136,489 | 1,745.07 | 327.5 |
+| PostgreSQL + ClickHouse | Rust | 512 | 512 | 0 | 183,098 | 1,217.93 | 198.5 |
+
+SQLite saturated. At 512 writers both servers rejected roughly three quarters of attempts. Rust returned 385 retryable 503s, seven more than Go in that wave. At 128 writers Rust accepted all requests while Go returned 42 retryable 503s. On DuckDB and PostgreSQL with ClickHouse neither implementation hit rejection in these two waves. Runtime and test processes shared the machine with other builds. One run cannot establish a capacity threshold or a consistent speed advantage.
+
+Every 503 carried a retry hint. The batch audits found zero missing, unconfirmed or malformed batches on all six runs. Cumulative SQLite counts were 309,248 for Go and 327,168 for Rust. Each other run stored 524,288 rows. These tests cover log ingest. The native, metric, profile and trace suites use other workloads.
+
+To repeat, set `SERVER` to one release executable and run the matching command from `backend-rust/`. The PostgreSQL test starts a disposable pair of servers.
+
+```sh
+python3 tests/load.py --clients 128 512 --batch 512 --requests 512 --audit
+python3 tests/storage.py load --clients 128 512 --batch 512 --requests 512 --audit
+```
+
 ## 256 simultaneous writers
 
 Each run starts with a fresh database and attempts 512 requests of 1,024 distinct log records, with no retries. A broken pipe means the sender lost the connection before it could obtain a response. Both SQLite runs with the default 64 MiB prefetch budget failed the load test because of those transport errors. Every 503 had a Retry-After header. All six default runs passed the batch audit. Every acknowledged batch was present with the expected number of distinct bodies and no unconfirmed batch was found. The audit checks identity, counts and duplicates. It does not compare every attribute.

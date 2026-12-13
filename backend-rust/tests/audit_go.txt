@@ -1,0 +1,43 @@
+package dbtrace
+
+import (
+ "fmt"
+ "os"
+ "regexp"
+ "runtime"
+ "strings"
+ "sync"
+)
+
+var auditTables = regexp.MustCompile("(?i)\\b(from|join|update|into)\\s+([a-zA-Z0-9_]+)")
+var requests sync.Map
+
+func auditID() string {
+ var stack [64]byte
+ n := runtime.Stack(stack[:],false)
+ return strings.Fields(string(stack[:n]))[1]
+}
+
+func Audit(route, method string, status func()int) func() {
+ id := auditID()
+ tables := map[string]bool{}
+ requests.Store(id,tables)
+ return func(){
+  requests.Delete(id)
+  if status()<200 || status()>=400 || route=="" {return}
+  row := fmt.Sprintf("%s %s %d",method,route,status())
+  for k:=range tables {row+=" "+k}
+  f,err:=os.OpenFile(AUDIT_PATH,os.O_APPEND|os.O_CREATE|os.O_WRONLY,0600)
+  if err!=nil {panic(err)}
+  defer f.Close()
+  fmt.Fprintln(f,row)
+ }
+}
+
+func auditSQL(sql string){
+ if tables,ok:=requests.Load(auditID());ok{
+  for _,m:=range auditTables.FindAllStringSubmatch(sql,-1) {
+   tables.(map[string]bool)[strings.ToLower(m[2])]=true
+  }
+ }
+}

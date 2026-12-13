@@ -19,7 +19,7 @@ import time
 from server import AT, iso, logs, serve
 
 
-def wave(c, width, count, template, offset):
+def wave(c, width, batches, template):
     barrier = threading.Barrier(width + 1, timeout=30)
     def worker(slot):
         outcomes = []
@@ -27,8 +27,7 @@ def wave(c, width, count, template, offset):
         headers = {"Authorization": "Bearer " + c.ingest, "Content-Type": "application/json"}
         try:
             barrier.wait()
-            for index in range(slot, count, width):
-                batch = offset + index
+            for batch in batches[slot::width]:
                 data = template.replace(b"Order ", f"{batch:08d}/".encode())
                 start = time.monotonic()
                 retry = False
@@ -36,7 +35,7 @@ def wave(c, width, count, template, offset):
                     conn.request("POST", "/api/otel/v1/logs", data, headers)
                     response = conn.getresponse()
                     status = str(response.status)
-                    retry = bool(response.getheader("Retry-After"))
+                    retry = response.getheader("Retry-After")
                     raw = response.read()
                     if status == "200" and (json.loads(raw or b"{}").get("partialSuccess")
                                              or response.getheader("X-Traceway-Discarded")):
@@ -127,7 +126,7 @@ def run(args, settings=None):
             c.conn.timeout = 60
             c.register()
             for width in args.clients:
-                responses, seconds = wave(c, width, args.requests, template, offset)
+                responses, seconds = wave(c, width, range(offset, offset + args.requests), template)
                 offset += args.requests
                 successful = [(key, ms) for key, status, ms, _ in responses if status=="200"]
                 accepted.update(key for key, _ in successful)

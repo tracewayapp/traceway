@@ -11,8 +11,10 @@ case_test shards.Leases
 if [[ -n ${PEER:-} ]]; then
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases
     RESTART="$(realpath "$PEER")" case_test contract.Persistence
+    RESTART="$(realpath "$PEER")" case_test series.Grouped.test_restart
     rust_server="$SERVER"
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test contract.Persistence
+    SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test series.Grouped.test_restart
 fi
 for test in rollups.Rollups frontend.Frontend.test_{domain,assets,origin} shutdown.Shutdown.test_ports upload_queue.Uploads.test_{pressure,symbols} client_metrics.ClientMetrics.test_{client,events} loki_fields.Fields log_templates.Templates.test_{templates,limits,parsers,boundaries} pipelines.Pipelines.test_{aggregate,stages} progress.Progress.test_{receive,reasons} expressions.Expressions.test_{functions,ranking} startup.Startup.test_bootstrap alerts.Alerts.test_{ai,poll,slo_recovery} series.Grouped.test_{edit,restart} import_preview.ImportPreview.test_{grafana,preview} sms.Sms.test_disabled sso.Sso.test_{setup,recover} visitor.Visitor profiles.Profiles overview.Overview ai.Calls accounts.Accounts.test_{project,membership,password} status_pages.Status charts.Charts slo.Objectives mcp.Mcp.test_http setup_flow.Setup.test_{decision,batch} paging.Paging.test_{channel,team,contacts,pages,schedule} prom_histogram.Histograms prom_metadata.Metadata distributions.Distributions.test_histograms sdk.Sdk.test_{rules,wire} details.Details.test_{ownership,attribute_limit,runs,sessions,browser} documents.Documents.test_{revision,widgets,templates,embed} contract.Contract.test_{otlp,log_query,metrics,filters} traces.Traces.test_{outline,graph,promotions,raw,search} \
             issues.Issues.test_grouping native.Native.test_ingest symbols.Symbols.test_{debug_id_and_rotation,replay} \

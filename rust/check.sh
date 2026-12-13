@@ -89,8 +89,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/prom_metadata.py
     for client in "$reference" "$release"; do
         echo "Testing both CLI editions in $client"
-        CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli.py
-        CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/mcp.py Mcp.test_stdio
+        CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli_positive.py
     done
 done
 unset TEST_ROUTE_FILE

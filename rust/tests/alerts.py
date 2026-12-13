@@ -49,6 +49,29 @@ class Alerts(unittest.TestCase):
         self.c.call('POST','otel/v1/traces',payload(),token=self.c.ingest)
         self.assertIn('review code',self.expect(rules)['ai_flagged_content'])
 
+    def test_slo_recovery(self):
+        from native import frame
+        self.c.call("POST", "report", frame(), token=self.c.ingest)
+        data = dict(name="API", windowDays=7, sliKind="endpoint",
+                    sliConfig=dict(good="availability"), targetPercent=95)
+        self.c.call("POST", "slos", data, scoped=True, status=201)
+        rules = dict(slo_burn_rate=dict(sloId=1, longWindowMinutes=60, shortWindowMinutes=30,
+                                       burnRateThreshold=4),
+                     slo_budget_consumed=dict(sloId=1, consumedPercent=80))
+        self.rules(rules)
+        self.assertEqual(self.expect(rules), {
+            "slo_burn_rate": '[Orders] SLO "API" burn rate 10.0x',
+            "slo_budget_consumed": '[Orders] SLO "API" error budget exhausted'})
+        self.c.call("PUT", "slos/1", dict(data, enabled=False), scoped=True)
+        rules_copy = rules.copy()
+        for _ in rules:
+            msg, signed = self.messages.get(timeout=12)
+            self.assertTrue(signed)
+            self.assertEqual(msg["subject"], '[Orders] SLO "API" recovered')
+            self.assertEqual(msg["body"], 'The SLO "API" recovered. The SLO was disabled.')
+            self.assertEqual(msg["severity"], "info")
+            del rules_copy[msg["ruleType"]]
+
     def test_poll(self):
         rules = dict(error_rate_threshold=dict(thresholdPercent=50,minRequests=1),
                      endpoint_p95_threshold=dict(endpoint='GET /',thresholdMs=100),

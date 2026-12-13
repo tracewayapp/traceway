@@ -13,6 +13,7 @@ python3 tests/device.py Device.test_pkce
 python3 tests/native.py Native.test_ingest Native.test_boundaries
 python3 tests/native.py --bench
 if [[ -n ${PEER:-} ]]; then
+    GO_SERVER="$PEER" python3 tests/upgrade.py
     RESTART="$PEER" python3 tests/contract.py Persistence
     RESTART="$PEER" python3 tests/series.py Grouped.test_restart
     SERVER="$PEER" RESTART="$SERVER" python3 tests/contract.py Persistence

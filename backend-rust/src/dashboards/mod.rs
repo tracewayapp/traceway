@@ -86,7 +86,8 @@ struct Board {
     updated: String,
     def: Definition,
 }
-const COLUMNS: &str = "d.id,d.organization_id,d.name,d.description,d.template_key,d.created_at,d.updated_at,d.definition";
+// Go writes JSON as bytes, which SQLite stores as a BLOB even for a TEXT column.
+const COLUMNS: &str = "d.id,d.organization_id,d.name,d.description,d.template_key,d.created_at,d.updated_at,CAST(d.definition AS TEXT) AS definition";
 fn decode(r: &Row) -> rusqlite::Result<Board> {
     let def: Definition = serde_json::from_str(&r.get::<_, String>(7)?)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;

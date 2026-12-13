@@ -106,6 +106,7 @@ def serve(binary, directory, secret, *, settings=None):
         c = Client(port)
         c.directory = directory
         c.pid = p.pid
+        c.process = p
         try:
             for _ in range(2400 if env.get("DB_TYPE")=="postgres" else 300):
                 if p.poll() is not None:

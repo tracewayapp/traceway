@@ -14,11 +14,15 @@ case_test service_auth.Credentials.test_disabled
 case_test rate_limits.Limits.test_windows
 case_test rate_limits.Limits.test_shared_oauth
 case_test shards.Leases
+case_test crash.Crash
 if [[ -n ${PEER:-} ]]; then
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases
+    SHARD_PEER="$(realpath "$PEER")" case_test crash.Crash
+    GO_SERVER="$(realpath "$PEER")" case_test upgrade.Upgrade
     RESTART="$(realpath "$PEER")" case_test contract.Persistence
     RESTART="$(realpath "$PEER")" case_test series.Grouped.test_restart
     rust_server="$SERVER"
+    SERVER="$(realpath "$PEER")" SHARD_PEER="$rust_server" case_test crash.Crash
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test contract.Persistence
     SERVER="$(realpath "$PEER")" RESTART="$rust_server" case_test series.Grouped.test_restart
 fi

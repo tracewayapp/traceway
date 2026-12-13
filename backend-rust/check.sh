@@ -39,6 +39,7 @@ SERVER="$release/traceway-rust" python3 tests/queries.py Queries.test_logql Quer
 SERVER="$release/traceway-rust" python3 tests/pipelines.py
 SERVER="$release/traceway-rust" python3 tests/log_templates.py
 SERVER="$release/traceway-rust" python3 tests/loki_fields.py
+GO_SERVER="$reference/server" SERVER="$release/traceway-rust" python3 tests/upgrade.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/series.py Grouped.test_restart
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence

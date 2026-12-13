@@ -16,7 +16,7 @@ Run `python3 tests/loc.py` to count physical source lines, including comments an
 |---|---:|---:|---:|---:|
 | Go rewrite base `f11723ebc` | 106,821 | 59,062 | 806 | 166,689 |
 | Go checkout `c0f5c3392` | 112,730 | 60,911 | 806 | 174,447 |
-| Rust | 29,785 | 191 | 0 | 29,976 |
+| Rust | 29,786 | 191 | 0 | 29,977 |
 
 ## Build and run locally
 
@@ -126,6 +126,28 @@ export SYNTHETICS_PLAYWRIGHT_DIR=/absolute/path/to/harness
 
 With the harness set, the script builds the reference runner and checks embedded execution on both servers plus all four remote runner/server pairs. For embedded checks set `SYNTHETICS_BROWSER_MODE=embedded` on a self-hosted server. For remote checks set `SYNTHETICS_BROWSER_MODE=remote` and `SYNTHETICS_RUNNER_SECRET` on the server. Give `traceway-runner` the same secret in `TRACEWAY_RUNNER_SECRET`, the server origin in `TRACEWAY_URL` and a unique `TRACEWAY_RUNNER_NAME`.
 
+## In-place upgrades and replica crashes
+
+`tests/upgrade.py` populates two projects through the Go HTTP API, stops Go and starts Rust twice with the same databases, local files and signing key. It checks Go-issued credentials, native and OTLP telemetry, source map symbolication, project isolation, monitors, notification rules, SDK settings, dashboards and post-mortems. Rust edits the Go dashboard and post-mortem, rotates a refresh token and writes more telemetry. The restart checks both generations of data and unchanged migration versions.
+
+`check.sh` runs this against the checkout's Go server on SQLite. The DuckDB and PostgreSQL/ClickHouse suites run it when given a Go `PEER`. For an older schema, run the following from a checkout containing the `backend/v2.0.19` commit. The runner builds Go from that commit in a temporary directory. It needs the DuckDB CLI and the external database tools above, including `psql`.
+
+```sh
+archive=$(DUCKDB_LIB_DIR=/usr/lib ./package.sh | tail -1)
+package=${archive%.tar.gz}
+tests/upgrade.sh "$package"
+```
+
+With the current migrations, SQLite advances from 97 to 101, PostgreSQL from 177 to 183 and ClickHouse from 122 to 127. The embedded telemetry schemas are already current in this release. The test checks their migration histories and file identities. This covers a stopped-server upgrade.
+
+`tests/pgch.sh` runs `tests/crash.py` against two Rust replicas and, with a Go peer, both mixed pairs. It kills one server with SIGKILL while a PostgreSQL trigger blocks an insert before commit. The survivor must accept a retry without duplicating the row, take over the dead replica's SLO shards after expiry and compute availability from its committed telemetry. A replacement must restore the 32/32 split. The database processes stay up throughout.
+
+The default test waits for a survivor heartbeat, then ages only the dead owner's heartbeat and leases. Use this command with the unpacked package to wait for the full five-minute lease. Both modes accelerate stale worker cleanup after takeover.
+
+```sh
+SERVER="$package/traceway-server-pgch" TEST_REAL_LEASE=1 python3 tests/storage.py case crash.Crash
+```
+
 ## What the tests cover
 
 | Area | Workflows exercised | Further validation or implementation needed |
@@ -134,8 +156,8 @@ With the harness set, the script builds the reference runner and checks embedded
 | Ingest | Native reports, OTLP traces, logs, metrics, profiles, distributions and exemplars, AI calls, sessions, visitor paths, remote configuration, replay reasons, bounded asynchronous uploads, signed S3 requests and capture progress | Durable cross-replica client dimension budgets, exact sampling and overload behavior, AWS role credentials and managed storage integration |
 | Issues | Stack normalization, mobile grouping, JavaScript source maps, Android R8, iOS dSYM, Flutter DWARF, recorded clips, trace ownership, occurrence reads and archive | Full structured stacks, demangling, cache behavior and normalization across toolchains |
 | Queries and dashboards | Prometheus and Loki HTTP APIs, selectors, range functions, subqueries, rollup resolution and bucket boundaries, native histogram rates and quantiles, field discovery, label functions, aggregations and pipelines, widget queries, imports, templates and signed embeds | Upstream language conformance, long-term retention transitions, all template functions, cancellation and memory bounds |
-| Monitoring | HTTP, TCP, TLS and Playwright checks, GET and POST restart behavior, artifacts, incident and status page history, post-mortems, SLOs and two-process lease handoff, alert evaluations, grouped thresholds across restarts, SLO recovery, scheduling, escalation, signed webhooks, local SMTP and Slack-compatible delivery | Crash recovery under contention, every rule transition and recovery, live provider delivery and retries |
+| Monitoring | HTTP, TCP, TLS and Playwright checks, GET and POST restart behavior, artifacts, incident and status page history, post-mortems, SLOs, graceful lease handoff and crash takeover, alert evaluations, grouped thresholds across restarts, SLO recovery, scheduling, escalation, signed webhooks, local SMTP and Slack-compatible delivery | Concurrent crash recovery during notification delivery, every rule transition and recovery, live provider delivery and retries |
 | CLI and MCP | Both editions, profile separation, setup files, resource reads and writes, token refresh, stdio and HTTP sessions, tool discovery and invocation | Exhaustive argument, tool, output and error comparisons |
-| Operations | Local Linux package, bundled UI and status domains, bootstrap, trusted proxies, body progress and admission, shutdown export, log caps, local file expiry, histogram compaction, three storage configurations and cross-runtime restarts | Go embedding API, database and task spans, full process telemetry, online migrations and repair jobs, production packaging |
+| Operations | Local Linux package, bundled UI and status domains, bootstrap, trusted proxies, body progress and admission, shutdown export, log caps, local file expiry, histogram compaction, three storage configurations, in-place Go upgrades and cross-runtime restarts | Go embedding API, database and task spans, full process telemetry, online migrations and repair jobs, production packaging |
 
 Main database operations share one connection. SQLite telemetry uses one writer. DuckDB and ClickHouse use up to four additional connections for ordinary log batches. Several reads aggregate entire result sets in memory. The two databases commit independently, and a ClickHouse write can fail after another table has been written. The test runs use disposable data and local services. Keep production traffic on the existing deployment until the remaining differences have been resolved and the operational and security properties have been verified.

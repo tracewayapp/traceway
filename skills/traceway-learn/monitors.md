@@ -147,4 +147,8 @@ Internal write-ups of an incident: what happened, the impact, the timeline, the 
 | Create, edit or delete a status page (write) | `traceway-write status-pages create --organization N --file F` / `update <id> --organization N --file F` / `delete <id> --organization N` | `create_status_page` / `update_status_page` / `delete_status_page` |
 | Create or edit a post-mortem (write) | `traceway-write post-mortems create\|update` | `create_post_mortem` / `update_post_mortem` |
 
+For status page updates, copy the page's `updatedAt` from the list into `expectedUpdatedAt` in the full replacement document. On 409, read the page again and review the changes before retrying. Deleting the page permanently removes its manual incidents and their timeline updates. Monitor incidents survive.
+
+For noninteractive writes, use `--yes` or `TRACEWAY_ASSUME_YES=1` only after the user approves the specific change.
+
 Playwright tests run code on the runner. A person writes, manually tests and reviews the test and creates the browser monitor by hand in the dashboard. An agent can manage an existing browser monitor with its saved probe. A write-enabled agent can also configure status pages, but recording incidents and posting public timeline updates stays in the dashboard: those are public content, so a person should decide what the world reads. The logo upload is dashboard-only too.

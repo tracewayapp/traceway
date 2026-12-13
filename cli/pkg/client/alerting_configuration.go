@@ -199,6 +199,10 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 	case "status-pages":
 		fields = "name slug isPublic checkIds description customDomain"
 		required = "name slug checkIds"
+		if action == "update" {
+			fields += " expectedUpdatedAt"
+			required += " expectedUpdatedAt"
+		}
 	}
 	for k := range obj {
 		if !strings.Contains(" "+fields+" ", " "+k+" ") {
@@ -267,6 +271,11 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 			var value bool
 			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil {
 				return fmt.Errorf("%s must be a boolean", k)
+			}
+		case "expectedUpdatedAt":
+			var revision time.Time
+			if err := json.Unmarshal(raw, &revision); err != nil {
+				return fmt.Errorf("expectedUpdatedAt must be an RFC3339 timestamp from the status page list")
 			}
 		case "checkIds":
 			// The server stores at most 50 monitors per page and answers

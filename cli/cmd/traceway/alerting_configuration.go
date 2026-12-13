@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/tracewayapp/traceway/cli/v2/internal/output"
@@ -144,7 +145,7 @@ func newAlertingConfigurationCommand(op client.AlertingOperation) *cobra.Command
 		if op.Resource == "channels" && op.Action == "delete" {
 			summary += "; ALL attached notification rules are permanently deleted too"
 		}
-		if op.Resource == "status-pages" && op.Body {
+		if op.Resource == "status-pages" {
 			summary += statusPageMutationNotes(op.Action, req.Body)
 		}
 		if op.Action == "test" || op.Action == "resend-code" || (op.Resource == "contact-methods" && op.Action == "create") {
@@ -156,10 +157,10 @@ func newAlertingConfigurationCommand(op client.AlertingOperation) *cobra.Command
 	return cmd
 }
 
-// statusPageMutationNotes spells out what a status page write means for the
-// page's public address: an omitted isPublic saves a private page, a public
-// page is readable by anyone, and the slug and custom domain are that address.
 func statusPageMutationNotes(action string, body json.RawMessage) string {
+	if action == "delete" {
+		return "; this permanently deletes the page's manual incidents and their timeline updates. Monitor incidents are kept"
+	}
 	var page struct {
 		Slug         string `json:"slug"`
 		IsPublic     bool   `json:"isPublic"`
@@ -170,9 +171,9 @@ func statusPageMutationNotes(action string, body json.RawMessage) string {
 	}
 	notes := "; the page is private: without isPublic true its public address answers 404"
 	if page.IsPublic {
-		notes = "; this page is PUBLIC at /status/" + page.Slug
-		if page.CustomDomain != "" {
-			notes += " and at " + page.CustomDomain
+		notes = "; this page is PUBLIC at /status/" + strings.ToLower(strings.TrimSpace(page.Slug))
+		if domain := strings.ToLower(strings.TrimSpace(page.CustomDomain)); domain != "" {
+			notes += " with custom domain " + domain
 		}
 	}
 	if action == "update" {

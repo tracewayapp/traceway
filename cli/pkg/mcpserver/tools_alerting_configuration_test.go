@@ -52,7 +52,8 @@ func TestAlertingMCPValidationAndWire(t *testing.T) {
 		{"verify_contact_method", map[string]any{"id": 1, "data": map[string]any{"code": "not-a-code"}}},
 		{"create_status_page", map[string]any{"organization_id": 7, "data": map[string]any{"name": "Acme status", "slug": "acme-status"}}},
 		{"create_status_page", map[string]any{"organization_id": 7, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "checkIds": []any{}}}},
-		{"update_status_page", map[string]any{"organization_id": 7, "id": 3, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "checkIds": []any{3}, "isPublic": "yes"}}},
+		{"update_status_page", map[string]any{"organization_id": 7, "id": 3, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "checkIds": []any{3}}}},
+		{"update_status_page", map[string]any{"organization_id": 7, "id": 3, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "checkIds": []any{3}, "isPublic": "yes", "expectedUpdatedAt": "2026-01-01T00:00:00Z"}}},
 		{"delete_status_page", map[string]any{"organization_id": 7, "data": map[string]any{"name": "not a body"}}},
 	} {
 		res := callTool(t, cs, tc.name, tc.args)

@@ -28,9 +28,22 @@ func (r *statusPageRepository) Delete(tx *sql.Tx, id int, organizationId int) er
 }
 
 func (r *statusPageRepository) FindByIdForOrganization(tx *sql.Tx, id int, organizationId int) (*models.StatusPage, error) {
+	return r.findById(tx, id, organizationId, "")
+}
+
+// Serialize the revision check and replacement. SQLite already uses one main DB connection.
+func (r *statusPageRepository) FindByIdForUpdate(tx *sql.Tx, id, organizationId int) (*models.StatusPage, error) {
+	lock := ""
+	if db.Driver == lit.PostgreSQL {
+		lock = " FOR NO KEY UPDATE"
+	}
+	return r.findById(tx, id, organizationId, lock)
+}
+
+func (r *statusPageRepository) findById(tx *sql.Tx, id, organizationId int, lock string) (*models.StatusPage, error) {
 	return lit.SelectSingleNamed[models.StatusPage](
 		tx,
-		"SELECT "+statusPageColumns+" FROM status_pages WHERE id = :id AND organization_id = :organization_id",
+		"SELECT "+statusPageColumns+" FROM status_pages WHERE id = :id AND organization_id = :organization_id"+lock,
 		lit.P{"id": id, "organization_id": organizationId},
 	)
 }

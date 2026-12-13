@@ -77,7 +77,9 @@ func TestContractAlertingConfigurationMCP(t *testing.T) {
 	// A status page points at a monitor of the organization.
 	statusMonitor := number(call("create_check", 0, map[string]any{"name": "Contract status monitor", "checkType": "http", "config": map[string]any{"url": "https://example.com/health"}, "intervalSeconds": 60, "timeoutSeconds": 5, "failureThreshold": 2, "enabled": false}, "id"))
 	pageData := map[string]any{"name": "MCP config status page", "slug": "mcp-config-status", "isPublic": true, "checkIds": []int{statusMonitor}, "description": "Contract coverage"}
-	page := number(call("create_status_page", 0, pageData, "id"))
+	created := call("create_status_page", 0, pageData, "id")
+	page := number(created)
+	pageData["expectedUpdatedAt"] = created["updatedAt"]
 	pageData["name"] = "MCP config status page updated"
 	call("update_status_page", page, pageData, "updated")
 	call("list_status_pages", 0, nil, "MCP config status page updated")

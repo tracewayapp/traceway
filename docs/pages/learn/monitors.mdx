@@ -302,6 +302,10 @@ traceway-write status-pages update <id> --organization <organizationId> --file s
 traceway-write status-pages delete <id> --organization <organizationId>
 ```
 
+To update a status page, list the pages first and copy the selected page’s `updatedAt` into `expectedUpdatedAt` in the JSON file or MCP `data` object. Send the full configuration. Omitting `isPublic` makes the page private, and omitting `customDomain` clears the domain. If someone changed the page, the server returns HTTP 409. Read the page again and review the changes before retrying.
+
+Deleting a status page permanently removes its manual incidents and their timeline updates. Monitor incidents remain available.
+
 The MCP read tools are `list_checks` and `get_check`. The write server adds `create_check`, `update_check`, `delete_check` and `run_check`. For status pages, `list_status_pages` reads them and the write server adds `create_status_page`, `update_status_page` and `delete_status_page`.
 
 Every monitor of all the organization's projects, with uptime, latency and incident history, is on the [Organization Overview](/learn/organization-overview#monitors).

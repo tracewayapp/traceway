@@ -141,10 +141,34 @@ func TestAgentStatusPageLifecycle(t *testing.T) {
 		t.Fatalf("created status page: %v", page)
 	}
 	pagePath := fmt.Sprintf("%s/status-pages/%.0f", org, page["id"])
+	call("PUT", pagePath, body, 422)
+	body["expectedUpdatedAt"] = "invalid"
+	call("PUT", pagePath, body, 422)
+	body["expectedUpdatedAt"] = page["updatedAt"]
 	body["name"] = "Acme status updated"
-	if updated := call("PUT", pagePath, body, 200); updated["name"] != "Acme status updated" {
-		t.Fatalf("status page update ignored the new name: %v", updated)
+	updated := call("PUT", pagePath, body, 200)
+	if updated["name"] != body["name"] || updated["updatedAt"] == page["updatedAt"] {
+		t.Fatalf("status page update did not advance the revision: %v", updated)
 	}
+
+	// A dashboard admin unpublishes while the agent is preparing a rename.
+	session := signTestJWT(t, f.userId, "", "", 7*24*time.Hour)
+	private := map[string]any{"name": body["name"], "slug": body["slug"], "checkIds": body["checkIds"], "isPublic": false}
+	if rec := f.do(t, session, "PUT", pagePath, private); rec.Code != 200 {
+		t.Fatalf("dashboard unpublish: %d %s", rec.Code, rec.Body.String())
+	}
+	body["expectedUpdatedAt"] = updated["updatedAt"]
+	body["name"] = "Stale rename"
+	call("PUT", pagePath, body, 409)
+	if rec := f.do(t, "", "GET", "/api/status/acme-status", nil); rec.Code != 404 {
+		t.Fatalf("stale rename republished the page: %d", rec.Code)
+	}
+	saved := call("GET", org+"/status-pages", nil, 200)["statusPages"].([]any)[0].(map[string]any)
+	if saved["name"] != updated["name"] || saved["isPublic"] != false {
+		t.Fatalf("stale update changed the page: %v", saved)
+	}
+	body["name"] = "Reviewed rename"
+	body["expectedUpdatedAt"] = saved["updatedAt"]
 	// Update is a full replacement, like the other alerting configuration:
 	// an omitted isPublic stores false again.
 	delete(body, "isPublic")
@@ -157,9 +181,11 @@ func TestAgentStatusPageLifecycle(t *testing.T) {
 		t.Fatalf("status page list: %v", listed)
 	}
 	// There is no show endpoint, so the list must carry what an update needs.
-	if saved := pages[0].(map[string]any); saved["checkIds"] == nil {
-		t.Fatalf("status page list omits checkIds: %v", saved)
+	saved = pages[0].(map[string]any)
+	if saved["checkIds"] == nil || saved["name"] != body["name"] {
+		t.Fatalf("unexpected status page after retry: %v", saved)
 	}
+	body["expectedUpdatedAt"] = saved["updatedAt"]
 	body["isPublic"] = true
 	call("PUT", pagePath, body, 200)
 	call("DELETE", pagePath, nil, 200)

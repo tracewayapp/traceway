@@ -54,6 +54,9 @@ func alertingTestBody(resource, action string) json.RawMessage {
 	if resource == "slos" && action == "series" {
 		return json.RawMessage(`{"fromDate":"2026-01-01T00:00:00Z","toDate":"2026-01-02T00:00:00Z"}`)
 	}
+	if resource == "status-pages" && action == "update" {
+		return json.RawMessage(`{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":"2026-01-01T00:00:00.123456Z"}`)
+	}
 	return json.RawMessage(map[string]string{
 		"monitors": `{"name":"Health","checkType":"http","intervalSeconds":60,"timeoutSeconds":5,"failureThreshold":2,"config":{"url":"https://example.com/health"}}`,
 		"channels": `{"name":"Ops","channelType":"email","config":{}}`,
@@ -100,17 +103,21 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 		{"slos", "create", `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"availability","tags":{"env":"prod"}},"targetPercent":99,"windowDays":7}`, false},
 		{"slos", "preview", `{"sliKind":"metric","sliConfig":{"metricName":"queue.depth","aggregation":"max","operator":"lt","threshold":100,"tag":{"queue":"mail"}},"bucketMinutes":5}`, false},
 		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3]}`, true},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":"2026-01-01T00:00:00Z"}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3]}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":"invalid"}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":null}`, false},
 		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":true,"description":"Availability","customDomain":"status.acme.com"}`, true},
 		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":false,"customDomain":""}`, true},
 		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status"}`, false},
 		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[]}`, false},
 		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[0]}`, false},
-		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":["3"]}`, false},
-		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3.5]}`, false},
-		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":3}`, false},
-		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":"true"}`, false},
-		{"status-pages", "update", `{"name":"Acme status","slug":"","checkIds":[3]}`, false},
-		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"logoKey":"x"}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":["3"]}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":[3.5]}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":3}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":"true"}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"","checkIds":[3]}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":[3],"logoKey":"x"}`, false},
 	} {
 		req := AlertingRequest{ProjectID: "project", OrganizationID: "1", ID: 1, Body: json.RawMessage(tc.body)}
 		if err := ValidateAlertingRequest(tc.resource, tc.action, req); (err == nil) != tc.valid {

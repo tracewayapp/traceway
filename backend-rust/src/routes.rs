@@ -67,3 +67,45 @@ pub fn cors(path: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+pub fn ip_limit(method: &str, route: &str) -> Option<u32> {
+    Some(match (method, route) {
+        ("POST", "/forgot-password") => 5,
+        (
+            "POST",
+            "/login"
+            | "/register"
+            | "/auth/device/authorize"
+            | "/oauth/register"
+            | "/password-reset/:token"
+            | "/invitations/:token/accept"
+            | "/ack/:token",
+        ) => 10,
+        ("GET", "/auth/start/:provider" | "/auth/callback/:provider")
+        | ("POST", "/auth/logout")
+        | ("PUT", "/setup/plan") => 20,
+        (
+            "GET",
+            "/password-reset/:token" | "/invitations/:token" | "/status/:slug" | "/ack/:token",
+        ) => 30,
+        (
+            "GET",
+            "/setup/session" | "/setup/plan" | "/status/:slug/logo" | "/embedded-dashboards/:uuid",
+        ) => 60,
+        ("GET", "/embedded-dashboards/:uuid/widgets/:wid") => 600,
+        _ => return None,
+    })
+}
+
+pub fn user_limit(method: &str, route: &str) -> Option<(u32, u64)> {
+    Some(match (method, route) {
+        ("POST", "/setup-tokens") => (10, 3600),
+        ("GET", "/setup/drafts") => (60, 60),
+        ("POST", "/contact-methods") => (20, 600),
+        ("PUT", "/contact-methods/:id") => (30, 600),
+        ("POST", "/contact-methods/:id/test") => (10, 600),
+        ("POST", "/contact-methods/:id/verify") => (10, 60),
+        ("POST", "/contact-methods/:id/resend-code") => (3, 300),
+        _ => return None,
+    })
+}

@@ -457,11 +457,6 @@ pub fn public(app: &App, c: &Call) -> Result<Response> {
         ["status", slug, "logo"] => (*slug, true),
         _ => return Err(err(404, "Status page not found")),
     };
-    app.limit(
-        c.ip,
-        if logo { "status/logo" } else { "status" },
-        if logo { 60 } else { 30 },
-    )?;
     let db = app.db()?;
     let page = db
         .query_row(

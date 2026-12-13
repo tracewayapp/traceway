@@ -99,16 +99,6 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
         parse(&c.body)?
     };
     let result = if own {
-        if let Some((max, seconds)) = match (route, c.method.as_str()) {
-            ("contact-methods", "POST") => Some((20, 600)),
-            ("contact-methods/:id", "PUT") => Some((30, 600)),
-            ("contact-methods/:id/test", _) => Some((10, 600)),
-            ("contact-methods/:id/verify", _) => Some((10, 60)),
-            ("contact-methods/:id/resend-code", _) => Some((3, 300)),
-            _ => None,
-        } {
-            app.limit_key(format!("{} {route}", user.id), max, seconds)?;
-        }
         let result = contacts::handle(app, &tx, c, &parts, user.id, &data);
         if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, ..))) {
             // A failed code comparison consumes an attempt even though the response is a 422.

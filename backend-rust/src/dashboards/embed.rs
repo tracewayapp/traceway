@@ -158,11 +158,6 @@ pub fn read(app: &App, c: &Call) -> Result {
         ["widgets", id] => Some(*id),
         _ => return Err(missing()),
     };
-    if widget.is_some() {
-        app.limit(c.ip, "embed-widget", 600)?
-    } else {
-        app.limit(c.ip, "embed-open", 60)?
-    }
     let mut policy = Validation::default();
     policy.leeway = 0;
     policy.set_audience(&[AUD]);

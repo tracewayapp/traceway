@@ -335,15 +335,6 @@ impl Call {
             ("GET", path)
                 if path.starts_with("auth/start/") || path.starts_with("auth/callback/") =>
             {
-                app.limit(
-                    self.ip,
-                    if path.starts_with("auth/start/") {
-                        "sso-start"
-                    } else {
-                        "sso-callback"
-                    },
-                    20,
-                )?;
                 return sso::browser(app, self);
             }
             (_, path)
@@ -683,9 +674,12 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return frontend::handle(app, req).await;
     }
-    if req.method() != "OPTIONS" && routes::pattern(req.method().as_str(), &path[4..]).is_none() {
-        return routes::redirect_or_missing(&req);
+    if req.method() == "OPTIONS" {
+        return Err(err(404, "Not found"));
     }
+    let Some(route) = routes::pattern(req.method().as_str(), &path[4..]) else {
+        return routes::redirect_or_missing(&req);
+    };
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
     let ingest = matches!(
@@ -699,56 +693,27 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             | "otel/v1/traces"
     );
     let poll = path == "otel/v1/opamp";
-    if (ingest || poll) && parts.method == "OPTIONS" {
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    }
-    if parts.method == "OPTIONS" {
-        return Err(err(404, "Not found"));
-    }
-    if matches!(path, "setup/session" | "setup/plan") {
-        app.limit(
-            ip,
-            &format!("{} {path}", parts.method),
-            if parts.method == "PUT" { 20 } else { 60 },
-        )?;
-    }
-    if path.starts_with("ack/") {
-        if parts.method == "POST" {
-            app.limit(ip, "ack-post", 10)?
-        } else {
-            app.limit(ip, "ack-get", 30)?
-        }
+    let method = parts.method.as_str();
+    if let Some(max) = routes::ip_limit(method, route)
+        && let Err(e) = app.limit(ip, &format!("{method} {route}"), max)
+    {
+        return Ok(drain_or_close(body, e.into_response()).await);
     }
     let max = match path {
-        "forgot-password" => {
-            app.limit(ip, path, 5)?;
-            65536
-        }
-        p if p.starts_with("password-reset/")
-            || p.starts_with("invitations/") && !p.ends_with("/accept-existing") =>
+        "login"
+        | "register"
+        | "forgot-password"
+        | "auth/device/authorize"
+        | "oauth/register"
+        | "auth/token"
+        | "auth/device/token"
+        | "auth/logout" => 65536,
+        _ if method == "POST"
+            && matches!(
+                route,
+                "/invitations/:token/accept" | "/password-reset/:token"
+            ) =>
         {
-            let k = if p.starts_with("password-reset/") {
-                "password-reset"
-            } else {
-                "invitations"
-            };
-            let write = parts.method == "POST";
-            app.limit(
-                ip,
-                &format!("{} {k}", parts.method),
-                if write { 10 } else { 30 },
-            )?;
-            65536
-        }
-        "login" | "register" | "auth/device/authorize" | "oauth/register" => {
-            if let Err(e) = app.limit(ip, path, 10) {
-                return Ok(reject_unread(e));
-            }
-            65536
-        }
-        "auth/token" | "auth/device/token" => 65536,
-        "auth/logout" => {
-            app.limit(ip, path, 20)?;
             65536
         }
         "otel/v1/opamp" => 65536,
@@ -902,7 +867,17 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     if let Some(policy) = auth::policy(&call) {
         let app = app.clone();
         call = match tokio::task::spawn_blocking(move || {
-            if let Err(e) = auth::guard(&app, &mut call, policy) {
+            let authorized = auth::guard(&app, &mut call, policy).and_then(|_| {
+                if let Some((max, seconds)) = routes::user_limit(&call.method, route) {
+                    app.limit_key(
+                        format!("{} {} {route}", call.user()?.id, call.method),
+                        max,
+                        seconds,
+                    )?;
+                }
+                Ok(())
+            });
+            if let Err(e) = authorized {
                 call.record(&app, e.0);
                 return Err(e);
             }

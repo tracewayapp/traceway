@@ -35,9 +35,14 @@ pub fn active(db: &Connection, org: i64, key: i64, at: DateTime<Utc>) -> Result<
     else {
         return Ok(None);
     };
-    let (_, shifts) =
-        rotation::resolve(&s, &overrides(db, key)?, at, at + Duration::nanoseconds(1))?;
-    Ok(shifts.first().map(|s| s.user_id))
+    // A stored schedule that no longer resolves pages nobody rather than holding up the escalation.
+    match rotation::resolve(&s, &overrides(db, key)?, at, at + Duration::nanoseconds(1)) {
+        Ok((_, shifts)) => Ok(shifts.first().map(|s| s.user_id)),
+        Err(e) => {
+            eprintln!("schedule {key} no longer resolves, paging nobody: {e:?}");
+            Ok(None)
+        }
+    }
 }
 
 pub fn overview(db: &Connection, team: &Value, project: bool) -> Result {
@@ -175,8 +180,20 @@ pub fn handle(
             {
                 return Err(validation("Unknown team"));
             }
-            let tz = text(data, "timezone");
-            rotation::timezone(tz)?;
+            let mut tz = text(data, "timezone").to_owned();
+            if tz.is_empty() {
+                tz = db
+                    .query_row(
+                        "SELECT timezone FROM organizations WHERE id=?",
+                        [org],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .optional()?
+                    .flatten()
+                    .filter(|tz| !tz.is_empty())
+                    .unwrap_or_else(|| "UTC".into());
+            }
+            rotation::timezone(&tz)?;
             let definition = rotation::canonical(db, org, &data["definition"])?;
             let description = text(data, "description");
             let key = if key == 0 {

@@ -64,20 +64,42 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
         if count > batch && archived == 0 {
             continue;
         }
-        let (id,stack,recorded,version,server,attributes)=store.query_row("SELECT id,stack_trace,recorded_at,app_version,server_name,attributes FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT 1",telemetry::params![project,hash],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,Value>(5)?)))?;
+        let (id,trace,span,stack,recorded,version,server,attributes)=store.query_row("SELECT id,trace_id,span_id,stack_trace,recorded_at,app_version,server_name,attributes FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT 1",telemetry::params![project,hash],
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,Value>(7)?)))?;
         drop(store);
+        let recorded = display_date(recorded);
+        let owner = issues::owner(
+            app,
+            project,
+            &json!({"traceId":trace,"spanId":span,"recordedAt":recorded}),
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("failed to resolve the entity of exception {id}: {e:?}");
+            None
+        })
+        .unwrap_or_default();
+        let trace_name = text(&owner, "name");
+        let trace_label = match text(&owner, "traceType") {
+            "task" => "Task",
+            "ai_trace" => "AI trace",
+            _ => "Endpoint",
+        };
         let line = stack.lines().next().unwrap_or("Unknown Error").trim();
         let kind = line
             .split_once(':')
             .filter(|(k, _)| !k.is_empty())
             .map_or(line, |(k, _)| k);
-        let url = format!("{}/issues/{hash}", app.url.trim_end_matches('/'));
-        let occurred = date(&display_date(recorded))?
-            .format("%Y-%m-%d %H:%M:%S UTC")
-            .to_string();
+        let url = format!(
+            "{}/issues/{hash}?projectId={project}",
+            app.url.trim_end_matches('/')
+        );
+        let occurred = date(&recorded)?.format("%Y-%m-%d %H:%M:%S UTC").to_string();
         let mut details = format!("\n\nException ID: {id}\nHash: {hash}\nOccurred at: {occurred}");
-        for (label, v) in [("App version", &version), ("Server", &server)] {
+        for (label, v) in [
+            ("App version", &version),
+            ("Server", &server),
+            (trace_label, &trace_name.to_owned()),
+        ] {
             if !v.is_empty() {
                 details.push_str(&format!("\n{label}: {v}"))
             }
@@ -136,17 +158,35 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
                 .flatten()
                 .map(|(key, value)| json!({"Label":key,"Value":value}))
                 .collect::<Vec<_>>();
-            let email = json!({"Template":rule.kind,"Exception":{"ErrorType":kind,"ProjectName":rule.project_name,"ExceptionId":id,"Hash":hash,"OccurredAt":occurred,"AppVersion":version,"ServerName":server,"StackTrace":stack,"Attributes":fields}});
+            let email = json!({"Template":rule.kind,"Exception":{"ErrorType":kind,"ProjectName":rule.project_name,"ExceptionId":id,"Hash":hash,"OccurredAt":occurred,"AppVersion":version,"ServerName":server,"TraceLabel":trace_label,"TraceName":trace_name,"StackTrace":stack,"Attributes":fields}});
             let msg = json!({"Subject":format!("[{}] {title}: {kind}",rule.project_name),"Body":format!("{headline}: {kind}{details}"),
-                "Email":email,"Severity":severity,"RuleName":rule.name,"RuleType":rule.kind,"DedupToken":hash,"URL":format!("{url}?projectId={project}")});
+                "Email":email,"Severity":severity,"RuleName":rule.name,"RuleType":rule.kind,"DedupToken":hash,"URL":url});
             if rule.adapter_type == "escalation" {
                 let mut db = app.db()?;
                 let tx = db.transaction()?;
-                paging::trigger(&tx, project, rule.id, &rule.adapter, &msg)?;
+                let (status, error) =
+                    match paging::trigger(&tx, project, rule.id, &rule.adapter, &msg)? {
+                        paging::PageOutcome::MissingPolicy(reason) => ("failed", reason),
+                        paging::PageOutcome::Opened => ("sent", String::new()),
+                        _ => ("deduped", String::new()),
+                    };
                 tx.commit()?;
+                drop(db);
+                let history = delivery::PageHistory {
+                    rule: rule.id,
+                    kind: rule.kind.clone(),
+                    channel: rule.channel.clone(),
+                    message: msg,
+                    status,
+                    error,
+                };
+                if let Err(e) = history.record(app, project) {
+                    eprintln!("failed to record notification history: {e:?}")
+                }
             } else {
                 app.db()?.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![rule.adapter_type,rule.adapter,msg,now(),rule.id,project,rule.channel])?;
             }
+            super::wake();
             let duration = Duration::from_secs((rule.cooldown.max(0) as u64).saturating_mul(60));
             if let Some(until) = Instant::now().checked_add(duration) {
                 cooldowns.insert(key, until);

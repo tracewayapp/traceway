@@ -118,6 +118,9 @@ pub fn handle(
         }
     } else {
         adapters::validate(kind, cfg)?;
+        if kind == "slack" && (!data["config"].is_null() || old["methodType"] != kind) {
+            network::outbound(text(cfg, "webhookUrl"))?;
+        }
     }
     let enabled = row["enabled"].as_bool().ok_or_else(invalid)?;
     if key == 0 {

@@ -45,6 +45,21 @@ pub fn validate(url: &url::Url) -> Result<()> {
     Ok(())
 }
 
+// Personal contact methods may not point at the server's own network unless the operator allows it.
+pub fn outbound(raw: &str) -> Result<()> {
+    if env::var("ALLOW_PRIVATE_NOTIFICATION_TARGETS").as_deref() == Ok("true") {
+        return Ok(());
+    }
+    let url = url::Url::parse(raw.trim()).map_err(|_| validation("The URL is not valid."))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(validation("The URL must start with http:// or https://."));
+    }
+    if url.host_str().unwrap_or_default().is_empty() {
+        return Err(validation("The URL is missing a host."));
+    }
+    validate(&url)
+}
+
 // The connector must dial these exact addresses, including after redirects.
 pub struct PublicDns;
 impl Resolve for PublicDns {

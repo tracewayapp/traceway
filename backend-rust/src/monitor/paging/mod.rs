@@ -136,6 +136,9 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
         }
     };
     tx.commit()?;
+    if own {
+        super::OUTBOX.notify();
+    }
     Ok(result)
 }
 

@@ -122,21 +122,45 @@ fn org_role(db: &Connection, org: i64, user: i64, write: bool) -> Result<String>
     }
     Ok(role)
 }
-fn project_write(db: &Connection, org: i64, user: i64, id: &str) -> Result<()> {
-    let role:String=db.query_row("SELECT CASE WHEN m.role IN ('owner','admin') THEN m.role ELSE COALESCE(r.role,m.role) END FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id LEFT JOIN project_user_roles r ON r.project_id=p.id AND r.user_id=m.user_id WHERE p.id=? AND p.organization_id=? AND m.user_id=?",params![id,org,user],|r|r.get(0)).optional()?.ok_or_else(||validation("All projects must belong to the dashboard's organization."))?;
-    if role == "readonly" {
-        return Err(denied());
+fn org_write(db: &Connection, org: i64, user: i64) -> Result<()> {
+    org_role(db, org, user, true).map_err(|e| {
+        if e.0 == 404 {
+            err(404, "Organization not found")
+        } else {
+            e
+        }
+    })?;
+    Ok(())
+}
+fn writable(db: &Connection, user: i64, id: &str) -> Result<()> {
+    let role: Option<String> = db.query_row("SELECT CASE WHEN m.role IN ('owner','admin') THEN m.role ELSE COALESCE(r.role,m.role) END FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id LEFT JOIN project_user_roles r ON r.project_id=p.id AND r.user_id=m.user_id WHERE p.id=? AND m.user_id=?",params![id,user],|r|r.get(0)).optional()?;
+    if role.is_none_or(|r| r == "readonly") {
+        return Err(err(403, "You do not have write access to this project"));
     }
     Ok(())
 }
+fn project_write(db: &Connection, org: i64, user: i64, id: &str) -> Result<()> {
+    if !db
+        .prepare("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
+        .exists(params![id, org])?
+    {
+        return Err(validation(
+            "All projects must belong to the dashboard's organization.",
+        ));
+    }
+    writable(db, user, id)
+}
+fn find(db: &Connection, id: i64) -> Result<Option<Board>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM dashboards d WHERE d.id=?"),
+            [id],
+            decode,
+        )
+        .optional()?)
+}
 fn load(db: &Connection, id: i64) -> Result<Board> {
-    db.query_row(
-        &format!("SELECT {COLUMNS} FROM dashboards d WHERE d.id=?"),
-        [id],
-        decode,
-    )
-    .optional()?
-    .ok_or_else(missing)
+    find(db, id)?.ok_or_else(missing)
 }
 fn library(db: &Connection, org: i64) -> Result<Vec<Board>> {
     Ok(db
@@ -203,7 +227,7 @@ impl Board {
             .collect::<rusqlite::Result<_>>()?)
     }
     fn remove(&self, db: &Connection, user: i64, project: &str) -> Result<()> {
-        project_write(db, self.org, user, project)?;
+        writable(db, user, project)?;
         db.execute(
             "DELETE FROM starred_dashboard_widgets WHERE project_id=? AND dashboard_id=?",
             params![project, self.id],
@@ -215,14 +239,19 @@ impl Board {
         Ok(())
     }
     fn apply(&self, db: &Connection, user: i64, ids: &[String], replace: bool) -> Result<()> {
+        let current = self.applied(db)?;
         if replace {
-            for old in self.applied(db)? {
-                if !ids.contains(&old) {
-                    self.remove(db, user, &old)?
+            for old in &current {
+                if !ids.contains(old) {
+                    self.remove(db, user, old)?
                 }
             }
         }
+        let mut seen = HashSet::new();
         for id in ids {
+            if !seen.insert(id) || replace && current.contains(id) {
+                continue;
+            }
             project_write(db, self.org, user, id)?;
             db.execute("INSERT INTO project_dashboards(project_id,dashboard_id,position,created_at) VALUES(?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM project_dashboards WHERE project_id=?),?) ON CONFLICT(project_id,dashboard_id) DO NOTHING",params![id,self.id,id,now()])?;
         }
@@ -453,6 +482,12 @@ pub fn handle(
                 if !items.is_empty() {
                     return Err(validation("Project already has dashboards."));
                 }
+                org_write(db, p.org, user)?;
+                if default_key(&framework).is_none() {
+                    return Err(validation(
+                        "No default dashboards are available for this project's framework.",
+                    ));
+                }
                 return populate(db, p.org, user, &p.id, &name, &framework);
             }
             return Ok(
@@ -465,7 +500,7 @@ pub fn handle(
                 .organization_id
                 .or(p.map(|p| p.org))
                 .ok_or_else(|| validation("An organization is required."))?;
-            org_role(db, org, user, true)?;
+            org_write(db, org, user)?;
             let board = install(db, org, user, key, "")?;
             board.apply(db, user, &projects(&req.project_ids, p), false)?;
             return Ok(board.summary());
@@ -486,7 +521,7 @@ pub fn handle(
                 .organization_id
                 .or(p.map(|p| p.org))
                 .ok_or_else(|| validation("An organization is required."))?;
-            org_role(db, org, user, true)?;
+            org_write(db, org, user)?;
             let ids = projects(&req.apply_to_project_ids, p);
             if parts.len() == 3 {
                 return grafana::convert(db, user, org, &ids, &req.grafana);
@@ -519,9 +554,22 @@ pub fn handle(
     let ["dashboards", id, tail @ ..] = parts else {
         return Err(missing());
     };
-    let mut b = load(db, id.parse().map_err(|_| invalid())?)?;
-    let star = matches!(tail, ["widgets", _, "star"]);
-    org_role(db, b.org, user, method != "GET" && !star)?;
+    let id = id.parse().map_err(|_| err(400, "Invalid dashboard id"))?;
+    // Deleting what is gone, or what the caller cannot see, is not an error.
+    let mut b = match find(db, id)? {
+        None if method == "DELETE" && tail.is_empty() => return Ok(json!({"deleted":true})),
+        b => b.ok_or_else(missing)?,
+    };
+    let read = matches!(
+        (method, tail),
+        ("GET", _) | (_, ["widgets", _, "star"]) | ("POST", ["copy"]) | ("DELETE", ["apply", _])
+    );
+    if let Err(e) = org_role(db, b.org, user, !read) {
+        if method == "DELETE" && tail.is_empty() && e.0 == 404 {
+            return Ok(json!({"deleted":true}));
+        }
+        return Err(e);
+    }
     match (method, tail) {
         ("GET", ["export"]) => Ok(b.export()),
         ("GET", []) => {
@@ -574,7 +622,9 @@ pub fn handle(
             b.remove(
                 db,
                 user,
-                &Uuid::parse_str(pid).map_err(|_| invalid())?.to_string(),
+                &Uuid::parse_str(pid)
+                    .map_err(|_| err(400, "Invalid project id"))?
+                    .to_string(),
             )?;
             Ok(json!({"removed":true}))
         }
@@ -582,17 +632,17 @@ pub fn handle(
             let req = input()?;
             b.id = 0;
             b.org = req.organization_id.unwrap_or(b.org);
-            org_role(db, b.org, user, true)?;
+            org_write(db, b.org, user)?;
             if let Some(name) = req.name.filter(|n| !n.trim().is_empty()) {
                 b.name = name.trim().to_string()
             }
+            b.name = b.name.chars().take(100).collect();
             while taken(db, b.org, &b.name, 0)? {
                 b.name += " (copy)";
                 if b.name.len() > 100 {
                     return Err(validation("A dashboard with this name already exists."));
                 }
             }
-            b.key = None;
             b.save(db, user)?;
             if req.apply_to_project_ids.is_some() {
                 b.apply(db, user, &projects(&req.apply_to_project_ids, p), false)?

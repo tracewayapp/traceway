@@ -10,10 +10,10 @@ pub(super) fn percentile(values: &mut [f64], q: f64) -> f64 {
     let left = values[at as usize];
     left + (values[at.ceil() as usize] - left) * at.fract()
 }
-pub(super) fn phrase(n: i64) -> String {
+pub(crate) fn phrase(n: i64) -> String {
     let (n, unit) = if n >= 2880 && n % 1440 == 0 {
         (n / 1440, "day")
-    } else if n % 60 == 0 {
+    } else if n >= 60 && n % 60 == 0 {
         (n / 60, "hour")
     } else {
         (n, "minute")
@@ -139,6 +139,19 @@ fn slo_alert(app: &App, r: &Rule) -> Result<()> {
     msg["Email"]["Alert"] = alert;
     r.fire(app, msg)
 }
+// The endpoints page over the evaluated window, plus a minute for rows still being written.
+fn endpoints_url(now: DateTime<Utc>, minutes: i64) -> String {
+    let minutes = if minutes <= 0 { 15 } else { minutes };
+    let at = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
+    format!(
+        "/endpoints?from={}&to={}",
+        at(now - Delta::minutes(minutes)),
+        at(now + Delta::minutes(1))
+    )
+}
+fn grade(critical: bool) -> &'static str {
+    if critical { "critical" } else { "warning" }
+}
 pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
     let cfg = &r.cfg;
     let kind = r.kind.as_str();
@@ -160,6 +173,7 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
         now.checked_sub_signed(Delta::try_minutes(n).ok_or_else(invalid)?)
             .ok_or_else(invalid)
     };
+    let span = phrase(lookback);
     let endpoint = text(cfg, "endpoint");
     let task = text(cfg, "taskName");
     let threshold = value(cfg, "thresholdPercent");
@@ -178,11 +192,13 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
             if n < limit {
                 return Ok(());
             }
-            r.message(
-                format!("{n} errors in last {}", phrase(lookback)),
+            r.alert(
+                format!("{n} errors in last {span}"),
+                format!("There have been {n} errors in the last {span} (threshold: {limit})."),
+                grade(n >= limit.saturating_mul(5)),
                 "/issues?preset=60m",
                 "",
-                n >= limit.saturating_mul(5),
+                json!({"Observed":format!("{n} errors"),"Threshold":format!("{limit} errors"),"WindowMins":lookback}),
             )
         }
         "no_data" => {
@@ -205,11 +221,16 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
             if !selected {
                 return Ok(());
             }
-            r.message(
+            r.alert(
                 format!("No {data} data for {silence} minutes"),
+                format!(
+                    "No {data} data has been received for the last {}.",
+                    phrase(silence)
+                ),
+                "critical",
                 "/",
                 data,
-                true,
+                json!({"ScopeLabel":"Signal","Scope":data,"Observed":format!("silent for {silence} minutes")}),
             )
         }
         "throughput_drop" => {
@@ -226,11 +247,15 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
             if prior == 0 || drop < value(cfg, "dropPercent") {
                 return Ok(());
             }
-            r.message(
+            r.alert(
                 format!("Throughput dropped {drop:.0}% vs baseline"),
-                "/endpoints",
+                format!(
+                    "Request throughput has dropped by {drop:.0}%: {n} requests in the last {span} vs an expected {expected:.0} based on the baseline window."
+                ),
+                grade(drop >= 80.),
+                &endpoints_url(now, lookback),
                 "",
-                drop >= 80.,
+                json!({"Observed":format!("{n} requests"),"Threshold":format!("{expected:.0} expected"),"WindowMins":lookback}),
             )
         }
         "task_duration_threshold" | "task_failure_rate" => {
@@ -245,20 +270,29 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
                     runs.insert((row.get::<_, String>(2)?, row.get::<_, String>(3)?));
                 }
             }
-            let name = if task.is_empty() { "*" } else { task };
+            let name = if matches!(task, "" | "*") {
+                "all tasks"
+            } else {
+                task
+            };
             if kind == "task_duration_threshold" {
                 let p95 = percentile(&mut timings, 0.95);
                 if timings.is_empty() || p95 < ms {
                     return Ok(());
                 }
-                r.message(
+                r.alert(
                     format!("Task {name} P95 {p95:.0}ms exceeds {ms:.0}ms"),
+                    format!(
+                        "The task {name} P95 duration is {p95:.0}ms over the last {span} (threshold: {ms:.0}ms)."
+                    ),
+                    "warning",
                     "/tasks?preset=60m",
                     name,
-                    false,
+                    json!({"ScopeLabel":"Task","Scope":name,"Observed":format!("P95 {p95:.0}ms"),"Threshold":format!("{ms:.0}ms"),"WindowMins":lookback}),
                 )
             } else {
-                if timings.len() < positive(cfg, "minExecutions", 5) as usize {
+                let total = timings.len();
+                if total < positive(cfg, "minExecutions", 5) as usize {
                     return Ok(());
                 }
                 let mut stmt=db.prepare("SELECT DISTINCT trace_id,span_id FROM exceptions_v2 WHERE project_id=? AND trace_type='task' AND recorded_at BETWEEN ? AND ?")?;
@@ -269,46 +303,23 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
                         failed += 1;
                     }
                 }
-                let rate = 100. * failed as f64 / timings.len() as f64;
+                let rate = 100. * failed as f64 / total as f64;
                 if rate < threshold {
                     return Ok(());
                 }
-                r.message(
+                r.alert(
                     format!("Task {name} failure rate {rate:.1}% exceeds {threshold:.1}%"),
+                    format!(
+                        "The task {name} failed {failed} of {total} executions ({rate:.1}%) over the last {span} (threshold: {threshold:.1}%)."
+                    ),
+                    grade(rate >= 2. * threshold),
                     "/tasks?preset=60m",
                     name,
-                    rate >= 2. * threshold,
+                    json!({"ScopeLabel":"Task","Scope":name,"Observed":format!("{failed} of {total} failed ({rate:.1}%)"),"Threshold":format!("{threshold:.1}%"),"WindowMins":lookback}),
                 )
             }
         }
-        k if k.starts_with("impact_score_") => {
-            let level = &k[13..];
-            let cutoff = match level {
-                "critical" => 0.75,
-                "high" => 0.50,
-                _ => 0.25,
-            };
-            let body = json!({"fromDate":window(60)?,"toDate":now,"orderBy":"impact","pagination":{"page":1,"pageSize":100}});
-            let result =
-                groups::grouped(app, false, &serde_json::to_vec(&body).map_err(internal)?, p)?;
-            for item in array(&result, "data") {
-                if value(item, "impact") >= cutoff
-                    && number(item, "count") >= positive(cfg, "minRequests", 50)
-                {
-                    let name = text(item, "endpoint");
-                    r.fire(
-                        app,
-                        r.message(
-                            format!("Endpoint {name} impact became {level}"),
-                            "/endpoints",
-                            name,
-                            level == "critical",
-                        ),
-                    )?;
-                }
-            }
-            return Ok(());
-        }
+        k if k.starts_with("impact_score_") => return impact(app, r, now),
         "error_rate_threshold"
         | "endpoint_error_rate"
         | "apdex_drop"
@@ -320,9 +331,10 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
             let mut durations = vec![];
             let mut score = 0.;
             let mut failed = 0;
+            let everywhere = kind != "endpoint_error_rate" && matches!(endpoint, "" | "*");
             while let Some(row) = rows.next()? {
                 if kind.starts_with("endpoint_")
-                    && !matches!(endpoint, "" | "*")
+                    && !everywhere
                     && endpoint != row.get::<_, String>(0)?
                 {
                     continue;
@@ -343,56 +355,161 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
             if durations.is_empty() || (durations.len() as i64) < number(cfg, "minRequests") {
                 return Ok(());
             }
-            let total = durations.len() as f64;
-            let rate = 100. * failed as f64 / total;
+            let total = durations.len();
+            let rate = 100. * failed as f64 / total as f64;
             match kind {
                 "apdex_drop" => {
-                    let score = score / total;
+                    let score = score / total as f64;
                     let limit = value(cfg, "thresholdApdex");
                     if score >= limit {
                         return Ok(());
                     }
-                    r.message(
+                    r.alert(
                         format!("Apdex dropped to {score:.2} (threshold: {limit:.2})"),
-                        "/endpoints",
+                        format!(
+                            "The Apdex score has dropped to {score:.2} across {total} requests over the last {span} (threshold: {limit:.2})."
+                        ),
+                        grade(score < 0.5),
+                        &endpoints_url(now, lookback),
                         "",
-                        score < 0.5,
+                        json!({"Observed":format!("{score:.2} across {total} requests"),"Threshold":format!("{limit:.2}"),"WindowMins":lookback}),
                     )
                 }
                 "endpoint_p95_threshold" | "endpoint_p99_threshold" => {
                     let pct = if kind == "endpoint_p95_threshold" {
-                        95
+                        "P95"
                     } else {
-                        99
+                        "P99"
                     };
-                    let latency = percentile(&mut durations, pct as f64 / 100.);
+                    let q = if pct == "P95" { 0.95 } else { 0.99 };
+                    let latency = percentile(&mut durations, q);
                     if latency < ms {
                         return Ok(());
                     }
-                    let name = if endpoint.is_empty() { "*" } else { endpoint };
-                    r.message(
-                        format!("P{pct} latency {latency:.0}ms on {name}"),
-                        "/endpoints",
+                    let name = if everywhere { "all endpoints" } else { endpoint };
+                    r.alert(
+                        format!("{pct} latency {latency:.0}ms on {name}"),
+                        format!(
+                            "The {pct} latency for {name} has reached {latency:.0}ms over the last {span} (threshold: {ms:.0}ms)."
+                        ),
+                        "warning",
+                        &endpoints_url(now, lookback),
                         name,
-                        false,
+                        json!({"ScopeLabel":"Endpoint","Scope":name,"Observed":format!("{pct} {latency:.0}ms"),"Threshold":format!("{ms:.0}ms"),"WindowMins":lookback}),
                     )
                 }
                 _ if rate < threshold => return Ok(()),
-                "endpoint_error_rate" => r.message(
+                "endpoint_error_rate" => r.alert(
                     format!("{endpoint} error rate {rate:.1}%"),
-                    "/endpoints",
+                    format!(
+                        "The endpoint {endpoint} has an error rate of {rate:.1}% (threshold: {threshold:.1}%)."
+                    ),
+                    grade(rate >= threshold * 2.),
+                    &endpoints_url(now, 0),
                     endpoint,
-                    rate >= threshold * 2.,
+                    json!({"ScopeLabel":"Endpoint","Scope":endpoint,"Observed":format!("{rate:.1}% of requests"),"Threshold":format!("{threshold:.1}%")}),
                 ),
-                _ => r.message(
+                _ => r.alert(
                     format!("Error rate {rate:.1}% exceeds {threshold:.1}%"),
+                    format!(
+                        "The error rate has reached {rate:.1}% over the last {span} (threshold: {threshold:.1}%)."
+                    ),
+                    grade(rate >= threshold * 2.),
                     "/issues?preset=60m",
                     "",
-                    rate >= threshold * 2.,
+                    json!({"Observed":format!("{rate:.1}% of requests"),"Threshold":format!("{threshold:.1}%"),"WindowMins":lookback}),
                 ),
             }
         }
         _ => return Ok(()),
     };
     r.fire(app, message)
+}
+
+type Impacts = Vec<(String, usize, f64, String)>;
+type ImpactCache = HashMap<(String, usize), (Instant, Impacts)>;
+static IMPACT_CACHE: std::sync::LazyLock<std::sync::Mutex<ImpactCache>> =
+    std::sync::LazyLock::new(Default::default);
+
+// The three impact levels of a project share one 24 hour read for 30 seconds.
+fn impacts(app: &App, project: &str, minimum: usize, now: DateTime<Utc>) -> Result<Impacts> {
+    let key = (project.to_owned(), minimum);
+    if let Some((at, cached)) = IMPACT_CACHE.lock().map_err(internal)?.get(&key)
+        && at.elapsed() < Duration::from_secs(30)
+    {
+        return Ok(cached.clone());
+    }
+    let fresh = groups::impacts(app, project, now - Delta::hours(24), now)?
+        .into_iter()
+        .filter(|(_, n, score, _)| *n >= minimum && *score >= 0.25)
+        .collect::<Impacts>();
+    let mut cache = IMPACT_CACHE.lock().map_err(internal)?;
+    cache.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
+    cache.insert(key, (Instant::now(), fresh.clone()));
+    Ok(fresh)
+}
+
+// Impact rules alert on an endpoint entering the level over the last 24 hours; the first pass only learns the set.
+fn impact(app: &App, r: &Rule, now: DateTime<Utc>) -> Result<()> {
+    let level = &r.kind[13..];
+    let (cutoff, severity) = match level {
+        "critical" => (0.75, "critical"),
+        "high" => (0.50, "warning"),
+        _ => (0.25, "info"),
+    };
+    let minimum = positive(&r.cfg, "minRequests", 50) as usize;
+    let current = impacts(app, &r.project, minimum, now)?
+        .into_iter()
+        .filter(|(_, _, score, _)| *score >= cutoff)
+        .collect::<Vec<_>>();
+    let names = current.iter().map(|(name, ..)| name.clone()).collect();
+    let Some(previous) = IMPACT.lock().map_err(internal)?.insert(r.id, names) else {
+        return Ok(());
+    };
+    for (name, _, score, reason) in current {
+        if previous.contains(&name) {
+            continue;
+        }
+        let headline = if level == "critical" {
+            format!(
+                "The endpoint {name} has become critical (impact score: {score:.2}). Reason: {reason}"
+            )
+        } else {
+            format!(
+                "The endpoint {name} has become {level} impact (impact score: {score:.2}). Reason: {reason}"
+            )
+        };
+        r.fire(
+            app,
+            r.alert(
+                format!("Endpoint {name} impact became {level}"),
+                headline,
+                severity,
+                &endpoints_url(now, 0),
+                &name,
+                json!({"ScopeLabel":"Endpoint","Scope":name,"Observed":format!("impact score {score:.2}"),"Threshold":reason}),
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn windows_read_like_go() {
+        assert_eq!(phrase(5), "5 minutes");
+        assert_eq!(phrase(60), "hour");
+        assert_eq!(phrase(1440), "24 hours");
+        assert_eq!(phrase(2880), "2 days");
+        assert_eq!(phrase(30), "30 minutes");
+        let at = DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
+            .unwrap()
+            .to_utc();
+        assert_eq!(
+            endpoints_url(at, 0),
+            "/endpoints?from=2026-01-02T02:49:05Z&to=2026-01-02T03:05:05Z"
+        );
+    }
 }

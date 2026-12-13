@@ -88,7 +88,12 @@ fn path(raw: &str) -> String {
     loop {
         let mut path = format!("/{}{}", parts.join("/"), if more { "/*" } else { "" });
         if parts.len() <= 1 || path.len() <= 64 {
-            path.truncate(path.floor_char_boundary(64));
+            // Go cuts at byte 64; each byte of a split character is then stored as U+FFFD.
+            if path.len() > 64 {
+                let cut = path.floor_char_boundary(64);
+                path.truncate(cut);
+                path.extend(std::iter::repeat_n('\u{FFFD}', 64 - cut));
+            }
             return path;
         }
         more = true;
@@ -141,7 +146,7 @@ fn allowed(name: &str, key: &str) -> Option<&'static str> {
 pub(super) struct Guard {
     day: i64,
     values: HashMap<String, HashSet<String>>,
-    series: HashSet<(String, Fields)>,
+    series: HashMap<String, HashSet<Fields>>,
     globals: HashSet<String>,
     custom: HashMap<String, HashSet<String>>,
 }
@@ -154,6 +159,7 @@ impl Guard {
         name: &str,
         res: &Fields,
         attrs: &Fields,
+        country: &str,
         day: i64,
     ) -> Option<Fields> {
         static CUSTOM: LazyLock<Regex> =
@@ -187,12 +193,9 @@ impl Guard {
             } else {
                 k.to_owned()
             };
-            let value = if k == "url.path" && !custom {
-                path(v)
-            } else {
-                v.to_owned()
-            };
-            let accepted = value.len() <= 64
+            let normalized = k == "url.path" && !custom;
+            let value = if normalized { path(v) } else { v.to_owned() };
+            let accepted = (normalized || value.len() <= 64)
                 && if let Some(list) = allowed(name, k) {
                     list.split_whitespace().any(|s| s == value)
                 } else {
@@ -236,15 +239,68 @@ impl Guard {
             };
             set(k, v, cap, false)
         }
-        for k in ["target", "script", "url.path", "screen", "host", ""] {
-            let key = (name.to_owned(), out.clone());
-            if self.series.contains(&key) || self.series.len() < 5000 && self.series.insert(key) {
-                return Some(out);
+        if !country.is_empty() {
+            out.insert("country".into(), country.into());
+        }
+        // Over the budget a new series loses its widest dimensions first; folded series get room of their own,
+        // up to twice the budget per metric.
+        let series = self.series.entry(name.to_owned()).or_default();
+        let used = series.len();
+        if !series.contains(&out) && used >= SERIES_BUDGET {
+            for k in ["target", "script", "url.path", "screen", "host"] {
+                match out.get_mut(k) {
+                    Some(v) if v != "other" => *v = "other".into(),
+                    _ => continue,
+                }
+                if series.contains(&out) {
+                    break;
+                }
             }
-            if let Some(v) = out.get_mut(k) {
-                *v = "other".into()
+            if !series.contains(&out) && used >= 2 * SERIES_BUDGET {
+                return None;
             }
         }
-        None
+        series.insert(out.clone());
+        Some(out)
+    }
+}
+const SERIES_BUDGET: usize = 5000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn series_budget_is_per_metric_and_folds() {
+        let mut guard = Guard::default();
+        let res = Fields::new();
+        let name = "browser.web_vital.attribution";
+        let attrs = |t: usize, p: usize| -> Fields {
+            [
+                ("target".to_string(), format!("t{t}")),
+                ("url.path".to_string(), format!("/a{p}")),
+            ]
+            .into()
+        };
+        for t in 0..100 {
+            for p in 0..50 {
+                assert!(guard.resolve(name, &res, &attrs(t, p), "", 1).is_some());
+            }
+        }
+        let folded = guard.resolve(name, &res, &attrs(100, 0), "DE", 1).unwrap();
+        assert_eq!(folded.get("target").map(String::as_str), Some("other"));
+        assert_eq!(folded.get("url.path").map(String::as_str), Some("other"));
+        assert_eq!(folded.get("country").map(String::as_str), Some("DE"));
+        let other = guard
+            .resolve("browser.long_task.duration", &res, &Fields::new(), "", 1)
+            .unwrap();
+        assert!(other.is_empty());
+    }
+
+    #[test]
+    fn long_paths_cut_like_go() {
+        let cut = path(&format!("/{}é", "a".repeat(62)));
+        assert_eq!(cut, format!("/{}\u{FFFD}", "a".repeat(62)));
+        assert_eq!(path("/a/b?x=1"), "/a/b");
     }
 }

@@ -25,7 +25,28 @@ fn day(s: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| validation("Invalid rotation start date"))
 }
 pub fn timezone(s: &str) -> Result<Tz> {
-    s.parse().map_err(|_| validation("Unknown timezone"))
+    match s {
+        "" => Err(validation("A timezone is required.")),
+        "UTC" => Ok(Tz::UTC),
+        "Local" => Ok(local()),
+        _ => s
+            .parse()
+            .map_err(|_| validation(&format!("Unknown timezone {s:?}."))),
+    }
+}
+// Go's "Local" is the zone of TZ, else of /etc/localtime, else UTC.
+fn local() -> Tz {
+    match env::var("TZ") {
+        Ok(name) => name.trim_start_matches(':').parse().unwrap_or(Tz::UTC),
+        Err(_) => std::fs::read_link("/etc/localtime")
+            .ok()
+            .and_then(|path| {
+                let path = path.to_string_lossy().into_owned();
+                let (_, name) = path.split_once("zoneinfo/")?;
+                name.parse().ok()
+            })
+            .unwrap_or(Tz::UTC),
+    }
 }
 pub fn canonical(db: &Connection, org: i64, input: &Value) -> Result {
     let mut def = input.clone();
@@ -209,7 +230,7 @@ pub fn resolve(
     from: Time,
     to: Time,
 ) -> Result<(Vec<Value>, Vec<Shift>)> {
-    let tz = timezone(text(schedule, "timezone"))?;
+    let tz = timezone(text(schedule, "timezone")).unwrap_or(Tz::UTC);
     let mut layers = vec![];
     let mut shifts = vec![];
     for layer in schedule["definition"]["layers"]

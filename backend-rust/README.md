@@ -73,7 +73,7 @@ SERVER="$lab/rust-pgch" PEER="$lab/go-pgch" tests/pgch.sh
 
 The DuckDB build needs a local DuckDB shared library. Adjust DUCKDB_LIB_DIR for its installation. Tests here used DuckDB 2.0.1 with the file format pinned to v1.5.0 for the Go reader. The configuration database stays in SQLite.
 
-The external build needs libpq and Clang at build time. The test scripts need initdb, pg_ctl and clickhouse on PATH. The scripts start throwaway servers bound to loopback. For a manual trial set DB_TYPE=postgres and configure the database variables listed in [the environment reference](../dev-docs/environment.md), including CLICKHOUSE_HTTP_URL for Rust. The Rust client uses ClickHouse HTTP. The Go client uses the native TCP address. Use empty test databases. Each binary runs migrations at startup.
+The external build needs libpq and Clang at build time. The test scripts need initdb, pg_ctl and clickhouse on PATH. The scripts start throwaway servers bound to loopback. For a manual trial set DB_TYPE=postgres and configure the database variables listed in [the environment reference](../dev-docs/environment.md), The Rust client uses ClickHouse HTTP, the Go client the native TCP address. Without CLICKHOUSE_HTTP_URL, Rust derives the HTTP address from Go's CLICKHOUSE_SERVER host and CLICKHOUSE_TLS (http://host:8123, or https://host:8443 unless CLICKHOUSE_TLS=false, as Go turns TLS on unless it is false) and logs it at startup; set CLICKHOUSE_HTTP_URL when the HTTP interface listens elsewhere. CH_ASYNC_INSERT, V2_MOVE_OVER and METRIC_ROLLUP_REPAIR behave as in Go. Use empty test databases. Each binary runs migrations at startup.
 
 ## Local Linux package
 

@@ -1,58 +1,8 @@
 mod functions;
 pub(super) mod hist;
 mod rollup;
+pub(super) mod store;
 use super::*;
-
-pub(super) fn points(
-    db: &telemetry::Connection,
-    id: &str,
-    start: i64,
-    end: i64,
-    filters: &Query,
-    metadata: bool,
-) -> Result<Series> {
-    let (table, start) = if metadata {
-        rollup::discovery(start)
-    } else {
-        ("metric_points", start)
-    };
-    let select = if metadata {
-        "DISTINCT name,tags,0,NULL"
-    } else {
-        "name,tags,value,recorded_at"
-    };
-    let suffix = if metadata {
-        "LIMIT 100001"
-    } else {
-        "ORDER BY recorded_at LIMIT 5000001"
-    };
-    let mut statement = db.prepare(&format!(
-        "SELECT {select} FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? {suffix}"
-    ))?;
-    let mut rows = statement.query(telemetry::params![id, timestamp(start)?, timestamp(end)?])?;
-    let mut series = Series::new();
-    let mut n = 0;
-    while let Some(row) = rows.next()? {
-        n += 1;
-        if n > 5_000_000 {
-            return Err(validation("too many samples"));
-        }
-        let mut labels: Labels =
-            serde_json::from_str(&row.get::<_, String>(1)?).map_err(internal)?;
-        if filters.iter().any(|(k, v)| labels.get(k) != Some(v)) {
-            continue;
-        }
-        labels.retain(|_, v| !v.is_empty());
-        labels.insert("__name__".into(), row.get(0)?);
-        if metadata {
-            series.entry(labels).or_default();
-        } else {
-            let at = date(&display_date(row.get(3)?))?.timestamp_millis();
-            series.entry(labels).or_default().push((at, row.get(2)?));
-        }
-    }
-    Ok(series)
-}
 
 fn aggregate(op: &str, values: &[f64]) -> Result<f64> {
     let n = values.len() as f64;
@@ -186,28 +136,24 @@ fn range_value(
     ))
 }
 
-fn selector_labels(v: &VectorSelector, m: &Labels, exact: bool, log: bool) -> Option<Labels> {
-    let mut labels = m.clone();
-    if !log {
-        for (name, value) in m {
-            let esc = escaped(name);
-            if !m.contains_key(&esc) && v.matchers.matchers.iter().any(|f| f.name == esc) {
-                labels.insert(esc, value.clone());
-            }
-        }
-        if !exact
-            && let Some(name) = &v.name
-            && escaped(&m["__name__"]) == *name
-        {
-            labels.insert("__name__".into(), name.clone());
-        }
+fn pick(function: &str) -> &'static str {
+    match function {
+        "min_over_time" => "min",
+        "max_over_time" => "max",
+        _ => "",
     }
-    matches(v, &labels).then_some(labels)
+}
+fn slice(points: &[(i64, f64)], t: i64, range: i64, instant: bool) -> &[(i64, f64)] {
+    let lo = points.partition_point(|p| p.0 <= t - range);
+    let hi = points.partition_point(|p| p.0 <= t);
+    if hi <= lo {
+        return &[];
+    }
+    &points[if instant { hi - 1 } else { lo }..hi]
 }
 struct Eval<'a> {
-    histograms: &'a hist::Histograms,
+    store: Option<&'a store::Store<'a>>,
     source: &'a Series,
-    extrema: &'a BTreeMap<Labels, Vec<(f64, f64)>>,
     pick: &'static str,
     window: &'a Window,
     log: bool,
@@ -221,39 +167,30 @@ impl Eval<'_> {
             return Err(validation("unsupported selector modifier"));
         }
         let mut result = Series::new();
-        let exact = v
-            .name
-            .as_ref()
-            .is_some_and(|s| self.source.keys().any(|m| m.get("__name__") == Some(s)));
-        for (m, points) in self.source {
-            let Some(labels) = selector_labels(v, m, exact, self.log) else {
-                continue;
-            };
-            let lo = points.partition_point(|p| p.0 <= t - range);
-            let hi = points.partition_point(|p| p.0 <= t);
-            if hi <= lo {
-                continue;
+        let mut take = |labels: &Labels, points: &[(i64, f64)], remaining: &mut usize| {
+            let samples = slice(points, t, range, instant);
+            if samples.is_empty() {
+                return Ok(());
             }
-            let lo = if instant { hi - 1 } else { lo };
-            self.remaining = self
-                .remaining
-                .checked_sub(hi - lo)
+            *remaining = remaining
+                .checked_sub(samples.len())
                 .ok_or(validation("too many query samples"))?;
-            let mut samples = points[lo..hi].to_vec();
-            if matches!(self.pick, "min_over_time" | "max_over_time")
-                && let Some(limits) = self.extrema.get(m)
-            {
-                for (p, &(min, max)) in samples.iter_mut().zip(&limits[lo..hi]) {
-                    p.1 = if self.pick == "min_over_time" {
-                        min
-                    } else {
-                        max
-                    }
-                }
-            }
-            result.insert(labels, samples);
-            if result.len() > 10000 {
+            result.insert(labels.clone(), samples.to_vec());
+            if !self.log && result.len() > 10000 {
                 return Err(validation("too many series"));
+            }
+            Ok(())
+        };
+        if let Some(store) = self.store {
+            let data = store.select(&store::matchers(v), pick(self.pick))?;
+            for (labels, points) in &data.floats {
+                take(labels, points, &mut self.remaining)?;
+            }
+        } else {
+            for (m, points) in self.source {
+                if matches(v, m) {
+                    take(m, points, &mut self.remaining)?;
+                }
             }
         }
         Ok(result)
@@ -350,11 +287,29 @@ impl Eval<'_> {
                 })
                 .collect()),
             Expr::VectorSelector(v) => self.instant(v, t, false),
-            Expr::Aggregate(a) => self.group(a, t),
-            Expr::Call(f) => self.function(f, t),
-            Expr::Binary(b) => binary::combine(b, self.eval(&b.lhs, t)?, self.eval(&b.rhs, t)?),
+            Expr::Aggregate(a) => self.unpicked(|e| e.group(a, t)),
+            Expr::Call(f) => {
+                let saved = std::mem::replace(&mut self.pick, f.func.name);
+                let result = self.function(f, t);
+                self.pick = saved;
+                result
+            }
+            Expr::Binary(b) => {
+                self.unpicked(|e| binary::combine(b, e.eval(&b.lhs, t)?, e.eval(&b.rhs, t)?))
+            }
             _ => Err(validation("unsupported expression type")),
         }
+    }
+}
+
+impl Eval<'_> {
+    /// A rollup bucket stands for its minimum or maximum only for a selector whose
+    /// nearest enclosing function is min_over_time or max_over_time.
+    fn unpicked<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let saved = std::mem::take(&mut self.pick);
+        let result = f(self);
+        self.pick = saved;
+        result
     }
 }
 
@@ -473,6 +428,102 @@ fn quantile(q: f64, mut values: Vec<f64>) -> f64 {
     let f = pos.fract();
     values[pos.floor() as usize] * (1. - f) + values[pos.ceil() as usize] * f
 }
+/// max_over_time((-e)[r:s]) is -min_over_time(e[r:s]), so its selectors read rollup
+/// minimums rather than the negated maximums.
+pub(super) fn rewrite_negated_extremes(e: Expr) -> Expr {
+    let boxed = |e: Box<Expr>| Box::new(rewrite_negated_extremes(*e));
+    match e {
+        Expr::Aggregate(mut a) => {
+            a.expr = boxed(a.expr);
+            a.param = a.param.map(boxed);
+            Expr::Aggregate(a)
+        }
+        Expr::Binary(mut b) => {
+            b.lhs = boxed(b.lhs);
+            b.rhs = boxed(b.rhs);
+            Expr::Binary(b)
+        }
+        Expr::Paren(mut p) => {
+            p.expr = boxed(p.expr);
+            Expr::Paren(p)
+        }
+        Expr::Unary(mut u) => {
+            u.expr = boxed(u.expr);
+            Expr::Unary(u)
+        }
+        Expr::Subquery(mut q) => {
+            q.expr = boxed(q.expr);
+            Expr::Subquery(q)
+        }
+        Expr::Call(mut f) => {
+            f.args.args = f.args.args.into_iter().map(boxed).collect();
+            let opposite = match f.func.name {
+                "max_over_time" => "min_over_time",
+                "min_over_time" => "max_over_time",
+                _ => return Expr::Call(f),
+            };
+            if f.args.args.len() != 1 {
+                return Expr::Call(f);
+            }
+            let Expr::Subquery(q) = &mut *f.args.args[0] else {
+                return Expr::Call(f);
+            };
+            let mut inner = &*q.expr;
+            while let Expr::Paren(p) = inner {
+                inner = &p.expr
+            }
+            let Expr::Unary(u) = inner else {
+                return Expr::Call(f);
+            };
+            q.expr = u.expr.clone();
+            f.func.name = opposite;
+            Expr::Unary(parser::UnaryExpr {
+                expr: Box::new(rewrite_negated_extremes(Expr::Call(f))),
+            })
+        }
+        e => e,
+    }
+}
+
+fn inject(e: &mut Expr, filters: &[promql_parser::label::Matcher]) {
+    match e {
+        Expr::VectorSelector(v) => v.matchers.matchers.extend(filters.iter().cloned()),
+        Expr::MatrixSelector(m) => m.vs.matchers.matchers.extend(filters.iter().cloned()),
+        Expr::Extension(_) => {
+            if let Some(m) = modifiers::extended(e) {
+                let mut m = m.clone();
+                m.selector
+                    .vs
+                    .matchers
+                    .matchers
+                    .extend(filters.iter().cloned());
+                *e = Expr::Extension(parser::Extension {
+                    expr: std::sync::Arc::new(m),
+                });
+            }
+        }
+        Expr::Aggregate(a) => {
+            inject(&mut a.expr, filters);
+            if let Some(p) = &mut a.param {
+                inject(p, filters)
+            }
+        }
+        Expr::Call(f) => {
+            for a in &mut f.args.args {
+                inject(a, filters)
+            }
+        }
+        Expr::Binary(b) => {
+            inject(&mut b.lhs, filters);
+            inject(&mut b.rhs, filters)
+        }
+        Expr::Subquery(q) => inject(&mut q.expr, filters),
+        Expr::Unary(u) => inject(&mut u.expr, filters),
+        Expr::Paren(p) => inject(&mut p.expr, filters),
+        _ => {}
+    }
+}
+
 pub(super) fn evaluate(
     db: &telemetry::Connection,
     id: &str,
@@ -483,50 +534,55 @@ pub(super) fn evaluate(
     registry: &Registry,
 ) -> Result<(Series, hist::Histograms, Option<String>)> {
     let mut adjusted = w.clone();
-    let (resolution, note) = if logs.is_none() {
-        rollup::resolution(e, &mut adjusted)?
+    let log = logs.is_some();
+    let rewritten;
+    let e = if log {
+        e
     } else {
+        if filters.contains_key("__name__") {
+            return Err(err(400, "a tag filter cannot be named __name__"));
+        }
+        let mut copy = e.clone();
+        inject(
+            &mut copy,
+            &filters
+                .iter()
+                .map(|(k, v)| {
+                    promql_parser::label::Matcher::new(promql_parser::label::MatchOp::Equal, k, v)
+                })
+                .collect::<Vec<_>>(),
+        );
+        rewritten = rewrite_negated_extremes(copy);
+        &rewritten
+    };
+    let (resolution, note) = if log {
         (0, None)
+    } else {
+        rollup::resolution(e, &mut adjusted)?
     };
     let w = &adjusted;
-    let mut extrema = BTreeMap::new();
-    let mut histograms = hist::Histograms::new();
     let deadline = Instant::now() + w.timeout;
-    let log = logs.is_some();
-    let source = match logs {
-        Some(lines) => lines,
-        None => {
-            let mut bounds = None;
-            plan(e, w, &mut bounds)?;
-            match bounds {
-                None => Series::new(),
-                Some((start, end)) => {
-                    histograms = hist::load(db, id, start, end, filters, false)?;
-                    let mut data = if resolution > 0 {
-                        let rolled = rollup::Rolled::load(
-                            db, id, start, end, filters, resolution, registry,
-                        )?;
-                        extrema = rolled.extrema;
-                        rolled.values
-                    } else {
-                        points(db, id, start, end, filters, false)?
-                    };
-                    if !histograms.is_empty() {
-                        let names = histograms
-                            .keys()
-                            .map(|m| &m["__name__"])
-                            .collect::<BTreeSet<_>>();
-                        data.retain(|m, _| !names.contains(&m["__name__"]));
-                    }
-                    data
-                }
-            }
-        }
+    let source = logs.unwrap_or_default();
+    let mut bounds = None;
+    if !log {
+        plan(e, w, &mut bounds)?;
+    }
+    let store = match bounds {
+        Some((start, end)) => Some(store::Store::new(
+            db,
+            id,
+            start,
+            end,
+            resolution,
+            registry,
+            store::Names::of(e),
+            false,
+        )?),
+        None => None,
     };
     let mut engine = Eval {
-        histograms: &histograms,
+        store: store.as_ref(),
         source: &source,
-        extrema: &extrema,
         pick: "",
         window: w,
         log,

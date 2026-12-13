@@ -1,6 +1,8 @@
 //! Shared result decoding and parameter binding for the PostgreSQL + ClickHouse build.
 mod clickhouse;
 mod postgres;
+pub mod repair;
+pub use clickhouse::TRANSIENT;
 use rusqlite::{
     Error, Result, ToSql,
     types::{FromSql, ToSqlOutput, Value, ValueRef},

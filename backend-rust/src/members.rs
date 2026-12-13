@@ -88,8 +88,15 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
             );
         }
         ("PUT", ["settings"]) => {
-            let req = parse(&c.body)?;
-            let zone = plan::field(&req, "timezone");
+            #[derive(Deserialize)]
+            struct Settings {
+                timezone: String,
+            }
+            let Settings { timezone: zone } =
+                parse(&c.body).map_err(|_| err(400, "Invalid request"))?;
+            if zone.is_empty() {
+                return Err(err(400, "Invalid request"));
+            }
             if zone != "Local" && zone.parse::<chrono_tz::Tz>().is_err() {
                 return Err(err(400, "Invalid timezone"));
             }
@@ -103,8 +110,13 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
         ("GET", ["members"]) => return members(&tx, org),
         ("GET", ["agent-activity"]) => return activity(&tx, org, c),
         ("PUT", ["agent-access"]) => {
-            let value: Value = parse(&c.body)?;
-            let enabled = value["agentWriteEnabled"].as_bool().ok_or_else(invalid)?;
+            #[derive(Deserialize)]
+            struct Access {
+                #[serde(rename = "agentWriteEnabled")]
+                enabled: Option<bool>,
+            }
+            let Access { enabled } = parse(&c.body).map_err(|_| err(400, "Invalid request"))?;
+            let enabled = enabled.ok_or_else(|| validation("agentWriteEnabled is required"))?;
             tx.execute(
                 "UPDATE organizations SET agent_write_enabled=? WHERE id=?",
                 params![enabled, org],
@@ -115,18 +127,35 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
         (_, ["members", id, ..]) => id.parse::<i64>().map_err(|_| err(400, "Invalid user ID"))?,
         _ => return Err(err(404, "")),
     };
+    let next = match (method, parts.as_slice()) {
+        ("PUT", ["members", _]) => requested(c, &["admin", "user", "readonly"])?,
+        ("PUT", ["members", _, "project-roles", id]) => {
+            let project = Uuid::parse_str(id)
+                .map_err(|_| err(400, "Invalid project ID"))?
+                .to_string();
+            let next = requested(c, &["default", "user", "readonly"])?;
+            if !tx
+                .prepare_cached("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
+                .exists(params![project, org])?
+            {
+                return Err(err(404, "Project not found in this organization"));
+            }
+            next
+        }
+        ("DELETE", ["members", _]) if target == user => {
+            return Err(err(403, "Cannot remove yourself from the organization"));
+        }
+        _ => String::new(),
+    };
     let current =
         role(&tx, org, target)?.ok_or(err(404, "User is not a member of this organization"))?;
     let reply = match (method, parts.as_slice()) {
         ("DELETE", ["members", _]) => {
-            if target == user {
-                return Err(err(403, "Cannot remove yourself from the organization"));
+            if current == "owner" {
+                return Err(err(403, "Cannot remove the owner from the organization"));
             }
-            if current == "owner" || current == admin {
-                return Err(err(
-                    403,
-                    "Cannot remove the owner or a member with the same role",
-                ));
+            if current == admin {
+                return Err(err(403, "Cannot remove a member with the same role"));
             }
             tx.execute(
                 "DELETE FROM organization_users WHERE organization_id=? AND user_id=?",
@@ -167,7 +196,6 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
             json!({"message":"Member removed"})
         }
         ("PUT", ["members", _]) => {
-            let next = requested(c, &["admin", "user", "readonly"])?;
             if current == "owner" {
                 return Err(err(403, "Cannot change the owner's role"));
             }
@@ -176,6 +204,9 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
             }
             if next == "admin" && admin != "owner" {
                 return Err(err(403, "Only owners can promote members to admin"));
+            }
+            if target == user {
+                return Err(err(403, "Cannot change your own role"));
             }
             tx.execute(
                 "UPDATE organization_users SET role=? WHERE organization_id=? AND user_id=?",
@@ -193,16 +224,7 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
             json!({"orgRole":current,"projectRoles":projects})
         }
         ("PUT", ["members", _, "project-roles", id]) => {
-            let project = Uuid::parse_str(id)
-                .map_err(|_| err(400, "Invalid project ID"))?
-                .to_string();
-            let next = requested(c, &["default", "user", "readonly"])?;
-            if !tx
-                .prepare_cached("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
-                .exists(params![project, org])?
-            {
-                return Err(err(404, "Project not found in this organization"));
-            }
+            let project = Uuid::parse_str(id).map_err(internal)?.to_string();
             if next == "default" {
                 tx.execute(
                     "DELETE FROM project_user_roles WHERE project_id=? AND user_id=?",

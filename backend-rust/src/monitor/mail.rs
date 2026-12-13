@@ -84,6 +84,13 @@ fn template(name: &str) -> String {
     output
 }
 
+// Go renders the window row through EmailAlert.Window, a method the JSON payload does not carry.
+fn with_window(data: &mut Value) {
+    if let Some(minutes) = data["Alert"]["WindowMins"].as_i64() {
+        data["Alert"]["Window"] = json!(rules::phrase(minutes));
+    }
+}
+
 pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
     let setting = |key| env::var(key).unwrap_or_default();
     let severity = text(msg, "Severity").to_uppercase();
@@ -119,6 +126,7 @@ pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
     if data.is_null() {
         data = json!({"Template":"alert","Alert":{"Headline":msg["Body"]}})
     }
+    with_window(&mut data);
     let html=engine.render_str(&template(text(&data,"Template")),json!({"Title":title,"Badge":severity,
         "BadgeColor":color,"LogoURL":format!("{base}/traceway-mark.png"),"URL":url,"Data":data,"Footer":footer}))?;
     let mut builder = Message::builder()
@@ -267,6 +275,8 @@ pub fn preview(c: &Call) -> Result<Response> {
         "Flagged":{"ProjectName":project,"ConversationId":"conv_7f21ac","UserId":"8412","Terms":["password","ssn"]},
         "Page":{"BodyText":format!("A new error has been detected: *fmt.wrapError\n\nException ID: 01930f8c-2b1a-7f3e-9c4d-5a6b7c8d9e0f\nHash: 9c7bc73da37328f2\nEndpoint: GET /api/users/:id\n\nStack trace:\n{stack}"),"RuleName":"Critical errors","EventCount":4},
         "Exception":{"ProjectName":project,"ErrorType":"*fmt.wrapError","ExceptionId":"01930f8c-2b1a-7f3e-9c4d-5a6b7c8d9e0f","Hash":"9c7bc73da37328f2","OccurredAt":"2026-08-24 09:41:12 UTC","AppVersion":"1.9.19","ServerName":"api-blue-3","TraceLabel":"Endpoint","TraceName":"GET /api/users/:id","Attributes":[{"Label":"tenant","Value":"acme-prod"},{"Label":"user_id","Value":"8412"}],"StackTrace":format!("{stack}\n\tgithub.com/acme/api/store.(*Users).ByID\n\t\t/app/store/users.go:88")}});
+        let mut data = data;
+        with_window(&mut data);
         let url = if path.is_empty() {
             String::new()
         } else {
@@ -304,5 +314,16 @@ mod tests {
                 .template_from_str(&template(name))
                 .unwrap();
         }
+    }
+    #[test]
+    fn alert_email_shows_the_window() {
+        let mut data = json!({"Alert":{"Headline":"h","WindowMins":60}});
+        with_window(&mut data);
+        let mut engine = Environment::new();
+        engine.set_auto_escape_callback(|_| AutoEscape::Html);
+        let html = engine
+            .render_str(&template("alert"), json!({"Data":data}))
+            .unwrap();
+        assert!(html.contains("last hour"), "{html}");
     }
 }

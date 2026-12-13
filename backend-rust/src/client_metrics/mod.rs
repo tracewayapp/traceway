@@ -7,6 +7,7 @@ use opentelemetry_proto::tonic::{
     },
 };
 use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
 mod dims;
 use dims::{Guard, catalog};
 type Fields = BTreeMap<String, String>;
@@ -27,6 +28,7 @@ struct Cell {
 struct Source<'a> {
     project: &'a str,
     ip: IpAddr,
+    country: &'a str,
     now: i64,
     resource: &'a Fields,
 }
@@ -150,7 +152,9 @@ impl Pipeline {
         }
         *used += cost;
         let guard = self.guards.entry(src.project.into()).or_default();
-        let Some(dims) = guard.resolve(name, src.resource, &attributes, now / 86400000) else {
+        let Some(dims) =
+            guard.resolve(name, src.resource, &attributes, src.country, now / 86400000)
+        else {
             return self.drop_n(
                 if spec.is_some() {
                     "cardinality"
@@ -236,7 +240,13 @@ impl Pipeline {
         }
     }
 
-    pub fn ingest(&mut self, project: &str, ip: IpAddr, batch: ExportMetricsServiceRequest) {
+    pub fn ingest(
+        &mut self,
+        project: &str,
+        ip: IpAddr,
+        country: &str,
+        batch: ExportMetricsServiceRequest,
+    ) {
         self.requests += 1;
         let now = Utc::now().timestamp_millis();
         let mut points = 0;
@@ -247,6 +257,7 @@ impl Pipeline {
                 resource: &fields,
                 now,
                 ip,
+                country,
             };
             let id = src.get("traceway.batch_id");
             if (1..=64).contains(&id.len()) {
@@ -320,10 +331,52 @@ impl Pipeline {
     }
 }
 
+/// The escaped path of a page URL, without its query and fragment, as url.Parse(raw).EscapedPath() reads it.
+fn url_path(raw: &str) -> &str {
+    let raw = &raw[..raw.find(['?', '#']).unwrap_or(raw.len())];
+    let scheme = raw.find(':').filter(|&i| {
+        i > 0
+            && raw.as_bytes()[0].is_ascii_alphabetic()
+            && raw[..i]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    });
+    let rest = match scheme {
+        Some(i) => &raw[i + 1..],
+        None => raw,
+    };
+    match rest.strip_prefix("//") {
+        Some(authority) => authority.find('/').map_or("", |i| &authority[i..]),
+        None if scheme.is_some() && !rest.starts_with('/') => "",
+        None => rest,
+    }
+}
+
+/// The country a trusted proxy names in GEOIP_COUNTRY_HEADER. A MaxMind database (GEOIP_DB_PATH) is not read.
+pub fn country<'a>(header: impl Fn(&str) -> &'a str) -> String {
+    static NAME: LazyLock<String> = LazyLock::new(|| {
+        env::var("GEOIP_COUNTRY_HEADER")
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    });
+    if NAME.is_empty() {
+        return String::new();
+    }
+    let code = header(NAME.as_str()).trim().to_ascii_uppercase();
+    if code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) && code != "XX" {
+        code
+    } else {
+        String::new()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn observe(
     app: &App,
     project: &str,
     ip: IpAddr,
+    country: &str,
     event: &str,
     ts: u64,
     res: &Fields,
@@ -340,6 +393,7 @@ pub fn observe(
         resource: res,
         now: Utc::now().timestamp_millis(),
         ip,
+        country,
     };
     let add = |name: &str, attr: &str, keys: &[&str]| -> Result<()> {
         let Some(v) = attrs
@@ -351,16 +405,19 @@ pub fn observe(
         };
         let mut fields = Fields::new();
         for key in keys {
-            if let Some(val) = attrs.get(&format!("{event}.{key}")) {
+            if let Some(val) = attrs
+                .get(&format!("{event}.{key}"))
+                .filter(|v| !v.is_empty())
+            {
                 fields.insert(key.to_string(), val.clone());
             }
         }
-        if let Some(url) = attrs.get("url.full") {
-            if url.starts_with('/') {
-                fields.insert("url.path".into(), url.clone());
-            } else if let Ok(url) = url::Url::parse(url) {
-                fields.insert("url.path".into(), url.path().into());
-            }
+        if let Some(path) = attrs
+            .get("url.full")
+            .map(|u| url_path(u))
+            .filter(|p| !p.is_empty())
+        {
+            fields.insert("url.path".into(), path.into());
         }
         app.client_metrics.lock().map_err(internal)?.add(
             &src,
@@ -477,4 +534,20 @@ pub fn start(app: &Arc<App>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn page_paths_like_go() {
+        for (raw, want) in [
+            ("https://x.io/items/1?secret=x#cart", "/items/1"),
+            ("https://x.io", ""),
+            ("/checkout?step=2", "/checkout"),
+            ("https://x.io/a%20b", "/a%20b"),
+            ("mailto:me@x.io", ""),
+        ] {
+            assert_eq!(super::url_path(raw), want, "{raw}");
+        }
+    }
 }

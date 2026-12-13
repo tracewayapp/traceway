@@ -21,7 +21,15 @@ struct Session {
 #[derive(Default)]
 pub struct Batch(BTreeMap<String, Session>);
 impl Batch {
-    pub fn record(&mut self, event: &str, ts: u64, fields: &Attributes, res: &Attributes) {
+    pub fn record(
+        &mut self,
+        event: &str,
+        ts: u64,
+        fields: &Attributes,
+        res: &Attributes,
+        scope: &str,
+        scope_version: &str,
+    ) {
         if !matches!(
             event,
             "session.start" | "session.end" | "traceway.session.update"
@@ -30,14 +38,15 @@ impl Batch {
         }
         let Some(id) = fields
             .get("session.id")
-            .or_else(|| res.get("session.id"))
+            .filter(|s| !s.is_empty())
+            .or_else(|| res.get("session.id").filter(|s| !s.is_empty()))
             .and_then(|s| Uuid::parse_str(s).ok())
             .filter(|id| !id.is_nil())
         else {
             return;
         };
         let id = id.to_string();
-        let at = if ts == 0 {
+        let at = if ts == 0 || ts > 4_294_967_295_000_000_000 {
             Utc::now()
         } else {
             DateTime::from_timestamp_nanos(ts as i64)
@@ -55,30 +64,24 @@ impl Batch {
             return;
         }
         let start = start.unwrap_or(at);
-        let mut attrs: Attributes = res
-            .iter()
-            .filter(|(k, _)| {
-                [
-                    "browser.",
-                    "os.",
-                    "device.",
-                    "user_agent.",
-                    "user.",
-                    "enduser.",
-                    "session.",
-                    "deployment.",
-                    "service.instance.id",
-                ]
-                .iter()
-                .any(|prefix| k.starts_with(prefix))
-            })
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let mut attrs = issues::client_resource(res);
         attrs.extend(fields.clone());
         attrs.retain(|k, _| {
             !k.starts_with("traceway.session.")
                 && !matches!(k.as_str(), "session.id" | "event.name")
         });
+        if matches!(
+            scope,
+            "@tracewayapp/frontend"
+                | "traceway-flutter"
+                | "traceway-ios"
+                | "traceway-android"
+                | "@tracewayapp/react-native"
+        ) && !scope_version.is_empty()
+        {
+            attrs.insert("traceway.sdk.name".into(), scope.into());
+            attrs.insert("traceway.sdk.version".into(), scope_version.into());
+        }
         let end = if event == "session.end" {
             Some(at)
         } else {

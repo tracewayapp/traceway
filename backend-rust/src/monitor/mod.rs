@@ -19,6 +19,30 @@ mod worker;
 pub use lifecycle::Executor;
 pub use worker::start;
 
+// The outbox drain and the escalator sleep between polls unless new work is committed.
+pub(crate) struct Signal(std::sync::Mutex<bool>, std::sync::Condvar);
+pub(crate) static OUTBOX: Signal = Signal(std::sync::Mutex::new(false), std::sync::Condvar::new());
+pub(crate) static ESCALATOR: Signal =
+    Signal(std::sync::Mutex::new(false), std::sync::Condvar::new());
+impl Signal {
+    pub fn notify(&self) {
+        if let Ok(mut woken) = self.0.lock() {
+            *woken = true;
+            self.1.notify_all();
+        }
+    }
+    pub fn wait(&self, timeout: Duration) {
+        let Ok(woken) = self.0.lock() else { return };
+        if let Ok((mut woken, _)) = self.1.wait_timeout_while(woken, timeout, |woken| !*woken) {
+            *woken = false;
+        }
+    }
+}
+pub(crate) fn wake() {
+    OUTBOX.notify();
+    ESCALATOR.notify();
+}
+
 const CHECKS: &str = "synthetics/checks";
 const RULES: &str = "notification-rules";
 const CHANNELS: &str = "notification-channels";
@@ -255,6 +279,7 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
     if c.method == "DELETE" {
         if base == RULES {
             resolve_rule(&tx, &old)?;
+            reset = true;
         } else if base == CHECKS {
             let rule_ids=tx.prepare("SELECT id FROM notification_rules WHERE project_id=? AND rule_type='check_down'")?
                 .query_map([project], |r| r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -273,6 +298,9 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
             params![project, id],
         )?;
         tx.commit()?;
+        if reset {
+            rules::clear(app, id)?;
+        }
         return Ok(json!({"deleted":true}));
     }
     if action == "run" {
@@ -287,6 +315,7 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
         if old["channelType"] == "escalation" {
             paging::test_page(&tx, project, &old)?;
             tx.commit()?;
+            ESCALATOR.notify();
             return Ok(json!({"success":true}));
         }
         drop(tx);
@@ -402,10 +431,7 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
     tx.commit()?;
     drop(db);
     if reset {
-        app.issue_cooldowns
-            .lock()
-            .map_err(internal)?
-            .retain(|(rule, _), _| *rule != id);
+        rules::clear(app, id)?;
     }
     Ok(result)
 }
@@ -562,4 +588,20 @@ fn aggregate_range(app: &App, input: &Value, project: &str, id: i64) -> Result {
         item["aggregates"] = groups.remove(&number(item, "id")).unwrap_or(Value::Null);
     }
     Ok(data)
+}
+
+#[cfg(test)]
+mod signal {
+    use super::*;
+    #[test]
+    fn a_notified_worker_stops_waiting() {
+        let signal = Signal(std::sync::Mutex::new(false), std::sync::Condvar::new());
+        signal.notify();
+        let at = Instant::now();
+        signal.wait(Duration::from_secs(30));
+        assert!(at.elapsed() < Duration::from_secs(5));
+        let at = Instant::now();
+        signal.wait(Duration::from_millis(50));
+        assert!(at.elapsed() >= Duration::from_millis(50));
+    }
 }

@@ -2,11 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${SERVER:?provide a server built for DuckDB}"
+export TEST_TELEMETRY=duckdb
 TEST_COMMIT_RECOVERY=1 python3 tests/transactions.py
 for suite in service_auth rate_limits cancellation client_logs gates contract rollups frontend shutdown upload_queue client_metrics loki_fields log_templates pipelines expressions progress alerts series import_preview sms sso visitor profiles overview ai accounts status_pages charts slo setup_flow paging prom_histogram prom_metadata distributions sdk details documents traces issues archive symbols mobile dwarf monitors probes channels runner; do
     python3 "tests/$suite.py"
 done
 python3 tests/queries.py
+for parity in tests/parity_*.py; do
+    python3 "$parity"
+done
 python3 tests/startup.py Startup.test_bootstrap Startup.test_cleanup Startup.test_reject
 python3 tests/mcp.py Mcp.test_http
 python3 tests/device.py Device.test_pkce

@@ -31,14 +31,55 @@ pub fn opaque(prefix: &str) -> String {
 pub fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s))
 }
+static TOUCHES: std::sync::OnceLock<std::sync::mpsc::SyncSender<(String, DateTime<Utc>)>> =
+    std::sync::OnceLock::new();
+
+// Recording when a token was last used must never slow down or fail the request.
+pub fn start_touches(app: &Arc<App>) {
+    let (send, touches) = std::sync::mpsc::sync_channel::<(String, DateTime<Utc>)>(1024);
+    let app = Arc::downgrade(app);
+    std::thread::spawn(move || {
+        for (id, at) in touches {
+            let Some(app) = app.upgrade() else { break };
+            if let Err(e) = app
+                .db()
+                .map_err(|e| anyhow::anyhow!("{e:?}"))
+                .and_then(|db| {
+                    db.execute(
+                        "UPDATE personal_access_tokens SET last_used_at=? WHERE id=?",
+                        params![stamp(at), id],
+                    )
+                    .map_err(Into::into)
+                })
+            {
+                eprintln!("failed to record personal access token use: {e}");
+            }
+        }
+    });
+    let _ = TOUCHES.set(send);
+}
+
+fn touch_due(used: Option<&str>, at: DateTime<Utc>) -> bool {
+    used.and_then(|u| u.replace(' ', "T").parse::<DateTime<Utc>>().ok())
+        .is_none_or(|u| at - u >= chrono::Duration::minutes(1))
+}
+
+fn touch(id: &str, used: Option<&str>) {
+    let at = Utc::now();
+    if touch_due(used, at)
+        && let Some(send) = TOUCHES.get()
+    {
+        let _ = send.try_send((id.to_owned(), at));
+    }
+}
+
 pub fn identity(app: &App, token: &str) -> Result<Identity> {
     let unauthorized = || err(401, "");
     let user = if token.starts_with("twp_") || token.starts_with("tww_") {
         let db = app.db()?;
-        let pat=db.query_row("SELECT p.user_id,p.id,p.scope FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
-            params![hash(token),now()],|r|Ok(Identity{id:r.get(0)?,kind:"pat",reference:r.get(1)?,scope:r.get(2)?})).optional()?.ok_or_else(unauthorized)?;
-        let t = Utc::now();
-        db.execute("UPDATE personal_access_tokens SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at<?)",params![stamp(t),pat.reference,stamp(t-chrono::Duration::minutes(1))])?;
+        let (pat, used): (Identity, Option<String>) = db.query_row("SELECT p.user_id,p.id,p.scope,p.last_used_at FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
+            params![hash(token),now()],|r|Ok((Identity{id:r.get(0)?,kind:"pat",reference:r.get(1)?,scope:r.get(2)?},r.get(3)?))).optional()?.ok_or_else(unauthorized)?;
+        touch(&pat.reference, used.as_deref());
         pat
     } else {
         let mut options = Validation::default();
@@ -218,6 +259,42 @@ struct Login {
     timezone: String,
     project_name: String,
     framework: String,
+    captcha_token: String,
+}
+
+const TURNSTILE_URL: &str = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+fn captcha_request(
+    client: &reqwest::blocking::Client,
+    secret: &str,
+    token: &str,
+    ip: IpAddr,
+) -> reqwest::Result<reqwest::blocking::Request> {
+    let ip = ip.to_string();
+    client
+        .post(TURNSTILE_URL)
+        .form(&[("secret", secret), ("response", token), ("remoteip", &ip)])
+        .build()
+}
+
+fn verify_captcha(secret: &str, token: &str, ip: IpAddr) -> Result<()> {
+    if token.is_empty() {
+        return Err(err(400, "captcha verification required"));
+    }
+    let failed = || err(400, "captcha verification failed");
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(internal)?;
+    let request = captcha_request(&client, secret, token, ip).map_err(|_| failed())?;
+    let verdict: Value = client
+        .execute(request)
+        .and_then(|r| r.json())
+        .map_err(|_| failed())?;
+    if verdict["success"] != true {
+        return Err(failed());
+    }
+    Ok(())
 }
 
 pub fn login(app: &App, c: &Call) -> Result {
@@ -237,17 +314,25 @@ pub fn login(app: &App, c: &Call) -> Result {
     {
         return Err(bad());
     }
+    if register
+        && (input.name.is_empty()
+            || input.organization_name.is_empty()
+            || input.timezone.is_empty()
+            || input.password.chars().count() < 8)
+    {
+        return Err(bad());
+    }
+    if register
+        && let Some(secret) = env::var("TURNSTILE_SECRET_KEY")
+            .ok()
+            .filter(|s| !s.is_empty())
+    {
+        verify_captcha(&secret, &input.captcha_token, c.ip)?;
+    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut scope = "";
     let id = if register {
-        if input.name.is_empty()
-            || input.organization_name.is_empty()
-            || input.timezone.is_empty()
-            || input.password.chars().count() < 8
-        {
-            return Err(bad());
-        }
         if tx
             .prepare_cached("SELECT 1 FROM organizations")?
             .exists([])?
@@ -370,14 +455,31 @@ pub fn grant(app: &App, c: &Call) -> Result {
         return Err(err(400, "unsupported_grant_type"));
     }
     let bad = || err(400, "invalid_grant");
-    let (id,email,cid,scope,family,used,used_at):(i64,String,String,String,String,bool,Option<String>)=tx.query_row(
-        "SELECT t.user_id,u.email,t.client_id,t.scope,t.family_id,t.used,t.used_at FROM refresh_tokens t JOIN users u ON u.id=t.user_id WHERE token_hash=? AND revoked=false AND expires_at>?",
-        params![digest,now()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional()?.ok_or_else(bad)?;
+    let (id,email,cid,scope,family,revoked,live):(i64,String,String,String,String,bool,i64)=tx.query_row(
+        "SELECT t.user_id,u.email,t.client_id,t.scope,t.family_id,t.revoked,CASE WHEN t.expires_at>? THEN 1 ELSE 0 END FROM refresh_tokens t JOIN users u ON u.id=t.user_id WHERE token_hash=?",
+        params![now(),digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional()?.ok_or_else(bad)?;
+    if !revoked && live == 0 {
+        return Err(bad());
+    }
     let mut cache = app.rotations.lock().map_err(internal)?;
     cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(30));
-    if used {
+    // The conditional update is what keeps two replicas from rotating the same token.
+    let replay = revoked
+        || tx.execute(
+            "UPDATE refresh_tokens SET used=true,used_at=? WHERE token_hash=? AND used=false AND revoked=false",
+            params![now(), digest],
+        )? == 0;
+    if replay {
+        let used_at: Option<String> = tx
+            .query_row(
+                "SELECT used_at FROM refresh_tokens WHERE token_hash=? AND revoked=false",
+                [&digest],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
         if used_at
-            .and_then(|t| date(&t).ok())
+            .and_then(|t| date(&display_date(t)).ok())
             .is_some_and(|d| Utc::now() - d <= chrono::Duration::seconds(30))
         {
             return cache
@@ -387,17 +489,52 @@ pub fn grant(app: &App, c: &Call) -> Result {
         }
         tx.execute(
             "UPDATE refresh_tokens SET revoked=true WHERE family_id=?",
-            [family],
+            [&family],
         )?;
         tx.commit()?;
         return Err(bad());
     }
-    tx.execute(
-        "UPDATE refresh_tokens SET used=true,used_at=? WHERE token_hash=?",
-        params![now(), digest],
-    )?;
     let out = issue(app, &tx, id, &email, &scope, &cid, &family)?;
     tx.commit()?;
     cache.insert(digest, (Instant::now(), out.clone()));
     Ok(out)
+}
+
+#[cfg(test)]
+mod captcha_tests {
+    use super::*;
+
+    #[test]
+    fn token_use_is_recorded_at_most_once_a_minute() {
+        let at: DateTime<Utc> = "2026-01-01T00:01:00Z".parse().unwrap();
+        assert!(touch_due(None, at));
+        assert!(touch_due(Some("2026-01-01T00:00:00Z"), at));
+        assert!(touch_due(Some("2026-01-01 00:00:00+00:00"), at));
+        assert!(!touch_due(Some("2026-01-01T00:00:30.5Z"), at));
+        assert!(touch_due(Some("garbage"), at));
+    }
+
+    #[test]
+    fn captcha_request_posts_the_siteverify_form() {
+        let client = reqwest::blocking::Client::new();
+        let request =
+            captcha_request(&client, "s3cret", "tok en", "203.0.113.7".parse().unwrap()).unwrap();
+        assert_eq!(request.method(), "POST");
+        assert_eq!(request.url().as_str(), TURNSTILE_URL);
+        assert_eq!(
+            request.headers()["content-type"],
+            "application/x-www-form-urlencoded"
+        );
+        let body = request.body().and_then(|b| b.as_bytes()).unwrap();
+        assert_eq!(
+            std::str::from_utf8(body).unwrap(),
+            "secret=s3cret&response=tok+en&remoteip=203.0.113.7"
+        );
+    }
+
+    #[test]
+    fn missing_captcha_token_is_refused_without_a_request() {
+        let e = verify_captcha("s3cret", "", "127.0.0.1".parse().unwrap()).unwrap_err();
+        assert_eq!((e.0, e.1.as_str()), (400, "captcha verification required"));
+    }
 }

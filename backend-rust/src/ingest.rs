@@ -18,20 +18,61 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
             ),
         ));
     }
-    serde_json::from_slice(data).map_err(|e| {
-        if e.is_eof() {
-            err(
-                400,
-                if hex_ids {
-                    "failed to decode OTLP JSON: unexpected end of JSON input"
-                } else {
-                    "failed to unmarshal JSON: proto: unexpected EOF"
-                },
-            )
-        } else {
-            invalid()
+    serde_json::from_slice(data)
+        .or_else(|e| {
+            if e.is_eof() {
+                return Err(e);
+            }
+            let mut doc: Value = serde_json::from_slice(data).map_err(|_| e)?;
+            enum_numbers(&mut doc);
+            serde_json::from_value(doc)
+        })
+        .map_err(|e| {
+            if e.is_eof() {
+                err(
+                    400,
+                    if hex_ids {
+                        "failed to decode OTLP JSON: unexpected end of JSON input"
+                    } else {
+                        "failed to unmarshal JSON: proto: unexpected EOF"
+                    },
+                )
+            } else {
+                invalid()
+            }
+        })
+}
+// protojson reads an enum from its name too, and drops a name it does not know.
+fn enum_numbers(v: &mut Value) {
+    use opentelemetry_proto::tonic::{
+        logs::v1::SeverityNumber,
+        metrics::v1::AggregationTemporality,
+        trace::v1::{span::SpanKind, status::StatusCode},
+    };
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(enum_numbers),
+        Value::Object(map) => {
+            for (key, value) in map.iter_mut() {
+                let lookup: Option<fn(&str) -> Option<i32>> = match key.as_str() {
+                    "severityNumber" | "severity_number" => {
+                        Some(|s| SeverityNumber::from_str_name(s).map(|e| e as i32))
+                    }
+                    "kind" => Some(|s| SpanKind::from_str_name(s).map(|e| e as i32)),
+                    "code" => Some(|s| StatusCode::from_str_name(s).map(|e| e as i32)),
+                    "aggregationTemporality" | "aggregation_temporality" => {
+                        Some(|s| AggregationTemporality::from_str_name(s).map(|e| e as i32))
+                    }
+                    _ => None,
+                };
+                match (lookup, &*value) {
+                    (Some(find), Value::String(name)) => *value = json!(find(name).unwrap_or(0)),
+                    (Some(_), Value::Null) => *value = json!(0),
+                    _ => enum_numbers(value),
+                }
+            }
         }
-    })
+        _ => {}
+    }
 }
 fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
     data: &[u8],
@@ -128,8 +169,16 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     ) {
         return profiles::ingest(app, c, id, data);
     }
+    let retry = |e: Error| {
+        if e.0 == 500 && e.2.is_some() {
+            Error(503, String::new(), e.2)
+        } else {
+            e
+        }
+    };
     if c.path.ends_with("/traces") {
-        return spans::export(app, id, decode(data, c)?, c.protobuf, *enabled);
+        return spans::export(app, id, decode(data, c)?, c.protobuf, *enabled, *client)
+            .map_err(retry);
     }
     if c.path.ends_with("/logs") {
         let mut batch: ExportLogsServiceRequest = decode(data, c)?;
@@ -147,7 +196,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         } else {
             client_logs::Outcome::default()
         };
-        logs(app, id, batch, *enabled, *client, c.ip, &outcome)?;
+        logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
         if let Some(r) = &app.reporter {
             r.logs(n - outcome.dropped as u64, true);
             r.dropped
@@ -159,9 +208,9 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         app.client_metrics
             .lock()
             .map_err(internal)?
-            .ingest(id, c.ip, batch);
+            .ingest(id, c.ip, &c.country, batch);
     } else {
-        metrics(app, id, decode(data, c)?)?
+        metrics(app, id, decode(data, c)?).map_err(retry)?
     }
     if c.protobuf {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());
@@ -169,29 +218,110 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     Ok(Json(json!({})).into_response())
 }
 
-pub fn value(v: &AnyValue) -> Value {
+pub fn text(v: &AnyValue) -> String {
     match v.value.as_ref() {
-        Some(Field::IntValue(x)) => json!(x),
-        Some(Field::DoubleValue(x)) => json!(x),
-        Some(Field::BoolValue(x)) => json!(x),
-        Some(Field::StringValue(x)) => json!(x),
-        Some(Field::BytesValue(x)) => json!(String::from_utf8_lossy(x)),
-        Some(Field::ArrayValue(a)) => Value::Array(a.values.iter().map(value).collect()),
-        Some(Field::KvlistValue(a)) => Value::Object(
-            a.values
-                .iter()
-                .filter_map(|kv| Some((kv.key.clone(), value(kv.value.as_ref()?))))
-                .collect(),
-        ),
-        _ => Value::Null,
+        Some(Field::StringValue(s)) => s.clone(),
+        Some(Field::IntValue(x)) => x.to_string(),
+        Some(Field::DoubleValue(x)) => go_float(*x),
+        Some(Field::BoolValue(x)) => x.to_string(),
+        Some(Field::BytesValue(x)) => String::from_utf8_lossy(x).into_owned(),
+        Some(Field::ArrayValue(_) | Field::KvlistValue(_)) => go_json(v),
+        _ => String::new(),
     }
 }
-pub fn text(v: &AnyValue) -> String {
-    match value(v) {
-        Value::String(s) => s,
-        Value::Null => String::new(),
-        v => v.to_string(),
+/// strconv.FormatFloat(v, 'g', -1, 64)
+pub fn go_float(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".into();
     }
+    if v.is_infinite() {
+        return if v > 0.0 { "+Inf" } else { "-Inf" }.into();
+    }
+    let sci = format!("{v:e}");
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or_default();
+    if (-4..6).contains(&exp) {
+        return format!("{v}");
+    }
+    format!(
+        "{mantissa}e{}{:02}",
+        if exp < 0 { '-' } else { '+' },
+        exp.abs()
+    )
+}
+fn go_json_float(v: f64) -> String {
+    let abs = v.abs();
+    if abs != 0.0 && !(1e-6..1e21).contains(&abs) {
+        let sci = format!("{v:e}");
+        let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+        let exp: i32 = exp.parse().unwrap_or_default();
+        format!(
+            "{mantissa}e{}{}",
+            if exp < 0 { '-' } else { '+' },
+            exp.abs()
+        )
+    } else {
+        format!("{v}")
+    }
+}
+/// encoding/json of anyValueToJSON: sorted keys, HTML-safe strings, base64 bytes.
+pub fn go_json(v: &AnyValue) -> String {
+    use base64::Engine;
+    fn string(out: &mut String, s: &str) {
+        let encoded = serde_json::to_string(s).unwrap_or_default();
+        for c in encoded.chars() {
+            match c {
+                '<' => out.push_str("\\u003c"),
+                '>' => out.push_str("\\u003e"),
+                '&' => out.push_str("\\u0026"),
+                '\u{2028}' => out.push_str("\\u2028"),
+                '\u{2029}' => out.push_str("\\u2029"),
+                c => out.push(c),
+            }
+        }
+    }
+    fn write(out: &mut String, v: Option<&AnyValue>) {
+        match v.and_then(|v| v.value.as_ref()) {
+            Some(Field::StringValue(s)) => string(out, s),
+            Some(Field::IntValue(x)) => out.push_str(&x.to_string()),
+            Some(Field::DoubleValue(x)) if x.is_finite() => out.push_str(&go_json_float(*x)),
+            Some(Field::BoolValue(x)) => out.push_str(&x.to_string()),
+            Some(Field::BytesValue(x)) => {
+                string(out, &base64::engine::general_purpose::STANDARD.encode(x))
+            }
+            Some(Field::ArrayValue(a)) => {
+                out.push('[');
+                for (i, item) in a.values.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(out, Some(item));
+                }
+                out.push(']');
+            }
+            Some(Field::KvlistValue(a)) => {
+                let fields: BTreeMap<_, _> = a
+                    .values
+                    .iter()
+                    .map(|kv| (&kv.key, kv.value.as_ref()))
+                    .collect();
+                out.push('{');
+                for (i, (key, value)) in fields.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    string(out, key);
+                    out.push(':');
+                    write(out, value);
+                }
+                out.push('}');
+            }
+            _ => out.push_str("null"),
+        }
+    }
+    let mut out = String::new();
+    write(&mut out, Some(v));
+    out
 }
 pub fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -220,6 +350,14 @@ pub fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
         }
     }
     out
+}
+pub fn string_attr<'a>(kvs: &'a [KeyValue], key: &str) -> &'a str {
+    kvs.iter()
+        .find_map(|kv| match kv.value.as_ref()?.value.as_ref()? {
+            Field::StringValue(s) if kv.key == key => Some(s.as_str()),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 pub fn otel_time(t: u64) -> String {
     stamp(DateTime::from_timestamp((t / 1_000_000_000) as i64, (t % 1_000_000_000) as u32).unwrap())
@@ -282,9 +420,10 @@ fn logs(
     batch: ExportLogsServiceRequest,
     symbols_enabled: bool,
     client: bool,
-    ip: IpAddr,
+    c: &Call,
     outcome: &client_logs::Outcome,
 ) -> Result<()> {
+    let ip = c.ip;
     let events = monitor::Events::default();
     let mut captures = sdk::progress::Captures::default();
     let mut sessions = sessions::Batch::default();
@@ -297,7 +436,8 @@ fn logs(
     for resource in batch.resource_logs {
         let resource_fields = resource.resource.unwrap_or_default().attributes;
         let res = attrs(&resource_fields);
-        let service = res.get("service.name").cloned().unwrap_or_default();
+        let service = string_attr(&resource_fields, "service.name").to_owned();
+        let version = string_attr(&resource_fields, "service.version").to_owned();
         let res_json = json!(res).to_string();
         for group in resource.scope_logs {
             let scope = group.scope.unwrap_or_default();
@@ -318,15 +458,27 @@ fn logs(
                 let span = otel_id(&log.span_id, 8);
                 let body = log.body.as_ref().map(text).unwrap_or_default();
                 let event = if log.event_name.is_empty() {
-                    fields
-                        .get("event.name")
-                        .map(String::as_str)
-                        .unwrap_or_default()
+                    fields.get("event.name").cloned().unwrap_or_default()
                 } else {
-                    &log.event_name
+                    log.event_name.clone()
                 };
+                let source = issues::Source {
+                    symbols_enabled,
+                    client,
+                    events: &events,
+                    scope: &scope.name,
+                    debug_ids: None,
+                    project: id,
+                    trace: &trace,
+                    span: &span,
+                    resource: &res,
+                    resource_raw: &resource_fields,
+                    version: &version,
+                };
+                let ids = symbols::ids(&log.attributes).or_else(|| symbols::ids(&resource_fields));
+                source.symbolicate_record(&mut fields, ids.as_ref());
                 if client && event.starts_with("browser.") {
-                    client_metrics::observe(app, id, ip, event, ts, &res, &fields)?;
+                    client_metrics::observe(app, id, ip, &c.country, &event, ts, &res, &fields)?;
                 }
                 captures.observe(&fields);
                 if event == "traceway.trigger.fired"
@@ -334,19 +486,8 @@ fn logs(
                 {
                     eprintln!("replay trigger could not be saved: {e:?}")
                 }
-                sessions.record(event, ts, &fields, &res);
-                issues::Source {
-                    symbols_enabled,
-                    events: &events,
-                    scope: &scope.name,
-                    debug_ids: symbols::ids(&log.attributes)
-                        .or_else(|| symbols::ids(&resource_fields)),
-                    project: id,
-                    trace: &trace,
-                    span: &span,
-                    resource: &res,
-                }
-                .log(&tx, ts, event, &body, &fields)?;
+                sessions.record(&event, ts, &fields, &res, &scope.name, &scope.version);
+                source.log(&tx, ts, &event, &body, &mut fields, &log.attributes)?;
                 let n = log.severity_number as u8;
                 let label = if log.severity_text.is_empty() {
                     ["", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
@@ -431,13 +572,20 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
         "INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)",
     )?;
     for resource in batch.resource_metrics {
-        let mut res = attrs(&resource.resource.unwrap_or_default().attributes);
-        let service = res.remove("service.name");
-        res.retain(|k, _| TAGS.contains(&k.as_str()));
-        if let Some(s) = service {
-            res.insert("server_name".into(), s);
-        }
-        for group in resource.scope_metrics {
+        let scopes = resource.scope_metrics;
+        let resource = resource.resource.unwrap_or_default().attributes;
+        let service = string_attr(&resource, "service.name").to_owned();
+        let mut res = attrs(&resource);
+        res.retain(|k, v| TAGS.contains(&k.as_str()) && !v.is_empty());
+        let tags_of = |point: &[KeyValue]| {
+            let mut tags = res.clone();
+            tags.extend(attrs(point));
+            if !service.is_empty() {
+                tags.insert("server_name".into(), service.clone());
+            }
+            tags
+        };
+        for group in scopes {
             for m in group.metrics {
                 let (kind, points) = match m.data {
                     Some(Data::Gauge(g)) => ("gauge", g.data_points),
@@ -452,8 +600,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                         register(&avg, "gauge", &m.unit)?;
                         register(&count, "counter", "count")?;
                         for p in h.data_points {
-                            let mut tags = res.clone();
-                            tags.extend(attrs(&p.attributes));
+                            let tags = tags_of(&p.attributes);
                             let ts = otel_time(p.time_unix_nano);
                             if p.count > 0
                                 && let Some(sum) = p.sum.filter(|s| s.is_finite())
@@ -491,8 +638,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                     Some(Data::ExponentialHistogram(h)) => {
                         register(&m.name, "histogram", &m.unit)?;
                         for p in h.data_points {
-                            let mut tags = res.clone();
-                            tags.extend(attrs(&p.attributes));
+                            let tags = tags_of(&p.attributes);
                             histograms.insert(
                                 &tx,
                                 &cache,
@@ -515,13 +661,12 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                     let n = match point.value {
                         Some(Number::AsInt(v)) => v as f64,
                         Some(Number::AsDouble(v)) => v,
-                        None => continue,
+                        None => 0.0,
                     };
                     if !n.is_finite() {
                         continue;
                     }
-                    let mut tags = res.clone();
-                    tags.extend(attrs(&point.attributes));
+                    let tags = tags_of(&point.attributes);
                     stmt.execute(telemetry::params![
                         id,
                         m.name,

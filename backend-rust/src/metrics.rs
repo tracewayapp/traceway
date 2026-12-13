@@ -25,6 +25,48 @@ struct RequestBody {
     #[serde(default)]
     whole_range: bool,
 }
+pub const MAX_GROUPS: usize = 200;
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+fn timed_out(deadline: Instant) -> Result<()> {
+    if Instant::now() > deadline {
+        return Err(err(
+            504,
+            "metric query timed out after 30s; narrow the time range or send fewer queries",
+        ));
+    }
+    Ok(())
+}
+
+/// The ClickHouse table a chart over this many seconds reads: raw points up to 6
+/// hours, then the minute, hour and day rollups.
+fn rollup_table(seconds: i64) -> &'static str {
+    if seconds <= 21600 {
+        "metric_points"
+    } else if seconds <= 259200 {
+        "metric_points_1m"
+    } else if seconds <= 2592000 {
+        "metric_points_1h"
+    } else {
+        "metric_points_1d"
+    }
+}
+
+/// rate never reads the day rollup, and buckets no finer than the rollup it reads.
+fn rate_source(table: &'static str, minutes: i64) -> (&'static str, i64, i64) {
+    let table = if table == "metric_points_1d" {
+        "metric_points_1h"
+    } else {
+        table
+    };
+    let step = match table {
+        "metric_points_1m" => 1,
+        "metric_points_1h" => 60,
+        _ => 0,
+    };
+    (table, minutes.max(step), 10 + step)
+}
+
 pub fn validate(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
     if to < from {
         return Err(validation("to must not be before from"));
@@ -47,6 +89,7 @@ pub fn query(app: &App, c: &Call, id: &str) -> Result {
     execute(app, id, &c.body, false)
 }
 pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
+    let deadline = Instant::now() + TIMEOUT;
     let q: RequestBody = parse(body)?;
     if q.queries.is_empty() {
         return Err(invalid());
@@ -80,6 +123,7 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
     let db = app.store()?;
     let mut results = vec![];
     for item in &q.queries {
+        timed_out(deadline)?;
         let filters = item.tag_filters.clone().unwrap_or_default();
         if filters.len() > 20 {
             return Err(validation(
@@ -101,10 +145,13 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
                         log: item.r#type == "logql",
                         filters: &filters,
                         registry: &meta,
+                        timeout: deadline.saturating_duration_since(Instant::now()),
                     },
                 )
                 .map_err(|e| {
-                    if hidden {
+                    if e.0 == 503 {
+                        Error(504, e.1, e.2)
+                    } else if hidden {
                         validation("Unable to run the query")
                     } else {
                         e
@@ -118,11 +165,23 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
         }
         let (kind, mut unit) = meta.get(&item.name).cloned().unwrap_or_default();
         if kind == "histogram" {
-            results.push(histogram::query(&db, id, &q, item, interval, &unit)?);
+            results.push(histogram::query(
+                &db, id, &q, item, interval, &unit, deadline,
+            )?);
             continue;
         }
         let mut args = vec![];
-        let step = interval * 60;
+        let mut table = if cfg!(feature = "pgch") && item.aggregation != "last" {
+            rollup_table(seconds)
+        } else {
+            "metric_points"
+        };
+        let mut minutes = interval;
+        let mut lookback = 10;
+        if item.aggregation == "rate" {
+            (table, minutes, lookback) = rate_source(table, interval);
+        }
+        let step = minutes * 60;
         let bucket = if q.whole_range {
             "0.0".to_string()
         } else {
@@ -135,10 +194,18 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
             format!("coalesce({},'__all__')", telemetry::json_string("tags"))
         };
         let mut source =
-            "metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?"
-                .to_string();
+            format!("{table} WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?");
         args.extend([id.into(), item.name.clone()]);
+        let rollup = table != "metric_points";
         let agg = match item.aggregation.as_str() {
+            "avg" | "" if rollup => "sumMerge(sum_val)/countMerge(count_val)",
+            "sum" if rollup => "sumMerge(sum_val)",
+            "max" if rollup => "maxMerge(max_val)",
+            "min" if rollup => "minMerge(min_val)",
+            "count" if rollup => {
+                unit = "count".into();
+                "toFloat64(countMerge(count_val))"
+            }
             "avg" | "" => "avg(value)",
             "sum" => "sum(value)",
             "max" => "max(value)",
@@ -151,16 +218,29 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
                 "count(*)"
             }
             "rate" => {
-                source = format!(
-                    "(SELECT recorded_at,tags,value-lag(value) OVER (PARTITION BY tags ORDER BY recorded_at) AS delta FROM {source}) WHERE recorded_at>=? AND delta>=0"
-                );
-                args.push(stamp(q.from - chrono::Duration::minutes(10)));
+                source = if cfg!(feature = "pgch") {
+                    // A series is its sorted tags; a counter's rollup value is its largest.
+                    let (value, group) = if rollup {
+                        ("maxMerge(max_val)", " GROUP BY recorded_at,series")
+                    } else {
+                        ("value", "")
+                    };
+                    format!(
+                        "(SELECT recorded_at,series AS tags,value-lagInFrame(value) OVER w AS delta,row_number() OVER w AS rn FROM (SELECT recorded_at,mapSort(tags) AS series,{value} AS value FROM {source}{group}) WINDOW w AS (PARTITION BY series ORDER BY recorded_at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)) WHERE rn>1 AND recorded_at>=?"
+                    )
+                } else {
+                    format!(
+                        "(SELECT recorded_at,tags,value-lag(value) OVER (PARTITION BY tags ORDER BY recorded_at) AS delta FROM {source}) WHERE recorded_at>=? AND delta IS NOT NULL"
+                    )
+                };
+                args.push(stamp(q.from - chrono::Duration::minutes(lookback)));
                 unit = match unit.as_str() {
                     "s" => "1".into(),
                     "" => "count/s".into(),
                     _ => format!("{unit}/s"),
                 };
-                "sum(delta)"
+                // A counter reset counts as no increase, and its bucket is kept.
+                "sum(CASE WHEN delta>0 THEN delta ELSE 0 END)"
             }
             "p50" | "p75" | "p90" | "p95" | "p99" | "good_ratio" => {
                 return Err(validation(&format!(
@@ -191,11 +271,12 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
         let mut series: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut truncated = false;
         while let Some(row) = rows.next()? {
+            timed_out(deadline)?;
             let mut label: String = row.get(1)?;
             if label.is_empty() {
                 label = "(empty)".into()
             }
-            if series.len() >= 200 && !series.contains_key(&label) {
+            if series.len() >= MAX_GROUPS && !series.contains_key(&label) {
                 truncated = true;
                 break;
             }
@@ -387,4 +468,29 @@ pub fn exemplars(app: &App, c: &Call, id: &str) -> Result {
         items.push(item)
     }
     Ok(json!({"exemplars":items}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_rollups_past_six_hours() {
+        assert_eq!(rollup_table(6 * 3600), "metric_points");
+        assert_eq!(rollup_table(6 * 3600 + 1), "metric_points_1m");
+        assert_eq!(rollup_table(72 * 3600 + 1), "metric_points_1h");
+        assert_eq!(rollup_table(720 * 3600 + 1), "metric_points_1d");
+        assert_eq!(rate_source("metric_points", 1), ("metric_points", 1, 10));
+        assert_eq!(
+            rate_source("metric_points_1m", 5),
+            ("metric_points_1m", 5, 11)
+        );
+        assert_eq!(
+            rate_source("metric_points_1d", 15),
+            ("metric_points_1h", 60, 70)
+        );
+        assert!(timed_out(Instant::now() + TIMEOUT).is_ok());
+        let late = timed_out(Instant::now() - Duration::from_secs(1)).unwrap_err();
+        assert_eq!(late.0, 504);
+    }
 }

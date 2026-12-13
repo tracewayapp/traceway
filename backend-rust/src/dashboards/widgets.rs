@@ -1,4 +1,8 @@
 use super::*;
+/// A source holding a PromQL or LogQL query instead of a metric name.
+pub(super) fn is_query(source: &Value) -> bool {
+    matches!(source["type"].as_str(), Some("promql" | "logql"))
+}
 impl Widget {
     pub(super) fn validate(&self) -> Result<()> {
         if self.title.is_empty() {
@@ -25,13 +29,18 @@ impl Widget {
         }
         let mut valid = false;
         for s in self.config["sources"].as_array().into_iter().flatten() {
-            if s["type"] == "promql" {
+            if is_query(s) {
                 if matches!(self.widget_type.as_str(), "rating_bar" | "breakdown_table") {
                     return Err(validation(
                         "Rating Bar and Breakdown Table widgets take metric sources only.",
                     ));
                 }
-                query::validate_widget(s["query"].as_str().unwrap_or_default())?;
+                let text = s["query"].as_str().unwrap_or_default();
+                if s["type"] == "logql" {
+                    query::validate_logql_widget(text)?;
+                } else {
+                    query::validate_widget(text)?;
+                }
                 valid = true;
             } else if s["name"].as_str().is_some_and(|s| !s.trim().is_empty()) {
                 valid = true
@@ -109,13 +118,17 @@ pub(super) fn edit(
             json!({"reordered":true})
         }
         ("POST", []) | ("PUT", [_]) => {
-            let mut widget: Widget = parse(&c.body)?;
+            let raw: Value = parse(&c.body)?;
+            let mut widget: Widget = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
             if widget.widget_type.is_empty() {
                 return Err(invalid());
             }
             let i = if let Some(id) = tail.first() {
                 let i = find(id)?;
                 widget.id = id.to_string();
+                if raw.get("config").is_none() {
+                    widget.config = b.def.widgets[i].config.clone()
+                }
                 b.def.widgets[i] = widget;
                 i
             } else {

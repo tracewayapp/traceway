@@ -93,7 +93,7 @@ pub fn enqueue(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()
     Ok(())
 }
 
-fn schedule(app: &App) -> Result<()> {
+fn schedule(app: &App) -> Result<bool> {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     #[cfg(feature = "pgch")]
@@ -102,6 +102,7 @@ fn schedule(app: &App) -> Result<()> {
     tx.execute("UPDATE check_runs SET status='queued',claimed_by='',claimed_at=NULL WHERE status='claimed' AND claimed_at<? AND check_type IN ('http','tcp','browser')",[stamp(at-chrono::Duration::minutes(5))])?;
     let expired=tx.prepare("SELECT id,check_id,project_id,check_type,scheduled_for FROM check_runs WHERE status='queued' AND expires_at<=? AND check_type IN ('http','tcp','browser')")?.query_map([stamp(at)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut missed = vec![];
+    let mut enqueued = 0;
     for item in expired {
         let run = item.0;
         if tx.execute(
@@ -124,6 +125,7 @@ fn schedule(app: &App) -> Result<()> {
             id,
             text(&check, "checkType"),
         )?;
+        enqueued += 1;
         tx.execute(
             "UPDATE synthetic_checks SET next_run_at=? WHERE id=?",
             params![
@@ -141,10 +143,11 @@ fn schedule(app: &App) -> Result<()> {
     app.health
         .missed
         .fetch_add(missed.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    let busy = enqueued > 0 || !missed.is_empty();
     for (run, id, project, kind, scheduled) in missed {
         app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"])?;
     }
-    Ok(())
+    Ok(busy)
 }
 
 fn remaining(cert: &X509) -> i64 {
@@ -486,6 +489,7 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     };
     tx.commit()?;
     drop(db);
+    wake();
     for item in history {
         if let Err(e) = item.record(app, project) {
             eprintln!("Failed to record monitor notification history: {e:?}");
@@ -508,6 +512,7 @@ pub fn start(app: &Arc<App>) {
     let n = env::var("SYNTHETICS_HTTP_CONCURRENCY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
         .unwrap_or(8)
         .min(128);
     let weak = Arc::downgrade(app);
@@ -525,22 +530,33 @@ pub fn start(app: &Arc<App>) {
         });
     }
     let pager = weak.clone();
+    let escalation = rules::poll_seconds("ONCALL_POLL_SECONDS", 30);
     std::thread::spawn(move || {
         while let Some(state) = pager.upgrade() {
-            match paging::tick(&state) {
-                Ok(true) => continue,
-                Err(e) => eprintln!("page escalation failed: {e:?}"),
-                _ => {}
+            if let Err(e) = monitoring::task("oncall.escalate", |t| {
+                let result = paging::tick(&state);
+                t.outcome(&result);
+                result
+            }) {
+                eprintln!("page escalation failed: {e:?}")
             }
-            std::thread::sleep(Duration::from_millis(250))
+            drop(state);
+            ESCALATOR.wait(Duration::from_secs(escalation));
         }
     });
     let sender = weak.clone();
+    let drain = rules::poll_seconds("OUTBOX_POLL_SECONDS", 15);
     std::thread::spawn(move || {
         while let Some(state) = sender.upgrade() {
-            if !delivery::drain(&state).unwrap_or(false) {
-                std::thread::sleep(Duration::from_millis(150))
-            }
+            while monitoring::task("outbox.drain", |t| {
+                let result = delivery::drain(&state);
+                t.outcome(&result);
+                result
+            })
+            .unwrap_or(false)
+            {}
+            drop(state);
+            OUTBOX.wait(Duration::from_secs(drain));
         }
     });
     std::thread::spawn(move || {
@@ -551,7 +567,11 @@ pub fn start(app: &Arc<App>) {
             if state.executor.stopped() {
                 break;
             }
-            if let Err(e) = schedule(&state) {
+            if let Err(e) = monitoring::task("synthetics.schedule", |t| {
+                let result = schedule(&state);
+                t.outcome(&result);
+                result
+            }) {
                 eprintln!("monitor scheduling failed: {e:?}")
             }
         }

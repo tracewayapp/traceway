@@ -1,6 +1,33 @@
 use super::*;
 use hmac::{Hmac, Mac};
 
+const WEBHOOK_REDIRECTS: usize = 3;
+
+fn same_site(host: &str, origin: &str) -> bool {
+    let (host, origin) = (host.to_lowercase(), origin.to_lowercase());
+    host == origin || host.ends_with(&format!(".{origin}"))
+}
+
+// 301, 307 and 308 ask for the payload again elsewhere. A 302 or 303 is the receiver pointing at its
+// response (Apps Script), so the payload arrived, unless it upgrades the same site to https.
+fn resend_target(status: u16, from: &url::Url, location: Option<&str>) -> Option<url::Url> {
+    let next = from.join(location?).ok()?;
+    match status {
+        301 | 307 | 308 => Some(next),
+        302 | 303
+            if from.scheme() == "http"
+                && next.scheme() == "https"
+                && same_site(
+                    next.host_str().unwrap_or_default(),
+                    from.host_str().unwrap_or_default(),
+                ) =>
+        {
+            Some(next)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn webhook(config: &Value, msg: &Value) -> std::result::Result<(), String> {
     let method = text(config, "method");
     let payload = json!({"subject":msg["Subject"],"body":msg["Body"],"severity":msg["Severity"],
@@ -8,43 +35,65 @@ pub(super) fn webhook(config: &Value, msg: &Value) -> std::result::Result<(), St
         "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Secs,true)});
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
     let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let mut request = client
-        .request(
-            if method.is_empty() {
-                reqwest::Method::POST
-            } else {
-                method.parse().map_err(|_| "invalid method")?
-            },
-            text(config, "url"),
-        )
-        .header("Content-Type", "application/json");
-    if let Some(headers) = config["headers"].as_object() {
-        for (k, v) in headers {
-            request = request.header(k, v.as_str().unwrap_or_default());
+    let method = if method.is_empty() {
+        reqwest::Method::POST
+    } else {
+        method.parse().map_err(|_| "invalid method")?
+    };
+    let origin = url::Url::parse(text(config, "url"))
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    let mut target = text(config, "url").to_owned();
+    for redirects in 0.. {
+        let mut request = client
+            .request(method.clone(), &target)
+            .header("Content-Type", "application/json");
+        let url = url::Url::parse(&target).ok();
+        let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or_default();
+        if !origin.is_empty() && same_site(host, &origin) {
+            if let Some(headers) = config["headers"].as_object() {
+                for (k, v) in headers {
+                    request = request.header(k, v.as_str().unwrap_or_default());
+                }
+            }
+            let secret = text(config, "secret");
+            if !secret.is_empty() {
+                let mut mac =
+                    Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|e| e.to_string())?;
+                mac.update(&bytes);
+                request = request.header(
+                    "X-Traceway-Signature",
+                    format!("sha256={}", hex::encode(mac.finalize().into_bytes())),
+                );
+            }
         }
-    }
-    let secret = text(config, "secret");
-    if !secret.is_empty() {
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|e| e.to_string())?;
-        mac.update(&bytes);
-        request = request.header(
-            "X-Traceway-Signature",
-            format!("sha256={}", hex::encode(mac.finalize().into_bytes())),
-        );
-    }
-    let status = request
-        .body(bytes)
-        .send()
-        .map_err(|e| e.without_url().to_string())?
-        .status();
-    if !status.is_success() {
-        return Err(format!("webhook returned status {}", status.as_u16()));
+        let response = request
+            .body(bytes.clone())
+            .send()
+            .map_err(|e| format!("webhook request failed: {}", e.without_url()))?;
+        let status = response.status().as_u16();
+        if status >= 400 {
+            return Err(format!("webhook returned status {status}"));
+        }
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok());
+        let Some(next) = url.and_then(|from| resend_target(status, &from, location)) else {
+            return Ok(());
+        };
+        if redirects == WEBHOOK_REDIRECTS {
+            return Err(format!(
+                "webhook redirected more than {WEBHOOK_REDIRECTS} times"
+            ));
+        }
+        target = next.into();
     }
     Ok(())
 }
@@ -55,11 +104,12 @@ pub fn test(channel: &Value) -> Result {
 }
 
 pub(super) struct PageHistory {
-    rule: i64,
-    channel: String,
-    message: Value,
-    status: &'static str,
-    error: &'static str,
+    pub rule: i64,
+    pub kind: String,
+    pub channel: String,
+    pub message: Value,
+    pub status: &'static str,
+    pub error: String,
 }
 
 impl PageHistory {
@@ -68,8 +118,8 @@ impl PageHistory {
         app.store()?.execute(
             "INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,
              severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            telemetry::params![project,self.rule,"check_down",text(msg,"RuleName"),"escalation",self.channel,
-                text(msg,"Severity"),text(msg,"Subject"),text(msg,"Body"),self.status,self.error,text(msg,"URL"),now()]
+            telemetry::params![project,self.rule,self.kind,text(msg,"RuleName"),"escalation",self.channel,
+                text(msg,"Severity"),text(msg,"Subject"),text(msg,"Body"),self.status,&self.error,text(msg,"URL"),now()]
         )?;
         Ok(())
     }
@@ -124,13 +174,14 @@ pub(super) fn queue(
         if adapter == "escalation" {
             use paging::PageOutcome;
             let (status, error) = match paging::trigger(tx, project, rule, &config, &msg)? {
-                PageOutcome::Opened => ("sent", ""),
-                PageOutcome::Deduped => ("deduped", ""),
-                PageOutcome::MissingPolicy => ("failed", "Escalation policy unavailable"),
+                PageOutcome::Opened => ("sent", String::new()),
+                PageOutcome::Deduped => ("deduped", String::new()),
+                PageOutcome::MissingPolicy(reason) => ("failed", reason),
                 PageOutcome::Recovered => continue,
             };
             history.push(PageHistory {
                 rule,
+                kind: "check_down".into(),
                 channel,
                 message: msg,
                 status,
@@ -185,8 +236,45 @@ pub fn drain(app: &App) -> Result<bool> {
     }
     tx.commit()?;
     drop(db);
+    if changed == 1 && status != "pending" {
+        if status == "sent" {
+            &app.health.sent
+        } else {
+            &app.health.terminal
+        }
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     if changed == 1 && status != "pending" && notification.is_none() && rule != 0 {
         app.store()?.execute("INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,rule,text(&msg,"RuleType"),text(&msg,"RuleName"),adapter,channel,text(&msg,"Severity"),text(&msg,"Subject"),text(&msg,"Body"),status,error,text(&msg,"URL"),at])?;
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn webhook_redirects_like_go() {
+        let from = url::Url::parse("http://hooks.example.com/a").unwrap();
+        let next =
+            |status, location| resend_target(status, &from, Some(location)).map(String::from);
+        assert_eq!(
+            next(307, "/b").as_deref(),
+            Some("http://hooks.example.com/b")
+        );
+        assert_eq!(
+            next(301, "https://other.test/").as_deref(),
+            Some("https://other.test/")
+        );
+        assert_eq!(next(302, "/result"), None);
+        assert_eq!(next(303, "https://elsewhere.test/"), None);
+        assert_eq!(
+            next(302, "https://api.hooks.example.com/a").as_deref(),
+            Some("https://api.hooks.example.com/a")
+        );
+        assert_eq!(next(200, "/b"), None);
+        assert!(resend_target(308, &from, None).is_none());
+        assert!(same_site("A.Example.com", "example.com"));
+        assert!(!same_site("badexample.com", "example.com"));
+    }
 }

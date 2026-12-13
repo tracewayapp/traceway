@@ -186,11 +186,15 @@ pub(super) fn evaluate(
         }
     }
     due.sort_by(|a, b| (b.1 - threshold).abs().total_cmp(&(a.1 - threshold).abs()));
+    let history = std::cell::RefCell::new(Vec::new());
     let fire = |key: &str, notice| -> Result<()> {
         tx.execute("INSERT INTO notification_rule_firing(rule_id,token,page_key,since,last_notified_at)
             VALUES(?,?,?,?,?4) ON CONFLICT(rule_id,page_key) DO UPDATE SET last_notified_at=excluded.last_notified_at,silent_since=NULL",
             params![rule.id,key,paging::page_key(rule.id,key),time])?;
-        rule.enqueue(&tx, &message(rule, key, notice))
+        history
+            .borrow_mut()
+            .extend(rule.enqueue(&tx, &message(rule, key, notice))?);
+        Ok(())
     };
     for (key, v) in due.iter().take(LIMIT) {
         fire(key, Notice::Reading(*v))?;
@@ -237,17 +241,25 @@ pub(super) fn evaluate(
             params![rule.id, key],
         )? == 1
         {
-            rule.enqueue(&tx, &message(rule, key, notice))?;
+            history
+                .borrow_mut()
+                .extend(rule.enqueue(&tx, &message(rule, key, notice))?);
             if key != &overflow {
                 closed += 1;
             }
         }
     }
     tx.commit()?;
+    drop(db);
+    super::super::wake();
     if let Some(until) = Instant::now().checked_add(Duration::from_secs(seconds as u64)) {
         for (key, _) in due {
             cooldowns.insert((rule.id, key.clone()), until);
         }
+    }
+    drop(cooldowns);
+    for item in history.into_inner() {
+        item.record(app, &rule.project)?;
     }
     Ok(())
 }

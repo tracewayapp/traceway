@@ -2,6 +2,7 @@
 python3 tests/contract.py
 python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all
 python3 tests/traces.py
+python3 tests/parity_ops_moveover.py
 python3 tests/native.py
 python3 tests/symbols.py
 python3 tests/mobile.py
@@ -29,6 +30,7 @@ python3 tests/progress.py
 python3 tests/expressions.py
 python3 tests/client_metrics.py
 python3 tests/client_logs.py
+python3 tests/parity_ingest.py
 python3 tests/setup_flow.py
 python3 tests/mcp.py Mcp.test_http
 GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3 tests/mcp_writes.py
@@ -36,6 +38,7 @@ GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/mcp_reads.py
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/cli_tables.py
 python3 tests/paging.py
 python3 tests/slo.py
+python3 tests/parity_dash.py
 python3 tests/overview.py
 python3 tests/profiles.py
 python3 tests/shutdown.py
@@ -49,6 +52,7 @@ python3 tests/middleware.py
 python3 tests/service_auth.py
 python3 tests/proxies.py
 python3 tests/self_export.py
+python3 tests/parity_ops_monitoring.py
 python3 tests/rollups.py
 python3 tests/objects.py
 python3 tests/upload_queue.py
@@ -57,7 +61,11 @@ python3 tests/sso.py
 python3 tests/import_preview.py
 python3 tests/sms.py
 python3 tests/alerts.py
+python3 tests/parity_notify.py
 python3 tests/series.py
+python3 tests/parity_ops_backfill.py
+python3 tests/parity_ops.py
+python3 tests/parity_follow.py
 python3 tests/startup.py
 python3 tests/ai.py
 python3 tests/accounts.py
@@ -68,6 +76,8 @@ python3 tests/charts.py
 python3 tests/distributions.py
 python3 tests/prom_histogram.py
 python3 tests/prom_metadata.py
+python3 tests/parity_promql.py
+python3 tests/parity_loki.py
 for client in "$reference" "$release"; do
     echo "Testing both CLI editions in $client"
     CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli_positive.py

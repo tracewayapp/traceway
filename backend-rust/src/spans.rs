@@ -1,7 +1,8 @@
 use super::*;
 #[cfg(feature = "duckdb")]
 use duckdb::OptionalExt;
-use ingest::{attrs, otel_id, otel_time};
+use ingest::{attrs, otel_id, otel_time, string_attr};
+use opentelemetry_proto::tonic::common::v1::{KeyValue, any_value::Value as Field};
 use opentelemetry_proto::tonic::{
     collector::trace::v1::{
         ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse,
@@ -9,6 +10,7 @@ use opentelemetry_proto::tonic::{
     trace::v1::{ResourceSpans, ScopeSpans, Span},
 };
 use prost::Message;
+use std::collections::HashSet;
 use telemetry::params_from_iter;
 
 fn http(span: &Span) -> bool {
@@ -39,6 +41,190 @@ fn entry<'a>(mut span: &'a Span, index: &Index<'a>) -> bool {
     }
     true
 }
+pub fn has_exception(kvs: &[KeyValue]) -> bool {
+    [
+        "exception.type",
+        "exception.message",
+        "exception.stacktrace",
+    ]
+    .iter()
+    .any(|k| !string_attr(kvs, k).is_empty())
+}
+fn carries_exception(s: &Span) -> bool {
+    s.events.iter().any(|e| e.name == "exception") || has_exception(&s.attributes)
+}
+fn int_attr(kvs: &[KeyValue], key: &str) -> Option<i64> {
+    kvs.iter()
+        .find_map(|kv| match kv.value.as_ref()?.value.as_ref()? {
+            Field::IntValue(n) if kv.key == key => Some(*n),
+            _ => None,
+        })
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    None,
+    Endpoint,
+    Task,
+    Ai,
+}
+fn classify(s: &Span, index: &Index) -> Kind {
+    let root = s.parent_span_id.is_empty();
+    if s.kind == 1 && has_exception(&s.attributes) {
+        Kind::None
+    } else if http(s) && ((s.kind == 2 && entry(s, index)) || (s.kind == 1 && root)) {
+        Kind::Endpoint
+    } else if s.kind == 5
+        || (s.kind == 1 && root && !string_attr(&s.attributes, "console.command").is_empty())
+    {
+        Kind::Task
+    } else if ai::ingest::is_model(s) {
+        Kind::Ai
+    } else {
+        Kind::None
+    }
+}
+struct Endpoint {
+    name: String,
+    code: i16,
+}
+fn endpoint(s: &Span) -> Endpoint {
+    let a = &s.attributes;
+    let code = int_attr(a, "http.response.status_code")
+        .or_else(|| int_attr(a, "http.status_code"))
+        .unwrap_or_default() as i16;
+    let mut method = string_attr(a, "http.request.method");
+    if method.is_empty() {
+        method = string_attr(a, "http.method");
+    }
+    let route = string_attr(a, "http.route");
+    let path = if route.starts_with('/') {
+        route
+    } else {
+        string_attr(a, "url.path")
+    };
+    let name =
+        if code == 404 && (!route.starts_with('/') || route.trim_matches(['/', '*']).is_empty()) {
+            "UNMATCHED".to_string()
+        } else if method.is_empty() {
+            s.name.clone()
+        } else {
+            format!("{method} {}", if path.is_empty() { &s.name } else { path })
+        };
+    Endpoint { name, code }
+}
+fn streaming(a: &[KeyValue], code: i16) -> bool {
+    code == 101
+        || a.iter().any(|kv| {
+            kv.key == "traceway.is_stream"
+                && matches!(
+                    kv.value.as_ref().and_then(|v| v.value.as_ref()),
+                    Some(Field::BoolValue(true))
+                )
+        })
+        || a.iter()
+            .filter(|kv| kv.key == "http.response.header.content-type")
+            .filter_map(|kv| kv.value.as_ref()?.value.as_ref())
+            .flat_map(|v| match v {
+                Field::StringValue(s) => vec![s.as_str()],
+                Field::ArrayValue(items) => items
+                    .values
+                    .iter()
+                    .filter_map(|i| match i.value.as_ref()? {
+                        Field::StringValue(s) => Some(s.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => vec![],
+            })
+            .any(|ct| ct.trim().to_lowercase().starts_with("text/event-stream"))
+}
+type Key = (Vec<u8>, Vec<u8>);
+// Healthy healthcheck requests are dropped with the spans under them, unless their trace failed in this payload.
+fn healthchecks(
+    app: &App,
+    id: &str,
+    batch: &ExportTraceServiceRequest,
+    suppress: bool,
+) -> Result<HashSet<Key>> {
+    let (enabled, custom): (bool, Value) = app.db()?.query_row(
+        "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut removed = HashSet::new();
+    if !enabled || suppress {
+        return Ok(removed);
+    }
+    let custom: Vec<String> = serde_json::from_value(custom).unwrap_or_default();
+    let mut failing = HashSet::new();
+    let mut dropped = vec![];
+    let mut retained = HashSet::new();
+    let mut children: HashMap<Key, Vec<&Span>> = HashMap::new();
+    for resource in &batch.resource_spans {
+        let res = resource.resource.clone().unwrap_or_default().attributes;
+        let frontend = string_attr(&res, "traceway.sdk.name") == "@tracewayapp/frontend";
+        let valid: Vec<&Span> = resource
+            .scope_spans
+            .iter()
+            .flat_map(|g| &g.spans)
+            .filter(|s| valid_ids(s))
+            .collect();
+        let index: Index = valid
+            .iter()
+            .map(|s| ((s.trace_id.as_slice(), s.span_id.as_slice()), *s))
+            .collect();
+        for s in valid {
+            let key = (s.trace_id.clone(), s.span_id.clone());
+            if !s.parent_span_id.is_empty() {
+                children
+                    .entry((s.trace_id.clone(), s.parent_span_id.clone()))
+                    .or_default()
+                    .push(s);
+            }
+            let kind = if frontend
+                || string_attr(&s.attributes, "traceway.collection.source") == "diagnostic"
+            {
+                Kind::None
+            } else {
+                classify(s, &index)
+            };
+            if kind == Kind::None && !carries_exception(s) {
+                continue;
+            }
+            if carries_exception(s) {
+                failing.insert(s.trace_id.clone());
+            }
+            if kind == Kind::Endpoint {
+                let e = endpoint(s);
+                if e.code < 400 && native::probe(&e.name, &custom) {
+                    dropped.push(key);
+                    continue;
+                }
+            }
+            if kind != Kind::None {
+                retained.insert(key);
+            }
+        }
+    }
+    let mut pending: Vec<Key> = dropped
+        .into_iter()
+        .filter(|(trace, _)| !failing.contains(trace))
+        .collect();
+    while let Some(key) = pending.pop() {
+        if retained.contains(&key) || !removed.insert(key.clone()) {
+            continue;
+        }
+        for child in children.get(&key).into_iter().flatten() {
+            pending.push((child.trace_id.clone(), child.span_id.clone()));
+        }
+    }
+    Ok(removed)
+}
+fn valid_ids(s: &Span) -> bool {
+    !otel_id(&s.trace_id, 16).is_empty()
+        && !otel_id(&s.span_id, 8).is_empty()
+        && matches!(s.parent_span_id.len(), 0 | 8)
+}
 
 pub fn export(
     app: &App,
@@ -46,15 +232,18 @@ pub fn export(
     batch: ExportTraceServiceRequest,
     protobuf: bool,
     symbols_enabled: bool,
+    client: bool,
 ) -> Result<Response> {
     let mut captures = sdk::progress::Captures::default();
     let project = Uuid::parse_str(id).map_err(internal)?;
-    let matcher = if batch
-        .resource_spans
-        .iter()
-        .flat_map(|r| &r.scope_spans)
-        .flat_map(|g| &g.spans)
-        .any(ai::ingest::is_model)
+    let removed = healthchecks(app, id, &batch, client)?;
+    let matcher = if !client
+        && batch
+            .resource_spans
+            .iter()
+            .flat_map(|r| &r.scope_spans)
+            .flat_map(|g| &g.spans)
+            .any(ai::ingest::is_model)
     {
         Some(ai::ingest::Matcher::load(app, id)?)
     } else {
@@ -69,23 +258,34 @@ pub fn export(
     for resource in &batch.resource_spans {
         let res = resource.resource.clone().unwrap_or_default();
         let data = attrs(&res.attributes);
-        let service = data.get("service.name").cloned().unwrap_or_default();
-        let version = data.get("service.version").cloned().unwrap_or_default();
+        let service = string_attr(&res.attributes, "service.name");
+        let mut version = string_attr(&res.attributes, "service.version");
+        if version.is_empty()
+            && let Some((_, v)) =
+                string_attr(&res.attributes, "cloudflare.script_version.id").rsplit_once('-')
+        {
+            version = v;
+        }
+        let frontend = string_attr(&res.attributes, "traceway.sdk.name") == "@tracewayapp/frontend";
         let index: Index = resource
             .scope_spans
             .iter()
             .flat_map(|group| &group.spans)
+            .filter(|s| valid_ids(s))
             .map(|s| ((s.trace_id.as_slice(), s.span_id.as_slice()), s))
             .collect();
         for group in &resource.scope_spans {
             let scope = group.scope.clone().unwrap_or_default();
             for s in &group.spans {
-                let trace = otel_id(&s.trace_id, 16);
-                let span = otel_id(&s.span_id, 8);
-                if trace.is_empty() || span.is_empty() || !matches!(s.parent_span_id.len(), 0 | 8) {
+                if !valid_ids(s) {
                     rejected += 1;
                     continue;
                 }
+                if removed.contains(&(s.trace_id.clone(), s.span_id.clone())) {
+                    continue;
+                }
+                let trace = otel_id(&s.trace_id, 16);
+                let span = otel_id(&s.span_id, 8);
                 let parent = otel_id(&s.parent_span_id, 8);
                 let root = parent.is_empty();
                 let start = s.start_time_unix_nano;
@@ -118,90 +318,69 @@ pub fn export(
                 tx.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp"))?.execute(telemetry::params![
                     id,trace,span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(fields),
                     json!({"attributes":data}),json!({"attributes":attrs(&scope.attributes),"name":scope.name,"version":scope.version}),json!(events),json!(links),payload])?;
+                let class = if client
+                    || frontend
+                    || string_attr(&s.attributes, "traceway.collection.source") == "diagnostic"
+                {
+                    Kind::None
+                } else {
+                    classify(s, &index)
+                };
+                if class == Kind::None && !carries_exception(s) {
+                    continue;
+                }
                 let occurrence = Uuid::new_v5(
                     &project,
                     &[s.trace_id.as_slice(), s.span_id.as_slice()].concat(),
                 )
                 .to_string();
-                let field = |key: &str| fields.get(key).map(String::as_str).unwrap_or_default();
-                let first = |k1: &str, k2: &str| {
-                    if field(k1).is_empty() {
-                        field(k2)
-                    } else {
-                        field(k1)
+                let mut client_ip = string_attr(&s.attributes, "client.address");
+                if client_ip.is_empty() {
+                    client_ip = string_attr(&s.attributes, "net.peer.ip");
+                }
+                let kind = match class {
+                    Kind::Endpoint => {
+                        let Endpoint { name, code } = endpoint(s);
+                        let size = int_attr(&s.attributes, "http.response.body.size")
+                            .or_else(|| int_attr(&s.attributes, "http.response_content_length"))
+                            .unwrap_or_default() as i32;
+                        let stream = streaming(&s.attributes, code);
+                        tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            telemetry::params![occurrence,id,trace,span,parent,name,duration,at,code,size,client_ip,json!(fields),version,service,stream,root])?;
+                        "endpoint"
                     }
-                };
-                let client = first("client.address", "net.peer.ip");
-                let kind = if http(s)
-                    && ((s.kind == 2 && entry(s, &index))
-                        || (s.kind == 1
-                            && root
-                            && !s
-                                .attributes
-                                .iter()
-                                .any(|kv| kv.key.starts_with("exception."))))
-                {
-                    let code = first("http.response.status_code", "http.status_code")
-                        .parse::<i16>()
-                        .unwrap_or_default();
-                    let size = first("http.response.body.size", "http.response_content_length")
-                        .parse::<i32>()
-                        .unwrap_or_default();
-                    let method = first("http.request.method", "http.method");
-                    let route = field("http.route");
-                    let path = if route.starts_with('/') {
-                        route
-                    } else {
-                        field("url.path")
-                    };
-                    let endpoint = if code == 404
-                        && (!route.starts_with('/') || route.trim_matches(['/', '*']).is_empty())
-                    {
-                        "UNMATCHED".to_string()
-                    } else if method.is_empty() {
-                        s.name.clone()
-                    } else {
-                        format!("{method} {}", if path.is_empty() { &s.name } else { path })
-                    };
-                    let stream = code == 101
-                        || field("traceway.is_stream") == "true"
-                        || field("http.response.header.content-type")
-                            .trim()
-                            .to_lowercase()
-                            .starts_with("text/event-stream");
-                    tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        telemetry::params![occurrence,id,trace,span,parent,endpoint,duration,at,code,size,client,json!(fields),version,service,stream,root])?;
-                    "endpoint"
-                } else if s.kind == 5
-                    || (s.kind == 1 && root && !field("console.command").is_empty())
-                {
-                    tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client,json!(fields),version,service,root])?;
-                    "task"
-                } else if let Some(matcher) = &matcher
-                    && ai::ingest::is_model(s)
-                {
-                    ai_calls.push(
-                        ai::ingest::CallData {
-                            project: id,
-                            uuid: &occurrence,
-                            trace: &trace,
-                            span: &span,
-                            parent: &parent,
-                            at: &at,
-                            duration,
-                            status: status.code,
-                            resource: &data,
-                            matcher,
+                    Kind::Task => {
+                        tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client_ip,json!(fields),version,service,root])?;
+                        "task"
+                    }
+                    Kind::Ai => {
+                        if let Some(matcher) = &matcher {
+                            ai_calls.push(
+                                ai::ingest::CallData {
+                                    project: id,
+                                    uuid: &occurrence,
+                                    trace: &trace,
+                                    span: &span,
+                                    parent: &parent,
+                                    at: &at,
+                                    duration,
+                                    status: status.code,
+                                    resource: &res.attributes,
+                                    service,
+                                    version,
+                                    matcher,
+                                }
+                                .store(&tx, s, &fields)?,
+                            );
                         }
-                        .store(&tx, s, fields.clone())?,
-                    );
-                    "ai_trace"
-                } else {
-                    ""
+                        "ai_trace"
+                    }
+                    Kind::None => "",
                 };
                 issues::Source {
                     symbols_enabled,
+                    client,
                     events: &issue_events,
                     scope: &scope.name,
                     debug_ids: symbols::ids(&s.attributes)
@@ -210,6 +389,8 @@ pub fn export(
                     trace: &trace,
                     span: &span,
                     resource: &data,
+                    resource_raw: &res.attributes,
+                    version,
                 }
                 .span_events(&tx, s, kind, &fields)?;
             }

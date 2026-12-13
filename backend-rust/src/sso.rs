@@ -26,6 +26,20 @@ pub struct Provider {
     keys: String,
     scope: String,
 }
+fn email_verified(provider: &str, info: &Value) -> bool {
+    let claim = |key: &str| match &info[key] {
+        Value::Bool(b) => *b,
+        Value::String(s) => s.eq_ignore_ascii_case("true"),
+        _ => false,
+    };
+    match provider {
+        "github" => true,
+        "google" => claim("verified_email") || claim("email_verified"),
+        "oidc" => claim("email_verified"),
+        _ => false,
+    }
+}
+
 pub fn providers() -> Vec<Provider> {
     let mut list = vec![];
     for (name, auth, token, info, scope) in [
@@ -311,12 +325,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
             "picture"
         },
     );
-    let verified = &info[if name == "google" {
-        "verified_email"
-    } else {
-        "email_verified"
-    }];
-    let verified = name == "github" || verified == true || verified == "true";
+    let verified = email_verified(name, &info);
     let auto = name == "oidc" && setting("OIDC_AUTO_CREATE_USERS") == "true";
     let mut db = app.db()?;
     let tx = db.transaction()?;
@@ -449,4 +458,21 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
     }
     tx.commit()?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod verified_tests {
+    use super::*;
+
+    #[test]
+    fn providers_vouch_for_emails_like_go() {
+        assert!(email_verified("github", &json!({})));
+        assert!(email_verified("google", &json!({"verified_email": true})));
+        assert!(email_verified("google", &json!({"email_verified": "TRUE"})));
+        assert!(email_verified("google", &json!({"email_verified": true})));
+        assert!(!email_verified("google", &json!({"email_verified": "yes"})));
+        assert!(email_verified("oidc", &json!({"email_verified": "True"})));
+        assert!(!email_verified("oidc", &json!({"verified_email": true})));
+        assert!(!email_verified("oidc", &json!({})));
+    }
 }

@@ -13,12 +13,22 @@ def queries():
                   ' | region="South"', ' | ms>=1', ' | ms < 2', ' | ms!="0"',
                   ' | regexp "Order (?P<num>[0-9]+)" | num="2"', ' | pattern "Order <num>" | num="1"',
                   ' | line_format "{{.region | upper}} {{__line__}}"', ' | logfmt | ms = "2"',
-                  ' | keep region', ' | drop region', ' | json | __error__!=""'):
+                  ' | keep region', ' | drop region', ' | json | __error__!=""',
+                  ' | logfmt --keep-empty', ' | label_format region="{{.region}}x", lvl=detected_level',
+                  ' | regexp "Order (?P<ms>[0-9])"', ' | json | drop __error__, __error_details__'):
         yield "query_range", stream+stage
     for expr in ('count_over_time(@[1m])', 'sum by (detected_level) (count_over_time(@[1m]))',
                  'sum by (region) (count_over_time(@[1m]))', 'sum by (region) (sum_over_time(@ | unwrap ms [1m]))',
                  'max(count_over_time(@ | label_format area=region [1m]))',
-                 'avg_over_time(@ | unwrap ms [1m]) by (region)'):
+                 'avg_over_time(@ | unwrap ms [1m]) by (region)',
+                 'sum by (region, detected_level) (bytes_over_time(@ |= "Order" [2s]))',
+                 'sum by (service_name) (rate(@ != "Order 1" [3s]))',
+                 'stddev_over_time(@ | unwrap ms [1m]) by (service_name)',
+                 'first_over_time(@ | unwrap ms [1m]) by (region)',
+                 'last_over_time(@ | unwrap ms | ms > 0 [1m]) by (region)',
+                 'sum(count_over_time(@[2s] offset -1s))',
+                 'sum by (severity_number) (count_over_time(@[1m]))',
+                 'vector(1) + sum(count_over_time(@[1m]))'):
         for endpoint in ('query','query_range'):
             yield endpoint,expr.replace('@',stream)
     for expr in ('count_over_time(@[1m])', 'bytes_rate(@[1m])','bytes_over_time(@[1m])','rate(@[1m])',

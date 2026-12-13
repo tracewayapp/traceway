@@ -219,8 +219,8 @@ impl Batch<'_> {
             ingest::otel_time(start)
         };
         self.db.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,
-             end_time_unix_nano,duration,recorded_at,span_attributes,resource,otlp"))?
-            .execute(telemetry::params![self.project,trace,span,parent,node.name,node.kind,node.status,self.server,start.to_string(),end.to_string(),node.duration,at,json!(node.fields),metadata,payload])?;
+             end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp"))?
+            .execute(telemetry::params![self.project,trace,span,parent,node.name,node.kind,node.status,self.server,start.to_string(),end.to_string(),node.duration,at,json!(node.fields),metadata,r#"{"attributes":{}}"#,payload])?;
         Ok(())
     }
     fn run(&self, run: Run, trace: Uuid) -> Result<()> {
@@ -369,7 +369,7 @@ impl Batch<'_> {
     }
 }
 
-fn probe(endpoint: &str, custom: &[String]) -> bool {
+pub fn probe(endpoint: &str, custom: &[String]) -> bool {
     let Some(("GET" | "HEAD", path)) = endpoint.split_once(' ') else {
         return false;
     };

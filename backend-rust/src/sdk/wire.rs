@@ -1,5 +1,5 @@
 use super::*;
-use opentelemetry_proto::tonic::common::v1::KeyValue;
+use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Value as Field};
 use prost::Message;
 use std::io::Read;
 
@@ -55,6 +55,13 @@ struct Failure {
     code: i32,
     #[prost(string, tag = "2")]
     message: String,
+    #[prost(message, optional, tag = "3")]
+    retry: Option<RetryInfo>,
+}
+#[derive(Message)]
+struct RetryInfo {
+    #[prost(uint64, tag = "1")]
+    nanoseconds: u64,
 }
 #[derive(Message)]
 struct Identification {
@@ -94,10 +101,10 @@ struct File {
 }
 impl Reply {
     fn response(self) -> Response {
-        let status = if self.error.is_some() {
-            StatusCode::BAD_REQUEST
-        } else {
-            StatusCode::OK
+        let status = match &self.error {
+            Some(Failure { code: 2, .. }) => StatusCode::SERVICE_UNAVAILABLE,
+            Some(_) => StatusCode::BAD_REQUEST,
+            None => StatusCode::OK,
         };
         (
             status,
@@ -111,49 +118,69 @@ impl Reply {
             error: Some(Failure {
                 code: 1,
                 message: message.into(),
+                retry: None,
             }),
             ..Default::default()
         }
         .response()
     }
 }
-fn flatten(d: Description) -> Query {
-    let mut attrs = Query::new();
-    for pair in d.identifying.into_iter().chain(d.other) {
-        if attrs.len() == 128 {
-            break;
+fn scalar(v: &AnyValue) -> Option<String> {
+    Some(match v.value.as_ref()? {
+        Field::StringValue(s) => s.clone(),
+        Field::BoolValue(b) => b.to_string(),
+        Field::IntValue(n) => n.to_string(),
+        Field::DoubleValue(n) => ingest::go_float(*n),
+        _ => return None,
+    })
+}
+// An array is matched as the JSON text of its scalar items, and dropped when that passes 1024 bytes.
+fn attribute(v: &AnyValue) -> Option<String> {
+    let Some(Field::ArrayValue(items)) = v.value.as_ref() else {
+        return scalar(v).filter(|s| s.len() <= 1024);
+    };
+    let mut out = String::from("[");
+    for item in &items.values {
+        let Some(s) = scalar(item) else { continue };
+        if out.len() + s.len() + 3 > 1024 {
+            return None;
         }
-        if pair.key.is_empty() || pair.key.len() > 128 || attrs.contains_key(&pair.key) {
-            continue;
+        let encoded = ingest::go_json(&AnyValue {
+            value: Some(Field::StringValue(s)),
+        });
+        if out.len() > 1 {
+            out.push(',');
         }
-        let Some(value) = pair.value else { continue };
-        let s = match ingest::value(&value) {
-            Value::String(s) => s,
-            Value::Null | Value::Object(_) => continue,
-            Value::Array(values) => {
-                let mut out = String::from("[");
-                for v in values {
-                    if v.is_null() || v.is_array() || v.is_object() {
-                        continue;
-                    }
-                    let item = v.to_string();
-                    if out.len() + item.len() + 2 > 1024 {
-                        break;
-                    }
-                    if out.len() > 1 {
-                        out.push(',')
-                    }
-                    out.push_str(&item)
-                }
-                out.push(']');
-                out
-            }
-            other => other.to_string(),
-        };
-        if s.len() <= 1024 {
-            attrs.insert(pair.key, s);
+        out += &encoded;
+        if out.len() + 1 > 1024 {
+            return None;
         }
     }
+    out.push(']');
+    Some(out)
+}
+/// Identifying attributes win over non-identifying ones of the same key, which only fill what is left of the limit.
+fn flatten(d: Description) -> Query {
+    let mut attrs = Query::new();
+    let add = |kvs: Vec<KeyValue>,
+               kept: Option<&std::collections::HashSet<String>>,
+               attrs: &mut Query| {
+        for kv in kvs {
+            if kept.is_some_and(|k| k.contains(&kv.key)) || kv.key.is_empty() || kv.key.len() > 128
+            {
+                continue;
+            }
+            if !attrs.contains_key(&kv.key) && attrs.len() >= 128 {
+                continue;
+            }
+            if let Some(value) = kv.value.as_ref().and_then(attribute) {
+                attrs.insert(kv.key, value);
+            }
+        }
+    };
+    add(d.identifying, None, &mut attrs);
+    let kept = attrs.keys().cloned().collect();
+    add(d.other, Some(&kept), &mut attrs);
     attrs
 }
 pub fn poll(app: &App, c: &Call) -> Result<Response> {
@@ -214,7 +241,16 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
     };
     let attrs = flatten(d);
     let db = app.db()?;
-    let result = evaluate(&db, p, &attrs, &uid).map_err(|_| err(503, ""))?;
+    let Ok(result) = evaluate(&db, p, &attrs, &uid) else {
+        response.error = Some(Failure {
+            code: 2,
+            message: "remote config is temporarily unavailable".into(),
+            retry: Some(RetryInfo {
+                nanoseconds: 60_000_000_000,
+            }),
+        });
+        return Ok(response.response());
+    };
     let interval = result["heartbeatIntervalSeconds"].as_u64().unwrap_or(300);
     response.settings = Some(Offers {
         hash: Sha256::digest(interval.to_string()).to_vec(),
@@ -248,4 +284,57 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
         }
     }
     Ok(response.response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn kv(key: &str, value: Field) -> KeyValue {
+        KeyValue {
+            key: key.into(),
+            value: Some(AnyValue { value: Some(value) }),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn flattens_like_go() {
+        use opentelemetry_proto::tonic::common::v1::ArrayValue;
+        let array = |values: Vec<Field>| {
+            Field::ArrayValue(ArrayValue {
+                values: values
+                    .into_iter()
+                    .map(|v| AnyValue { value: Some(v) })
+                    .collect(),
+            })
+        };
+        let attrs = flatten(Description {
+            identifying: vec![
+                kv("service.version", Field::StringValue("1".into())),
+                kv("service.version", Field::StringValue("2".into())),
+                kv("ratio", Field::DoubleValue(2.0)),
+                kv("raw", Field::BytesValue(b"x".to_vec())),
+            ],
+            other: vec![
+                kv("service.version", Field::StringValue("3".into())),
+                kv(
+                    "list",
+                    array(vec![
+                        Field::IntValue(5),
+                        Field::StringValue("<a>".into()),
+                        Field::BytesValue(b"y".to_vec()),
+                        Field::DoubleValue(1e8),
+                    ]),
+                ),
+                kv("long", array(vec![Field::StringValue("x".repeat(1100))])),
+            ],
+        });
+        assert_eq!(attrs.get("service.version").map(String::as_str), Some("2"));
+        assert_eq!(attrs.get("ratio").map(String::as_str), Some("2"));
+        assert_eq!(
+            attrs.get("list").map(String::as_str),
+            Some(r#"["5","\u003ca\u003e","1e+08"]"#)
+        );
+        assert!(!attrs.contains_key("raw"));
+        assert!(!attrs.contains_key("long"));
+    }
 }

@@ -9,6 +9,14 @@ pub struct Health {
     pub missed: AtomicU64,
     pub failures: AtomicU64,
     pub span_fallback: AtomicU64,
+    pub sent: AtomicU64,
+    pub terminal: AtomicU64,
+    pub slo_computed: AtomicU64,
+    pub slo_errors: AtomicU64,
+    pub slo_timeouts: AtomicU64,
+    pub slo_owned: AtomicU64,
+    pub slo_started: std::sync::atomic::AtomicI64,
+    pub slo_tick: Mutex<Option<Value>>,
 }
 pub fn health(app: &App, c: &Call) -> Result<Response> {
     use subtle::ConstantTimeEq;
@@ -22,6 +30,9 @@ pub fn health(app: &App, c: &Call) -> Result<Response> {
     if !bool::from(c.token.as_bytes().ct_eq(secret.as_bytes())) {
         return Err(err(401, "Invalid health token"));
     }
+    Ok(health_snapshot(app)?.into_response())
+}
+pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
     let backend = if cfg!(feature = "pgch") {
         "clickhouse"
     } else if cfg!(feature = "duckdb") {
@@ -65,11 +76,27 @@ pub fn health(app: &App, c: &Call) -> Result<Response> {
                 |r| r.get::<_, i64>(0),
             )
             .ok();
-        data["engine"] = json!({"dbBytes":size(&dbfile),"walBytes":size(&format!("{dbfile}.wal")),"memoryUsedBytes":memory});
+        let (in_use, waits, wait_ms) = monitoring::TELEMETRY_POOL.stats(&app.telemetry);
+        data["engine"] = json!({"dbSizeBytes":size(&dbfile),"walSizeBytes":size(&format!("{dbfile}.wal")),"memoryUsedBytes":memory.unwrap_or(0),
+            "readPoolInUse":in_use,"readPoolWaitCount":waits,"readPoolWaitMs":wait_ms});
     }
     if let Ok(db) = app.db() {
         let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).ok();
         data["outbox"] = json!({"pending":count("SELECT count(*) FROM notification_outbox WHERE status='pending'"),"sending":count("SELECT count(*) FROM notification_outbox WHERE status='sending'"),"failedRows":count("SELECT count(*) FROM notification_outbox WHERE status='failed'")});
+        let due = db
+            .query_row(
+                "SELECT MIN(next_attempt_at) FROM notification_outbox WHERE status='pending'",
+                [],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+            .and_then(|s| date(&display_date(s)).ok());
+        data["outbox"]["oldestPendingAgeSec"] =
+            json!(due.map_or(0, |t| (Utc::now() - t).num_seconds().max(0)));
+        data["outbox"]["sentTotal"] = json!(app.health.sent.load(Ordering::Relaxed));
+        data["outbox"]["terminalFailuresTotal"] =
+            json!(app.health.terminal.load(Ordering::Relaxed));
         let online = db.query_row(
             "SELECT count(*) FROM synthetic_runners WHERE last_seen_at>=?",
             [stamp(Utc::now() - chrono::Duration::minutes(2))],
@@ -86,9 +113,56 @@ pub fn health(app: &App, c: &Call) -> Result<Response> {
         data["synthetics"] = json!({"runnersOnline":online,"oldestQueuedAgeSec":age,
             "executedTotal":app.health.executed.load(Ordering::Relaxed),"missedTotal":app.health.missed.load(Ordering::Relaxed),"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_|"off".into()),"queuedRuns":count("SELECT count(*) FROM check_runs WHERE status='queued'"),"claimedRuns":count("SELECT count(*) FROM check_runs WHERE status='claimed'"),"checksDown":count("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")});
         data["slo"] = json!({"freshness":{"enabled":count("SELECT count(*) FROM slos WHERE enabled=true"),"backfillPending":count("SELECT count(*) FROM slos WHERE enabled=true AND history_from IS NULL")}});
+        let now = Utc::now();
+        let (mut stale, mut max_staleness) = (0, 0f64);
+        if let Ok(mut stmt) =
+            db.prepare("SELECT created_at,computed_at FROM slos WHERE enabled=true")
+            && let Ok(rows) = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+        {
+            for (created, computed) in rows.flatten() {
+                let computed = computed.and_then(|s| date(&display_date(s)).ok());
+                if let Some(last) = computed.or_else(|| date(&display_date(created)).ok()) {
+                    max_staleness =
+                        max_staleness.max(((now - last).num_milliseconds() as f64 / 1000.).max(0.));
+                }
+                if computed.is_none_or(|t| now - t > chrono::Duration::minutes(5)) {
+                    stale += 1;
+                }
+            }
+        }
+        data["slo"]["freshness"]["stale"] = json!(stale);
+        data["slo"]["freshness"]["maxStalenessSec"] = json!(max_staleness);
+        let started = app.health.slo_started.load(Ordering::Relaxed);
+        data["slo"]["runningForSec"] = json!(if started > 0 {
+            (Utc::now().timestamp_millis() - started) as f64 / 1000.
+        } else {
+            0.
+        });
+        data["slo"]["computedTotal"] = json!(app.health.slo_computed.load(Ordering::Relaxed));
+        data["slo"]["errorsTotal"] = json!(app.health.slo_errors.load(Ordering::Relaxed));
+        data["slo"]["timeoutsTotal"] = json!(app.health.slo_timeouts.load(Ordering::Relaxed));
+        data["slo"]["ownedShards"] = json!(if cfg!(feature = "pgch") {
+            app.health.slo_owned.load(Ordering::Relaxed)
+        } else {
+            64
+        });
+        data["slo"]["instances"] = json!(if cfg!(feature = "pgch") {
+            count("SELECT count(DISTINCT owner) FROM slo_shard_leases WHERE expires_at>now()")
+        } else {
+            Some(1)
+        });
+        data["slo"]["lastTick"] = app
+            .health
+            .slo_tick
+            .lock()
+            .map_err(internal)?
+            .clone()
+            .unwrap_or(Value::Null);
     }
     data["clientMetrics"] = app.client_metrics.lock().map_err(internal)?.health();
-    Ok((status, Json(data)).into_response())
+    Ok((status, Json(data)))
 }
 pub fn home(app: &App, p: &str) -> Result {
     let to = Utc::now();
@@ -100,11 +174,11 @@ pub fn home(app: &App, p: &str) -> Result {
         item.as_object_mut().unwrap().remove("hourlyTrend");
     }
     let mut endpoints = groups::grouped(app, false, body.as_bytes(), p)?["data"].take();
-    for item in endpoints.as_array_mut().unwrap() {
+    for item in endpoints.as_array_mut().into_iter().flatten() {
         item["hasRoot"] = json!(false);
         item["hasNonRoot"] = json!(false)
     }
-    let mut has_data = recent != json!([]) || endpoints != json!([]);
+    let mut has_data = recent != json!([]) || !endpoints.is_null();
     if !has_data {
         let created=app.db()?.query_row("SELECT o.created_at FROM organizations o JOIN projects p ON p.organization_id=o.id WHERE p.id=?",[p],|r|r.get::<_,String>(0))?;
         has_data = date(&display_date(created))? <= to - chrono::Duration::hours(72);

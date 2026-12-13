@@ -99,7 +99,7 @@ impl Window<'_> {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
                     .join(",");
-                scope.push_str(&format!(" AND status!='missed' AND check_id IN ({ids})"));
+                scope.push_str(&format!(" AND check_id IN ({ids})"));
                 ("check_results", "status='up'".into())
             }
             "span" => {
@@ -131,8 +131,13 @@ impl Window<'_> {
         } else {
             format!("{table} WHERE {scope}")
         };
+        // Go stores a monitor slice of only missed runs as a bucket with nothing in it.
         let counts = if matches!(kind, "endpoint" | "task") {
             format!("COUNT(DISTINCT CASE WHEN {good} THEN id END),COUNT(DISTINCT id)")
+        } else if kind == "monitor" {
+            format!(
+                "CAST(SUM(CASE WHEN {good} THEN 1 ELSE 0 END) AS BIGINT),CAST(SUM(CASE WHEN status!='missed' THEN 1 ELSE 0 END) AS BIGINT)"
+            )
         } else {
             format!("CAST(SUM(CASE WHEN {good} THEN 1 ELSE 0 END) AS BIGINT),COUNT(*)")
         };
@@ -154,6 +159,50 @@ impl Window<'_> {
         }
         Ok(points)
     }
+    /// A query is evaluated at the right edge of each slice; buckets are keyed by
+    /// their start.
+    fn query(&self, app: &App, log: bool) -> Result<BTreeMap<i64, f64>> {
+        let Self {
+            p,
+            cfg: v,
+            step,
+            from,
+            to,
+            ..
+        } = *self;
+        let registry = if log {
+            BTreeMap::new()
+        } else {
+            metrics::registry(app, p)?
+        };
+        let mut values = BTreeMap::new();
+        let mut t = from;
+        while t < to {
+            let end = (t + 1440 * step).min(to);
+            let series = query::slo(
+                &*app.store()?,
+                p,
+                text(v, "query"),
+                log,
+                ((t + step) * 1000, end * 1000, step * 1000),
+                &registry,
+            )
+            .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
+            for points in series {
+                for (ms, value) in points {
+                    let key = ms.div_euclid(1000) - step;
+                    if values.insert(key, value).is_some() {
+                        return Err(validation(
+                            "the query returned multiple values in one slice; aggregate to one value with sum, avg, min or max",
+                        ));
+                    }
+                }
+            }
+            t = end
+        }
+        values.retain(|_, v: &mut f64| v.is_finite());
+        Ok(values)
+    }
     fn metric(&self, app: &App) -> Result<Counts> {
         let Self {
             p,
@@ -167,8 +216,20 @@ impl Window<'_> {
         let op = text(v, "operator");
         let threshold = v["threshold"].as_f64().ok_or_else(invalid)?;
         let dist = v["aggregation"] == "distribution";
+        let good = |value: f64| match op {
+            "lt" => value < threshold,
+            "lte" => value <= threshold,
+            "gt" => value > threshold,
+            _ => value >= threshold,
+        };
         let mut out = Counts::new();
         let mut t = from;
+        if let Some(source @ ("promql" | "logql")) = v["type"].as_str() {
+            for (at, value) in self.query(app, source == "logql")? {
+                out.insert(at, (good(value) as i64, 1));
+            }
+            t = to;
+        }
         while t < to {
             let end = (t + 1440 * step).min(to);
             let mut item = json!({"name":v["metricName"],"tagFilters":v["tags"],"aggregation":v["aggregation"]});
@@ -222,26 +283,29 @@ impl Window<'_> {
                             row.0 = (ratio * row.1 as f64).round() as i64
                         }
                     } else {
-                        let good = match op {
-                            "lt" => value < threshold,
-                            "lte" => value <= threshold,
-                            "gt" => value > threshold,
-                            _ => value >= threshold,
-                        };
-                        out.insert(at, (good as i64, 1));
+                        out.insert(at, (good(value) as i64, 1));
                     }
                 }
             }
             t = end
         }
-        if v["missingIsBad"] == true {
+        // Like Go, every slice of a value metric is a bucket, an empty one when the value is missing.
+        if !dist {
+            let missing_is_bad = v["missingIsBad"] == true;
             for t in (from..to).step_by(step as usize) {
-                if t >= since {
-                    out.entry(t).or_insert((0, 1));
-                }
+                out.entry(t)
+                    .or_insert((0, i64::from(missing_is_bad && t >= since)));
             }
         }
         Ok(out)
+    }
+}
+pub fn validate(cfg: &Value, minutes: i64) -> Result<()> {
+    match cfg["type"].as_str() {
+        Some(source @ ("promql" | "logql")) => {
+            query::validate_slo(text(cfg, "query"), source == "logql", minutes * 60000)
+        }
+        _ => Ok(()),
     }
 }
 pub fn preview(app: &App, p: &str, kind: &str, cfg: &Value, step: i64) -> Result {
@@ -256,7 +320,14 @@ pub fn preview(app: &App, p: &str, kind: &str, cfg: &Value, step: i64) -> Result
         to,
         since: to,
     }
-    .compute(app)?;
+    .compute(app)
+    .map_err(|e| {
+        if e.0 == 503 {
+            err(504, "SLO preview timed out.")
+        } else {
+            e
+        }
+    })?;
     let (g, n) = sum(&points, from);
     Ok(
         json!({"from":instant(from),"to":instant(to),"good":g,"total":n,"sli":(n>0).then(||100.*g as f64/n as f64)}),
@@ -275,7 +346,7 @@ fn stored(app: &App, p: &str, id: i64, from: i64, to: i64, step: i64) -> Result<
     while let Some(r) = rows.next()? {
         let t = r.get(0)?;
         if t < to {
-            let point = points.entry(align(t, step)).or_default();
+            let point = points.entry(align(t, step).max(from)).or_default();
             point.0 += r.get::<_, i64>(1)?;
             point.1 += r.get::<_, i64>(2)?
         }
@@ -306,7 +377,8 @@ pub fn clear(app: &App, p: &str, id: i64) -> Result<()> {
     )?;
     Ok(())
 }
-fn update(app: &App, obj: &Value) -> Result<()> {
+fn update(app: &App, obj: &Value, timeout: Duration) -> Result<()> {
+    let started = Instant::now();
     let p = text(obj, "projectId");
     let id = num(obj, "id");
     let revision = num(obj, "revision");
@@ -329,6 +401,10 @@ fn update(app: &App, obj: &Value) -> Result<()> {
             .unwrap_or(from),
     };
     let fresh = window.compute(app)?;
+    // A timed-out SLO keeps its old snapshot and resumes from last_bucket_at next tick.
+    if started.elapsed() > timeout {
+        return Err(err(504, &format!("SLO {id} timed out after {timeout:?}")));
+    }
     // Never republish buckets from a definition edited during the read.
     let _publish = app.slo_publish.lock().map_err(internal)?;
     #[cfg(feature = "pgch")]
@@ -347,11 +423,31 @@ fn update(app: &App, obj: &Value) -> Result<()> {
         let mut db = app.store()?;
         let tx = db.transaction()?;
         let time = now();
+        #[cfg(feature = "pgch")]
         {
             let mut insert=tx.prepare("INSERT OR REPLACE INTO slo_buckets(project_id,slo_id,bucket_start,good,total,computed_at) VALUES(?,?,?,?,?,?)")?;
             for (t, (g, n)) in &fresh {
                 insert.execute(bind![p, id, stamp(instant(*t)), g, n, time])?;
             }
+        }
+        // A window can hold thousands of empty slices; one statement per slice
+        // holds the telemetry store for seconds on DuckDB.
+        #[cfg(not(feature = "pgch"))]
+        for chunk in fresh.iter().collect::<Vec<_>>().chunks(500) {
+            let rows = vec!["(?,?,?,?,?,?)"; chunk.len()].join(",");
+            let mut args: Vec<Box<dyn telemetry::ToSql>> = Vec::with_capacity(chunk.len() * 6);
+            for (t, (g, n)) in chunk {
+                args.push(Box::new(p.to_string()));
+                args.push(Box::new(id));
+                args.push(Box::new(stamp(instant(**t))));
+                args.push(Box::new(*g));
+                args.push(Box::new(*n));
+                args.push(Box::new(time.clone()));
+            }
+            tx.execute(
+                &format!("INSERT OR REPLACE INTO slo_buckets(project_id,slo_id,bucket_start,good,total,computed_at) VALUES {rows}"),
+                params_from_iter(args.iter().map(|a| a.as_ref())),
+            )?;
         }
         tx.commit()?;
     }
@@ -372,24 +468,88 @@ fn update(app: &App, obj: &Value) -> Result<()> {
     app.db()?.execute("UPDATE slos SET status=?,current_sli=?,budget_remaining=?,burn_rate_1h=?,burn_rate_6h=?,computed_at=?,history_from=?,last_bucket_at=? WHERE id=? AND revision=? AND enabled=true",params![status,sli.map(|s|100.*s),budget,burn(3600),burn(21600),now(),stamp(instant(from)),stamp(instant(to)),id,revision])?;
     Ok(())
 }
-fn refresh(app: &App, _interval: u64) -> Result<()> {
+fn refresh(app: &App, _interval: u64) -> Result<bool> {
     #[cfg(feature = "pgch")]
     let owned = shards::claim(app, _interval)?;
+    #[cfg(feature = "pgch")]
+    app.health
+        .slo_owned
+        .store(owned.len() as u64, std::sync::atomic::Ordering::Relaxed);
     let objectives = app
         .db()?
         .prepare("SELECT * FROM slos WHERE enabled=true")?
         .query_map([], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for obj in objectives {
-        #[cfg(feature = "pgch")]
-        if !owned.contains(&(num(&obj, "id") % 64)) {
-            continue;
+    let started = Instant::now();
+    app.health.slo_started.store(
+        Utc::now().timestamp_millis(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    #[cfg(feature = "pgch")]
+    let objectives = objectives
+        .into_iter()
+        .filter(|obj| owned.contains(&(num(obj, "id") % 64)))
+        .collect::<Vec<_>>();
+    let computed = objectives.len();
+    let timeout = Duration::from_secs(bounded("SLO_COMPUTE_TIMEOUT_SECONDS", 30, 3600));
+    let queue = Mutex::new(objectives.into_iter());
+    std::thread::scope(|scope| {
+        for _ in 0..bounded("SLO_COMPUTE_WORKERS", 4, 64) {
+            scope.spawn(|| {
+                while let Some(obj) = queue.lock().ok().and_then(|mut q| q.next()) {
+                    let counter = if let Err(e) = update(app, &obj, timeout) {
+                        eprintln!("SLO {} failed: {e:?}", obj["id"]);
+                        if e.0 == 504 {
+                            app.health
+                                .slo_timeouts
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        &app.health.slo_errors
+                    } else {
+                        &app.health.slo_computed
+                    };
+                    counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
         }
-        if let Err(e) = update(app, &obj) {
-            eprintln!("SLO {} failed: {e:?}", obj["id"])
-        }
+    });
+    app.health
+        .slo_started
+        .store(0, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "pgch")]
+    let pruned = false;
+    #[cfg(not(feature = "pgch"))]
+    let pruned = prune(app).unwrap_or_else(|e| {
+        eprintln!("failed to prune slo buckets: {e:?}");
+        false
+    });
+    *app.health.slo_tick.lock().map_err(internal)? = Some(json!({"at":now(),
+        "durationMs":started.elapsed().as_secs_f64()*1000.,"slos":computed}));
+    Ok(computed > 0 || pruned)
+}
+// ClickHouse expires slo_buckets with a table TTL; the embedded stores are pruned once a day, as Go does.
+#[cfg(not(feature = "pgch"))]
+fn prune(app: &App) -> Result<bool> {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    const BUCKET_RETENTION_DAYS: i64 = 120;
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = Utc::now();
+    if now.timestamp() - LAST.load(Ordering::Relaxed) < 86400 {
+        return Ok(false);
     }
-    Ok(())
+    app.store()?.execute(
+        "DELETE FROM slo_buckets WHERE bucket_start < ?",
+        bind![stamp(now - chrono::Duration::days(BUCKET_RETENTION_DAYS))],
+    )?;
+    LAST.store(now.timestamp(), Ordering::Relaxed);
+    Ok(true)
+}
+fn bounded(key: &str, fallback: u64, max: u64) -> u64 {
+    env::var(key)
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|n| *n >= 1)
+        .map_or(fallback, |n| (n as u64).min(max))
 }
 pub fn start(app: &Arc<App>, wakeups: std::sync::mpsc::Receiver<()>) {
     let interval = env::var("SLO_POLL_SECONDS")
@@ -401,7 +561,12 @@ pub fn start(app: &Arc<App>, wakeups: std::sync::mpsc::Receiver<()>) {
     std::thread::spawn(move || {
         loop {
             if let Some(app) = weak.upgrade() {
-                if let Err(e) = refresh(&app, interval) {
+                let result = monitoring::task("slo.compute", |t| {
+                    let result = refresh(&app, interval);
+                    t.outcome(&result);
+                    result
+                });
+                if let Err(e) = result {
                     eprintln!("SLO refresh failed: {e:?}")
                 }
             } else {
@@ -415,4 +580,23 @@ pub fn start(app: &Arc<App>, wakeups: std::sync::mpsc::Receiver<()>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn compute_settings_are_bounded_like_go() {
+        let read = |value: &str| {
+            unsafe { env::set_var("SLO_TEST_BOUNDED", value) };
+            bounded("SLO_TEST_BOUNDED", 4, 64)
+        };
+        assert_eq!(read("8"), 8);
+        assert_eq!(read(" 2 "), 2);
+        assert_eq!(read("0"), 4);
+        assert_eq!(read("-3"), 4);
+        assert_eq!(read("x"), 4);
+        assert_eq!(read("1000"), 64);
+    }
 }

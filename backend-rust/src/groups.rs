@@ -186,6 +186,42 @@ impl Stats {
         row
     }
 }
+// Impact of every non-streaming endpoint, as the impact score alert rules read it.
+pub(crate) fn impacts(
+    app: &App,
+    project: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<(String, usize, f64, String)>> {
+    let mut groups = BTreeMap::<String, Stats>::new();
+    let db = app.store()?;
+    let mut stmt = db.prepare("SELECT e.endpoint,e.duration,e.status_code,coalesce(s.offset_ms,0) FROM endpoints_v2 e LEFT JOIN slow_endpoints s ON e.project_id=s.project_id AND e.endpoint=s.endpoint WHERE e.project_id=? AND e.recorded_at BETWEEN ? AND ? AND e.is_stream=false")?;
+    let mut rows = stmt.query(telemetry::params![project, stamp(from), stamp(to)])?;
+    while let Some(r) = rows.next()? {
+        let g = groups.entry(r.get(0)?).or_default();
+        let duration: i64 = r.get(1)?;
+        let status: i64 = r.get(2)?;
+        g.offset = r.get::<_, i64>(3)? * 1_000_000;
+        g.client_errors += u64::from((400..500).contains(&status));
+        if status < 500 {
+            if duration <= 750_000_000 + g.offset {
+                g.satisfied += 1
+            } else if duration <= 1_500_000_000 + g.offset {
+                g.tolerating += 1
+            }
+        }
+        g.durations.push(duration);
+    }
+    Ok(groups
+        .into_iter()
+        .map(|(name, mut g)| {
+            g.durations.sort_unstable();
+            let p99 = g.durations[((g.durations.len() - 1) as f64 * 0.99) as usize];
+            let (impact, reason) = g.impact(&name, p99);
+            (name, g.durations.len(), impact, reason)
+        })
+        .collect())
+}
 pub fn list(app: &App, c: &Call, id: &str) -> Result {
     grouped(app, c.path.starts_with("tasks"), &c.body, id)
 }
@@ -271,10 +307,18 @@ pub fn grouped(app: &App, task: bool, body: &[u8], id: &str) -> Result {
         }
     });
     let count = data.len();
+    // Go returns a nil slice (JSON null) where its repository appended nothing: no groups at all, and for
+    // tasks also a page past the end (SQL-paged orders) or past the length (orders sorted in Go).
+    let sorted_in_go = matches!(
+        q.order_by.as_str(),
+        "p50_duration" | "p95_duration" | "impact"
+    );
+    let null = count == 0 || (task && (offset > count || (offset == count && !sorted_in_go)));
     let items = data
         .into_iter()
         .skip(offset)
         .take(q.pagination.page_size)
         .collect::<Vec<_>>();
+    let items = if null { Value::Null } else { json!(items) };
     Ok(json!({"data":items,"pagination":q.pagination.response(count)}))
 }

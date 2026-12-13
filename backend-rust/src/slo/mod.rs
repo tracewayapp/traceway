@@ -100,19 +100,43 @@ fn config(req: &Value) -> Result<(Value, i64)> {
         }
         "metric" => {
             let name = trimmed("metricName");
-            if name.is_empty() {
-                return Err(validation("Metric name is required."));
-            }
             let agg = text(v, "aggregation");
-            if !matches!(agg, "avg" | "min" | "max" | "sum" | "last" | "distribution") {
-                return Err(validation(
-                    "Aggregation must be one of: avg, min, max, sum, last, distribution.",
-                ));
-            }
-            if agg == "distribution" && v["missingIsBad"] == true {
-                return Err(validation(
-                    "Missing data cannot be counted as bad observations for a distribution.",
-                ));
+            let source = match text(v, "type") {
+                "metric" => "",
+                other => other,
+            };
+            let query = trimmed("query");
+            let tags = if v["tags"].is_null() {
+                Query::new()
+            } else {
+                serde_json::from_value(v["tags"].clone()).map_err(|_| invalid())?
+            };
+            if !source.is_empty() || !query.is_empty() {
+                if !matches!(source, "promql" | "logql") {
+                    return Err(validation("Choose promql or logql for a query source."));
+                }
+                if !name.is_empty() || !agg.is_empty() || !tags.is_empty() {
+                    return Err(validation(
+                        "Put metric names, filters and aggregations in the query.",
+                    ));
+                }
+                if query.is_empty() {
+                    return Err(validation("Query is required."));
+                }
+            } else {
+                if name.is_empty() {
+                    return Err(validation("Metric name is required."));
+                }
+                if !matches!(agg, "avg" | "min" | "max" | "sum" | "last" | "distribution") {
+                    return Err(validation(
+                        "Aggregation must be one of: avg, min, max, sum, last, distribution.",
+                    ));
+                }
+                if agg == "distribution" && v["missingIsBad"] == true {
+                    return Err(validation(
+                        "Missing data cannot be counted as bad observations for a distribution.",
+                    ));
+                }
             }
             if !matches!(text(v, "operator"), "gt" | "gte" | "lt" | "lte") {
                 return Err(validation("Operator must be one of: gt, gte, lt, lte."));
@@ -120,11 +144,6 @@ fn config(req: &Value) -> Result<(Value, i64)> {
             if !v["threshold"].is_number() {
                 return Err(validation("Threshold is required."));
             }
-            let tags = if v["tags"].is_null() {
-                Query::new()
-            } else {
-                serde_json::from_value(v["tags"].clone()).map_err(|_| invalid())?
-            };
             if tags.len() > 20 {
                 return Err(validation("At most 20 tag filters are allowed."));
             }
@@ -132,7 +151,11 @@ fn config(req: &Value) -> Result<(Value, i64)> {
             if !matches!(step, 1 | 5 | 15 | 60) {
                 return Err(validation("Slice length must be 1, 5, 15 or 60 minutes."));
             }
-            json!({"metricName":name,"aggregation":agg,"operator":v["operator"],"threshold":v["threshold"],"tags":tags,"missingIsBad":v["missingIsBad"]==true})
+            if !source.is_empty() {
+                json!({"type":source,"query":query,"tags":tags,"operator":v["operator"],"threshold":v["threshold"],"missingIsBad":v["missingIsBad"]==true})
+            } else {
+                json!({"metricName":name,"aggregation":agg,"operator":v["operator"],"threshold":v["threshold"],"tags":tags,"missingIsBad":v["missingIsBad"]==true})
+            }
         }
         _ => {
             return Err(validation(
@@ -142,6 +165,16 @@ fn config(req: &Value) -> Result<(Value, i64)> {
     };
     Ok((cfg, step))
 }
+// Workers that predate query sources must fail on an unknown kind instead of
+// scoring a query as an empty named metric during an upgrade or rollback.
+const STORED_QUERY_KIND: &str = "metric_query";
+fn stored_kind<'a>(kind: &'a str, cfg: &Value) -> &'a str {
+    if kind == "metric" && matches!(cfg["type"].as_str(), Some("promql" | "logql")) {
+        STORED_QUERY_KIND
+    } else {
+        kind
+    }
+}
 fn row(r: &Row) -> rusqlite::Result<Value> {
     let n = |k: &str| r.get::<_, i64>(k);
     let s = |k: &str| r.get::<_, String>(k);
@@ -149,7 +182,7 @@ fn row(r: &Row) -> rusqlite::Result<Value> {
     let time = |k: &str| r.get::<_, Option<String>>(k).map(|d| d.map(display_date));
     Ok(
         json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"description":s("description")?,
- "sliKind":s("sli_kind")?,"sliConfig":r.get::<_,Value>("sli_config")?,"targetPercent":f("target_percent")?,"windowDays":n("window_days")?,
+ "sliKind":s("sli_kind").map(|k|if k==STORED_QUERY_KIND{"metric".into()}else{k})?,"sliConfig":r.get::<_,Value>("sli_config")?,"targetPercent":f("target_percent")?,"windowDays":n("window_days")?,
  "bucketMinutes":n("bucket_minutes")?,"enabled":r.get::<_,bool>("enabled")?,"status":s("status")?,
  "currentSli":f("current_sli")?,"budgetRemaining":f("budget_remaining")?,"burnRate1h":f("burn_rate_1h")?,"burnRate6h":f("burn_rate_6h")?,
  "computedAt":time("computed_at")?,"historyFrom":time("history_from")?,"lastBucketAt":time("last_bucket_at")?,"sliSince":time("sli_since")?,
@@ -176,6 +209,7 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
     };
     if part == "preview" {
         let (cfg, step) = config(&req)?;
+        compute::validate(&cfg, step)?;
         return compute::preview(app, p, text(&req, "sliKind"), &cfg, step * 60);
     }
     if part == "breached-count" {
@@ -271,6 +305,7 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
         return Err(validation("Window must be 7, 30 or 90 days."));
     }
     let (cfg, step) = config(&req)?;
+    compute::validate(&cfg, step)?;
     for check in cfg["checkIds"].as_array().into_iter().flatten() {
         if !tx
             .prepare("SELECT 1 FROM synthetic_checks WHERE project_id=? AND id=?")?
@@ -282,19 +317,20 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
         }
     }
     let kind = text(&req, "sliKind");
+    let stored = stored_kind(kind, &cfg);
     let enabled = req["enabled"].as_bool().unwrap_or(old["enabled"] != false);
     let t = now();
     let changed = id != 0
         && (old["sliKind"] != kind || old["sliConfig"] != cfg || old["bucketMinutes"] != step);
     let id = if id == 0 {
-        tx.query_row("INSERT INTO slos(project_id,name,description,sli_kind,sli_config,target_percent,window_days,bucket_minutes,enabled,created_by,sli_since,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![p,name,desc,kind,cfg,target,days,step,enabled,user,t,t,t],|r|r.get::<_,i64>(0))?
+        tx.query_row("INSERT INTO slos(project_id,name,description,sli_kind,sli_config,target_percent,window_days,bucket_minutes,enabled,created_by,sli_since,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",params![p,name,desc,stored,cfg,target,days,step,enabled,user,t,t,t],|r|r.get::<_,i64>(0))?
     } else {
         let reset = if changed {
             ",status='no_data',current_sli=NULL,budget_remaining=NULL,burn_rate_1h=NULL,burn_rate_6h=NULL,computed_at=NULL,history_from=NULL,last_bucket_at=NULL,gap_from=NULL,gap_to=NULL"
         } else {
             ""
         };
-        tx.execute(&format!("UPDATE slos SET name=?,description=?,sli_kind=?,sli_config=?,target_percent=?,window_days=?,bucket_minutes=?,enabled=?,updated_at=?,revision=revision+1{reset} WHERE project_id=? AND id=?"),params![name,desc,kind,cfg,target,days,step,enabled,t,p,id])?;
+        tx.execute(&format!("UPDATE slos SET name=?,description=?,sli_kind=?,sli_config=?,target_percent=?,window_days=?,bucket_minutes=?,enabled=?,updated_at=?,revision=revision+1{reset} WHERE project_id=? AND id=?"),params![name,desc,stored,cfg,target,days,step,enabled,t,p,id])?;
         if changed {
             tx.execute("UPDATE slos SET sli_since=? WHERE id=?", params![t, id])?;
         }

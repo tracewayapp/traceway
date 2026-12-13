@@ -6,15 +6,24 @@ macro_rules! pattern {
 }
 pattern!(
     NATIVE,
-    r"^\s*(?:native:\s*)?#[0-9]+\s+pc\s+([0-9a-fA-F]+)\s+(.+?)\s*$"
+    r"^[\t\n\f\r ]*(?:native:[\t\n\f\r ]*)?#[0-9]+[\t\n\f\r ]+pc[\t\n\f\r ]+([0-9a-fA-F]+)[\t\n\f\r ]+(.+?)[\t\n\f\r ]*$"
 );
-pattern!(JAVA, r"^\s*at\s+([a-zA-Z0-9_$.<>-]+)\([^)]*\)\s*$");
+pattern!(
+    JAVA,
+    r"^[\t\n\f\r ]*at[\t\n\f\r ]+([a-zA-Z0-9_$.<>-]+)\([^)]*\)[\t\n\f\r ]*$"
+);
 pattern!(
     WIRE,
-    r"^\s*#[0-9]+\s+([0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})\s+0x([0-9a-fA-F]+)\s*(.*)$"
+    r"^[\t\n\f\r ]*#[0-9]+[\t\n\f\r ]+([0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})[\t\n\f\r ]+0x([0-9a-fA-F]+)[\t\n\f\r ]*(.*)$"
 );
-pattern!(RESOLVED, r"^\s*#[0-9]+\s+(.+?)\s+\((.+)\)\s*$");
-pattern!(IMAGE, r"^\s*#[0-9]+\s+(\S.*?)\+0x([0-9a-fA-F]+)\s*$");
+pattern!(
+    RESOLVED,
+    r"^[\t\n\f\r ]*#[0-9]+[\t\n\f\r ]+(.+?)[\t\n\f\r ]+\((.+)\)[\t\n\f\r ]*$"
+);
+pattern!(
+    IMAGE,
+    r"^[\t\n\f\r ]*#[0-9]+[\t\n\f\r ]+([^\t\n\f\r ].*?)\+0x([0-9a-fA-F]+)[\t\n\f\r ]*$"
+);
 pattern!(OFFSET, r"\+(?:0x[0-9a-fA-F]+|[0-9]+)$");
 pattern!(METHOD, r"^[a-zA-Z0-9_$]+(?:\.[a-zA-Z0-9_$<>-]+)+$");
 pattern!(HEX, r"0x[0-9a-fA-F]+");
@@ -205,3 +214,17 @@ const IOS_SYSTEM: &[&str] = &[
     "SwiftUICore",
     "AttributeGraph",
 ];
+
+#[cfg(test)]
+mod ascii_tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_is_ascii_like_go() {
+        assert!(JAVA.is_match("\tat com.app.Main.run(Main.kt:3)"));
+        assert!(!JAVA.is_match("\u{2003}at com.app.Main.run(Main.kt:3)"));
+        assert!(!NATIVE.is_match("#00\u{a0}pc 0001 libapp.so"));
+        assert!(!IMAGE.is_match("#0\u{2003}App+0x10"));
+        assert!(IMAGE.is_match("#0 \u{2003}App+0x10"));
+    }
+}

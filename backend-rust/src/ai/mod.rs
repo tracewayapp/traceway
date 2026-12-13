@@ -255,8 +255,8 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
                 rows.retain(|v| q.matching(v, &["userId"]));
             } else {
                 result["thresholds"] = json!({"p95Cost":percentile(&rows,"totalCost",0.95),"p95Turns":percentile(&rows,"turns",0.95)});
-                result["facets"] =
-                    json!({"models":collect(&rows,"models"),"tools":collect(&rows,"toolNames")});
+                let models = collect(&rows, "models");
+                result["facets"] = json!({"models":if models.is_null() {json!([])} else {models},"tools":collect(&rows,"toolNames")});
                 rows.retain(|v| matches(v, &req))
             }
             "lastSeen"
@@ -292,11 +292,17 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         }
     });
     result["pagination"] = q.pagination.response(rows.len());
-    result["data"] = json!(
-        rows.into_iter()
-            .skip(offset)
-            .take(q.pagination.page_size)
-            .collect::<Vec<_>>()
-    );
+    // Go's grouped trace list is a nil slice when nothing is left past the offset.
+    let past_end = offset > rows.len() || rows.is_empty();
+    result["data"] = if path == "ai-traces/grouped" && past_end {
+        Value::Null
+    } else {
+        json!(
+            rows.into_iter()
+                .skip(offset)
+                .take(q.pagination.page_size)
+                .collect::<Vec<_>>()
+        )
+    };
     Ok(result)
 }

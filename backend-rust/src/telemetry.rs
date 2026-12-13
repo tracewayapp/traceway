@@ -1,9 +1,9 @@
 #[cfg(feature = "pgch")]
 pub use super::remote::{Connection, Row, params_from_iter};
 #[cfg(feature = "duckdb")]
-pub use duckdb::{Connection, Result, Row, params, params_from_iter};
+pub use duckdb::{Connection, Result, Row, ToSql, params, params_from_iter};
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-pub use rusqlite::{Connection, Result, Row, params, params_from_iter};
+pub use rusqlite::{Connection, Result, Row, ToSql, params, params_from_iter};
 #[cfg(feature = "pgch")]
 pub use rusqlite::{Result, params};
 
@@ -19,7 +19,7 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
 #[cfg(feature = "duckdb")]
 impl From<duckdb::Error> for super::Error {
     fn from(e: duckdb::Error) -> Self {
-        super::internal(e)
+        super::storage_error(e, &["out of memory", "could not set lock on file"])
     }
 }
 

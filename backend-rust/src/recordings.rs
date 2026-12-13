@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 
 pub struct Job {
@@ -14,6 +15,14 @@ pub struct Job {
 pub struct Queue {
     jobs: Sender<Job>,
     last_drop: Mutex<Option<Instant>>,
+    counters: Arc<Counters>,
+}
+#[derive(Default)]
+struct Counters {
+    in_flight: AtomicUsize,
+    uploaded: AtomicU64,
+    dropped: AtomicU64,
+    failed: AtomicU64,
 }
 const BATCH: usize = 1000;
 const WAIT: Duration = Duration::from_secs(2);
@@ -33,12 +42,27 @@ impl Queue {
             Self {
                 jobs,
                 last_drop: Mutex::new(None),
+                counters: Arc::default(),
             },
             rx,
         )
     }
+    pub fn stats(&self) -> (usize, usize, u64, u64, u64) {
+        let c = &self.counters;
+        (
+            self.jobs.max_capacity() - self.jobs.capacity(),
+            c.in_flight.load(Relaxed),
+            c.uploaded.load(Relaxed),
+            c.dropped.load(Relaxed),
+            c.failed.load(Relaxed),
+        )
+    }
     pub fn enqueue(&self, job: Job) {
-        if self.jobs.try_send(job).is_err()
+        let full = self.jobs.try_send(job).is_err();
+        if full {
+            self.counters.dropped.fetch_add(1, Relaxed);
+        }
+        if full
             && let Ok(mut last) = self.last_drop.lock()
             && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
         {
@@ -58,16 +82,22 @@ pub fn start(app: &Arc<App>, rx: Receiver<Job>) {
     for _ in 0..workers {
         let jobs = jobs.clone();
         let done = done.clone();
+        let counters = app.recordings.counters.clone();
         tokio::spawn(async move {
             loop {
                 let next = jobs.lock().await.recv().await;
                 let Some(mut job) = next else { break };
-                match tokio::task::spawn_blocking(move || {
+                counters.in_flight.fetch_add(1, Relaxed);
+                let result = tokio::task::spawn_blocking(move || {
                     storage::write(&job.key, &std::mem::take(&mut job.body))?;
                     Ok::<_, anyhow::Error>(job)
                 })
-                .await
-                {
+                .await;
+                counters.in_flight.fetch_sub(1, Relaxed);
+                if !matches!(result, Ok(Ok(_))) {
+                    counters.failed.fetch_add(1, Relaxed);
+                }
+                match result {
                     Ok(Ok(row)) => {
                         if done.send(row).await.is_err() {
                             break;
@@ -110,6 +140,17 @@ async fn batch(app: std::sync::Weak<App>, mut rows: Receiver<Job>) {
     }
 }
 fn insert(app: &App, rows: Vec<Job>) -> Result<()> {
+    let n = rows.len() as u64;
+    let result = write(app, rows);
+    let counter = if result.is_ok() {
+        &app.recordings.counters.uploaded
+    } else {
+        &app.recordings.counters.failed
+    };
+    counter.fetch_add(n, Relaxed);
+    result
+}
+fn write(app: &App, rows: Vec<Job>) -> Result<()> {
     let mut db = app.store()?;
     let tx = db.transaction()?;
     {

@@ -74,67 +74,93 @@ pub(super) fn pattern(s: &str, filter: bool) -> Result<Regex> {
     Regex::new(&expr).map_err(|_| invalid())
 }
 
-pub(super) fn render(rows: &mut [Line], s: &str, labels: bool) -> Result<()> {
-    let mut remaining = 64usize << 20;
-    let mut assignments = vec![];
-    let mut line_template = Template::new("")?;
-    if labels {
-        let mut names = BTreeSet::new();
-        for item in list(s)? {
-            let (dst, src) = item.split_once('=').ok_or_else(invalid)?;
-            let (dst, src) = (dst.trim(), src.trim());
-            if !names.insert(dst) || dst.is_empty() || escaped(dst) != dst || src.is_empty() {
-                return Err(invalid());
-            }
-            if src.starts_with(['"', '`']) {
-                assignments.push((dst, None, Template::new(&literal(src)?)?))
-            } else {
-                assignments.push((dst, Some(src), Template::new("")?))
-            }
-        }
-    } else {
-        line_template = Template::new(&literal(s)?)?
+pub(super) fn render(s: &str, labels: bool) -> Result<(Apply, Vec<String>)> {
+    if !labels {
+        let source = literal(s)?;
+        let template = Template::new(&source)?;
+        let mut remaining = 64usize << 20;
+        return Ok((
+            Box::new(move |rows: &mut Vec<Line>| {
+                for line in rows {
+                    line.body = template.output(line)?;
+                    remaining = remaining
+                        .checked_sub(line.body.len())
+                        .ok_or(validation("template output too long"))?;
+                }
+                Ok(())
+            }),
+            vec![source],
+        ));
     }
-    for line in rows {
-        if labels {
-            let mut values = vec![];
-            for (dst, src, template) in &assignments {
-                let value = if let Some(src) = src {
-                    let Some(v) = line.labels.get(*src) else {
-                        continue;
+    let mut names = BTreeSet::new();
+    let mut assignments = vec![];
+    let mut sources = vec![];
+    for item in list(s)? {
+        let (dst, src) = item.split_once('=').ok_or_else(invalid)?;
+        let (dst, src) = (dst.trim(), src.trim());
+        if !names.insert(dst)
+            || dst.is_empty()
+            || escaped(dst) != dst
+            || reserved(dst)
+            || src.is_empty()
+        {
+            return Err(invalid());
+        }
+        if src.starts_with(['"', '`']) {
+            let source = literal(src)?;
+            assignments.push((dst.to_string(), None, Some(Template::new(&source)?)));
+            sources.push(source);
+        } else {
+            assignments.push((dst.to_string(), Some(src.to_string()), None))
+        }
+    }
+    let mut remaining = 64usize << 20;
+    Ok((
+        Box::new(move |rows: &mut Vec<Line>| {
+            for line in rows {
+                let mut values = vec![];
+                for (dst, src, template) in &assignments {
+                    let value = match (src, template) {
+                        (Some(src), _) => match line.labels.get(src) {
+                            Some(v) => v.clone(),
+                            None => continue,
+                        },
+                        (None, Some(template)) => match template.try_output(line)? {
+                            Some(v) => v,
+                            None => continue,
+                        },
+                        (None, None) => continue,
                     };
-                    v.clone()
-                } else {
-                    template.output(line)?
-                };
-                remaining = remaining
-                    .checked_sub(value.len())
-                    .ok_or(validation("template output too long"))?;
-                values.push((dst, src, value));
-            }
-            for (dst, src, _) in &values {
-                if let Some(src) = src
-                    && *src != **dst
-                {
-                    line.labels.remove(*src);
+                    remaining = remaining
+                        .checked_sub(value.len())
+                        .ok_or(validation("template output too long"))?;
+                    values.push((dst, src, value));
+                }
+                let renamed: BTreeSet<&String> = values
+                    .iter()
+                    .filter_map(|(dst, src, _)| src.as_ref().filter(|s| s != dst))
+                    .collect();
+                let written: BTreeSet<&String> = values.iter().map(|(dst, _, _)| *dst).collect();
+                for (dst, src, value) in values.iter() {
+                    if src.is_some() {
+                        line.rename(dst, value.clone())
+                    } else {
+                        line.set(dst, value.clone())
+                    }
+                }
+                for name in renamed {
+                    if !written.contains(name) {
+                        line.remove(name)
+                    }
                 }
             }
-            for (dst, _, value) in values {
-                line.labels.insert((*dst).into(), value);
-                line.metadata.remove(*dst);
-                line.stream.remove(*dst);
-            }
-        } else {
-            line.body = line_template.output(line)?;
-            remaining = remaining
-                .checked_sub(line.body.len())
-                .ok_or(validation("template output too long"))?;
-        }
-    }
-    Ok(())
+            Ok(())
+        }),
+        sources,
+    ))
 }
 
-pub(super) fn retain(rows: &mut [Line], s: &str, keep: bool) -> Result<()> {
+pub(super) fn retain(s: &str, keep: bool) -> Result<(Apply, Vec<String>)> {
     let mut items = vec![];
     for item in list(s)? {
         if escaped(item) == item {
@@ -145,13 +171,20 @@ pub(super) fn retain(rows: &mut [Line], s: &str, keep: bool) -> Result<()> {
             items.push((matcher.name.clone(), Some(matcher)));
         }
     }
-    for line in rows {
-        line.labels.retain(|k, v| {
-            items
-                .iter()
-                .any(|(key, m)| key == k && m.as_ref().is_none_or(|f| f.is_match(v)))
-                == keep
-        });
-    }
-    Ok(())
+    let names = items.iter().map(|(n, _)| n.clone()).collect();
+    Ok((
+        Box::new(move |rows: &mut Vec<Line>| {
+            for line in rows {
+                line.labels.retain(|k, v| {
+                    items
+                        .iter()
+                        .any(|(key, m)| key == k && m.as_ref().is_none_or(|f| f.is_match(v)))
+                        == keep
+                });
+                line.tidy();
+            }
+            Ok(())
+        }),
+        names,
+    ))
 }

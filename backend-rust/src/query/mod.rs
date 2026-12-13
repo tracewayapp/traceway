@@ -6,6 +6,7 @@ mod binary;
 mod engine;
 mod loki;
 mod modifiers;
+pub use loki::validate_widget as validate_logql_widget;
 
 type Registry = BTreeMap<String, (String, String)>;
 type Labels = BTreeMap<String, String>;
@@ -157,20 +158,23 @@ fn execute(
     parser::value::ValueType,
     Option<String>,
 )> {
+    if log {
+        let (data, scalar) =
+            loki::evaluate(db, id, q, window, filters, true, &mut Default::default())?;
+        return Ok((data, engine::hist::Histograms::new(), scalar, None));
+    }
     window.check()?;
-    let (expression, lines) = if log {
-        let (expression, lines) = loki::metric(db, id, q, window)?;
-        (expression, Some(lines))
-    } else {
-        (parse_expr(q)?, None)
-    };
+    let expression = parse_expr(q)?;
     let scalar = expression.value_type();
     let (data, hist, note) =
-        engine::evaluate(db, id, &expression, lines, window, filters, registry)?;
+        engine::evaluate(db, id, &expression, None, window, filters, registry)?;
     Ok((data, hist, scalar, note))
 }
 
 pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Result {
+    if log {
+        return loki::api(app, c, project, endpoint);
+    }
     let mut q = c.query.clone();
     let mut selectors = c.selectors.clone();
     if c.form {
@@ -307,37 +311,6 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         if end < start {
             return Err(err(400, "end timestamp must not be before start time"));
         }
-        if log {
-            if endpoint == "series" {
-                if let Some(raw) = q.get("match") {
-                    selectors.push(raw.clone())
-                }
-            } else {
-                selectors.clear();
-                if !query.is_empty() {
-                    selectors.push(query.to_string())
-                }
-            }
-            selectors.retain(|v| !matches!(v.trim(), "" | "{}"));
-            if selectors.len() > 16 {
-                return Err(err(
-                    400,
-                    &format!("{} selectors were sent; send at most 16", selectors.len()),
-                ));
-            }
-            let selectors = selectors
-                .iter()
-                .map(|s| selector(s))
-                .collect::<Result<Vec<_>>>()?;
-            return loki::metadata(
-                &db,
-                project,
-                endpoint,
-                &selectors,
-                start.max(end - 721 * 3600000),
-                end,
-            );
-        }
         let start = start.max(end.saturating_sub(63158400000));
         if !log && selectors.len() > 100 {
             return Err(err(
@@ -351,63 +324,69 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
         if endpoint == "series" && !log && selectors.is_empty() {
             return Err(err(400, "no match[] parameter provided"));
         }
-        let selectors = selectors
+        let asked = endpoint
+            .strip_prefix("label/")
+            .and_then(|e| e.strip_suffix("/values"));
+        let mut sets = selectors
             .iter()
-            .map(|s| selector(s))
+            .map(|s| Ok(engine::store::matchers(&selector(s)?)))
             .collect::<Result<Vec<_>>>()?;
-        let mut sets = BTreeSet::new();
-        let mut vals = BTreeSet::new();
-        let mut visit = |labels: Labels, full: &Labels| {
-            if !selectors.is_empty() && !selectors.iter().any(|s| matches(s, full)) {
-                return;
-            }
-            match endpoint {
-                "series" => {
-                    sets.insert(labels);
-                }
-                "labels" | "label" => {
-                    vals.extend(labels.into_keys());
-                }
-                _ => {
-                    if let Some(v) = full.get(endpoint.split('/').nth(1).unwrap_or_default()) {
-                        vals.insert(v.clone());
-                    }
-                }
-            }
-        };
-        {
-            for labels in
-                engine::hist::load(&db, project, start, end, &Query::new(), true)?.into_keys()
-            {
-                visit(labels.clone(), &labels);
-            }
-            for labels in engine::points(&db, project, start, end, &Query::new(), true)?.into_keys()
-            {
-                visit(labels.clone(), &labels);
+        let mut names = engine::store::Names::default();
+        for ms in &sets {
+            names.add(ms);
+        }
+        names.labels.extend(asked.map(String::from));
+        if sets.is_empty() {
+            sets.push(engine::store::matchers(&selector(r#"{__name__=~".+"}"#)?));
+        }
+        let store =
+            engine::store::Store::new(&db, project, start, end, 0, &Registry::new(), names, true)?;
+        let mut series = BTreeSet::new();
+        let mut warnings = BTreeSet::new();
+        let mut cut = false;
+        for ms in &sets {
+            let found = store.select(ms, "")?;
+            warnings.extend(found.warnings.iter().cloned());
+            series.extend(found.floats.iter().map(|s| s.0.clone()));
+            series.extend(found.hists.iter().map(|s| s.0.clone()));
+            while series.len() > engine::store::MAX_METADATA_SERIES {
+                series.pop_last();
+                cut = true;
             }
         }
-        return success(if endpoint == "series" {
-            json!(sets)
-        } else {
-            json!(vals)
-        });
-    }
-    if log && query.trim().starts_with('{') {
-        if instant {
-            return Err(err(
-                400,
-                "log queries are not supported as an instant query type, please change your query to a range query type",
+        if cut {
+            warnings.insert(format!(
+                "PromQL warning: more than {0} series match; the answer covers the first {0}",
+                engine::store::MAX_METADATA_SERIES
             ));
         }
-        return success(loki::streams(
-            &db,
-            project,
-            query,
-            start,
-            end,
-            &q,
-            c.categorize,
-        )?);
+        let data = match (endpoint, asked) {
+            ("series", _) => json!(series),
+            (_, Some(name)) => json!(
+                series
+                    .iter()
+                    .filter_map(|s| s.get(name).filter(|v| !v.is_empty()))
+                    .collect::<BTreeSet<_>>()
+            ),
+            _ => json!(
+                series
+                    .iter()
+                    .flat_map(|s| s.keys())
+                    .collect::<BTreeSet<_>>()
+            ),
+        };
+        let mut reply = success(data)?;
+        if !warnings.is_empty() {
+            let list = reply["warnings"].as_array().cloned().unwrap_or_default();
+            reply["warnings"] = json!(
+                warnings
+                    .into_iter()
+                    .map(Value::from)
+                    .chain(list)
+                    .collect::<Vec<_>>()
+            );
+        }
+        return Ok(reply);
     }
     let step = if instant {
         1
@@ -493,6 +472,45 @@ pub struct Widget<'a> {
     pub filters: &'a Query,
     pub registry: &'a Registry,
     pub hidden: bool,
+    pub timeout: Duration,
+}
+fn legacy_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+fn quoted(s: &str) -> String {
+    let mut out = String::from('"');
+    for c in s.chars() {
+        match c {
+            '"' => out += "\\\"",
+            '\\' => out += "\\\\",
+            '\n' => out += "\\n",
+            '\t' => out += "\\t",
+            '\r' => out += "\\r",
+            c if c.is_control() => out += &format!("\\x{:02x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+fn series_key(labels: &Labels) -> String {
+    if labels.is_empty() {
+        return "__all__".into();
+    }
+    format!(
+        "{{{}}}",
+        labels
+            .iter()
+            .map(|(k, v)| {
+                let k = if legacy_name(k) { k.clone() } else { quoted(k) };
+                format!("{k}={}", quoted(v))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget<'_>) -> Result {
     let Widget {
@@ -504,23 +522,44 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         filters,
         registry,
         hidden,
+        timeout,
     } = options;
     let step = minutes * 60000;
+    if log && (to - from) * 1_000_000 > loki::MAX_RANGE {
+        return Err(validation("LogQL: the query range exceeds 721 hours"));
+    }
+    // LogQL samples look backwards: end at the requested time so the latest
+    // logs appear before the next aligned chart tick.
     let w = Window {
         instant,
         lookback: 300000,
-        timeout: Duration::from_secs(30),
+        timeout,
         start: if instant {
             to
+        } else if log {
+            to - (to - from) / step * step
         } else {
             from.div_euclid(step) * step
         },
         end: to,
         step,
     };
-    let text = expand(query, step, to - from);
-    let (data, hist, ty, _) = execute(db, id, &text, log, &w, filters, registry)
-        .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
+    if !log {
+        parse_dashboard(query, step, to - from)
+            .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
+    }
+    let text = if log {
+        let interval = if instant { to - from } else { step };
+        expand(&loki::expand_auto(query), interval, to - from)
+    } else {
+        expand(query, step, to - from)
+    };
+    let (data, hist, ty, _) =
+        execute(db, id, &text, log, &w, filters, registry).map_err(|e| match e.0 {
+            400 if log => validation(&format!("LogQL: {}", e.1)),
+            400 => validation(&e.1),
+            _ => e,
+        })?;
     if !hist.is_empty() {
         return Err(validation(
             "PromQL returned histograms. Use histogram_quantile or histogram_avg to return numbers.",
@@ -529,60 +568,160 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     if ty == parser::value::ValueType::Matrix {
         return Err(validation("expected scalar or instant vector"));
     }
-    let mut series = BTreeMap::new();
-    let mut common = Labels::new();
-    if hidden && let Some(first) = data.keys().next() {
-        common = first.clone();
-        for row in data.keys() {
-            common.retain(|k, v| row.get(k) == Some(v))
-        }
-    }
-    for (mut labels, values) in data {
-        labels.retain(|k, _| !common.contains_key(k));
-        let key = if labels.is_empty() {
-            "__all__".into()
-        } else {
-            format!(
-                "{{{}}}",
-                labels
-                    .iter()
-                    .map(|(k, v)| format!("{k}={}", json!(v)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
+    let mut rows = BTreeMap::new();
+    for (labels, values) in data {
         let points = values
             .into_iter()
             .filter(|(_, v)| v.is_finite())
-            .map(|(t, v)| Ok(json!({"timestamp":display_date(timestamp(t)?),"value":v})))
+            .map(|(t, v)| {
+                let t = if log && !instant { t / step * step } else { t };
+                Ok(json!({"timestamp":display_date(timestamp(t)?),"value":v}))
+            })
             .collect::<Result<Vec<_>>>()?;
         if !points.is_empty() {
-            series.insert(key, points);
+            rows.insert(series_key(&labels), (labels, points));
         }
     }
-    let name = if hidden { "PromQL" } else { query };
-    Ok(json!({"name":name,"unit":"","series":series}))
+    let truncated = rows.len() > metrics::MAX_GROUPS;
+    let rows: Vec<_> = rows.into_values().take(metrics::MAX_GROUPS).collect();
+    let mut common = Labels::new();
+    if hidden && let Some(first) = rows.first() {
+        common = first.0.clone();
+        for row in &rows {
+            common.retain(|k, v| row.0.get(k) == Some(v))
+        }
+    }
+    let mut series = BTreeMap::new();
+    for (mut labels, points) in rows {
+        labels.retain(|k, _| !common.contains_key(k));
+        series.insert(series_key(&labels), points);
+    }
+    let name = match (hidden, log) {
+        (true, true) => "LogQL",
+        (true, false) => "PromQL",
+        _ => query,
+    };
+    let mut result = json!({"name":name,"unit":"","series":series});
+    if truncated {
+        result["truncatedGroups"] = json!(true)
+    }
+    Ok(result)
 }
 
-fn expand(query: &str, step: i64, range: i64) -> String {
-    let mut text = query.to_string();
-    for (name, ms) in [
-        ("__rate_interval", step.max(60000) * 4),
-        ("__interval", step),
-        ("__range", range),
+/// Prometheus' duration format, to the millisecond: 90.5s is 1m30s500ms.
+fn prom_duration(ms: i64) -> String {
+    let mut ms = ms.max(1);
+    let mut out = String::new();
+    for (unit, mult, exact) in [
+        ("y", 365 * 86_400_000, true),
+        ("w", 7 * 86_400_000, true),
+        ("d", 86_400_000, false),
+        ("h", 3_600_000, false),
+        ("m", 60_000, false),
+        ("s", 1000, false),
+        ("ms", 1, false),
     ] {
-        for (suffix, val) in [
-            ("_ms", ms.to_string()),
-            ("_s", (ms / 1000).to_string()),
-            ("", format!("{}s", ms / 1000)),
-        ] {
-            text = text
-                .replace(&format!("${{{name}{suffix}}}"), &val)
-                .replace(&format!("${name}{suffix}"), &val);
+        if exact && ms % mult != 0 {
+            continue;
+        }
+        if ms / mult > 0 {
+            out += &format!("{}{unit}", ms / mult);
+            ms %= mult;
         }
     }
-    text
+    out
 }
+
+static VARIABLE_REF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\$(?:\{([0-9A-Za-z_]+)\}|([0-9A-Za-z_]+))").unwrap()
+});
+static VARIABLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\$\{?[A-Za-z_][0-9A-Za-z_]*|\[\[[A-Za-z_][0-9A-Za-z_]*").unwrap()
+});
+
+/// Replaces the Grafana variables a dashboard has; a reference is matched by its
+/// whole name, so $__range_ms_x is left as written.
+fn expand(query: &str, step: i64, range: i64) -> String {
+    let rate = (step + 60000).max(240000);
+    VARIABLE_REF
+        .replace_all(query, |c: &regex::Captures| {
+            let name = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
+            match name {
+                "__rate_interval_ms" => rate.to_string(),
+                "__rate_interval" => prom_duration(rate),
+                "__interval_ms" => step.to_string(),
+                "__interval" => prom_duration(step),
+                "__range_ms" => range.to_string(),
+                "__range_s" => (range / 1000).to_string(),
+                "__range" => prom_duration(range),
+                _ => c[0].to_string(),
+            }
+        })
+        .into_owned()
+}
+
+fn variable_error(found: &str) -> Error {
+    validation(&format!(
+        "${} is not a variable a dashboard has; use $__interval, $__rate_interval or $__range",
+        found.trim_start_matches(['$', '{', '['])
+    ))
+}
+
+fn variable_in(e: &Expr, replacement: bool) -> Option<String> {
+    let find = |s: &str| VARIABLE.find(s).map(|m| m.as_str().to_string());
+    let selector = |v: &VectorSelector| {
+        v.name.as_deref().and_then(find).or_else(|| {
+            v.matchers
+                .matchers
+                .iter()
+                .find_map(|m| find(&format!("{} {}", m.name, m.value)))
+        })
+    };
+    match e {
+        Expr::StringLiteral(s) if !replacement => find(&s.val),
+        Expr::VectorSelector(v) => selector(v),
+        Expr::MatrixSelector(m) => selector(&m.vs),
+        Expr::Extension(_) => modifiers::extended(e).and_then(|m| selector(&m.selector.vs)),
+        Expr::Aggregate(a) => a
+            .param
+            .as_deref()
+            .and_then(|p| variable_in(p, false))
+            .or_else(|| variable_in(&a.expr, false)),
+        Expr::Call(f) => f
+            .args
+            .args
+            .iter()
+            .enumerate()
+            .find_map(|(i, a)| variable_in(a, f.func.name == "label_replace" && i == 2)),
+        Expr::Binary(b) => variable_in(&b.lhs, false).or_else(|| variable_in(&b.rhs, false)),
+        Expr::Subquery(q) => variable_in(&q.expr, false),
+        Expr::Unary(u) => variable_in(&u.expr, false),
+        Expr::Paren(p) => variable_in(&p.expr, false),
+        _ => None,
+    }
+}
+
+/// Parses a dashboard query with its variables expanded. A variable a dashboard does
+/// not have is an error, except in label_replace's replacement, where $1 and ${name}
+/// name the groups of its regular expression.
+fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
+    if query.len() > 16384 {
+        return Err(validation(&format!(
+            "the query is {} bytes long; a query may be at most 16384",
+            query.len()
+        )));
+    }
+    let expanded = expand(query, step, range);
+    let expr = parse_expr(&expanded).map_err(|e| match VARIABLE.find(&expanded) {
+        Some(v) => variable_error(v.as_str()),
+        None => validation(&e.1),
+    })?;
+    if let Some(v) = variable_in(&expr, false) {
+        return Err(variable_error(&v));
+    }
+    Ok(expr)
+}
+
 pub fn unsupported_variable(query: &str) -> bool {
     static VARIABLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\$(?:\{)?[a-zA-Z_][a-zA-Z0-9_]*\}?|\[\[[^\]]+\]\]").unwrap()
@@ -601,13 +740,7 @@ pub fn unsupported_variable(query: &str) -> bool {
     })
 }
 pub fn validate_widget(query: &str) -> Result<()> {
-    if query.len() > 16384 {
-        return Err(validation("query too long"));
-    }
-    if !query.contains("label_replace") && unsupported_variable(query) {
-        return Err(validation("Unsupported dashboard variable"));
-    }
-    let expr = parse_expr(&expand(query, 60000, 3600000)).map_err(|e| validation(&e.1))?;
+    let expr = parse_dashboard(query, 60000, 3600000)?;
     if matches!(
         expr,
         Expr::StringLiteral(_) | Expr::MatrixSelector(_) | Expr::Subquery(_)
@@ -615,4 +748,236 @@ pub fn validate_widget(query: &str) -> Result<()> {
         return Err(validation("Expected an instant vector or scalar"));
     }
     Ok(())
+}
+
+fn parse_log(query: &str, step: i64, range: i64) -> Result<()> {
+    if query.len() > 16384 {
+        return Err(err(400, "the query is too long"));
+    }
+    loki::parse_metric(&expand(&loki::expand_auto(query), step, range), true).map(|_| ())
+}
+
+fn relative(e: &Expr) -> bool {
+    let bad = |offset: &Option<parser::Offset>, at: &Option<parser::AtModifier>| {
+        matches!(offset, Some(parser::Offset::Neg(_)))
+            || matches!(
+                at,
+                Some(parser::AtModifier::Start | parser::AtModifier::End)
+            )
+    };
+    match e {
+        Expr::VectorSelector(v) => bad(&v.offset, &v.at),
+        Expr::MatrixSelector(m) => bad(&m.vs.offset, &m.vs.at),
+        Expr::Subquery(s) => bad(&s.offset, &s.at) || relative(&s.expr),
+        Expr::Extension(_) => {
+            modifiers::extended(e).is_some_and(|m| bad(&m.selector.vs.offset, &m.selector.vs.at))
+        }
+        Expr::Aggregate(a) => relative(&a.expr) || a.param.as_deref().is_some_and(relative),
+        Expr::Call(f) => f.args.args.iter().any(|a| relative(a)),
+        Expr::Binary(b) => relative(&b.lhs) || relative(&b.rhs),
+        Expr::Unary(u) => relative(&u.expr),
+        Expr::Paren(p) => relative(&p.expr),
+        _ => false,
+    }
+}
+/// Checks an SLO query the way it is evaluated: its macros come from the slice
+/// alone, and nothing may refer to the boundaries of the chunk being read.
+pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
+    if log {
+        return parse_log(query, step, step).map_err(|e| validation(&format!("LogQL: {}", e.1)));
+    }
+    if query.len() > 16384 {
+        return Err(validation(&format!(
+            "PromQL: the query is {} bytes long; a query may be at most 16384",
+            query.len()
+        )));
+    }
+    if !query.contains("label_replace") && unsupported_variable(query) {
+        return Err(validation(
+            "PromQL: a dashboard query can use $__interval, $__rate_interval and $__range, and no other variable",
+        ));
+    }
+    let expr = parse_expr(&expand(query, step, step))
+        .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
+    if !matches!(
+        expr.value_type(),
+        parser::value::ValueType::Vector | parser::value::ValueType::Scalar
+    ) {
+        return Err(validation("an SLO needs a number per slice"));
+    }
+    if relative(&expr) {
+        return Err(validation(
+            "SLO queries cannot use @ start(), @ end() or a negative offset",
+        ));
+    }
+    Ok(())
+}
+
+fn selectors(e: &Expr, back: i64, out: &mut Vec<(String, i64)>) {
+    let offset = |o: &Option<parser::Offset>| match o {
+        Some(parser::Offset::Pos(d)) => d.as_millis() as i64,
+        _ => 0,
+    };
+    let mut add = |v: &VectorSelector, range: i64| {
+        let name = v.name.clone().or_else(|| {
+            v.matchers
+                .matchers
+                .iter()
+                .find(|m| m.name == "__name__" && m.op == promql_parser::label::MatchOp::Equal)
+                .map(|m| m.value.clone())
+        });
+        if let Some(name) = name {
+            out.push((name, back + range + offset(&v.offset)))
+        }
+    };
+    match e {
+        Expr::VectorSelector(v) => add(v, 0),
+        Expr::MatrixSelector(m) => add(&m.vs, m.range.as_millis() as i64),
+        Expr::Extension(_) => {
+            if let Some(m) = modifiers::extended(e) {
+                add(&m.selector.vs, m.selector.range.as_millis() as i64)
+            }
+        }
+        Expr::Subquery(s) => selectors(
+            &s.expr,
+            back + s.range.as_millis() as i64 + offset(&s.offset),
+            out,
+        ),
+        Expr::Aggregate(a) => {
+            selectors(&a.expr, back, out);
+            if let Some(p) = &a.param {
+                selectors(p, back, out)
+            }
+        }
+        Expr::Call(f) => f.args.args.iter().for_each(|a| selectors(a, back, out)),
+        Expr::Binary(b) => {
+            selectors(&b.lhs, back, out);
+            selectors(&b.rhs, back, out)
+        }
+        Expr::Unary(u) => selectors(&u.expr, back, out),
+        Expr::Paren(p) => selectors(&p.expr, back, out),
+        _ => {}
+    }
+}
+// Counters that collapse into one label set are added up from the start of the
+// read, so an objective scored in chunks would depend on where a chunk begins.
+fn distinct_counters(
+    db: &telemetry::Connection,
+    id: &str,
+    e: &Expr,
+    w: &Window,
+    registry: &Registry,
+) -> Result<()> {
+    let mut read = vec![];
+    selectors(e, w.lookback, &mut read);
+    for (stored, (kind, _)) in registry {
+        let Some(back) = read
+            .iter()
+            .filter(|(name, _)| name == stored || *name == escaped(stored))
+            .map(|r| r.1)
+            .max()
+        else {
+            continue;
+        };
+        if kind != "counter" {
+            continue;
+        }
+        let mut statement = db.prepare(
+            "SELECT DISTINCT tags FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
+        )?;
+        let mut rows = statement.query(telemetry::params![
+            id,
+            stored,
+            timestamp(w.start - back)?,
+            timestamp(w.end)?
+        ])?;
+        let mut seen = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            let mut labels: Labels =
+                serde_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
+            labels.retain(|_, v| !v.is_empty());
+            if !seen.insert(labels) {
+                return Err(validation(
+                    "multiple counters map to the same PromQL labels; use distinct, nonempty labels for each counter",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+/// Evaluates an SLO query at the right edge of every slice from start to end.
+pub fn slo(
+    db: &telemetry::Connection,
+    id: &str,
+    query: &str,
+    log: bool,
+    (start, end, step): (i64, i64, i64),
+    registry: &Registry,
+) -> Result<Vec<Vec<(i64, f64)>>> {
+    let w = Window {
+        instant: false,
+        lookback: 300000,
+        timeout: Duration::from_secs(30),
+        start,
+        end,
+        step,
+    };
+    let text = if log {
+        expand(&loki::expand_auto(query), step, step)
+    } else {
+        let text = expand(query, step, step);
+        distinct_counters(db, id, &parse_expr(&text)?, &w, registry)?;
+        text
+    };
+    let (data, hist, _, _) = execute(db, id, &text, log, &w, &Query::new(), registry)?;
+    if !hist.is_empty() {
+        return Err(validation(
+            "reduce histograms to numbers with histogram_quantile or histogram_avg",
+        ));
+    }
+    Ok(data.into_values().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_dashboard_variables() {
+        assert_eq!(prom_duration(90_500), "1m30s500ms");
+        assert_eq!(prom_duration(0), "1ms");
+        assert_eq!(prom_duration(7 * 86_400_000), "1w");
+        assert_eq!(prom_duration(8 * 86_400_000), "8d");
+        assert_eq!(prom_duration(365 * 86_400_000), "1y");
+        assert_eq!(
+            expand("rate(x[$__rate_interval])", 300_000, 0),
+            "rate(x[6m])"
+        );
+        assert_eq!(
+            expand("rate(x[${__rate_interval}])", 60_000, 0),
+            "rate(x[4m])"
+        );
+        assert_eq!(
+            expand(
+                "$__interval_ms $__range_s $__range_ms_x $__interval_s",
+                90_500,
+                3_600_000
+            ),
+            "90500 3600 $__range_ms_x $__interval_s"
+        );
+        assert!(validate_widget(r#"label_replace(up, "a", "$1", "b", "(.*)")"#).is_ok());
+        assert!(
+            validate_widget(r#"label_replace(up{job="$job"}, "a", "$1", "b", "(.*)")"#).is_err()
+        );
+        assert!(validate_widget(r#"label_replace(up, "$a", "$1", "b", "(.*)")"#).is_err());
+        assert!(validate_widget("rate(up[$__range_ms_x])").is_err());
+        assert!(validate_widget("rate(up[$__rate_interval])").is_ok());
+        assert_eq!(
+            series_key(&Labels::from([
+                ("host.name".into(), "a\"b".into()),
+                ("x".into(), "1".into())
+            ])),
+            r#"{"host.name"="a\"b", x="1"}"#
+        );
+    }
 }

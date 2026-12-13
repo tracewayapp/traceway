@@ -4,6 +4,7 @@ mod account;
 mod admission;
 mod ai;
 mod auth;
+mod backfill;
 mod body;
 mod bootstrap;
 mod charts;
@@ -25,6 +26,7 @@ mod members;
 mod metrics;
 mod monitor;
 mod monitoring;
+mod moveover;
 mod native;
 mod oauth;
 mod overview;
@@ -46,6 +48,7 @@ mod spans;
 mod sso;
 mod storage;
 mod symbols;
+mod systemd;
 mod telemetry;
 mod tokens;
 
@@ -92,9 +95,27 @@ fn internal(e: impl std::fmt::Display) -> Error {
     eprintln!("request failed: {e}");
     err(500, "")
 }
+// A busy or locked store is worth retrying: ingest answers such a failure with 503.
+fn storage_error(e: impl std::fmt::Display, transient: &[&str]) -> Error {
+    let message = e.to_string().to_lowercase();
+    let mut error = internal(e);
+    if transient.iter().any(|m| message.contains(m)) {
+        error.2 = Some(2);
+    }
+    error
+}
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
-        internal(e)
+        storage_error(
+            e,
+            &[
+                "database is locked",
+                "database table is locked",
+                "sqlite_busy",
+                #[cfg(feature = "pgch")]
+                remote::TRANSIENT,
+            ],
+        )
     }
 }
 impl IntoResponse for Error {
@@ -214,10 +235,10 @@ struct App {
 
 impl App {
     fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
-        self.main.lock().map_err(internal)
+        monitoring::MAIN_POOL.lock(&self.main)
     }
     fn store(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
-        self.telemetry.lock().map_err(internal)
+        monitoring::TELEMETRY_POOL.lock(&self.telemetry)
     }
     fn limit(&self, ip: IpAddr, path: &str, max: u32) -> Result<()> {
         self.limit_key(format!("{ip} {path}"), max, 60)
@@ -249,6 +270,7 @@ struct Call {
     host: String,
     ip: IpAddr,
     ingest_project: Option<(String, bool, bool)>,
+    country: String,
     method: String,
     path: String,
     query: Query,
@@ -824,6 +846,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .unwrap_or_default()
             .into(),
         host: header("host").into(),
+        country: if ingest {
+            client_metrics::country(header)
+        } else {
+            String::new()
+        },
         ingest_project,
         ip,
         method: parts.method.to_string(),
@@ -998,7 +1025,7 @@ async fn handle(
     .iter()
     .any(|prefix| req.uri().path().starts_with(prefix));
     let span = app.reporter.as_ref().and_then(|r| r.request(&req));
-    let client = app.proxies.client(peer.ip(), req.headers());
+    let client = app.proxies.client(peer.ip().to_canonical(), req.headers());
     let mut res = process(app.clone(), client, req)
         .await
         .unwrap_or_else(|e| error_response(protocol, e));
@@ -1077,6 +1104,56 @@ async fn handle(
     res
 }
 
+// Like Go's net.Listen(":port"): one dual-stack socket, IPv4-only where IPv6 is unavailable.
+fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    use std::os::fd::FromRawFd;
+    let v6 = unsafe {
+        libc::socket(
+            libc::AF_INET6,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+            0,
+        )
+    };
+    if v6 < 0 {
+        let listener = std::net::TcpListener::bind(("0.0.0.0", port))?;
+        listener.set_nonblocking(true)?;
+        return tokio::net::TcpListener::from_std(listener);
+    }
+    let socket = unsafe { std::net::TcpListener::from_raw_fd(v6) };
+    let set = |level, name, value: libc::c_int| {
+        let r = unsafe {
+            libc::setsockopt(
+                v6,
+                level,
+                name,
+                (&value as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if r < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    };
+    set(libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    set(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)?;
+    let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+    addr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+    addr.sin6_port = port.to_be();
+    let bound = unsafe {
+        libc::bind(
+            v6,
+            (&addr as *const libc::sockaddr_in6).cast(),
+            std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+        )
+    };
+    if bound < 0 || unsafe { libc::listen(v6, 1024) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    tokio::net::TcpListener::from_std(socket)
+}
+
 fn main() -> anyhow::Result<()> {
     let _ = dotenvy::from_path(".env");
     run()
@@ -1084,6 +1161,7 @@ fn main() -> anyhow::Result<()> {
 #[tokio::main]
 async fn run() -> anyhow::Result<()> {
     let proxies = proxies::Proxies::from_env()?;
+    symbols::check_settings()?;
     let secret = env::var("JWT_SECRET")?;
     tokio::task::spawn_blocking(storage::init).await??;
     anyhow::ensure!(
@@ -1107,7 +1185,7 @@ async fn run() -> anyhow::Result<()> {
             eprintln!("WARNING: invalid port {value}");
             continue;
         };
-        match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+        match listen(port) {
             Ok(listener) => listeners.push(listener),
             Err(e) => eprintln!("WARNING: not listening on :{port}: {e}"),
         }
@@ -1128,6 +1206,7 @@ async fn run() -> anyhow::Result<()> {
             "This binary requires DB_TYPE={expected}"
         );
     }
+    let heartbeat = systemd::migrations();
     #[cfg(feature = "pgch")]
     let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
     #[cfg(not(feature = "pgch"))]
@@ -1174,14 +1253,19 @@ async fn run() -> anyhow::Result<()> {
         rotations: Mutex::default(),
     };
     let app = Arc::new(app);
+    auth::start_touches(&app);
+    backfill::run(&app)?;
+    drop(heartbeat);
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
     start_progress(&app);
     recordings::start(&app, uploads);
     client_metrics::start(&app);
     retention::start(&app);
+    moveover::start(&app);
     monitor::start(&app);
     slo::start(&app, wakeups);
+    monitoring::start(&app);
     let weak = Arc::downgrade(&app);
     tokio::spawn(async move {
         loop {
@@ -1214,42 +1298,96 @@ async fn run() -> anyhow::Result<()> {
                 .await
         });
     }
+    systemd::ready();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    tokio::select! {
-        _=term.recv()=>{},
-        _=tokio::signal::ctrl_c()=>{},
-        Some(result)=servers.join_next()=>{result??;}
-    }
-    #[cfg(feature = "pgch")]
-    let release = {
-        let app = app.clone();
-        tokio::task::spawn_blocking(move || slo::shards::release(&app))
+    let signal = tokio::select! {
+        _=term.recv()=>Some(libc::SIGTERM),
+        _=tokio::signal::ctrl_c()=>Some(libc::SIGINT),
+        Some(result)=servers.join_next()=>{result??; None}
     };
-    let worker = app.clone();
-    let handoff = tokio::task::spawn_blocking(move || worker.executor.stop(&worker));
-    // When this instance is also the OTLP collector it must still accept the final export.
-    if app.reporter.is_some() {
-        let reporting = app.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Some(reporter) = &reporting.reporter {
-                reporter.stop()
-            }
-        })
-        .await?;
-    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stopping = app.clone();
+    // The listeners stay open meanwhile: this instance may be its own OTLP collector.
+    tokio::task::spawn_blocking(move || shut_down(&stopping, deadline)).await?;
     let _ = shutdown.send(true);
-    let _ = tokio::time::timeout(Duration::from_secs(5), servers.join_all()).await;
-    #[cfg(feature = "pgch")]
-    if let Err(e) = release.await? {
-        eprintln!("SLO handoff failed: {e:?}")
+    let _ = tokio::time::timeout(Duration::from_secs(1), servers.join_all()).await;
+    if let Some(signal) = signal {
+        // End exactly as the signal would have without a handler.
+        unsafe {
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        std::process::exit(1);
     }
-    if let Err(e) = handoff.await? {
-        eprintln!("monitor handoff failed: {e:?}")
-    }
-    tokio::task::spawn_blocking(move || client_metrics::flush(&app))
-        .await?
-        .map_err(|_| anyhow::anyhow!("could not flush client metrics during shutdown"))?;
     Ok(())
+}
+
+// Go's cmd.Shutdown: hand SLO shards and claimed monitor runs back and save the
+// client metric cells, all under one deadline. Self-monitoring keeps exporting
+// throughout, with a snapshot halfway, and shuts down last.
+fn shut_down(app: &Arc<App>, deadline: Instant) {
+    type Work = fn(&App);
+    let drain: Work = |app| {
+        if let Err(e) = client_metrics::flush(app) {
+            eprintln!("could not flush client metrics during shutdown: {e:?}")
+        }
+    };
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let start = |work: Box<dyn FnOnce(&App) + Send>| {
+        let (app, done) = (app.clone(), done.clone());
+        std::thread::spawn(move || {
+            work(&app);
+            let _ = done.send(());
+        });
+    };
+    #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
+    let mut workers: Vec<Work> = vec![drain, |app| {
+        if let Err(e) = app.executor.stop(app) {
+            eprintln!("monitor handoff failed: {e:?}")
+        }
+    }];
+    #[cfg(feature = "pgch")]
+    workers.push(|app| {
+        if let Err(e) = slo::shards::release(app) {
+            eprintln!("SLO handoff failed: {e:?}")
+        }
+    });
+    let mut pending = workers.len();
+    for work in workers {
+        start(Box::new(work));
+    }
+    let mut midpoint = app
+        .reporter
+        .is_some()
+        .then(|| Instant::now() + deadline.saturating_duration_since(Instant::now()) / 2);
+    let mut final_drain = true;
+    while pending > 0 {
+        let until = midpoint.unwrap_or(deadline).min(deadline);
+        match finished.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(()) => {
+                pending -= 1;
+                // Ingest can still buffer cells during the handoffs.
+                if pending == 0 && final_drain && Instant::now() < deadline {
+                    final_drain = false;
+                    pending += 1;
+                    start(Box::new(drain));
+                }
+            }
+            Err(_) if Instant::now() < deadline && midpoint.take().is_some() => {
+                pending += 1;
+                start(Box::new(move |app: &App| {
+                    if let Some(reporter) = &app.reporter {
+                        reporter.flush(deadline.saturating_duration_since(Instant::now()))
+                    }
+                }));
+            }
+            Err(_) => break,
+        }
+    }
+    if let Some(reporter) = &app.reporter {
+        reporter.stop(deadline.saturating_duration_since(Instant::now()))
+    }
 }
 
 #[cfg(test)]

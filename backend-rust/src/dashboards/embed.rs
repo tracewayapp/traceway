@@ -186,7 +186,7 @@ pub fn read(app: &App, c: &Call) -> Result {
             if !s.is_object() {
                 return Err(validation("Invalid widget sources"));
             }
-            let mut filters = if s["type"] == "promql" || s["tagFilters"].is_null() {
+            let mut filters = if widgets::is_query(s) || s["tagFilters"].is_null() {
                 Query::new()
             } else {
                 serde_json::from_value(s["tagFilters"].clone())

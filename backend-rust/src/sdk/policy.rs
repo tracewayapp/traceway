@@ -32,7 +32,33 @@ pub fn render(key: &str, v: &Value) -> String {
                 .join(",")
         ),
         Value::Object(o) => {
-            let mut keys = o.keys().collect::<Vec<_>>();
+            // The fields encoding/json leaves out under omitempty.
+            let omitted = |k: &str, v: &Value| match v {
+                Value::Null => true,
+                Value::Array(a) => {
+                    a.is_empty()
+                        && matches!(
+                            k,
+                            "triggers"
+                                | "captures"
+                                | "steps"
+                                | "actions"
+                                | "values"
+                                | "all"
+                                | "any"
+                        )
+                }
+                Value::Object(m) => {
+                    m.is_empty() && (k == "attributes" || (key == "limits" && k == "signals"))
+                }
+                Value::String(s) => {
+                    s.is_empty()
+                        && (matches!(k, "eventName" | "key" | "op")
+                            || (key == "event" && k == "mode"))
+                }
+                _ => false,
+            };
+            let mut keys = o.keys().filter(|k| !omitted(k, &o[*k])).collect::<Vec<_>>();
             keys.sort_by_key(|k| {
                 fields(key)
                     .split_whitespace()
@@ -303,32 +329,51 @@ pub fn settings(mut v: Value) -> Result {
     check("settings", &v)?;
     Ok(v)
 }
+fn version_parts(v: &str) -> Option<Vec<i64>> {
+    let v = v.trim();
+    let v = v.strip_prefix('v').unwrap_or(v);
+    let end = v
+        .bytes()
+        .position(|b| b != b'.' && !b.is_ascii_digit())
+        .unwrap_or(v.len());
+    if end == 0 {
+        return None;
+    }
+    v[..end]
+        .trim_matches('.')
+        .split('.')
+        .map(|p| p.parse::<i64>().ok())
+        .collect()
+}
+fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let (a, b) = (version_parts(a)?, version_parts(b)?);
+    let at = |v: &[i64], i: usize| v.get(i).copied().unwrap_or(0);
+    Some(
+        (0..a.len().max(b.len()))
+            .map(|i| at(&a, i).cmp(&at(&b, i)))
+            .find(|o| o.is_ne())
+            .unwrap_or(std::cmp::Ordering::Equal),
+    )
+}
+/// Comparators separated by spaces or commas, all of which must hold, as sdkconfig.SatisfiesVersion reads them.
 fn version(actual: &str, spec: &str) -> bool {
-    let parse = |s: &str| {
-        s.strip_prefix('v')
-            .unwrap_or(s)
-            .split('.')
-            .map(|s| s.parse::<u64>().ok())
-            .collect::<Option<Vec<_>>>()
-    };
-    let Some(a) = parse(actual) else { return false };
-    !spec.trim().is_empty()
-        && spec.split_whitespace().all(|term| {
-            let rhs = term.trim_start_matches(['>', '<', '=']);
-            let Some(mut b) = parse(rhs) else {
+    let comparators: Vec<&str> = spec.split([' ', ',']).filter(|c| !c.is_empty()).collect();
+    !comparators.is_empty()
+        && comparators.iter().all(|c| {
+            let op = [">=", "<=", "!=", "==", ">", "<", "="]
+                .into_iter()
+                .find(|op| c.starts_with(op))
+                .unwrap_or("");
+            let Some(cmp) = compare_versions(actual, &c[op.len()..]) else {
                 return false;
             };
-            let mut a = a.clone();
-            let size = a.len().max(b.len());
-            a.resize(size, 0);
-            b.resize(size, 0);
-            match &term[..term.len() - rhs.len()] {
-                ">=" => a >= b,
-                "<=" => a <= b,
-                ">" => a > b,
-                "<" => a < b,
-                "" | "=" | "==" => a == b,
-                _ => false,
+            match op {
+                ">=" => cmp.is_ge(),
+                "<=" => cmp.is_le(),
+                ">" => cmp.is_gt(),
+                "<" => cmp.is_lt(),
+                "!=" => cmp.is_ne(),
+                _ => cmp.is_eq(),
             }
         })
 }
@@ -405,4 +450,25 @@ pub fn matches(conditions: &Value, attrs: &Query, instance: &Uuid, salt: &str) -
         .finalize();
     u32::from_be_bytes(hash[..4].try_into().unwrap()) % 10000
         < (rollout["percent"].as_f64().unwrap_or_default() * 100.) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_constraints() {
+        for (actual, spec, want) in [
+            ("2.4.1-beta", ">=2.4", true),
+            ("2.5", ">=2.1,<3", true),
+            ("3.0", ">=2.1, <3", false),
+            ("v1.10", ">1.9", true),
+            ("120.0.6099.71", ">=120 <121", true),
+            ("2.4", "!=2.4", false),
+            ("2.4", "!=2.5", true),
+            ("beta", ">=1", false),
+            ("1.2", "", false),
+            ("1.2", "==1.2.0", true),
+        ] {
+            assert_eq!(super::version(actual, spec), want, "{actual} {spec}");
+        }
+    }
 }

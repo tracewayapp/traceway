@@ -1,8 +1,11 @@
 use super::*;
 #[cfg(feature = "duckdb")]
 use duckdb::OptionalExt;
-use ingest::{attrs, otel_time};
-use opentelemetry_proto::tonic::trace::v1::Span;
+use ingest::{otel_time, string_attr};
+use opentelemetry_proto::tonic::{
+    common::v1::{KeyValue, any_value::Value as Field},
+    trace::v1::Span,
+};
 use std::collections::BTreeMap;
 type Fields = BTreeMap<String, String>;
 
@@ -10,10 +13,7 @@ fn field<'a>(fields: &'a Fields, key: &str) -> &'a str {
     fields.get(key).map(String::as_str).unwrap_or_default()
 }
 
-fn format_stack(fields: &Fields) -> String {
-    let ty = field(fields, "exception.type");
-    let message = field(fields, "exception.message");
-    let stack = field(fields, "exception.stacktrace");
+fn format_stack(ty: &str, message: &str, stack: &str) -> String {
     let header = [ty, message]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -32,38 +32,252 @@ fn format_stack(fields: &Fields) -> String {
     }
 }
 
+fn strings(kvs: &[KeyValue], key: &str) -> Option<Vec<String>> {
+    let kv = kvs.iter().find(|kv| {
+        kv.key == key
+            && matches!(
+                kv.value.as_ref().and_then(|v| v.value.as_ref()),
+                Some(Field::ArrayValue(_))
+            )
+    })?;
+    let Some(Field::ArrayValue(a)) = kv.value.as_ref()?.value.as_ref() else {
+        return None;
+    };
+    Some(
+        a.values
+            .iter()
+            .map(|v| match v.value.as_ref() {
+                Some(Field::StringValue(s)) => s.clone(),
+                _ => String::new(),
+            })
+            .collect(),
+    )
+}
+fn integers(kvs: &[KeyValue], key: &str) -> Vec<i64> {
+    let Some(Field::ArrayValue(a)) = kvs
+        .iter()
+        .find(|kv| {
+            kv.key == key
+                && matches!(
+                    kv.value.as_ref().and_then(|v| v.value.as_ref()),
+                    Some(Field::ArrayValue(_))
+                )
+        })
+        .and_then(|kv| kv.value.as_ref()?.value.as_ref())
+    else {
+        return vec![];
+    };
+    a.values
+        .iter()
+        .map(|v| match v.value.as_ref() {
+            Some(Field::IntValue(n)) => *n,
+            Some(Field::DoubleValue(n)) => *n as i64,
+            _ => 0,
+        })
+        .collect()
+}
+// Honeycomb's browser SDK sends its frames as parallel arrays instead of a stack trace.
+fn honeycomb(ty: &str, message: &str, kvs: &[KeyValue]) -> Option<String> {
+    let urls = strings(kvs, "exception.structured_stacktrace.urls").filter(|u| !u.is_empty())?;
+    let functions = strings(kvs, "exception.structured_stacktrace.functions").unwrap_or_default();
+    let lines = integers(kvs, "exception.structured_stacktrace.lines");
+    let columns = integers(kvs, "exception.structured_stacktrace.columns");
+    let mut out = String::new();
+    let header = format_stack(ty, message, "");
+    if header != "unknown exception" {
+        out += &header;
+        out.push('\n');
+    }
+    for (i, url) in urls.iter().enumerate() {
+        if let Some(f) = functions.get(i).filter(|f| !f.is_empty()) {
+            out += &format!("{f}()\n");
+        }
+        out += &format!(
+            "    {url}:{}:{}\n",
+            lines.get(i).copied().unwrap_or_default(),
+            columns.get(i).copied().unwrap_or_default()
+        );
+    }
+    Some(out.trim_end_matches('\n').to_owned())
+}
+fn android_frames(kvs: &[KeyValue]) -> Option<String> {
+    let classes =
+        strings(kvs, "exception.structured_stacktrace.classes").filter(|c| !c.is_empty())?;
+    let methods = strings(kvs, "exception.structured_stacktrace.methods").unwrap_or_default();
+    let files = strings(kvs, "exception.structured_stacktrace.source_files").unwrap_or_default();
+    let lines = integers(kvs, "exception.structured_stacktrace.lines");
+    let mut out = String::new();
+    for (i, class) in classes.iter().enumerate() {
+        let method = methods.get(i).map_or("", String::as_str);
+        let file = files.get(i).map_or("", String::as_str);
+        let location = match lines.get(i) {
+            Some(n) if *n > 0 => format!("{file}:{n}"),
+            _ => file.to_owned(),
+        };
+        out += &format!("\tat {class}.{method}({location})\n");
+    }
+    Some(out.trim_end_matches('\n').to_owned())
+}
+
+fn js_language(language: &str) -> bool {
+    matches!(
+        language.to_lowercase().as_str(),
+        "webjs" | "nodejs" | "javascript" | "typescript"
+    )
+}
+fn android_language(language: &str) -> bool {
+    matches!(
+        language.trim().to_lowercase().as_str(),
+        "android" | "java" | "kotlin"
+    )
+}
+fn ios_language(language: &str) -> bool {
+    matches!(language.trim().to_lowercase().as_str(), "ios" | "swift")
+}
+fn dart_language(language: &str) -> bool {
+    language.trim().eq_ignore_ascii_case("dart")
+}
+
+pub fn client_resource(res: &Fields) -> Fields {
+    res.iter()
+        .filter(|(k, _)| {
+            k.as_str() == "service.instance.id"
+                || [
+                    "browser.",
+                    "os.",
+                    "device.",
+                    "user_agent.",
+                    "user.",
+                    "enduser.",
+                    "session.",
+                    "deployment.",
+                ]
+                .iter()
+                .any(|prefix| k.starts_with(prefix))
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+/// The first non-empty session.id decides: one that is not a UUID names no session.
+pub fn session_id(sets: &[&[KeyValue]]) -> Option<String> {
+    let raw = sets
+        .iter()
+        .map(|kvs| string_attr(kvs, "session.id"))
+        .find(|s| !s.is_empty())?;
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .map(|id| id.to_string())
+}
+fn exception_id(kvs: &[KeyValue]) -> Option<Uuid> {
+    Uuid::parse_str(string_attr(kvs, "traceway.exception.id"))
+        .ok()
+        .filter(|id| !id.is_nil())
+}
+
 pub struct Source<'a> {
     pub events: &'a monitor::Events,
     pub symbols_enabled: bool,
+    pub client: bool,
     pub project: &'a str,
     pub scope: &'a str,
     pub debug_ids: Option<Fields>,
     pub trace: &'a str,
     pub span: &'a str,
     pub resource: &'a Fields,
+    pub resource_raw: &'a [KeyValue],
+    pub version: &'a str,
 }
 impl Source<'_> {
-    fn stack(&self, fields: &Fields, ids: Option<&Fields>) -> String {
-        let stack = format_stack(fields);
-        let language = field(self.resource, "telemetry.sdk.language");
-        let lang = language.trim().to_ascii_lowercase();
-        if self.symbols_enabled && matches!(lang.as_str(), "ios" | "swift" | "dart") {
-            return symbols::dwarf::resolve(self.project, &stack, &lang);
+    fn language(&self) -> &str {
+        string_attr(self.resource_raw, "telemetry.sdk.language")
+    }
+    fn js(&self, stack: String, ids: Option<&Fields>) -> String {
+        if !symbols::js(self.language(), self.scope) {
+            return stack;
         }
-        if matches!(
-            language.trim().to_ascii_lowercase().as_str(),
-            "java" | "android" | "kotlin"
-        ) {
+        let canonical = symbols::canonicalize(&stack);
+        if self.symbols_enabled {
+            symbols::resolve(
+                self.project,
+                &canonical,
+                ids.or(self.debug_ids.as_ref()),
+                false,
+            )
+        } else {
+            canonical
+        }
+    }
+    fn android(&self, stack: String) -> String {
+        if self.symbols_enabled && android_language(self.language()) {
             symbols::android(
                 self.project,
-                field(self.resource, "app.debug.proguard_uuid"),
+                string_attr(self.resource_raw, "app.debug.proguard_uuid"),
                 &stack,
             )
-        } else if symbols::js(language, self.scope) {
-            symbols::resolve(self.project, &stack, ids.or(self.debug_ids.as_ref()), true)
         } else {
             stack
         }
+    }
+    fn native(&self, stack: String) -> String {
+        if !self.symbols_enabled {
+            stack
+        } else if dart_language(self.language()) {
+            symbols::dwarf::resolve(self.project, &stack, "dart")
+        } else if ios_language(self.language()) {
+            symbols::dwarf::resolve(self.project, &stack, "ios")
+        } else {
+            stack
+        }
+    }
+    fn mark_language(&self, stored: &mut Fields) {
+        let language = self.language();
+        if js_language(language) || android_language(language) {
+            stored.insert("telemetry.sdk.language".into(), language.to_owned());
+        }
+    }
+    /// A stored log record carries its exception's stack symbolicated, as the issue shows it.
+    pub fn symbolicate_record(&self, fields: &mut Fields, ids: Option<&Fields>) {
+        let Some(stack) = fields
+            .get("exception.stacktrace")
+            .filter(|s| !s.is_empty())
+            .cloned()
+        else {
+            return;
+        };
+        let stack = self.js(stack, ids);
+        let stack = if self.symbols_enabled && ios_language(self.language()) {
+            symbols::dwarf::resolve(self.project, &stack, "ios")
+        } else {
+            stack
+        };
+        fields.insert("exception.stacktrace".into(), stack);
+    }
+    // R8 retraces the stored record's type and frames together; the issue keeps its own formatted trace.
+    fn retrace_record(&self, fields: &mut Fields) -> bool {
+        let stack = field(fields, "exception.stacktrace");
+        if stack.is_empty() || !self.symbols_enabled || !android_language(self.language()) {
+            return false;
+        }
+        let mut ty = field(fields, "exception.type");
+        if ty.contains(['\r', '\n']) {
+            ty = "";
+        }
+        let text = format!("{ty}\n{stack}");
+        let retraced = self.android(text.clone());
+        if retraced == text {
+            return false;
+        }
+        let Some((line, trace)) = retraced.split_once('\n').filter(|(_, t)| !t.is_empty()) else {
+            return false;
+        };
+        let restore = !ty.is_empty() && !line.is_empty();
+        let (line, trace) = (line.to_owned(), trace.to_owned());
+        fields.insert("exception.stacktrace".into(), trace);
+        if restore {
+            fields.insert("exception.type".into(), line);
+        }
+        true
     }
     pub fn log(
         &self,
@@ -71,10 +285,18 @@ impl Source<'_> {
         ts: u64,
         event: &str,
         body: &str,
-        fields: &Fields,
+        fields: &mut Fields,
+        raw: &[KeyValue],
     ) -> Result<()> {
         let stack = match event {
-            "exception" => self.stack(fields, None),
+            "exception" => {
+                let stack = format_stack(
+                    field(fields, "exception.type"),
+                    field(fields, "exception.message"),
+                    field(fields, "exception.stacktrace"),
+                );
+                self.native(self.android(stack))
+            }
             "traceway.message" => {
                 let text = if body.is_empty() {
                     field(fields, "exception.message")
@@ -82,13 +304,22 @@ impl Source<'_> {
                     body
                 };
                 if text.is_empty() {
+                    self.retrace_record(fields);
                     return Ok(());
                 }
                 text.to_owned()
             }
-            _ => return Ok(()),
+            _ => {
+                self.retrace_record(fields);
+                return Ok(());
+            }
         };
-        let mut stored = fields.clone();
+        let mut stored = if self.client {
+            client_resource(self.resource)
+        } else {
+            Fields::new()
+        };
+        stored.extend(fields.iter().map(|(k, v)| (k.clone(), v.clone())));
         for key in [
             "event.name",
             "exception.stacktrace",
@@ -96,15 +327,34 @@ impl Source<'_> {
         ] {
             stored.remove(key);
         }
+        self.mark_language(&mut stored);
+        if self.retrace_record(fields)
+            && event == "exception"
+            && let Some(ty) = fields.get("exception.type")
+        {
+            stored.insert("exception.type".into(), ty.clone());
+        }
+        let message = event == "traceway.message";
+        let hash = fingerprint::hash(&stack, message);
+        let id = match exception_id(raw) {
+            Some(id) => id,
+            None => Uuid::new_v5(
+                &Uuid::parse_str(self.project).map_err(internal)?,
+                format!("log|{ts}|{}|{}|{hash}", self.trace, self.span).as_bytes(),
+            ),
+        };
         self.write(
             db,
             Issue {
+                id,
                 ts,
                 stack,
-                message: event == "traceway.message",
-                kind: None,
-                fields,
+                hash,
+                message,
+                kind: "",
                 stored: &stored,
+                session: session_id(&[raw, self.resource_raw]),
+                version: string_attr(self.resource_raw, "service.version"),
             },
         )
     }
@@ -116,93 +366,84 @@ impl Source<'_> {
         kind: &str,
         fields: &Fields,
     ) -> Result<()> {
-        let record = |ts, own: &Fields, ids: Option<Fields>| {
+        let mut stored = if self.client {
+            let mut out = client_resource(self.resource);
+            out.extend(fields.iter().map(|(k, v)| (k.clone(), v.clone())));
+            out.remove("traceway.exception.id");
+            out
+        } else {
+            fields.clone()
+        };
+        self.mark_language(&mut stored);
+        let record = |ts, raw: &[KeyValue]| {
+            let ty = string_attr(raw, "exception.type");
+            let message = string_attr(raw, "exception.message");
+            let stack = honeycomb(ty, message, raw).unwrap_or_else(|| {
+                let mut stack = string_attr(raw, "exception.stacktrace").to_owned();
+                if stack.is_empty() {
+                    stack = android_frames(raw).unwrap_or_default();
+                }
+                format_stack(ty, message, &stack)
+            });
+            let stack = self.native(self.android(self.js(stack, symbols::ids(raw).as_ref())));
+            let message = raw
+                .iter()
+                .find_map(|kv| match kv.value.as_ref()?.value.as_ref()? {
+                    Field::BoolValue(b) if kv.key == "traceway.is_message" => Some(*b),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let hash = fingerprint::hash(&stack, message);
             self.write(
                 db,
                 Issue {
+                    id: exception_id(raw).unwrap_or_else(Uuid::new_v4),
                     ts,
-                    stack: self.stack(own, ids.as_ref()),
-                    message: field(own, "traceway.is_message") == "true",
-                    kind: Some(kind),
-                    fields: own,
-                    stored: fields,
+                    stack,
+                    hash,
+                    message,
+                    kind,
+                    stored: &stored,
+                    session: session_id(&[raw, &span.attributes, self.resource_raw]),
+                    version: self.version,
                 },
             )
         };
         let mut found = false;
         for event in span.events.iter().filter(|e| e.name == "exception") {
             found = true;
-            record(
-                event.time_unix_nano,
-                &attrs(&event.attributes),
-                symbols::ids(&event.attributes),
-            )?;
+            record(event.time_unix_nano, &event.attributes)?;
         }
-        if !found
-            && span.attributes.iter().any(|a| {
-                matches!(
-                    a.key.as_str(),
-                    "exception.type" | "exception.message" | "exception.stacktrace"
-                )
-            })
-        {
-            let own = attrs(&span.attributes);
-            if [
-                "exception.type",
-                "exception.message",
-                "exception.stacktrace",
-            ]
-            .iter()
-            .any(|k| !field(&own, k).is_empty())
-            {
-                record(span.start_time_unix_nano, &own, None)?;
-            }
+        if !found && spans::has_exception(&span.attributes) {
+            record(span.start_time_unix_nano, &span.attributes)?;
         }
         Ok(())
     }
 
     fn write(&self, db: &telemetry::Connection, issue: Issue<'_>) -> Result<()> {
-        let Issue {
-            ts,
-            stack,
-            message,
-            kind,
-            fields,
-            stored,
-        } = issue;
-        let hash = fingerprint::hash(&stack, message);
-        let id = match Uuid::parse_str(field(fields, "traceway.exception.id")) {
-            Ok(id) => id,
-            Err(_) if kind.is_some() => Uuid::new_v4(),
-            Err(_) => Uuid::new_v5(
-                &Uuid::parse_str(self.project).map_err(internal)?,
-                format!("log|{ts}|{}|{}|{hash}", self.trace, self.span).as_bytes(),
-            ),
-        };
-        let session = [fields, stored, self.resource]
-            .iter()
-            .find_map(|f| Uuid::parse_str(field(f, "session.id")).ok())
-            .map(|v| v.to_string());
-        let recorded = if ts == 0 || ts > 4_294_967_295_000_000_000 {
+        let recorded = if issue.ts == 0 || issue.ts > 4_294_967_295_000_000_000 {
             now()
         } else {
-            otel_time(ts)
+            otel_time(issue.ts)
         };
         db.prepare_cached("INSERT INTO exceptions_v2
             (id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at,
             attributes, app_version, server_name, is_message, session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
-            .execute(telemetry::params![id.to_string(),self.project,self.trace,self.span,kind.unwrap_or_default(),hash,stack,recorded,json!(stored),field(self.resource,"service.version"),field(self.resource,"service.name"),message,session])?;
-        self.events.add(hash);
+            .execute(telemetry::params![issue.id.to_string(),self.project,self.trace,self.span,issue.kind,issue.hash,issue.stack,recorded,json!(issue.stored),issue.version,string_attr(self.resource_raw,"service.name"),issue.message,issue.session])?;
+        self.events.add(issue.hash);
         Ok(())
     }
 }
 struct Issue<'a> {
+    id: Uuid,
     ts: u64,
     stack: String,
+    hash: String,
     message: bool,
-    kind: Option<&'a str>,
-    fields: &'a Fields,
+    kind: &'a str,
     stored: &'a Fields,
+    session: Option<String>,
+    version: &'a str,
 }
 
 #[derive(Default, Deserialize)]
@@ -450,7 +691,7 @@ fn attach(app: &App, p: &str, item: &Value, response: &mut Value) {
     }
 }
 
-fn owner(app: &App, p: &str, item: &Value) -> Result<Option<Value>> {
+pub(crate) fn owner(app: &App, p: &str, item: &Value) -> Result<Option<Value>> {
     let s = |k: &str| item[k].as_str().unwrap_or_default();
     let trace = s("traceId");
     let span = s("spanId");

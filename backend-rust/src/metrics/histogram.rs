@@ -131,19 +131,23 @@ impl Histogram {
         }
     }
     pub(crate) fn percentile(&self, q: f64) -> f64 {
+        if self.count <= 0. {
+            return 0.;
+        }
         let rank = q * self.count;
         let mut seen = self.zero;
         if rank <= seen {
-            return self.min.max(0.);
+            return self.min.min(self.max).max(0.);
         }
+        let mut value = self.max;
         for (&i, &n) in &self.buckets {
-            if n > 0. && rank <= seen + n {
-                let part = (rank - seen) / n;
-                return bound(i) * (bound(i + 1) / bound(i)).powf(part);
+            if seen + n >= rank {
+                value = bound(i) * (bound(i + 1) / bound(i)).powf((rank - seen) / n);
+                break;
             }
             seen += n;
         }
-        self.max
+        value.max(self.min).min(self.max)
     }
     pub(crate) fn ratio(&self, threshold: f64) -> f64 {
         if threshold < self.min {
@@ -236,6 +240,7 @@ pub(super) fn query(
     item: &Item,
     interval: i64,
     unit: &str,
+    deadline: Instant,
 ) -> Result {
     let agg = item.aggregation.as_str();
     let unit = match agg {
@@ -277,6 +282,7 @@ pub(super) fn query(
     let mut data = BTreeMap::<String, BTreeMap<i64, Histogram>>::new();
     let mut truncated = false;
     while let Some(row) = rows.next()? {
+        timed_out(deadline)?;
         let tags: Value = row.get(1)?;
         if item
             .tag_filters
@@ -294,15 +300,11 @@ pub(super) fn query(
                 .filter(|s| !s.is_empty())
                 .unwrap_or("(empty)")
         };
-        if data.len() >= 200 && !data.contains_key(label) {
+        if data.len() >= MAX_GROUPS && !data.contains_key(label) {
             truncated = true;
             continue;
         }
-        let time = if q.whole_range {
-            q.from.timestamp()
-        } else {
-            row.get(0)?
-        };
+        let time: i64 = row.get(0)?;
         let h = Histogram {
             count: row.get(2)?,
             total: row.get(3)?,
@@ -320,7 +322,20 @@ pub(super) fn query(
         }
     }
     let mut series = BTreeMap::<String, Vec<Value>>::new();
-    for (label, points) in data {
+    for (label, mut points) in data {
+        // Like Go, a whole-range series of one bucket keeps that bucket's time; more are merged at `from`.
+        let mut merged = None;
+        if q.whole_range && points.len() > 1 {
+            let mut all = Histogram::default();
+            for h in std::mem::take(&mut points).into_values() {
+                all.merge(h)
+            }
+            merged = Some(all);
+        }
+        let points = points
+            .into_iter()
+            .map(|(t, h)| (DateTime::<Utc>::from_timestamp(t, 0), h))
+            .chain(merged.map(|h| (Some(q.from), h)));
         for (t, h) in points {
             let value = match agg {
                 "count" => h.count,
@@ -330,15 +345,12 @@ pub(super) fn query(
                 "rate" => h.count / step as f64,
                 "good_ratio" => h.ratio(item.threshold.unwrap()),
                 "" | "avg" => h.total / h.count,
-                _ => h
-                    .percentile(agg[1..].parse::<f64>().unwrap() / 100.)
-                    .max(h.min)
-                    .min(h.max),
+                _ => h.percentile(agg[1..].parse::<f64>().unwrap() / 100.),
             };
             series
                 .entry(label.clone())
                 .or_default()
-                .push(json!({"timestamp":DateTime::<Utc>::from_timestamp(t,0),"value":value}));
+                .push(json!({"timestamp":t,"value":value}));
         }
     }
     let mut res = json!({"name":item.name,"unit":unit,"series":series});
@@ -378,3 +390,28 @@ pub(crate) fn write(
     Ok(())
 }
 // Advance cumulative baselines only after the telemetry commit succeeds.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentiles_stay_within_the_observed_range() {
+        let mut h = Histogram {
+            count: 4.,
+            total: 10.,
+            min: 2.1,
+            max: 2.15,
+            buckets: BTreeMap::from([(8, 4.)]),
+            ..Default::default()
+        };
+        assert_eq!(h.percentile(0.01), 2.1);
+        assert_eq!(h.percentile(0.99), 2.15);
+        assert_eq!(Histogram::default().percentile(0.5), 0.);
+        h.zero = 4.;
+        h.count = 8.;
+        h.min = 3.;
+        h.max = 1.;
+        assert_eq!(h.percentile(0.25), 1.);
+    }
+}

@@ -150,14 +150,15 @@ impl Template {
         Ok(Self(parts))
     }
     pub fn output(&self, line: &mut Line) -> Result<String> {
+        Ok(self.try_output(line)?.unwrap_or_else(|| line.body.clone()))
+    }
+    pub fn try_output(&self, line: &mut Line) -> Result<Option<String>> {
         match self.render(line) {
             Err(e) if e.0 == 422 => {
-                line.labels
-                    .insert("__error__".into(), "TemplateFormatErr".into());
-                line.labels.insert("__error_details__".into(), e.1);
-                Ok(line.body.clone())
+                line.set_err("TemplateFormatErr", &e.1);
+                Ok(None)
             }
-            result => result,
+            result => result.map(Some),
         }
     }
     fn render(&self, line: &Line) -> Result<String> {

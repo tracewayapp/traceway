@@ -1,6 +1,8 @@
 use super::*;
 pub mod dwarf;
+mod jsstack;
 use axum::extract::{FromRequest, Multipart};
+pub use jsstack::canonicalize;
 use opentelemetry_proto::tonic::common::v1::KeyValue;
 use regex::Regex;
 use std::{
@@ -31,7 +33,103 @@ fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
     normalize(&MARKER.captures(&tail)?[1])
 }
 fn write(file: &Path, bytes: &[u8]) -> Result<()> {
-    storage::write(file, bytes).map_err(internal)
+    storage::write(file, bytes).map_err(internal)?;
+    invalidate(file);
+    Ok(())
+}
+
+// Decoded source maps shared across requests, bounded like Go's
+// SOURCEMAP_CACHE_MAX_ENTRIES / SOURCEMAP_CACHE_MAX_BYTES_MB (sized by file length).
+struct MapCache {
+    entries: HashMap<PathBuf, (Arc<sourcemap::DecodedMap>, usize, u64)>,
+    bytes: usize,
+    tick: u64,
+    max_entries: usize,
+    max_bytes: usize,
+}
+static MAPS: LazyLock<Mutex<MapCache>> = LazyLock::new(|| {
+    let positive = |key: &str, default: usize| {
+        env::var(key)
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(default)
+    };
+    Mutex::new(MapCache {
+        entries: HashMap::new(),
+        bytes: 0,
+        tick: 0,
+        max_entries: positive("SOURCEMAP_CACHE_MAX_ENTRIES", 200),
+        max_bytes: positive("SOURCEMAP_CACHE_MAX_BYTES_MB", 500).saturating_mul(1 << 20),
+    })
+});
+impl MapCache {
+    fn get(&mut self, path: &Path) -> Option<Arc<sourcemap::DecodedMap>> {
+        self.tick += 1;
+        let entry = self.entries.get_mut(path)?;
+        entry.2 = self.tick;
+        Some(entry.0.clone())
+    }
+    fn insert(&mut self, path: PathBuf, map: Arc<sourcemap::DecodedMap>, size: usize) {
+        if size > self.max_bytes {
+            return;
+        }
+        self.remove(&path);
+        self.tick += 1;
+        self.bytes += size;
+        self.entries.insert(path, (map, size, self.tick));
+        while self.entries.len() > self.max_entries || self.bytes > self.max_bytes {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.2)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.remove(&oldest);
+        }
+    }
+    fn remove(&mut self, path: &Path) {
+        if let Some((_, size, _)) = self.entries.remove(path) {
+            self.bytes -= size;
+        }
+    }
+}
+pub fn invalidate(file: &Path) {
+    if let Ok(mut cache) = MAPS.lock() {
+        cache.remove(file)
+    }
+}
+fn load_map(file: PathBuf) -> Option<Arc<sourcemap::DecodedMap>> {
+    if let Some(map) = MAPS.lock().ok()?.get(&file) {
+        return Some(map);
+    }
+    let bytes = storage::read(&file).ok()?;
+    let map = Arc::new(sourcemap::decode_slice(&bytes).ok()?);
+    MAPS.lock().ok()?.insert(file, map.clone(), bytes.len());
+    Some(map)
+}
+
+// SOURCEMAP_CACHE_TYPE=disk (Go's mmap-backed .tw cache) and SYMBOLICATOR_PARSER
+// select Go implementations; only their memory/goja defaults exist here.
+pub fn check_settings() -> anyhow::Result<()> {
+    match env::var("SOURCEMAP_CACHE_TYPE")
+        .unwrap_or_default()
+        .as_str()
+    {
+        "" | "memory" => {}
+        "disk" => eprintln!(
+            "WARNING: SOURCEMAP_CACHE_TYPE=disk is not available in this build; source maps use the memory cache (SOURCEMAP_DISK_CACHE_PATH and SOURCEMAP_DISK_CACHE_MAX_MB are ignored)"
+        ),
+        other => anyhow::bail!("unknown SOURCEMAP_CACHE_TYPE: {other}"),
+    }
+    match env::var("SYMBOLICATOR_PARSER").unwrap_or_default().as_str() {
+        "" | "goja" => Ok(()),
+        other => anyhow::bail!(
+            "symbolicator parser init failed: scopes: unknown bundle parser {other:?} (available: goja)"
+        ),
+    }
 }
 pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Response> {
     if token.is_empty() {
@@ -219,10 +317,9 @@ fn resolve_stack(
                 .and_then(|s| normalize(s));
             let alias = id.map(|id| format!("by-debug-id/{id}.js.map"));
             for candidate in alias.into_iter().chain([format!("{name}.map")]) {
-                let map = maps.entry(candidate.clone()).or_insert_with(|| {
-                    let bytes = storage::read(base.join(candidate)).ok()?;
-                    sourcemap::decode_slice(&bytes).ok()
-                });
+                let map = maps
+                    .entry(candidate.clone())
+                    .or_insert_with(|| load_map(base.join(candidate)));
                 let Some(map) = map else { continue };
                 let index = |i: usize| frame[i].parse::<u32>().ok()?.checked_sub(1);
                 if let (Some(row), Some(col)) = (index(3), index(4))
@@ -326,5 +423,39 @@ pub fn android(project: &str, build: &str, stack: &str) -> String {
         stack.into()
     } else {
         result
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn map_cache_evicts_least_recently_used_within_limits() {
+        let map = Arc::new(
+            sourcemap::decode_slice(br#"{"version":3,"sources":[],"names":[],"mappings":""}"#)
+                .unwrap(),
+        );
+        let mut cache = MapCache {
+            entries: HashMap::new(),
+            bytes: 0,
+            tick: 0,
+            max_entries: 2,
+            max_bytes: 100,
+        };
+        cache.insert("a".into(), map.clone(), 10);
+        cache.insert("b".into(), map.clone(), 10);
+        assert!(cache.get(Path::new("a")).is_some());
+        cache.insert("c".into(), map.clone(), 10);
+        assert!(cache.get(Path::new("b")).is_none());
+        assert!(cache.get(Path::new("a")).is_some());
+        cache.insert("d".into(), map.clone(), 85);
+        assert!(cache.get(Path::new("c")).is_none());
+        assert_eq!(cache.bytes, 95);
+        cache.insert("huge".into(), map.clone(), 101);
+        assert!(cache.get(Path::new("huge")).is_none());
+        cache.remove(Path::new("d"));
+        cache.remove(Path::new("a"));
+        assert_eq!((cache.entries.len(), cache.bytes), (0, 0));
     }
 }

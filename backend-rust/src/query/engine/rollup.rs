@@ -122,7 +122,7 @@ pub(super) fn resolution(e: &Expr, w: &mut Window) -> Result<(i64, Option<String
     Ok((got, note))
 }
 
-fn table(step: i64) -> &'static str {
+pub(super) fn table(step: i64) -> &'static str {
     match step {
         MINUTE => "metric_points_1m",
         HOUR => "metric_points_1h",
@@ -137,75 +137,5 @@ pub(super) fn discovery(start: i64) -> (&'static str, i64) {
         (table(step), start.div_euclid(step) * step)
     } else {
         ("metric_points", start)
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Rolled {
-    pub values: Series,
-    pub extrema: BTreeMap<Labels, Vec<(f64, f64)>>,
-}
-impl Rolled {
-    pub fn load(
-        db: &telemetry::Connection,
-        id: &str,
-        start: i64,
-        end: i64,
-        filters: &Query,
-        step: i64,
-        registry: &Registry,
-    ) -> Result<Self> {
-        let seconds = step / 1000;
-        let sql = if cfg!(feature = "pgch") {
-            format!(
-                "SELECT name,mapSort(tags) AS series,toUnixTimestamp64Milli(recorded_at) AS bucket,sumMerge(sum_val)/countMerge(count_val),minMerge(min_val),maxMerge(max_val) FROM {} WHERE project_id=? AND recorded_at BETWEEN ? AND ? GROUP BY name,series,recorded_at ORDER BY bucket LIMIT 5000001",
-                table(step)
-            )
-        } else {
-            let bucket = if cfg!(feature = "duckdb") {
-                format!("CAST(floor(epoch(recorded_at)/{seconds}) AS BIGINT)")
-            } else {
-                format!("(unixepoch(substr(recorded_at,1,19))/{seconds})")
-            };
-            format!(
-                "SELECT name,tags,{bucket}*{step} AS bucket,avg(value),min(value),max(value) FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ? GROUP BY name,tags,bucket ORDER BY bucket LIMIT 5000001"
-            )
-        };
-        let mut stmt = db.prepare(&sql)?;
-        let from = start.div_euclid(step) * step - step;
-        let mut rows = stmt.query(telemetry::params![id, timestamp(from)?, timestamp(end)?])?;
-        let mut out = Self::default();
-        let mut count = 0;
-        while let Some(row) = rows.next()? {
-            count += 1;
-            if count > 5_000_000 {
-                return Err(validation("too many samples"));
-            }
-            let name: String = row.get(0)?;
-            let mut labels: Labels =
-                serde_json::from_str(&row.get::<_, String>(1)?).map_err(internal)?;
-            if filters.iter().any(|(k, v)| labels.get(k) != Some(v)) {
-                continue;
-            }
-            // A bucket is visible only once its last sample is known.
-            let at = row.get::<_, i64>(2)? + step;
-            if at > end {
-                continue;
-            }
-            let max: f64 = row.get(5)?;
-            let value = if registry.get(&name).is_some_and(|m| m.0 == "counter") {
-                max
-            } else {
-                row.get(3)?
-            };
-            labels.retain(|_, v| !v.is_empty());
-            labels.insert("__name__".into(), name);
-            out.extrema
-                .entry(labels.clone())
-                .or_default()
-                .push((row.get(4)?, max));
-            out.values.entry(labels).or_default().push((at, value));
-        }
-        Ok(out)
     }
 }

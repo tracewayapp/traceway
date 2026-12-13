@@ -164,6 +164,19 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
         _ => return Err(err(404, "")),
     };
     let mut user = if existing { c.user()?.id } else { 0 };
+    let signup = if c.method == "POST" && !existing {
+        let req: Value = parse(&c.body)?;
+        if !req["name"].as_str().is_some_and(|s| !s.is_empty())
+            || !req["password"]
+                .as_str()
+                .is_some_and(|s| s.chars().count() >= 8)
+        {
+            return Err(invalid());
+        }
+        req
+    } else {
+        Value::Null
+    };
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let (email, verified) = if existing {
@@ -221,14 +234,13 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
         }
     } else {
         if exists {
-            return Err(err(409, "Email already exists"));
+            return Err(err(
+                409,
+                "User already exists. Please log in and accept the invitation.",
+            ));
         }
-        let req = parse(&c.body)?;
-        let name = field(&req, "name");
-        if name.is_empty() {
-            return Err(invalid());
-        }
-        let hash = password(&req)?;
+        let name = field(&signup, "name");
+        let hash = password(&signup)?;
         user=tx.query_row("INSERT INTO users(name,email,password,created_at,email_verified_at) VALUES(?,?,?,?,?) RETURNING id",params![name,recipient,hash,now(),now()],|r|r.get(0))?;
     }
     let org = v["organizationId"].as_i64().ok_or_else(invalid)?;

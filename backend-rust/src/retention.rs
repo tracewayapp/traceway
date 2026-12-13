@@ -13,36 +13,37 @@ fn days(key: &str) -> i64 {
         .unwrap_or(30)
 }
 
-fn accounts(app: &App) -> Result<()> {
+fn accounts(app: &App) -> Result<bool> {
     let now = Utc::now();
     let cutoff = |days| stamp(now - chrono::Duration::days(days));
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    let mut deleted = 0;
     for table in [
         "device_authorizations",
         "authorization_codes",
         "oauth_sessions",
         "setup_tokens",
     ] {
-        tx.execute(
+        deleted += tx.execute(
             &format!("DELETE FROM {table} WHERE expires_at < ?"),
             [cutoff(0)],
         )?;
     }
-    tx.execute(
+    deleted += tx.execute(
         "DELETE FROM personal_access_tokens WHERE revoked=true OR expires_at < ?",
         [cutoff(0)],
     )?;
-    tx.execute("DELETE FROM refresh_tokens WHERE revoked=true OR expires_at < ? OR (used=true AND used_at < ?)",params![cutoff(0),cutoff(30)])?;
-    tx.execute("DELETE FROM oauth_clients WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM refresh_tokens WHERE refresh_tokens.client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM authorization_codes WHERE authorization_codes.client_id=oauth_clients.id)",[cutoff(30)])?;
-    tx.execute("DELETE FROM setup_plans WHERE (status <> 'pending' AND decided_at < ?) OR (status = 'pending' AND created_at < ?)",params![cutoff(7),cutoff(1)])?;
-    tx.execute(
+    deleted += tx.execute("DELETE FROM refresh_tokens WHERE revoked=true OR expires_at < ? OR (used=true AND used_at < ?)",params![cutoff(0),cutoff(30)])?;
+    deleted += tx.execute("DELETE FROM oauth_clients WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM refresh_tokens WHERE refresh_tokens.client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM authorization_codes WHERE authorization_codes.client_id=oauth_clients.id)",[cutoff(30)])?;
+    deleted += tx.execute("DELETE FROM setup_plans WHERE (status <> 'pending' AND decided_at < ?) OR (status = 'pending' AND created_at < ?)",params![cutoff(7),cutoff(1)])?;
+    deleted += tx.execute(
         "DELETE FROM agent_write_events WHERE created_at < ?",
         [cutoff(90)],
     )?;
-    tx.execute("DELETE FROM notification_outbox WHERE (status IN ('sent','cancelled') AND created_at < ?) OR (status='failed' AND created_at < ?)",params![cutoff(7),cutoff(30)])?;
+    deleted += tx.execute("DELETE FROM notification_outbox WHERE (status IN ('sent','cancelled') AND created_at < ?) OR (status='failed' AND created_at < ?)",params![cutoff(7),cutoff(30)])?;
     tx.commit()?;
-    Ok(())
+    Ok(deleted > 0)
 }
 
 fn clean(path: &Path, cutoff: SystemTime) -> std::io::Result<()> {
@@ -66,6 +67,33 @@ fn clean(path: &Path, cutoff: SystemTime) -> std::io::Result<()> {
     }
     Ok(())
 }
+// Go's filepath.Clean: ".." removes the component before it, without touching the disk.
+fn lexical_clean(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+// The cleanup deletes every old file below the directory, so it must never be
+// the filesystem root or a top-level directory.
+fn is_safe_storage_subdir(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .components()
+            .filter(|c| matches!(c, std::path::Component::Normal(_)))
+            .count()
+            >= 2
+}
+
 fn files() {
     if env::var("STORAGE_TYPE").is_ok_and(|s| !matches!(s.as_str(), "" | "local")) {
         return;
@@ -74,12 +102,9 @@ fn files() {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or("storage".into());
-    let Ok(root) = fs::canonicalize(root) else {
+    let Ok(root) = std::path::absolute(root) else {
         return;
     };
-    if root.parent().is_none() {
-        return;
-    }
     for (name, key) in [
         ("recordings", "SESSION_RECORDING_RETENTION_DAYS"),
         ("synthetics", "SYNTHETICS_SCREENSHOT_RETENTION_DAYS"),
@@ -89,7 +114,13 @@ fn files() {
             continue;
         }
         let age = days(key) as u64;
-        let path = root.join(name);
+        let path = lexical_clean(&root.join(name));
+        if !is_safe_storage_subdir(&path) {
+            eprintln!(
+                "retention: refusing to clean shallow {name} dir {path:?}, set STORAGE_PATH to a dedicated directory"
+            );
+            continue;
+        }
         if age > 0
             && path.symlink_metadata().is_ok_and(|m| m.is_dir())
             && let Some(cutoff) =
@@ -108,7 +139,11 @@ fn cap_logs(app: &App) -> Result<()> {
         .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|n| *n > 0)
     {
-        app.store()?.execute("DELETE FROM log_records WHERE timestamp < (SELECT timestamp FROM log_records ORDER BY timestamp DESC LIMIT 1 OFFSET ?)",[n-1])?;
+        monitoring::task("retention.log_cap", |t| {
+            let result = app.store().and_then(|db| Ok(db.execute("DELETE FROM log_records WHERE timestamp < (SELECT timestamp FROM log_records ORDER BY timestamp DESC LIMIT 1 OFFSET ?)",[n-1])?>0));
+            t.outcome(&result);
+            result
+        })?;
     }
     Ok(())
 }
@@ -227,29 +262,66 @@ fn compact(app: &App) -> Result<bool> {
     Ok(true)
 }
 
-pub fn start(app: &Arc<App>) {
+fn every(app: &Arc<App>, period: Duration, work: fn(&App)) {
     let weak = Arc::downgrade(app);
     std::thread::spawn(move || {
-        for tick in 0u64.. {
+        loop {
             let Some(app) = weak.upgrade() else { break };
-            if tick % 1440 == 0
-                && let Err(e) = accounts(&app)
-            {
-                eprintln!("account retention failed: {e:?}")
-            }
-            if tick % 60 == 0 {
-                files();
-                #[cfg(not(feature = "pgch"))]
-                if let Err(e) = prune(&app) {
-                    eprintln!("telemetry retention failed: {e:?}")
-                }
-            }
-            #[cfg(not(feature = "pgch"))]
-            if let Err(e) = cap_logs(&app) {
-                eprintln!("log cap failed: {e:?}")
-            }
+            work(&app);
             drop(app);
-            std::thread::sleep(Duration::from_secs(60));
+            std::thread::sleep(period);
         }
     });
+}
+
+// Each pass has its own schedule, so a slow hourly prune never delays the log cap.
+pub fn start(app: &Arc<App>) {
+    every(app, Duration::from_secs(86400), |app| {
+        if let Err(e) = monitoring::task("retention.auth_tokens", |t| {
+            let result = accounts(app);
+            t.outcome(&result);
+            result
+        }) {
+            eprintln!("account retention failed: {e:?}")
+        }
+    });
+    every(app, Duration::from_secs(3600), |_| files());
+    #[cfg(not(feature = "pgch"))]
+    every(app, Duration::from_secs(3600), |app| {
+        if let Err(e) = monitoring::task("retention.telemetry", |t| {
+            let result = prune(app);
+            if let Err(e) = &result {
+                t.fail(e)
+            }
+            result
+        }) {
+            eprintln!("telemetry retention failed: {e:?}")
+        }
+    });
+    #[cfg(not(feature = "pgch"))]
+    every(app, Duration::from_secs(60), |app| {
+        if let Err(e) = cap_logs(app) {
+            eprintln!("log cap failed: {e:?}")
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_cleanup_refuses_shallow_directories() {
+        let safe = |p: &str| is_safe_storage_subdir(&lexical_clean(Path::new(p)));
+        assert!(!safe("/recordings"));
+        assert!(!safe("/tmp/../recordings"));
+        assert!(!safe("/"));
+        assert!(!safe("recordings/x"));
+        assert!(safe("/srv/recordings"));
+        assert!(safe("/srv/./storage/../storage/recordings"));
+        assert_eq!(
+            lexical_clean(Path::new("/a/b/../c/./d")),
+            Path::new("/a/c/d")
+        );
+    }
 }

@@ -226,6 +226,71 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.c.call("GET","endpoints/slow?endpoint=GET%20%2Forders",scoped=True),
                          {"offsetMs":200,"reason":"batch"})
 
+    def test_oncall(self):
+        from server import PAGE, WINDOW
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        for edit in (True, False):
+            self.login(write=edit)
+            self.cli("projects", "use", self.c.project, write=edit)
+
+        def run(resource, action, *args, body=None, edit=False):
+            opts = []
+            if resource in ("teams", "schedules", "escalation-policies") or action == "now":
+                opts.extend(["--organization", str(self.org)])
+            if body is not None:
+                opts.extend(["--file", "-"])
+            if edit:
+                opts.append("--yes")
+            return self.cli(resource, action, *args, *opts, write=edit,
+                            stdin=json.dumps(body) if body is not None else "")
+
+        def change(*args, **kwargs):
+            return run(*args, **kwargs, edit=True)
+
+        def create_and_rename(resource, name, **spec):
+            change(resource, "create", body=dict(name="Initial", **spec))
+            change(resource, "update", "1", body=dict(name=name, **spec))
+
+        create_and_rename("teams", "SRE")
+        change("teams", "set-members", "1", body=dict(userIds=[1]))
+        change("teams", "set-projects", "1", body=dict(projectIds=[self.c.project]))
+        self.assertEqual(run("teams", "list")["teams"][0]["name"], "SRE")
+        layer = dict(name="Day", rotationType="daily", rotationStart="2024-01-01",
+                     handoffTime="09:00", userIds=[1])
+        create_and_rename("schedules", "Primary", teamId=1, timezone="UTC", definition=dict(layers=[layer]))
+        self.assertEqual(run("schedules", "list")["schedules"][0]["name"], "Primary")
+        self.assertEqual(run("schedules", "show", "1")["schedule"]["timezone"], "UTC")
+        change("schedules", "create-override", "1", body=dict(
+            userId=1, startAt="2026-03-08T14:00:00Z", endAt="2026-03-08T16:00:00Z"))
+        timeline = run("schedules", "timeline", "1", "--from", "2026-03-08T00:00:00Z",
+                       "--to", "2026-03-09T00:00:00Z")
+        self.assertTrue(any(shift["isOverride"] for shift in timeline["final"]))
+        change("schedules", "delete-override", "1", "1")
+        self.assertEqual(run("schedules", "show", "1")["overrides"], [])
+        self.assertEqual(run("oncall", "current")["oncall"][0]["userId"], 1)
+        self.assertTrue(run("oncall", "now"))
+        create_and_rename("escalation-policies", "Critical", definition=dict(
+            steps=[dict(delayMinutes=2, targets=[dict(type="schedule", id=1)])]))
+        self.assertEqual(run("escalation-policies", "list")["policies"][0]["name"], "Critical")
+        change("contact-methods", "create", body=dict(methodType="email", config=dict(email="owner@example.com")))
+        change("contact-methods", "update", "1", body=dict(enabled=True))
+        self.assertTrue(run("contact-methods", "list")["methods"][0]["enabled"])
+        chains = dict(high=[dict(contactMethodId=1, delayMinutes=0)], low=[])
+        change("notification-chains", "replace", body=chains)
+        self.assertEqual(run("notification-chains", "show")["high"], [dict(chains["high"][0], id=1)])
+        change("notification-chains", "replace", body=dict(high=[], low=[]))
+        change("contact-methods", "delete", "1")
+        self.assertEqual(run("notification-history", "list", body=PAGE)["data"], [])
+        sli = dict(sliKind="endpoint", sliConfig=dict(good="availability"))
+        self.assertEqual(run("slos", "preview", body=sli)["total"], 0)
+        create_and_rename("slos", "API", targetPercent=95, windowDays=7, **sli)
+        self.assertEqual(run("slos", "show", "1")["slo"]["name"], "API")
+        self.assertEqual(run("slos", "series", "1", body=dict(WINDOW, intervalMinutes=1))["buckets"], [])
+        for resource, key in (("slos", "slos"), ("escalation-policies", "policies"),
+                              ("schedules", "schedules"), ("teams", "teams")):
+            change(resource, "delete", "1")
+            self.assertEqual(run(resource, "list")[key], [])
+
     def test_operations(self):
         check = {"name":"API","checkType":"http","config":{"url":"http://127.0.0.1:1/"},
                  "enabled":False,"intervalSeconds":60,"timeoutSeconds":1,"failureThreshold":1}

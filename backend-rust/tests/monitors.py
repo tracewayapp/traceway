@@ -81,6 +81,17 @@ class Monitors(unittest.TestCase):
         with self.assertRaises(queue.Empty):
             self.target.messages.get(timeout=.25)
 
+    def test_list_order(self):
+        for name in ("Zulu","Alpha","Bravo"):
+            channel=self.api("notification-channels",dict(name=name,channelType="webhook",config=dict(url=self.url)),201)
+            self.api("notification-rules",dict(name=name,channelId=channel["id"],ruleType="check_down",config={},severity="critical"),201)
+            self.api(self.path,dict(self.check,name=name,enabled=False),201)
+        for key in ("channels","rules"):
+            rows=self.api("notification-"+key)[key]
+            self.assertEqual([r["name"] for r in rows],["Bravo","Alpha","Zulu"])
+        self.assertEqual([r["channelName"] for r in rows],["Bravo","Alpha","Zulu"])
+        self.assertEqual([r["name"] for r in self.api(self.path)["checks"]],["Alpha","Bravo","Zulu"])
+
     def test_incident(self):
         channel = dict(name="Sink",channelType="webhook",config=dict(url=self.url,secret="fixture"))
         ch = self.api("notification-channels",channel,201)

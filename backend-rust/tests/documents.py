@@ -85,12 +85,16 @@ class Documents(unittest.TestCase):
         starred, = f("GET", d+"/starred")
         sid = starred["id"]
         f("PUT", f"starred-widgets/{sid}", dict(colSpan=2, size="lg"))
+        stale=f("PUT","starred-widgets/reorder",dict(ids=[sid,sid]),422)
+        self.assertEqual(stale["error"],"The widget list is out of date. Please refresh and try again.")
         f("PUT", "starred-widgets/reorder", dict(ids=[sid]))
         self.assertEqual(f("GET", d+"/starred")[0]["homeColSpan"], 2)
         f("DELETE", w+"/"+b)
         self.assertEqual(f("GET", d+"/starred"), [])
         copy = f("POST", p+"/copy", dict(name="Copy",applyToProjectIds=[self.c.project]), 201)
         ids = [copy["id"], item["id"], original["id"]]
+        stale=f("PUT",d+"/reorder",dict(dashboardIds=ids+ids),422)
+        self.assertEqual(stale["error"],"The dashboard list is out of date. Please refresh and try again.")
         f("PUT", d+"/reorder", dict(dashboardIds=ids))
         self.assertEqual([x["id"] for x in f("GET", d)["dashboards"]], ids)
         f("DELETE", p+"/apply/"+self.c.project)

@@ -625,7 +625,11 @@ fn reject_unread(error: Error) -> Response {
 
 // A client may still be sending when admission expires. Drain small uploads a
 // frame at a time so the SDK can read Retry-After without holding an ingest slot.
-async fn reject_busy(mut body: axum::body::Body, error: Error) -> Response {
+async fn reject_busy(body: axum::body::Body, error: Error) -> Response {
+    drain_or_close(body, error.into_response()).await
+}
+
+async fn drain_or_close(mut body: axum::body::Body, mut response: Response) -> Response {
     use axum::body::HttpBody;
     use std::{future::poll_fn, pin::Pin};
     if body
@@ -645,10 +649,13 @@ async fn reject_busy(mut body: axum::body::Body, error: Error) -> Response {
             .await
             .unwrap_or(false)
         {
-            return error.into_response();
+            return response;
         }
     }
-    reject_unread(error)
+    response
+        .headers_mut()
+        .insert("connection", "close".parse().unwrap());
+    response
 }
 
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
@@ -894,7 +901,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     };
     if let Some(policy) = auth::policy(&call) {
         let app = app.clone();
-        call = tokio::task::spawn_blocking(move || {
+        call = match tokio::task::spawn_blocking(move || {
             if let Err(e) = auth::guard(&app, &mut call, policy) {
                 call.record(&app, e.0);
                 return Err(e);
@@ -902,7 +909,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             Ok(call)
         })
         .await
-        .map_err(internal)??;
+        .map_err(internal)?
+        {
+            Ok(c) => c,
+            Err(e) => {
+                let response = error_response(query::route(path).map(|(_, log, _)| log), e);
+                return Ok(drain_or_close(body, response).await);
+            }
+        };
     }
     call.body = match body::read(body, path, max, ingest).await {
         Ok(bytes) => bytes,
@@ -940,6 +954,35 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     })
     .await
     .map_err(internal)?
+}
+
+fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
+    if protocol.is_some() && e.1.is_empty() {
+        e.1 = StatusCode::from_u16(e.0)
+            .ok()
+            .and_then(|s| s.canonical_reason())
+            .unwrap_or_default()
+            .into();
+    }
+    match protocol {
+        Some(false) => {
+            let kind = match e.0 {
+                400 => "bad_data",
+                401 => "unauthorized",
+                403 => "forbidden",
+                422 => "execution",
+                503 => "timeout",
+                _ => "internal",
+            };
+            (
+                StatusCode::from_u16(e.0).unwrap(),
+                Json(json!({"status":"error","errorType":kind,"error":e.1})),
+            )
+                .into_response()
+        }
+        Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
+        None => e.into_response(),
+    }
 }
 
 async fn handle(
@@ -983,34 +1026,7 @@ async fn handle(
     let client = app.proxies.client(peer.ip(), req.headers());
     let mut res = process(app.clone(), client, req)
         .await
-        .unwrap_or_else(|mut e| {
-            if protocol.is_some() && e.1.is_empty() {
-                e.1 = StatusCode::from_u16(e.0)
-                    .ok()
-                    .and_then(|s| s.canonical_reason())
-                    .unwrap_or_default()
-                    .into();
-            }
-            match protocol {
-                Some(false) => {
-                    let kind = match e.0 {
-                        400 => "bad_data",
-                        401 => "unauthorized",
-                        403 => "forbidden",
-                        422 => "execution",
-                        503 => "timeout",
-                        _ => "internal",
-                    };
-                    (
-                        StatusCode::from_u16(e.0).unwrap(),
-                        Json(json!({"status":"error","errorType":kind,"error":e.1})),
-                    )
-                        .into_response()
-                }
-                Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
-                None => e.into_response(),
-            }
-        });
+        .unwrap_or_else(|e| error_response(protocol, e));
     if let (Some(s), Some(r)) = (span, &app.reporter) {
         r.record(s, &res);
     }

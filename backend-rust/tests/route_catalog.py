@@ -7,6 +7,13 @@ ROOT = Path(__file__).resolve().parents[2]
 LOKI = "c0f5c3392"
 
 
+def reference(source):
+    result = subprocess.run(["git","show",LOKI+":"+source],cwd=ROOT,text=True,capture_output=True)
+    if result.returncode:
+        return Path(__file__).with_name("loki_go.txt").read_text()
+    return result.stdout
+
+
 def arguments(raw):
     return [s.strip() for s in re.split(r",\s*(?![^()]*\))", raw)]
 
@@ -33,7 +40,7 @@ def controllers(source):
 def entries():
     source = "backend/app/controllers/routes.go"
     yield from controllers((ROOT/source).read_text())
-    extra = subprocess.check_output(["git","show",LOKI+":"+source],cwd=ROOT,text=True)
+    extra = reference(source)
     for route in controllers(extra):
         if " /api/loki/" in route[0]:
             yield route
@@ -57,4 +64,4 @@ def entries():
 
 if __name__=="__main__":
     for route,handler,chain in entries():
-        print(f'- [ ] `{route}` · {handler} · {", ".join(chain)}')
+        print((f'- [ ] `{route}` · {handler} · {", ".join(chain)}').rstrip(" ·"))

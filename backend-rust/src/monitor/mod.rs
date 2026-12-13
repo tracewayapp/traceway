@@ -98,20 +98,27 @@ fn one(db: &Connection, base: &str, project: &str, id: i64) -> Result {
     .ok_or(err(404, "Not found"))
 }
 pub(crate) fn list(db: &Connection, base: &str, project: &str) -> Result {
-    let mut stmt = db.prepare(&format!(
-        "SELECT * FROM {} WHERE project_id=? ORDER BY id",
-        table(base)
-    ))?;
-    let mut items = stmt
-        .query_map([project], |r| row(r, base))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if base == RULES {
-        for rule in &mut items {
-            let channel = one(db, CHANNELS, project, rule["channelId"].as_i64().unwrap())?;
-            rule["channelType"] = channel["channelType"].clone();
-            rule["channelName"] = channel["name"].clone();
+    let sql = match base {
+        CHECKS => "SELECT * FROM synthetic_checks WHERE project_id=? ORDER BY name,id",
+        RULES => {
+            "SELECT r.*,c.name AS channel_name,c.channel_type FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id WHERE r.project_id=? ORDER BY r.created_at DESC,r.id DESC"
         }
-    }
+        CHANNELS => {
+            "SELECT * FROM notification_channels WHERE project_id=? ORDER BY created_at DESC,id DESC"
+        }
+        _ => return Err(invalid()),
+    };
+    let mut stmt = db.prepare(sql)?;
+    let items = stmt
+        .query_map([project], |r| {
+            let mut item = row(r, base)?;
+            if base == RULES {
+                item["channelType"] = json!(r.get::<_, String>("channel_type")?);
+                item["channelName"] = json!(r.get::<_, String>("channel_name")?);
+            }
+            Ok(item)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let key = match base {
         CHECKS => "checks",
         RULES => "rules",

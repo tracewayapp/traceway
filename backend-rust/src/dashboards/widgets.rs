@@ -151,12 +151,25 @@ pub(super) fn home(db: &Connection, c: &Call, p: &Project, id: &str) -> Result {
         if ids.is_empty() {
             return Err(invalid());
         }
+        let (select, label) = if key == "ids" {
+            (
+                "SELECT s.id FROM starred_dashboard_widgets s JOIN project_dashboards pd ON pd.dashboard_id=s.dashboard_id AND pd.project_id=s.project_id WHERE s.project_id=?",
+                "widget",
+            )
+        } else {
+            (
+                "SELECT dashboard_id FROM project_dashboards WHERE project_id=?",
+                "dashboard",
+            )
+        };
         let mut existing = db
-            .prepare(&format!("SELECT {column} FROM {table} WHERE project_id=?"))?
+            .prepare(select)?
             .query_map([&p.id], |r| r.get(0))?
             .collect::<rusqlite::Result<HashSet<i64>>>()?;
         if ids.len() != existing.len() || !ids.iter().all(|i| existing.remove(i)) {
-            return Err(validation("Include every id exactly once."));
+            return Err(validation(&format!(
+                "The {label} list is out of date. Please refresh and try again."
+            )));
         }
         for (pos, i) in ids.iter().enumerate() {
             db.execute(

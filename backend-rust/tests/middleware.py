@@ -4,10 +4,9 @@ import collections
 import json
 import os
 import re
-import subprocess
 import sqlite3
 from contextlib import closing
-from route_catalog import entries, ROOT, LOKI
+from route_catalog import entries, ROOT, reference
 from server import fresh, AT, REGISTRATION, iso
 
 ABSENT = "00000000-0000-4000-8000-000000000001"
@@ -21,7 +20,7 @@ def permissions():
     pattern = r'"([^"]+)":\s+agent(Read|Write),'
     routes = dict(re.findall(pattern,(ROOT/path).read_text()))
     if os.getenv("LOKI"):
-        extra = subprocess.check_output(["git","show",LOKI+":"+path],cwd=ROOT,text=True)
+        extra = reference(path)
         routes.update((k,v) for k,v in re.findall(pattern,extra) if "/api/loki/" in k)
     return routes
 

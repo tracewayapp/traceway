@@ -42,6 +42,7 @@ func AlertingOperations() []AlertingOperation {
 		{"channels", "project", "/api/notification-channels"}, {"alerts", "project", "/api/notification-rules"},
 		{"teams", "organization", "/api/organizations/{organizationId}/teams"}, {"schedules", "organization", "/api/organizations/{organizationId}/schedules"},
 		{"escalation-policies", "organization", "/api/organizations/{organizationId}/escalation-policies"}, {"contact-methods", "user", "/api/contact-methods"},
+		{"status-pages", "organization", "/api/organizations/{organizationId}/status-pages"},
 	} {
 		add(r.resource, "list", r.scope, http.MethodGet, r.path, false, true)
 		add(r.resource, "create", r.scope, http.MethodPost, r.path, true, false)
@@ -195,6 +196,13 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 			fields = "fromDate toDate intervalMinutes"
 			required = "fromDate toDate"
 		}
+	case "status-pages":
+		fields = "name slug isPublic checkIds description customDomain"
+		required = "name slug checkIds"
+		if action == "update" {
+			fields += " expectedUpdatedAt"
+			required += " expectedUpdatedAt"
+		}
 	}
 	for k := range obj {
 		if !strings.Contains(" "+fields+" ", " "+k+" ") {
@@ -209,7 +217,7 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 
 	for k, raw := range obj {
 		switch k {
-		case "name", "checkType", "channelType", "ruleType", "methodType", "timezone", "code", "description", "severity", "startAt", "endAt", "search", "fromDate", "toDate", "sliKind":
+		case "name", "checkType", "channelType", "ruleType", "methodType", "timezone", "code", "description", "severity", "startAt", "endAt", "search", "fromDate", "toDate", "sliKind", "slug", "customDomain":
 			var value string
 			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil {
 				return fmt.Errorf("%s must be a string", k)
@@ -219,7 +227,7 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 					return fmt.Errorf("code must contain exactly six ASCII digits")
 				}
 			}
-			if k != "description" && k != "search" && k != "severity" && k != "fromDate" && k != "toDate" && strings.TrimSpace(value) == "" {
+			if k != "description" && k != "search" && k != "severity" && k != "fromDate" && k != "toDate" && k != "customDomain" && strings.TrimSpace(value) == "" {
 				return fmt.Errorf("%s must not be empty", k)
 			}
 		case "config", "definition", "sliConfig":
@@ -259,10 +267,27 @@ func validateAlertingBody(resource, action string, body json.RawMessage) error {
 			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil || value < 1 {
 				return fmt.Errorf("intervalMinutes must be a positive integer")
 			}
-		case "enabled":
+		case "enabled", "isPublic":
 			var value bool
 			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil {
-				return fmt.Errorf("enabled must be a boolean")
+				return fmt.Errorf("%s must be a boolean", k)
+			}
+		case "expectedUpdatedAt":
+			var revision time.Time
+			if err := json.Unmarshal(raw, &revision); err != nil {
+				return fmt.Errorf("expectedUpdatedAt must be an RFC3339 timestamp from the status page list")
+			}
+		case "checkIds":
+			// The server stores at most 50 monitors per page and answers
+			// 422 for more, so refuse the same range before the request.
+			var value []int
+			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil || len(value) == 0 || len(value) > 50 {
+				return fmt.Errorf("%s must be an array of 1 to 50 monitor IDs", k)
+			}
+			for _, id := range value {
+				if id < 1 {
+					return fmt.Errorf("%s must contain positive monitor IDs", k)
+				}
 			}
 		case "userIds", "memberUserIds":
 			var value []int

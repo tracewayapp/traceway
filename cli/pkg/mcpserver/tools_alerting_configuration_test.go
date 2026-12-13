@@ -37,16 +37,28 @@ func TestAlertingMCPValidationAndWire(t *testing.T) {
 	if res.IsError || path != "POST /api/organizations/7/teams" || body["name"] != "Ops" {
 		t.Fatalf("wire %s %v: %s", path, body, resultText(t, res))
 	}
-	for name, args := range map[string]map[string]any{
-		"create_team":                 {"data": map[string]any{"name": "Ops"}},
-		"create_notification_channel": {"data": map[string]any{"name": 123}},
-		"set_user_notification_rules": {"data": map[string]any{"high": []any{}}},
-		"delete_oncall_override":      {"organization_id": 7, "id": 1},
-		"verify_contact_method":       {"id": 1, "data": map[string]any{"code": "not-a-code"}},
+	res = callTool(t, cs, "create_status_page", map[string]any{"organization_id": 7, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "isPublic": true, "checkIds": []any{3}}})
+	if res.IsError || path != "POST /api/organizations/7/status-pages" || body["slug"] != "acme-status" {
+		t.Fatalf("status page wire %s %v: %s", path, body, resultText(t, res))
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"create_team", map[string]any{"data": map[string]any{"name": "Ops"}}},
+		{"create_notification_channel", map[string]any{"data": map[string]any{"name": 123}}},
+		{"set_user_notification_rules", map[string]any{"data": map[string]any{"high": []any{}}}},
+		{"delete_oncall_override", map[string]any{"organization_id": 7, "id": 1}},
+		{"verify_contact_method", map[string]any{"id": 1, "data": map[string]any{"code": "not-a-code"}}},
+		{"create_status_page", map[string]any{"organization_id": 7, "data": map[string]any{"name": "Acme status", "slug": "acme-status"}}},
+		{"create_status_page", map[string]any{"organization_id": 7, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "checkIds": []any{}}}},
+		{"update_status_page", map[string]any{"organization_id": 7, "id": 3, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "checkIds": []any{3}}}},
+		{"update_status_page", map[string]any{"organization_id": 7, "id": 3, "data": map[string]any{"name": "Acme status", "slug": "acme-status", "checkIds": []any{3}, "isPublic": "yes", "expectedUpdatedAt": "2026-01-01T00:00:00Z"}}},
+		{"delete_status_page", map[string]any{"organization_id": 7, "data": map[string]any{"name": "not a body"}}},
 	} {
-		res := callTool(t, cs, name, args)
-		if !res.IsError || calls != 4 {
-			t.Fatalf("invalid %s: %s calls=%d", name, resultText(t, res), calls)
+		res := callTool(t, cs, tc.name, tc.args)
+		if !res.IsError || calls != 5 {
+			t.Fatalf("invalid %s: %s calls=%d", tc.name, resultText(t, res), calls)
 		}
 	}
 }

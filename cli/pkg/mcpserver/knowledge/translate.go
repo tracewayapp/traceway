@@ -81,6 +81,7 @@ var Commands = []Command{
 	alerting("oncall now", "get_oncall_now", false),
 	alerting("oncall current", "get_current_oncall", false),
 	alerting("organization-members list", "list_organization_members", false),
+	alerting("status-pages list", "list_status_pages", false),
 
 	{Path: "exceptions archive", Tool: "archive_exceptions", Args: []string{"hashes..."}, Write: true},
 	{Path: "exceptions unarchive", Tool: "unarchive_exceptions", Args: []string{"hashes..."}, Write: true},
@@ -107,6 +108,9 @@ var Commands = []Command{
 	alerting("slos create", "create_slo", true),
 	alerting("slos update", "update_slo", true, "id"),
 	alerting("slos delete", "delete_slo", true, "id"),
+	alerting("status-pages create", "create_status_page", true),
+	alerting("status-pages update", "update_status_page", true, "id"),
+	alerting("status-pages delete", "delete_status_page", true, "id"),
 	alerting("channels create", "create_notification_channel", true),
 	alerting("channels update", "update_notification_channel", true, "id"),
 	alerting("channels delete", "delete_notification_channel", true, "id"),
@@ -141,6 +145,7 @@ var Commands = []Command{
 	{Path: "slos validate", Offline: true}, {Path: "channels validate", Offline: true}, {Path: "alerts validate", Offline: true},
 	{Path: "teams validate", Offline: true}, {Path: "schedules validate", Offline: true}, {Path: "escalation-policies validate", Offline: true},
 	{Path: "contact-methods validate", Offline: true}, {Path: "notification-chains validate", Offline: true},
+	{Path: "status-pages validate", Offline: true},
 }
 
 // Flags every command shares. A value of "" means the flag only shapes CLI

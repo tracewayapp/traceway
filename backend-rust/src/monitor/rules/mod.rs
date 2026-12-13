@@ -140,7 +140,8 @@ impl Rule {
     }
     fn enqueue(&self, db: &Connection, msg: &Value) -> Result<()> {
         if self.adapter == "escalation" {
-            return paging::trigger(db, &self.project, self.id, &self.config, msg);
+            paging::trigger(db, &self.project, self.id, &self.config, msg)?;
+            return Ok(());
         }
         db.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![self.adapter,self.config,msg,now(),self.id,self.project,self.channel])?;
         Ok(())

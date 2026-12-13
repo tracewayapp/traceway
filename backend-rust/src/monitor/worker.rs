@@ -467,7 +467,7 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
         old
     };
     tx.execute("UPDATE synthetic_checks SET last_run_at=?1,consecutive_failures=?2,last_state_change_at=CASE WHEN current_status!=?3 THEN ?1 ELSE last_state_change_at END,current_status=?3 WHERE id=?4",params![at,failures,new,id])?;
-    if old != new && (new == "down" || old == "down") {
+    let history = if old != new && (new == "down" || old == "down") {
         let incident = if new == "down" {
             tx.execute("INSERT INTO check_incidents(project_id,check_id,started_at,error_message) VALUES(?,?,?,?)",params![project,id,at,err])?;
             Some(tx.last_insert_rowid())
@@ -480,10 +480,17 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
                 params![incident, if ok { "resolved" } else { "investigating" }, at],
             )?;
         }
-        delivery::queue(&tx, &check, &app.url, failures, err)?;
-    }
+        delivery::queue(&tx, &check, &app.url, failures, err)?
+    } else {
+        Vec::new()
+    };
     tx.commit()?;
     drop(db);
+    for item in history {
+        if let Err(e) = item.record(app, project) {
+            eprintln!("Failed to record monitor notification history: {e:?}");
+        }
+    }
     app.health
         .executed
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

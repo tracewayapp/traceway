@@ -25,6 +25,12 @@ class Runner(unittest.TestCase):
         self.c.call("POST",self.base,self.check,scoped=True,status=422)
 
     def test_delete_down(self):
+        self.down(False)
+
+    def test_snoozed_recovery(self):
+        self.down(True)
+
+    def down(self,recover):
         c=self.c=self.enterContext(fresh(SYNTHETICS_RUNNER_SECRET=self.secret,SYNTHETICS_BROWSER_MODE="remote",
                                          HEALTH_DEEP_TOKEN="test-operator-key"))
         org=c.register()["organizations"][0]["id"]
@@ -33,7 +39,7 @@ class Runner(unittest.TestCase):
         policy=create(f"organizations/{org}/escalation-policies",name="Primary",definition=dict(
             steps=[dict(delayMinutes=2,targets=[dict(type="user",id=1)])],repeatCount=1))
         channel=create("notification-channels",name="Page",channelType="escalation",config=dict(policyId=policy))
-        create("notification-rules",name="Uptime",channelId=channel,ruleType="check_down",config={},severity="critical")
+        rule=create("notification-rules",name="Uptime",channelId=channel,ruleType="check_down",config={},severity="critical")
         path=self.base+"/"+str(create(self.base,**self.check))
         c.call("POST",path+"/run",{},scoped=True)
         job,=self.runner("poll",dict(maxJobs=10))["jobs"]
@@ -44,7 +50,18 @@ class Runner(unittest.TestCase):
         health=c.call("GET","health/deep",token="test-operator-key")["synthetics"]
         self.assertEqual((health["runnersOnline"],health["checksDown"],health["executedTotal"]),(1,1,1))
         self.assertEqual(len(c.call("POST","pages",{**PAGE,"status":"active"},scoped=True)["data"]),1)
-        c.call("DELETE",path,scoped=True)
+        def history():
+            return [(row["status"],row["channelType"],row["ruleType"]) for row in
+                    c.call("POST","notification-history",PAGE,scoped=True)["data"]]
+        self.assertEqual(history(),[("sent","escalation","check_down")])
+        if recover:
+            c.call("POST",f"notification-rules/{rule}/snooze",dict(durationMinutes=30),scoped=True)
+            c.call("POST",path+"/run",{},scoped=True)
+            job,=self.runner("poll",dict(maxJobs=10))["jobs"]
+            self.assertTrue(self.runner("results/"+str(job["runId"]),dict(status="up"))["accepted"])
+            self.assertEqual(history(),[("sent","escalation","check_down")])
+        else:
+            c.call("DELETE",path,scoped=True)
         self.assertEqual(c.call("POST","pages",{**PAGE,"status":"active"},scoped=True)["data"],[])
 
     def test_remote(self):

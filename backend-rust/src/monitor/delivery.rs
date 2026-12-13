@@ -54,13 +54,42 @@ pub fn test(channel: &Value) -> Result {
     Ok(json!({"success":true}))
 }
 
-pub fn queue(tx: &Connection, check: &Value, base: &str, failures: i64, error: &str) -> Result<()> {
+pub(super) struct PageHistory {
+    rule: i64,
+    channel: String,
+    message: Value,
+    status: &'static str,
+    error: &'static str,
+}
+
+impl PageHistory {
+    pub(super) fn record(self, app: &App, project: &str) -> Result<()> {
+        let msg = &self.message;
+        app.store()?.execute(
+            "INSERT INTO fired_notifications(project_id,rule_id,rule_type,rule_name,channel_type,channel_name,
+             severity,subject,body,status,error_message,url,fired_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            telemetry::params![project,self.rule,"check_down",text(msg,"RuleName"),"escalation",self.channel,
+                text(msg,"Severity"),text(msg,"Subject"),text(msg,"Body"),self.status,self.error,text(msg,"URL"),now()]
+        )?;
+        Ok(())
+    }
+}
+
+pub(super) fn queue(
+    tx: &Connection,
+    check: &Value,
+    base: &str,
+    failures: i64,
+    error: &str,
+) -> Result<Vec<PageHistory>> {
+    let mut history = Vec::new();
     let id = number(check, "id");
     let project = text(check, "projectId");
     let name = text(check, "name");
     let at = now();
-    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,CAST(c.config AS TEXT),p.name,c.channel_type FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?;
-    let mut rows = rules.query(params![project, at])?;
+    let mut rules=tx.prepare("SELECT r.id,r.name,r.severity,c.name,CAST(c.config AS TEXT),p.name,c.channel_type FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type='check_down' AND r.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND ((c.enabled=true AND (r.snoozed_until IS NULL OR r.snoozed_until<=?))
+        OR (c.channel_type='escalation' AND ?=0))")?;
+    let mut rows = rules.query(params![project, at, failures])?;
     while let Some(r) = rows.next()? {
         let rule: i64 = r.get(0)?;
         let rule_name: String = r.get(1)?;
@@ -93,12 +122,25 @@ pub fn queue(tx: &Connection, check: &Value, base: &str, failures: i64, error: &
           "RuleName":rule_name,"RuleType":"check_down","URL":format!("{base}/monitors/{id}?projectId={project}"),
           "Email":email,"Recovered":failures==0,"DedupToken":format!("check:{id}")});
         if adapter == "escalation" {
-            paging::trigger(tx, project, rule, &config, &msg)?;
+            use paging::PageOutcome;
+            let (status, error) = match paging::trigger(tx, project, rule, &config, &msg)? {
+                PageOutcome::Opened => ("sent", ""),
+                PageOutcome::Deduped => ("deduped", ""),
+                PageOutcome::MissingPolicy => ("failed", "Escalation policy unavailable"),
+                PageOutcome::Recovered => continue,
+            };
+            history.push(PageHistory {
+                rule,
+                channel,
+                message: msg,
+                status,
+                error,
+            });
             continue;
         }
         tx.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![adapter,config,msg,at,rule,project,channel])?;
     }
-    Ok(())
+    Ok(history)
 }
 
 pub fn drain(app: &App) -> Result<bool> {

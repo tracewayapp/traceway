@@ -11,7 +11,20 @@ pub fn page_key(rule: i64, token: &str) -> String {
     }
 }
 
-pub fn trigger(tx: &Connection, project: &str, rule: i64, config: &str, msg: &Value) -> Result<()> {
+pub enum PageOutcome {
+    Opened,
+    Deduped,
+    Recovered,
+    MissingPolicy,
+}
+
+pub fn trigger(
+    tx: &Connection,
+    project: &str,
+    rule: i64,
+    config: &str,
+    msg: &Value,
+) -> Result<PageOutcome> {
     let key = page_key(rule, text(msg, "DedupToken"));
     if msg["Recovered"] == true {
         if let Some(page) = tx
@@ -24,13 +37,13 @@ pub fn trigger(tx: &Connection, project: &str, rule: i64, config: &str, msg: &Va
         {
             pages::change(tx, page, None, "", true)?;
         }
-        return Ok(());
+        return Ok(PageOutcome::Recovered);
     }
     let cfg: Value = serde_json::from_str(config).map_err(internal)?;
     let policy = number(&cfg, "policyId");
     let Some((org,definition))=tx.query_row("SELECT e.organization_id,e.definition FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?",params![project,policy],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?))).optional()?else{
         eprintln!("escalation policy unavailable for rule {rule}");
-        return Ok(())
+        return Ok(PageOutcome::MissingPolicy)
     };
     let urgency = match text(&definition, "urgency") {
         "high" => "high",
@@ -38,9 +51,13 @@ pub fn trigger(tx: &Connection, project: &str, rule: i64, config: &str, msg: &Va
         _ if msg["Severity"] == "critical" => "high",
         _ => "low",
     };
-    tx.execute("INSERT INTO pages(organization_id,project_id,policy_id,policy_snapshot,rule_id,rule_name,rule_type,subject,body,url,severity,urgency,dedup_key,last_event_at,next_escalation_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?14,?14,?14) ON CONFLICT(dedup_key) WHERE status<>'resolved' DO UPDATE SET event_count=pages.event_count+1,last_event_at=excluded.last_event_at,updated_at=excluded.updated_at",
-        params![org,project,policy,definition,rule,text(msg,"RuleName"),text(msg,"RuleType"),text(msg,"Subject"),text(msg,"Body"),text(msg,"URL"),text(msg,"Severity"),urgency,key,now()])?;
-    Ok(())
+    let count: i64 = tx.query_row("INSERT INTO pages(organization_id,project_id,policy_id,policy_snapshot,rule_id,rule_name,rule_type,subject,body,url,severity,urgency,dedup_key,last_event_at,next_escalation_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?14,?14,?14) ON CONFLICT(dedup_key) WHERE status<>'resolved' DO UPDATE SET event_count=pages.event_count+1,last_event_at=excluded.last_event_at,updated_at=excluded.updated_at RETURNING event_count",
+        params![org,project,policy,definition,rule,text(msg,"RuleName"),text(msg,"RuleType"),text(msg,"Subject"),text(msg,"Body"),text(msg,"URL"),text(msg,"Severity"),urgency,key,now()],|row| row.get(0))?;
+    Ok(if count == 1 {
+        PageOutcome::Opened
+    } else {
+        PageOutcome::Deduped
+    })
 }
 
 pub fn test_page(tx: &Connection, project: &str, channel: &Value) -> Result<()> {

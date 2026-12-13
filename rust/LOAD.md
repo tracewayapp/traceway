@@ -179,3 +179,131 @@ Set SERVER to the appropriate executable before running each command. Use the fi
 python3 tests/load.py --clients 256 --batch 1024 --requests 1024 --audit
 python3 tests/storage.py load --clients 256 --batch 1024 --requests 1024 --audit
 ```
+
+## Repeat after the shutdown changes
+
+Rust commit `640b78a8e` repeated the 256-client run with 1,024 requests of 1,024 rows each. Each response was checked against the stored batch identifiers. The mixed test ran separately on fresh databases.
+
+| Rust configuration | HTTP 200 | HTTP 503 | Stored rows | Confirmed rows/s | p95 ms | Peak RSS MiB | Final read ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SQLite | 480 | 544 | 491,520 | 18,498 | 7,155.52 | 703.9 | 10,377.2 |
+| DuckDB | 1,024 | 0 | 1,048,576 | 125,595 | 2,308.39 | 606.3 | 15.8 |
+| PostgreSQL + ClickHouse | 1,024 | 0 | 1,048,576 | 135,497 | 1,956.00 | 330.9 | 12.2 |
+
+All confirmed rows survived. No unconfirmed batches appeared. All 544 overload responses included a retry hint. The final SQLite read took over ten seconds. These results apply to the stated workload and build. The larger stores still had no rejected batches at this concurrency.
+
+| Mixed test | Seconds | Native p95 ms | Logs p95 ms | PromQL p95 ms | LogQL p95 ms | Down / recovery ms |
+|---|---:|---:|---:|---:|---:|---:|
+| SQLite | 2.28 | 126.7 | 127.6 | 127.2 | 126.9 | 304 / 70 |
+| DuckDB | 3.07 | 101.7 | 100.0 | 99.7 | 100.0 | 269 / 236 |
+| PostgreSQL + ClickHouse | 2.70 | 110.3 | 109.7 | 110.2 | 110.7 | 276 / 223 |
+
+## 384 writers and 2,048 rows per request
+
+Each run submitted 768 requests in two waves for 1,572,864 attempted rows. With Rust server code at `1d0963442`, PostgreSQL with ClickHouse confirmed all 768. DuckDB confirmed 755, returned 12 HTTP 503s and had one broken pipe. SQLite confirmed 174, returned 213 HTTP 503s and had 381 broken pipes. No confirmed or unconfirmed batch IDs differed from storage. A broken pipe still matters because the client cannot tell whether it should retry.
+
+These bodies exceeded the original 512 KiB drain threshold for refused requests. Commit `9b287de70` increased the bound to 2 MiB and the drain deadline to one second. A rejected request drains in frames without taking an ingest slot. A larger or unknown-length rejected body may still see a closed connection. The test in `overload_tests` checks both sides of the new cutoff.
+
+### Repeat with the larger drain bound
+
+Server build `0dad592e6`, default admission and prefetch settings, no retry. Additional CLI checks shared the host for part of the run. Rates count confirmed rows only. Peak RSS covers the Rust server process, excluding the client and external databases.
+
+| Rust configuration | HTTP 200 | HTTP 503 | Stored rows | Confirmed rows/s | p95 ms | Peak RSS MiB | Final read ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SQLite | 173 | 595 | 354,304 | 17,851 | 10,696.64 | 679.6 | 24.3 |
+| DuckDB | 729 | 39 | 1,492,992 | 144,990 | 5,473.23 | 741.3 | 18.2 |
+| PostgreSQL + ClickHouse | 768 | 0 | 1,572,864 | 163,388 | 4,734.27 | 359.4 | 12.8 |
+
+All 634 refusals returned a retry hint. There were no broken pipes, timeouts, missing confirmed rows, duplicate bodies or unconfirmed batches in the repeat. SQLite refused 77.5% and DuckDB refused 5.1% of the requests. ClickHouse approached five seconds at p95. This run gives a lower bound for its saturation point, without establishing how much more load it would take to start rejecting work.
+
+| Separate mixed test | Seconds | Native p95 ms | Logs p95 ms | PromQL p95 ms | LogQL p95 ms | Down / recovery ms |
+|---|---:|---:|---:|---:|---:|---:|
+| SQLite | 2.29 | 143.5 | 140.5 | 124.6 | 125.5 | 307 / 117 |
+| DuckDB | 3.19 | 148.4 | 146.7 | 135.7 | 140.7 | 287 / 88 |
+| PostgreSQL + ClickHouse | 2.73 | 96.4 | 94.5 | 93.7 | 94.1 | 286 / 228 |
+
+Use a fresh disposable instance for each command. Set SERVER to the appropriate executable. The last two commands start their own database processes.
+
+```sh
+python3 tests/load.py --clients 384 --batch 2048 --requests 768 --audit
+python3 tests/mixed.py
+python3 tests/storage.py load --clients 384 --batch 2048 --requests 768 --audit
+python3 tests/storage.py case mixed.Mixed
+```
+
+## 512 writers and the log write bottleneck
+
+Each process received 1,024 requests of 2,048 rows in two waves per client, 2,097,152 attempts per configuration. Each run used a fresh database and the default admission limits. Results include all responses and transport failures. Latencies and throughput count successful requests. The Go baseline is f11723ebc. The initial Rust run is 48891995c. The repeat is c0e0f72d4.
+
+| Build and storage | 200 | 503 | Broken pipes | Rows stored | Confirmed rows/s | p95 ms | Peak RSS MiB | Final read ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Go SQLite | 151 | 210 | 663 | 309,248 | 13,552 | 15,344.47 | 622.0 | 350.9 |
+| Initial Rust SQLite | 177 | 847 | 0 | 362,496 | 18,244 | 10,663.55 | 719.8 | 29.3 |
+| Repeat Rust SQLite | 189 | 835 | 0 | 387,072 | 20,538 | 9,483.58 | 757.8 | 25.1 |
+| Go DuckDB | 1,024 | 0 | 0 | 2,097,152 | 243,802 | 4,303.45 | 1,239.0 | 350.0 |
+| Initial Rust DuckDB | 788 | 236 | 0 | 1,613,824 | 146,806 | 5,478.78 | 782.2 | 18.6 |
+| Repeat Rust DuckDB | 1,024 | 0 | 0 | 2,097,152 | 433,347 | 2,341.15 | 617.6 | 18.5 |
+| Go PostgreSQL + ClickHouse | 1,024 | 0 | 0 | 2,097,152 | 231,545 | 4,604.94 | 620.3 | 37.1 |
+| Initial Rust PostgreSQL + ClickHouse | 749 | 275 | 0 | 1,533,952 | 123,991 | 5,489.39 | 388.5 | 14.9 |
+| Repeat Rust PostgreSQL + ClickHouse | 1,024 | 0 | 0 | 2,097,152 | 346,687 | 2,959.12 | 434.4 | 14.3 |
+
+Originally, converting attributes and appending each batch held the only telemetry connection until commit. On DuckDB and ClickHouse, ordinary log batches now use up to four independent connections. Each ClickHouse writer owns a separate buffer while sharing the HTTP client. Event-bearing batches stay on the original connection because they can also change sessions and issues. SQLite still has one writer. The differences between the two SQLite runs illustrate variation between runs.
+
+The repeat cut DuckDB p95 by 57% and ClickHouse p95 by 46%. SQLite refused 81.5% of requests and remains overloaded on this workload. A server delivering a retry hint still needs clients that back off and enough spare capacity to drain their queues. These runs deliberately disabled retries.
+
+## 768 writers
+
+The follow-up on the two stores that accepted the full 512-writer repeat used 1,536 requests of 2,048 rows per configuration, 3,145,728 row attempts. Both reached overload somewhere between these two tested levels on this host. There is no single measured cutoff within that interval.
+
+| Runtime and storage | 200 | 503 | Broken pipes | Rows stored | Confirmed rows/s | p95 ms | Peak RSS MiB | Final read ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Go DuckDB | 1,101 | 200 | 235 | 2,254,848 | 211,521 | 5,161.46 | 1,381.4 | 357.2 |
+| Rust DuckDB | 1,124 | 412 | 0 | 2,301,952 | 416,720 | 2,644.26 | 650.7 | 18.8 |
+| Go PostgreSQL + ClickHouse | 1,107 | 217 | 212 | 2,267,136 | 227,177 | 4,910.92 | 711.3 | 21.5 |
+| Rust PostgreSQL + ClickHouse | 1,123 | 413 | 0 | 2,299,904 | 336,556 | 3,223.20 | 428.1 | 15.8 |
+
+All 512- and 768-writer runs matched the distinct batch audit, including the three Go runs that failed the transport check. Every 503 had Retry-After. Every Rust request in those runs ended with an HTTP response. Go clients encountered broken pipes during overload on three runs. No failed request appeared in the readback on those runs.
+
+The separate mixed workload exercised 2,048 symbolicated errors, 65,536 new OTLP log rows, 128 queries, a monitor outage and recovery, and both signed webhook notices on the repeat build.
+
+| Storage | Seconds | Native p95 ms | Logs p95 ms | PromQL p95 ms | LogQL p95 ms | Down / recovery ms |
+|---|---:|---:|---:|---:|---:|---:|
+| SQLite | 2.26 | 118.4 | 117.7 | 116.5 | 116.5 | 301 / 58 |
+| DuckDB | 2.33 | 125.6 | 55.5 | 125.0 | 124.7 | 290 / 157 |
+| PostgreSQL + ClickHouse | 1.82 | 94.0 | 32.4 | 86.7 | 89.7 | 291 / 97 |
+
+Set SERVER to the matching binary and run the applicable lines separately. The DuckDB audit requires the duckdb executable. The pgch harness starts disposable PostgreSQL and ClickHouse servers. For normal regression checks the scripts use 16 writers, 64 requests of 256 rows each and --require-all to fail on a single refusal.
+
+```sh
+python3 tests/load.py --clients 512 --batch 2048 --requests 1024 --audit
+python3 tests/load.py --clients 768 --batch 2048 --requests 1536 --audit
+python3 tests/storage.py load --clients 512 --batch 2048 --requests 1024 --audit
+python3 tests/storage.py load --clients 768 --batch 2048 --requests 1536 --audit
+```
+
+## 1,024 writers with one retry
+
+Each of 1,024 clients submitted one batch of 2,048 distinct rows for 2,097,152 intended rows per configuration. `tests/retry.py` waits for the longest Retry-After among the 503 responses, two seconds in every run, then resubmits those exact batches once with eight clients. It leaves a transport failure unconfirmed. Blindly replaying a request with an unknown outcome could duplicate an accepted batch.
+
+| Server and storage | Initial 200 | Initial 503 | Broken pipes | Retry 200 | Retry 503 | Verified rows | Total seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Go SQLite | 87 | 246 | 691 | 237 | 9 | 663,552 | 74.92 |
+| Rust SQLite | 117 | 907 | 0 | 907 | 0 | 2,097,152 | 216.46 |
+| Go DuckDB | 540 | 170 | 314 | 170 | 0 | 1,454,080 | 11.30 |
+| Rust DuckDB | 596 | 428 | 0 | 428 | 0 | 2,097,152 | 9.64 |
+| Go PostgreSQL + ClickHouse | 606 | 173 | 245 | 173 | 0 | 1,595,392 | 10.01 |
+| Rust PostgreSQL + ClickHouse | 593 | 431 | 0 | 431 | 0 | 2,097,152 | 8.85 |
+
+All six storage audits matched the acknowledged batch IDs and row counts. Every Rust request received a response, and all 6,291,456 intended Rust rows across the three runs were accounted for after one retry. The Go runs failed the requirement that every request ultimately succeed. In these runs no unconfirmed request appeared in storage. There is no general guarantee of idempotence.
+
+SQLite is still the first bottleneck. Rust SQLite initially refused 88.6% of the requests, and draining its backlog took 202.66 seconds. Draining the DuckDB and ClickHouse backlogs took 2.74 and 2.61 seconds. The retry was performed by the test client. The server does not retain refused batches.
+
+These are recovery checks with other tests sharing the machine and the workload at a lower scheduling priority (nice 8). The durations include starting client threads, waiting and retrying, and exclude verification. They cannot establish production capacity or compare speed at equal completed work. The server revisions were f11723ebc and 411a88c14a9c.
+
+```sh
+# Set SERVER to the matching executable for each run.
+python3 tests/retry.py --batch 2048 --clients 1024 --requests 1024 --retry-clients 8
+python3 tests/retry.py --pgch --batch 2048 --clients 1024 --requests 1024 --retry-clients 8
+```
+
+A smaller version with `--batch 128 --clients 32 --requests 64 --retry-clients 1 --slots 2` forces admission pressure without requiring a thousand threads. It verified 8,192 rows on each Rust build.

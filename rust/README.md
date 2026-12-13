@@ -1,12 +1,12 @@
 # Traceway in Rust
 
-This worktree contains a **partial, experimental port** of the standalone server and both CLI editions. The Go backend and CLI at `f11723ebc` remain the behavioral references. All Rust code lives under `rust/`. The server uses Axum with a choice of three storage configurations. The CLIs use Clap and reqwest. The binaries run independently of Go.
+This worktree contains an experimental Rust implementation of the standalone server, Playwright runner and both CLI editions. The Go backend and CLI at `f11723ebc` remain the behavioral references. All Rust code lives under `rust/`. The server uses Axum with a choice of three storage configurations. The CLIs use Clap and reqwest. The binaries run independently of Go.
 
-Start with [the behavior and edge-case catalog](BEHAVIOR.md) and [the measurements](BENCHMARKS.md), including [mixed traffic, large-batch ingest and overload](LOAD.md). Run `./check.sh --missing` to see which controller routes the HTTP tests have yet to reach and which Go commands are absent from Rust help.
+Start with [the behavior and edge-case catalog](BEHAVIOR.md) and [the measurements](BENCHMARKS.md), including [mixed traffic, large-batch ingest and overload](LOAD.md). Run `./check.sh --require-coverage --missing` to detect regressions in the route and command inventories.
 
 ## Build and run locally
 
-Run these commands from `rust/` on Linux. The build needs a Rust 2024 toolchain and a C compiler for bundled SQLite, pkg-config, and OpenSSL headers for TCP monitors. The probe tests use the openssl command. Cargo embeds the existing SQL migrations from the sibling backend directory. Leave those files in place.
+Run these commands from `rust/` on Linux. The build needs a Rust 2024 toolchain and a C compiler for bundled SQLite, pkg-config, and OpenSSL headers for TCP monitors. The probe tests use the openssl command. Cargo embeds SQL migrations and the prebuilt dashboard in the sibling backend directory. Leave those files in place.
 
 ```sh
 cargo build --release --workspace --locked
@@ -19,9 +19,9 @@ export PORTS=8082 SQLITE_PATH="$data/traceway.db"
 ./target/release/traceway-rust
 ```
 
-The server listens on one IPv4 loopback port and creates separate application and telemetry databases. Keep the same signing key across restarts. Use disposable files. Starting the server applies migrations. Never open a live deployment's database or run two processes on the same pair of files.
+The server listens on all IPv4 interfaces on the configured PORTS. The default is 80 and 8082. Use an isolated host for testing. A busy port produces a warning if another listener succeeds. The embedded builds create separate application and telemetry databases. Keep the same signing key across restarts. Use disposable files. Starting the server applies migrations. Never open a live deployment's database or run two processes on the same pair of files.
 
-The server provides an API only. For a manual trial, run the following in a second Bash terminal in `rust/`. This creates an isolated account and CLI profile. Registration requires an empty database. The login URL is explicit because the CLI defaults to the hosted service.
+Open the dashboard at http://127.0.0.1:8082/. For a manual trial, run the following in a second Bash terminal in `rust/`. This creates an isolated account and CLI profile. Registration requires an empty database. The login URL is explicit because the CLI defaults to the hosted service.
 
 ```sh
 base=http://127.0.0.1:8082
@@ -61,36 +61,66 @@ The DuckDB build needs a local DuckDB shared library. Adjust DUCKDB_LIB_DIR for 
 
 The external build needs libpq and Clang at build time. The test scripts need initdb, pg_ctl and clickhouse on PATH. The scripts start throwaway servers bound to loopback. For a manual trial set DB_TYPE=postgres and configure the database variables listed in [the environment reference](../dev-docs/environment.md), including CLICKHOUSE_HTTP_URL for Rust. The Rust client uses ClickHouse HTTP. The Go client uses the native TCP address. Use empty test databases. Each binary runs migrations at startup.
 
+## Local Linux package
+
+Run `DUCKDB_LIB_DIR=/usr/lib ./package.sh` after installing the dependencies for both optional builds. The script creates an unpacked directory and an archive in `target/packages`. An optional first argument selects a different output directory. In the unpacked directory, run `sha256sum --check SHA256SUMS`. The REVISION file records the source commit. The directory includes three independent servers, `traceway-server-sqlite`, `traceway-server-duckdb` and `traceway-server-pgch`, plus `traceway-runner`, `traceway` and `traceway-write`. Use the server that matches your storage pair. The archive requires compatible system libraries, including OpenSSL for the server, libduckdb for the DuckDB build and libpq for the PostgreSQL build. The local x86-64 build at 411a88c14a9c links libssl.so.4, libcrypto.so.4 and, where applicable, libduckdb.so and libpq.so.5. Rebuild on the target distribution if those versions differ. Browser execution also requires a configured Playwright installation. No Go server process is required.
+
+## Self-monitoring
+
+Set `MONITORING_TRACEWAY_URL` to a monitoring project token followed by `@` and its server origin. A legacy trailing report path is accepted. The Rust exporter sends OTLP request traces, startup logging and log ingestion counters. It batches exports on a five-second interval and attempts a bounded shutdown flush. This is a subset of the instrumentation in the Go server. Use a backend monitoring project.
+
+## Object storage
+
+The default is local storage under `./storage`. Set `STORAGE_TYPE=s3` with `S3_BUCKET` and `S3_REGION` to store artifacts remotely. Set both `S3_ACCESS_KEY` and `S3_SECRET_KEY` or provide `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` with an optional `AWS_SESSION_TOKEN`. Setting `S3_ENDPOINT` selects a path-style endpoint. Rust reads credentials at startup. The Go SDK's full credential provider chain and automatic credential renewal are still outside this implementation. Configure object lifetimes separately on the bucket.
+
 ## Verification
 
-`./check.sh` builds the reference executables in a temporary directory, checks formatting and Clippy, runs Rust unit tests, then runs the same black-box suites on both servers and all four combinations of CLI implementation and server. Each combination exercises both read and write builds. A device approval uses a disposable account through the API. Two extra tests stop one server and reopen its files with the other. The runner needs Bash, Go as specified by the original modules, Python 3.11+ and a writable executable temporary directory. Tests use synthetic data and local loopback. No external Traceway credentials are needed.
+`./check.sh` builds the reference executables in a temporary directory, checks formatting and Clippy, runs Rust unit tests, then runs the same black-box suites on both servers and all four combinations of CLI implementation and server. Each combination exercises both read and write builds. A device approval uses a disposable account through the API. Restart tests stop one server and reopen its files with the other, including active metric alerts. The runner needs Bash, Go as specified by the original modules, Python 3.11+ and a writable executable temporary directory. Tests use synthetic data and local loopback. No external Traceway credentials are needed.
 
-The final counts measure successful direct HTTP calls against literal registrations in `backend/app/controllers/routes.go`, excluding preflights. They exclude root handlers, calls made internally by the CLIs, background jobs and code paths within handlers. Command counts compare visible leaf commands in both help trees, excluding help and completion. Neither measure establishes full compatibility. Use `--missing` to print the remaining names or `--report` to regenerate the [coverage inventory](PARITY.md). The optional `--require-coverage` flag fails the run while either inventory has gaps. It does not check all the semantics of a route or command. Keep the Go implementation available for comparison when adding coverage.
+The final counts measure successful direct HTTP calls against literal registrations in `backend/app/controllers/routes.go`, excluding preflights. They exclude root handlers, calls made internally by the CLIs, background jobs and code paths within handlers. The inventory compares visible leaf commands in both help trees, excluding help and completion. A separate CLI test requires a successful workflow for every one of those commands. Neither measure establishes full compatibility. Use `--missing` to print the remaining names or `--report` to regenerate the [coverage inventory](PARITY.md). The optional `--require-coverage` flag fails the run while either inventory has gaps. It does not check all the semantics of a route or command. Keep the Go implementation available for comparison when adding coverage.
 
-The Go LogQL implementation lives on the separate local branch `logql` at `0a266b230`. The chosen base commit has no LogQL. Run `SERVER=/absolute/path/to/logql-server python3 tests/queries.py` to compare against that additional reference. The standard runner tests LogQL on Rust and compares PromQL with the pinned Go server. Both Rust editions support `logs query --logql '{service_name="orders"} |= "Order"' --since 1h --limit 20`. The two LogQL CLI tests require a server with the Loki routes. The extra CLI comparison used a Go build from the separate local `traceway-logql-cli` checkout. It is not part of the pinned baseline.
+The Go LogQL implementation lives on the separate local branch `logql` at `0a266b230`. The chosen base commit has no LogQL. Run the following checks for that additional reference.
+
+```sh
+export SERVER=/absolute/path/to/logql-server
+for test in queries pipelines loki_fields log_templates; do
+    python3 "tests/$test.py"
+done
+```
+
+The standard runner tests LogQL on Rust and compares PromQL with the pinned Go server. Both Rust editions support `logs query --logql '{service_name="orders"} |= "Order"' --since 1h --limit 20`. The two LogQL CLI tests require a server with the Loki routes. The extra CLI comparison used a Go build from the separate local `traceway-logql-cli` checkout. It is not part of the pinned baseline.
 
 | Inventory | Measured | Go total |
 |---|---:|---:|
-| Controller routes with successful direct tests on both SQLite servers | 86 | 290 |
-| Read CLI leaf commands present in help | 44 | 64 |
-| Write CLI leaf commands present in help | 86 | 116 |
+| Controller routes with successful direct tests on both SQLite servers | 290 | 290 |
+| Read CLI commands with successful workflows | 64 | 64 |
+| Write CLI commands with successful workflows | 116 | 116 |
 
-The verification run at `d3e24c41e` passed 245 test executions. That total includes six Rust unit tests, 156 SQLite and CLI scenarios, 48 DuckDB scenarios and 35 PostgreSQL with ClickHouse scenarios. Several cases repeat across binaries or storage configurations. The stricter inventory check exited with status 1. There are 204 controller routes without successful direct checks on both servers, 20 missing read commands and 30 missing write-edition commands.
+The runner also executes the upstream CLI contract tests using a temporary Go overlay to start the Rust binaries on a SQLite snapshot of the Go fixtures. The SQLite runner compares 396 PromQL evaluations against Go. With PEER set, the DuckDB and PostgreSQL plus ClickHouse scripts run the same comparison on their own databases. The separate CLI comparison checks every long flag, invalid invocations, 48 read-only refusals, both tool catalogs and 952 invalid MCP calls. The successful tool tests invoke all 45 read tools and all 51 additions in the write edition. The terminal checks compare 25 invocations and exercise field selection separately. The inventory check passes with `--require-coverage`. Successful requests establish reachability. A controller can still differ in what it stores, the conditions under which it rejects a request, or the background work it triggers. A command that succeeds on a valid input can still differ in parsing, rendering, exit status or side effects for other inputs.
 
-The Go baseline was retested with the default, telemetry_duckdb and transactional_pg plus telemetry_ch builds, both CLI editions and the separate CLI contract module. These are unit and integration suites for the reference. The scripted Rust comparisons are a smaller set. No paid agent evaluations or live notification providers were used.
+The Go baseline was retested with the default, telemetry_duckdb and transactional_pg plus telemetry_ch builds, both CLI editions and the separate CLI contract module. These are unit and integration suites for the reference. The scripted Rust comparisons are a smaller set. No paid agent evaluations or live notification providers were used. The HTTP and stdio MCP servers embed a compressed catalog of static discovery results from Go. Regenerate it with `CLI=/path/to/go/traceway WRITE_CLI=/path/to/go/traceway-write python3 tests/mcp_catalog.py`. Tool calls use Rust code.
 
-The additional mixed traffic suite in [LOAD.md](LOAD.md) runs alongside synthetic checks and local webhook delivery. `tests/runner.py` exercises remote browser job claims and submission using synthetic results. It does not run Playwright. The server accepts remote-mode browser checks with `SYNTHETICS_BROWSER_MODE=remote` and the operator's `SYNTHETICS_RUNNER_SECRET`. Keep that secret separate from dashboard and project credentials.
+### Browser monitors
 
-## Implementation status
+`tests/runner.py` covers the protocol with synthetic results. `tests/browser.py` uses real Chromium and runs local pages. Provide a writable harness directory with the dependencies in `../docker/playwright/package.json` installed and a matching Playwright Chromium installation. The same directory is shared by the runner processes. Scripts are executable code. Use a disposable test host. The default automatic sandbox setting falls back to unisolated execution on hosts without working bubblewrap. For a deployment requiring sandboxing set `SYNTHETICS_BROWSER_SANDBOX=bwrap` and restrict outbound network access separately.
 
-| Area | Implemented and exercised in part | Known gaps include |
+```sh
+export SYNTHETICS_PLAYWRIGHT_DIR=/absolute/path/to/harness
+./check.sh --report --missing --require-coverage
+```
+
+With the harness set, the script builds the reference runner and checks embedded execution on both servers plus all four remote runner/server pairs. For embedded checks set `SYNTHETICS_BROWSER_MODE=embedded` on a self-hosted server. For remote checks set `SYNTHETICS_BROWSER_MODE=remote` and `SYNTHETICS_RUNNER_SECRET` on the server. Give `traceway-runner` the same secret in `TRACEWAY_RUNNER_SECRET`, the server origin in `TRACEWAY_URL` and a unique `TRACEWAY_RUNNER_NAME`.
+
+## What the tests cover
+
+| Area | Workflows exercised | Further validation or implementation needed |
 |---|---|---|
-| Accounts | Registration, password login, device approval API, refresh rotation, personal tokens, preferences, project list and creation, organization member roles, agent opt-in and audit | Invitations, member removal, password recovery, SSO, authorization-code grants, broader administration |
-| Telemetry | OTLP HTTP JSON and protobuf logs, spans and point metrics, legacy client batches, native session updates, local recording segments, raw span exports, grouped endpoints and tasks, span search, graphs, log filters, histograms and metric discovery | Full OTLP conversion and limits, distribution metrics, profiles, browser and mobile processing, AI traces, session reads, replay assembly and S3 |
-| Query languages | Prometheus and Loki HTTP reads and widget queries, selectors, range functions, aggregations, binary operators and log pipelines | Full language semantics, subqueries, rollup planning, native histograms, all pipeline stages and templates, resource limits and cancellation |
-| Issues | Stack normalization, mobile grouping, JavaScript source maps, Android R8 retracing, iOS dSYM and Flutter DWARF files, occurrence reads, archive and restore | Structured stacks, demangling, full path normalization, all recording links, cache and performance parity |
-| Monitors and alerts | HTTP and TCP probes, TLS expiry, restricted targets, remote browser job claims and results, failure artifacts, incidents, uptime series, run history, new and regressed errors, state changes, signed webhooks, SMTP, Slack and delivery history | Embedded Playwright, a Rust runner executable, graceful handoff, other rule evaluators, SLOs, escalation policies and on-call workers. GitHub, Telegram and Pushover have request tests only |
-| CLI | Login, logout, profiles, project selection, member list, logs including LogQL, metrics, exceptions, endpoint reads, alerting commands and offline validation. The write edition adds mutation commands | MCP, setup, dashboards, session and trace details, full flags, formatting and error parity. Some commands require routes currently present only on the Go server |
-| Operations | Standalone Linux processes, loopback HTTP, ingest admission, SQLite, SQLite with DuckDB, PostgreSQL with ClickHouse | Embedded API, frontend hosting, dashboard management, remote SDK configuration, self-monitoring, retention, multi-instance operation, production packaging and hardening |
+| Accounts | Registration, password reset and invitation emails via local SMTP, roles, project overrides, device and authorization code flows, refresh retries, personal tokens, local OIDC, setup approvals, preferences, agent auditing | Live providers, complete validation and throttling, cross-replica invalidation and races |
+| Ingest | Native reports, OTLP traces, logs, metrics, profiles, distributions and exemplars, AI calls, sessions, visitor paths, remote configuration, replay reasons, bounded asynchronous uploads, signed S3 requests and capture progress | Durable cross-replica client dimension budgets, exact sampling and overload behavior, AWS role credentials and managed storage integration |
+| Issues | Stack normalization, mobile grouping, JavaScript source maps, Android R8, iOS dSYM, Flutter DWARF, recorded clips, trace ownership, occurrence reads and archive | Full structured stacks, demangling, cache behavior and normalization across toolchains |
+| Queries and dashboards | Prometheus and Loki HTTP APIs, selectors, range functions, subqueries, rollup resolution and bucket boundaries, native histogram rates and quantiles, field discovery, label functions, aggregations and pipelines, widget queries, imports, templates and signed embeds | Upstream language conformance, long-term retention transitions, all template functions, cancellation and memory bounds |
+| Monitoring | HTTP, TCP, TLS and Playwright checks, GET and POST restart behavior, artifacts, incident and status page history, post-mortems, SLOs and two-process lease handoff, alert evaluations, grouped thresholds across restarts, SLO recovery, scheduling, escalation, signed webhooks, local SMTP and Slack-compatible delivery | Crash recovery under contention, every rule transition and recovery, live provider delivery and retries |
+| CLI and MCP | Both editions, profile separation, setup files, resource reads and writes, token refresh, stdio and HTTP sessions, tool discovery and invocation | Exhaustive argument, tool, output and error comparisons |
+| Operations | Local Linux package, bundled UI and status domains, bootstrap, trusted proxies, body progress and admission, shutdown export, log caps, local file expiry, histogram compaction, three storage configurations and cross-runtime restarts | Go embedding API, database and task spans, full process telemetry, online migrations and repair jobs, production packaging |
 
-The server serializes access through one connection per database. Some queries aggregate in memory, and the two databases commit independently. ClickHouse batches can fail after another table has been written. A successful response may omit data that Go would process. Keep production traffic on the existing deployment until missing functionality, operational limits and security behavior have been verified.
+Main database operations share one connection. SQLite telemetry uses one writer. DuckDB and ClickHouse use up to four additional connections for ordinary log batches. Several reads aggregate entire result sets in memory. The two databases commit independently, and a ClickHouse write can fail after another table has been written. The test runs use disposable data and local services. Keep production traffic on the existing deployment until the remaining differences have been resolved and the operational and security properties have been verified.

@@ -1,6 +1,6 @@
-# SQLite API characterization
+# Behavior and edge cases
 
-Reference commit `f11723ebc`, default Go build. Each test starts with empty files. The process receives only PATH, PORTS, SQLITE_PATH, APP_BASE_URL and a fresh JWT_SECRET. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
+Reference commit `f11723ebc`, default Go build. Most tests start with empty files and a fresh signing secret. The startup tests also exercise configured services, bootstrap files and existing data. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
 
 ## Observed boundaries
 
@@ -16,7 +16,7 @@ Reference commit `f11723ebc`, default Go build. Each test starts with empty file
 | Metrics | Three OTLP gauge points 0, 1, 2 give mean 1, min 0, max 2, sum 3, count 3, last 2. Whole-range timestamp is the lower bound. Count uses unit count. Grouping and discovery expose room and server_name. | Missing tag match gives an empty series map. Unknown aggregation, missing name, reversed dates, over 50 queries or over 20 filters give 422. |
 | Restart | Existing JWT, language, password and six log rows survive a process restart with the same signing key and files. | Tests switch binaries only after stopping the writer. Never run two instances over the same files. |
 
-These observations cover the scenarios in tests/contract.py. They do not establish parity for the rest of the server. In particular, account recovery, SSO, concurrent membership changes, browser-specific event promotion, alerts, concurrent writes, large databases and the non-SQLite storage engines require additional tests.
+The table covers `tests/contract.py`. Additional tests below use the same request fixtures on Go and Rust wherever the feature exists in the pinned commit.
 
 ## CLI and agent access
 
@@ -125,3 +125,133 @@ A batch of repeated exceptions sends one signed new-error webhook per rule and h
 ## Rejection during upload
 
 The server can answer an invalid bearer token or a saturated gate before the client finishes sending a body. The next request on that socket could fail with a broken pipe. The Rust server now closes connections explicitly on credential rejection before body buffering. For an authenticated batch that cannot acquire admission, it drains small bodies within a short deadline. The [burst report](LOAD.md) records the measurements and limits.
+
+## First start, cleanup and restarts
+
+`tests/startup.py` applies a bootstrap file with two users and two projects. A missing display name takes the email's local part and the default timezone is UTC. The owner sees the supplied keys. Read-only access hides them. An unknown field, a second YAML document, no owner, a short token or a short password stops first startup. After successful setup even a malformed replacement file is ignored. The test deliberately reuses the data directory.
+
+The same suite stores a log five days in the past and two equal timestamps at the row cap. Expiry removes the old row and the cap keeps the tie. When configured for a day, disk cleanup removes old recording, profile and synthetic files, preserves fresh siblings and ignores files outside those directories. The SQLite compaction fixture disables expiry, inserts two minute histograms, starts the server and checks one hourly row including its count, sum, weight squares and bucket population.
+
+## Client measurements and remote configuration
+
+`tests/client_metrics.py` checks that browser performance logs contribute to histograms once. A client that marks the resource as already aggregated still stores its logs. Unknown vitals and negative route durations contribute no distribution. The test strips a query string, folds an integer path component to `:id`, checks that a user id is absent from the tags and confirms the 60-second long-task clamp. An OTLP delta batch sampled at 0.5 contributes twice the raw count. An explicit retry with the same batch id contributes nothing more. Gauges, cumulative client histograms and invented browser metric names are dropped. A raw body over 64 KiB gets 413. Exemplars retain the selected session and target.
+
+`tests/distributions.py` covers backend histogram buckets and cumulative resets separately. It checks grouping, aliases, units and the difference between an interpolated percentile and the ratio at a threshold. The registry preserves the histogram type when an edit requests a counter.
+
+`tests/sdk.py` checks rule ordering, stale edits, targeting and protobuf responses. An unchanged hash suppresses the document, a missing description requests full state and a matching capture shortens the heartbeat to 60 seconds. Cancelling removes the capture from later polls. `tests/progress.py` sends capture ids in both logs and spans. Duplicates, malformed metadata and oversized lists cannot advance an unrelated capture. A trigger's replay reason is independent of the existence of recording bytes. Repeated identical reasons have the same revision and appear once.
+
+## Dashboard documents and telemetry reads
+
+`tests/documents.py` checks project isolation, revision conflicts and activity history on post-mortems. Dashboard checks exercise templates, assignment, tab and widget order, stars, imports, exports and signed embeds. A failed multi-document import rolls back earlier writes. Shared dashboard requests carry the signed view and expose a restricted source description. `tests/import_preview.py` also covers Grafana conversion and opt-in email previews.
+
+`tests/details.py`, `tests/visitor.py` and `tests/overview.py` read stored endpoint requests, tasks, distributed traces, session timing, replay segments, event timelines, visitor paths and dashboard summaries. `tests/charts.py` distinguishes a present attribute from a numeric one, checks counts and sums and rejects a missing chart attribute. `tests/ai.py` checks that filtering by one matching tool preserves the other turns of the same conversation. `tests/profiles.py` compares top and cumulative values, flamegraph shape, dimensions and a pprof download imported into another service.
+
+## Additional query cases
+
+`tests/expressions.py` checks instant scalar, string, matrix and vector results, label changes, sorting and top and bottom selection. An absent series preserves equality labels. A timestamp selector returns the sample's timestamp, including when offset. The subquery cases use one-second steps, apply offsets inside the subquery and compare every outer evaluation time. Linear regression is evaluated on actual sample times.
+
+`tests/pipelines.py` uses the separate Go LogQL branch as its reference. A pattern capture can be filtered later in the pipeline. Formatting can read labels and the original line. A rename followed by a keep stage changes which streams merge. The aggregate tests check line bytes, bytes per second, weighted rate after unwrap, grouping and absence. The binary query divides counts from two independently filtered selectors.
+
+## Notifications and operations
+
+`tests/browser.py` runs real Chromium with in-memory page content. The script sees its own configured variable and checks that the backend signing secret and runner secret are absent from its environment. A failed assertion records its test title and produces a PNG that can be read through the project API. This test complements the synthetic runner protocol cases above.
+
+`tests/paging.py` covers team and project ownership, schedule overrides, contact method configuration, chains, pages and escalation. `tests/channels.py` checks the link in a locally received message and cancellation after acknowledgement. `tests/sms.py` uses isolated configuration and blocked transport so it can check disabled and unverified methods without sending a real SMS. `tests/alerts.py` uses a local signed webhook for threshold and AI alerts. `tests/slo.py` covers previews and snapshots and distinguishes an edit that preserves history from a change that invalidates the score. `tests/status_pages.py` exercises the public and internal incident histories.
+
+## Credentials, setup, CLI and MCP
+
+`tests/accounts.py` exercises membership, invitation and password reset flows and checks the name confirmation on project deletion. `tests/sso.py` supplies a local identity provider. `tests/device.py` checks the browser approval and authorization-code grants, including failed exchanges. `tests/setup_flow.py` exercises approval, conflict rollback and repeat application. CLI comparisons also verify local setup files, project selection, refresh, writes, dashboards, session and trace details and SDK rules. `tests/mcp.py` exercises stdio and HTTP sessions, tool discovery, a project read, the write-scope check and deletion of a session.
+
+## Object storage, playback and overload
+
+The local S3 fixture captures PUT, GET and DELETE requests and checks the bucket, credential identifier and presence of AWS signatures. It does not validate the signature cryptographically or contact AWS. The seven workflows cover source maps, status logos, AI payloads, recordings, dSYMs, browser artifacts and raw profiles. The profile archive is opt-in. The local expiry pass skips remote stores.
+
+In `tests/upload_queue.py` one worker is blocked in the store, one segment is queued, and a third is discarded. All three requests return success. Only the first two objects reach storage. Zero workers disables uploads. The reference table is updated only after a successful upload, so a client may see an empty recording immediately after sending it. The queue lives in process memory.
+
+`tests/symbols.py` sends two segments out of order before the exception. Both detail routes return the same clip in index order. An error message resolves by debug ID and a warning keeps its original text. The parent session remains a separate link. A native exception linked to an endpoint yields the same related entity in group and occurrence reads.
+
+## Serving and shutdown
+
+`tests/frontend.py` checks the HTML fallback, JSON-only misses, missing immutable assets, no-cache version file, gzip, custom domain escaping, frame headers, root health and version, redirect query strings, and unauthenticated OAuth and MCP preflights. A local .env supplies missing settings while existing process variables win. The share route uses its own prerendered file. A custom status host redirects other pages to its root.
+
+`tests/shutdown.py` occupies one requested port and checks both remaining listeners. A stopped executor can return an interrupted GET to the queue. A POST already dispatched stays claimed to avoid repeating the side effect. A restarted server must not execute it again.
+
+## Distribution and discovery queries
+
+`tests/prom_histogram.py` supplies four minute buckets with 4, 8, 12 and 16 observations. The raw Prometheus response accumulates 4, 12, 24 and 40 at minute ends. Rates extrapolate to the query interval. The test compares counts, sums, fractions, standard deviation, grouped quantiles and the chart response. A chart accepts a numeric reduction and rejects a raw distribution. `tests/prom_metadata.py` checks union across repeated selectors in the URL or form, the 100-selector limit, result truncation warnings, exact or escaped metric names and custom lookback.
+
+`tests/loki_fields.py` checks the separate LogQL branch. Index estimates count matching bodies in bytes. Field detection excludes stream labels, infers numeric types and returns distinct value counts. The reference returns empty detected-label and pattern lists and empty volume results with a stats envelope.
+
+## Replica ownership and shutdown export
+
+`tests/shards.py` starts two processes against the same disposable PostgreSQL and ClickHouse databases. The first worker acquires all 64 SLO leases. With a peer running, the two owners each hold 32. The survivor regains 64 after graceful termination. Both the worker table and the lease table are empty after the second termination. The suite also uses a Go peer. This scenario covers a clean departure. It does not simulate a partition or a host crash.
+
+`tests/self_monitor.py` uses a separate local collector. The server honors the incoming trace ID even with the sampled flag clear. Its own exports and OpAMP polls do not generate request spans. A password reset path contains a placeholder in the stored trace and omits the submitted token. The collector sees received and accepted log counters, the service name and startup logging. `tests/self_export.py` uses the monitored server itself as the collector and shuts it down before the periodic flush. The final request must still reach storage. The listener remains available while the exporter drains, with a five-second wait budget.
+
+## PromQL resolution
+
+`tests/rollups.py` places 3, 12 and 6 in the same minute. A 30-second step sees 12 then 6. A minute step first sees 7 at the end of the bucket. Marking the series as a counter changes that bucket to 12. Count and sum read every sample, even at a coarse step. Min and max in the same expression read their own extrema. A two-minute range at a minute step has fewer than four buckets and uses the raw values for last_over_time. A five-minute range can use the average. A direct instant selector asks for raw data. Storage retention can override the requested resolution on ClickHouse.
+
+## Command and tool failures
+
+`tests/cli_surface.py` walks both help trees and checks every Go long flag. It compares invalid-option exits and output and runs commands with no operands in a fresh home, except interactive login, logout, setup, MCP and the separately tested version flags. A hidden write action in the read edition reports write_required even when supplied an invalid trailing flag. The comparison also checks the empty profile list and authentication versus argument error precedence. An early optimized build misidentified ordinary read commands as writes. Both debug and release comparisons exercise this behavior.
+
+`tests/mcp_inputs.py` compares the complete tools/list response and invalid tool calls against Go for both editions. It exercises missing required properties, unknown properties, type errors at each top-level argument, nullable types, numeric bounds and nested query arrays. These errors are MCP results with isError, whereas an unknown tool produces a JSON-RPC error. No live instance is needed for these checks.
+
+## HTTP deadlines, rate limits and client address
+
+`tests/request_limits.py` holds a partial request body open on three separate connections. A stalled login returns 408, while a stalled native or OTLP upload returns 503 and Retry-After of two seconds. A login above 64 KiB returns 413. With a configured limit of one MiB, a complete 1.5 MiB report is discarded and acknowledged. These tests hold sockets open for about 30 seconds. Login and upload clocks start on reading the body. The guard checks the average transfer rate after 20 seconds unless the body has completed.
+
+The test also checks separate windows for logout (20 per minute), acknowledge reads (30 per minute), acknowledge writes (10 per minute), setup token creation (10 per user per hour) and draft listing (60 per user per minute). HTTP 429 includes the remaining seconds in the body and Retry-After header.
+
+`tests/proxies.py` checks the client address on disk and in session attributes. The default trusted hops are 127.0.0.1 and ::1. A custom list replaces the defaults. Forwarded addresses are checked from right to left until an untrusted hop is found. The address from a configured platform header takes precedence. An invalid network prefix prevents startup. Only configure a trusted header behind a proxy that controls it.
+
+## Original CLI contract tests
+
+`tests/go_contract.py` starts the Go fixture harness, copies both SQLite databases with the SQLite backup API, then starts the Rust server on the copies. It changes harness startup through a temporary Go overlay. It keeps the original test assertions, including the response shape checks, and invokes the Rust CLI. The upstream tests also exercise the Go client and the Go in-process MCP implementation against that server. The HTTP MCP tests exercise the Rust mount. The snapshot test does not exercise Rust initialization of those Go fixtures. The separate fresh-instance tests start on empty stores.
+
+The first run failed nine tests. Among other things, a monitor update must preserve omitted configuration, a channel test must open an actual escalation page, stale post-mortem edits must fail with a conflict, and a tool invocation with null arguments behaves like an empty object. `tests/paging.py` checks that an acknowledged test page still prevents a duplicate. Resolution allows a new test page.
+
+## Trace graphs and recorded sessions
+
+The owner of a distributed exception is the closest promoted span on the parent chain. A span with no matching parent can still appear in the stored root's graph. An exception on it gets its own node if there is no reachable owner. `tests/details.py` checks both in one trace. It also checks that a 257 KiB attribute map is omitted on a graph and on a direct attribute read. Graph status includes the reason and count. Attribute reads enforce a 256 KiB per-span budget and a shared 32 MiB budget in SQL.
+
+`tests/traces.py` constructs a trace with 20,004 spans. The outline includes errors near the end, entry points and the slowest spans up to 20,000, then presents the selection chronologically. It reports both row_limit and most_important. A 241-character database statement preview is clipped to 240. The response includes the HTTP status and omits the full attribute maps.
+
+`tests/progress.py` checks session filtering against a recording trigger, a rule with the same trigger id, a rule without triggers and a deleted or unknown rule. Selection by trigger and rule together is an intersection. A trigger id above 64 bytes is rejected. Search strips surrounding whitespace. Ordinary lists page in the database, then fetch activity and reasons for groups of sessions. Duration ordering still needs the resolved activity of every candidate.
+
+## Expression comparisons
+
+`tests/prom_compare.py` seeds the same gauge and resetting counter on separate Go and Rust servers. Each pair uses the same storage configuration. Each of 198 expressions is requested once at an instant and once over a four-step window. It compares HTTP status and error type on rejection and recursively compares result types, labels, timestamps and values on success. Numeric strings allow a relative tolerance of 1e-12 and an absolute tolerance of 1e-14. Warnings and error messages are outside this comparison. The examples include extended selector boundaries, counter resets, grouped arithmetic, scalar and string results, NaN and infinity, and the disabled experimental syntax.
+
+`tests/log_templates.py` uses known answers from the LogQL branch. It checks templates with argument pipelines, dates and time zones, encoding, arithmetic, conditions, alignment and bounded formatting. A width above 1,000 or a rendered line above 64 KiB keeps the original log with TemplateFormatErr. An unknown function rejects the request. The extraction cases cover JSON object and array paths, unpacking, renamed logfmt values, ANSI color removal, line alternatives, compound label filters and duration and byte conversion before aggregation.
+
+## LogQL stream boundaries
+
+The extra Loki routes follow the Go logql branch at `0a266b230`. The time range for a stream is inclusive at the start and exclusive at the end. The storage predicate uses a strict lower and inclusive upper bound after subtracting one nanosecond from both endpoints. The storage drivers then determine the effective precision. SQLite retains nanosecond boundaries. DuckDB stores microseconds. The Go ClickHouse query binds the adjusted endpoints at whole seconds. A line 100 ns after a whole second can therefore be missing when the requested end is the next whole second. The Rust query reproduces this behavior.
+
+`tests/log_templates.py` checks seven boundary pairs, including an empty range, and two directions over a 30-minute range. The first search window is five minutes and subsequent windows grow by a factor of four. With five matches and a limit of four, the two directions omit opposite ends of the result. The test compares which events were selected, independent of how the streams are ordered.
+
+## Alert state across restarts
+
+`tests/series.py` sends measurements for three zones, waits for committed notices, restarts the server and sends more measurements. One zone stays above the threshold and its stored cooldown prevents a second notice. One recovers and sends an informational notice. The third breaches for the first time. Each storage configuration also switches between the Go and Rust binaries in both directions when the matching Go binary is available. The original implementation failed this check because the runtimes bound channel and rule JSON differently. SQLite stores the compatible configuration as bytes.
+
+A rule with a very long series label uses the first 16 bytes of the SHA-256 digest in its page key when the complete key would exceed 300 bytes. Renaming a rule preserves an open page. Changing its conditions, disabling it or deleting it resolves the page and removes the firing state. State changes and delivery scheduling share a transaction.
+
+`tests/alerts.py` creates 52 breaches in one group. The largest 50 deviations open individual alerts and one summary represents the other two. All 51 notices clear when the series recover. The test reads the outbox on the embedded configurations. A test with backdated firing records checks that a missing series closes after an hour only when another series reports. A shorter silence stays open. Reporting again resets the silence timer. A separate test checks both SLO rules over a 50% success rate and 95% target. The long and short windows both burn at 10 times the budgeted error rate. Disabling the objective sends two informational recoveries.
+
+## Successful CLI and MCP calls
+
+`tests/mcp_reads.py` invokes the 45 read tools through both stdio implementations against one seeded server. It compares structured results, treating the end of the rolling on-call search window as a relative timestamp with a two-second tolerance. A separate call discovers tag values. The test originally found extra fields in log and endpoint rows, a misplaced top-level session ID, a missing null spans field, and a discovery call that ignored the requested tag.
+
+`tests/mcp_writes.py` runs the other 51 tools against separate disposable installations. It compares returned keys and selected values, then reads back post-mortem text, disabled and deleted SDK rules, the token listing, the page count and deleted monitors. A loopback proxy keeps SMS offline. The code used by the verification tool comes from the test outbox. The SDK rule update sends the caller's revision to the server and reorder uses PUT. The acknowledgement, resolution, archive and rule mutation results include the same status fields as the Go tools. These checks cover one successful sequence per tool. They do not compare every optional argument or the entire notification history.
+
+`tests/cli_tables.py` compares terminal output as text for 25 invocations, including a blank event body, dates and durations, a missing search result, grouped and ungrouped issues, trace and session details, and empty lists. Two further table calls ignore --fields just as Go does. Five JSON calls check field selection on plain lists, the data wrapper, a null data value and an object with a different wrapper. When a shortened exception hash misses a direct lookup, 4 to 15 hexadecimal characters trigger a case-insensitive search of the most recent 30 days, up to 10 pages of 100 groups including archived groups. Exactly one match retries the detail lookup with the full hash. Multiple matches are an ambiguity error. A full-length miss never starts a prefix search.
+
+`tests/cli.py` creates a team through the write CLI, assigns the project and user, creates a UTC schedule and verifies the override through a read CLI timeline. The test checks the current on-call user, policy, contact method, notification chain, notification history and SLO preview and series, then reads the lists after deletion. Both CLI builds run this workflow against each server.
+
+`tests/cli_positive.py` runs the CLI scenarios again with the write edition selected for shared commands. It records only the matched command path after an expected success. Setup counts after the approval and local file checks, and MCP counts after the stdio suite. It tests profile switching, AI detail, notification channel and contact tests, SMS verification with a loopback proxy, Run now on a paused check and all offline validator families. A command absent from the successful set fails the run. The inventory excludes shell completion and generated help.
+
+## Concurrent log ingestion
+
+DuckDB and ClickHouse create at most four additional connections at startup, capped by available parallelism. A plain batch can use one independently of reads. A nonempty event name or an event.name attribute on any record keeps the entire batch on the shared connection so session and issue changes stay ordered. The standard tests require all 64 batches in the 16-writer check to commit, with exactly 256 distinct bodies each. The saturation runs keep checking readback while allowing explicit retryable rejections. See [the load report](LOAD.md) for the differences between refusals, transport errors and lost acknowledgements.

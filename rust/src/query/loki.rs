@@ -31,8 +31,23 @@ pub(super) fn read(
     if end < start || end - start > 63158400000 {
         return Err(err(400, "invalid range"));
     }
-    let mut statement=db.prepare("SELECT timestamp,service_name,body,trace_id,span_id,scope_name,severity_text,severity_number,resource_attributes,log_attributes,scope_attributes FROM log_records WHERE project_id=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp LIMIT 200001")?;
-    let mut rows = statement.query(telemetry::params![id, timestamp(start)?, timestamp(end)?])?;
+    read_rows(db, id, timestamp(start)?, timestamp(end)?, false)
+}
+
+fn read_rows(
+    db: &telemetry::Connection,
+    id: &str,
+    lo: String,
+    hi: String,
+    stream: bool,
+) -> Result<Vec<Line>> {
+    let range = if stream {
+        "timestamp>? AND timestamp<=?"
+    } else {
+        "timestamp BETWEEN ? AND ?"
+    };
+    let mut statement=db.prepare(&format!("SELECT timestamp,service_name,body,trace_id,span_id,scope_name,severity_text,severity_number,resource_attributes,log_attributes,scope_attributes FROM log_records WHERE project_id=? AND {range} ORDER BY timestamp,id LIMIT 200001"))?;
+    let mut rows = statement.query(telemetry::params![id, lo, hi])?;
     let mut lines = vec![];
     let mut size = 0;
     while let Some(row) = rows.next()? {
@@ -215,6 +230,45 @@ fn pipeline(rows: &mut Vec<Line>, s: &str, metric: bool) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn nanos(raw: &str) -> Result<i64> {
+    let bad = || err(400, "invalid time");
+    if let Ok(n) = raw.parse::<i64>() {
+        return if raw.len() <= 10 {
+            n.checked_mul(1_000_000_000).ok_or_else(bad)
+        } else {
+            Ok(n)
+        };
+    }
+    if raw.contains('.')
+        && let Ok(n) = raw.parse::<f64>()
+    {
+        if !n.is_finite() {
+            return Err(bad());
+        }
+        return (n.trunc() as i64)
+            .checked_mul(1_000_000_000)
+            .and_then(|secs| secs.checked_add((n.fract() * 1e9).round() as i64))
+            .ok_or_else(bad);
+    }
+    date(raw)?.timestamp_nanos_opt().ok_or_else(bad)
+}
+
+fn stream_bound(ns: i64) -> Result<String> {
+    // Go asks for (lo-1ns, hi-1ns]. Each driver truncates both parameters to its own precision.
+    let scale = if cfg!(feature = "pgch") {
+        1_000_000_000
+    } else if cfg!(feature = "duckdb") {
+        1000
+    } else {
+        1
+    };
+    let t = ns
+        .checked_sub(1)
+        .and_then(|x| x.div_euclid(scale).checked_mul(scale))
+        .ok_or_else(invalid)?;
+    Ok(stamp(DateTime::from_timestamp_nanos(t)))
+}
+
 pub(super) fn streams(
     db: &telemetry::Connection,
     id: &str,
@@ -232,23 +286,54 @@ pub(super) fn streams(
     if !(1..=5000).contains(&limit) {
         return Err(err(400, "invalid limit"));
     }
-    let mut lines = read(db, id, start, end)?;
-    lines.retain(|l| matches(&selector, &l.labels));
-    if categorize {
-        for line in &mut lines {
-            line.metadata = line
-                .labels
-                .iter()
-                .filter(|(k, _)| !line.stream.contains_key(*k))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-        }
-    }
-    pipeline(&mut lines, pipe, false)?;
-    match get(params, "direction").to_lowercase().as_str() {
-        "forward" => {}
-        "backward" | "" => lines.reverse(),
+    let forward = match get(params, "direction").to_lowercase().as_str() {
+        "forward" => true,
+        "backward" | "" => false,
         _ => return Err(err(400, "invalid direction")),
+    };
+    let ms = |t: i64| t.checked_mul(1_000_000).ok_or_else(invalid);
+    let hi = get(params, "end");
+    let end_ns = if hi.is_empty() { ms(end)? } else { nanos(hi)? };
+    let lo = get(params, "start");
+    let start_ns = if lo.is_empty() {
+        end_ns.checked_sub(ms(end - start)?).ok_or_else(invalid)?
+    } else {
+        nanos(lo)?
+    };
+    if !(0..=63_158_400_000_000_000).contains(&end_ns.saturating_sub(start_ns)) {
+        return Err(err(400, "invalid range"));
+    }
+    let mut lo = start_ns;
+    let mut hi = end_ns;
+    let mut window = 300_000_000_000i64;
+    let mut lines = Vec::new();
+    while lo < hi && lines.len() < limit {
+        let (from, to) = if forward {
+            (lo, hi.min(lo.saturating_add(window)))
+        } else {
+            (lo.max(hi.saturating_sub(window)), hi)
+        };
+        let mut batch = read_rows(db, id, stream_bound(from)?, stream_bound(to)?, true)?;
+        batch.retain(|l| matches(&selector, &l.labels));
+        if categorize {
+            for line in &mut batch {
+                line.metadata = line
+                    .labels
+                    .iter()
+                    .filter(|(k, _)| !line.stream.contains_key(*k))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+            }
+        }
+        pipeline(&mut batch, pipe, false)?;
+        if forward {
+            lo = to
+        } else {
+            hi = from;
+            batch.reverse()
+        }
+        lines.extend(batch.into_iter().take(limit - lines.len()));
+        window = window.saturating_mul(4);
     }
     let mut streams = BTreeMap::<Labels, Vec<Value>>::new();
     for mut line in lines.into_iter().take(limit) {

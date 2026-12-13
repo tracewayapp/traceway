@@ -41,8 +41,15 @@ fn time(q: &Query, k: &str, default: i64, log: bool) -> Result<i64> {
     let Some(s) = q.get(k) else {
         return Ok(default);
     };
+    if log {
+        return if s.is_empty() {
+            Ok(default)
+        } else {
+            Ok(loki::nanos(s)?.div_euclid(1_000_000))
+        };
+    }
     if let Ok(n) = s.parse::<f64>() {
-        let ms = if log && n > 1e15 { n / 1e6 } else { n * 1000. };
+        let ms = n * 1000.;
         if !ms.is_finite() || ms.abs() > 9e12 {
             return Err(err(400, "invalid time"));
         }

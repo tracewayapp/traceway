@@ -72,6 +72,37 @@ class Alerts(unittest.TestCase):
             self.assertEqual(msg["severity"], "info")
             del rules_copy[msg["ruleType"]]
 
+    def test_silence(self):
+        from contextlib import closing
+        import sqlite3
+        self.rules(dict(metric_threshold=dict(metricName="cpu", groupBy=["zone"], aggregation="avg",
+                                               operator="gt", thresholdValue=3)))
+        db = self.enterContext(closing(sqlite3.connect(self.c.directory/"traceway.db")))
+        t = time.time()
+        with db:
+            for name, age in [("gone", 3700), ("slow", 3300), ("resumed", 3700), ("missing", None)]:
+                label = f"cpu{{zone={name}}}"
+                db.execute("""INSERT INTO notification_rule_firing(rule_id, token, page_key, since, silent_since)
+                              VALUES(1, ?, ?, ?, ?)""",
+                           (label, "1|"+label, iso(t-7200), iso(t-age) if age else None))
+        # An empty metric cannot confirm that any individual zone went away.
+        with self.assertRaises(queue.Empty):
+            self.messages.get(timeout=6)
+        point = dict(name="cpu", value=5, tags=dict(zone="resumed"), recordedAt=iso(time.time()-1))
+        self.c.call("POST", "report", dict(collectionFrames=[dict(metrics=[point])]), token=self.c.ingest)
+        messages = {}
+        for _ in range(2):
+            msg, signed = self.messages.get(timeout=12)
+            self.assertTrue(signed)
+            messages[msg["subject"]] = msg
+        self.assertIn("[Orders] Metric cpu{zone=resumed} is 5.00 (threshold: gt 3.00)", messages)
+        self.assertEqual(messages["[Orders] Metric cpu{zone=gone} stopped reporting, alert closed"]["severity"], "info")
+        state = dict(db.execute("SELECT token, silent_since FROM notification_rule_firing"))
+        self.assertNotIn("cpu{zone=gone}", state)
+        self.assertIsNone(state["cpu{zone=resumed}"])
+        self.assertTrue(state["cpu{zone=slow}"])
+        self.assertTrue(state["cpu{zone=missing}"])
+
     def test_overflow(self):
         from contextlib import closing
         import sqlite3

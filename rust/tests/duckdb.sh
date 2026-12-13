@@ -16,3 +16,6 @@ if [[ -n ${PEER:-} ]]; then
     SERVER="$PEER" RESTART="$SERVER" python3 tests/contract.py Persistence
 fi
 python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all
+if [[ -n ${PEER:-} ]]; then
+    python3 tests/prom_compare.py "$PEER" "$SERVER"
+fi

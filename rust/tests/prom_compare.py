@@ -1,10 +1,9 @@
 """Compare Go and Rust instant and range evaluation on identical gauge and counter data."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import math
 from pathlib import Path
 import secrets
-import sys
 import tempfile
 from urllib.parse import urlencode
 
@@ -76,8 +75,10 @@ def compare(a,b):
 
 
 @contextmanager
-def seeded(binary):
-    with tempfile.TemporaryDirectory() as folder, serve(binary,Path(folder),secrets.token_hex(32)) as c:
+def seeded(binary,pgch=False):
+    from storage import databases
+    with (databases() if pgch else nullcontext({})) as settings, tempfile.TemporaryDirectory() as folder, \
+            serve(binary,Path(folder),secrets.token_hex(32),settings=settings) as c:
         c.register()
         c.call("POST","otel/v1/metrics",metrics(),token=c.ingest)
         body=metrics()
@@ -98,10 +99,10 @@ def evaluate(c,endpoint,expr):
     return [response.status,payload.get("data",payload.get("errorType"))]
 
 
-def run(go,rust):
+def run(go,rust,pgch=False):
     tests=0
     failed=0
-    with seeded(go) as reference, seeded(rust) as candidate:
+    with seeded(go,pgch) as reference, seeded(rust,pgch) as candidate:
         for expr in examples():
             for endpoint in ["query","query_range"]:
                 a,b=[evaluate(c,endpoint,expr) for c in [reference,candidate]]
@@ -115,4 +116,9 @@ def run(go,rust):
 
 
 if __name__=="__main__":
-    run(*sys.argv[1:])
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pgch",action="store_true",help="start two independent PostgreSQL and ClickHouse pairs")
+    parser.add_argument("go")
+    parser.add_argument("rust")
+    run(**vars(parser.parse_args()))

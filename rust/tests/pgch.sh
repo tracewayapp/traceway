@@ -21,3 +21,6 @@ for test in rollups.Rollups frontend.Frontend.test_{domain,assets,origin} shutdo
     case_test "$test"
 done
 python3 tests/storage.py load --clients 16 --batch 256 --requests 64 --audit --require-all
+if [[ -n ${PEER:-} ]]; then
+    python3 tests/prom_compare.py --pgch "$PEER" "$SERVER"
+fi

@@ -55,7 +55,11 @@ type grafanaGridPos struct {
 }
 
 type grafanaTarget struct {
-	Expr         string          `json:"expr"`
+	Expr string `json:"expr"`
+	// Query and QueryType are a Tempo target's: a TraceQL query, and
+	// "traceql" for one written as text.
+	Query        string          `json:"query"`
+	QueryType    string          `json:"queryType"`
 	Hide         bool            `json:"hide"`
 	LegendFormat string          `json:"legendFormat"`
 	Datasource   json.RawMessage `json:"datasource"`
@@ -187,13 +191,23 @@ func convertPanel(panel grafanaPanel, vars dashboardVariables) (*models.Dashboar
 		if target.Hide {
 			continue
 		}
+		ds := vars.targetDatasource(target, panel.Datasource)
+		if ds == "tempo" {
+			source, warning := vars.convertTempoTarget(target, panelLabel(panel))
+			if warning != "" {
+				warnings = append(warnings, warning)
+			}
+			if source != nil {
+				sources = append(sources, source)
+			}
+			continue
+		}
 		expr := strings.TrimSpace(target.Expr)
 		if expr == "" {
 			continue
 		}
-		ds := vars.targetDatasource(target, panel.Datasource)
 		if ds != "" && ds != "prometheus" && ds != "loki" {
-			warnings = append(warnings, fmt.Sprintf("Skipped a query of %s: only Prometheus and Loki queries can be converted.", panelLabel(panel)))
+			warnings = append(warnings, fmt.Sprintf("Skipped a query of %s: only Prometheus, Loki and Tempo queries can be converted.", panelLabel(panel)))
 			continue
 		}
 		problem := func(query string) error {
@@ -294,7 +308,7 @@ func (v dashboardVariables) targetDatasource(target grafanaTarget, panelDatasour
 			return strings.ToLower(plugin)
 		}
 		switch strings.ToLower(ref.UID) {
-		case "loki", "prometheus":
+		case "loki", "prometheus", "tempo":
 			return strings.ToLower(ref.UID)
 		}
 	}

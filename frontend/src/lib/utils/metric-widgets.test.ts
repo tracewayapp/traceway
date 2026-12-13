@@ -111,8 +111,13 @@ describe('dropsWrittenQuery', () => {
 		...s
 	});
 	const promql = source({ type: 'promql', query: 'sum(up)' });
-	it('flags a written PromQL or LogQL query in a metric-only widget', () => {
+	it('flags a written PromQL, LogQL or TraceQL query in a metric-only widget', () => {
 		expect(dropsWrittenQuery('rating_bar', [promql])).toBe(true);
+		expect(
+			dropsWrittenQuery('rating_bar', [
+				source({ type: 'traceql', query: '{ status = error } | rate()' })
+			])
+		).toBe(true);
 		expect(
 			dropsWrittenQuery('rating_bar', [
 				source({ type: 'logql', query: 'sum(count_over_time({service_name="api"}[5m]))' })

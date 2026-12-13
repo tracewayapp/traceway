@@ -39,7 +39,7 @@ export interface MonitorSliConfig {
 }
 
 export interface QuerySliConfig {
-	type: 'promql' | 'logql';
+	type: 'promql' | 'logql' | 'traceql';
 	query: string;
 	operator: MetricOperator;
 	threshold: number | null;

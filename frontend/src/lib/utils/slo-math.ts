@@ -210,7 +210,7 @@ export function sliSummary(slo: Pick<SLO, 'sliKind' | 'sliConfig' | 'bucketMinut
 			const operator =
 				{ gt: '>', gte: '≥', lt: '<', lte: '≤' }[cfg.operator as string] ?? cfg.operator;
 			const source = cfg.query
-				? `${cfg.type === 'logql' ? m.dashboards_source_logql() : m.dashboards_source_promql()} · ${cfg.query}`
+				? `${cfg.type === 'logql' ? m.dashboards_source_logql() : cfg.type === 'traceql' ? m.dashboards_source_traceql() : m.dashboards_source_promql()} · ${cfg.query}`
 				: `${cfg.aggregation}(${cfg.metricName})`;
 			return m.slos_slice_summary({
 				source,

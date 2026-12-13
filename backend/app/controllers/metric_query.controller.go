@@ -191,13 +191,13 @@ type MetricQueryRequest struct {
 	// time series: what a stat, a rating bar or a breakdown table shows. A percentile
 	// of the range cannot be put together from the percentiles of its buckets.
 	WholeRange bool `json:"wholeRange,omitempty"`
-	// hideQueryText leaves a PromQL or LogQL source's query out of its result, for
+	// hideQueryText leaves a query source's query out of its result, for
 	// viewers of a shared dashboard.
 	hideQueryText bool
 }
 
 type MetricQueryItem struct {
-	// Type MetricSourcePromQL or MetricSourceLogQL evaluates Query; any other
+	// Type MetricSourcePromQL, MetricSourceLogQL or MetricSourceTraceQL evaluates Query; any other
 	// reads the metric Name.
 	Type        string            `json:"type,omitempty"`
 	Query       string            `json:"query,omitempty"`
@@ -271,8 +271,11 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 	for _, q := range req.Queries {
 		if isQuerySource(q.Type) {
 			language := "PromQL"
-			if q.Type == MetricSourceLogQL {
+			switch q.Type {
+			case MetricSourceLogQL:
 				language = "LogQL"
+			case MetricSourceTraceQL:
+				language = "TraceQL"
 			}
 			spanCtx, span := traceway.StartSpan(queryCtx, "query "+q.Type)
 			var series map[string][]models.TimeSeriesPoint
@@ -280,9 +283,12 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 			var status int
 			var problem string
 			var err error
-			if q.Type == MetricSourceLogQL {
+			switch q.Type {
+			case MetricSourceLogQL:
 				series, truncated, status, problem, err = queryLogQLSeries(spanCtx, projectId, q, req)
-			} else {
+			case MetricSourceTraceQL:
+				series, truncated, status, problem, err = queryTraceQLSeries(spanCtx, projectId, q, req)
+			default:
 				series, truncated, status, problem, err = queryPromQLSeries(spanCtx, projectId, q, req, promquery.Counters(registry))
 			}
 			span.End()

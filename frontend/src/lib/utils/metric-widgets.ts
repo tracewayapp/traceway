@@ -91,12 +91,12 @@ export function breakdownRows(
 		.slice(0, Math.max(1, limit));
 }
 
-/** Whether a source holds a query, PromQL over metrics or LogQL over logs, instead of a metric name. */
+/** Whether a source holds a query, PromQL over metrics, LogQL over logs or TraceQL over spans, instead of a metric name. */
 export function isQuerySource(source: DashboardWidgetSource | undefined): boolean {
-	return source?.type === 'promql' || source?.type === 'logql';
+	return source?.type === 'promql' || source?.type === 'logql' || source?.type === 'traceql';
 }
 
-/** Widgets that read a distribution's buckets per group, which a PromQL or LogQL result does not have. */
+/** Widgets that read a distribution's buckets per group, which a query result does not have. */
 export const METRIC_ONLY_WIDGETS = ['rating_bar', 'breakdown_table'];
 
 /** Whether saving would lose a written query, because the widget takes metric sources only. */
@@ -107,7 +107,7 @@ export function dropsWrittenQuery(widgetType: string, sources: DashboardWidgetSo
 	);
 }
 
-/** The legend text of one series of a PromQL or LogQL result, as Grafana writes it: the metric name, then its other labels in braces. */
+/** The legend text of one series of a query result, as Grafana writes it: the metric name, then its other labels in braces. */
 export function querySeriesLabel(key: string): string {
 	if (key === '__all__') return '';
 	if (!key.startsWith('{') || !key.endsWith('}')) return key;

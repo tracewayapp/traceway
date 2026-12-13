@@ -265,7 +265,7 @@ func TestConvertKeepsLegendsAndDataSourcesOfNewerExports(t *testing.T) {
 	if cfg.Sources[0].Type != "promql" {
 		t.Fatalf("%+v", cfg.Sources)
 	}
-	if !hasWarningContaining(result.Warnings, "only Prometheus and Loki queries") {
+	if !hasWarningContaining(result.Warnings, "only Prometheus, Loki and Tempo queries") {
 		t.Fatalf("a target of an Elasticsearch panel must be skipped: %v", result.Warnings)
 	}
 	loki := false

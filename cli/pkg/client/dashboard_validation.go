@@ -88,7 +88,7 @@ func validateDashboard(raw json.RawMessage) error {
 			return fmt.Errorf("widget %d needs config.sources with at least one metric", i+1)
 		}
 		for j, s := range cfg.Sources {
-			if s.Type == "promql" || s.Type == "logql" {
+			if s.Type == "promql" || s.Type == "logql" || s.Type == "traceql" {
 				if w.WidgetType == "rating_bar" || w.WidgetType == "breakdown_table" {
 					return fmt.Errorf("widget %d source %d: %s widgets take metric sources only", i+1, j+1, w.WidgetType)
 				}
@@ -99,7 +99,7 @@ func validateDashboard(raw json.RawMessage) error {
 				continue
 			}
 			if s.Type != "metric" || strings.TrimSpace(s.Name) == "" {
-				return fmt.Errorf("widget %d source %d needs type metric and a name, or type promql or logql and a query", i+1, j+1)
+				return fmt.Errorf("widget %d source %d needs type metric and a name, or type promql, logql or traceql and a query", i+1, j+1)
 			}
 			if s.Aggregation != "" && !slices.Contains(MetricAggregations, s.Aggregation) {
 				return fmt.Errorf("widget %d source %d: unsupported aggregation %q; use one of %s", i+1, j+1, s.Aggregation, strings.Join(MetricAggregations, ", "))

@@ -28,7 +28,7 @@
 
 	const CHART_TYPES = ['line_chart', 'area_chart', 'stacked_area'];
 
-	// A saved PromQL or LogQL source has no metric fields; the editor keeps them so that
+	// A saved query source has no metric fields; the editor keeps them so that
 	// switching a source back to a metric has something to bind to.
 	function editableSources(saved?: DashboardWidgetSource[]): DashboardWidgetSource[] {
 		if (!saved) return [{ type: 'metric', name: '', aggregation: 'avg' }];
@@ -210,7 +210,9 @@
 				? first?.label ||
 					(first?.type === 'logql'
 						? m.dashboards_widget_logql_default_title()
-						: m.dashboards_widget_promql_default_title())
+						: first?.type === 'traceql'
+							? m.dashboards_widget_traceql_default_title()
+							: m.dashboards_widget_promql_default_title())
 				: first?.name) ||
 			'';
 		const config: DashboardWidgetConfig = { sources: validSources };
@@ -490,7 +492,7 @@
 							role="radiogroup"
 							aria-label={m.dashboards_widget_source_type_aria()}
 						>
-							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: m.dashboards_source_promql() }, { value: 'logql', label: m.dashboards_source_logql() }] as option (option.value)}
+							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: m.dashboards_source_promql() }, { value: 'logql', label: m.dashboards_source_logql() }, { value: 'traceql', label: m.dashboards_source_traceql() }] as option (option.value)}
 								<button
 									type="button"
 									role="radio"
@@ -509,16 +511,21 @@
 
 					{#if isQuerySource(source)}
 						{@const logql = source.type === 'logql'}
+						{@const traceql = source.type === 'traceql'}
 						<textarea
 							bind:value={sources[i].query}
 							rows="3"
 							spellcheck="false"
 							aria-label={logql
 								? m.dashboards_widget_logql_aria()
-								: m.dashboards_widget_promql_aria()}
+								: traceql
+									? m.dashboards_widget_traceql_aria()
+									: m.dashboards_widget_promql_aria()}
 							placeholder={logql
 								? 'sum by (detected_level) (count_over_time({service_name="api"} |= "timeout" [$__auto]))'
-								: 'histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))'}
+								: traceql
+									? '{ resource.service.name = "api" && kind = server } | quantile_over_time(duration, .95) by (span.http.route)'
+									: 'histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))'}
 							class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						></textarea>
 						<p class="text-xs text-muted-foreground">
@@ -528,6 +535,11 @@
 									escaped: 'k8s_namespace_name',
 									level: 'detected_level',
 									variables: '$__auto, $__interval, $__range'
+								})}
+							{:else if traceql}
+								{m.dashboards_widget_traceql_hint({
+									functions: 'rate(), count_over_time(), quantile_over_time(duration, .95)',
+									scoped: 'span.http.route, resource.service.name'
 								})}
 							{:else}
 								{m.dashboards_widget_promql_hint({

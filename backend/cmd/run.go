@@ -250,6 +250,8 @@ func run(standalone bool, opts ...Option) {
 	router.Match(wellKnown, "/.well-known/oauth-protected-resource"+mcpmount.Path, middleware.WellKnownCors, controllers.WellKnownController.ProtectedResourceMCP)
 	router.Match(wellKnown, "/.well-known/oauth-protected-resource"+mcpmount.WritePath, middleware.WellKnownCors, controllers.WellKnownController.ProtectedResourceMCPWrite)
 
+	controllers.RegisterTempoGRPC(router)
+
 	mcpHandler := mcpmount.GinHandler(router, "0.0.1", false)
 	mcpWriteHandler := mcpmount.GinHandler(router, "0.0.1", true)
 	mcpMethods := []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions}
@@ -461,10 +463,21 @@ func serveHTTP(router *gin.Engine, listener net.Listener) {
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       serverReadTimeout,
 		IdleTimeout:       2 * time.Minute,
+		Protocols:         serverProtocols(),
 	}
 	if err := srv.Serve(listener); err != nil {
 		panic(fmt.Errorf("server on %s stopped: %w", listener.Addr().String(), err))
 	}
+}
+
+// serverProtocols adds cleartext HTTP/2 (h2c, with prior knowledge) to
+// HTTP/1.1: a gRPC client such as Grafana's Tempo data source speaks HTTP/2
+// to an http:// address without TLS.
+func serverProtocols() *http.Protocols {
+	p := &http.Protocols{}
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	return p
 }
 
 func configureClientIP(router *gin.Engine, cfg *config.Cfg) error {

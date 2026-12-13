@@ -73,12 +73,13 @@
 
 	let checkIds = $state<string[]>([]);
 
-	let metricSource = $state<'metric' | 'promql' | 'logql'>('metric');
+	let metricSource = $state<'metric' | 'promql' | 'logql' | 'traceql'>('metric');
 	let metricQuery = $state('');
 	const sourceOptions = $derived([
 		{ value: 'metric', label: m.slos_field_metric() },
 		{ value: 'promql', label: m.dashboards_source_promql() },
-		{ value: 'logql', label: m.dashboards_source_logql() }
+		{ value: 'logql', label: m.dashboards_source_logql() },
+		{ value: 'traceql', label: m.dashboards_source_traceql() }
 	]);
 	let metricName = $state('');
 	let metricTags = $state<Record<string, string>>({});
@@ -255,7 +256,10 @@
 				checkIds = ((cfg.checkIds as number[]) ?? []).map(String);
 				break;
 			case 'metric':
-				metricSource = cfg.type === 'logql' || cfg.type === 'promql' ? cfg.type : 'metric';
+				metricSource =
+					cfg.type === 'logql' || cfg.type === 'promql' || cfg.type === 'traceql'
+						? cfg.type
+						: 'metric';
 				metricQuery = (cfg.query as string) ?? '';
 				metricName = (cfg.metricName as string) ?? '';
 				metricTags = { ...((cfg.tags as Record<string, string>) ?? {}) };
@@ -824,7 +828,9 @@
 							<Label for="slo-query"
 								>{metricSource === 'logql'
 									? m.dashboards_widget_logql_aria()
-									: m.dashboards_widget_promql_aria()}</Label
+									: metricSource === 'traceql'
+										? m.dashboards_widget_traceql_aria()
+										: m.dashboards_widget_promql_aria()}</Label
 							>
 							<textarea
 								id="slo-query"
@@ -837,7 +843,11 @@
 									? m.slos_query_logql_example({
 											selector: '{service_name="api", detected_level="error"}'
 										})
-									: m.slos_query_promql_example()}
+									: metricSource === 'traceql'
+										? m.slos_query_traceql_example({
+												filter: '{ resource.service.name = "api" && status = error }'
+											})
+										: m.slos_query_promql_example()}
 							></textarea>
 							<p class="text-xs text-muted-foreground">{m.slos_query_help()}</p>
 						</div>

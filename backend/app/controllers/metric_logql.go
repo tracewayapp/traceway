@@ -17,16 +17,19 @@ import (
 // metric query, which counts or measures log lines.
 const MetricSourceLogQL = "logql"
 
-// isQuerySource reports whether a widget source holds a query, PromQL or LogQL,
-// instead of a metric name and aggregation.
+// isQuerySource reports whether a widget source holds a query, PromQL, LogQL
+// or TraceQL, instead of a metric name and aggregation.
 func isQuerySource(sourceType string) bool {
-	return sourceType == MetricSourcePromQL || sourceType == MetricSourceLogQL
+	return sourceType == MetricSourcePromQL || sourceType == MetricSourceLogQL || sourceType == MetricSourceTraceQL
 }
 
-// validQuerySource reports why a widget's PromQL or LogQL source cannot be saved.
+// validQuerySource reports why a widget's query source cannot be saved.
 func validQuerySource(sourceType, query string) string {
-	if sourceType == MetricSourceLogQL {
+	switch sourceType {
+	case MetricSourceLogQL:
 		return validLogQLSource(query)
+	case MetricSourceTraceQL:
+		return validTraceQLSource(query)
 	}
 	return validPromQLSource(query)
 }

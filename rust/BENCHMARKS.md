@@ -139,3 +139,17 @@ Listing one paused monitor in Rust took 91.2/112.3 µs median/p95 using tests/mo
 The Rust offline channels validate invocation measured 606.9/768.9 µs median/p95 after ten warmups with 100 fresh CLI processes reading the same document from stdin. Concurrent load varied between the Go and Rust CLI runs.
 
 See [concurrent ingest and overload](LOAD.md) for all three storage configurations, response counts, readback and memory use.
+
+## Verification on December 12–13, 2026
+
+The latency samples above are from development builds. The [load report](LOAD.md) records each subsequent burst separately. The last retry experiment used the Linux x86-64 package from `411a88c14a9c`. Both CLI executables, the runner and the default server were byte-identical to the binaries used by the final Cargo check. The DuckDB and PostgreSQL plus ClickHouse suites used their respective packaged servers directly. Extracting the archive into a fresh directory and checking SHA256SUMS verified all six binaries, the revision and the license.
+
+The reference runs at `f11723ebc` passed 51 Go backend packages for dual SQLite, 48 for DuckDB and 49 for PostgreSQL with ClickHouse, plus 14 packages for each CLI edition and the separate CLI contract module. These counts include packages with passing tests. The suites share cases across configurations.
+
+The successful CLI workflow suite ran with the Go CLI against Go and Rust, then with the Rust CLI against Go and Rust. All four combinations exercised 64 read commands and 116 commands in the write edition. The write edition includes shared commands. These counts exclude help and completion. The checks include isolated setup files, local approval, role checks and selected readbacks. No external provider accounts were used.
+
+Each of the three configurations also ran 396 paired PromQL requests against its matching Go server. All 1,188 pairs agreed on the fields measured by `tests/prom_compare.py`. The [behavior catalog](BEHAVIOR.md) describes the tolerances, excluded fields and LogQL reference.
+
+The last full run logged 372 Python test executions in the SQLite and CLI suite, 122 in the DuckDB suite and 105 in the PostgreSQL plus ClickHouse suite. These 599 executions include shared tests, repetitions against Go, and cross-runtime restarts. All passed. Six Rust unit tests and 38 top-level tests from the original CLI contract module also passed. Direct requests succeeded on both SQLite servers for 290 of 290 registered controller routes. The CLI comparison found no differences for the 180 command paths and 48 read-only refusals. The MCP comparison found no differences across 141 tool schemas and 952 invalid invocations.
+
+The expanded positive CLI suite, the four additional alert restart combinations for DuckDB and PostgreSQL with ClickHouse, and the backdated silence cases were checked separately as the full run proceeded. They passed and are now included in the scripts. The counts above describe the recorded run and will change when rerunning those scripts. The overload experiments have separate pass criteria and results in LOAD.md.

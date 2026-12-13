@@ -79,15 +79,15 @@ def report(reference, release):
 
     if "--report" in sys.argv:
         lines = [
-            "# Remaining parity checks",
+            "# Controller and CLI coverage",
             "",
             "Run `./check.sh --report` in the Rust workspace to regenerate this file. The reference is the Go checkout in the same worktree. The separate LogQL branch is outside this inventory.",
             "",
-            "HTTP entries are controller routes without a successful direct call to both SQLite servers. Some have partial implementations or indirect coverage. CLI entries compare visible leaf commands. A passing route or a matching command name still needs checks for data, permissions, side effects, errors and limits. Root handlers, workers and embedded APIs need separate coverage.",
+            "The lists below report any missing successful controller calls or command names. The controller checks use direct calls to the two SQLite servers. The CLI inventory compares visible leaf commands. The separate cli_positive.py suite requires a successful workflow for each command in both editions. These inventories do not enumerate all payloads, permissions, side effects or error cases. Root handlers, workers and embedded APIs need separate coverage.",
         ]
         for group, items in gaps.items():
             lines.extend(["", f"## {group} ({len(items)})", ""])
-            lines.extend(f"- `{item}`" for item in items)
+            lines.extend([f"- `{item}`" for item in items] or ["None."])
         target = Path(__file__).resolve().parents[1] / "PARITY.md"
         target.write_text("\n".join(lines)+"\n")
     if "--require-coverage" in sys.argv and any(gaps.values()):

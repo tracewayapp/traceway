@@ -146,7 +146,7 @@ Each step attempts 512 requests of 1,024 rows, for 1,572,864 attempts across the
 
 ## Reproduction
 
-Run from rust/ with SERVER pointing to the appropriate standalone binary and TMPDIR pointing to a scratch volume with several GiB free. Each invocation starts an isolated instance. PostgreSQL and ClickHouse need initdb, pg_ctl and clickhouse on PATH. The Go executable is built from f11723ebc. DuckDB and ClickHouse use their own build variants.
+Run from backend-rust/ with SERVER pointing to the appropriate standalone binary and TMPDIR pointing to a scratch volume with several GiB free. Each invocation starts an isolated instance. PostgreSQL and ClickHouse need initdb, pg_ctl and clickhouse on PATH. The Go executable is built from f11723ebc. DuckDB and ClickHouse use their own build variants.
 
 ```sh
 python3 tests/load.py

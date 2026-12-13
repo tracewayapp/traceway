@@ -1,12 +1,12 @@
 # Traceway in Rust
 
-This worktree contains an experimental Rust implementation of the standalone server, Playwright runner and both CLI editions. The Go backend and CLI at `f11723ebc` remain the behavioral references. All Rust code lives under `rust/`. The server uses Axum with a choice of three storage configurations. The CLIs use Clap and reqwest. The binaries run independently of Go.
+This worktree contains an experimental Rust implementation of the standalone server, Playwright runner and both CLI editions. The Go backend and CLI at `f11723ebc` remain the behavioral references. All Rust code lives under `backend-rust/`. The server uses Axum with a choice of three storage configurations. The CLIs use Clap and reqwest. The binaries run independently of Go.
 
 Start with [the behavior and edge-case catalog](BEHAVIOR.md) and [the measurements](BENCHMARKS.md), including [mixed traffic, large-batch ingest and overload](LOAD.md). Run `./check.sh --require-coverage --missing` to detect regressions in the route and command inventories.
 
 ## Build and run locally
 
-Run these commands from `rust/` on Linux. The build needs a Rust 2024 toolchain and a C compiler for bundled SQLite, pkg-config, and OpenSSL headers for TCP monitors. The probe tests use the openssl command. Cargo embeds SQL migrations and the prebuilt dashboard in the sibling backend directory. Leave those files in place.
+Run these commands from `backend-rust/` on Linux. The build needs a Rust 2024 toolchain and a C compiler for bundled SQLite, pkg-config, and OpenSSL headers for TCP monitors. The probe tests use the openssl command. Cargo embeds SQL migrations and the prebuilt dashboard in the sibling backend directory. Leave those files in place.
 
 ```sh
 cargo build --release --workspace --locked
@@ -21,7 +21,7 @@ export PORTS=8082 SQLITE_PATH="$data/traceway.db"
 
 The server listens on all IPv4 interfaces on the configured PORTS. The default is 80 and 8082. Use an isolated host for testing. A busy port produces a warning if another listener succeeds. The embedded builds create separate application and telemetry databases. Keep the same signing key across restarts. Use disposable files. Starting the server applies migrations. Never open a live deployment's database or run two processes on the same pair of files.
 
-Open the dashboard at http://127.0.0.1:8082/. For a manual trial, run the following in a second Bash terminal in `rust/`. This creates an isolated account and CLI profile. Registration requires an empty database. The login URL is explicit because the CLI defaults to the hosted service.
+Open the dashboard at http://127.0.0.1:8082/. For a manual trial, run the following in a second Bash terminal in `backend-rust/`. This creates an isolated account and CLI profile. Registration requires an empty database. The login URL is explicit because the CLI defaults to the hosted service.
 
 ```sh
 base=http://127.0.0.1:8082

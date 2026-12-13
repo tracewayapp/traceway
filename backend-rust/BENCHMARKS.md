@@ -16,7 +16,7 @@ Each column reports the median of the three runs. Latencies are microseconds. Th
 Run from this directory, with TMPDIR pointing at a writable tmpfs for comparable storage.
 
 ```sh
-(cd ../backend && go build -ldflags="-s -w" -o ../rust/traceway-go ./cmd/traceway)
+(cd ../backend && go build -ldflags="-s -w" -o ../backend-rust/traceway-go ./cmd/traceway)
 export SERVER=./traceway-go
 python3 tests/contract.py
 for i in 1 2 3; do python3 tests/bench.py; done

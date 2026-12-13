@@ -85,9 +85,21 @@ class Grouped(unittest.TestCase):
             submit(c, a=4, b=7, c1=0)
             self.assertEqual(set(notices()), {"[Orders] Metric cpu{zone=a} is 4.00 (threshold: gt 3.00)",
                                                "[Orders] Metric cpu{zone=b} is 7.00 (threshold: gt 3.00)"})
+            # Wait for the worker to commit delivery before shutting the server down.
+            if not os.environ.get("TEST_DATABASES"):
+                import sqlite3
+                from contextlib import closing
+                with closing(sqlite3.connect(directory / "traceway.db")) as db:
+                    for _ in range(100):
+                        if db.execute("SELECT COUNT(*) FROM notification_outbox WHERE status='sent'").fetchone()[0] == 2:
+                            break
+                        time.sleep(.02)
+                    else:
+                        self.fail("webhook delivery never committed")
         with start(os.getenv("RESTART", os.environ["SERVER"])) as c:
             submit(c, a=0, b=7, c1=10)
             messages = notices()
+            self.assertIn("[Orders] Metric cpu{zone=a} recovered: 2.00 (threshold: gt 3.00)", list(messages))
             recovered = messages["[Orders] Metric cpu{zone=a} recovered: 2.00 (threshold: gt 3.00)"]
             self.assertEqual(recovered["severity"], "info")
             self.assertIn("no longer violates", recovered["body"])

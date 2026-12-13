@@ -24,58 +24,119 @@ pub(super) fn phrase(n: i64) -> String {
         format!("{n} {unit}s")
     }
 }
+fn window_label(n: i64) -> String {
+    if n % 1440 == 0 {
+        format!("{}d", n / 1440)
+    } else if n % 60 == 0 {
+        format!("{}h", n / 60)
+    } else {
+        format!("{n}m")
+    }
+}
 fn slo_alert(app: &App, r: &Rule) -> Result<()> {
     let cfg = &r.cfg;
     let id = number(cfg, "sloId");
-    let Some((name,target,days,step,at))=app.db()?.query_row("SELECT name,target_percent,window_days,bucket_minutes,last_bucket_at FROM slos WHERE project_id=? AND id=? AND enabled=true",params![r.project,id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,f64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,Option<String>>(4)?))).optional()?else{return Ok(())};
-    let Some(at) = at else { return Ok(()) };
-    let end = date(&display_date(at))? + Delta::minutes(step);
-    let ratio = |minutes: i64| -> Result<f64> {
-        let minutes = (minutes + step - 1) / step * step;
-        let result = slo::compute::series(
-            app,
-            &r.project,
-            id,
-            &json!({"fromDate":end-Delta::minutes(minutes),"toDate":end,"intervalMinutes":minutes}),
-        )?;
-        let (mut good, mut total) = (0., 0.);
-        for row in array(&result, "buckets") {
-            good += value(row, "good");
-            total += value(row, "total");
-        }
-        Ok(if total == 0. {
-            0.
+    let Some((name,target,days,step,computed,enabled,remaining))=app.db()?.query_row(
+        "SELECT name,target_percent,window_days,bucket_minutes,last_bucket_at IS NOT NULL,enabled,budget_remaining FROM slos WHERE project_id=? AND id=?",
+        params![r.project,id], |row|Ok((row.get::<_,String>(0)?,row.get::<_,f64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,bool>(4)?,row.get::<_,bool>(5)?,row.get::<_,Option<f64>>(6)?))).optional()? else {return Ok(())};
+    let mut alert = json!({"ProjectName":r.project_name,"ScopeLabel":"SLO","Scope":name});
+    let mut recovered = true;
+    let mut critical = false;
+    let mut title = format!("SLO {name:?} recovered");
+    let detail = if !enabled {
+        "The SLO was disabled.".to_string()
+    } else if !computed {
+        return Ok(());
+    } else if r.kind == "slo_burn_rate" {
+        let seconds = step * 60;
+        let end = DateTime::<Utc>::from_timestamp(
+            Utc::now().timestamp().div_euclid(seconds) * seconds,
+            0,
+        )
+        .ok_or_else(invalid)?;
+        let ratio = |minutes: i64| -> Result<(f64, i64)> {
+            let minutes = (minutes + step - 1) / step * step;
+            let result = slo::compute::series(
+                app,
+                &r.project,
+                id,
+                &json!({"fromDate":end-Delta::minutes(minutes),"toDate":end,"intervalMinutes":minutes}),
+            )?;
+            let (mut good, mut total) = (0., 0.);
+            for row in array(&result, "buckets") {
+                good += value(row, "good");
+                total += value(row, "total");
+            }
+            Ok((
+                if total == 0. {
+                    0.
+                } else {
+                    (1. - good / total) / (1. - target / 100.)
+                },
+                minutes,
+            ))
+        };
+        let (long, minutes) = ratio(positive(cfg, "longWindowMinutes", 60))?;
+        let (short, short_minutes) = ratio(positive(cfg, "shortWindowMinutes", 5))?;
+        let (a, b) = (window_label(minutes), window_label(short_minutes));
+        let limit = value(cfg, "burnRateThreshold");
+        let rates = format!(
+            "{long:.1}x over the last {a} and {short:.1}x over the last {b} (threshold {limit:.1}x)."
+        );
+        if long.min(short) >= limit {
+            recovered = false;
+            critical = long >= limit * 2.;
+            title = format!("SLO {name:?} burn rate {long:.1}x");
+            alert["WindowMins"] = json!(minutes);
+            alert["Observed"] = json!(format!("{long:.1}x over {a}, {short:.1}x over {b}"));
+            alert["Threshold"] = json!(format!("{limit:.1}x"));
+            format!("The SLO {name:?} is burning its error budget at {rates}")
         } else {
-            (1. - good / total) / (1. - target / 100.)
-        })
-    };
-    let (met, title) = if r.kind == "slo_burn_rate" {
-        let long = ratio(number(cfg, "longWindowMinutes"))?;
-        let short = ratio(number(cfg, "shortWindowMinutes"))?;
-        (
-            long.min(short) >= value(cfg, "burnRateThreshold"),
-            format!("SLO {name} burning budget at {long:.1}x / {short:.1}x"),
-        )
+            format!("The burn rate is back to {rates}")
+        }
+    } else if let Some(remaining) = remaining {
+        let consumed = 100. - remaining;
+        let limit = value(cfg, "consumedPercent");
+        if consumed >= limit {
+            recovered = false;
+            critical = consumed >= 100.;
+            alert["WindowMins"] = json!(days * 1440);
+            alert["Observed"] = json!(format!("{consumed:.1}% consumed"));
+            alert["Threshold"] = json!(format!("{limit:.0}%"));
+            if critical {
+                title = format!("SLO {name:?} error budget exhausted");
+                format!(
+                    "The SLO {name:?} has exhausted its {days}-day error budget: {consumed:.0}% consumed against a threshold of {limit:.0}%."
+                )
+            } else {
+                title = format!("SLO {name:?} budget {consumed:.0}% consumed");
+                format!(
+                    "The SLO {name:?} has consumed {consumed:.1}% of its {days}-day error budget (threshold {limit:.0}%)."
+                )
+            }
+        } else {
+            format!(
+                "{consumed:.1}% of the {days}-day error budget is consumed, below the {limit:.0}% line again."
+            )
+        }
     } else {
-        let used = 100. * ratio(days * 1440)?;
-        (
-            used >= value(cfg, "consumedPercent"),
-            format!("SLO {name} consumed {used:.1}% of its error budget"),
-        )
+        format!("The SLO has no data in its {days}-day window.")
     };
     let mut msg = r.message(
-        if met {
-            title
-        } else {
-            format!("SLO {name} recovered")
-        },
+        title,
         &format!("/slos/{id}"),
         &format!("slo:{id}"),
-        true,
+        critical,
     );
-    if !met {
+    let headline = if recovered {
         msg["Recovered"] = json!(true);
-    }
+        format!("The SLO {name:?} recovered. {detail}")
+    } else {
+        detail
+    };
+    msg["Body"] = json!(headline);
+    alert["Headline"] = json!(headline);
+    msg["Email"]["Alert"] = alert;
     r.fire(app, msg)
 }
 pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {

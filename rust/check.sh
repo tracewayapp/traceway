@@ -78,6 +78,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/import_preview.py
     python3 tests/sms.py
     python3 tests/alerts.py
+    python3 tests/series.py
     python3 tests/startup.py
     python3 tests/ai.py
     python3 tests/accounts.py
@@ -101,7 +102,9 @@ SERVER="$release/traceway-rust" python3 tests/pipelines.py
 SERVER="$release/traceway-rust" python3 tests/log_templates.py
 SERVER="$release/traceway-rust" python3 tests/loki_fields.py
 SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/contract.py Persistence
+SERVER="$reference/server" RESTART="$release/traceway-rust" python3 tests/series.py Grouped.test_restart
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contract.py Persistence
+SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/series.py Grouped.test_restart
 python3 tests/cli_surface.py "$reference" "$release"
 python3 tests/mcp_inputs.py "$reference" "$release"
 python3 tests/prom_compare.py "$reference/server" "$release/traceway-rust"

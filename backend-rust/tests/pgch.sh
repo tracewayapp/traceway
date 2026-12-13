@@ -7,6 +7,7 @@ case_test() {
     python3 tests/storage.py case "$1"
 }
 case_test contract.Persistence
+case_test cancellation.Cancellation
 case_test shards.Leases
 if [[ -n ${PEER:-} ]]; then
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases

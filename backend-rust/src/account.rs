@@ -332,7 +332,13 @@ pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
         {
             return Err(validation("Project name does not match"));
         }
-        tx.execute("UPDATE notification_outbox SET status='cancelled' WHERE project_id=? AND status='pending'",[&p.id])?;
+        // Page deliveries queued by Go identify the project only through the page.
+        tx.execute(
+            "UPDATE notification_outbox SET status='cancelled',sent_at=?
+             WHERE status IN ('pending','sending') AND (project_id=? OR
+             cancel_key IN (SELECT 'page:' || CAST(id AS TEXT) FROM pages WHERE project_id=?))",
+            params![now(), p.id, p.id],
+        )?;
         for table in [
             "notification_rules",
             "notification_channels",

@@ -131,14 +131,14 @@ pub fn drain(app: &App) -> Result<bool> {
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let changed=tx.execute("UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL WHERE id=? AND claimed_at=? AND status='sending'",params![status,next,error,(status=="sent").then_some(&at),id,claimed])?;
+    let changed=tx.execute("UPDATE notification_outbox SET status=?,next_attempt_at=?,last_error=?,sent_at=?,claimed_at=NULL WHERE id=? AND claimed_at=? AND status='sending'",params![status,next,error,(status!="pending").then_some(&at),id,claimed])?;
     if changed == 1
         && status != "pending"
         && let Some(n) = notification
     {
         tx.execute(
             "UPDATE page_notifications SET status=?,error_msg=?,sent_at=? WHERE id=?",
-            params![status, error, (status == "sent").then_some(&at), n],
+            params![status, error, at, n],
         )?;
     }
     tx.commit()?;

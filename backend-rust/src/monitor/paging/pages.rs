@@ -59,11 +59,19 @@ pub(super) fn change(
         db.execute("UPDATE pages SET status='acknowledged',acknowledged_by=?,acknowledged_at=?2,next_escalation_at=NULL,updated_at=?2,acknowledged_via=?3 WHERE id=?4 AND status='open'",params![user,time,via,key])?
     };
     if changed == 1 {
+        // Acquire locks in the same order as the outbox worker that finalizes a send.
+        let cancel_key = format!("page:{key}");
         db.execute(
-            "UPDATE page_notifications SET status='cancelled' WHERE page_id=? AND status='pending'",
-            [key],
+            "UPDATE notification_outbox SET status='cancelled',sent_at=?
+             WHERE cancel_key=? AND status IN ('pending','sending')",
+            params![time, cancel_key],
         )?;
-        db.execute("UPDATE notification_outbox SET status='cancelled' WHERE cancel_key=? AND status='pending'",[format!("page:{key}")])?;
+        db.execute(
+            "UPDATE page_notifications SET status='cancelled',sent_at=? WHERE page_id=?
+             AND status='pending' AND id IN (SELECT page_notification_id FROM notification_outbox
+             WHERE cancel_key=? AND status='cancelled')",
+            params![time, key, cancel_key],
+        )?;
     }
     Ok(changed == 1)
 }

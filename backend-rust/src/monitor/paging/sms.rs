@@ -23,8 +23,8 @@ pub fn validate(cfg: &Value) -> Result<()> {
 }
 pub fn cancel(db: &Connection, id: i64) -> Result<()> {
     db.execute(
-        "UPDATE notification_outbox SET status='cancelled' WHERE cancel_key=? AND status='pending'",
-        [format!("verify:{id}")],
+        "UPDATE notification_outbox SET status='cancelled',sent_at=? WHERE cancel_key=? AND status IN ('pending','sending')",
+        params![now(),format!("verify:{id}")],
     )?;
     Ok(())
 }

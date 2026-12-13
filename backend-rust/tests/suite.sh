@@ -59,6 +59,7 @@ python3 tests/series.py
 python3 tests/startup.py
 python3 tests/ai.py
 python3 tests/accounts.py
+python3 tests/cancellation.py
 python3 tests/status_pages.py
 python3 tests/charts.py
 python3 tests/distributions.py

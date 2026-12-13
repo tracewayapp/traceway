@@ -1,7 +1,7 @@
 {
 	"name": "frontend",
 	"private": true,
-	"version": "2.1.19",
+	"version": "2.1.20",
 	"type": "module",
 	"engines": {
 		"node": ">=22"

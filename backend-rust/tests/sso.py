@@ -80,6 +80,10 @@ class Sso(unittest.TestCase):
             with open(report, "a") as out:
                 print("GET /auth/start/oidc", file=out)
                 print("GET /auth/callback/oidc", file=out)
+        if evidence := os.getenv("TEST_EVIDENCE_FILE"):
+            with open(evidence, "a") as out:
+                print("GET /api/auth/start/:provider",r.status,"sso.py",file=out)
+                print("GET /api/auth/callback/:provider 303 sso.py",file=out)
         c.token = args['token'][0]
         return c
 

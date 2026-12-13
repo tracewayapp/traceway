@@ -72,41 +72,103 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
 }
 pub const SCOPE_REQUIRED: &str = "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.";
 
-pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
-    let user = identity(app, &c.token)?;
-    if user.kind == "session" {
-        return Ok(user);
-    }
-    static POLICY: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| {
-        include_str!("agent_routes.txt")
-            .lines()
-            .map(|line| {
-                let (access, route) = line.split_once(' ').unwrap();
-                (route, access)
-            })
-            .collect()
-    });
-    let route = routes::pattern(&c.method, &format!("/{}", c.path)).unwrap_or_default();
-    match POLICY
-        .get(format!("{} /api{route}", c.method).as_str())
+pub fn policy(c: &Call) -> Option<(&'static str, &'static str)> {
+    static POLICY: std::sync::LazyLock<HashMap<&str, (&str, &str)>> =
+        std::sync::LazyLock::new(|| {
+            include_str!("app_routes.txt")
+                .lines()
+                .map(|line| {
+                    let (access, route) = line.split_once(' ').unwrap();
+                    (route, access.split_once('/').unwrap())
+                })
+                .collect()
+        });
+    let template = routes::pattern(&c.method, &format!("/{}", c.path))?;
+    POLICY
+        .get(format!("{} /api{template}", c.method).as_str())
         .copied()
-    {
-        Some("Read") => Ok(user),
-        Some("Write") if user.scope != "traceway:write" => Err(err(403, SCOPE_REQUIRED)),
-        Some("Write") => {
-            if Uuid::parse_str(get(&c.query, "projectId"))
-                .ok()
-                .is_none_or(|v| v.is_nil())
-            {
-                return Err(err(400, "projectId is required"));
-            }
-            Ok(user)
-        }
-        _ => Err(err(
+}
+
+pub fn guard(app: &App, c: &mut Call, (scope, role): (&str, &str)) -> Result<()> {
+    let user = identity(app, &c.token)?;
+    let agent = user.kind != "session";
+    let write = agent && scope == "Write";
+    if agent && scope == "Dashboard" {
+        return Err(err(
             403,
             "This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard.",
-        )),
+        ));
     }
+    if write && user.scope != "traceway:write" {
+        return Err(err(403, SCOPE_REQUIRED));
+    }
+    if write || matches!(role, "Project" | "Write") {
+        let project = account::access(app, c, user.id).map_err(|e| match (write, e.0) {
+            (true, 400) => err(400, "projectId is required"),
+            (true, 403) => err(403, "You do not have access to this project"),
+            _ => e,
+        })?;
+        c.project = Some(project);
+    }
+    c.user = Some(user);
+    c.audit = write;
+    let user = c.user()?;
+    if write {
+        let p = c.project.as_ref().ok_or_else(invalid)?;
+        if c.path.starts_with("organizations/")
+            && c.path.split('/').nth(1).and_then(|id| id.parse().ok()) != Some(p.org)
+        {
+            return Err(err(
+                403,
+                "projectId must belong to the organization in the request path",
+            ));
+        }
+        if !app.db()?.query_row(
+            "SELECT agent_write_enabled FROM organizations WHERE id=?",
+            [p.org],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(err(
+                403,
+                "Agent write access is turned off for this organization. An organization admin can turn it on in Settings > Agent Access.",
+            ));
+        }
+    }
+    if role == "Write" && c.project.as_ref().is_some_and(|p| p.readonly) {
+        return Err(err(
+            403,
+            "Your role in this project is read-only, so write operations are not permitted. An organization owner or admin can change it in Settings > Team Members.",
+        ));
+    }
+    if matches!(role, "Admin" | "Organization") {
+        let org = c
+            .path
+            .split('/')
+            .nth(1)
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| err(400, "Invalid organization ID"))?;
+        let member = members::role(&*app.db()?, org, user.id)?;
+        if role == "Admin" && !matches!(member.as_deref(), Some("owner" | "admin")) {
+            return Err(err(403, "Admin or owner access required"));
+        }
+        if role == "Organization" && member.is_none() {
+            return Err(err(403, "Organization membership required"));
+        }
+    }
+    Ok(())
+}
+
+pub fn audit(app: &App, c: &Call, status: u16) -> Result<()> {
+    let user = c.user()?;
+    let p = c.project.as_ref().ok_or_else(invalid)?;
+    let path = format!("/api/{}", c.path);
+    let route = format!(
+        "/api{}",
+        routes::pattern(&c.method, &path[4..]).ok_or_else(invalid)?
+    );
+    app.db()?.execute("INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,credential_ref,method,route,path,status_code,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,c.method,route,path,status,now()])?;
+    Ok(())
 }
 pub fn issue(
     app: &App,

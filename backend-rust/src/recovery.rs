@@ -163,11 +163,7 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
         ("POST", ["me", "invitations", key, "accept"]) => (true, *key, true),
         _ => return Err(err(404, "")),
     };
-    let mut user = if existing {
-        auth::authenticate(app, c)?.id
-    } else {
-        0
-    };
+    let mut user = if existing { c.user()?.id } else { 0 };
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let (email, verified) = if existing {

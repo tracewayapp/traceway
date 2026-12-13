@@ -10,6 +10,7 @@ pub struct Reporter {
     tx: SyncSender<Event>,
     received: Arc<AtomicU64>,
     accepted: Arc<AtomicU64>,
+    pub dropped: Arc<AtomicU64>,
 }
 enum Event {
     Request(RequestSpan, u16, bool),
@@ -80,15 +81,17 @@ impl Reporter {
         };
         let (tx, rx) = mpsc::sync_channel(2048);
         let received = Arc::new(AtomicU64::default());
+        let dropped = Arc::new(AtomicU64::default());
         let accepted = Arc::new(AtomicU64::default());
         let reporter = Self {
             auth: auth.clone(),
             received: received.clone(),
             accepted: accepted.clone(),
+            dropped: dropped.clone(),
             tx,
         };
         std::thread::spawn(move || {
-            if let Err(e) = export(base, auth, rx, received, accepted) {
+            if let Err(e) = export(base, auth, rx, received, accepted, dropped) {
                 eprintln!("self-monitoring exporter stopped: {e}")
             }
         });
@@ -219,6 +222,7 @@ fn export(
     rx: Receiver<Event>,
     received: Arc<AtomicU64>,
     accepted: Arc<AtomicU64>,
+    dropped: Arc<AtomicU64>,
 ) -> anyhow::Result<()> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -286,6 +290,7 @@ fn export(
             for (name, counter) in [
                 ("traceway.ingest.logs.received", &received),
                 ("traceway.ingest.logs.accepted", &accepted),
+                ("traceway.ingest.logs.dropped", &dropped),
             ] {
                 let n = counter.swap(0, Ordering::Relaxed);
                 if n > 0 {

@@ -7,6 +7,7 @@ mod auth;
 mod body;
 mod bootstrap;
 mod charts;
+mod client_logs;
 mod client_metrics;
 mod dashboards;
 mod details;
@@ -186,6 +187,7 @@ struct App {
     executor: monitor::Executor,
     client_metrics: Mutex<client_metrics::Pipeline>,
     client_flush: Mutex<()>,
+    client_logs: Mutex<client_logs::Limiter>,
     client_slots: admission::Admission,
     progress: sdk::progress::Progress,
     providers: Vec<sso::Provider>,
@@ -240,6 +242,9 @@ impl App {
     }
 }
 struct Call {
+    project: Option<account::Project>,
+    user: Option<auth::Identity>,
+    audit: bool,
     sso_cookie: String,
     host: String,
     ip: IpAddr,
@@ -260,6 +265,17 @@ struct Call {
     categorize: bool,
 }
 impl Call {
+    fn user(&self) -> Result<&auth::Identity> {
+        self.user.as_ref().ok_or_else(|| err(401, ""))
+    }
+    fn record(&self, app: &App, status: u16) {
+        if self.audit
+            && let Err(e) = auth::audit(app, self, status)
+        {
+            eprintln!("failed to record agent write: {e:?}");
+        }
+    }
+
     fn run(&self, app: &App) -> Result<Response> {
         let route = (self.method.as_str(), self.path.as_str());
         let created = matches!(
@@ -376,7 +392,7 @@ impl Call {
                 return result;
             }
             _ => {
-                let user = auth::authenticate(app, self)?;
+                let user = self.user()?;
                 if matches!(self.method.as_str(), "GET" | "POST")
                     && let Some((_, log, endpoint)) = query::route(&self.path)
                 {
@@ -405,7 +421,7 @@ impl Call {
                     ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
                     ("POST", "personal-access-tokens") if user.kind == "session" => {
-                        tokens::create(app, self, &user)?
+                        tokens::create(app, self, user)?
                     }
                     ("DELETE", p) if p.starts_with("personal-access-tokens/") => {
                         tokens::revoke(app, self, user.id)?
@@ -430,7 +446,7 @@ impl Call {
                             ("POST", "pages/bulk-resolve" | "pages/bulk-acknowledge")
                         ) =>
                     {
-                        monitor::paging::handle(app, self, &user, created)?
+                        monitor::paging::handle(app, self, user)?
                     }
                     (_, p)
                         if p.starts_with("organizations/")
@@ -452,7 +468,7 @@ impl Call {
                             &tx,
                             self,
                             None,
-                            &user,
+                            user,
                             &self.path.split('/').collect::<Vec<_>>(),
                         )?;
                         tx.commit()?;
@@ -481,25 +497,15 @@ impl Call {
                                     | "post-mortems"
                             ) =>
                             {
-                                documents::handle(
-                                    app,
-                                    self,
-                                    &project,
-                                    &user,
-                                    if created { 201 } else { 200 },
-                                )?
+                                documents::handle(app, self, &project, user)?
                             }
                             ("GET", "synthetics/output" | "synthetics/screenshot") => {
                                 return monitor::runner::artifact(&project.id, self);
                             }
                             _ if monitor::route(self).is_some() => {
-                                monitor::handle(app, self, &project, &user)?
+                                monitor::handle(app, self, &project, user)?
                             }
-                            ("POST", "personal-access-tokens") => {
-                                account::agent_write(app, self, &project, &user, 201, || {
-                                    tokens::create(app, self, &user)
-                                })?
-                            }
+                            ("POST", "personal-access-tokens") => tokens::create(app, self, user)?,
                             ("POST", "projects/source-map-token") => {
                                 if project.readonly {
                                     return Err(err(403, "Access denied"));
@@ -527,7 +533,7 @@ impl Call {
                                 "POST",
                                 "exception-stack-traces/archive"
                                 | "exception-stack-traces/unarchive",
-                            ) => issues::archive(app, self, &project, &user)?,
+                            ) => issues::archive(app, self, &project, user)?,
                             ("POST", p) if issues::read_path(p) => {
                                 issues::read(app, self, &project.id)?
                             }
@@ -547,9 +553,9 @@ impl Call {
                                 return profiles::query(app, self, &project.id);
                             }
                             _ if ai::read(self) => ai::handle(app, self, &project.id)?,
-                            _ if resource == "slos" => slo::handle(app, self, &project, &user)?,
+                            _ if resource == "slos" => slo::handle(app, self, &project, user)?,
                             _ if resource == "sdk-config" => {
-                                sdk::handle(app, self, &project, &user)?
+                                sdk::handle(app, self, &project, user)?
                             }
                             _ if resource == "sessions" => {
                                 sessions::handle(app, self, &project.id)?
@@ -588,7 +594,7 @@ impl Call {
                                 | "metrics/discover/instances",
                             ) => metrics::discover(app, self, &project.id)?,
                             ("POST" | "GET", "endpoints/slow") => {
-                                account::slow(app, self, &project, &user)?
+                                account::slow(app, self, &project)?
                             }
                             _ => return Err(err(404, "")),
                         }
@@ -836,11 +842,10 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let bytes = body::read(body, path, max, ingest).await?;
-    if prefetch.is_some() {
-        permit = Some(app.gate.acquire().await?);
-    }
-    let call = Call {
+    let mut call = Call {
+        project: None,
+        user: None,
+        audit: false,
         sso_cookie: header("cookie")
             .split(';')
             .find_map(|s| s.trim().strip_prefix("tw_sso="))
@@ -870,7 +875,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .into_owned()
             .collect(),
         token,
-        body: bytes,
+        body: Vec::new(),
         gzip: if matches!(path, "report" | "recordings" | "profiles/ingest") {
             header("content-encoding") == "gzip"
         } else {
@@ -887,6 +892,33 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .any(|s| s.trim() == "categorize-labels"),
         form: content.starts_with("application/x-www-form-urlencoded"),
     };
+    if let Some(policy) = auth::policy(&call) {
+        let app = app.clone();
+        call = tokio::task::spawn_blocking(move || {
+            if let Err(e) = auth::guard(&app, &mut call, policy) {
+                call.record(&app, e.0);
+                return Err(e);
+            }
+            Ok(call)
+        })
+        .await
+        .map_err(internal)??;
+    }
+    call.body = match body::read(body, path, max, ingest).await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            if call.audit {
+                let status = e.0;
+                tokio::task::spawn_blocking(move || call.record(&app, status))
+                    .await
+                    .map_err(internal)?;
+            }
+            return Err(e);
+        }
+    };
+    if prefetch.is_some() {
+        permit = Some(app.gate.acquire().await?);
+    }
     if matches!(path, "auth/token" | "auth/device/token")
         && let Err(e) = app.limit(ip, "auth/token", 60)
     {
@@ -897,7 +929,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     }
     tokio::task::spawn_blocking(move || {
         let _permit = (permit, prefetch);
-        call.run(&app)
+        let result = call.run(&app);
+        call.record(
+            &app,
+            result
+                .as_ref()
+                .map_or_else(|e| e.0, |r| r.status().as_u16()),
+        );
+        result
     })
     .await
     .map_err(internal)?
@@ -1114,6 +1153,7 @@ async fn run() -> anyhow::Result<()> {
         executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
         client_flush: Mutex::default(),
+        client_logs: Mutex::default(),
         client_slots: admission::Admission::client_slots(),
         progress,
         providers: tokio::task::spawn_blocking(sso::providers).await?,

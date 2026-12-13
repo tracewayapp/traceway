@@ -17,24 +17,17 @@ pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
         _ => None,
     }
 }
-pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity, success: u16) -> Result {
-    let run = || {
-        let mut db = app.db()?;
-        let tx = db.transaction()?;
-        let parts = c.path.split('/').collect::<Vec<_>>();
-        let output = if parts[0] == "post-mortems" {
-            post_mortem(&tx, c, p, user.id, &parts[1..])?
-        } else {
-            dashboards::handle(&tx, c, Some(p), user, &parts)?
-        };
-        tx.commit()?;
-        Ok(output)
-    };
-    if agent(c).is_some_and(|(_, write)| write) {
-        account::agent_write(app, c, p, user, success, run)
+pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let parts = c.path.split('/').collect::<Vec<_>>();
+    let output = if parts[0] == "post-mortems" {
+        post_mortem(&tx, c, p, user.id, &parts[1..])?
     } else {
-        run()
-    }
+        dashboards::handle(&tx, c, Some(p), user, &parts)?
+    };
+    tx.commit()?;
+    Ok(output)
 }
 
 #[derive(Default, Deserialize)]

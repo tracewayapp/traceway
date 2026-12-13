@@ -75,7 +75,7 @@ pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
     ))
 }
 
-pub fn handle(app: &App, c: &Call, user: &auth::Identity, created: bool) -> Result {
+pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
     let parts = c.path.split('/').collect::<Vec<_>>();
     let (route, write) = agent(c).unwrap_or(("", true));
     let org_route = route.starts_with(ORG);
@@ -90,76 +90,63 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity, created: bool) -> Resu
     } else {
         project.as_ref().map_or(0, |p| p.org)
     };
-    let run = || {
-        let mut db = app.db()?;
-        let tx = db.transaction()?;
-        let data = if c.body.is_empty() {
-            json!({})
-        } else {
-            parse(&c.body)?
-        };
-        let result = if own {
-            if let Some((max, seconds)) = match (route, c.method.as_str()) {
-                ("contact-methods", "POST") => Some((20, 600)),
-                ("contact-methods/:id", "PUT") => Some((30, 600)),
-                ("contact-methods/:id/test", _) => Some((10, 600)),
-                ("contact-methods/:id/verify", _) => Some((10, 60)),
-                ("contact-methods/:id/resend-code", _) => Some((3, 300)),
-                _ => None,
-            } {
-                app.limit_key(format!("{} {route}", user.id), max, seconds)?;
-            }
-            let result = contacts::handle(app, &tx, c, &parts, user.id, &data);
-            if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, ..))) {
-                // A failed code comparison consumes an attempt even though the response is a 422.
-                tx.commit()?;
-                return result;
-            }
-            let value = result?;
-            if route == "contact-methods/:id/test" {
-                tx.commit()?;
-                drop(db);
-                return delivery::test(
-                    &json!({"config":value["config"],"channelType":value["methodType"]}),
-                );
-            }
-            value
-        } else if parts[0] == "pages" || route.ends_with("overview/pages") {
-            if org_route {
-                member(&tx, org, user.id, false)?;
-            }
-            pages::handle(&tx, app, c, project.as_ref(), org, user.id, &data)?
-        } else {
-            if org_route {
-                if project.as_ref().is_some_and(|p| p.org != org) {
-                    return Err(err(403, "Access denied"));
-                }
-                member(&tx, org, user.id, write && !route.contains("/overrides"))?;
-            }
-            let tail = if org_route { &parts[2..] } else { &parts[..] };
-            match tail[0] {
-                "escalation-policies" => policies(&tx, c, tail, org, user.id, &data)?,
-                "teams" => teams(&tx, c, tail, org, &data)?,
-                "schedules" => schedules::handle(&tx, c, tail, org, user.id, &data)?,
-                "oncall" => current(&tx, org, project.as_ref())?,
-                _ => return Err(err(404, "")),
-            }
-        };
-        tx.commit()?;
-        Ok(result)
-    };
-    if write && user.kind != "session" {
-        account::agent_write(
-            app,
-            c,
-            project.as_ref().ok_or_else(invalid)?,
-            user,
-            if created { 201 } else { 200 },
-            run,
-        )
+
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let data = if c.body.is_empty() {
+        json!({})
     } else {
-        run()
-    }
+        parse(&c.body)?
+    };
+    let result = if own {
+        if let Some((max, seconds)) = match (route, c.method.as_str()) {
+            ("contact-methods", "POST") => Some((20, 600)),
+            ("contact-methods/:id", "PUT") => Some((30, 600)),
+            ("contact-methods/:id/test", _) => Some((10, 600)),
+            ("contact-methods/:id/verify", _) => Some((10, 60)),
+            ("contact-methods/:id/resend-code", _) => Some((3, 300)),
+            _ => None,
+        } {
+            app.limit_key(format!("{} {route}", user.id), max, seconds)?;
+        }
+        let result = contacts::handle(app, &tx, c, &parts, user.id, &data);
+        if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, ..))) {
+            // A failed code comparison consumes an attempt even though the response is a 422.
+            tx.commit()?;
+            return result;
+        }
+        let value = result?;
+        if route == "contact-methods/:id/test" {
+            tx.commit()?;
+            drop(db);
+            return delivery::test(
+                &json!({"config":value["config"],"channelType":value["methodType"]}),
+            );
+        }
+        value
+    } else if parts[0] == "pages" || route.ends_with("overview/pages") {
+        if org_route {
+            member(&tx, org, user.id, false)?;
+        }
+        pages::handle(&tx, app, c, project.as_ref(), org, user.id, &data)?
+    } else {
+        if org_route {
+            if project.as_ref().is_some_and(|p| p.org != org) {
+                return Err(err(403, "Access denied"));
+            }
+            member(&tx, org, user.id, write && !route.contains("/overrides"))?;
+        }
+        let tail = if org_route { &parts[2..] } else { &parts[..] };
+        match tail[0] {
+            "escalation-policies" => policies(&tx, c, tail, org, user.id, &data)?,
+            "teams" => teams(&tx, c, tail, org, &data)?,
+            "schedules" => schedules::handle(&tx, c, tail, org, user.id, &data)?,
+            "oncall" => current(&tx, org, project.as_ref())?,
+            _ => return Err(err(404, "")),
+        }
+    };
+    tx.commit()?;
+    Ok(result)
 }
 
 fn member(db: &Connection, org: i64, user: i64, admin: bool) -> Result<()> {

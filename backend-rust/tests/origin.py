@@ -1,0 +1,99 @@
+"""Check static assets, every CORS preflight, OAuth discovery and MCP path alias."""
+from http.client import HTTPConnection
+import json
+import unittest
+
+from frontend import BUNDLE
+from mcp import init
+from route_catalog import entries
+from server import fresh
+
+
+class Origin(unittest.TestCase):
+    def setUp(self):
+        self.c=self.enterContext(fresh())
+
+    def request(self,method,path,status=200,**kw):
+        conn=self.c.conn
+        conn.request(method,path,**kw)
+        r=conn.getresponse()
+        data=r.read()
+        self.assertEqual(r.status,status,(method,path,data[:80]))
+        self.assertEqual(r.getheader("X-Content-Type-Options"),"nosniff")
+        self.assertEqual(r.getheader("Referrer-Policy"),"strict-origin-when-cross-origin")
+        self.assertEqual(r.getheader("X-Frame-Options"),"DENY")
+        self.assertEqual(r.getheader("Content-Security-Policy"),"frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        return r.headers,data
+
+    def test_preflight(self):
+        for route,handler,_ in entries():
+            if not route.startswith("OPTIONS "):
+                continue
+            with self.subTest(route=route):
+                h,body=self.request(*route.split(),204,headers={"Origin":"https://example.test"})
+                self.assertFalse(body)
+                sdk=handler in ("CORSReport","OpampCors")
+                methods={"WellKnownCors":"GET, OPTIONS","MCPCors":"GET, POST, DELETE, OPTIONS"}
+                self.assertEqual(h["Access-Control-Allow-Origin"],"*")
+                self.assertEqual(h["Access-Control-Allow-Methods"],methods.get(handler,"POST, OPTIONS"))
+                self.assertEqual(h["Access-Control-Max-Age"],"7200" if sdk else "600")
+                headers="Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID"
+                if sdk:
+                    headers="Content-Type, Content-Encoding, Authorization"
+                if handler=="OpampCors":
+                    headers+=", OpAMP-Instance-UID"
+                self.assertEqual(h["Access-Control-Allow-Headers"],headers)
+                self.assertEqual(h["Access-Control-Expose-Headers"],"Retry-After" if sdk else
+                    "Mcp-Session-Id, WWW-Authenticate" if handler=="MCPCors" else None)
+        self.request("OPTIONS","/api/projects",404)
+
+    def test_assets(self):
+        for name in ("_app/version.json","favicon.ico","robots.txt"):
+            data=(BUNDLE/name).read_bytes()
+            self.assertEqual(self.request("GET","/"+name)[1],data)
+        self.assertEqual(self.request("HEAD","/_app/version.json")[1],b"")
+        for method in ("GET","HEAD"):
+            self.request(method,"/assets/absent.js")
+        self.c=self.enterContext(fresh(API_ONLY="true"))
+        for path in ("/","/account","/_app/version.json","/favicon.ico"):
+            self.assertEqual(json.loads(self.request("GET",path,404)[1]),{"error":"Not found"})
+        self.assertEqual(self.request("GET","/health")[1],b"OK")
+
+    def test_discovery(self):
+        url=f"http://127.0.0.1:{self.c.conn.port}"
+        for suffix in ("","/mcp","/mcp/write"):
+            res=json.loads(self.request("GET","/.well-known/oauth-protected-resource"+suffix)[1])
+            self.assertEqual(res["resource"],url+suffix)
+            self.assertEqual(res["authorization_servers"],[url])
+        res=json.loads(self.request("GET","/.well-known/oauth-authorization-server")[1])
+        self.assertEqual(res["issuer"],url)
+        self.assertEqual(res["token_endpoint"],url+"/api/auth/token")
+
+    def test_mcp_aliases(self):
+        self.c.register()
+        write=self.c.call("POST","personal-access-tokens",dict(name="agent",scope="write",expiresInDays=1),status=201)["token"]
+        for path in ("/mcp","/mcp/","/mcp/write","/mcp/write/"):
+            with self.subTest(path=path):
+                token=write if "write" in path else self.c.token
+                h={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json, text/event-stream"}
+                body=json.dumps(dict(jsonrpc="2.0",method="initialize",params=init(),id=1))
+                headers,data=self.request("POST",path,headers=h,body=body)
+                self.assertIn(b"protocolVersion",data)
+                sid=headers["Mcp-Session-Id"]
+                self.assertTrue(sid)
+                h["Mcp-Session-Id"]=sid
+                stream=HTTPConnection("127.0.0.1",self.c.conn.port,timeout=4)
+                try:
+                    stream.request("GET",path,headers=h)
+                    res=stream.getresponse()
+                    self.assertEqual(res.status,200)
+                    self.assertIn("text/event-stream",res.getheader("Content-Type",""))
+                    self.request("DELETE",path,204,headers=h)
+                    res.close()
+                finally:
+                    stream.close()
+                self.request("POST",path,404,headers=h,body=json.dumps(dict(jsonrpc="2.0",method="tools/list",params={},id=2)))
+
+
+if __name__=="__main__":
+    unittest.main()

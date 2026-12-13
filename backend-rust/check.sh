@@ -26,73 +26,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
         export TEST_ROUTE_FILE="$reference/rust.requests"
     fi
     echo "Testing server $SERVER"
-    python3 tests/contract.py
-    python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all
-    python3 tests/traces.py
-    python3 tests/native.py
-    python3 tests/symbols.py
-    python3 tests/mobile.py
-    python3 tests/dwarf.py
-    python3 tests/monitors.py
-    python3 tests/probes.py
-    python3 tests/runner.py
-    if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
-        python3 tests/browser.py Browser.test_embedded
-        for runner in "$reference" "$release"; do
-            RUNNER="$runner/traceway-runner" python3 tests/browser.py Browser.test_remote
-        done
-    fi
-    python3 tests/channels.py
-    python3 tests/queries.py Queries.test_promql Queries.test_promql_operators
-    python3 tests/issues.py
-    python3 tests/archive.py
-    python3 tests/tokens.py
-    python3 tests/device.py
-    python3 tests/members.py
-    python3 tests/documents.py
-    python3 tests/details.py
-    python3 tests/sdk.py
-    python3 tests/progress.py
-    python3 tests/expressions.py
-    python3 tests/client_metrics.py
-    python3 tests/setup_flow.py
-    python3 tests/mcp.py Mcp.test_http
-    GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3 tests/mcp_writes.py
-    GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/mcp_reads.py
-    GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/cli_tables.py
-    python3 tests/paging.py
-    python3 tests/slo.py
-    python3 tests/overview.py
-    python3 tests/profiles.py
-    python3 tests/shutdown.py
-    python3 tests/frontend.py
-    python3 tests/self_monitor.py
-    python3 tests/request_limits.py
-    python3 tests/gates.py
-    python3 tests/middleware.py
-    python3 tests/proxies.py
-    python3 tests/self_export.py
-    python3 tests/rollups.py
-    python3 tests/objects.py
-    python3 tests/upload_queue.py
-    python3 tests/visitor.py
-    python3 tests/sso.py
-    python3 tests/import_preview.py
-    python3 tests/sms.py
-    python3 tests/alerts.py
-    python3 tests/series.py
-    python3 tests/startup.py
-    python3 tests/ai.py
-    python3 tests/accounts.py
-    python3 tests/status_pages.py
-    python3 tests/charts.py
-    python3 tests/distributions.py
-    python3 tests/prom_histogram.py
-    python3 tests/prom_metadata.py
-    for client in "$reference" "$release"; do
-        echo "Testing both CLI editions in $client"
-        CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli_positive.py
-    done
+    source tests/suite.sh
 done
 unset TEST_ROUTE_FILE
 python3 tests/ingest_wire.py "$reference/server" "$release/traceway-rust"

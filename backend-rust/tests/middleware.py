@@ -5,8 +5,10 @@ import json
 import os
 import re
 import subprocess
+import sqlite3
+from contextlib import closing
 from route_catalog import entries, ROOT, LOKI
-from server import fresh
+from server import fresh, AT, REGISTRATION, iso
 
 ABSENT = "00000000-0000-4000-8000-000000000001"
 DENIED = "This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard."
@@ -24,17 +26,33 @@ def permissions():
     return routes
 
 
+def policies():
+    policy=permissions()
+    for route,_,chain in sorted(entries()):
+        if "UseAppAuth" not in chain or ("/loki/" in route and not os.getenv("LOKI")):
+            continue
+        role=next((k for k in ("Admin","Organization","Write","Project") if "Require"+k+"Access" in chain),"User")
+        yield f"{policy.get(route,'Dashboard')}/{role} {route}"
+
+
 def exercise():
     policy = permissions()
+    actual=(ROOT/"backend-rust/src/app_routes.txt").read_text().splitlines()
+    assert list(policies())==[r for r in actual if os.getenv("LOKI") or "/loki/" not in r]
     failures = collections.defaultdict(list)
     calls = collections.Counter()
     with fresh() as c:
         org = c.register()["organizations"][0]["id"]
+        with closing(sqlite3.connect(c.directory / "traceway.db")) as db,db:
+            db.execute("INSERT INTO users(name,email,password,created_at) SELECT 'Other',?,password,? FROM users WHERE id=1",
+                       ("reader@example.com",iso(AT)))
+            db.execute("INSERT INTO organization_users(organization_id,user_id,role,created_at) VALUES(?,2,'readonly',?)",(org,iso(AT)))
+        reader = c.call("POST","login",dict(REGISTRATION,email="reader@example.com"))["token"]
         tokens = [c.call("POST","personal-access-tokens",dict(name=scope, scope=scope,
             expiresInDays=1),status=201)["token"] for scope in ("read","write")]
-        def check(case, auth, status, message=None, project=c.project, challenge=None):
+        def check(case, auth, status, message=None, project=c.project, challenge=None, organization=org):
             calls[case] += 1
-            url = re.sub(r":\w+",lambda m:{":organizationId":str(org),":projectId":project}.get(m[0],ABSENT),path)
+            url = re.sub(r":\w+",lambda m:{":organizationId":str(organization),":projectId":project}.get(m[0],ABSENT),path)
             c.conn.request(method,url+"?projectId="+project,b'{}',{"Authorization":auth,"Content-Type":"application/json"})
             res = c.conn.getresponse()
             raw = res.read()
@@ -57,6 +75,13 @@ def exercise():
             elif policy[route]=="Write":
                 check("read","Bearer "+tokens[0],403,SCOPE, challenge='Bearer error="insufficient_scope", scope="traceway:write"')
                 check("opt-in","Bearer "+tokens[1],403,DISABLED)
+                check("foreign write","Bearer "+tokens[1],403,"You do not have access to this project",project=ABSENT)
+            if "RequireWriteAccess" in chain:
+                check("readonly","Bearer "+reader,403,"Your role in this project is read-only, so write operations are not permitted. An organization owner or admin can change it in Settings > Team Members.")
+            if "RequireAdminAccess" in chain:
+                check("admin","Bearer "+reader,403,"Admin or owner access required")
+            if "RequireOrganizationAccess" in chain:
+                check("membership","Bearer "+reader,403,"Organization membership required",organization=1234567)
             if "RequireProjectAccess" in chain:
                 check("foreign","Bearer "+c.token,403,"Access denied",project=ABSENT)
             if "PrometheusErrors" in chain or "LokiErrors" in chain:

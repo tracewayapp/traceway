@@ -405,19 +405,14 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
 
 pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) -> Result {
     let (base, id, action, write) = route(c).ok_or_else(invalid)?;
-    if write {
-        return account::agent_write(app, c, p, user, if id == 0 { 201 } else { 200 }, || {
-            if p.readonly {
-                return Err(err(403, "Access denied"));
-            }
-            if id < 0 {
-                return Err(invalid());
-            }
-            edit(app, c, &p.id, user)
-        });
+    if write && p.readonly {
+        return Err(err(403, "Access denied"));
     }
     if id < 0 {
         return Err(invalid());
+    }
+    if write {
+        return edit(app, c, &p.id, user);
     }
     if base == "synthetics/overview" || action == "series" {
         return aggregates(app, c, &p.id, id);

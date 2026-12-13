@@ -132,7 +132,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         return spans::export(app, id, decode(data, c)?, c.protobuf, *enabled);
     }
     if c.path.ends_with("/logs") {
-        let batch: ExportLogsServiceRequest = decode(data, c)?;
+        let mut batch: ExportLogsServiceRequest = decode(data, c)?;
         let n = batch
             .resource_logs
             .iter()
@@ -142,10 +142,18 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         if let Some(r) = &app.reporter {
             r.logs(n, false)
         }
-        logs(app, id, batch, *enabled, *client, c.ip)?;
+        let outcome = if *client {
+            client_logs::throttle(app, id, c.ip, &mut batch)?
+        } else {
+            client_logs::Outcome::default()
+        };
+        logs(app, id, batch, *enabled, *client, c.ip, &outcome)?;
         if let Some(r) = &app.reporter {
-            r.logs(n, true)
+            r.logs(n - outcome.dropped as u64, true);
+            r.dropped
+                .fetch_add(outcome.dropped as u64, std::sync::atomic::Ordering::Relaxed);
         }
+        return Ok(outcome.response(c.protobuf));
     } else if *client {
         let batch = decode(data, c)?;
         app.client_metrics
@@ -275,6 +283,7 @@ fn logs(
     symbols_enabled: bool,
     client: bool,
     ip: IpAddr,
+    outcome: &client_logs::Outcome,
 ) -> Result<()> {
     let events = monitor::Events::default();
     let mut captures = sdk::progress::Captures::default();
@@ -376,6 +385,7 @@ fn logs(
     stmt.flush()?;
     drop(stmt);
     sessions.write(&tx, id, ip)?;
+    outcome.record(&tx, id, &events)?;
     tx.commit()?;
     drop(db);
     captures.commit(app, id);

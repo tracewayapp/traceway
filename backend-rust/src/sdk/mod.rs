@@ -248,26 +248,13 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
 }
 pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
     let write = c.method != "GET" && c.path != "sdk-config/preview";
-    let action = || {
-        if write && p.readonly {
-            return Err(err(403, "Access denied"));
-        }
-        let mut db = app.db()?;
-        let tx = db.transaction()?;
-        let result = manage(&tx, c, &p.id, user)?;
-        tx.commit()?;
-        Ok(result)
-    };
-    if write {
-        account::agent_write(
-            app,
-            c,
-            p,
-            user,
-            if c.method == "POST" { 201 } else { 200 },
-            action,
-        )
-    } else {
-        action()
+
+    if write && p.readonly {
+        return Err(err(403, "Access denied"));
     }
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let result = manage(&tx, c, &p.id, user)?;
+    tx.commit()?;
+    Ok(result)
 }

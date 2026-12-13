@@ -75,9 +75,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    let fixed = name.starts_with("_app/")
-        || name.starts_with("assets/")
-        || matches!(name, "robots.txt" | "favicon.ico");
+    let fixed = name.starts_with("_app/") || matches!(name, "robots.txt" | "favicon.ico");
     if fixed && matches!(req.method().as_str(), "GET" | "HEAD") {
         return Ok(file(name)
             .map(|d| asset(name, d))

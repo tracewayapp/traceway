@@ -328,12 +328,5 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
     if p.readonly {
         return Err(err(403, "Access denied"));
     }
-    account::agent_write(
-        app,
-        c,
-        p,
-        user,
-        if c.method == "POST" { 201 } else { 200 },
-        action,
-    )
+    action()
 }

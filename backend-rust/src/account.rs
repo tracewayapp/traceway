@@ -8,6 +8,7 @@ const MEMBERSHIP: &str =
     "FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id
  LEFT JOIN project_user_roles r ON r.user_id=m.user_id AND r.project_id=p.id WHERE m.user_id=?";
 
+#[derive(Clone)]
 pub struct Project {
     pub id: String,
     pub org: i64,
@@ -21,6 +22,9 @@ fn effective(role: String, override_role: Option<String>) -> String {
     }
 }
 pub fn access(app: &App, c: &Call, user: i64) -> Result<Project> {
+    if let Some(p) = &c.project {
+        return Ok(p.clone());
+    }
     let id = Uuid::parse_str(
         query::route(&c.path).map_or_else(|| get(&c.query, "projectId"), |(id, _, _)| id),
     )
@@ -189,7 +193,7 @@ pub fn preferences(app: &App, c: &Call, user: i64) -> Result {
         ON CONFLICT(user_id,pref_key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",params![user,key,pref,now()])?;
     Ok(pref)
 }
-pub fn slow(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
+pub fn slow(app: &App, c: &Call, p: &Project) -> Result {
     if c.method == "GET" {
         let endpoint = get(&c.query, "endpoint");
         if endpoint.is_empty() {
@@ -205,70 +209,23 @@ pub fn slow(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
             .optional()?
             .unwrap_or(json!({"offsetMs":0,"reason":""})));
     }
-    agent_write(app, c, p, user, 200, || {
-        if p.readonly {
-            return Err(err(403, "Access denied"));
-        }
-        #[derive(Deserialize, Default)]
-        #[serde(default, rename_all = "camelCase")]
-        struct Mark {
-            endpoint: String,
-            offset_ms: u32,
-            reason: String,
-        }
-        let mark: Mark = parse(&c.body)?;
-        if mark.endpoint.is_empty() {
-            return Err(invalid());
-        }
-        app.store()?.execute("INSERT OR REPLACE INTO slow_endpoints(project_id,endpoint,offset_ms,reason) VALUES(?,?,?,?)",telemetry::params![p.id,mark.endpoint,mark.offset_ms,mark.reason])?;
-        Ok(json!({"offsetMs":mark.offset_ms}))
-    })
-}
 
-pub fn agent_write(
-    app: &App,
-    c: &Call,
-    p: &Project,
-    user: &auth::Identity,
-    success: u16,
-    action: impl FnOnce() -> Result,
-) -> Result {
-    let agent = user.kind != "session";
-    let write = || -> Result {
-        if agent
-            && c.path.starts_with("organizations/")
-            && c.path.split('/').nth(1).and_then(|id| id.parse().ok()) != Some(p.org)
-        {
-            return Err(err(
-                403,
-                "projectId must belong to the organization in the request path",
-            ));
-        }
-        if agent
-            && !app.db()?.query_row(
-                "SELECT agent_write_enabled FROM organizations WHERE id=?",
-                [p.org],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            return Err(err(
-                403,
-                "Agent write access is turned off for this organization. An organization admin can turn it on in Settings > Agent Access.",
-            ));
-        }
-        action()
-    };
-    let result = write();
-    if agent {
-        let path = format!("/api/{}", c.path);
-        let route = format!(
-            "/api{}",
-            routes::pattern(&c.method, &path[4..]).ok_or_else(invalid)?
-        );
-        app.db()?.execute("INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,credential_ref,method,route,path,status_code,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,c.method,route,path,result.as_ref().map_or_else(|e|e.0,|_|success),now()])?;
+    if p.readonly {
+        return Err(err(403, "Access denied"));
     }
-    result
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Mark {
+        endpoint: String,
+        offset_ms: u32,
+        reason: String,
+    }
+    let mark: Mark = parse(&c.body)?;
+    if mark.endpoint.is_empty() {
+        return Err(invalid());
+    }
+    app.store()?.execute("INSERT OR REPLACE INTO slow_endpoints(project_id,endpoint,offset_ms,reason) VALUES(?,?,?,?)",telemetry::params![p.id,mark.endpoint,mark.offset_ms,mark.reason])?;
+    Ok(json!({"offsetMs":mark.offset_ms}))
 }
 
 pub fn validate_name(name: &str) -> Result<()> {

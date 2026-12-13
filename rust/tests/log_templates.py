@@ -1,5 +1,7 @@
 """Known-answer cases from the separate LogQL branch."""
 import unittest
+import os
+from urllib.parse import urlencode
 import queries
 from server import AT, logs
 
@@ -59,12 +61,35 @@ class Templates(unittest.TestCase):
             self.assertEqual(self.api("query_range",q+' | __error__=""')["result"],[])
         self.api("query_range",'{service_name="orders"} | line_format `{{unknown .region}}`',status=400)
 
+    def test_boundaries(self):
+        c=self.c
+        data=logs(6)
+        start=(AT+10)*10**9
+        offsets=[0,100,500000000,1000000000,1000000100,2000000000]
+        for row,t in zip(data["resourceLogs"][0]["scopeLogs"][0]["logRecords"],offsets):
+            row["timeUnixNano"]=str(start+t)
+        c.call("POST","otel/v1/logs",data,token=c.ingest)
+        duck=(c.directory/"traceway_telemetry.duckdb").exists()
+        ch="CLICKHOUSE_HTTP_URL" in os.environ.get("TEST_DATABASES","")
+        for a,b,sqlite,duckdb,clickhouse in [
+            (0,2000000000,"01234","01234","0123"),
+            (0,1000000000,"012","012","0"),
+            (100,1000000100,"123","234","123"),
+            (0,0,"","",""), (0,100,"0","01","0"),
+            (500000000,1000000000,"2","2",""),
+            (0,1500000000,"01234","01234","0123")]:
+            with self.subTest(start=a,end=b):
+                params=urlencode(dict(start=start+a,end=start+b,query='{service_name="orders"}'))
+                groups=c.call("GET",f"loki/{c.project}/loki/api/v1/query_range?"+params)["data"]["result"]
+                actual=sorted(v[1][-1] for g in groups for v in g["values"])
+                self.assertEqual("".join(actual),clickhouse if ch else duckdb if duck else sqlite)
+
     def test_parsers(self):
         data=logs(3)
         rows=data['resourceLogs'][0]['scopeLogs'][0]['logRecords']
         for row,body in zip(rows,['{"obj":{"ids":["checkout"]},"_entry":"ok","field":"api"}',
                                  'took=25ms size=2KiB msg="work done"', '\x1b[31mred\x1b[0m']):
-            row["timeUnixNano"]=str(int(row["timeUnixNano"])+100)
+            row["timeUnixNano"]=str(int(row["timeUnixNano"])-100000000 if body.startswith("\x1b") else int(row["timeUnixNano"])+100)
             row["body"]["stringValue"]=body
         self.c.call('POST','otel/v1/logs',data,token=self.c.ingest)
         for stage,expected in [

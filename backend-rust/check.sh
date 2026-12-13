@@ -29,6 +29,7 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     source tests/suite.sh
 done
 unset TEST_ROUTE_FILE
+SERVER="$release/traceway-rust" TEST_COMMIT_RECOVERY=1 python3 tests/transactions.py
 python3 tests/ingest_wire.py "$reference/server" "$release/traceway-rust"
 LOKI=1 SERVER="$release/traceway-rust" python3 tests/middleware.py
 for cli in traceway traceway-write; do

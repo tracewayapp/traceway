@@ -20,7 +20,7 @@ pub fn health(app: &App, c: &Call) -> Result<Response> {
         ));
     }
     if !bool::from(c.token.as_bytes().ct_eq(secret.as_bytes())) {
-        return Err(err(401, "Unauthorized"));
+        return Err(err(401, "Invalid health token"));
     }
     let backend = if cfg!(feature = "pgch") {
         "clickhouse"

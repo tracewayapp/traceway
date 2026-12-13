@@ -8,7 +8,7 @@ import unittest
 from server import fresh
 
 
-class Cancellation(unittest.TestCase):
+class DatabaseCase(unittest.TestCase):
     def sql(self, sql):
         config = json.loads(os.getenv("TEST_DATABASES","{}"))
         if config.get("DB_TYPE")=="postgres":
@@ -23,6 +23,8 @@ class Cancellation(unittest.TestCase):
                 return [str(row[0]) for row in db.execute(sql)]
             db.executescript(sql)
 
+
+class Cancellation(DatabaseCase):
     def test_outbox(self):
         self.c=self.enterContext(fresh())
         org=self.c.register()["organizations"][0]["id"]

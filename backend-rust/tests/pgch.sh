@@ -8,6 +8,11 @@ case_test() {
 }
 case_test contract.Persistence
 case_test cancellation.Cancellation
+case_test transactions.Transactions
+case_test service_auth.Credentials.test_isolation
+case_test service_auth.Credentials.test_disabled
+case_test rate_limits.Limits.test_windows
+case_test rate_limits.Limits.test_shared_oauth
 case_test shards.Leases
 if [[ -n ${PEER:-} ]]; then
     SHARD_PEER="$(realpath "$PEER")" case_test shards.Leases

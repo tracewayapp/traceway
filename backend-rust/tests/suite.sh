@@ -46,6 +46,7 @@ python3 tests/request_limits.py
 python3 tests/rate_limits.py
 python3 tests/gates.py
 python3 tests/middleware.py
+python3 tests/service_auth.py
 python3 tests/proxies.py
 python3 tests/self_export.py
 python3 tests/rollups.py
@@ -61,6 +62,7 @@ python3 tests/startup.py
 python3 tests/ai.py
 python3 tests/accounts.py
 python3 tests/cancellation.py
+python3 tests/transactions.py
 python3 tests/status_pages.py
 python3 tests/charts.py
 python3 tests/distributions.py

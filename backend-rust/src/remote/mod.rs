@@ -221,16 +221,102 @@ impl Statement<'_> {
 }
 
 fn placeholders(sql: &str, mut marker: impl FnMut(usize, &str) -> String) -> String {
-    static PARAM: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\?([0-9]*)").unwrap());
-    let mut counter = 0;
-    PARAM
-        .replace_all(sql, |captures: &regex::Captures| {
-            counter = captures[1].parse().unwrap_or(counter + 1);
-            marker(counter, &sql[..captures.get(0).unwrap().start()])
-        })
-        .into_owned()
+    let bytes = sql.as_bytes();
+    let mut result = String::with_capacity(sql.len());
+    let (mut start, mut i, mut highest) = (0, 0, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'?' => {
+                result.push_str(&sql[start..i]);
+                let pos = i;
+                i += 1;
+                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                    i += 1;
+                }
+                // SQLite assigns anonymous parameters after the largest slot used so far.
+                let slot = if pos + 1 == i {
+                    highest.saturating_add(1)
+                } else {
+                    sql[pos + 1..i].parse().unwrap_or(0)
+                };
+                highest = highest.max(slot);
+                result.push_str(&marker(slot, &sql[..pos]));
+                start = i;
+            }
+            quote @ (b'\'' | b'"' | b'`') => {
+                i += 1;
+                while i < bytes.len() {
+                    i += 1;
+                    if bytes[i - 1] == quote {
+                        if bytes.get(i) != Some(&quote) {
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                i += sql[i..].find('\n').unwrap_or(bytes.len() - i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let mut depth = 1;
+                i += 2;
+                while i < bytes.len() && depth > 0 {
+                    match bytes.get(i..i + 2) {
+                        Some(b"/*") => {
+                            depth += 1;
+                            i += 2;
+                        }
+                        Some(b"*/") => {
+                            depth -= 1;
+                            i += 2;
+                        }
+                        _ => i += 1,
+                    }
+                }
+            }
+            b'$' => {
+                let left = i;
+                i += 1;
+                while bytes
+                    .get(i)
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                {
+                    i += 1;
+                }
+                if bytes.get(i) == Some(&b'$') {
+                    i += 1;
+                    let tag = &sql[left..i];
+                    i = sql[i..]
+                        .find(tag)
+                        .map_or(bytes.len(), |n| i + n + tag.len());
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    result.push_str(&sql[start..]);
+    result
 }
 fn setting(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_rewrite_bind_positions() {
+        let sql = r#"SELECT '?9', 'it''s ?', "?", `?`, /* ?1 /* ? */ ? */ ?3, ?1, ?, ?3,
+            $$ ? $$, $body$ ? $body$, -- ?
+            ? FROM t WHERE k='é?'"#;
+        let mapped = placeholders(sql, |i, _| format!("${i}"));
+        assert_eq!(
+            mapped,
+            r#"SELECT '?9', 'it''s ?', "?", `?`, /* ?1 /* ? */ ? */ $3, $1, $4, $3,
+            $$ ? $$, $body$ ? $body$, -- ?
+            $5 FROM t WHERE k='é?'"#
+        );
+    }
 }

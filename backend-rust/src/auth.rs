@@ -70,75 +70,43 @@ pub fn identity(app: &App, token: &str) -> Result<Identity> {
     };
     Ok(user)
 }
+pub const SCOPE_REQUIRED: &str = "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.";
+
 pub fn authenticate(app: &App, c: &Call) -> Result<Identity> {
     let user = identity(app, &c.token)?;
-    if user.kind != "session" {
-        if monitor::status::read(c) || overview::org_path(c) {
-            return Ok(user);
-        }
-        if let Some(write) = monitor::route(c).map(|r| r.3).or_else(|| {
-            documents::agent(c)
-                .or_else(|| sdk::agent(c))
-                .or_else(|| slo::agent(c))
-                .or_else(|| monitor::paging::agent(c))
-                .map(|r| r.1)
-        }) {
-            if !write || user.scope == "traceway:write" {
-                return Ok(user);
-            }
-            return Err(err(
-                403,
-                "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.",
-            ));
-        }
-        match (c.method.as_str(), c.path.as_str()) {
-            (
-                "GET",
-                "projects"
-                | "personal-access-tokens"
-                | "metrics/discover"
-                | "dashboard"
-                | "dashboard/overview"
-                | "metrics/application"
-                | "metrics/stats"
-                | "metrics/server"
-                | "metrics/discover/tags"
-                | "metrics/discover/instances"
-                | "endpoints/slow",
-            )
-            | (
-                "POST",
-                "logs" | "metrics/query" | "endpoints/grouped" | "tasks/grouped" | "spans/search",
-            ) => {}
-            ("GET" | "POST", p) if query::route(p).is_some() => {}
-            ("GET", p) if members::is_list(p) => {}
-            _ if details::read(c) || ai::read(c) || profiles::agent(c) => {}
-            ("POST", p) if issues::read_path(p) => {}
-            ("GET", p) if p.starts_with("spans/traces/") || p.starts_with("otel/spans/") => {}
-            (
-                "POST",
-                "endpoints/slow"
-                | "personal-access-tokens"
-                | "exception-stack-traces/archive"
-                | "exception-stack-traces/unarchive",
-            ) => {
-                if user.scope == "traceway:write" {
-                    return Ok(user);
-                }
-                return Err(err(
-                    403,
-                    "This credential is read-only. Writes need a write token: create one in the dashboard, or log in with traceway-write.",
-                ));
-            }
-            _ => {
-                return Err(err(
-                    403,
-                    "This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard.",
-                ));
-            }
-        }
+    if user.kind == "session" {
+        return Ok(user);
     }
-    Ok(user)
+    static POLICY: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| {
+        include_str!("agent_routes.txt")
+            .lines()
+            .map(|line| {
+                let (access, route) = line.split_once(' ').unwrap();
+                (route, access)
+            })
+            .collect()
+    });
+    let route = routes::pattern(&c.method, &format!("/{}", c.path)).unwrap_or_default();
+    match POLICY
+        .get(format!("{} /api{route}", c.method).as_str())
+        .copied()
+    {
+        Some("Read") => Ok(user),
+        Some("Write") if user.scope != "traceway:write" => Err(err(403, SCOPE_REQUIRED)),
+        Some("Write") => {
+            if Uuid::parse_str(get(&c.query, "projectId"))
+                .ok()
+                .is_none_or(|v| v.is_nil())
+            {
+                return Err(err(400, "projectId is required"));
+            }
+            Ok(user)
+        }
+        _ => Err(err(
+            403,
+            "This endpoint is not available to personal access tokens, the CLI, or MCP clients. Use the Traceway dashboard.",
+        )),
+    }
 }
 pub fn issue(
     app: &App,

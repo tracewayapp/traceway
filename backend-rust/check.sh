@@ -68,6 +68,8 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     python3 tests/frontend.py
     python3 tests/self_monitor.py
     python3 tests/request_limits.py
+    python3 tests/gates.py
+    python3 tests/middleware.py
     python3 tests/proxies.py
     python3 tests/self_export.py
     python3 tests/rollups.py
@@ -93,6 +95,8 @@ for backend in "$reference/server" "$release/traceway-rust"; do
     done
 done
 unset TEST_ROUTE_FILE
+python3 tests/ingest_wire.py "$reference/server" "$release/traceway-rust"
+LOKI=1 SERVER="$release/traceway-rust" python3 tests/middleware.py
 for cli in traceway traceway-write; do
     CLI="$release/$cli" SERVER="$release/traceway-rust" python3 tests/cli_logql.py
 done

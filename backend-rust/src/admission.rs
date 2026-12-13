@@ -8,24 +8,49 @@ pub struct Admission {
     share: usize,
     waiters: Semaphore,
     wait: Duration,
+    message: &'static str,
+    retry: u64,
 }
 
 impl Admission {
-    pub fn uploads() -> Self {
-        let capacity = env::var("UPLOAD_MAX_CONCURRENT")
+    fn capacity(name: &str, per_cpu: usize, minimum: usize) -> usize {
+        env::var(name)
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok())
             .filter(|&n| n > 0 && n <= Semaphore::MAX_PERMITS / 16)
-            .unwrap_or(4);
-        Self::new(capacity, 30, 0)
+            .unwrap_or_else(|| {
+                (per_cpu * std::thread::available_parallelism().map_or(1, usize::from)).max(minimum)
+            })
+    }
+    pub fn uploads() -> Self {
+        Self::new(
+            Self::capacity("UPLOAD_MAX_CONCURRENT", 0, 4),
+            30,
+            0,
+            "upload queue saturated, retry later",
+            2,
+        )
+    }
+    pub fn polls() -> Self {
+        Self::new(
+            Self::capacity("OPAMP_MAX_CONCURRENT", 4, 8),
+            1,
+            0,
+            "remote config is busy, retry later",
+            60,
+        )
+    }
+    pub fn client_slots() -> Self {
+        Self::new(
+            Self::capacity("CLIENT_METRICS_MAX_CONCURRENT", 64, 256),
+            0,
+            0,
+            "metrics ingest is busy",
+            60,
+        )
     }
     pub fn from_env() -> Self {
-        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-        let capacity = env::var("INGEST_MAX_CONCURRENT")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|&n| n > 0 && n <= Semaphore::MAX_PERMITS / 16)
-            .unwrap_or(4 * cpus);
+        let capacity = Self::capacity("INGEST_MAX_CONCURRENT", 4, 4);
         let seconds = env::var("INGEST_ADMISSION_WAIT_SECONDS")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
@@ -36,9 +61,21 @@ impl Admission {
             .and_then(|v| v.checked_mul(1 << 20))
             .filter(|&v| v <= Semaphore::MAX_PERMITS)
             .unwrap_or(64 << 20);
-        Self::new(capacity, seconds, budget)
+        Self::new(
+            capacity,
+            seconds,
+            budget,
+            "ingest saturated, retry later",
+            2,
+        )
     }
-    fn new(capacity: usize, seconds: u32, budget: usize) -> Self {
+    fn new(
+        capacity: usize,
+        seconds: u32,
+        budget: usize,
+        message: &'static str,
+        retry: u64,
+    ) -> Self {
         Self {
             rejected: Default::default(),
             budget: Arc::new(Semaphore::new(budget)),
@@ -46,6 +83,8 @@ impl Admission {
             slots: Arc::new(Semaphore::new(capacity)),
             waiters: Semaphore::new((16 * capacity).max(64)),
             wait: Duration::from_secs(seconds.into()),
+            message,
+            retry,
         }
     }
 
@@ -64,7 +103,7 @@ impl Admission {
         let busy = || {
             self.rejected
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            err(503, "ingest saturated, retry later")
+            Error(503, self.message.into(), Some(self.retry))
         };
         if let Ok(permit) = self.slots.clone().try_acquire_owned() {
             return Ok(permit);
@@ -92,6 +131,8 @@ mod tests {
             slots: Arc::new(Semaphore::new(1)),
             waiters: Semaphore::new(1),
             wait: Duration::from_millis(10),
+            message: "busy",
+            retry: 2,
         };
         assert!(gate.prefetch("2", 5).is_none());
         let reservations: Vec<_> = (0..4).map(|_| gate.prefetch("1", 1).unwrap()).collect();

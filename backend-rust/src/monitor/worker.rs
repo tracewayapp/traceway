@@ -138,6 +138,9 @@ fn schedule(app: &App) -> Result<()> {
     }
     tx.commit()?;
     drop(db);
+    app.health
+        .missed
+        .fetch_add(missed.len() as u64, std::sync::atomic::Ordering::Relaxed);
     for (run, id, project, kind, scheduled) in missed {
         app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"])?;
     }
@@ -481,6 +484,9 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     }
     tx.commit()?;
     drop(db);
+    app.health
+        .executed
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by,tls_days_remaining,screenshot_key,output_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,executor,days,screenshot,output])?;
     Ok(true)
 }

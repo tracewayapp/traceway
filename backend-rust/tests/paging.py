@@ -68,6 +68,15 @@ class Paging(unittest.TestCase):
         self.api(path,data,"PUT")
         self.assertEqual(self.api("oncall/current")["oncall"][0]["userId"],1)
         self.api(path+"/timeline?from=2026-01-01T00:00:00Z&to=2026-05-01T00:00:00Z",status=400)
+        policies = self.root+"escalation-policies"
+        for index,kind in enumerate(("team","schedule"),1):
+            policy=dict(name="Night",definition=dict(steps=[dict(delayMinutes=2,targets=[dict(type=kind,id=1)])],repeatCount=1))
+            self.api(policies,policy,status=201)
+            team_error = self.api(self.root+"teams/1",method="DELETE",status=422)
+            self.assertIn("Night",team_error["error"])
+            if kind=="schedule":
+                self.assertIn("Night",self.api(path,method="DELETE",status=422)["error"])
+            self.api(policies+"/"+str(index),method="DELETE")
         self.api(path,method="DELETE")
 
     def test_team(self):

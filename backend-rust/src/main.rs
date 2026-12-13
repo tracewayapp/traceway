@@ -103,6 +103,14 @@ impl IntoResponse for Error {
             status.into_response()
         } else {
             let mut response = (status, Json(json!({"error":self.1}))).into_response();
+            if self.0 == 403 && self.1 == auth::SCOPE_REQUIRED {
+                response.headers_mut().insert(
+                    "www-authenticate",
+                    r#"Bearer error="insufficient_scope", scope="traceway:write""#
+                        .parse()
+                        .unwrap(),
+                );
+            }
             if let Some(after) = self.2 {
                 response.headers_mut().insert("retry-after", after.into());
             }
@@ -178,7 +186,7 @@ struct App {
     executor: monitor::Executor,
     client_metrics: Mutex<client_metrics::Pipeline>,
     client_flush: Mutex<()>,
-    client_slots: Arc<tokio::sync::Semaphore>,
+    client_slots: admission::Admission,
     progress: sdk::progress::Progress,
     providers: Vec<sso::Provider>,
     health: overview::Health,
@@ -188,7 +196,7 @@ struct App {
     mcp: mcp::Sessions,
     gate: admission::Admission,
     upload_gate: admission::Admission,
-    polls: Arc<tokio::sync::Semaphore>,
+    polls: admission::Admission,
     report_limit: usize,
     main: Mutex<Connection>,
     telemetry: Mutex<telemetry::Connection>,
@@ -657,6 +665,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         return mcp::handle(app, req).await;
     }
     if !req.uri().path().starts_with("/api/") {
+        if env::var("API_ONLY").as_deref() == Ok("true") {
+            return Err(err(404, "Not found"));
+        }
         return frontend::handle(app, req).await;
     }
     if req.method() != "OPTIONS" && routes::pattern(req.method().as_str(), &path[4..]).is_none() {
@@ -677,6 +688,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let poll = path == "otel/v1/opamp";
     if (ingest || poll) && parts.method == "OPTIONS" {
         return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    if parts.method == "OPTIONS" {
+        return Err(err(404, "Not found"));
     }
     if matches!(path, "setup/session" | "setup/plan") {
         app.limit(
@@ -744,7 +758,8 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         .unwrap_or_default()
         .to_owned();
     if query::route(path).is_some()
-        && let Some(basic) = header("authorization").strip_prefix("Basic ")
+        && let Some((scheme, basic)) = header("authorization").split_once(' ')
+        && scheme.eq_ignore_ascii_case("Basic")
     {
         use base64::Engine;
         if let Ok(buf) = base64::engine::general_purpose::STANDARD.decode(basic)
@@ -804,22 +819,17 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let mut permit = if client {
-        Some(
-            app.client_slots
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| err(503, ""))?,
-        )
+    let gate = if client {
+        Some(&app.client_slots)
     } else if poll {
-        Some(
-            app.polls
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| err(503, ""))?,
-        )
+        Some(&app.polls)
     } else if ingest && prefetch.is_none() {
-        match app.gate.acquire().await {
+        Some(&app.gate)
+    } else {
+        None
+    };
+    let mut permit = if let Some(gate) = gate {
+        match gate.acquire().await {
             Ok(slot) => Some(slot),
             Err(error) => return Ok(reject_busy(body, error).await),
         }
@@ -861,7 +871,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .collect(),
         token,
         body: bytes,
-        gzip: header("content-encoding").eq_ignore_ascii_case("gzip"),
+        gzip: if matches!(path, "report" | "recordings" | "profiles/ingest") {
+            header("content-encoding") == "gzip"
+        } else {
+            header("content-encoding").eq_ignore_ascii_case("gzip")
+        },
         uid: header("opamp-instance-uid").into(),
         protobuf: if poll {
             content.split(';').next() == Some("application/x-protobuf")
@@ -930,24 +944,33 @@ async fn handle(
     let client = app.proxies.client(peer.ip(), req.headers());
     let mut res = process(app.clone(), client, req)
         .await
-        .unwrap_or_else(|e| match protocol {
-            Some(false) => {
-                let kind = match e.0 {
-                    400 => "bad_data",
-                    401 => "unauthorized",
-                    403 => "forbidden",
-                    422 => "execution",
-                    503 => "timeout",
-                    _ => "internal",
-                };
-                (
-                    StatusCode::from_u16(e.0).unwrap(),
-                    Json(json!({"status":"error","errorType":kind,"error":e.1})),
-                )
-                    .into_response()
+        .unwrap_or_else(|mut e| {
+            if protocol.is_some() && e.1.is_empty() {
+                e.1 = StatusCode::from_u16(e.0)
+                    .ok()
+                    .and_then(|s| s.canonical_reason())
+                    .unwrap_or_default()
+                    .into();
             }
-            Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
-            None => e.into_response(),
+            match protocol {
+                Some(false) => {
+                    let kind = match e.0 {
+                        400 => "bad_data",
+                        401 => "unauthorized",
+                        403 => "forbidden",
+                        422 => "execution",
+                        503 => "timeout",
+                        _ => "internal",
+                    };
+                    (
+                        StatusCode::from_u16(e.0).unwrap(),
+                        Json(json!({"status":"error","errorType":kind,"error":e.1})),
+                    )
+                        .into_response()
+                }
+                Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
+                None => e.into_response(),
+            }
         });
     if let (Some(s), Some(r)) = (span, &app.reporter) {
         r.record(s, &res);
@@ -1091,15 +1114,7 @@ async fn run() -> anyhow::Result<()> {
         executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
         client_flush: Mutex::default(),
-        client_slots: Arc::new(tokio::sync::Semaphore::new(
-            env::var("CLIENT_METRICS_MAX_CONCURRENT")
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-                .filter(|n| *n > 0 && *n <= tokio::sync::Semaphore::MAX_PERMITS)
-                .unwrap_or_else(|| {
-                    std::thread::available_parallelism().map_or(256, |p| (p.get() * 64).max(256))
-                }),
-        )),
+        client_slots: admission::Admission::client_slots(),
         progress,
         providers: tokio::task::spawn_blocking(sso::providers).await?,
         health: overview::Health::default(),
@@ -1109,15 +1124,7 @@ async fn run() -> anyhow::Result<()> {
         mcp: mcp::Sessions::default(),
         gate: admission::Admission::from_env(),
         upload_gate: admission::Admission::uploads(),
-        polls: Arc::new(tokio::sync::Semaphore::new(
-            env::var("OPAMP_MAX_CONCURRENT")
-                .ok()
-                .and_then(|s| s.parse::<usize>().ok())
-                .filter(|n| *n > 0 && *n <= tokio::sync::Semaphore::MAX_PERMITS)
-                .unwrap_or_else(|| {
-                    std::thread::available_parallelism().map_or(8, |n| (n.get() * 4).max(8))
-                }),
-        )),
+        polls: admission::Admission::polls(),
         report_limit: env::var("REPORT_MAX_BODY_MB")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())

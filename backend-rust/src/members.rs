@@ -1,11 +1,5 @@
 use super::*;
 
-pub fn is_list(path: &str) -> bool {
-    matches!(
-        path.split('/').collect::<Vec<_>>().as_slice(),
-        ["organizations", _, "members"]
-    )
-}
 pub(crate) fn role(db: &Connection, org: i64, user: i64) -> Result<Option<String>> {
     Ok(db
         .query_row(

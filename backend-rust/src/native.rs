@@ -91,7 +91,8 @@ struct Segment {
     started_at: Option<DateTime<Utc>>,
     ended_at: Option<DateTime<Utc>>,
 }
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Recordings {
     #[serde(rename = "debugIds")]
     debug_ids: Option<Fields>,
@@ -403,6 +404,30 @@ fn probe(endpoint: &str, custom: &[String]) -> bool {
             }
         })
 }
+fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8]) -> Result<T> {
+    let mut decoder = serde_json::Deserializer::from_slice(data);
+    Option::<T>::deserialize(&mut decoder)
+        .map(Option::unwrap_or_default)
+        .map_err(|e| {
+            let bytes = data.trim_ascii_start();
+            if bytes.is_empty() {
+                return err(400, "EOF");
+            }
+            if e.is_eof() {
+                return err(400, "unexpected EOF");
+            }
+            if bytes[0].is_ascii_control() {
+                return err(
+                    400,
+                    &format!(
+                        "invalid character '\\x{:02x}' looking for beginning of value",
+                        bytes[0]
+                    ),
+                );
+            }
+            invalid()
+        })
+}
 pub fn ingest(
     app: &App,
     ip: IpAddr,
@@ -416,7 +441,7 @@ pub fn ingest(
         let Recordings {
             segments,
             debug_ids,
-        } = parse(data)?;
+        } = payload(data)?;
         ids = debug_ids;
         if !(1..=100).contains(&segments.len()) {
             return Err(err(
@@ -432,7 +457,7 @@ pub fn ingest(
             ..Default::default()
         }
     } else {
-        parse(data)?
+        payload(data)?
     };
     let frames = input.collection_frames.unwrap_or_default();
     let failing: HashSet<_> = frames

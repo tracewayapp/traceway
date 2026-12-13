@@ -38,7 +38,7 @@ pub fn route(c: &Call) -> Option<(&str, i64, &str, bool)> {
         }
         if let Some(tail) = path.strip_prefix(base).and_then(|s| s.strip_prefix('/')) {
             let (n, action) = tail.split_once('/').unwrap_or((tail, ""));
-            let id = n.parse::<i64>().ok().filter(|x| *x > 0)?;
+            let id = n.parse::<i64>().ok().filter(|x| *x > 0).unwrap_or(-1);
             let write = match (method, base, action) {
                 ("GET", CHECKS, "") | ("POST", CHECKS, "results" | "series") => false,
                 ("PUT" | "DELETE", _, "")
@@ -121,12 +121,12 @@ pub(crate) fn list(db: &Connection, base: &str, project: &str) -> Result {
 }
 fn get_check(db: &Connection, project: &str, id: i64) -> Result {
     let check = one(db, CHECKS, project, id)?;
-    let mut statement=db.prepare("SELECT i.*, (SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id) n FROM check_incidents i WHERE project_id=? AND check_id=? ORDER BY started_at DESC LIMIT 100")?;
+    let mut statement=db.prepare("SELECT i.*, (SELECT id FROM post_mortems p WHERE p.incident_id=i.id AND p.project_id=i.project_id) pm, (SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id) n FROM check_incidents i WHERE project_id=? AND check_id=? ORDER BY started_at DESC LIMIT 100")?;
     let incidents=statement.query_map(params![project,id],|r|Ok(json!({
         "id":r.get::<_,i64>("id")?,"checkId":id,"projectId":project,
         "startedAt":display_date(r.get("started_at")?),"resolvedAt":r.get::<_,Option<String>>("resolved_at")?.map(display_date),
         "errorMessage":r.get::<_,String>("error_message")?,"title":r.get::<_,String>("title")?,
-        "updatesCount":r.get::<_,i64>("n")?
+        "updatesCount":r.get::<_,i64>("n")?,"postMortemId":r.get::<_,Option<i64>>("pm")?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"check":check,"incidents":incidents}))
 }
@@ -248,6 +248,18 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
     if c.method == "DELETE" {
         if base == RULES {
             resolve_rule(&tx, &old)?;
+        } else if base == CHECKS {
+            let rule_ids=tx.prepare("SELECT id FROM notification_rules WHERE project_id=? AND rule_type='check_down'")?
+                .query_map([project], |r| r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            for rule in rule_ids {
+                paging::trigger(
+                    &tx,
+                    project,
+                    rule,
+                    "",
+                    &json!({"DedupToken":format!("check:{id}"),"Recovered":true}),
+                )?;
+            }
         }
         tx.execute(
             &format!("DELETE FROM {} WHERE project_id=? AND id=?", table(base)),
@@ -398,8 +410,14 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
             if p.readonly {
                 return Err(err(403, "Access denied"));
             }
+            if id < 0 {
+                return Err(invalid());
+            }
             edit(app, c, &p.id, user)
         });
+    }
+    if id < 0 {
+        return Err(invalid());
     }
     if base == "synthetics/overview" || action == "series" {
         return aggregates(app, c, &p.id, id);

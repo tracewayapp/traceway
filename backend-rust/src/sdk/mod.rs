@@ -6,18 +6,6 @@ pub mod reasons;
 mod wire;
 pub use wire::poll;
 
-pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
-    match (
-        c.method.as_str(),
-        c.path.split('/').collect::<Vec<_>>().as_slice(),
-    ) {
-        ("GET", ["sdk-config", "rules"]) | ("POST", ["sdk-config", "preview"]) => Some(("", false)),
-        ("POST", ["sdk-config", "rules"]) => Some(("sdk-config/rules", true)),
-        ("PUT", ["sdk-config", "rules", "reorder"]) => Some(("sdk-config/rules/reorder", true)),
-        ("PUT" | "DELETE", ["sdk-config", "rules", _]) => Some(("sdk-config/rules/:id", true)),
-        _ => None,
-    }
-}
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
 }

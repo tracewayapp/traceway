@@ -7,14 +7,45 @@ use opentelemetry_proto::tonic::{
 use std::collections::BTreeMap;
 use std::io::Read;
 
+pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Result<T> {
+    let raw = data.trim_ascii();
+    if raw == b"null" || (raw.is_empty() && !hex_ids) {
+        let token = if raw.is_empty() { "" } else { "null" };
+        return Err(err(
+            400,
+            &format!(
+                "failed to unmarshal JSON: proto: syntax error (line 1:1): unexpected token {token}"
+            ),
+        ));
+    }
+    serde_json::from_slice(data).map_err(|e| {
+        if e.is_eof() {
+            err(
+                400,
+                if hex_ids {
+                    "failed to decode OTLP JSON: unexpected end of JSON input"
+                } else {
+                    "failed to unmarshal JSON: proto: unexpected EOF"
+                },
+            )
+        } else {
+            invalid()
+        }
+    })
+}
 fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
     data: &[u8],
-    protobuf: bool,
+    c: &Call,
 ) -> Result<T> {
-    if protobuf {
-        T::decode(data).map_err(|_| invalid())
+    if c.protobuf {
+        T::decode(data).map_err(|_| {
+            err(
+                400,
+                "failed to unmarshal protobuf: proto: cannot parse invalid wire-format data",
+            )
+        })
     } else {
-        parse(data)
+        otlp_json(data, !c.path.ends_with("/metrics"))
     }
 }
 pub fn authorize(app: &App, token: &str) -> Result<(String, bool, bool)> {
@@ -60,7 +91,27 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         flate2::read::MultiGzDecoder::new(&c.body[..])
             .take(limit as u64 + 1)
             .read_to_end(&mut expanded)
-            .map_err(|_| invalid())?;
+            .map_err(|e| {
+                let native = matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest");
+                if c.body.len() < 10 || !c.body.starts_with(&[0x1f, 0x8b, 8]) {
+                    if native {
+                        return err(400, "Invalid gzip");
+                    }
+                    let reason = if c.body.is_empty() {
+                        "EOF"
+                    } else if c.body.len() < 10 {
+                        "unexpected EOF"
+                    } else {
+                        "gzip: invalid header"
+                    };
+                    return err(400, &format!("failed to create gzip reader: {reason}"));
+                }
+                if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    err(400, "unexpected EOF")
+                } else {
+                    err(400, "gzip: invalid checksum")
+                }
+            })?;
         if expanded.len() > limit {
             return oversized();
         }
@@ -78,10 +129,10 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         return profiles::ingest(app, c, id, data);
     }
     if c.path.ends_with("/traces") {
-        return spans::export(app, id, decode(data, c.protobuf)?, c.protobuf, *enabled);
+        return spans::export(app, id, decode(data, c)?, c.protobuf, *enabled);
     }
     if c.path.ends_with("/logs") {
-        let batch: ExportLogsServiceRequest = decode(data, c.protobuf)?;
+        let batch: ExportLogsServiceRequest = decode(data, c)?;
         let n = batch
             .resource_logs
             .iter()
@@ -96,13 +147,13 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             r.logs(n, true)
         }
     } else if *client {
-        let batch = decode(data, c.protobuf)?;
+        let batch = decode(data, c)?;
         app.client_metrics
             .lock()
             .map_err(internal)?
             .ingest(id, c.ip, batch);
     } else {
-        metrics(app, id, decode(data, c.protobuf)?)?
+        metrics(app, id, decode(data, c)?)?
     }
     if c.protobuf {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());

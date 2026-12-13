@@ -305,6 +305,44 @@ fn current(db: &Connection, org: i64, project: Option<&account::Project>) -> Res
         Ok(json!({"teams":list}))
     }
 }
+fn check_policy_references(
+    db: &Connection,
+    org: i64,
+    kind: &str,
+    ids: &[i64],
+    reason: &str,
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = db.prepare(
+        "SELECT name,definition FROM escalation_policies WHERE organization_id=? ORDER BY name,id",
+    )?;
+    let mut rows = stmt.query([org])?;
+    let mut refs = vec![];
+    while let Some(row) = rows.next()? {
+        let def = row.get::<_, Value>(1).unwrap_or_default();
+        let safe = def["steps"].as_array().is_some_and(|steps| {
+            steps.iter().all(|s| {
+                s["targets"].as_array().is_some_and(|targets| {
+                    targets
+                        .iter()
+                        .all(|t| t["type"] != kind || !ids.contains(&number(t, "id")))
+                })
+            })
+        });
+        if !safe {
+            refs.push(row.get::<_, String>(0)?);
+        }
+    }
+    if refs.is_empty() {
+        return Ok(());
+    }
+    Err(validation(&format!(
+        "{reason} escalation policy(ies): {}. Remove those steps first.",
+        refs.join(", ")
+    )))
+}
 fn teams(db: &Connection, c: &Call, path: &[&str], org: i64, data: &Value) -> Result {
     if c.method == "GET" {
         return Ok(json!({"teams":list_teams(db,org)?}));
@@ -318,6 +356,18 @@ fn teams(db: &Connection, c: &Call, path: &[&str], org: i64, data: &Value) -> Re
         return Err(err(404, "Team not found"));
     }
     if c.method == "DELETE" {
+        check_policy_references(db, org, "team", &[key], "This team is used by")?;
+        let ids = db
+            .prepare("SELECT id FROM oncall_schedules WHERE team_id=? AND organization_id=?")?
+            .query_map([key, org], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        check_policy_references(
+            db,
+            org,
+            "schedule",
+            &ids,
+            "Deleting this team would delete schedules used by",
+        )?;
         db.execute("DELETE FROM teams WHERE id=?", [key])?;
         return Ok(json!({"message":"Team deleted"}));
     }

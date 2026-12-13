@@ -57,6 +57,8 @@ class Progress(unittest.TestCase):
         self.assertEqual(c.call('GET','sessions/recording-reasons',scoped=True)['reasons'],expected)
         session,=c.call('POST','sessions',{**PAGE,**WINDOW},scoped=True)['data']
         self.assertEqual(session['recordingReasons'],expected)
+        detail=c.call("POST","sessions/"+sid,WINDOW,scoped=True)
+        self.assertEqual(detail["session"]["recordingReasons"],expected)
         self.assertFalse(session['hasRecording'])
         def find(status=200, **kw):
             return c.call('POST','sessions',{**PAGE,**WINDOW,**kw},scoped=True,status=status)

@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use telemetry::params as bind;
 #[derive(Default)]
 pub struct Health {
+    pub executed: AtomicU64,
+    pub missed: AtomicU64,
     pub failures: AtomicU64,
     pub span_fallback: AtomicU64,
 }
@@ -68,7 +70,21 @@ pub fn health(app: &App, c: &Call) -> Result<Response> {
     if let Ok(db) = app.db() {
         let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).ok();
         data["outbox"] = json!({"pending":count("SELECT count(*) FROM notification_outbox WHERE status='pending'"),"sending":count("SELECT count(*) FROM notification_outbox WHERE status='sending'"),"failedRows":count("SELECT count(*) FROM notification_outbox WHERE status='failed'")});
-        data["synthetics"] = json!({"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_|"off".into()),"queuedRuns":count("SELECT count(*) FROM check_runs WHERE status='queued'"),"claimedRuns":count("SELECT count(*) FROM check_runs WHERE status='claimed'"),"checksDown":count("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")});
+        let online = db.query_row(
+            "SELECT count(*) FROM synthetic_runners WHERE last_seen_at>=?",
+            [stamp(Utc::now() - chrono::Duration::minutes(2))],
+            |r| r.get::<_, i64>(0),
+        )?;
+        let scheduled = db.query_row(
+            "SELECT MIN(scheduled_for) FROM check_runs WHERE status='queued'",
+            [],
+            |r| r.get::<_, Option<String>>(0),
+        )?;
+        let age = scheduled
+            .and_then(|s| date(&display_date(s)).ok())
+            .map_or(0, |t| (Utc::now() - t).num_seconds().max(0));
+        data["synthetics"] = json!({"runnersOnline":online,"oldestQueuedAgeSec":age,
+            "executedTotal":app.health.executed.load(Ordering::Relaxed),"missedTotal":app.health.missed.load(Ordering::Relaxed),"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_|"off".into()),"queuedRuns":count("SELECT count(*) FROM check_runs WHERE status='queued'"),"claimedRuns":count("SELECT count(*) FROM check_runs WHERE status='claimed'"),"checksDown":count("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")});
         data["slo"] = json!({"freshness":{"enabled":count("SELECT count(*) FROM slos WHERE enabled=true"),"backfillPending":count("SELECT count(*) FROM slos WHERE enabled=true AND history_from IS NULL")}});
     }
     data["clientMetrics"] = app.client_metrics.lock().map_err(internal)?.health();

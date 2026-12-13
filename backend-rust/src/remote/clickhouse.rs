@@ -318,3 +318,23 @@ fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
     }
     Ok((query, params.into_iter().collect()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_parameters() {
+        let s = "ü?\t\n\\";
+        let (sql, args) = bind("SELECT '?',?2,?3,?4,?1,?1 FROM logs WHERE timestamp BETWEEN ?5 AND ?6 LIMIT ?7 OFFSET ?8",
+            &[Value::Text(s.into()), Value::Null, Value::Integer(-9), Value::Real(0.25),
+              Value::Text("2026-01-01".into()),Value::Text("2026-01-02".into()),Value::Text("3".into()),Value::Text("1".into())]).unwrap();
+        assert_eq!(
+            sql,
+            "SELECT '?',NULL,-9,0.25,{p1:String},{p1:String} FROM logs WHERE timestamp BETWEEN parseDateTime64BestEffort({p5:String},9,'UTC') AND parseDateTime64BestEffort({p6:String},9,'UTC') LIMIT {p7:UInt64} OFFSET {p8:UInt64}"
+        );
+        assert_eq!(args.len(), 5);
+        assert_eq!(args[0].1, "ü?\\t\\n\\\\");
+        assert!(bind("SELECT ?2", &[Value::Null]).is_err());
+    }
+}

@@ -158,6 +158,7 @@ pub fn handle(
             Ok(json!({"message":"Override deleted"}))
         }
         ("DELETE", None) => {
+            check_policy_references(db, org, "schedule", &[key], "This schedule is used by")?;
             db.execute(
                 "DELETE FROM oncall_schedules WHERE id=? AND organization_id=?",
                 [key, org],

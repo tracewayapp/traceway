@@ -349,6 +349,7 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
             .collect();
         return Ok(playback(p, keys, true));
     }
+    list::attach_reasons(&db, p, std::slice::from_mut(&mut row))?;
     let mut stmt=db.prepare("SELECT id,exception_hash,stack_trace,recorded_at,is_message FROM exceptions_v2 WHERE project_id=? AND session_id=? AND recorded_at<=? ORDER BY recorded_at")?;
     let mut rows = stmt.query(telemetry::params![p, id, stamp(cutoff)])?;
     let mut exceptions = vec![];

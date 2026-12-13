@@ -82,12 +82,16 @@ class Queries(unittest.TestCase):
         self.assertEqual(self.api("labels"), ["detected_level","service_name"])
         self.assertEqual(self.api("series", **{"match[]":stream}), [{"service_name":"orders"}])
         self.assertEqual(self.api("label/region/values"), ["South"])
+        self.assertEqual(self.api("label"),self.api("labels",post=True))
+        self.assertEqual(self.api("series",post=True,**{"match[]":stream}),[{"service_name":"orders"}])
+        self.assertEqual(self.c.call("GET",f"loki/{self.c.project}/loki/api/v1/status/buildinfo")["version"],"3.4.0")
         lines = self.api("query_range", stream+' |= "Order 2"', post=True)
         self.assertEqual(lines["resultType"], "streams")
         self.assertEqual(lines["result"][0]["values"], [[str((AT+2)*10**9),"Order 2"]])
         self.assertEqual(lines["result"][0]["stream"]["detected_level"], "error")
         self.api("query", stream, status=400)
         q = 'sum(count_over_time('+stream+'[1m]))'
+        self.assertEqual(self.api("query",q,post=True)["result"],self.api("query",q)["result"])
         self.assertEqual(self.api("query", q)["result"], [dict(metric={}, value=[AT+2,"3"])])
         self.assertEqual(self.api("query_range", q)["result"][0]["values"],
                          [[AT,"1"], [AT+1,"2"], [AT+2,"3"], [AT+3,"3"]])

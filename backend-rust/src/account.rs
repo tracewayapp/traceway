@@ -236,6 +236,15 @@ pub fn agent_write(
     let agent = user.kind != "session";
     let write = || -> Result {
         if agent
+            && c.path.starts_with("organizations/")
+            && c.path.split('/').nth(1).and_then(|id| id.parse().ok()) != Some(p.org)
+        {
+            return Err(err(
+                403,
+                "projectId must belong to the organization in the request path",
+            ));
+        }
+        if agent
             && !app.db()?.query_row(
                 "SELECT agent_write_enabled FROM organizations WHERE id=?",
                 [p.org],
@@ -252,26 +261,10 @@ pub fn agent_write(
     let result = write();
     if agent {
         let path = format!("/api/{}", c.path);
-        let route = if let Some((route, true)) = documents::agent(c)
-            .or_else(|| sdk::agent(c))
-            .or_else(|| slo::agent(c))
-            .or_else(|| monitor::paging::agent(c))
-        {
-            format!("/api/{route}")
-        } else if let Some((base, id, action, _)) = monitor::route(c)
-            && id > 0
-        {
-            format!(
-                "/api/{base}/:id{}",
-                if action.is_empty() {
-                    String::new()
-                } else {
-                    format!("/{action}")
-                }
-            )
-        } else {
-            path.clone()
-        };
+        let route = format!(
+            "/api{}",
+            routes::pattern(&c.method, &path[4..]).ok_or_else(invalid)?
+        );
         app.db()?.execute("INSERT INTO agent_write_events(id,organization_id,project_id,user_id,credential_kind,credential_ref,method,route,path,status_code,created_at)
             VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),p.org,p.id,user.id,user.kind,user.reference,c.method,route,path,result.as_ref().map_or_else(|e|e.0,|_|success),now()])?;
     }
@@ -383,6 +376,20 @@ pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
             return Err(validation("Project name does not match"));
         }
         tx.execute("UPDATE notification_outbox SET status='cancelled' WHERE project_id=? AND status='pending'",[&p.id])?;
+        for table in [
+            "notification_rules",
+            "notification_channels",
+            "widget_groups",
+            "project_dashboards",
+            "starred_dashboard_widgets",
+            "source_maps",
+            "metric_registry",
+            "project_user_roles",
+            "sdk_config_rules",
+            "sdk_captures",
+        ] {
+            tx.execute(&format!("DELETE FROM {table} WHERE project_id=?"), [&p.id])?;
+        }
         tx.execute(
             "DELETE FROM projects WHERE id=? AND name=?",
             params![p.id, name],

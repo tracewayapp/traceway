@@ -134,7 +134,11 @@ fn activity(
     Ok(())
 }
 
-fn attach_reasons(db: &telemetry::Connection, p: &str, items: &mut [Value]) -> Result<()> {
+pub(super) fn attach_reasons(
+    db: &telemetry::Connection,
+    p: &str,
+    items: &mut [Value],
+) -> Result<()> {
     if items.is_empty() {
         return Ok(());
     }

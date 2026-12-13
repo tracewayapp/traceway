@@ -24,6 +24,29 @@ class Runner(unittest.TestCase):
         self.runner("poll",{},status=403)
         self.c.call("POST",self.base,self.check,scoped=True,status=422)
 
+    def test_delete_down(self):
+        c=self.c=self.enterContext(fresh(SYNTHETICS_RUNNER_SECRET=self.secret,SYNTHETICS_BROWSER_MODE="remote",
+                                         HEALTH_DEEP_TOKEN="test-operator-key"))
+        org=c.register()["organizations"][0]["id"]
+        def create(path,**data):
+            return c.call("POST",path,data,scoped=True,status=201)["id"]
+        policy=create(f"organizations/{org}/escalation-policies",name="Primary",definition=dict(
+            steps=[dict(delayMinutes=2,targets=[dict(type="user",id=1)])],repeatCount=1))
+        channel=create("notification-channels",name="Page",channelType="escalation",config=dict(policyId=policy))
+        create("notification-rules",name="Uptime",channelId=channel,ruleType="check_down",config={},severity="critical")
+        path=self.base+"/"+str(create(self.base,**self.check))
+        c.call("POST",path+"/run",{},scoped=True)
+        job,=self.runner("poll",dict(maxJobs=10))["jobs"]
+        self.assertEqual(self.runner("results/"+str(job["runId"]),dict(status="down",errorMessage="fail")),{"accepted":True})
+        incident,=c.call("GET",path,scoped=True)["incidents"]
+        doc=create("post-mortems",title="Review",incidentId=incident["id"])
+        self.assertEqual(c.call("GET",path,scoped=True)["incidents"][0]["postMortemId"],doc)
+        health=c.call("GET","health/deep",token="test-operator-key")["synthetics"]
+        self.assertEqual((health["runnersOnline"],health["checksDown"],health["executedTotal"]),(1,1,1))
+        self.assertEqual(len(c.call("POST","pages",{**PAGE,"status":"active"},scoped=True)["data"]),1)
+        c.call("DELETE",path,scoped=True)
+        self.assertEqual(c.call("POST","pages",{**PAGE,"status":"active"},scoped=True)["data"],[])
+
     def test_remote(self):
         c=self.c=self.enterContext(fresh(SYNTHETICS_RUNNER_SECRET=self.secret,SYNTHETICS_BROWSER_MODE="remote"))
         org=c.register()["organizations"][0]["id"]

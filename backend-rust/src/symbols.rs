@@ -55,11 +55,9 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         Ok(project) => project,
         Err(error) => return Ok(reject_unread(error)),
     };
-    let Ok(permit) = app.upload_gate.acquire().await else {
-        return Ok(reject_unread(err(
-            503,
-            "upload queue saturated, retry later",
-        )));
+    let permit = match app.upload_gate.acquire().await {
+        Ok(permit) => permit,
+        Err(error) => return Ok(reject_unread(error)),
     };
     let native = req.uri().path() == "/api/symbols/upload";
     let mut symbols = dwarf::Upload::default();

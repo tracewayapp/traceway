@@ -1,0 +1,354 @@
+- [ ] `OPTIONS /api/report` · CORSReport · 
+- [ ] `POST /api/report` · clientcontrollers.ClientController.Report · CORSReport, UseClientAuth, PrefetchReportBody, IngestAdmission, UseGzip
+- [ ] `OPTIONS /api/recordings` · CORSReport · 
+- [ ] `POST /api/recordings` · clientcontrollers.RecordingsController.Ingest · CORSReport, UseClientAuth, PrefetchReportBody, IngestAdmission, UseGzip
+- [ ] `OPTIONS /api/profiles/ingest` · CORSReport · 
+- [ ] `POST /api/profiles/ingest` · clientcontrollers.ProfileIngestController.Ingest · CORSReport, UseClientAuth, PrefetchReportBody, IngestAdmission, UseGzip
+- [ ] `OPTIONS /api/otel/v1/traces` · CORSReport · 
+- [ ] `OPTIONS /api/otel/v1/metrics` · CORSReport · 
+- [ ] `OPTIONS /api/otel/v1/logs` · CORSReport · 
+- [ ] `OPTIONS /api/otel/v1development/profiles` · CORSReport · 
+- [ ] `POST /api/otel/v1/traces` · otelcontrollers.OtelController.ExportTraces · CORSReport, UseClientAuth, otelcontrollers.PrefetchBody, IngestAdmission
+- [ ] `POST /api/otel/v1/metrics` · otelcontrollers.OtelController.ExportMetrics · CORSReport, UseClientAuth, otelcontrollers.PrefetchMetricsBody, MetricsAdmission
+- [ ] `POST /api/otel/v1/logs` · otelcontrollers.OtelController.ExportLogs · CORSReport, UseClientAuth, otelcontrollers.PrefetchBody, IngestAdmission
+- [ ] `POST /api/otel/v1development/profiles` · otelcontrollers.OtelController.ExportProfiles · CORSReport, UseClientAuth, otelcontrollers.PrefetchBody, IngestAdmission
+- [ ] `OPTIONS /api/otel/v1/opamp` · OpampCors · 
+- [ ] `POST /api/otel/v1/opamp` · opampcontrollers.OpampController.Poll · OpampCors, UseClientAuth, OpampAdmission
+- [ ] `GET /api/projects` · ProjectController.ListProjects · UseAppAuth
+- [ ] `POST /api/projects` · ProjectController.CreateProject · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/projects/batch` · ProjectController.BatchCreateProjects · UseAppAuth, Transactional
+- [ ] `PUT /api/projects` · ProjectController.UpdateProject · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `DELETE /api/projects` · ProjectController.DeleteProject · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `GET /api/health/deep` · HealthDeepController.Get · UseHealthDeepToken
+- [ ] `GET /api/email-preview` · EmailPreviewController.Index · 
+- [ ] `GET /api/email-preview/:template` · EmailPreviewController.Show · 
+- [ ] `POST /api/stats` · MetricRecordController.FindHomepageStats · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/dashboard` · DashboardController.GetDashboard · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/dashboard/overview` · DashboardController.GetDashboardOverview · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/metrics/application` · MetricsController.GetApplicationMetrics · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/metrics/stats` · MetricsController.GetStatsMetrics · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/metrics/server` · MetricsController.GetServerMetrics · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/metrics/query` · MetricQueryController.Query · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/metrics/exemplars` · MetricQueryController.Exemplars · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/metrics/discover` · MetricQueryController.Discover · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/metrics/discover/instances` · MetricQueryController.DiscoverInstances · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/metrics/discover/tags` · MetricQueryController.DiscoverTags · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/metrics/discover/org` · MetricQueryController.DiscoverOrg · UseAppAuth
+- [ ] `PUT /api/metrics/registry` · MetricQueryController.UpdateRegistry · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/query` · PrometheusAPIController.Query · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/prometheus/:projectId/api/v1/query` · PrometheusAPIController.Query · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/query_range` · PrometheusAPIController.QueryRange · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/prometheus/:projectId/api/v1/query_range` · PrometheusAPIController.QueryRange · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/series` · PrometheusAPIController.Series · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/prometheus/:projectId/api/v1/series` · PrometheusAPIController.Series · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/labels` · PrometheusAPIController.Labels · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/prometheus/:projectId/api/v1/labels` · PrometheusAPIController.Labels · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/query_exemplars` · PrometheusAPIController.QueryExemplars · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/prometheus/:projectId/api/v1/query_exemplars` · PrometheusAPIController.QueryExemplars · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/format_query` · PrometheusAPIController.FormatQuery · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/prometheus/:projectId/api/v1/format_query` · PrometheusAPIController.FormatQuery · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/label/:name/values` · PrometheusAPIController.LabelValues · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/metadata` · PrometheusAPIController.Metadata · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/prometheus/:projectId/api/v1/status/buildinfo` · PrometheusAPIController.BuildInfo · PrometheusErrors, PrometheusBasicAuth, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/dashboards` · DashboardsController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/dashboards` · DashboardsController.Create · UseAppAuth, Transactional
+- [ ] `GET /api/dashboards/library` · DashboardsController.Library · UseAppAuth, Transactional
+- [ ] `POST /api/dashboards/populate-defaults` · DashboardsController.PopulateDefaults · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/dashboards/starred` · DashboardsController.ListStarred · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `PUT /api/dashboards/reorder` · DashboardsController.Reorder · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/dashboards/:id/embed-token` · DashboardsController.CreateEmbedToken · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/embedded-dashboards/:uuid` · DashboardsController.GetEmbed · RateLimitPerIP(embedOpensPerMinute, time.Minute)
+- [ ] `GET /api/embedded-dashboards/:uuid/widgets/:wid` · DashboardsController.GetEmbedWidget · RateLimitPerIP(embedWidgetReadsPerMinute, time.Minute)
+- [ ] `GET /api/dashboards/:id` · DashboardsController.Get · UseAppAuth, Transactional
+- [ ] `PUT /api/dashboards/:id` · DashboardsController.Update · UseAppAuth, Transactional
+- [ ] `DELETE /api/dashboards/:id` · DashboardsController.Delete · UseAppAuth, Transactional
+- [ ] `GET /api/dashboards/export` · DashboardsController.ExportOrganization · UseAppAuth, Transactional
+- [ ] `POST /api/dashboards/import` · DashboardsController.Import · UseAppAuth, Transactional
+- [ ] `POST /api/dashboards/import/grafana` · DashboardsController.ImportGrafana · UseAppAuth, Transactional
+- [ ] `GET /api/dashboards/:id/export` · DashboardsController.Export · UseAppAuth, Transactional
+- [ ] `PUT /api/dashboards/:id/apply` · DashboardsController.Apply · UseAppAuth, Transactional
+- [ ] `DELETE /api/dashboards/:id/apply/:projectId` · DashboardsController.Unapply · UseAppAuth, Transactional
+- [ ] `POST /api/dashboards/:id/copy` · DashboardsController.Copy · UseAppAuth, Transactional
+- [ ] `POST /api/dashboards/:id/widgets` · DashboardsController.AddWidget · UseAppAuth, Transactional
+- [ ] `PUT /api/dashboards/:id/widgets/reorder` · DashboardsController.ReorderWidgets · UseAppAuth, Transactional
+- [ ] `PUT /api/dashboards/:id/widgets/:wid` · DashboardsController.UpdateWidget · UseAppAuth, Transactional
+- [ ] `DELETE /api/dashboards/:id/widgets/:wid` · DashboardsController.DeleteWidget · UseAppAuth, Transactional
+- [ ] `PUT /api/dashboards/:id/widgets/:wid/star` · DashboardsController.ToggleStar · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/starred-widgets/reorder` · DashboardsController.ReorderStarred · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/starred-widgets/:id` · DashboardsController.UpdateStarredLayout · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/dashboard-templates` · DashboardTemplateController.List · UseAppAuth, Transactional
+- [ ] `POST /api/dashboard-templates/:key/install` · DashboardTemplateController.Install · UseAppAuth, Transactional
+- [ ] `POST /api/endpoints` · EndpointController.FindAllEndpoints · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/endpoints/grouped` · EndpointController.FindGroupedByEndpoint · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/endpoints/endpoint` · EndpointController.FindByEndpoint · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/endpoints/chart` · EndpointController.GetStackedChart · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/endpoints/slow` · EndpointController.GetSlowEndpoint · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/endpoints/slow` · EndpointController.SetSlowEndpoint · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `POST /api/endpoints/:endpointId` · EndpointDetailController.GetEndpointDetail · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/tasks` · TaskController.FindAllTasks · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/tasks/grouped` · TaskController.FindGroupedByTaskName · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/tasks/task` · TaskController.FindByTaskName · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/tasks/:taskId` · TaskDetailController.GetTaskDetail · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/visitor-paths` · getVisitorPaths · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/sessions/recording-reasons` · SessionController.RecordingReasons · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/sessions` · SessionController.FindAllSessions · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/sessions/:sessionId` · SessionDetailController.GetSessionDetail · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/sessions/:sessionId/recording` · SessionDetailController.GetSessionRecording · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/sessions/:sessionId/timeline` · SessionTimelineController.Timeline · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/grouped` · ProfileController.FindGroupedByService · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/series` · ProfileController.GetSeries · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/series/breakdown` · ProfileController.GetSeriesBreakdown · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/dimensions` · ProfileController.DiscoverDimensions · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/types` · ProfileController.DiscoverTypes · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/flamegraph` · ProfileController.GetFlameGraph · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/top` · ProfileController.GetTopFunctions · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/pprof` · ProfileController.DownloadPprof · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/profiles/labels` · ProfileController.DiscoverLabels · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/ai-traces/grouped` · AiTraceController.FindGroupedByTraceName · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/ai-traces/trace` · AiTraceController.FindByTraceName · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/ai-traces/:traceId` · AiTraceController.GetAiTraceDetail · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/ai-conversations/grouped` · AiTraceController.FindConversations · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/ai-conversations/conversation` · AiTraceController.GetConversationDetail · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/ai-users/grouped` · AiTraceController.FindAiUsers · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/distributed-traces/:traceId` · DistributedTraceController.GetDistributedTrace · UseAppAuth
+- [ ] `GET /api/otel/spans/:traceId/:spanId` · GetOtelSpan · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/spans/search` · SpanExplorerController.Search · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/spans/series` · SpanExplorerController.Series · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/spans/distribution` · SpanExplorerController.Distribution · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/spans/traces/:traceId` · SpanExplorerController.GetTrace · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/spans/traces/:traceId/spans/:spanId/attributes` · SpanExplorerController.GetSpanAttributes · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/logs` · LogController.List · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/logs/histogram` · LogController.Histogram · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/logs/attribute-series` · LogController.AttributeSeries · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/logs/attribute-distribution` · LogController.AttributeDistribution · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/exception-stack-traces` · ExceptionStackTraceController.FindGrouppedExceptionStackTraces · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/exception-stack-traces/archive` · ExceptionStackTraceController.ArchiveExceptions · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `POST /api/exception-stack-traces/unarchive` · ExceptionStackTraceController.UnarchiveExceptions · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `POST /api/exception-stack-traces/by-id/:exceptionId` · ExceptionStackTraceController.FindById · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/exception-stack-traces/:hash` · ExceptionStackTraceController.FindByHash · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/login` · AuthController.Login · RateLimitPerIP(10, time.Minute), BufferAuthBody, Transactional
+- [ ] `POST /api/register` · AuthController.Register · RateLimitPerIP(10, time.Minute), BufferAuthBody, Transactional
+- [ ] `GET /api/me/login-bundle` · AuthController.LoginBundle · UseAppAuth, Transactional
+- [ ] `GET /api/me/invitations` · InvitationController.ListMine · UseAppAuth, Transactional
+- [ ] `POST /api/me/invitations/:id/accept` · InvitationController.AcceptMine · UseAppAuth, Transactional
+- [ ] `GET /api/me/preferences` · UserPreferenceController.Get · UseAppAuth, Transactional
+- [ ] `PUT /api/me/preferences/span-viewer` · UserPreferenceController.PutSpanViewer · UseAppAuth, Transactional
+- [ ] `PUT /api/me/preferences/language` · UserPreferenceController.PutLanguage · UseAppAuth, Transactional
+- [ ] `GET /api/auth/providers` · OAuthController.ListProviders · 
+- [ ] `GET /api/auth/start/:provider` · OAuthController.Begin · RateLimitPerIP(20, time.Minute), Transactional
+- [ ] `GET /api/auth/callback/:provider` · OAuthController.Callback · RateLimitPerIP(20, time.Minute), Transactional
+- [ ] `POST /api/auth/finish-setup` · OAuthController.FinishSetup · UseAppAuth, Transactional
+- [ ] `POST /api/auth/device/authorize` · DeviceAuthController.Authorize · OAuthCors, RateLimitPerIP(10, time.Minute), BufferAuthBody
+- [ ] `OPTIONS /api/auth/device/authorize` · OAuthCors · 
+- [ ] `POST /api/auth/device/token` · DeviceAuthController.Token · OAuthCors, tokenRateLimit, BufferAuthBody
+- [ ] `OPTIONS /api/auth/device/token` · OAuthCors · 
+- [ ] `POST /api/auth/token` · DeviceAuthController.Token · OAuthCors, tokenRateLimit, BufferAuthBody
+- [ ] `OPTIONS /api/auth/token` · OAuthCors · 
+- [ ] `POST /api/auth/logout` · DeviceAuthController.Logout · OAuthCors, RateLimitPerIP(20, time.Minute), BufferAuthBody
+- [ ] `OPTIONS /api/auth/logout` · OAuthCors · 
+- [ ] `GET /api/device` · DeviceAuthController.Lookup · UseAppAuth
+- [ ] `POST /api/device/approve` · DeviceAuthController.Approve · UseAppAuth, Transactional
+- [ ] `POST /api/device/deny` · DeviceAuthController.Deny · UseAppAuth, Transactional
+- [ ] `POST /api/oauth/register` · OauthAuthorizeController.Register · OAuthCors, RateLimitPerIP(10, time.Minute), BufferAuthBody, Transactional
+- [ ] `OPTIONS /api/oauth/register` · OAuthCors · 
+- [ ] `GET /api/oauth/client` · OauthAuthorizeController.Lookup · UseAppAuth
+- [ ] `POST /api/oauth/approve` · OauthAuthorizeController.Approve · UseAppAuth, Transactional
+- [ ] `POST /api/oauth/deny` · OauthAuthorizeController.Deny · UseAppAuth
+- [ ] `POST /api/personal-access-tokens` · PATController.Create · UseAppAuth, Transactional
+- [ ] `GET /api/personal-access-tokens` · PATController.List · UseAppAuth
+- [ ] `DELETE /api/personal-access-tokens/:id` · PATController.Revoke · UseAppAuth, Transactional
+- [ ] `POST /api/setup-tokens` · SetupTokenController.Create · UseAppAuth, RateLimitPerUser(10, time.Hour), Transactional
+- [ ] `GET /api/setup/session` · SetupController.GetSession · RateLimitPerIP(60, time.Minute), UseSetupAuth, Transactional
+- [ ] `PUT /api/setup/plan` · SetupController.SubmitPlan · RateLimitPerIP(20, time.Minute), UseSetupAuth, Transactional
+- [ ] `GET /api/setup/plan` · SetupController.GetPlan · RateLimitPerIP(60, time.Minute), UseSetupAuth, Transactional
+- [ ] `GET /api/setup/drafts` · SetupController.ListDraft · UseAppAuth, RateLimitPerUser(60, time.Minute), Transactional
+- [ ] `POST /api/setup/drafts/:id/approve` · SetupController.ApproveDraft · UseAppAuth, Transactional
+- [ ] `POST /api/setup/drafts/:id/reject` · SetupController.RejectDraft · UseAppAuth, Transactional
+- [ ] `GET /api/has-organizations` · AuthController.HasOrganizations · Transactional
+- [ ] `POST /api/forgot-password` · PasswordResetController.ForgotPassword · RateLimitPerIP(5, time.Minute), BufferAuthBody, Transactional
+- [ ] `GET /api/password-reset/:token` · PasswordResetController.ValidateToken · RateLimitPerIP(30, time.Minute)
+- [ ] `POST /api/password-reset/:token` · PasswordResetController.ResetPassword · RateLimitPerIP(10, time.Minute), BufferAuthBody, Transactional
+- [ ] `POST /api/organizations` · OrganizationController.Create · UseAppAuth, Transactional
+- [ ] `GET /api/organizations/:organizationId/settings` · OrganizationController.GetSettings · UseAppAuth, RequireAdminAccess
+- [ ] `PUT /api/organizations/:organizationId/settings` · OrganizationController.UpdateSettings · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/members` · OrganizationController.GetMembers · UseAppAuth, RequireAdminAccess
+- [ ] `PUT /api/organizations/:organizationId/agent-access` · OrganizationController.UpdateAgentAccess · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/agent-activity` · OrganizationController.AgentActivity · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/members/:userId` · MemberController.UpdateRole · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/members/:userId` · MemberController.RemoveMember · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/members/:userId/project-roles` · MemberController.GetProjectRoles · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/members/:userId/project-roles/:projectId` · MemberController.UpdateProjectRole · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/invitations` · InvitationController.InviteUser · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/invitations` · InvitationController.ListInvitations · UseAppAuth, RequireAdminAccess
+- [ ] `DELETE /api/organizations/:organizationId/invitations/:id` · InvitationController.RevokeInvitation · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/invitations/:token` · InvitationController.GetInvitationInfo · RateLimitPerIP(30, time.Minute)
+- [ ] `POST /api/invitations/:token/accept` · InvitationController.AcceptInvitation · RateLimitPerIP(10, time.Minute), BufferAuthBody, Transactional
+- [ ] `POST /api/invitations/:token/accept-existing` · InvitationController.AcceptExistingUser · UseAppAuth, Transactional
+- [ ] `POST /api/projects/source-map-token` · ProjectController.GenerateSourceMapToken · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `POST /api/sourcemaps/upload` · SourceMapController.Upload · UseSourceMapAuth, UploadAdmission
+- [ ] `POST /api/symbols/upload` · SymbolsController.Upload · UseSourceMapAuth, UploadAdmission
+- [ ] `GET /api/notification-channels` · NotificationChannelController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/notification-channels` · NotificationChannelController.Create · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/notification-channels/:id` · NotificationChannelController.Update · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/notification-channels/:id` · NotificationChannelController.Delete · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/notification-channels/:id/test` · NotificationChannelController.Test · UseAppAuth, RequireProjectAccess, RequireWriteAccess
+- [ ] `GET /api/notification-rules` · NotificationRuleController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/notification-rules` · NotificationRuleController.Create · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/notification-rules/:id` · NotificationRuleController.Update · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/notification-rules/:id` · NotificationRuleController.Delete · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/notification-rules/:id/toggle` · NotificationRuleController.Toggle · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/notification-rules/:id/snooze` · NotificationRuleController.Snooze · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/notification-history` · NotificationHistoryController.List · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/synthetics/checks` · SyntheticCheckController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/synthetics/overview` · SyntheticCheckController.Overview · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/synthetics/checks` · SyntheticCheckController.Create · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/synthetics/checks/:id` · SyntheticCheckController.Get · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `PUT /api/synthetics/checks/:id` · SyntheticCheckController.Update · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/synthetics/checks/:id` · SyntheticCheckController.Delete · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/synthetics/checks/:id/run` · SyntheticCheckController.RunNow · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/synthetics/checks/:id/results` · SyntheticCheckController.Results · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/synthetics/screenshot` · SyntheticCheckController.Screenshot · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/synthetics/output` · SyntheticCheckController.Output · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/synthetics/checks/:id/series` · SyntheticCheckController.Series · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/synthetics/open-count` · SyntheticCheckController.OpenCount · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/slos` · SLOController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/slos` · SLOController.Create · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/slos/breached-count` · SLOController.BreachedCount · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/slos/preview` · SLOController.Preview · UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/slos/:id` · SLOController.Get · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `PUT /api/slos/:id` · SLOController.Update · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/slos/:id` · SLOController.Delete · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/slos/:id/series` · SLOController.Series · UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/runners/poll` · SyntheticRunnerController.Poll · UseRunnerAuth
+- [ ] `POST /api/runners/results/:runId` · SyntheticRunnerController.Result · UseRunnerAuth
+- [ ] `GET /api/organizations/:organizationId/status-pages` · StatusPageController.List · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/status-pages` · StatusPageController.Create · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/status-pages/:id` · StatusPageController.Update · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/status-pages/:id` · StatusPageController.Delete · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/status-pages/:id/logo` · StatusPageController.UploadLogo · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/overview/servers` · OrganizationOverviewController.Servers · UseAppAuth, RequireOrganizationAccess
+- [ ] `POST /api/organizations/:organizationId/overview/issues` · OrganizationOverviewController.Issues · UseAppAuth, RequireOrganizationAccess
+- [ ] `POST /api/organizations/:organizationId/overview/pages` · OrganizationOverviewController.Pages · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/overview/counts` · OrganizationOverviewController.Counts · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/overview/incidents` · OrganizationOverviewController.Incidents · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/overview/monitors` · OrganizationOverviewController.Monitors · UseAppAuth, RequireOrganizationAccess
+- [ ] `GET /api/organizations/:organizationId/incidents` · IncidentController.List · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/incidents/:incidentId/updates` · IncidentController.ListUpdates · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/status-pages/:id/incidents` · IncidentController.ListForStatusPage · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/status-pages/:id/incidents` · IncidentController.Create · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/incidents/:incidentId` · IncidentController.Update · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/incidents/:incidentId` · IncidentController.Delete · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/incidents/:incidentId/updates` · IncidentController.CreateUpdate · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/incidents/:incidentId/updates/:updateId` · IncidentController.DeleteUpdate · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/post-mortems` · PostMortemController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/post-mortems/:id` · PostMortemController.Get · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/post-mortems/:id/activity` · PostMortemController.Activity · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/post-mortems` · PostMortemController.Create · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/post-mortems/:id` · PostMortemController.Update · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/post-mortems/:id` · PostMortemController.Delete · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/sdk-config/rules` · SdkConfigController.ListRules · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/sdk-config/rules` · SdkConfigController.CreateRule · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/sdk-config/rules/reorder` · SdkConfigController.ReorderRules · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/sdk-config/rules/:id` · SdkConfigController.UpdateRule · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/sdk-config/rules/:id` · SdkConfigController.DeleteRule · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/saved-filters` · SavedFilterController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/saved-filters` · SavedFilterController.Create · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `PUT /api/saved-filters/:id` · SavedFilterController.Update · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/saved-filters/:id` · SavedFilterController.Delete · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `POST /api/sdk-config/preview` · SdkConfigController.Preview · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/sdk-config/captures` · SdkConfigController.ListCaptures · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/sdk-config/captures` · SdkConfigController.CreateCapture · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `DELETE /api/sdk-config/captures/:id` · SdkConfigController.CancelCapture · UseAppAuth, RequireProjectAccess, RequireWriteAccess, Transactional
+- [ ] `GET /api/status/:slug` · StatusPageController.Public · RateLimitPerIP(30, time.Minute)
+- [ ] `GET /api/status/:slug/logo` · StatusPageController.PublicLogo · RateLimitPerIP(60, time.Minute)
+- [ ] `GET /api/organizations/:organizationId/teams` · TeamController.List · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/teams` · TeamController.Create · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/teams/:teamId` · TeamController.Update · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/teams/:teamId` · TeamController.Delete · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/teams/:teamId/members` · TeamController.SetMembers · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/teams/:teamId/projects` · TeamController.SetProjects · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/schedules` · OncallController.ListSchedules · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/schedules` · OncallController.CreateSchedule · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/schedules/:scheduleId` · OncallController.GetSchedule · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/schedules/:scheduleId` · OncallController.UpdateSchedule · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/schedules/:scheduleId` · OncallController.DeleteSchedule · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/schedules/:scheduleId/timeline` · OncallController.Timeline · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/schedules/:scheduleId/overrides` · OncallController.CreateOverride · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/schedules/:scheduleId/overrides/:overrideId` · OncallController.DeleteOverride · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/oncall/now` · OncallController.Now · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `GET /api/oncall/current` · OncallController.Current · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/escalation-policies` · EscalationPolicyController.ListForProject · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/organizations/:organizationId/escalation-policies` · EscalationPolicyController.ListForOrganization · UseAppAuth, RequireOrganizationAccess, Transactional
+- [ ] `POST /api/organizations/:organizationId/escalation-policies` · EscalationPolicyController.Create · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `PUT /api/organizations/:organizationId/escalation-policies/:id` · EscalationPolicyController.Update · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `DELETE /api/organizations/:organizationId/escalation-policies/:id` · EscalationPolicyController.Delete · UseAppAuth, RequireAdminAccess, Transactional
+- [ ] `POST /api/pages` · PageController.List · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/pages/for-issues` · PageController.UnresolvedForIssues · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/pages/bulk-acknowledge` · PageController.BulkAcknowledge · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/pages/bulk-resolve` · PageController.BulkResolve · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/pages/open-count` · PageController.OpenCount · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/pages/:id` · PageController.Get · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/pages/:id/acknowledge` · PageController.Acknowledge · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `POST /api/pages/:id/resolve` · PageController.Resolve · UseAppAuth, RequireProjectAccess, Transactional
+- [ ] `GET /api/contact-methods` · ContactMethodController.List · UseAppAuth, Transactional
+- [ ] `POST /api/contact-methods` · ContactMethodController.Create · UseAppAuth, RateLimitPerUser(20, 10*time.Minute), Transactional
+- [ ] `PUT /api/contact-methods/:id` · ContactMethodController.Update · UseAppAuth, RateLimitPerUser(30, 10*time.Minute), Transactional
+- [ ] `DELETE /api/contact-methods/:id` · ContactMethodController.Delete · UseAppAuth, Transactional
+- [ ] `POST /api/contact-methods/:id/test` · ContactMethodController.Test · UseAppAuth, RateLimitPerUser(10, 10*time.Minute)
+- [ ] `POST /api/contact-methods/:id/verify` · ContactMethodController.Verify · UseAppAuth, RateLimitPerUser(10, time.Minute)
+- [ ] `POST /api/contact-methods/:id/resend-code` · ContactMethodController.ResendCode · UseAppAuth, RateLimitPerUser(3, 5*time.Minute), Transactional
+- [ ] `GET /api/user-notification-rules` · UserNotificationRuleController.Get · UseAppAuth, Transactional
+- [ ] `PUT /api/user-notification-rules` · UserNotificationRuleController.Put · UseAppAuth, Transactional
+- [ ] `GET /api/ack/:token` · AckController.Get · RateLimitPerIP(30, time.Minute), Transactional
+- [ ] `POST /api/ack/:token` · AckController.Acknowledge · RateLimitPerIP(10, time.Minute), Transactional
+- [ ] `GET /api/loki/:projectId/loki/api/v1/query` · LokiAPIController.Query · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/loki/:projectId/loki/api/v1/query` · LokiAPIController.Query · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/query_range` · LokiAPIController.QueryRange · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/loki/:projectId/loki/api/v1/query_range` · LokiAPIController.QueryRange · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/series` · LokiAPIController.Series · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/loki/:projectId/loki/api/v1/series` · LokiAPIController.Series · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/labels` · LokiAPIController.Labels · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/loki/:projectId/loki/api/v1/labels` · LokiAPIController.Labels · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/index/stats` · LokiAPIController.IndexStats · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `POST /api/loki/:projectId/loki/api/v1/index/stats` · LokiAPIController.IndexStats · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/label` · LokiAPIController.Labels · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/label/:name/values` · LokiAPIController.LabelValues · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/detected_fields` · LokiAPIController.DetectedFields · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/detected_labels` · LokiAPIController.DetectedLabels · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/patterns` · LokiAPIController.Patterns · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/index/volume` · LokiAPIController.Volume · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/index/volume_range` · LokiAPIController.VolumeRange · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /api/loki/:projectId/loki/api/v1/status/buildinfo` · LokiAPIController.BuildInfo · LokiErrors, BasicAuthToken, UseAppAuth, RequireProjectAccess
+- [ ] `GET /health` · cmd/run.go · 
+- [ ] `GET /version` · cmd/run.go · 
+- [ ] `GET /.well-known/oauth-authorization-server` · WellKnownController · WellKnownCors
+- [ ] `OPTIONS /.well-known/oauth-authorization-server` · WellKnownCors · 
+- [ ] `GET /.well-known/oauth-protected-resource` · WellKnownController · WellKnownCors
+- [ ] `OPTIONS /.well-known/oauth-protected-resource` · WellKnownCors · 
+- [ ] `GET /.well-known/oauth-protected-resource/mcp` · WellKnownController · WellKnownCors
+- [ ] `OPTIONS /.well-known/oauth-protected-resource/mcp` · WellKnownCors · 
+- [ ] `GET /.well-known/oauth-protected-resource/mcp/write` · WellKnownController · WellKnownCors
+- [ ] `OPTIONS /.well-known/oauth-protected-resource/mcp/write` · WellKnownCors · 
+- [ ] `GET /mcp` · mcpmount.GinHandler · MCPCors
+- [ ] `POST /mcp` · mcpmount.GinHandler · MCPCors
+- [ ] `DELETE /mcp` · mcpmount.GinHandler · MCPCors
+- [ ] `OPTIONS /mcp` · MCPCors · 
+- [ ] `GET /mcp/` · mcpmount.GinHandler · MCPCors
+- [ ] `POST /mcp/` · mcpmount.GinHandler · MCPCors
+- [ ] `DELETE /mcp/` · mcpmount.GinHandler · MCPCors
+- [ ] `OPTIONS /mcp/` · MCPCors · 
+- [ ] `GET /mcp/write` · mcpmount.GinHandler · MCPCors
+- [ ] `POST /mcp/write` · mcpmount.GinHandler · MCPCors
+- [ ] `DELETE /mcp/write` · mcpmount.GinHandler · MCPCors
+- [ ] `OPTIONS /mcp/write` · MCPCors · 
+- [ ] `GET /mcp/write/` · mcpmount.GinHandler · MCPCors
+- [ ] `POST /mcp/write/` · mcpmount.GinHandler · MCPCors
+- [ ] `DELETE /mcp/write/` · mcpmount.GinHandler · MCPCors
+- [ ] `OPTIONS /mcp/write/` · MCPCors · 
+- [ ] `GET /assets/*filepath` · cmd/run.go · 
+- [ ] `HEAD /assets/*filepath` · cmd/run.go · 
+- [ ] `GET /_app/*filepath` · cmd/run.go · 
+- [ ] `HEAD /_app/*filepath` · cmd/run.go · 
+- [ ] `GET /favicon.ico` · cmd/run.go · 
+- [ ] `GET /robots.txt` · cmd/run.go · 
+- [ ] `* NoRoute` · createSPAHandler / API_ONLY · 

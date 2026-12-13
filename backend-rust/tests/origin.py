@@ -1,12 +1,21 @@
 """Check static assets, every CORS preflight, OAuth discovery and MCP path alias."""
 from http.client import HTTPConnection
 import json
+import os
 import unittest
 
 from frontend import BUNDLE
 from mcp import init
 from route_catalog import entries
 from server import fresh
+
+
+def record(method,path,status):
+    if file:=os.getenv("TEST_EVIDENCE_FILE"):
+        if path.startswith(("/_app/","/assets/")):
+            path="/"+path.split("/")[1]+"/*filepath"
+        with open(file,"a") as out:
+            print(method,path,status,"origin.py",file=out)
 
 
 class Origin(unittest.TestCase):
@@ -23,6 +32,8 @@ class Origin(unittest.TestCase):
         self.assertEqual(r.getheader("Referrer-Policy"),"strict-origin-when-cross-origin")
         self.assertEqual(r.getheader("X-Frame-Options"),"DENY")
         self.assertEqual(r.getheader("Content-Security-Policy"),"frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if status<400:
+            record(method,path,status)
         return r.headers,data
 
     def test_preflight(self):
@@ -57,7 +68,9 @@ class Origin(unittest.TestCase):
         self.c=self.enterContext(fresh(API_ONLY="true"))
         for path in ("/","/account","/_app/version.json","/favicon.ico"):
             self.assertEqual(json.loads(self.request("GET",path,404)[1]),{"error":"Not found"})
+        record("*","NoRoute",404)
         self.assertEqual(self.request("GET","/health")[1],b"OK")
+        self.assertEqual(json.loads(self.request("GET","/version")[1]),{"version":"0.0.1"})
 
     def test_discovery(self):
         url=f"http://127.0.0.1:{self.c.conn.port}"
@@ -88,6 +101,7 @@ class Origin(unittest.TestCase):
                     res=stream.getresponse()
                     self.assertEqual(res.status,200)
                     self.assertIn("text/event-stream",res.getheader("Content-Type",""))
+                    record("GET",path,res.status)
                     self.request("DELETE",path,204,headers=h)
                     res.close()
                 finally:

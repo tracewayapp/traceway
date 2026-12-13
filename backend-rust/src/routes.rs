@@ -54,7 +54,15 @@ pub fn redirect_or_missing(req: &Request) -> Result<Response> {
 
 pub fn cors(path: &str) -> Option<&'static str> {
     match path {
-        "/api/auth/device/authorize"
+        "/api/report"
+        | "/api/recordings"
+        | "/api/profiles/ingest"
+        | "/api/otel/v1/opamp"
+        | "/api/otel/v1/traces"
+        | "/api/otel/v1/logs"
+        | "/api/otel/v1/metrics"
+        | "/api/otel/v1development/profiles"
+        | "/api/auth/device/authorize"
         | "/api/auth/device/token"
         | "/api/auth/token"
         | "/api/auth/logout"

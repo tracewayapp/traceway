@@ -335,7 +335,7 @@ pub(super) fn streams(
         lines.extend(batch.into_iter().take(limit - lines.len()));
         window = window.saturating_mul(4);
     }
-    let mut streams = BTreeMap::<Labels, Vec<Value>>::new();
+    let mut streams = indexmap::IndexMap::<Labels, Vec<Value>>::new();
     for mut line in lines.into_iter().take(limit) {
         if categorize {
             line.metadata.retain(|k, _| line.labels.contains_key(k));
@@ -372,6 +372,49 @@ pub(super) fn streams(
     Ok(data)
 }
 
+// A metric groups by streams and parsed labels. Per-record metadata is
+// visible to the pipeline but only contributes to a series if the query uses it.
+fn referenced_labels(expr: &Expr, names: &mut BTreeSet<String>) {
+    match expr {
+        Expr::Aggregate(a) => {
+            if let Some(modifier) = &a.modifier {
+                names.extend(modifier.labels().labels.iter().cloned());
+            }
+            referenced_labels(&a.expr, names);
+            if let Some(param) = &a.param {
+                referenced_labels(param, names);
+            }
+        }
+        Expr::Binary(b) => {
+            if let Some(modifier) = &b.modifier {
+                if let Some(m) = &modifier.matching {
+                    names.extend(m.labels().labels.iter().cloned());
+                }
+                if let Some(labels) = modifier.card.labels() {
+                    names.extend(labels.labels.iter().cloned());
+                }
+            }
+            referenced_labels(&b.lhs, names);
+            referenced_labels(&b.rhs, names);
+        }
+        Expr::Call(f) => {
+            for (i, arg) in f.args.args.iter().enumerate() {
+                if let Expr::StringLiteral(lit) = arg.as_ref()
+                    && ((f.func.name == "label_replace" && i == 3)
+                        || (f.func.name == "label_join" && i >= 3))
+                {
+                    names.insert(lit.val.clone());
+                }
+                referenced_labels(arg, names);
+            }
+        }
+        Expr::Paren(p) => referenced_labels(&p.expr, names),
+        Expr::Unary(u) => referenced_labels(&u.expr, names),
+        Expr::Subquery(s) => referenced_labels(&s.expr, names),
+        _ => {}
+    }
+}
+
 pub(super) fn metric(
     db: &telemetry::Connection,
     id: &str,
@@ -381,7 +424,7 @@ pub(super) fn metric(
     if q.len() > 16384 {
         return Err(err(400, "query too long"));
     }
-    let mut series = Series::new();
+    let mut samples = Vec::new();
     let mut query = String::new();
     let mut rest = q;
     let mut index = 0;
@@ -420,6 +463,14 @@ pub(super) fn metric(
             return Err(validation("too many log lines"));
         }
         lines.retain(|l| matches(&selector, &l.labels));
+        for line in &mut lines {
+            line.metadata = line
+                .labels
+                .keys()
+                .filter(|k| !line.stream.contains_key(*k))
+                .map(|k| (k.clone(), String::new()))
+                .collect();
+        }
         pipeline(&mut lines, pipe, true)?;
         if lines.iter().any(|l| l.labels.contains_key("__error__")) {
             return Err(validation("pipeline error"));
@@ -454,10 +505,12 @@ pub(super) fn metric(
                 line.value = line.body.len() as f64;
             }
             line.labels.insert("__name__".into(), name.clone());
-            series
-                .entry(line.labels)
-                .or_default()
-                .push((line.at / 1000000, line.value));
+            samples.push((
+                line.labels,
+                line.metadata,
+                group == Some(true),
+                (line.at / 1000000, line.value),
+            ));
         }
         // Absent series inherit equality matchers, even when the pipeline discarded all rows.
         if op == "absent_over_time" {
@@ -477,7 +530,17 @@ pub(super) fn metric(
     if index == 0 {
         return Err(err(400, "expected selector"));
     }
-    Ok((parse_expr(&query)?, series))
+    let expression = parse_expr(&query)?;
+    let mut referenced = BTreeSet::new();
+    referenced_labels(&expression, &mut referenced);
+    let mut series = Series::new();
+    for (mut labels, metadata, grouped, sample) in samples {
+        if !grouped {
+            labels.retain(|name, _| !metadata.contains_key(name) || referenced.contains(name));
+        }
+        series.entry(labels).or_default().push(sample);
+    }
+    Ok((expression, series))
 }
 
 fn field_type(values: &BTreeSet<String>) -> &'static str {

@@ -52,6 +52,17 @@ pub fn json(rows: &mut [Line], raw: &str, unpack: bool) -> Result<()> {
         let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(&line.body) else {
             line.labels
                 .insert("__error__".into(), "JSONParserErr".into());
+            let first = line.body.trim_start().chars().next();
+            let detail = match first {
+                None => Some("unexpected end of JSON input".to_string()),
+                Some('{' | '[' | '"' | 't' | 'f' | 'n' | '-' | '0'..='9') => None,
+                Some(c) => Some(format!(
+                    "invalid character {c:?} looking for beginning of value"
+                )),
+            };
+            if let Some(message) = detail {
+                line.labels.insert("__error_details__".into(), message);
+            }
             continue;
         };
         if !queries.is_empty() {

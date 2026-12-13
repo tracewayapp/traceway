@@ -72,6 +72,34 @@ class Alerts(unittest.TestCase):
             self.assertEqual(msg["severity"], "info")
             del rules_copy[msg["ruleType"]]
 
+    def test_overflow(self):
+        from contextlib import closing
+        import sqlite3
+        self.rules(dict(metric_threshold=dict(metricName="cpu", groupBy=["zone"], aggregation="avg",
+                                               operator="gt", thresholdValue=3)))
+
+        def submit(values):
+            points = [dict(name="cpu", value=v, tags=dict(zone=str(i)), recordedAt=iso(time.time()-1))
+                      for i, v in enumerate(values)]
+            self.c.call("POST", "report", dict(collectionFrames=[dict(metrics=points)]), token=self.c.ingest)
+
+        db = self.enterContext(closing(sqlite3.connect(self.c.directory/"traceway.db")))
+        def wait_for(count):
+            deadline = time.monotonic() + 16
+            while time.monotonic() < deadline:
+                if db.execute("SELECT COUNT(*) FROM notification_outbox").fetchone()[0] == count:
+                    return {row[0] for row in db.execute("SELECT token FROM notification_rule_firing")}
+                time.sleep(.1)
+            self.fail(f"expected {count} notices")
+
+        submit(range(4, 56))
+        self.assertEqual(wait_for(51), {"cpu:overflow"} | {f"cpu{{zone={i}}}" for i in range(2, 52)})
+        submit([-60]*52)
+        self.assertEqual(wait_for(102), set())
+        subjects = [message[0] for message in db.execute("SELECT json_extract(message,'$.Subject') FROM notification_outbox")]
+        self.assertIn("[Orders] Metric cpu: 2 more series breach the threshold (gt 3.00)", subjects)
+        self.assertIn("[Orders] Metric cpu recovered: no series breaches the threshold (gt 3.00)", subjects)
+
     def test_poll(self):
         rules = dict(error_rate_threshold=dict(thresholdPercent=50,minRequests=1),
                      endpoint_p95_threshold=dict(endpoint='GET /',thresholdMs=100),

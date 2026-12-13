@@ -96,11 +96,15 @@ pub fn run<const WRITE: bool>(
             if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(usage("invalid exception hash"));
             }
-            let mut result = session.request(
-                &format!("{base}/{hash}"),
-                project,
-                Some(json!({"pagination":pagination.body()?})),
-            )?;
+            let body = json!({"pagination":pagination.body()?});
+            let mut result =
+                match session.request(&format!("{base}/{hash}"), project, Some(body.clone())) {
+                    Err(original) if original.code == 5 && (4..16).contains(&hash.len()) => {
+                        let hash = resolve_prefix::<WRITE>(session, project, hash, original)?;
+                        session.request(&format!("{base}/{hash}"), project, Some(body))?
+                    }
+                    r => r?,
+                };
             group(&mut result);
             Ok(result)
         }
@@ -119,6 +123,65 @@ pub fn run<const WRITE: bool>(
             )?;
             filter(&mut result["exception"]);
             Ok(result)
+        }
+    }
+}
+
+fn resolve_prefix<const WRITE: bool>(
+    session: &mut Session,
+    project: &[(&str, &str)],
+    prefix: &str,
+    mut original: Failure,
+) -> Result<String> {
+    let now = Utc::now();
+    let mut found = vec![];
+    let lower = prefix.to_ascii_lowercase();
+    for page in 1..=10 {
+        let response = session.request(
+            "exception-stack-traces",
+            project,
+            Some(json!({
+                "fromDate":now-chrono::Duration::days(30),"toDate":now,"orderBy":"last_seen",
+                "pagination":{"page":page,"pageSize":100},"includeArchived":true
+            })),
+        )?;
+        let rows = response["data"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        found.extend(
+            rows.iter()
+                .filter_map(|row| row["exceptionHash"].as_str())
+                .filter(|s| s.to_ascii_lowercase().starts_with(&lower))
+                .map(String::from),
+        );
+        if rows.len() < 100
+            || page
+                >= response["pagination"]["totalPages"]
+                    .as_u64()
+                    .unwrap_or_default()
+        {
+            break;
+        }
+    }
+    let binary = if WRITE { "traceway-write" } else { "traceway" };
+    match found.len() {
+        0 => {
+            original.hint = format!(
+                "no exception group of the last 30 days starts with {prefix}; {binary} exceptions list --since 30d prints the full hashes"
+            );
+            Err(original)
+        }
+        1 => Ok(found.remove(0)),
+        n => {
+            let mut e = usage(format!(
+                "exception hash prefix {prefix:?} matches {n} groups: {}",
+                found.join(", ")
+            ));
+            e.hint = format!(
+                "pass more characters of the hash, or the full hash from {binary} exceptions list"
+            );
+            Err(e)
         }
     }
 }

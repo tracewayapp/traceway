@@ -516,6 +516,9 @@ fn validate(resource: &str, action: &str, body: &Value) -> Result<()> {
 }
 
 impl Invocation {
+    pub(super) fn is_list(&self, resource: &str) -> bool {
+        self.resource == resource && self.action == "list"
+    }
     fn value(&self, k: &str) -> &str {
         self.matches
             .try_get_one::<String>(k)

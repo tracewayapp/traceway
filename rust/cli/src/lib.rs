@@ -8,6 +8,7 @@ mod plan;
 mod sdk;
 mod session;
 mod setup;
+mod tables;
 use args::*;
 use chrono::Utc;
 use clap::{CommandFactory, FromArgMatches};
@@ -384,28 +385,10 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
     }
 }
 
-fn render(mut result: Value, args: &Args) {
+fn render<const WRITE: bool>(mut result: Value, args: &Args) {
     if let Some(s) = result.as_str() {
         println!("{s}");
         return;
-    }
-    let fields = args
-        .fields
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>();
-    if !fields.is_empty() {
-        let rows = if result.is_array() {
-            Some(&mut result)
-        } else {
-            result.get_mut("data")
-        };
-        if let Some(rows) = rows.and_then(Value::as_array_mut) {
-            for row in rows {
-                select(row, &fields)
-            }
-        }
     }
     let mode = args
         .output
@@ -415,6 +398,26 @@ fn render(mut result: Value, args: &Args) {
         } else {
             "json"
         });
+    let fields = args
+        .fields
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    if mode != "table" && !fields.is_empty() {
+        let rows = if result.is_array() {
+            Some(&mut result)
+        } else {
+            result.get_mut("data")
+        };
+        if let Some(rows) = rows.and_then(Value::as_array_mut) {
+            for row in rows {
+                select(row, &fields)
+            }
+        } else {
+            select(&mut result, &fields);
+        }
+    }
     match mode {
         "yaml" => print!("{}", serde_yaml::to_string(&result).unwrap()),
         "table" if result["data"]["resultType"] == "streams" => {
@@ -445,53 +448,7 @@ fn render(mut result: Value, args: &Args) {
                 println!("{ts}\t{level}\t{service}\t{text}");
             }
         }
-        "table" => {
-            let items = if result.is_array() {
-                &result
-            } else {
-                &result["data"]
-            };
-            if let Some(rows) = items.as_array() {
-                let columns: &[&str] = match &args.cmd {
-                    Cmd::Endpoints { .. } => &[
-                        "endpoint",
-                        "count",
-                        "p50Duration",
-                        "p95Duration",
-                        "p99Duration",
-                        "impact",
-                        "lastSeen",
-                    ],
-                    Cmd::Tokens { .. } => &["prefix", "name", "scope", "expiresAt"],
-                    Cmd::Exceptions { .. } => &["exceptionHash", "count", "lastSeen", "stackTrace"],
-                    Cmd::Logs { .. } => &["timestamp", "severityText", "serviceName", "body"],
-                    Cmd::Profiles { .. } => &["current", "name", "url", "username"],
-                    _ => &["id", "name", "role"],
-                };
-                println!("{}", columns.join("\t").to_uppercase());
-                for row in rows {
-                    println!(
-                        "{}",
-                        columns
-                            .iter()
-                            .map(|&k| {
-                                let v = &row[k];
-                                v.as_str()
-                                    .map(|s| s.lines().next().unwrap_or_default().into())
-                                    .unwrap_or_else(|| v.to_string())
-                            })
-                            .collect::<Vec<String>>()
-                            .join("\t")
-                    )
-                }
-            } else if let Some(message) = result["message"].as_str() {
-                println!("{message}")
-            } else if let Some(version) = result["version"].as_str() {
-                println!("{version}")
-            } else {
-                println!("{}", serde_json::to_string_pretty(&result).unwrap())
-            }
-        }
+        "table" => tables::print::<WRITE>(&args.cmd, &result),
         _ => println!("{result}"),
     }
 }
@@ -507,7 +464,14 @@ fn read_only(action: &'static str) -> clap::Command {
                 .allow_hyphen_values(true),
         )
 }
-fn quit(e: Failure) -> ! {
+fn quit(e: Failure, output: Option<&str>) -> ! {
+    if output.map_or_else(|| io::stdout().is_terminal(), |mode| mode == "table") {
+        eprintln!("Error: {}", e.message);
+        if !e.hint.is_empty() {
+            eprintln!("  Hint: {}", e.hint)
+        }
+        std::process::exit(e.code)
+    }
     eprintln!(
         "{}",
         json!({"error":e.kind,"message":e.message,"hint":e.hint,"exit_code":e.code})
@@ -579,7 +543,7 @@ pub fn run<const WRITE: bool>() {
             format!("'{path}' changes data, and this traceway CLI is read-only"),
         );
         e.hint="install the separate traceway-write CLI (install.sh --write), log in with it, and ask an organization admin to turn on Settings > Agent Access".into();
-        quit(e)
+        quit(e, matches.get_one::<String>("output").map(String::as_str))
     }
     let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     if matches!(args.cmd, Cmd::Mcp) {
@@ -590,7 +554,7 @@ pub fn run<const WRITE: bool>() {
         return;
     }
     match execute::<WRITE>(&args) {
-        Ok(value) => render(value, &args),
+        Ok(value) => render::<WRITE>(value, &args),
         Err(mut e) => {
             if e.hint.is_empty() {
                 e.hint = match e.kind {
@@ -599,7 +563,7 @@ pub fn run<const WRITE: bool>() {
                     _ => format!("{name} {path} --help"),
                 }
             }
-            quit(e)
+            quit(e, args.output.as_deref())
         }
     }
 }

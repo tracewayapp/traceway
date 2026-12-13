@@ -84,6 +84,18 @@ class Templates(unittest.TestCase):
                 actual=sorted(v[1][-1] for g in groups for v in g["values"])
                 self.assertEqual("".join(actual),clickhouse if ch else duckdb if duck else sqlite)
 
+        wide=logs(5)
+        for row,t in zip(wide["resourceLogs"][0]["scopeLogs"][0]["logRecords"],[0,299,300,1500,1799]):
+            row["timeUnixNano"]=str((AT-1800+t)*10**9)
+            row["body"]["stringValue"]="Window "+str(t)
+        c.call("POST","otel/v1/logs",wide,token=c.ingest)
+        for direction,expected in [("forward",[0,299,300,1500]),("backward",[1799,1500,300,299])]:
+            params=urlencode(dict(start=AT-1800,end=AT,direction=direction,limit=4,
+                                  query='{service_name="orders"} |= "Window"'))
+            groups=c.call("GET",f"loki/{c.project}/loki/api/v1/query_range?"+params)["data"]["result"]
+            actual=sorted(int(v[1].split()[1]) for g in groups for v in g["values"])
+            self.assertEqual(actual,sorted(expected))
+
     def test_parsers(self):
         data=logs(3)
         rows=data['resourceLogs'][0]['scopeLogs'][0]['logRecords']

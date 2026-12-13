@@ -2,8 +2,17 @@ use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::collections::BTreeSet;
 
+pub fn page_key(rule: i64, token: &str) -> String {
+    let full = format!("{rule}|{token}");
+    if full.len() <= 300 {
+        full
+    } else {
+        format!("{rule}|{}", &auth::hash(token)[..32])
+    }
+}
+
 pub fn trigger(tx: &Connection, project: &str, rule: i64, config: &str, msg: &Value) -> Result<()> {
-    let key = format!("{rule}|{}", text(msg, "DedupToken"));
+    let key = page_key(rule, text(msg, "DedupToken"));
     if msg["Recovered"] == true {
         if let Some(page) = tx
             .query_row(

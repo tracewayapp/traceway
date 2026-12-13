@@ -3,6 +3,7 @@ use chrono::Duration as Delta;
 use std::collections::{BTreeMap, BTreeSet};
 mod metric;
 mod poll;
+mod series;
 
 fn value(cfg: &Value, k: &str) -> f64 {
     cfg[k].as_f64().unwrap_or_default()
@@ -80,6 +81,7 @@ struct Rule {
     config: String,
     channel: String,
     project_name: String,
+    revision: String,
 }
 fn load(app: &App, p: Option<&str>) -> Result<Vec<Rule>> {
     let filter = if p.is_some() {
@@ -88,7 +90,7 @@ fn load(app: &App, p: Option<&str>) -> Result<Vec<Rule>> {
         "r.rule_type NOT IN ('ai_trace_cost','ai_conversation_cost','ai_flagged_content','check_down','new_error','error_regression')"
     };
     let db = app.db()?;
-    let mut stmt=db.prepare(&format!("SELECT r.id,r.project_id,r.rule_type,r.name,r.severity,r.cooldown_minutes,r.config,c.channel_type,c.config,c.name,p.name FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.enabled=true AND c.enabled=true AND (r.snoozed_until IS NULL OR r.snoozed_until<=?1) AND {filter} ORDER BY r.id"))?;
+    let mut stmt=db.prepare(&format!("SELECT r.id,r.project_id,r.rule_type,r.name,r.severity,r.cooldown_minutes,r.config,c.channel_type,CAST(c.config AS TEXT),c.name,p.name,r.updated_at FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id JOIN projects p ON p.id=r.project_id WHERE r.enabled=true AND c.enabled=true AND (r.snoozed_until IS NULL OR r.snoozed_until<=?1) AND {filter} ORDER BY r.id"))?;
     let mut rows = if let Some(project) = p {
         stmt.query(params![now(), project])?
     } else {
@@ -108,6 +110,7 @@ fn load(app: &App, p: Option<&str>) -> Result<Vec<Rule>> {
             config: r.get(8)?,
             channel: r.get(9)?,
             project_name: r.get(10)?,
+            revision: r.get(11)?,
         })
     }
     Ok(rules)

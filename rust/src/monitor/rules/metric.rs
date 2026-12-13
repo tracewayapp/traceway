@@ -124,6 +124,7 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
     let min = positive(cfg, "minCount", if release { 100 } else { 1 }) as usize;
     let mut data = BTreeMap::<String, BTreeMap<String, Samples>>::new();
     let mut scanned = 0;
+    let mut truncated = false;
     let db = app.store()?;
     for hist in [true, false] {
         if !hist && (release || !data.is_empty()) {
@@ -175,7 +176,15 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
             }
             if !data.get(&label).is_some_and(|m| m.contains_key(version)) {
                 if scanned >= 5000 {
-                    continue;
+                    truncated = true;
+                    if release
+                        || data
+                            .last_key_value()
+                            .is_some_and(|(last, _)| last <= &label)
+                    {
+                        continue;
+                    }
+                    data.pop_last();
                 }
                 scanned += 1;
             }
@@ -201,6 +210,7 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
     }
     drop(db);
     let mut messages = vec![];
+    let mut series = vec![];
     for (label, versions) in data {
         let mut versions = versions.into_iter().collect::<Vec<_>>();
         versions.sort_by_key(|(_, s)| std::cmp::Reverse(s.last));
@@ -210,7 +220,20 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
         if samples.last < from.timestamp() {
             continue;
         }
-        let Some(v) = samples.aggregate(agg, min, value(cfg, "goodThreshold")) else {
+        let sample = samples.aggregate(
+            agg,
+            if samples.hist.count > 0. { min } else { 1 },
+            value(cfg, "goodThreshold"),
+        );
+        if !release {
+            series.push(series::Observation {
+                label,
+                sample,
+                breached: sample.is_some_and(|v| breach(op, v, threshold)),
+            });
+            continue;
+        }
+        let Some(v) = sample else {
             continue;
         };
         if release {
@@ -238,18 +261,10 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
                     ),
                 ))
             }
-        } else if breach(op, v, threshold) {
-            let diff = (v - threshold).abs();
-            messages.push((
-                diff,
-                r.message(
-                    format!("Metric {label} is {v:.2} (threshold: {op} {threshold:.2})"),
-                    "/dashboards?preset=60m",
-                    &label,
-                    diff > threshold * 0.2,
-                ),
-            ))
         }
+    }
+    if !release {
+        return series::evaluate(app, r, series, truncated);
     }
     messages.sort_by(|a, b| b.0.total_cmp(&a.0));
     if messages.len() > 50 {

@@ -34,7 +34,7 @@ struct Rule {
     project_name: String,
 }
 fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<()> {
-    let rules=app.db()?.prepare("SELECT r.id,r.name,r.rule_type,r.severity,r.cooldown_minutes,r.config,c.name,c.config,p.name,c.channel_type
+    let rules=app.db()?.prepare("SELECT r.id,r.name,r.rule_type,r.severity,r.cooldown_minutes,r.config,c.name,CAST(c.config AS TEXT),p.name,c.channel_type
         FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
         JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type IN ('new_error','error_regression')
         AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?

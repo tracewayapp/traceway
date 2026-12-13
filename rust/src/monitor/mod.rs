@@ -194,17 +194,61 @@ fn save_check(
     Ok(())
 }
 
+// Go binds json.RawMessage as bytes. Its SQLite scanner cannot read TEXT into that type.
+#[cfg(not(feature = "pgch"))]
+fn notification_config(cfg: &Value) -> Vec<u8> {
+    cfg.to_string().into_bytes()
+}
+#[cfg(feature = "pgch")]
+fn notification_config(cfg: &Value) -> &Value {
+    cfg
+}
+
+fn resolve_rule(db: &Connection, old: &Value) -> Result<()> {
+    let id = number(old, "id");
+    let mut tokens = db
+        .prepare("SELECT token FROM notification_rule_firing WHERE rule_id=?")?
+        .query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if text(old, "ruleType").starts_with("slo_") {
+        tokens.push(format!("slo:{}", number(&old["config"], "sloId")));
+    }
+    for token in tokens {
+        paging::trigger(
+            db,
+            text(old, "projectId"),
+            id,
+            "",
+            &json!({"DedupToken":token,"Recovered":true}),
+        )?;
+    }
+    db.execute("DELETE FROM notification_rule_firing WHERE rule_id=?", [id])?;
+    db.execute("DELETE FROM notification_rule_states WHERE rule_id=?", [id])?;
+    Ok(())
+}
+
 fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
     let uid = user.id;
     let (base, id, action, _) = route(c).ok_or_else(invalid)?;
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    let mut reset = false;
+    #[cfg(feature = "pgch")]
+    if base == RULES && id > 0 {
+        tx.prepare(
+            "SELECT id FROM notification_rules WHERE project_id=? AND id=? FOR NO KEY UPDATE",
+        )?
+        .exists(params![project, id])?;
+    }
     let old = if id > 0 {
         one(&tx, base, project, id)?
     } else {
         Value::Null
     };
     if c.method == "DELETE" {
+        if base == RULES {
+            resolve_rule(&tx, &old)?;
+        }
         tx.execute(
             &format!("DELETE FROM {} WHERE project_id=? AND id=?", table(base)),
             params![project, id],
@@ -249,6 +293,10 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
     }
     if action == "toggle" {
         let enabled = input["enabled"].as_bool().ok_or_else(invalid)?;
+        if !enabled {
+            resolve_rule(&tx, &old)?;
+            reset = true;
+        }
         tx.execute(
             "UPDATE notification_rules SET enabled=?,updated_at=? WHERE id=?",
             params![enabled, now(), id],
@@ -286,13 +334,13 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
                     return Err(validation("Escalation policy not found"))
                 }
                 if id == 0 {
-                    tx.execute("INSERT INTO notification_channels(project_id,name,channel_type,config,enabled,created_by,created_at,updated_at) VALUES(?,?,?,?,true,?,?6,?6)",params![project,name,kind,cfg,uid,now()])?;
+                    tx.execute("INSERT INTO notification_channels(project_id,name,channel_type,config,enabled,created_by,created_at,updated_at) VALUES(?,?,?,?,true,?,?6,?6)",params![project,name,kind,notification_config(cfg),uid,now()])?;
                 } else {
                     let enabled = input["enabled"]
                         .as_bool()
                         .or(old["enabled"].as_bool())
                         .unwrap_or(true);
-                    tx.execute("UPDATE notification_channels SET name=?,channel_type=?,config=?,enabled=?,updated_at=? WHERE id=?",params![name,kind,cfg,enabled,now(),id])?;
+                    tx.execute("UPDATE notification_channels SET name=?,channel_type=?,config=?,enabled=?,updated_at=? WHERE id=?",params![name,kind,notification_config(cfg),enabled,now(),id])?;
                 }
             }
             RULES => {
@@ -311,9 +359,16 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
                 let cooldown = number(&input, "cooldownMinutes");
                 let cooldown = if cooldown <= 0 { 15 } else { cooldown };
                 if id == 0 {
-                    tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9)",params![project,name,channel,kind,cfg,severity,cooldown,uid,now()])?;
+                    tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9)",params![project,name,channel,kind,notification_config(cfg),severity,cooldown,uid,now()])?;
                 } else {
-                    tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,cfg,severity,cooldown,now(),id,project])?;
+                    if old["ruleType"] != kind
+                        || old["channelId"] != channel
+                        || old["config"] != *cfg
+                    {
+                        resolve_rule(&tx, &old)?;
+                        reset = true;
+                    }
+                    tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,notification_config(cfg),severity,cooldown,now(),id,project])?;
                 }
             }
             _ => return Err(invalid()),
@@ -326,6 +381,13 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
         if id == 0 { tx.last_insert_rowid() } else { id },
     )?;
     tx.commit()?;
+    drop(db);
+    if reset {
+        app.issue_cooldowns
+            .lock()
+            .map_err(internal)?
+            .retain(|(rule, _), _| *rule != id);
+    }
     Ok(result)
 }
 

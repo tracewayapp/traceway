@@ -10,7 +10,7 @@ pub(super) fn percentile(values: &mut [f64], q: f64) -> f64 {
     let left = values[at as usize];
     left + (values[at.ceil() as usize] - left) * at.fract()
 }
-fn phrase(n: i64) -> String {
+pub(super) fn phrase(n: i64) -> String {
     let (n, unit) = if n >= 2880 && n % 1440 == 0 {
         (n / 1440, "day")
     } else if n % 60 == 0 {

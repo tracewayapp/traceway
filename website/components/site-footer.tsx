@@ -53,7 +53,7 @@ const COLUMNS: Column[] = [
       { label: "Releases", href: "/releases" },
       { label: "AI SRE Bench", href: "/benchmarks" },
       { label: "Can't my AI just do this?", href: "/cant-my-ai-just-do-this" },
-      { label: "Docs", href: "https://docs.tracewayapp.com", external: true },
+      { label: "Docs", href: "https://docs.tracewayapp.com/client", external: true },
       { label: "GitHub", href: GITHUB_URL, external: true },
       { label: "Discord", href: DISCORD_URL, external: true },
     ],

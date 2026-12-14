@@ -29,7 +29,7 @@ export default function MetricsPage() {
             billing and no surprise overages.
           </p>
           <div className="hero-cta-row">
-            <Link href="https://docs.tracewayapp.com" className="btn btn-accent">
+            <Link href="https://docs.tracewayapp.com/learn/metrics" className="btn btn-accent">
               Get Started <ArrowRight className="h-4 w-4" />
             </Link>
             <Link href="https://cloud.tracewayapp.com/register" className="btn btn-ghost">

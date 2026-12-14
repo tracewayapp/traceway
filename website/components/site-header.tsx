@@ -360,7 +360,7 @@ export function SiteHeader() {
               Services
             </Link>
             <Link
-              href="https://docs.tracewayapp.com"
+              href="https://docs.tracewayapp.com/client"
               target="_blank"
               rel="noopener noreferrer"
               className={TOP_LINK}

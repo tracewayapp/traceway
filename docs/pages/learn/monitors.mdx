@@ -177,7 +177,7 @@ Anyone who opens `https://status.acme.com` sees the status page at `/`, whether 
 Use this on Traceway Cloud, or on a self-hosted instance when you would rather not touch the proxy. Status pages are allowed to be framed by any site, so you host one small HTML file that fills the whole window with the status page.
 
 1. Leave **Custom domain (optional)** empty on the status page and note its slug.
-2. Save the file below as `index.html` and replace `acme` with your slug. On a self-hosted instance, also replace `https://cloud.tracewayapp.com` with your own Traceway URL.
+2. Save the file below as `index.html`. Set the iframe’s `src` to the public URL of your status page. On Traceway Cloud, use `https://cloud.tracewayapp.com` followed by `/status/` and your slug.
 3. Host it at `status.acme.com` on any static host with HTTPS, such as Cloudflare Pages, Netlify, GitHub Pages, or an S3 bucket behind CloudFront.
 
 ```html filename="index.html"
@@ -206,7 +206,7 @@ Use this on Traceway Cloud, or on a self-hosted instance when you would rather n
   </head>
   <body>
     <iframe
-      src="https://cloud.tracewayapp.com/status/acme"
+      src="https://traceway.example.com/status/acme"
       title="Acme status"
     ></iframe>
   </body>

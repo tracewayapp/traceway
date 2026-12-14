@@ -72,7 +72,7 @@ const SdkContext = createContext({
 
 export function SdkProvider({ children }) {
   const router = useRouter()
-  const [sdk, setSdkState] = useState(null)
+  const [sdk, setSdkState] = useState(() => resolveSdkFromPath(router.pathname).sdk)
 
   useEffect(() => {
     const asPath = router.asPath

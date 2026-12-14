@@ -10,6 +10,9 @@ import { BlogByline } from "@/components/blog-byline";
 import { BlogCover } from "@/components/blog-cover";
 import { BlogImage } from "@/components/blog-image";
 import { TraceExplorer } from "@/components/blog/traces-vs-spans/trace-explorer";
+import { InpDiagram } from "@/components/blog/core-web-vitals/diagrams";
+import { P75Bars } from "@/components/blog/core-web-vitals/p75-bars";
+import { ShopPlayground } from "@/components/blog/core-web-vitals/shop-playground";
 import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { BlogToc } from "@/components/blog-toc";
@@ -46,7 +49,13 @@ export async function BlogArticle({
   const headings: BlogHeading[] = [];
   const { content } = await compileMDX({
     source: post.content,
-    components: { img: BlogImage, TraceExplorer },
+    components: {
+      img: BlogImage,
+      TraceExplorer,
+      InpDiagram,
+      P75Bars,
+      ShopPlayground,
+    },
     options: {
       mdxOptions: {
         remarkPlugins: [remarkGfm],

@@ -1,4 +1,4 @@
-import { useRouter } from "next/router";
+import Link from "next/link";
 import { useSdk } from "./SdkContext";
 
 const FRAMEWORKS = [
@@ -87,23 +87,18 @@ const FRAMEWORKS = [
 ];
 
 export default function FrameworkPicker() {
-  const router = useRouter();
   const { setSdk } = useSdk();
-
-  function handleSelect(fw) {
-    setSdk(fw.value);
-    router.push(fw.href);
-  }
 
   return (
     <div className="framework-picker">
       <h2 className="framework-picker-heading">Choose your framework</h2>
       <div className="framework-picker-grid">
         {FRAMEWORKS.map((fw) => (
-          <button
+          <Link
             key={fw.href}
+            href={fw.href}
             className="framework-picker-card"
-            onClick={() => handleSelect(fw)}
+            onClick={() => setSdk(fw.value)}
           >
             <img
               src={fw.icon}
@@ -112,7 +107,7 @@ export default function FrameworkPicker() {
             />
             <span className="framework-picker-label">{fw.label}</span>
             <span className="framework-picker-desc">{fw.description}</span>
-          </button>
+          </Link>
         ))}
       </div>
     </div>

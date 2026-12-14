@@ -76,7 +76,7 @@ export default function CloudPage() {
         <CobaltCall
           title="Cancel one subscription this month."
           description="Bring your current bills to a 30-minute call and we will show you which tools Traceway replaces first."
-          docsHref="https://docs.tracewayapp.com"
+          docsHref="https://docs.tracewayapp.com/client"
         />
       </div>
 

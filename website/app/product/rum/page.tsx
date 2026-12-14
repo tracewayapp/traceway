@@ -226,6 +226,14 @@ export default function RumPage() {
                 className="w-full h-auto block"
               />
             </div>
+            <div className="mt-6 flex flex-wrap gap-x-8 gap-y-3 text-[15px]">
+              <Link href="/product/flutter-session-replay" className="text-[color:var(--a2)] hover:underline">
+                Explore Flutter session replay →
+              </Link>
+              <Link href="https://docs.tracewayapp.com/client/flutter" className="text-[color:var(--a2)] hover:underline">
+                Set up the Flutter SDK →
+              </Link>
+            </div>
           </div>
         </section>
 

@@ -2,7 +2,7 @@ package tracequery
 
 import (
 	"maps"
-	"slices"
+	"strings"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 )
@@ -19,7 +19,15 @@ var unstoredAttributes = map[string]bool{
 // SQL to find the traces that may match. Only a trace that holds such a span can
 // come through the pipeline, since every spanset is drawn from its first stage.
 func (q *Query) predicate() shared.TraceQLPredicate {
-	return q.Pipeline.predicate()
+	p := q.Pipeline.predicate()
+	if name, ok := q.filters["server_name"]; ok {
+		service := shared.TraceQLPredicate{Leaf: &shared.TraceQLCondition{Field: shared.TraceQLService, Op: "=", Value: name}}
+		if p.IsTrue() {
+			return service
+		}
+		return shared.TraceQLPredicate{And: []shared.TraceQLPredicate{service, p}}
+	}
+	return p
 }
 
 func (p *Pipeline) predicate() shared.TraceQLPredicate {
@@ -36,18 +44,13 @@ func spansetPredicate(e spansetExpr) shared.TraceQLPredicate {
 	case *pipelineExpr:
 		return e.p.predicate()
 	case *spansetOp:
-		l, r := spansetPredicate(e.l), spansetPredicate(e.r)
+		// Only the returned span has to be in the requested time range.
+		// A required partner can fall outside it, on either side of a union.
+		r := spansetPredicate(e.r)
 		switch e.op {
-		case "||":
-			return or(l, r)
-		case "&&", ">", ">>", "<", "<<", "~", "&>", "&>>", "&<", "&<<", "&~":
-			// Both sides must hold a span; the condition of one side is enough.
-			if r.IsTrue() {
-				return l
-			}
-			return r
+		case "||", "&&", "&>", "&>>", "&<", "&<<", "&~":
+			return or(spansetPredicate(e.l), r)
 		}
-		// A negated relation returns spans of the right side only.
 		return r
 	}
 	return shared.TraceQLPredicate{}
@@ -117,7 +120,7 @@ func leafCondition(a Attribute, op string, v Value) *shared.TraceQLCondition {
 		return nil
 	case a.Scope == "resource" && a.Name == "service.name" && equality && v.K == KindString:
 		return &shared.TraceQLCondition{Field: shared.TraceQLService, Op: op, Value: v.S}
-	case a.Scope == "span" && op == "=" && !unstoredAttributes[a.Name]:
+	case a.Scope == "span" && op == "=" && !unstoredAttributes[a.Name] && !strings.ContainsAny(a.Name, "\x00\"\\"):
 		switch {
 		case v.K == KindString:
 			return &shared.TraceQLCondition{Field: shared.TraceQLAttribute, Key: a.Name, Op: op, Value: v.S}
@@ -165,59 +168,15 @@ func (q *Query) spanLocal() bool {
 	return local
 }
 
-// WithTagFilters adds a dashboard's tag filters to every spanset filter of the
-// query: server_name selects the service, any other key an attribute of the
-// span or its resource.
+// WithTagFilters scopes the spans before trace construction so that even
+// trace-level attributes and tree relations stay within the dashboard filters.
 func (q *Query) WithTagFilters(filters map[string]string) *Query {
 	if len(filters) == 0 {
 		return q
 	}
-	var extra expr
-	for _, key := range slices.Sorted(maps.Keys(filters)) {
-		a := Attribute{Name: key, Text: "." + key}
-		if key == "server_name" {
-			a = Attribute{Scope: "resource", Name: "service.name", Text: "resource.service.name"}
-		}
-		c := &binaryExpr{op: "=", l: &attrExpr{a: a}, r: &staticExpr{v: String(filters[key])}}
-		if extra == nil {
-			extra = c
-		} else {
-			extra = &binaryExpr{op: "&&", l: extra, r: c}
-		}
-	}
 	out := *q
-	out.Pipeline = q.Pipeline.withFilter(extra)
+	out.filters = maps.Clone(filters)
 	return &out
-}
-
-func (p *Pipeline) withFilter(extra expr) *Pipeline {
-	out := &Pipeline{stages: make([]stage, len(p.stages))}
-	for i, s := range p.stages {
-		if ss, ok := s.(*spansetStage); ok {
-			out.stages[i] = &spansetStage{e: spansetWithFilter(ss.e, extra)}
-		} else {
-			out.stages[i] = s
-		}
-	}
-	return out
-}
-
-func spansetWithFilter(e spansetExpr, extra expr) spansetExpr {
-	switch e := e.(type) {
-	case *filterExpr:
-		f := *e
-		if f.cond == nil {
-			f.cond = extra
-		} else {
-			f.cond = &binaryExpr{op: "&&", l: extra, r: f.cond}
-		}
-		return &f
-	case *pipelineExpr:
-		return &pipelineExpr{p: e.p.withFilter(extra)}
-	case *spansetOp:
-		return &spansetOp{op: e.op, l: spansetWithFilter(e.l, extra), r: spansetWithFilter(e.r, extra)}
-	}
-	return e
 }
 
 // ResultAttributes are the attributes a search shows for each matching span:
@@ -263,5 +222,5 @@ func (q *Query) ResultAttributes() []Attribute {
 
 // Value reads an attribute of a span, as a filter does.
 func (a Attribute) Value(s *Span) Value {
-	return evalContext{span: s}.attribute(a)
+	return evalContext{span: s, event: s.matchedEvent, link: s.matchedLink}.attribute(a)
 }

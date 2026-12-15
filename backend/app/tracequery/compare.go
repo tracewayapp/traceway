@@ -1,6 +1,9 @@
 package tracequery
 
 import (
+	"cmp"
+	"context"
+	"maps"
 	"slices"
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -8,8 +11,7 @@ import (
 
 const (
 	defaultCompareTopN = 10
-	// The attributes compare() counts, and the values per attribute, are
-	// bounded: beyond them, new ones are not counted.
+	// Untracked values still count towards the attribute total.
 	maxCompareAttributes = 100
 	maxCompareValues     = 100
 	compareTypeLabel     = "__meta_type"
@@ -19,66 +21,94 @@ const (
 // baseline that hold each value of each attribute, and how many hold the
 // attribute at all.
 type comparison struct {
-	m      *MetricsAggregate
-	counts map[string]*seriesAcc
-	// values counts the distinct values seen per side and attribute.
-	values map[string]map[string]bool
-	totals map[string]int64
+	m          *MetricsAggregate
+	store      *metricStore
+	attributes map[string]bool
+	counts     map[comparisonAttribute]map[string]int64
 }
 
-func newComparison(m *MetricsAggregate) *comparison {
+type comparisonAttribute struct {
+	side, key string
+}
+
+func newComparison(m *MetricsAggregate, store *metricStore) *comparison {
 	if m.Fn != "compare" {
 		return nil
 	}
-	return &comparison{m: m, counts: map[string]*seriesAcc{}, values: map[string]map[string]bool{}, totals: map[string]int64{}}
+	return &comparison{m: m, store: store, attributes: map[string]bool{}, counts: map[comparisonAttribute]map[string]int64{}}
 }
 
-func (c *comparison) observe(s *Span, k int) {
+func (c *comparison) observe(ctx context.Context, s *Span, k int) error {
 	side := "baseline"
-	if c.m.Selection.matches(s) {
+	if c.m.Selection.matches(ctx, s) {
 		start := int64(s.Start())
-		if c.m.SelectionStart == 0 || start > c.m.SelectionStart && start <= c.m.SelectionEnd {
+		if !c.m.HasWindow || start > c.m.SelectionStart && start <= c.m.SelectionEnd {
 			side = "selection"
 		}
 	}
-	ctx := evalContext{span: s}
-	count := func(key string, v Value) {
-		if v.IsNil() || v.K == KindArray {
-			return
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	count := func(key string, v Value) error {
+		if v.IsNil() || v.K == KindArray || seen[key] {
+			return nil
 		}
-		attr := side + "\x00" + key
-		seen := c.values[attr]
-		if seen == nil {
-			if len(c.values) >= 2*maxCompareAttributes {
-				return
+		attr := comparisonAttribute{side, key}
+		counts := c.counts[attr]
+		if counts == nil {
+			if !c.attributes[key] && len(c.attributes) >= maxCompareAttributes {
+				return nil
 			}
-			seen = map[string]bool{}
-			c.values[attr] = seen
+			c.attributes[key] = true
+			counts = map[string]int64{}
+			c.counts[attr] = counts
 		}
+		// Count spans, even if a payload repeats an attribute key.
+		seen[key] = true
+		total, err := c.store.cell([]Label{{Key: compareTypeLabel, Value: String(side + "_total")}, {Key: key}}, k)
+		if err != nil {
+			return err
+		}
+		total.count++
 		vk := v.key()
-		if !seen[vk] {
-			if len(seen) >= maxCompareValues {
-				return
-			}
-			seen[vk] = true
+		if counts[vk] == 0 && len(counts) >= maxCompareValues {
+			return nil
 		}
-		c.cell([]Label{{Key: compareTypeLabel, Value: String(side)}, {Key: key, Value: v}}, k).count++
-		c.totals[attr+"\x00"+vk]++
-		c.cell([]Label{{Key: compareTypeLabel, Value: String(side + "_total")}, {Key: key}}, k).count++
+		value, err := c.store.cell([]Label{{Key: compareTypeLabel, Value: String(side)}, {Key: key, Value: v}}, k)
+		if err != nil {
+			return err
+		}
+		value.count++
+		counts[vk]++
+		return nil
 	}
+	ec := evalContext{span: s}
 	for _, in := range compareIntrinsics {
-		if v := ctx.intrinsic(in.Intrinsic); v.K != KindString || v.S != "" {
-			count(in.Text, v)
+		if v := ec.intrinsic(in.Intrinsic); v.K != KindString || v.S != "" {
+			if err := count(in.Text, v); err != nil {
+				return err
+			}
 		}
 	}
-	each := func(scope string, attrs []*commonpb.KeyValue) {
-		for _, kv := range attrs {
-			count(scope+"."+kv.Key, fromAnyValue(kv.Value))
+	for _, scope := range []struct {
+		prefix string
+		attrs  []*commonpb.KeyValue
+	}{
+		{"span.", s.S.GetAttributes()},
+		{"resource.", s.Context.GetResource().GetAttributes()},
+		{"instrumentation.", s.Scope.GetAttributes()},
+	} {
+		for _, kv := range scope.attrs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := count(scope.prefix+kv.Key, fromAnyValue(kv.Value)); err != nil {
+				return err
+			}
 		}
 	}
-	each("span", s.S.GetAttributes())
-	each("resource", s.Context.GetResource().GetAttributes())
-	each("instrumentation", s.Scope.GetAttributes())
+	return nil
 }
 
 // The intrinsics compare() counts, by their TraceQL names: the others are
@@ -92,58 +122,32 @@ var compareIntrinsics = []Attribute{
 	{Text: "instrumentation:version", Intrinsic: iScopeVersion},
 }
 
-func (c *comparison) cell(labels []Label, k int) *cell {
-	key := labelsKey(labels)
-	acc := c.counts[key]
-	if acc == nil {
-		acc = &seriesAcc{labels: labels, cells: map[int]*cell{}}
-		c.counts[key] = acc
-	}
-	if acc.cells[k] == nil {
-		acc.cells[k] = &cell{}
-	}
-	return acc.cells[k]
-}
-
 // series keeps, per side and attribute, the TopN values held by the most spans,
 // and every total.
 func (c *comparison) series() map[string]*seriesAcc {
-	keep := map[string]bool{}
-	for attr, seen := range c.values {
-		ranked := make([]string, 0, len(seen))
-		for vk := range seen {
-			ranked = append(ranked, vk)
-		}
+	type group struct {
+		attr  comparisonAttribute
+		value string
+	}
+	keep := map[group]bool{}
+	for attr, counts := range c.counts {
+		ranked := slices.Collect(maps.Keys(counts))
 		slices.SortFunc(ranked, func(a, b string) int {
-			ca, cb := c.totals[attr+"\x00"+a], c.totals[attr+"\x00"+b]
-			switch {
-			case ca > cb:
-				return -1
-			case ca < cb:
-				return 1
+			if order := cmp.Compare(counts[b], counts[a]); order != 0 {
+				return order
 			}
-			return compareStrings(a, b)
+			return cmp.Compare(a, b)
 		})
 		for _, vk := range ranked[:min(c.m.TopN, len(ranked))] {
-			keep[attr+"\x00"+vk] = true
+			keep[group{attr, vk}] = true
 		}
 	}
 	out := map[string]*seriesAcc{}
-	for key, acc := range c.counts {
+	for key, acc := range c.store.series {
 		side, label := acc.labels[0].Value.S, acc.labels[1]
-		if label.Value.IsNil() || keep[side+"\x00"+label.Key+"\x00"+label.Value.key()] {
+		if label.Value.IsNil() || keep[group{comparisonAttribute{side, label.Key}, label.Value.key()}] {
 			out[key] = acc
 		}
 	}
 	return out
-}
-
-func compareStrings(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }

@@ -59,6 +59,7 @@ type TraceQLSelect struct {
 	Margin      time.Duration
 	Newest      bool
 	Limit       int
+	Offset      int
 }
 
 // TraceQLSpanRow is one stored version of a span. Version orders the versions of
@@ -86,6 +87,7 @@ type TraceQLDialect struct {
 	Traces    func(project uuid.UUID, ids []string) (string, []any)
 	StartNs   string
 	Columns   string
+	Version   string
 	Settings  string
 	ProjectEq string
 }
@@ -102,23 +104,30 @@ var traceQLColumns = map[string]string{
 
 var traceQLOps = map[string]bool{"=": true, "!=": true, "<": true, "<=": true, ">": true, ">=": true}
 
-func (p TraceQLPredicate) sql(d TraceQLDialect) (string, []any) {
+// Even a legal 16 KiB query can overflow a database parser's nesting limit.
+// Dropping a subtree here only widens the read. Go evaluates the full filter.
+const maxTraceQLPredicateDepth = 32
+
+func (p TraceQLPredicate) sql(d TraceQLDialect, depth int) (string, []any) {
+	if depth >= maxTraceQLPredicateDepth {
+		return "1 = 1", nil
+	}
 	switch {
 	case p.Leaf != nil:
 		return p.Leaf.sql(d)
 	case len(p.And) > 0:
-		return joinTraceQL(p.And, " AND ", d)
+		return joinTraceQL(p.And, " AND ", d, depth)
 	case len(p.Or) > 0:
-		return joinTraceQL(p.Or, " OR ", d)
+		return joinTraceQL(p.Or, " OR ", d, depth)
 	}
 	return "1 = 1", nil
 }
 
-func joinTraceQL(parts []TraceQLPredicate, sep string, d TraceQLDialect) (string, []any) {
+func joinTraceQL(parts []TraceQLPredicate, sep string, d TraceQLDialect, depth int) (string, []any) {
 	clauses := make([]string, 0, len(parts))
 	var args []any
 	for _, part := range parts {
-		clause, partArgs := part.sql(d)
+		clause, partArgs := part.sql(d, depth+1)
 		clauses = append(clauses, clause)
 		args = append(args, partArgs...)
 	}
@@ -139,6 +148,10 @@ func (c TraceQLCondition) sql(d TraceQLDialect) (string, []any) {
 		}
 		// An array holds its values as JSON, so an element can match without the
 		// whole text matching.
+		if c.Value == int64(0) {
+			// JSON preserves a negative floating-point zero, which equals int 0.
+			return "(" + d.Attribute + " IN ('0', '-0') OR " + d.IsArray(d.Attribute) + ")", []any{c.Key, c.Key}
+		}
 		return "(" + d.Attribute + " = ? OR " + d.IsArray(d.Attribute) + ")", []any{c.Key, value, c.Key}
 	}
 	column, ok := traceQLColumns[c.Field]
@@ -159,9 +172,11 @@ func traceQLText(value any) (string, bool) {
 }
 
 func (s TraceQLSelect) rangeClause(d TraceQLDialect, from, to time.Time) (string, []any) {
-	// recorded_at is held to the second on ClickHouse; the query checks the
-	// span's own start.
-	return d.ProjectEq + " AND recorded_at >= ? AND recorded_at <= ?", []any{d.Project(s.ProjectId), d.Time(from.Truncate(time.Second)), d.Time(to)}
+	// recorded_at prunes partitions, but only the original timestamp is
+	// precise enough at the edges on every store.
+	return d.ProjectEq + " AND recorded_at >= ? AND recorded_at <= ? AND " + d.StartNs + " >= ? AND " + d.StartNs + " <= ?", []any{
+		d.Project(s.ProjectId), d.Time(from.Truncate(time.Second)), d.Time(to.Truncate(time.Second).Add(time.Second)), from.UnixNano(), to.UnixNano(),
+	}
 }
 
 // SQL is the query that reads the selected spans, with dialect.Columns.
@@ -183,12 +198,21 @@ func (s TraceQLSelect) SQL(d TraceQLDialect) (string, []any) {
 			args = append(args, innerArgs...)
 		}
 	default:
-		where, whereArgs := s.matchingSQL(d)
-		query += where
-		args = whereArgs
+		// Filtering before ranking can resurrect an obsolete retry. Rank the
+		// versions within the range before applying the predicate or a tag limit.
+		where, whereArgs := s.rangeClause(d, s.After, s.Until)
+		pred, predArgs := s.Where.sql(d, 0)
+		query = "SELECT " + d.Columns + " FROM (SELECT " + d.Columns + ", start_time_unix_nano, (" + pred + ") AS matches_span, " +
+			"row_number() OVER (PARTITION BY trace_id, span_id ORDER BY duration DESC, " + d.Version + " DESC) AS retry_rank " +
+			"FROM " + SpansTable + " WHERE " + where + ") AS versions WHERE retry_rank = 1 AND matches_span"
+		args = append(predArgs, whereArgs...)
 	}
 	if s.Newest {
 		query += " ORDER BY " + d.StartNs + " DESC"
+	} else if len(s.TraceIds) == 1 {
+		// FindTrace may stop at the first new span past the cap. Keep every
+		// version of an admitted span together even when its start changed.
+		query += " ORDER BY span_id"
 	} else {
 		query += " ORDER BY trace_id"
 	}
@@ -201,7 +225,7 @@ func (s TraceQLSelect) SQL(d TraceQLDialect) (string, []any) {
 func (s TraceQLSelect) matchingSQL(d TraceQLDialect) (string, []any) {
 	where, args := s.rangeClause(d, s.After, s.Until)
 	if !s.Where.IsTrue() {
-		pred, predArgs := s.Where.sql(d)
+		pred, predArgs := s.Where.sql(d, 0)
 		where += " AND " + pred
 		args = append(args, predArgs...)
 	}
@@ -212,9 +236,12 @@ func (s TraceQLSelect) matchingSQL(d TraceQLDialect) (string, []any) {
 // with the latest span first, at most s.Limit of them.
 func (s TraceQLSelect) TraceIdsSQL(d TraceQLDialect) (string, []any) {
 	where, args := s.matchingSQL(d)
-	query := "SELECT trace_id FROM " + SpansTable + " WHERE " + where + " GROUP BY trace_id ORDER BY max(" + d.StartNs + ") DESC"
+	query := "SELECT trace_id FROM " + SpansTable + " WHERE " + where + " GROUP BY trace_id ORDER BY max(" + d.StartNs + ") DESC, trace_id"
 	if s.Limit > 0 {
 		query += " LIMIT " + strconv.Itoa(s.Limit)
+	}
+	if s.Offset > 0 {
+		query += " OFFSET " + strconv.Itoa(s.Offset)
 	}
 	return query + d.Settings, args
 }

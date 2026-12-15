@@ -17,6 +17,7 @@ const (
 	tAttr
 	tString
 	tInt
+	tMinMagnitude // 1<<63 is valid only after unary minus.
 	tFloat
 	tDuration
 	tOp
@@ -81,7 +82,7 @@ func lex(query string) ([]token, error) {
 			}
 			tokens = append(tokens, token{kind: tString, text: query[i : i+n], str: s, pos: start})
 			i += n
-		case c >= '0' && c <= '9', c == '.' && i+1 < len(query) && query[i+1] >= '0' && query[i+1] <= '9':
+		case c >= '0' && c <= '9', c == '.' && startsDecimal(query[i:]):
 			tok, n, err := lexNumber(query[i:])
 			if err != nil {
 				return nil, fmt.Errorf("at position %d: %w", start, err)
@@ -186,6 +187,21 @@ func lexString(s string) (string, int, error) {
 	return "", 0, fmt.Errorf("unterminated string")
 }
 
+func startsDecimal(s string) bool {
+	if len(s) < 2 || s[1] < '0' || s[1] > '9' {
+		return false
+	}
+	_, n, err := lexNumber(s)
+	if err != nil {
+		return false
+	}
+	if n == len(s) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(s[n:])
+	return !isAttributeRune(r) || strings.ContainsRune("+-*/%", r)
+}
+
 func lexNumber(s string) (token, int, error) {
 	n := 0
 	for n < len(s) && (s[n] >= '0' && s[n] <= '9' || s[n] == '.' || s[n] == '_') {
@@ -215,9 +231,14 @@ func lexNumber(s string) (token, int, error) {
 	text := s[:n]
 	clean := strings.ReplaceAll(text, "_", "")
 	if !strings.ContainsAny(text, ".eE") {
-		if v, err := strconv.ParseInt(clean, 10, 64); err == nil {
-			return token{kind: tInt, text: text, i: v}, n, nil
+		v, err := strconv.ParseUint(clean, 10, 64)
+		if err != nil || v > 1<<63 {
+			return token{}, 0, fmt.Errorf("integer %q out of range", text)
 		}
+		if v == 1<<63 {
+			return token{kind: tMinMagnitude, text: text}, n, nil
+		}
+		return token{kind: tInt, text: text, i: int64(v)}, n, nil
 	}
 	f, err := strconv.ParseFloat(clean, 64)
 	if err != nil {

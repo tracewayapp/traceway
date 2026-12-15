@@ -15,8 +15,7 @@ func TraceQLIds(ids []string) []any {
 	return args
 }
 
-// StreamTraceQL reads the columns trace_id, span_id, duration, version, payload.
-// Both embedded backends store the payload whole.
+// StreamTraceQL uses the same stored protobuf bytes for the payload and retry ordering.
 func StreamTraceQL(ctx context.Context, query string, args []any, fn func(shared.TraceQLSpanRow) error) error {
 	rows, err := db.TelemetryDB.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -25,9 +24,10 @@ func StreamTraceQL(ctx context.Context, query string, args []any, fn func(shared
 	defer rows.Close()
 	for rows.Next() {
 		var row shared.TraceQLSpanRow
-		if err := rows.Scan(&row.TraceId, &row.SpanId, &row.Duration, &row.Version, &row.Payload); err != nil {
+		if err := rows.Scan(&row.TraceId, &row.SpanId, &row.Duration, &row.Payload); err != nil {
 			return err
 		}
+		row.Version = row.Payload
 		if err := fn(row); err != nil {
 			return err
 		}

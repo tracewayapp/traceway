@@ -82,8 +82,12 @@ func GRPCPercentEncode(s string) string {
 // the project is the X-Scope-OrgID header, Tempo's tenant header, which
 // Grafana sends from a data source's custom headers.
 func ProjectFromHeader(c *gin.Context) {
-	if id := strings.TrimSpace(c.GetHeader("X-Scope-OrgID")); id != "" && c.Param("projectId") == "" {
-		c.Params = append(c.Params, gin.Param{Key: "projectId", Value: id})
+	// RequireProjectAccess would otherwise fall back to ?projectId=.
+	values := c.Request.Header.Values("X-Scope-OrgID")
+	if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "expected one X-Scope-OrgID header"})
+		return
 	}
+	c.Params = append(c.Params, gin.Param{Key: "projectId", Value: strings.TrimSpace(values[0])})
 	c.Next()
 }

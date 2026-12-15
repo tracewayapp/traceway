@@ -5,6 +5,7 @@ package slo
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -432,10 +433,12 @@ func TestQuerySLISlicesAndWorker(t *testing.T) {
 	end := time.Now().UTC().Truncate(5 * time.Minute)
 	start := end.Add(-15 * time.Minute)
 	var logs []models.LogRecord
+	var spans []models.OtelSpan
 	var points []models.MetricPoint
 	for _, minute := range []int{1, 5, 12} {
 		at := start.Add(time.Duration(minute) * time.Minute)
 		logs = append(logs, models.LogRecord{ProjectId: project, Id: uuid.New(), Timestamp: at, ServiceName: "api", Body: "failed"})
+		spans = append(spans, models.OtelSpan{Span: models.Span{ProjectId: project, Name: "test", TraceId: fmt.Sprintf("%032x", minute), SpanId: fmt.Sprintf("%016x", minute), StartTime: at, RecordedAt: at, Duration: time.Second}})
 		points = append(points, models.MetricPoint{ProjectId: project, Name: "queue.depth", Value: 1, RecordedAt: at, Tags: map[string]string{"node": "a"}})
 	}
 	logs = append(logs, models.LogRecord{ProjectId: uuid.New(), Id: uuid.New(), Timestamp: end, ServiceName: "api", Body: "failed"})
@@ -445,7 +448,11 @@ func TestQuerySLISlicesAndWorker(t *testing.T) {
 	if err := telemetry.MetricPointRepository.InsertAsync(ctx, points); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := telemetry.OtelSpanRepository.InsertAsync(ctx, spans); err != nil {
+		t.Fatal(err)
+	}
 	for _, config := range []string{
+		`{"type":"traceql","query":"{} | count_over_time()","operator":"lt","threshold":2,"missingIsBad":true}`,
 		`{"type":"logql","query":"sum(count_over_time({service_name=\"api\"} |= \"failed\" [$__auto]))","operator":"lt","threshold":2,"missingIsBad":true}`,
 		`{"type":"promql","query":"sum(sum_over_time(queue_depth[$__range]))","operator":"lt","threshold":2,"missingIsBad":true}`,
 	} {

@@ -19,7 +19,8 @@ var sqliteTraceQLDialect = shared.TraceQLDialect{
 		return "trace_id IN (" + shared.OtelPlaceholders(len(ids)) + ")", sqlitetypes.TraceQLIds(ids)
 	},
 	StartNs:   "CAST(start_time_unix_nano AS INTEGER)",
-	Columns:   "trace_id, span_id, duration, otlp, otlp",
+	Version:   "otlp",
+	Columns:   "trace_id, span_id, duration, otlp",
 	ProjectEq: "project_id = ?",
 }
 

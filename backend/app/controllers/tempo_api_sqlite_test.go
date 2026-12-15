@@ -22,6 +22,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
+	"github.com/tracewayapp/traceway/backend/v2/app/tracequery"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -192,7 +193,7 @@ func TestTempoAPISearch(t *testing.T) {
 }
 
 func TestTempoAPITraceByID(t *testing.T) {
-	router, projectId, _ := setupTempoAPI(t)
+	router, projectId, now := setupTempoAPI(t)
 	code, body := tempoGet(t, router, projectId, "/traces/5", nil)
 	if code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
@@ -230,10 +231,19 @@ func TestTempoAPITraceByID(t *testing.T) {
 	if code, _ := tempoGet(t, router, projectId, "/traces/xyz", nil); code != http.StatusBadRequest {
 		t.Errorf("invalid id: %d", code)
 	}
+	params := url.Values{"start": {now.Add(-tracequery.MaxRange - time.Second).Format(time.RFC3339)}, "end": {now.Format(time.RFC3339)}}
+	if code, _ := tempoGet(t, router, projectId, "/v2/traces/5", params); code != http.StatusBadRequest {
+		t.Errorf("oversized trace lookup: %d", code)
+	}
 }
 
 func TestTempoAPITags(t *testing.T) {
 	router, projectId, _ := setupTempoAPI(t)
+	for _, path := range []string{"/v2/search/tags", "/search/tag/status/values", "/v2/search/tag/name/values"} {
+		if status, body := tempoGet(t, router, projectId, path, url.Values{"scope": {"intrinsic"}, "q": {`{trace:rootName="checkout"}`}}); status != http.StatusBadRequest {
+			t.Errorf("%s accepted a trace-level tag filter: %d %s", path, status, body)
+		}
+	}
 	code, body := tempoGet(t, router, projectId, "/v2/search/tags", nil)
 	if code != http.StatusOK || !strings.Contains(body, `{"name":"span","tags":["db.system","http.route"]}`) ||
 		!strings.Contains(body, `{"name":"resource","tags":["service.name"]}`) || !strings.Contains(body, `"rootServiceName"`) {
@@ -350,5 +360,50 @@ func TestTraceQLWidgetSource(t *testing.T) {
 	}
 	if code, body := post(`{"from":"` + from + `","to":"` + to + `","queries":[{"type":"traceql","query":"{ }"}]}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "metrics query") {
 		t.Errorf("a search query as a widget: %d %s", code, body)
+	}
+}
+
+func TestTempoRequestDefaults(t *testing.T) {
+	router, project, now := setupTempoAPI(t)
+	code, body := tempoGet(t, router, project, "/search", url.Values{"spss": {"00"}, "limit": {"1"}})
+	if code != 200 || !strings.Contains(body, "\"spanID\"") {
+		t.Fatalf("default spss: %d %s", code, body)
+	}
+	params := url.Values{"instant": {"true"}, "step": {"invalid"}, "q": {"{} | count_over_time()"}}
+	if code, body := tempoGet(t, router, project, "/metrics/query_range", params); code != 200 || !strings.Contains(body, "\"value\":40") {
+		t.Fatalf("instant: %d %s", code, body)
+	}
+	params.Del("instant")
+	if code, _ := tempoGet(t, router, project, "/metrics/query_range", params); code != 400 {
+		t.Fatalf("range step: %d", code)
+	}
+	start := now.Add(30 * time.Minute).Format(time.RFC3339)
+	if code, _ := tempoGet(t, router, project, "/traces/1", url.Values{"start": {start}}); code != 404 {
+		t.Fatalf("default end with clock skew: %d", code)
+	}
+	if code, _ := tempoGet(t, router, project, "/traces/1", url.Values{"start": {start}, "end": {now.Format(time.RFC3339)}}); code != 400 {
+		t.Fatalf("explicit end before start: %d", code)
+	}
+}
+
+func TestTempoOptionalMessages(t *testing.T) {
+	span := &tracepb.Span{Name: "no status"}
+	rs := &tracepb.ResourceSpans{ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{span}}}}
+	data, err := tempoTracesData(&tracequery.Trace{Spans: []*tracequery.Span{{S: span, Context: rs}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := proto.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded tracepb.TracesData
+	if err := proto.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	resource := decoded.ResourceSpans[0]
+	scope := resource.ScopeSpans[0]
+	if len(resource.Resource.GetAttributes()) == 0 || scope.Scope == nil || scope.Spans[0].Status == nil || span.Status != nil {
+		t.Fatal("Grafana needs resource attributes, scope and status on the wire")
 	}
 }

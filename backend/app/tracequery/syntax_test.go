@@ -105,7 +105,7 @@ func TestPredicatePushdown(t *testing.T) {
 		`{ name = "a" || .x = 1 }`:                                         "true",
 		`{ duration > 1s }`:                                                "duration>1000000000",
 		`{ name = "a" } > { status = error }`:                              "status=2",
-		`{ name = "a" } && { }`:                                            "name=a",
+		`{ name = "a" } && { }`:                                            "true",
 		`{ name = "a" } !> { kind = client }`:                              "kind=3",
 		`{ .x = "y" && span.session.id = "S" }`:                            "true",
 		`{ !(name = "a") }`:                                                "true",

@@ -15,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/tracewayapp/traceway/backend/v2/app/tracequery"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -61,8 +63,8 @@ func tempoFail(c *gin.Context, err error) {
 		status = http.StatusInternalServerError
 	}
 	if status == http.StatusInternalServerError {
-		_ = c.Error(traceway.NewStackTraceErrorf("tempo API: %w", err))
-		err = errors.New("the traces could not be read")
+		c.AbortWithError(status, traceway.NewStackTraceErrorf("tempo API: %w", err))
+		return
 	}
 	c.String(status, "%s", err.Error())
 }
@@ -73,7 +75,13 @@ func tempoBadRequest(c *gin.Context, format string, args ...any) {
 
 // tempoRange reads start and end (Unix seconds, nanoseconds, or RFC 3339).
 func tempoRange(c *gin.Context, defaultRange time.Duration) (time.Time, time.Time, bool) {
-	end, err := parseLokiTime(c.Query("end"), time.Now().UTC())
+	defaultEnd := time.Now().UTC()
+	if defaultRange == tempoTraceLookback && c.Query("end") == "" {
+		// A client clock can put spans ahead of the server.
+		defaultEnd = defaultEnd.Add(time.Hour)
+		defaultRange += time.Hour
+	}
+	end, err := parseLokiTime(c.Query("end"), defaultEnd)
 	if err != nil {
 		tempoBadRequest(c, "invalid end: %v", err)
 		return time.Time{}, time.Time{}, false
@@ -92,13 +100,16 @@ func tempoRange(c *gin.Context, defaultRange time.Duration) (time.Time, time.Tim
 
 func tempoPositive(c *gin.Context, name string, fallback, maximum int) (int, bool) {
 	raw := c.Query(name)
-	if raw == "" || raw == "0" {
+	if raw == "" {
 		return fallback, true
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil || n < 0 {
 		tempoBadRequest(c, "invalid %s: must be a positive number", name)
 		return 0, false
+	}
+	if n == 0 {
+		return fallback, true
 	}
 	return min(n, maximum), true
 }
@@ -386,7 +397,12 @@ func (t tempoAPIController) SearchTagsV2(c *gin.Context) {
 		return
 	}
 	out := []tempoScope{}
-	if len(scopes) > 0 {
+	if len(scopes) == 0 {
+		if err := req.Validate(); err != nil {
+			tempoFail(c, err)
+			return
+		}
+	} else {
 		tags, err := tracequery.Tags(c.Request.Context(), req)
 		if err != nil {
 			tempoFail(c, err)
@@ -476,14 +492,9 @@ func (t tempoAPIController) traceByID(c *gin.Context, v2 bool) {
 		tempoBadRequest(c, "invalid trace id %q", c.Param("traceId"))
 		return
 	}
-	now := time.Now().UTC()
 	start, end, ok := tempoRange(c, tempoTraceLookback)
 	if !ok {
 		return
-	}
-	if c.Query("end") == "" {
-		// Spans are filed by their own start, which a client clock can put ahead.
-		end = now.Add(time.Hour)
 	}
 	trace, partial, err := tracequery.FindTrace(c.Request.Context(), projectId, traceId, start, end)
 	if err != nil {
@@ -555,19 +566,25 @@ var deterministic = proto.MarshalOptions{Deterministic: true}
 // tempoTracesData puts a trace's spans back under their resources and scopes.
 func tempoTracesData(trace *tracequery.Trace) (*tracepb.TracesData, error) {
 	data := &tracepb.TracesData{}
-	resources := map[string]*tracepb.ResourceSpans{}
-	scopes := map[*tracepb.ResourceSpans]map[string]*tracepb.ScopeSpans{}
+	type groupKey struct{ data, schema string }
+	resources := map[groupKey]*tracepb.ResourceSpans{}
+	scopes := map[*tracepb.ResourceSpans]map[groupKey]*tracepb.ScopeSpans{}
 	for _, s := range trace.Spans {
 		resourceKey, err := deterministic.Marshal(s.Context.GetResource())
 		if err != nil {
 			return nil, err
 		}
-		rkey := string(resourceKey) + "\x00" + s.Context.GetSchemaUrl()
+		rkey := groupKey{string(resourceKey), s.Context.GetSchemaUrl()}
 		rs := resources[rkey]
 		if rs == nil {
 			rs = &tracepb.ResourceSpans{Resource: s.Context.GetResource(), SchemaUrl: s.Context.GetSchemaUrl()}
+			// Grafana 12 dereferences optional OTLP messages and skips
+			// resources without attributes when building the trace frame.
+			if len(rs.Resource.GetAttributes()) == 0 {
+				rs.Resource = &resourcepb.Resource{DroppedAttributesCount: rs.Resource.GetDroppedAttributesCount(), Attributes: []*commonpb.KeyValue{{Key: "service.name", Value: tracequery.String("unknown_service").Proto()}}}
+			}
 			resources[rkey] = rs
-			scopes[rs] = map[string]*tracepb.ScopeSpans{}
+			scopes[rs] = map[groupKey]*tracepb.ScopeSpans{}
 			data.ResourceSpans = append(data.ResourceSpans, rs)
 		}
 		scope := s.Context.GetScopeSpans()[0]
@@ -575,14 +592,22 @@ func tempoTracesData(trace *tracequery.Trace) (*tracepb.TracesData, error) {
 		if err != nil {
 			return nil, err
 		}
-		skey := string(scopeKey) + "\x00" + scope.GetSchemaUrl()
+		skey := groupKey{string(scopeKey), scope.GetSchemaUrl()}
 		ss := scopes[rs][skey]
 		if ss == nil {
 			ss = &tracepb.ScopeSpans{Scope: scope.GetScope(), SchemaUrl: scope.GetSchemaUrl()}
+			if ss.Scope == nil {
+				ss.Scope = &commonpb.InstrumentationScope{}
+			}
 			scopes[rs][skey] = ss
 			rs.ScopeSpans = append(rs.ScopeSpans, ss)
 		}
-		ss.Spans = append(ss.Spans, s.S)
+		span := s.S
+		if span.Status == nil {
+			span = proto.CloneOf(span)
+			span.Status = &tracepb.Status{}
+		}
+		ss.Spans = append(ss.Spans, span)
 	}
 	return data, nil
 }
@@ -633,6 +658,7 @@ func (t tempoAPIController) metrics(c *gin.Context, instant bool) {
 		tempoBadRequest(c, "the q parameter is required")
 		return
 	}
+	instant = instant || c.Query("instant") == "true"
 	var step time.Duration
 	if raw := c.Query("step"); raw != "" && !instant {
 		var err error
@@ -649,9 +675,6 @@ func (t tempoAPIController) metrics(c *gin.Context, instant bool) {
 			return
 		}
 		exemplars = min(n, tempoMaxExemplars)
-	}
-	if c.Query("instant") == "true" {
-		instant = true
 	}
 	result, err := runTempoMetrics(c.Request.Context(), projectId, text, start, end, step, exemplars, instant)
 	if err != nil {

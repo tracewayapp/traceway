@@ -1,6 +1,7 @@
 package tracequery
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -50,6 +51,7 @@ type testSpan struct {
 	kind     tracepb.Span_SpanKind
 	attrs    []*commonpb.KeyValue
 	events   []*tracepb.Span_Event
+	links    []*tracepb.Span_Link
 	resource []*commonpb.KeyValue
 }
 
@@ -71,7 +73,7 @@ func buildOTLP(trace int, baseNs uint64, spans []testSpan) []*tracepb.ResourceSp
 		span := &tracepb.Span{
 			TraceId: traceID(trace), SpanId: spanID(trace, i), Name: s.name, Kind: s.kind,
 			StartTimeUnixNano: baseNs + uint64(s.startMs)*1e6, EndTimeUnixNano: baseNs + uint64(s.startMs+s.durMs)*1e6,
-			Attributes: s.attrs, Events: s.events,
+			Attributes: s.attrs, Events: s.events, Links: s.links,
 		}
 		if s.status != 0 {
 			span.Status = &tracepb.Status{Code: s.status}
@@ -96,7 +98,7 @@ func memoryTrace(trace int, spans []testSpan) *Trace {
 		s := rs.ScopeSpans[0].Spans[0]
 		b.add(shared.TraceQLSpanRow{TraceId: b.id, SpanId: hex.EncodeToString(s.SpanId), Payload: payload})
 	}
-	t, err := b.build()
+	t, err := b.build(context.Background(), nil)
 	if err != nil {
 		panic(err)
 	}

@@ -2,6 +2,7 @@ package tracequery
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"fmt"
 	"slices"
@@ -22,10 +23,12 @@ type Span struct {
 	// Payload is the stored OTLP payload: a ResourceSpans holding this span.
 	Payload []byte
 
-	trace    *Trace
-	parent   *Span
-	children int
-	order    int
+	trace        *Trace
+	parent       *Span
+	children     int
+	matchedEvent *tracepb.Span_Event
+	matchedLink  *tracepb.Span_Link
+	order        int
 	// The span's place in the trace as a nested set: a depth-first walk numbers
 	// each span on the way in (left) and on the way out (right), so a span's
 	// descendants are the spans numbered between its two numbers.
@@ -49,11 +52,12 @@ func (s *Span) ServiceName() string {
 
 // Trace is the spans of one trace, in the order they start.
 type Trace struct {
-	ID    string
-	Spans []*Span
-	Root  *Span
-	Start uint64
-	End   uint64
+	ID          string
+	Spans       []*Span
+	Root        *Span
+	Start       uint64
+	End         uint64
+	payloadSize int64
 }
 
 const missingRootService = "<root span not yet received>"
@@ -92,17 +96,22 @@ func decodeSpan(row shared.TraceQLSpanRow) (*Span, error) {
 // traceBuilder collects the rows of one trace, which arrive together, and keeps
 // the version of each span every other read shows.
 type traceBuilder struct {
-	id   string
-	rows map[string]shared.TraceQLSpanRow
+	id    string
+	rows  map[string]shared.TraceQLSpanRow
+	bytes int64
 }
 
 func (b *traceBuilder) add(row shared.TraceQLSpanRow) {
 	if b.rows == nil {
 		b.rows = make(map[string]shared.TraceQLSpanRow)
 	}
-	if current, ok := b.rows[row.SpanId]; ok && !preferRow(row, current) {
-		return
+	if current, ok := b.rows[row.SpanId]; ok {
+		if !preferRow(row, current) {
+			return
+		}
+		b.bytes -= int64(len(current.Payload))
 	}
+	b.bytes += int64(len(row.Payload))
 	b.rows[row.SpanId] = row
 }
 
@@ -113,12 +122,18 @@ func preferRow(a, b shared.TraceQLSpanRow) bool {
 	return bytes.Compare(a.Version, b.Version) > 0
 }
 
-func (b *traceBuilder) build() (*Trace, error) {
-	t := &Trace{ID: b.id, Spans: make([]*Span, 0, len(b.rows))}
+func (b *traceBuilder) build(ctx context.Context, filters map[string]string) (*Trace, error) {
+	t := &Trace{ID: b.id, payloadSize: b.bytes, Spans: make([]*Span, 0, len(b.rows))}
 	for _, row := range b.rows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		s, err := decodeSpan(row)
 		if err != nil {
 			return nil, err
+		}
+		if !s.inScope(filters) {
+			continue
 		}
 		s.trace = t
 		t.Spans = append(t.Spans, s)
@@ -220,4 +235,34 @@ func numberNestedSet(t *Trace) {
 			stack = stack[:len(stack)-1]
 		}
 	}
+}
+
+// Restrict the input before building roots, durations and tree relationships.
+// A span-level match alone could expose a different tenant's root in a widget.
+func (s *Span) inScope(filters map[string]string) bool {
+	for name, want := range filters {
+		scopes := [][]*commonpb.KeyValue{s.Context.GetResource().GetAttributes(), s.S.GetAttributes()}
+		if name == "server_name" {
+			name = "service.name"
+			scopes = scopes[:1]
+		}
+		found := false
+		for _, attrs := range scopes {
+			for _, kv := range attrs {
+				if kv.Key != name {
+					continue
+				}
+				// Do not accept byte strings or structured values whose display
+				// text happens to equal a signed filter.
+				if v, ok := kv.GetValue().GetValue().(*commonpb.AnyValue_StringValue); !ok || v.StringValue != want {
+					return false
+				}
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

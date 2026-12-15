@@ -168,6 +168,7 @@ type MetricsAggregate struct {
 	// window when it has one, and the rest, the baseline.
 	Selection      *filterExpr
 	TopN           int
+	HasWindow      bool
 	SelectionStart int64
 	SelectionEnd   int64
 }
@@ -183,4 +184,5 @@ type Query struct {
 	Pipeline *Pipeline
 	Metrics  *MetricsAggregate
 	second   *secondStage
+	filters  map[string]string
 }

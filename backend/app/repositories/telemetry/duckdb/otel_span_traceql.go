@@ -23,7 +23,8 @@ var duckdbTraceQLDialect = shared.TraceQLDialect{
 		return "trace_key IN (" + shared.OtelPlaceholders(len(ids)) + ")", keys
 	},
 	StartNs:   "start_time_unix_nano",
-	Columns:   "trace_id, span_id, duration, otlp, otlp",
+	Version:   "otlp",
+	Columns:   "trace_id, span_id, duration, otlp",
 	ProjectEq: "project_id = ?",
 }
 

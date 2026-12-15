@@ -1,48 +1,67 @@
 package grafana
 
 import (
+	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/tracequery"
 )
 
-// A string operand that is nothing but a variable, after a comparison: the
-// form a TraceQL query takes a dashboard variable in, such as
-// { resource.service.name = "$service" }.
-var traceQLVariableOperand = regexp.MustCompile(`(=~|!~|!=|=)(\s*)"(\$\w+|\$\{\w+(?::regex)?\}|\[\[\w+\]\])"`)
-
 // convertTempoTarget keeps a Tempo panel's TraceQL metrics query as a traceql
 // source. A search, or a query builder target, finds traces, which a widget
 // cannot draw.
 func (v dashboardVariables) convertTempoTarget(target grafanaTarget, panel string) (map[string]any, string) {
-	query := strings.TrimSpace(target.Query)
+	var query, queryType string
+	if (len(target.QueryType) > 0 && json.Unmarshal(target.QueryType, &queryType) != nil) ||
+		(queryType != "" && queryType != "traceql") ||
+		(len(target.Query) > 0 && json.Unmarshal(target.Query, &query) != nil) {
+		return nil, fmt.Sprintf("Skipped a Tempo query of %s: only TraceQL queries written as text can be converted.", panel)
+	}
+	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, ""
 	}
-	if target.QueryType != "" && target.QueryType != "traceql" {
-		return nil, fmt.Sprintf("Skipped a Tempo query of %s: only TraceQL queries written as text can be converted.", panel)
-	}
 	var pinned []string
-	var unbound bool
-	query = traceQLVariableOperand.ReplaceAllStringFunc(query, func(m string) string {
-		parts := traceQLVariableOperand.FindStringSubmatch(m)
-		op, space, ref := parts[1], parts[2], parts[3]
-		selected, ok := v.values[referenceName(ref)]
-		switch {
-		case ok && (op == "=~" || op == "!~"):
-			pinned = append(pinned, ref)
-			return op + space + selected.pattern
-		case ok && selected.exact != "":
-			pinned = append(pinned, ref)
-			return op + space + selected.exact
+	var out strings.Builder
+	tooLong := fmt.Sprintf("Skipped a Tempo query of %s: the query exceeds %d bytes.", panel, tracequery.MaxQueryLength)
+	if len(query) > tracequery.MaxQueryLength {
+		return nil, tooLong
+	}
+	for i := 0; i < len(query); {
+		if query[i] != '"' && query[i] != '`' {
+			if out.Len() == tracequery.MaxQueryLength {
+				return nil, tooLong
+			}
+			out.WriteByte(query[i])
+			i++
+			continue
 		}
-		unbound = true
-		return m
-	})
-	if unbound {
-		return nil, fmt.Sprintf("Skipped a Tempo query of %s: it uses a dashboard variable without a saved selection. Traceway has no dashboard variables.", panel)
+		end := quotedEnd(query, i)
+		operand := query[i:end]
+		if templateVariableRe.MatchString(operand) {
+			ref := operand[1 : len(operand)-1]
+			prefix := strings.TrimSpace(query[:i])
+			selected, ok := v.values[referenceName(ref)]
+			switch {
+			case ok && (strings.HasSuffix(prefix, "=~") || strings.HasSuffix(prefix, "!~")):
+				operand = selected.pattern
+			case ok && selected.exact != "" && strings.HasSuffix(prefix, "="):
+				operand = selected.exact
+			default:
+				return nil, fmt.Sprintf("Skipped a Tempo query of %s: it uses an embedded variable or a variable without a saved selection. Traceway has no dashboard variables.", panel)
+			}
+			pinned = append(pinned, ref)
+		}
+		if len(operand) > tracequery.MaxQueryLength-out.Len() {
+			return nil, tooLong
+		}
+		out.WriteString(operand)
+		i = end
+	}
+	query = out.String()
+	if templateVariableRe.MatchString(query) {
+		return nil, fmt.Sprintf("Skipped a Tempo query of %s: unresolved dashboard variable.", panel)
 	}
 	q, err := tracequery.Parse(query)
 	if err != nil {

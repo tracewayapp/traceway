@@ -134,7 +134,9 @@ When **Drop healthy healthcheck requests** is on (the default, see [Healthchecks
 
 An SLO can watch at most 50 monitors, 20 metric tags and 10 span attribute filters.
 
-## PromQL and LogQL objectives
+<a id="promql-and-logql-objectives" />
+
+## PromQL, LogQL and TraceQL objectives
 
 Choose **Metric** as the indicator, then choose **PromQL**, **LogQL** or [**TraceQL**](/learn/traceql#traceql-in-slos) under **Source**. Paste a numeric query, set **Slice length**, and choose the comparison that makes a slice good. Use **Preview last 24h** to check how many slices actually have a result. The query runs against the current project. You can copy it from a dashboard widget, including one [imported from Grafana](/learn/dashboards#importing-from-grafana). Later widget edits and dashboard filters have no effect on the SLO.
 
@@ -152,11 +154,19 @@ sum(count_over_time({service_name="checkout"} |= "payment failed" [$__auto])) or
 
 The final `or vector(0)` scores a quiet slice as zero failures. That includes periods when logging stopped and history before the service started. Omit it to ignore empty results, or use **Slices without data count as bad** if the absence of a result means failure. Nonfinite numbers also count as missing. Query errors fail the computation and never count as a good or bad slice.
 
-Each evaluation needs **one number**. Combine multiple series with `sum`, `max`, `min` or `avg`. Reduce native histograms with a function such as `histogram_quantile`. A raw stream of log lines cannot be scored. Saving checks the query syntax. Preview and the background worker check how many values the data actually returns, so preview the expression before saving it. The example above gives a quiet five minutes the same weight as a busy five minutes. To measure a percentage of individual requests or observations, use **Endpoint** or **Every observation** instead.
+To track the 95th percentile of checkout request duration in seconds, choose [TraceQL](/learn/traceql) and **below**. Use one quantile and omit `by()` to get one value per slice.
+
+```traceql
+{ resource.service.name = "checkout" && kind = server } | quantile_over_time(duration, .95)
+```
+
+With TraceQL, a slice without matching spans always follows the missing data setting, even for counts and rates. TraceQL does not support `or vector(0)`.
+
+Each evaluation needs **one number**. In PromQL and LogQL, combine multiple series with `sum`, `max`, `min` or `avg`. Reduce native histograms with a function such as `histogram_quantile`. A raw stream of log lines cannot be scored. Saving checks the query syntax. Preview and the background worker check how many values the data actually returns, so preview the expression before saving it. The LogQL example gives a quiet five minutes the same weight as a busy five minutes. To measure a percentage of individual requests or observations, use **Endpoint** or **Every observation** instead.
 
 For PromQL counters, give each instance a distinct, nonempty label. For example, Prometheus treats a missing `node` label and `node=""` as identical. If two stored counters collapse into the same series, preview and the worker reject the query because the merged total could change when history is recomputed. For a native histogram, apply `rate()` or `increase()` before reducing it to a number.
 
-Traceway evaluates at the close of each slice. A five-minute range at 12:05 includes samples after 12:00 through 12:05. Both `$__interval` and `$__range` mean one slice here, as does LogQL's `$__auto`. The usual `$__rate_interval` calculation still applies. A longer lookback gives overlapping windows. A bare PromQL selector can reuse the last sample within its lookback. Use a range function to measure only samples in the slice. Negative offsets and PromQL's `@ start()` and `@ end()` are unavailable because the worker recomputes history in chunks.
+Traceway evaluates at the close of each slice. A five-minute range at 12:05 includes samples after 12:00 through 12:05. In PromQL and LogQL, both `$__interval` and `$__range` mean one slice, as does LogQL's `$__auto`. The usual `$__rate_interval` calculation still applies. A longer lookback gives overlapping windows. A bare PromQL selector can reuse the last sample within its lookback. Use a range function to measure only samples in the slice. Negative offsets and PromQL's `@ start()` and `@ end()` are unavailable because the worker recomputes history in chunks.
 
 The [CLI and MCP](#manage-slos-with-the-cli-or-mcp) use the same metric indicator. In the preview body, replace `metricName`, `aggregation` and `tags` with `type` and `query`. Put filters inside the expression.
 

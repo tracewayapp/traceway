@@ -30,22 +30,26 @@ import (
 // tempopb.common.v1 messages are on the wire.
 const tempoGRPCService = "/tempopb.StreamingQuerier/"
 
-const maxGRPCMessage = 4 << 20
+const (
+	maxGRPCMessage = 4 << 20
+	maxGRPCTags    = 1024
+)
 
 // gRPC status codes (https://grpc.github.io/grpc/core/md_doc_statuscodes.html).
 const (
-	grpcOK               = 0
-	grpcCanceled         = 1
-	grpcInvalidArgument  = 3
-	grpcDeadlineExceeded = 4
-	grpcInternal         = 13
+	grpcOK                = 0
+	grpcCanceled          = 1
+	grpcInvalidArgument   = 3
+	grpcDeadlineExceeded  = 4
+	grpcResourceExhausted = 8
+	grpcInternal          = 13
 )
 
 // RegisterTempoGRPC registers the gRPC methods at the origin root, where a
 // gRPC client calls them: Grafana dials the data source's host and drops its
 // path, so the project comes from the X-Scope-OrgID header.
 func RegisterTempoGRPC(router gin.IRoutes) {
-	chain := []gin.HandlerFunc{middleware.GRPCErrors, middleware.ProjectFromHeader, middleware.BasicAuthToken, middleware.UseAppAuth, middleware.RequireProjectAccess}
+	chain := []gin.HandlerFunc{middleware.GRPCErrors, middleware.BasicAuthToken, middleware.UseAppAuth, middleware.ProjectFromHeader, middleware.RequireProjectAccess}
 	router.POST(tempoGRPCService+"Search", append(chain, TempoAPIController.GRPCSearch)...)
 	router.POST(tempoGRPCService+"MetricsQueryRange", append(chain, TempoAPIController.GRPCMetricsQueryRange)...)
 	router.POST(tempoGRPCService+"MetricsQueryInstant", append(chain, TempoAPIController.GRPCMetricsQueryInstant)...)
@@ -78,12 +82,19 @@ func startGRPC(c *gin.Context) {
 	}
 }
 
-func writeGRPCMessage(c *gin.Context, msg []byte) {
+func writeGRPCMessage(c *gin.Context, msg []byte) bool {
+	if len(msg) > maxGRPCMessage {
+		finishGRPC(c, grpcResourceExhausted, "the response exceeds 4 MiB; narrow the query")
+		return false
+	}
 	startGRPC(c)
 	frame := make([]byte, 5, 5+len(msg))
 	binary.BigEndian.PutUint32(frame[1:], uint32(len(msg)))
-	_, _ = c.Writer.Write(append(frame, msg...))
+	if _, err := c.Writer.Write(append(frame, msg...)); err != nil {
+		return false
+	}
 	c.Writer.Flush()
+	return true
 }
 
 // finishGRPC ends the call with a status, in the trailers.
@@ -184,22 +195,51 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 	}
 	// SearchRequest: Tags 1, MinDurationMs 2, MaxDurationMs 3, Limit 4, start 5
 	// and end 6 (Unix seconds), Query 8, SpansPerSpanSet 9.
-	var query, tags string
+	var query string
+	var tags strings.Builder
 	var minMs, maxMs, limit, spss, startS, endS uint64
 	var tagErr error
+	var tagCount int
 	err = grpcFields(msg, func(num protowire.Number, typ protowire.Type, v uint64, b []byte) {
 		switch num {
 		case 1:
+			if tagErr != nil {
+				return
+			}
+			tagCount++
+			if tagCount > maxGRPCTags {
+				tagErr = fmt.Errorf("at most %d tags are accepted", maxGRPCTags)
+				return
+			}
+			if len(b) > tracequery.MaxQueryLength {
+				tagErr = errors.New("tags exceed the query length limit")
+				return
+			}
 			var key, value string
-			tagErr = errors.Join(tagErr, grpcFields(b, func(n protowire.Number, _ protowire.Type, _ uint64, s []byte) {
+			tagErr = grpcFields(b, func(n protowire.Number, _ protowire.Type, _ uint64, s []byte) {
 				switch n {
 				case 1:
 					key = string(s)
 				case 2:
 					value = string(s)
 				}
-			}))
-			tags += key + "=" + strconv.Quote(value) + " "
+			})
+			if tagErr != nil {
+				return
+			}
+			if key == "" || strings.ContainsAny(key, " =") {
+				tagErr = errors.New("invalid tag key")
+				return
+			}
+			quoted := strconv.Quote(value)
+			if tags.Len()+len(key)+len(quoted)+2 > tracequery.MaxQueryLength {
+				tagErr = errors.New("tags exceed the query length limit")
+				return
+			}
+			tags.WriteString(key)
+			tags.WriteByte('=')
+			tags.WriteString(quoted)
+			tags.WriteByte(' ')
 		case 2:
 			minMs = v
 		case 3:
@@ -220,6 +260,10 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
 		return
 	}
+	if max(startS, endS, minMs, maxMs) > math.MaxUint32 {
+		finishGRPC(c, grpcInvalidArgument, "search parameter out of range")
+		return
+	}
 	start, end, err := grpcRange(unixSeconds(startS), unixSeconds(endS), tempoDefaultRange)
 	if err != nil {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
@@ -227,7 +271,7 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 	}
 	text := strings.TrimSpace(query)
 	if text == "" {
-		if text, err = tracequery.FromTagSearch(strings.TrimSpace(tags), time.Duration(minMs)*time.Millisecond, time.Duration(maxMs)*time.Millisecond); err != nil {
+		if text, err = tracequery.FromTagSearch(strings.TrimSpace(tags.String()), time.Duration(minMs)*time.Millisecond, time.Duration(maxMs)*time.Millisecond); err != nil {
 			finishGRPC(c, grpcInvalidArgument, err.Error())
 			return
 		}
@@ -245,14 +289,7 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 		failGRPC(c, err)
 		return
 	}
-	var out []byte
-	for _, tr := range traces {
-		out = protowire.AppendTag(out, 1, protowire.BytesType)
-		out = protowire.AppendBytes(out, encodeTraceSearchMetadata(tr))
-	}
-	out = appendMessage(out, 2, encodeSearchMetrics(stats))
-	writeGRPCMessage(c, out)
-	finishGRPC(c, grpcOK, "")
+	writeTempoBatches(c, traces, stats, 0, encodeTraceSearchMetadata)
 }
 
 func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
@@ -290,6 +327,10 @@ func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
 		return
 	}
+	if max(startNs, endNs) > math.MaxInt64 {
+		finishGRPC(c, grpcInvalidArgument, "timestamp outside nanosecond range")
+		return
+	}
 	start, end, err := grpcRange(unixNanos(startNs), unixNanos(endNs), tempoDefaultRange)
 	if err != nil {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
@@ -301,18 +342,7 @@ func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
 		failGRPC(c, err)
 		return
 	}
-	// QueryRangeResponse: series 1, metrics 2, step 5 (nanoseconds).
-	var out []byte
-	for _, s := range result.Series {
-		out = appendMessage(out, 1, encodeTimeSeries(s))
-	}
-	out = appendMessage(out, 2, encodeSearchMetrics(result.Stats))
-	if !instant && step > 0 {
-		out = protowire.AppendTag(out, 5, protowire.VarintType)
-		out = protowire.AppendVarint(out, uint64(step))
-	}
-	writeGRPCMessage(c, out)
-	finishGRPC(c, grpcOK, "")
+	writeTempoBatches(c, result.Series, result.Stats, result.Step, encodeTimeSeries)
 }
 
 func (t tempoAPIController) GRPCMetricsQueryInstant(c *gin.Context) {
@@ -342,6 +372,10 @@ func (t tempoAPIController) GRPCMetricsQueryInstant(c *gin.Context) {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
 		return
 	}
+	if max(startNs, endNs) > math.MaxInt64 {
+		finishGRPC(c, grpcInvalidArgument, "timestamp outside nanosecond range")
+		return
+	}
 	start, end, err := grpcRange(unixNanos(startNs), unixNanos(endNs), tempoDefaultRange)
 	if err != nil {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
@@ -353,21 +387,15 @@ func (t tempoAPIController) GRPCMetricsQueryInstant(c *gin.Context) {
 		return
 	}
 	// QueryInstantResponse: series 1 (InstantSeries: labels 1, value 2), metrics 2.
-	var out []byte
-	for _, s := range result.Series {
-		if len(s.Samples) == 0 {
-			continue
-		}
-		var series []byte
-		for _, l := range s.Labels {
-			series = appendKeyValue(series, 1, l.Key, l.Value)
-		}
-		series = appendDouble(series, 2, s.Samples[len(s.Samples)-1].V)
-		out = appendMessage(out, 1, series)
+	writeTempoBatches(c, result.Series, result.Stats, 0, encodeInstantSeries)
+}
+
+func encodeInstantSeries(s tracequery.Series) []byte {
+	var series []byte
+	for _, l := range s.Labels {
+		series = appendKeyValue(series, 1, l.Key, l.Value)
 	}
-	out = appendMessage(out, 2, encodeSearchMetrics(result.Stats))
-	writeGRPCMessage(c, out)
-	finishGRPC(c, grpcOK, "")
+	return appendDouble(series, 2, s.Samples[len(s.Samples)-1].V)
 }
 
 func appendMessage(b []byte, num protowire.Number, msg []byte) []byte {
@@ -495,4 +523,35 @@ func encodeTimeSeries(s tracequery.Series) []byte {
 		b = appendMessage(b, 4, m)
 	}
 	return b
+}
+
+// All three responses repeat their results in field 1 and carry job progress
+// in field 2. Keep each trace or series intact and mark only the last batch done.
+func writeTempoBatches[T any](c *gin.Context, results []T, stats tracequery.Stats, step time.Duration, encode func(T) []byte) {
+	progress := appendMessage(nil, 2, appendUint(nil, 5, 1))
+	progress = appendUint(progress, 5, uint64(step))
+	tail := appendMessage(nil, 2, encodeSearchMetrics(stats))
+	tail = appendUint(tail, 5, uint64(step))
+	var out []byte
+	for _, item := range results {
+		if c.Request.Context().Err() != nil {
+			return
+		}
+		encoded := encode(item)
+		size := protowire.SizeTag(1) + protowire.SizeBytes(len(encoded))
+		if size+len(tail) > maxGRPCMessage {
+			finishGRPC(c, grpcResourceExhausted, "one trace or series exceeds 4 MiB; select fewer attributes or spans")
+			return
+		}
+		if len(out)+size+len(tail) > maxGRPCMessage {
+			if !writeGRPCMessage(c, append(out, progress...)) {
+				return
+			}
+			out = out[:0]
+		}
+		out = appendMessage(out, 1, encoded)
+	}
+	if writeGRPCMessage(c, append(out, tail...)) {
+		finishGRPC(c, grpcOK, "")
+	}
 }

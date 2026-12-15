@@ -33,17 +33,17 @@ func validTraceQLSource(query string) string {
 
 // queryTraceQLSeries evaluates a widget's TraceQL source as queryLogQLSeries
 // does a LogQL one. The tag filters, the dashboard's instance filter and a
-// shared dashboard's signed filters, are added to every spanset filter.
+// shared dashboard's signed filters, limit which spans contribute to the trace.
 func queryTraceQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryItem, req MetricQueryRequest) (map[string][]models.TimeSeriesPoint, bool, int, string, error) {
 	interval := time.Duration(req.IntervalMinutes) * time.Minute
 	rng := req.To.Sub(req.From)
 	if rng > tracequery.MaxRange {
 		return nil, false, http.StatusUnprocessableEntity, "TraceQL: the query range exceeds 721 hours", nil
 	}
-	if problem := validTraceQLSource(q.Query); problem != "" {
-		return nil, false, http.StatusUnprocessableEntity, problem, nil
+	parsed, err := tracequery.Parse(q.Query)
+	if err != nil {
+		return nil, false, http.StatusUnprocessableEntity, "TraceQL: " + err.Error(), nil
 	}
-	parsed, _ := tracequery.Parse(q.Query)
 	treq := tracequery.MetricsRequest{ProjectId: projectId, Query: parsed.WithTagFilters(q.TagFilters), Start: req.From, End: req.To}
 	if !req.WholeRange {
 		treq.Step = interval

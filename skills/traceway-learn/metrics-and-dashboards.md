@@ -46,7 +46,7 @@ The active tab's menu: **Rename Dashboard** (names are unique in the organizatio
 
 **As code**: every dashboard is one JSON document (`schemaVersion`, `name`, `widgets` in display order, each with `id`, `title`, `widgetType`, `config.sources`). Edit it in place, export it, or import a single dashboard or a whole organization bundle. The import API has an upsert mode that matches by name, so CI can keep dashboards in sync from files. Keep widget ids when editing so home page stars survive.
 
-**Grafana import** keeps supported Prometheus and Loki metric expressions as PromQL and LogQL widget sources. Check the warnings for saved selections fixed in place, dropped matchers, approximations and skipped panels. Verify names and data against this project. A query returning one number per slice can also power a metric SLO.
+**Grafana import** keeps supported Prometheus, Loki and Tempo metric queries as PromQL, LogQL and TraceQL widget sources. Check the warnings for saved selections fixed in place, dropped matchers, approximations and skipped panels. Verify names and data against this project. A query returning one number per slice can also power a metric SLO.
 
 **LogQL** reads project logs. Use a numeric query in a widget, or connect Grafana to `/api/loki/<project id>` as a Loki data source with a read token as the Basic auth password. Docs: https://docs.tracewayapp.com/learn/logql
 

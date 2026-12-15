@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
@@ -95,11 +96,7 @@ func (v Value) Text() string {
 			return kindNames[v.I]
 		}
 	case KindArray:
-		items := make([]any, len(v.Arr))
-		for i, item := range v.Arr {
-			items[i] = item.json()
-		}
-		text, _ := json.Marshal(items)
+		text, _ := json.Marshal(v.json())
 		return string(text)
 	case KindNil:
 		return "nil"
@@ -109,11 +106,22 @@ func (v Value) Text() string {
 
 func (v Value) json() any {
 	switch v.K {
+	case KindNil:
+		return nil
+	case KindArray:
+		items := make([]any, len(v.Arr))
+		for i, item := range v.Arr {
+			items[i] = item.json()
+		}
+		return items
 	case KindString:
 		return v.S
 	case KindInt:
 		return v.I
 	case KindFloat:
+		if math.IsNaN(v.F) || math.IsInf(v.F, 0) {
+			return v.Text()
+		}
 		return v.F
 	case KindBool:
 		return v.B
@@ -140,7 +148,19 @@ func (v Value) TypeName() string {
 
 // key identifies the value within its type, for grouping.
 func (v Value) key() string {
-	return string(rune('a'+v.K)) + v.Text()
+	prefix := string(rune('a' + v.K))
+	if v.K != KindArray {
+		return prefix + v.Text()
+	}
+	var b strings.Builder
+	b.WriteString(prefix)
+	for _, item := range v.Arr {
+		key := item.key()
+		b.WriteString(strconv.Itoa(len(key)))
+		b.WriteByte(':')
+		b.WriteString(key)
+	}
+	return b.String()
 }
 
 func fromAnyValue(value *commonpb.AnyValue) Value {
@@ -225,6 +245,9 @@ func (v Value) Proto() *commonpb.AnyValue {
 // array matches when one of its elements does (!= and !~ when none of them is
 // equal or matches), and values of unrelated types never match.
 func compare(op string, l, r Value, re *labels.FastRegexMatcher) bool {
+	if l.IsNil() || r.IsNil() {
+		return false
+	}
 	if l.K == KindArray {
 		negated := op == "!=" || op == "!~"
 		positive := op
@@ -241,9 +264,6 @@ func compare(op string, l, r Value, re *labels.FastRegexMatcher) bool {
 		}
 		return negated && len(l.Arr) > 0
 	}
-	if l.IsNil() || r.IsNil() {
-		return false
-	}
 	switch op {
 	case "=~", "!~":
 		if l.K != KindString || re == nil {
@@ -254,14 +274,17 @@ func compare(op string, l, r Value, re *labels.FastRegexMatcher) bool {
 	var c int
 	switch {
 	case l.numeric() && r.numeric():
-		if l.K != KindFloat && r.K != KindFloat {
+		switch {
+		case l.K == KindFloat && math.IsNaN(l.F), r.K == KindFloat && math.IsNaN(r.F):
+			return op == "!="
+		case l.K == KindFloat && r.K == KindFloat:
+			c = cmpFloat(l.F, r.F)
+		case l.K == KindFloat:
+			c = -cmpIntFloat(r.I, l.F)
+		case r.K == KindFloat:
+			c = cmpIntFloat(l.I, r.F)
+		default:
 			c = cmpInt(l.I, r.I)
-		} else {
-			lf, rf := l.float(), r.float()
-			if math.IsNaN(lf) || math.IsNaN(rf) {
-				return op == "!="
-			}
-			c = cmpFloat(lf, rf)
 		}
 	case l.K != r.K:
 		return false
@@ -294,6 +317,20 @@ func compare(op string, l, r Value, re *labels.FastRegexMatcher) bool {
 		return c >= 0
 	}
 	return false
+}
+
+func cmpIntFloat(i int64, f float64) int {
+	if f >= 1<<63 {
+		return -1
+	}
+	if f < -1<<63 {
+		return 1
+	}
+	if cmp := cmpInt(i, int64(f)); cmp != 0 {
+		return cmp
+	}
+	// Only the fractional part can differ now.
+	return cmpFloat(float64(i), f)
 }
 
 func cmpInt(a, b int64) int {

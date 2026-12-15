@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func TestOtelSpanRepository_TraceQL(t *testing.T) {
 	specs := []spec{
 		{1, 1, "GET /a", "api", 0, 100 * time.Millisecond, tracepb.Span_SPAN_KIND_SERVER, 0, []*commonpb.KeyValue{attr("http.status_code", 200)}},
 		{1, 2, "SELECT", "api", time.Second, 2 * time.Second, tracepb.Span_SPAN_KIND_CLIENT, tracepb.Status_STATUS_CODE_ERROR, []*commonpb.KeyValue{attr("db.system", "postgresql")}},
-		{2, 1, "GET /b", "web", 2 * time.Minute, time.Millisecond, tracepb.Span_SPAN_KIND_SERVER, 0, []*commonpb.KeyValue{attr("http.status_code", 500.0), attr("tags", []string{"x", "y"})}},
+		{2, 1, "GET /b", "web", 2 * time.Minute, time.Millisecond, tracepb.Span_SPAN_KIND_SERVER, 0, []*commonpb.KeyValue{attr("http.status_code", 500.0), attr("zero", math.Copysign(0, -1)), attr("tags", []string{"x", "y"})}},
 		{3, 1, "job", "worker", 4 * time.Minute, time.Second, tracepb.Span_SPAN_KIND_CONSUMER, tracepb.Status_STATUS_CODE_OK, nil},
 		// The other end of trace 1, recorded a day later: read with the trace,
 		// never matched on its own.
@@ -126,6 +127,7 @@ func TestOtelSpanRepository_TraceQL(t *testing.T) {
 		// A float with an integer's value is stored as its digits; an array is
 		// always kept, since one of its elements may match.
 		{"float attribute", leaf(shared.TraceQLAttribute, "http.status_code", "=", int64(500)), "GET /b"},
+		{"negative zero", leaf(shared.TraceQLAttribute, "zero", "=", int64(0)), "GET /b"},
 		{"array attribute", leaf(shared.TraceQLAttribute, "tags", "=", "x"), "GET /b"},
 		{"and", shared.TraceQLPredicate{And: []shared.TraceQLPredicate{leaf(shared.TraceQLService, "", "=", "api"), leaf(shared.TraceQLKind, "", "=", int64(3))}}, "SELECT"},
 		{"or", shared.TraceQLPredicate{Or: []shared.TraceQLPredicate{leaf(shared.TraceQLService, "", "=", "worker"), leaf(shared.TraceQLStatus, "", "=", int64(2))}}, "SELECT,job"},
@@ -161,5 +163,27 @@ func TestOtelSpanRepository_TraceQL(t *testing.T) {
 	}
 	if got := strings.Join(ids, ","); got != fmt.Sprintf("%032x,%032x", 2, 1) {
 		t.Errorf("trace ids, the latest first: %s", got)
+	}
+	retry := rows[1]
+	retry.OTLP = proto.CloneOf(retry.OTLP)
+	retry.OTLP.Status = nil
+	retry.StatusCode = 0
+	retry.Duration += time.Second
+	retry.OTLP.EndTimeUnixNano += uint64(time.Second)
+	if _, err := OtelSpanRepository.InsertAsync(ctx, []models.OtelSpan{retry}); err != nil {
+		t.Fatal(err)
+	}
+	for _, newest := range []bool{false, true} {
+		selected := sel(leaf(shared.TraceQLStatus, "", "=", int64(2)))
+		selected.Newest = newest
+		if got := names(selected); got != "" {
+			t.Errorf("obsolete retry matched: %q", got)
+		}
+	}
+	exact := sel(shared.TraceQLPredicate{})
+	exact.After = base.Add(time.Nanosecond)
+	exact.Until = base.Add(time.Second - time.Nanosecond)
+	if ids, err := OtelSpanRepository.TraceQLTraceIds(ctx, exact); err != nil || len(ids) > 0 {
+		t.Fatalf("subsecond bounds: %v %v", ids, err)
 	}
 }

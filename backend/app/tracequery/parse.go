@@ -3,6 +3,8 @@ package tracequery
 import (
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/prometheus/prometheus/model/labels"
@@ -77,7 +79,7 @@ func (p *parser) errorf(t token, format string, args ...any) error {
 	if t.kind != tEOF {
 		where = fmt.Sprintf("at position %d near %q", t.pos, t.text)
 	}
-	return fmt.Errorf("parse error "+where+": "+format, args...)
+	return fmt.Errorf("parse error %s: %s", where, fmt.Sprintf(format, args...))
 }
 
 func (p *parser) expect(op string) error {
@@ -184,6 +186,9 @@ func (p *parser) parsePipeline() (*Pipeline, error) {
 
 func (p *parser) parseStage(first bool) (stage, error) {
 	t := p.peek()
+	if first && !p.startsSpanset() {
+		return nil, p.errorf(t, "a query starts with a spanset filter such as { }")
+	}
 	switch {
 	case t.isIdent("by"):
 		p.next()
@@ -220,9 +225,6 @@ func (p *parser) parseStage(first bool) (stage, error) {
 			return nil, err
 		}
 		return &spansetStage{e: e}, nil
-	}
-	if first {
-		return nil, p.errorf(t, "a query starts with a spanset filter such as { } or { span.http.method = \"GET\" }")
 	}
 	l, err := p.parseScalar()
 	if err != nil {
@@ -453,6 +455,10 @@ func (p *parser) parseUnary() (expr, error) {
 	t := p.peek()
 	if t.is("!") || t.is("-") {
 		p.next()
+		if t.is("-") && p.peek().kind == tMinMagnitude {
+			p.next()
+			return &staticExpr{v: Int(math.MinInt64)}, nil
+		}
 		e, err := p.parseUnary()
 		if err != nil {
 			return nil, err
@@ -460,6 +466,9 @@ func (p *parser) parseUnary() (expr, error) {
 		if s, ok := e.(*staticExpr); ok && t.text == "-" {
 			switch s.v.K {
 			case KindInt, KindDuration:
+				if s.v.I == math.MinInt64 {
+					return nil, p.errorf(t, "integer out of range")
+				}
 				s.v.I = -s.v.I
 				return s, nil
 			case KindFloat:
@@ -524,13 +533,21 @@ func (p *parser) attribute(t token) (Attribute, error) {
 // parseScalar reads the operand of a scalar filter: an aggregate, a number or
 // a duration, or arithmetic over them.
 func (p *parser) parseScalar() (expr, error) {
-	l, err := p.parseScalarTerm()
+	return p.scalarBinary(p.parseScalarProduct, "+", "-")
+}
+
+func (p *parser) parseScalarProduct() (expr, error) {
+	return p.scalarBinary(p.parseScalarTerm, "*", "/")
+}
+
+func (p *parser) scalarBinary(term func() (expr, error), op1, op2 string) (expr, error) {
+	l, err := term()
 	if err != nil {
 		return nil, err
 	}
-	for t := p.peek(); t.is("+") || t.is("-") || t.is("*") || t.is("/"); t = p.peek() {
+	for t := p.peek(); t.is(op1) || t.is(op2); t = p.peek() {
 		p.next()
-		r, err := p.parseScalarTerm()
+		r, err := term()
 		if err != nil {
 			return nil, err
 		}
@@ -563,6 +580,10 @@ func (p *parser) parseScalarTerm() (expr, error) {
 	case t.kind == tDuration:
 		return &staticExpr{v: Value{K: KindDuration, I: t.i}}, nil
 	case t.is("-"):
+		if p.peek().kind == tMinMagnitude {
+			p.next()
+			return &staticExpr{v: Int(math.MinInt64)}, nil
+		}
 		e, err := p.parseScalarTerm()
 		if err != nil {
 			return nil, err
@@ -624,7 +645,8 @@ func (p *parser) parseMetrics() (*MetricsAggregate, error) {
 			return nil, p.errorf(p.peek(), "compare takes one spanset filter, such as compare({ status = error })")
 		}
 		m.Selection, m.TopN = f, defaultCompareTopN
-		for i := 0; p.peek().is(","); i++ {
+		i := 0
+		for ; p.peek().is(","); i++ {
 			p.next()
 			n := p.next()
 			if n.kind != tInt || i > 2 {
@@ -642,12 +664,13 @@ func (p *parser) parseMetrics() (*MetricsAggregate, error) {
 				m.SelectionEnd = n.i
 			}
 		}
-		if (m.SelectionStart == 0) != (m.SelectionEnd == 0) {
-			return nil, p.errorf(p.peek(), "compare takes both a window's start and end, or neither")
+		if i == 2 || m.SelectionEnd < m.SelectionStart {
+			return nil, p.errorf(p.peek(), "compare takes an ordered start and end, or neither")
 		}
 		if err := p.expect(")"); err != nil {
 			return nil, err
 		}
+		m.HasWindow = i == 3
 		if p.peek().isIdent("by") {
 			return nil, p.errorf(p.peek(), "compare groups by every attribute itself and takes no by()")
 		}
@@ -656,6 +679,9 @@ func (p *parser) parseMetrics() (*MetricsAggregate, error) {
 		a, err := p.parseAttributeArg()
 		if err != nil {
 			return nil, err
+		}
+		if a.event() || a.link() {
+			return nil, p.errorf(t, "metrics cannot aggregate event or link attributes")
 		}
 		m.Attr = &a
 		if t.text == "quantile_over_time" {
@@ -674,7 +700,9 @@ func (p *parser) parseMetrics() (*MetricsAggregate, error) {
 				if v < 0 || v > 1 {
 					return nil, p.errorf(q, "a quantile is between 0 and 1")
 				}
-				m.Quantiles = append(m.Quantiles, v)
+				if !slices.Contains(m.Quantiles, v) {
+					m.Quantiles = append(m.Quantiles, v)
+				}
 			}
 			if len(m.Quantiles) == 0 {
 				return nil, p.errorf(p.peek(), "quantile_over_time takes at least one quantile, such as quantile_over_time(duration, .9)")
@@ -689,6 +717,16 @@ func (p *parser) parseMetrics() (*MetricsAggregate, error) {
 		attrs, err := p.parseAttributeList()
 		if err != nil {
 			return nil, err
+		}
+		seen := map[string]bool{}
+		for _, a := range attrs {
+			if a.event() || a.link() {
+				return nil, p.errorf(t, "metrics cannot group by event or link attributes")
+			}
+			if seen[a.Text] {
+				return nil, p.errorf(t, "duplicate grouping attribute %s", a.Text)
+			}
+			seen[a.Text] = true
 		}
 		m.By = attrs
 	}

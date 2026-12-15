@@ -88,6 +88,9 @@ func querySlices(ctx context.Context, s *models.SLO, cfg *models.MetricSLIConfig
 			for _, p := range series.Floats {
 				key := time.UnixMilli(p.T).Add(-step).Unix()
 				if _, ok := values[key]; ok {
+					if cfg.Type == "traceql" {
+						return &QueryProblem{errors.New("the TraceQL query returned multiple values in one slice. Omit by() and use a function that returns one value, such as count_over_time() or quantile_over_time(duration, .95)")}
+					}
 					return &QueryProblem{errors.New("the query returned multiple values in one slice; aggregate to one value with sum, avg, min or max")}
 				}
 				values[key] = p.F
@@ -123,7 +126,7 @@ func querySlices(ctx context.Context, s *models.SLO, cfg *models.MetricSLIConfig
 		if err != nil {
 			return err
 		}
-		result, err := tracequery.Metrics(ctx, tracequery.MetricsRequest{ProjectId: s.ProjectId, Query: q, Start: from.Add(step), End: to, Step: step})
+		result, err := tracequery.Metrics(ctx, tracequery.MetricsRequest{Sparse: true, ProjectId: s.ProjectId, Query: q, Start: from.Add(step), End: to, Step: step})
 		var e *tracequery.Error
 		if errors.As(err, &e) {
 			switch e.Type {

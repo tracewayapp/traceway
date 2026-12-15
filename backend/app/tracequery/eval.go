@@ -1,6 +1,7 @@
 package tracequery
 
 import (
+	"context"
 	"encoding/hex"
 	"slices"
 	"time"
@@ -199,19 +200,40 @@ func mirror(op string) string {
 
 // matches checks a filter's condition on a span: on any of its events, or links,
 // when the condition reads them.
-func (f *filterExpr) matches(s *Span) bool {
+func (f *filterExpr) matches(ctx context.Context, s *Span) bool {
+	return f.matchContext(ctx, evalContext{span: s}, true)
+}
+
+// A tag lookup can fix one event or link and still needs to check the other
+// scope. Only search projections need to remember the first matching pair.
+func (f *filterExpr) matchContext(ctx context.Context, c evalContext, remember bool) bool {
 	if f.cond == nil {
 		return true
 	}
-	check := func(c evalContext) bool {
-		v := c.eval(f.cond)
-		return v.K == KindBool && v.B
+	s := c.span
+	check := func(candidate evalContext) bool {
+		v := candidate.eval(f.cond)
+		if v.K != KindBool || !v.B {
+			return false
+		}
+		if remember {
+			if candidate.event != nil {
+				s.matchedEvent = candidate.event
+			}
+			if candidate.link != nil {
+				s.matchedLink = candidate.link
+			}
+		}
+		return true
 	}
 	withLinks := func(c evalContext) bool {
-		if !f.links || len(s.S.GetLinks()) == 0 {
+		if c.link != nil || !f.links || len(s.S.GetLinks()) == 0 {
 			return check(c)
 		}
 		for _, l := range s.S.GetLinks() {
+			if ctx.Err() != nil {
+				return false
+			}
 			c.link = l
 			if check(c) {
 				return true
@@ -219,11 +241,13 @@ func (f *filterExpr) matches(s *Span) bool {
 		}
 		return false
 	}
-	c := evalContext{span: s}
-	if !f.events || len(s.S.GetEvents()) == 0 {
+	if c.event != nil || !f.events || len(s.S.GetEvents()) == 0 {
 		return withLinks(c)
 	}
 	for _, e := range s.S.GetEvents() {
+		if ctx.Err() != nil {
+			return false
+		}
 		c.event = e
 		if withLinks(c) {
 			return true
@@ -246,29 +270,29 @@ type GroupValue struct {
 
 // evalPipeline runs the pipeline over a trace's spans, returning the spansets
 // that came through every stage.
-func (p *Pipeline) eval(input []Spanset) []Spanset {
+func (p *Pipeline) eval(ctx context.Context, input []Spanset) []Spanset {
 	sets := input
 	for _, s := range p.stages {
-		if len(sets) == 0 {
+		if len(sets) == 0 || ctx.Err() != nil {
 			return nil
 		}
-		sets = evalStage(s, sets)
+		sets = evalStage(ctx, s, sets)
 	}
 	return sets
 }
 
-func evalStage(s stage, sets []Spanset) []Spanset {
+func evalStage(ctx context.Context, s stage, sets []Spanset) []Spanset {
 	var out []Spanset
 	switch s := s.(type) {
 	case *spansetStage:
 		for _, set := range sets {
-			if spans := evalSpanset(s.e, set); len(spans) > 0 {
+			if spans := evalSpanset(ctx, s.e, set); len(spans) > 0 {
 				out = append(out, Spanset{Spans: spans, Groups: set.Groups})
 			}
 		}
 	case *scalarFilter:
 		for _, set := range sets {
-			l, r := evalScalar(s.l, set), evalScalar(s.r, set)
+			l, r := evalScalar(ctx, s.l, set), evalScalar(ctx, s.r, set)
 			if compare(s.op, l, r, nil) {
 				out = append(out, set)
 			}
@@ -277,7 +301,10 @@ func evalStage(s stage, sets []Spanset) []Spanset {
 		for _, set := range sets {
 			index := map[string]int{}
 			for _, span := range set.Spans {
-				v := evalContext{span: span}.eval(s.e)
+				if ctx.Err() != nil {
+					return nil
+				}
+				v := evalContext{span: span, event: span.matchedEvent, link: span.matchedLink}.eval(s.e)
 				k := v.key()
 				i, ok := index[k]
 				if !ok {
@@ -301,7 +328,7 @@ func evalStage(s stage, sets []Spanset) []Spanset {
 	return out
 }
 
-func evalScalar(e expr, set Spanset) Value {
+func evalScalar(ctx context.Context, e expr, set Spanset) Value {
 	switch e := e.(type) {
 	case *aggregateExpr:
 		if e.fn == "count" {
@@ -311,7 +338,10 @@ func evalScalar(e expr, set Spanset) Value {
 		var sum float64
 		n := 0
 		for _, span := range set.Spans {
-			v := evalContext{span: span}.eval(e.e)
+			if ctx.Err() != nil {
+				return nilValue
+			}
+			v := evalContext{span: span, event: span.matchedEvent, link: span.matchedLink}.eval(e.e)
 			if !v.numeric() {
 				continue
 			}
@@ -345,9 +375,9 @@ func evalScalar(e expr, set Spanset) Value {
 	case *staticExpr:
 		return e.v
 	case *unaryExpr:
-		return arithmetic("*", evalScalar(e.e, set), Int(-1))
+		return arithmetic("*", evalScalar(ctx, e.e, set), Int(-1))
 	case *binaryExpr:
-		return arithmetic(e.op, evalScalar(e.l, set), evalScalar(e.r, set))
+		return arithmetic(e.op, evalScalar(ctx, e.l, set), evalScalar(ctx, e.r, set))
 	}
 	return nilValue
 }
@@ -360,25 +390,28 @@ func typedNumber(k Kind, f float64) Value {
 }
 
 // evalSpanset evaluates a spanset expression on the spans of one input spanset.
-func evalSpanset(e spansetExpr, set Spanset) []*Span {
+func evalSpanset(ctx context.Context, e spansetExpr, set Spanset) []*Span {
 	switch e := e.(type) {
 	case *filterExpr:
 		var out []*Span
 		for _, s := range set.Spans {
-			if e.matches(s) {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if e.matches(ctx, s) {
 				out = append(out, s)
 			}
 		}
 		return out
 	case *pipelineExpr:
 		var all [][]*Span
-		for _, result := range e.p.eval([]Spanset{set}) {
+		for _, result := range e.p.eval(ctx, []Spanset{set}) {
 			all = append(all, result.Spans)
 		}
 		return union(all...)
 	case *spansetOp:
-		l := evalSpanset(e.l, set)
-		r := evalSpanset(e.r, set)
+		l := evalSpanset(ctx, e.l, set)
+		r := evalSpanset(ctx, e.r, set)
 		switch e.op {
 		case "&&":
 			if len(l) == 0 || len(r) == 0 {
@@ -388,7 +421,7 @@ func evalSpanset(e spansetExpr, set Spanset) []*Span {
 		case "||":
 			return union(l, r)
 		}
-		return structural(e.op, l, r)
+		return structural(ctx, e.op, l, r)
 	}
 	return nil
 }
@@ -420,7 +453,7 @@ func sortByOrder(spans []*Span) {
 // the spans of r that stand in the relation to a span of l, those that do not
 // for the negated operators, and the spans of both sides that take part in it
 // for the & operators.
-func structural(op string, l, r []*Span) []*Span {
+func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 	if len(r) == 0 || (len(l) == 0 && op[0] != '!') {
 		return nil
 	}
@@ -437,25 +470,7 @@ func structural(op string, l, r []*Span) []*Span {
 	case ">":
 		related = func(s *Span) bool { return s.parent != nil && inL[s.parent] }
 	case ">>":
-		// memo[s] tells whether a proper ancestor of s is in l.
-		memo := map[*Span]bool{}
-		related = func(s *Span) bool {
-			var path []*Span
-			result := false
-			for p := s.parent; p != nil; p = p.parent {
-				if known, ok := memo[p]; ok {
-					result = known || inL[p]
-					break
-				}
-				path = append(path, p)
-			}
-			// Each node's answer is its parent's answer or its parent being in l.
-			for i := len(path) - 1; i >= 0; i-- {
-				memo[path[i]] = result
-				result = result || inL[path[i]]
-			}
-			return result
-		}
+		related = hasAncestor(ctx, inL)
 	case "<":
 		parents := map[*Span]bool{}
 		for _, c := range l {
@@ -465,13 +480,7 @@ func structural(op string, l, r []*Span) []*Span {
 		}
 		related = func(s *Span) bool { return parents[s] }
 	case "<<":
-		ancestors := map[*Span]bool{}
-		for _, c := range l {
-			for p := c.parent; p != nil && !ancestors[p]; p = p.parent {
-				ancestors[p] = true
-			}
-		}
-		related = func(s *Span) bool { return ancestors[s] }
+		related = hasDescendant(ctx, l)
 	case "~":
 		siblings := map[string]int{}
 		for _, c := range l {
@@ -491,6 +500,9 @@ func structural(op string, l, r []*Span) []*Span {
 	}
 	var matched []*Span
 	for _, s := range r {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if related(s) != (op[0] == '!') {
 			matched = append(matched, s)
 		}
@@ -512,24 +524,11 @@ func structural(op string, l, r []*Span) []*Span {
 		}
 		partner = func(c *Span) bool { return parents[c] }
 	case ">>":
-		ancestors := map[*Span]bool{}
-		for _, s := range matched {
-			for p := s.parent; p != nil && !ancestors[p]; p = p.parent {
-				ancestors[p] = true
-			}
-		}
-		partner = func(c *Span) bool { return ancestors[c] }
+		partner = hasDescendant(ctx, matched)
 	case "<":
 		partner = func(c *Span) bool { return c.parent != nil && inMatched[c.parent] }
 	case "<<":
-		partner = func(c *Span) bool {
-			for p := c.parent; p != nil; p = p.parent {
-				if inMatched[p] {
-					return true
-				}
-			}
-			return false
-		}
+		partner = hasAncestor(ctx, inMatched)
 	case "~":
 		siblings := map[string]int{}
 		for _, s := range matched {
@@ -545,9 +544,54 @@ func structural(op string, l, r []*Span) []*Span {
 	}
 	var others []*Span
 	for _, c := range l {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if partner(c) {
 			others = append(others, c)
 		}
 	}
 	return union(matched, others)
+}
+
+func hasDescendant(ctx context.Context, targets []*Span) func(*Span) bool {
+	ancestors := map[*Span]bool{}
+	for _, s := range targets {
+		for p := s.parent; p != nil && !ancestors[p]; p = p.parent {
+			if ctx.Err() != nil {
+				return func(*Span) bool { return false }
+			}
+			ancestors[p] = true
+		}
+	}
+	return func(s *Span) bool { return ancestors[s] }
+}
+
+// Memoize the path in both directions of the descendant operator. A chain
+// of n spans must not visit every ancestor separately for each span.
+func hasAncestor(ctx context.Context, targets map[*Span]bool) func(*Span) bool {
+	memo := map[*Span]bool{}
+	var path []*Span
+	return func(s *Span) bool {
+		path = path[:0]
+		found := false
+		for p := s.parent; p != nil; p = p.parent {
+			if ctx.Err() != nil {
+				return false
+			}
+			if targets[p] {
+				found = true
+				break
+			}
+			if known, ok := memo[p]; ok {
+				found = known
+				break
+			}
+			path = append(path, p)
+		}
+		for _, n := range path {
+			memo[n] = found
+		}
+		return found
+	}
 }

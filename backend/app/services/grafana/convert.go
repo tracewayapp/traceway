@@ -56,10 +56,9 @@ type grafanaGridPos struct {
 
 type grafanaTarget struct {
 	Expr string `json:"expr"`
-	// Query and QueryType are a Tempo target's: a TraceQL query, and
-	// "traceql" for one written as text.
-	Query        string          `json:"query"`
-	QueryType    string          `json:"queryType"`
+	// Other Grafana plugins can use objects or numbers for Tempo's text fields.
+	Query        json.RawMessage `json:"query"`
+	QueryType    json.RawMessage `json:"queryType"`
 	Hide         bool            `json:"hide"`
 	LegendFormat string          `json:"legendFormat"`
 	Datasource   json.RawMessage `json:"datasource"`

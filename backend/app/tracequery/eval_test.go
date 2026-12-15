@@ -1,9 +1,11 @@
 package tracequery
 
 import (
-	"slices"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -40,7 +42,7 @@ func matchNames(t *testing.T, tr *Trace, query string) string {
 		t.Fatalf("Parse(%q): %v", query, err)
 	}
 	var sets []string
-	for _, set := range q.Pipeline.eval([]Spanset{{Spans: tr.Spans}}) {
+	for _, set := range q.Pipeline.eval(t.Context(), []Spanset{{Spans: tr.Spans}}) {
 		var names []string
 		for _, s := range set.Spans {
 			names = append(names, s.S.GetName())
@@ -155,7 +157,11 @@ func TestStructuralOnDeepTrace(t *testing.T) {
 	}
 	spans[0].name = "root"
 	spans[depth-1].name = "leaf"
+	spans[depth-2].name = "near"
 	tr := memoryTrace(1, spans)
+	if got := matchNames(t, tr, `{} &<< { name = "near" }`); got != "near,leaf" {
+		t.Fatalf("got %q", got)
+	}
 	if got := matchNames(t, tr, `{ name = "root" } >> { name = "leaf" }`); got != "leaf" {
 		t.Fatalf("got %q", got)
 	}
@@ -192,15 +198,164 @@ func TestTagSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := Parse(text)
-	if err != nil {
+	tr := memoryTrace(0, []testSpan{
+		{name: "integer", service: "api", status: tracepb.Status_STATUS_CODE_ERROR, attrs: []*commonpb.KeyValue{num("http.status_code", 500)}},
+		{name: "string", service: "api", status: tracepb.Status_STATUS_CODE_ERROR, attrs: []*commonpb.KeyValue{str("http.status_code", "500")}},
+		{name: "other-service", service: "web", status: tracepb.Status_STATUS_CODE_ERROR, attrs: []*commonpb.KeyValue{str("http.status_code", "500")}},
+		{name: "other-status", service: "api", attrs: []*commonpb.KeyValue{num("http.status_code", 500)}},
+		{name: "unknown", service: "api", attrs: []*commonpb.KeyValue{str("http.status_code", "unknown")}},
+	})
+	if got := matchNames(t, tr, text); got != "integer,string" {
+		t.Fatalf("%s matched %q", text, got)
+	}
+	text, err = FromTagSearch("http.status_code=unknown", 0, 0)
+	if err != nil || matchNames(t, tr, text) != "unknown" {
 		t.Fatalf("%s: %v", text, err)
 	}
-	if !slices.Contains([]string{`{ ."service.name" = "api" && ."http.status_code" = "500" && status = error }`}, text) {
-		t.Fatalf("query %s", text)
-	}
-	_ = q
 	if _, err := FromTagSearch(`status=broken`, 0, 0); err == nil {
 		t.Fatal("an unknown status was accepted")
+	}
+}
+
+func TestTraceQLValues(t *testing.T) {
+	for _, pair := range [][2]Value{{Int(9007199254740993), Float(9007199254740992)}, {Float(1 << 63), Int(math.MaxInt64)}, {Int(-3), Float(-3.5)}} {
+		a, b := pair[0], pair[1]
+		if compare("=", a, b, nil) || !compare(">", a, b, nil) || !compare("<", b, a, nil) {
+			t.Errorf("ordering %v > %v", a, b)
+		}
+	}
+	arr := func(v Value) Value { return Value{K: KindArray, Arr: []Value{v}} }
+	if compare("!=", arr(Int(1)), nilValue, nil) {
+		t.Error("missing operand matched")
+	}
+	keys := map[string]bool{}
+	for _, v := range []Value{Float(math.NaN()), Float(math.Inf(1)), Int(1), String("NaN"), Float(1)} {
+		a := arr(v)
+		if keys[a.key()] || a.Text() == "" {
+			t.Errorf("array %v: %q", a, a.key())
+		}
+		keys[a.key()] = true
+	}
+	group := func(a, b string) string { return labelsKey([]Label{{"span.a", String(a)}, {"span.b", String(b)}}) }
+	if group("a", "u,\"span.b\"=bv") == group("a,\"span.b\"=bu", "v") {
+		t.Error("label boundary collision")
+	}
+	display := map[string]bool{}
+	for _, v := range []Value{Int(1), Float(1), String("1"), String("#int:1"), nilValue, String("")} {
+		key := (Series{Labels: []Label{{"span.a", v}}}).PromLabels().String()
+		if display[key] {
+			t.Errorf("duplicate widget key %s", key)
+		}
+		display[key] = true
+	}
+}
+
+func TestTraceQLGrammarEdges(t *testing.T) {
+	tr := memoryTrace(1, []testSpan{{name: "a", parent: -1, attrs: []*commonpb.KeyValue{num("123code", math.MinInt64)}}, {name: "b", parent: 0, startMs: 1}})
+	for query, want := range map[string]string{
+		"{ .123code = -9223372036854775808 }": "a",
+		"{} | count() + 2 * 3 = 8":            "a,b",
+		"{} | (count() + 2) * 3 = 12":         "a,b",
+		"{} | count() + 2 * 3 = 12":           "",
+	} {
+		if got := matchNames(t, tr, query); got != want {
+			t.Errorf("%s: %q", query, got)
+		}
+	}
+	for _, q := range []string{"{ .v = 9223372036854775808 }", "{ .v = -9223372036854775809 }", "{} | compare({},2,0)", "{} | compare({},2,8,7)", "{} | rate() by (link:spanID)", "{} | rate() by (event:name)", "{} | max_over_time(event.n)", "by(name) | rate()"} {
+		if _, err := Parse(q); err == nil {
+			t.Errorf("accepted %s", q)
+		}
+	}
+	if _, err := Parse("{} | compare({},2,0,9)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse("{name = \"v\" \"100%s\"}"); err == nil || strings.Contains(err.Error(), "%!") {
+		t.Errorf("diagnostic: %v", err)
+	}
+	for _, tags := range []string{"status=server", "kind=true", "status=nil"} {
+		if _, err := FromTagSearch(tags, 0, 0); err == nil {
+			t.Errorf("accepted %s", tags)
+		}
+	}
+}
+
+func TestCompareOverflowTotals(t *testing.T) {
+	q, _ := Parse("{} | compare({}, 1)")
+	c := newComparison(q.Metrics, &metricStore{series: map[string]*seriesAcc{}, points: 1, fanout: 1})
+	span := requestTrace().Root
+	for i := 0; i <= maxCompareValues; i++ {
+		span.S.Name = strconv.Itoa(i)
+		if err := c.observe(t.Context(), span, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := labelsKey([]Label{{compareTypeLabel, String("selection_total")}, {"span:name", nilValue}})
+	if got := c.series()[key].cells[0].count; got != maxCompareValues+1 {
+		t.Errorf("total %d", got)
+	}
+}
+
+func TestRankedExemplars(t *testing.T) {
+	series := func(a, b float64) Series {
+		return Series{Samples: []Sample{{time.Unix(0, 10), a}, {time.Unix(0, 20), b}}, Exemplars: []Exemplar{{T: time.Unix(0, 8), bucket: 10}, {T: time.Unix(0, 13), bucket: 20}}}
+	}
+	for _, op := range []string{"topk", "bottomk"} {
+		out := applySecondStage(t.Context(), secondStage{op, 1}, []Series{series(1, 2), series(2, 1)})
+		if len(out) != 2 {
+			t.Fatal(out)
+		}
+		for _, s := range out {
+			if len(s.Exemplars) != 1 || s.Exemplars[0].bucket != s.Samples[0].T.UnixNano() {
+				t.Fatal(s)
+			}
+		}
+		thinExemplars(out, 1)
+		if len(out[0].Exemplars)+len(out[1].Exemplars) != 1 {
+			t.Fatal("unallocated exemplar")
+		}
+		thinExemplars(out, 0)
+		if len(out[0].Exemplars)+len(out[1].Exemplars) != 0 {
+			t.Fatal("zero budget")
+		}
+	}
+}
+
+func TestCompareIndependentAttributeRankings(t *testing.T) {
+	q, _ := Parse("{} | compare({}, 1)")
+	c := newComparison(q.Metrics, &metricStore{series: map[string]*seriesAcc{}, points: 1, fanout: 1})
+	span := requestTrace().Root
+	for _, v := range []string{"rare", "common", "common"} {
+		span.S.Attributes = []*commonpb.KeyValue{str("a", "x\x00"+String("rare").key()), str("a\x00"+String("x").key(), v)}
+		if err := c.observe(t.Context(), span, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := labelsKey([]Label{{compareTypeLabel, String("selection")}, {"span.a\x00" + String("x").key(), String("rare")}})
+	if c.series()[key] != nil {
+		t.Error("an unrelated attribute let a low-ranked value through")
+	}
+}
+
+func TestNestedArrayText(t *testing.T) {
+	value := Value{K: KindArray, Arr: []Value{String("a"), nilValue, Float(math.Inf(1))}}
+	value = Value{K: KindArray, Arr: []Value{value, Int(2)}}
+	if got := value.Text(); got != `[["a",null,"+Inf"],2]` {
+		t.Fatal(got)
+	}
+}
+
+func TestSignedFiltersRequireUnambiguousStrings(t *testing.T) {
+	bytes := &commonpb.KeyValue{Key: "tenant", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BytesValue{BytesValue: []byte("abc")}}}
+	tr := memoryTrace(0, []testSpan{
+		{name: "bytes", service: "api", attrs: []*commonpb.KeyValue{bytes}},
+		{name: "conflict", service: "api", resource: []*commonpb.KeyValue{str("service.name", "worker")}},
+		{name: "valid", service: "api", attrs: []*commonpb.KeyValue{str("tenant", "YWJj")}},
+	})
+	filters := map[string]string{"tenant": "YWJj", "server_name": "api"}
+	for _, s := range tr.Spans {
+		if s.inScope(filters) != (s.S.Name == "valid") || s.inScope(map[string]string{"server_name": "api"}) != (s.S.Name != "conflict") {
+			t.Fatalf("filter mismatch on %s", s.S.Name)
+		}
 	}
 }

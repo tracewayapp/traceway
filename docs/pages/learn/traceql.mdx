@@ -24,7 +24,7 @@ You need the project's ID and a token.
 
    A self-hosted instance uses its own address, such as `https://traceway.mycompany.com/api/tempo/<project id>`. Grafana adds `/api/...` itself, so the URL ends with the project ID.
 5. Under **Authentication**, choose **Basic authentication**, enter any user name, and paste the token as the password. A custom HTTP header `Authorization` with the value `Bearer <token>` works as well.
-6. Optional: turn on **Streaming** for search and metrics, so results appear as they are found. Streaming uses gRPC, which Grafana sends to the data source's host without the path, so it needs the project in a header: under **HTTP headers**, add `X-Scope-OrgID` with the project ID as its value. Basic authentication works for streaming; a bearer token has to go in a custom `Authorization` header there too. See [streaming](#streaming) for what the network between Grafana and Traceway must allow.
+6. Leave **Streaming** off unless your Traceway instance has enabled gRPC. Streaming uses gRPC, which Grafana sends to the data source's host without the path, so it needs the project in a header: under **HTTP headers**, add `X-Scope-OrgID` with the project ID as its value. With Grafana 12.3, use Basic authentication for HTTPS. For a local HTTP connection, turn off Basic authentication and set the custom header `Authorization` to `Bearer <token>`. Grafana 12.3 selects TLS for gRPC when Basic authentication is enabled. See [streaming](#streaming) for what the network between Grafana and Traceway must allow.
 7. Click **Save & test**.
 
 One data source reads one project. Add one per project you want to query.
@@ -56,21 +56,23 @@ curl -s -H "Authorization: Bearer $TRACEWAY_TOKEN" -G \
 | `/tempopb.StreamingQuerier/Search`, `/MetricsQueryRange`, `/MetricsQueryInstant` | gRPC: search and metrics for Grafana's streaming, at the origin root, with the project in `X-Scope-OrgID` |
 | `/api/echo`, `/api/status/buildinfo` | The checks Grafana makes; buildinfo names the Tempo version the API follows (2.8.0) |
 
-Every endpoint takes `GET`. Times can be Unix seconds, integer nanoseconds, or RFC 3339 timestamps.
+Use `GET` for the HTTP endpoints. The three streaming methods use gRPC over HTTP/2. Times can be Unix seconds, integer nanoseconds, or RFC 3339 timestamps.
 
-- **Search** takes `q`, `start` and `end` (default: the last hour), `limit` (default 20, at most 1,000 traces) and `spss`, the spans shown per spanset (default 3). Without `q` it runs Tempo's older tag search: `tags` (logfmt, such as `service.name=api http.route=/orders`), `minDuration` and `maxDuration`.
-- **A trace** is looked for over the last 30 days unless the request names `start` and `end`. In Grafana, turn on **Enable time range** under the data source's **TraceID query** settings to look further back. The answer is protobuf when the request accepts `application/protobuf`, as Grafana's does, and JSON otherwise. A trace with more than 100,000 spans is cut at that count, and the v2 answer says it is `PARTIAL`.
-- **Tag endpoints** take `start` and `end` (default: the last 6 hours), and `q`, a filter such as `{ resource.service.name = "api" }`, to list only what such spans hold. Grafana sends the query being written; one that does not parse yet is ignored.
-- **Metrics** take `q`, `start`, `end` and for a range query `step` (default: a hundredth of the range, at least a second). `exemplars` sets how many exemplars the answer may hold (default 100, `0` for none): spans behind the samples, which Grafana shows as points you can open as traces. For a function of an attribute the exemplar of a step is the span with the largest value, otherwise the longest span, with its duration in seconds as the value.
+- **Search** takes `q`, `start` and `end` (default: the last hour), `limit` (default 20, at most 1,000 traces) and `spss`, the spans shown per spanset (default 3). Without `q` it runs Tempo's older tag search: `tags` (logfmt, up to 1,024 entries over gRPC, such as `service.name=api http.route=/orders`), `minDuration` and `maxDuration`.
+- **A trace** is looked for over the last 30 days unless the request names `start` and `end`. In Grafana, turn on **Enable time range** under the data source's **TraceID query** settings to choose a different window of up to 721 hours. The answer is protobuf when the request accepts `application/protobuf`, as Grafana's does, and JSON otherwise. A trace with more than 100,000 spans is cut at that count, and the v2 answer says it is `PARTIAL`.
+- **Tag endpoints** take `start` and `end` (default: the last 6 hours), and `q`, a filter such as `{ resource.service.name = "api" }`, to list only what such spans hold. Event and link filters limit suggestions to matching events and links on each span. Grafana sends the query being written. Traceway ignores incomplete syntax and rejects filters that require a whole trace.
+- **Metrics** take `q`, `start`, `end` and for a range query `step` (default: a hundredth of the range, at least a second). `exemplars` sets how many exemplars the answer may hold (default 100, `0` for none): spans behind the samples, which Grafana shows as points you can open as traces. For a function of an attribute, the exemplar carries the largest observed attribute value in its original unit, with durations expressed in seconds. For counts and rates it carries the longest span’s duration in seconds.
 
 Pushing spans is not part of the API: Traceway receives spans over [OpenTelemetry](/client/otel).
 
 ### Streaming
 
+For self-hosted streaming, set `TEMPO_GRPC_ENABLED=true` and restart Traceway. This enables cleartext HTTP/2 alongside HTTP/1.1 on every listening port. Leave it unset to keep the default HTTP behavior. Search, metrics, dashboards and SLOs all work without streaming.
+
 With **Streaming** on, Grafana calls Tempo's gRPC service, `tempopb.StreamingQuerier`, on the same host and port as the HTTP API. Traceway answers it over HTTP/2: with TLS for an `https://` address, and in cleartext (h2c) for an `http://` one. Every hop between Grafana and Traceway has to carry gRPC:
 
 - A self-hosted instance behind a reverse proxy needs the proxy to forward HTTP/2 to the backend for paths starting with `/tempopb.`: `grpc_pass grpc://traceway:8082;` in nginx, `reverse_proxy h2c://traceway:8082` in Caddy, `h2c` as the backend protocol in Traefik. Plain HTTP/1.1 forwarding breaks gRPC.
-- Traceway answers each streaming call with one message holding the whole result, so results appear no sooner than without streaming. If streaming fails through your network, turn it off: every feature works without it.
+- Traceway evaluates the query before sending results. Large results arrive in batches of complete traces or series. Each gRPC message can hold up to 4 MiB. If a single result is too large, request fewer spans or attributes. If streaming fails through your network, turn it off: every feature works without it.
 
 The project is read from the `X-Scope-OrgID` header, and the token from `authorization`, as on the HTTP API.
 
@@ -172,7 +174,7 @@ A metrics query ends in a function that turns the selected spans into time serie
 | `histogram_over_time(attr)` | Spans per power-of-two bucket of the attribute, labelled `__bucket` with the bucket's upper bound |
 | `compare({ filter }, topN, start, end)` | Compares the spans the filter selects with the rest (see below) |
 
-`by (attr, ...)` after the function makes one series per value, such as `{ status = error } | rate() by (resource.service.name)`. A query without `by` gives one series, named after its function. Durations are measured in seconds. Spans without a number for the attribute are left out.
+`by (attr, ...)` after the function makes one series per value, such as `{ status = error } | rate() by (resource.service.name)`. A query without `by` gives one series, named after its function. Durations are measured in seconds. Spans without a number for the attribute are left out. You can filter by event and link attributes, but cannot use them as metric arguments or grouping keys.
 
 Each sample counts the spans that started in the `step` before it, and for an instant query those that started in the range. Quantiles are computed exactly from the spans, between their closest ranks, where Tempo estimates them from buckets.
 
@@ -184,7 +186,7 @@ Each sample counts the spans that started in the `step` before it, and for an in
 
 Intrinsics are counted under their TraceQL names: `span:name`, `span:status`, `span:statusMessage`, `span:kind`, `instrumentation:name` and `instrumentation:version`. Ids, durations and trace-wide fields are not.
 
-The second argument keeps the values held by the most spans, over the whole range, per attribute and side (default 10, at most 1,000). The third and fourth, a start and an end in Unix nanoseconds, put into the selection only the selected spans that started after the start and up to the end. `compare()` takes no `by`, `topk` or `bottomk`. Only the first 100 attributes and the first 100 values of each attribute are counted.
+The second argument keeps the values held by the most spans, over the whole range, per attribute and side (default 10, at most 1,000). The third and fourth, a start and an end in Unix nanoseconds, put into the selection only the selected spans that started after the start and up to the end. `compare()` takes no `by`, `topk` or `bottomk`. Traceway tracks the first 100 attributes and up to 100 distinct values per attribute on each side. The totals include spans with additional values.
 
 ## Examples
 
@@ -226,7 +228,7 @@ Error rate per service:
 
 ## How traces are read
 
-A search looks for traces from the end of the range backwards, five minutes at first and four times as far at each step, until it has `limit` traces, so a search for recent traces reads little. The database narrows the read with the conditions of the query's first filter it can check itself: `name`, `status`, `kind`, `duration`, `trace:id`, `resource.service.name` and equality on a `span.` attribute. Every other condition, and every span, is then checked against the span as it was received. A trace is read whole, with its spans from 24 hours either side of the range, so structure, `rootName` and `traceDuration` see all of it.
+A search looks for traces from the end of the range backwards, five minutes at first and four times as far at each step, until no older candidate can displace the latest `limit` matches. Results are ordered by trace start time. The database narrows the read with the conditions of the query's first filter it can check itself: `name`, `status`, `kind`, `duration`, `trace:id`, `resource.service.name` and equality on a `span.` attribute. Every other condition, and every span, is then checked against the span as it was received. A trace is read whole, with its spans from 24 hours either side of the range, so structure, `rootName` and `traceDuration` see all of it.
 
 A metrics query reads every matching span in the range. When the query names only the span's own fields, and no tree operators, pipeline stages or trace intrinsics, only the matching spans are read; otherwise their traces are read whole.
 
@@ -243,6 +245,9 @@ A span sent twice, as a retried export does, counts once.
 | Traces per search | 1,000 |
 | Series per metrics query | 10,000 |
 | Points per series | 11,000 |
+| Series × steps before ranking, including each quantile | 1 million |
+| Encoded metric grouping keys | 32 MiB |
+| Stored span payloads retained for one trace or a search result | 64 MiB |
 | Spans per trace returned | 100,000 |
 
 A query over these limits fails with a message that says which one. Narrow it with conditions on the fields the database checks (see above), or shorten the range.
@@ -265,9 +270,11 @@ In the dashboard's JSON, the source is:
 { "type": "traceql", "query": "{ kind = server } | quantile_over_time(duration, 0.95) by (span.http.route)" }
 ```
 
-Each point counts the spans that started in the chart interval before it, and the last point includes spans through the selected end time. Single value and gauge widgets evaluate the query once over the whole range.
+Each point uses spans that started in the preceding chart interval. The last point includes spans through the selected end time. Single Value and Gauge widgets show the last interval sample.
 
-The instance filter of the Dashboards page selects the spans of that service (`resource.service.name`), and [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) filters are added to every spanset filter: `server_name` names the service, any other key an attribute of the span or its resource. As for a PromQL widget, the query of a shared dashboard's TraceQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.
+Widget legends distinguish an integer such as `#int:1` from the string `1`. An empty string appears as `#empty` and a missing value as `#nil`. A string that starts with `#` gets an extra `#` so it stays distinct.
+
+The instance filter of the Dashboards page selects the spans of that service (`resource.service.name`), and [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) filters restrict the spans used to compute the trace tree, root and duration. The `server_name` filter names the service. Other keys must match a string attribute on the span or its resource. Conflicting values exclude the span. As for a PromQL widget, the query of a shared dashboard's TraceQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.
 
 ## TraceQL in SLOs
 
@@ -277,7 +284,7 @@ Under **SLOs → New SLO**, set **Indicator** to **Metric** and **Source** to **
 { resource.service.name = "checkout" && kind = server && status = error } | count_over_time()
 ```
 
-Choose **at most** and the number of failed requests a good slice allows. A slice with no matching spans has no result, which follows **Missing data**. The [worked examples](/learn/slos#promql-and-logql-objectives) explain the slice length and how to alert on the error budget.
+Choose **at most** and the number of failed requests a good slice allows. A slice with no matching spans follows **Missing data**, even when a neighboring slice has data. TraceQL does not support `or vector(0)`. The [worked examples](/learn/slos#promql-and-logql-objectives) explain the slice length and how to alert on the error budget.
 
 ## Who can query
 

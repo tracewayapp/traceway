@@ -31,6 +31,17 @@ describe('needsWholeRange', () => {
 		).toBe(false);
 	});
 
+	it('keeps interval samples for TraceQL single values and gauges', () => {
+		const source: DashboardWidgetSource = {
+			type: 'traceql',
+			name: '',
+			aggregation: '',
+			query: '{} | count_over_time()'
+		};
+		expect(needsWholeRange('single_value', [source])).toBe(false);
+		expect(needsWholeRange('gauge', [source])).toBe(false);
+	});
+
 	it('knows which aggregations need a distribution', () => {
 		expect(['p50', 'p99', 'good_ratio'].every(isDistributionAggregation)).toBe(true);
 		expect(['avg', 'count', 'rate', '', undefined].some(isDistributionAggregation)).toBe(false);
@@ -79,6 +90,17 @@ describe('breakdownRows of a counter', () => {
 		expect(rows.map((row) => row.key)).toEqual(['button#pay', 'img.hero']);
 		expect(rows[1]).toMatchObject({ value: 7, count: 7 });
 		expect(rows[0].share).toBeCloseTo(20 / 28);
+	});
+
+	it('keeps interval samples for TraceQL single values and gauges', () => {
+		const source: DashboardWidgetSource = {
+			type: 'traceql',
+			name: '',
+			aggregation: '',
+			query: '{} | count_over_time()'
+		};
+		expect(needsWholeRange('single_value', [source])).toBe(false);
+		expect(needsWholeRange('gauge', [source])).toBe(false);
 	});
 
 	it('knows which aggregations add up', () => {

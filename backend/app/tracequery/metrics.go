@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -28,6 +29,8 @@ type MetricsRequest struct {
 	Step       time.Duration
 	// Exemplars bounds the exemplars of the result; zero leaves them out.
 	Exemplars int
+	// Sparse leaves unobserved buckets absent for the SLO missing-data policy.
+	Sparse bool
 }
 
 type Label struct {
@@ -51,11 +54,13 @@ type Series struct {
 type Exemplar struct {
 	TraceID string
 	SpanID  string
+	bucket  int64
 	T       time.Time
 	V       float64
 }
 
 type MetricsResult struct {
+	Step    time.Duration
 	Series  []Series
 	Instant bool
 	Stats   Stats
@@ -80,26 +85,62 @@ type seriesAcc struct {
 	cells  map[int]*cell
 }
 
+const maxLabelBytes = 32 << 20
+
+var maxMetricPoints = 1_000_000
+
+type metricStore struct {
+	series                     map[string]*seriesAcc
+	points, fanout, labelBytes int
+}
+
+// Reserve the full grid, including quantile fanout, before allocating cells.
+// Zero filling and ranking both run before any result truncation.
+func (m *metricStore) cell(labels []Label, k int) (*cell, error) {
+	key := labelsKey(labels)
+	acc := m.series[key]
+	if acc == nil {
+		count := (len(m.series) + 1) * m.fanout
+		if count > maxSeries {
+			return nil, execution("the query produced more than %d series; group by fewer attributes", maxSeries)
+		}
+		if count > maxMetricPoints/m.points {
+			return nil, execution("the query exceeds %d total points; increase the step or group by fewer attributes", maxMetricPoints)
+		}
+		m.labelBytes += len(key) * m.fanout
+		if m.labelBytes > maxLabelBytes {
+			return nil, execution("metric labels exceed %d bytes", maxLabelBytes)
+		}
+		acc = &seriesAcc{labels: labels, cells: map[int]*cell{}}
+		m.series[key] = acc
+	}
+	if acc.cells[k] == nil {
+		acc.cells[k] = &cell{}
+	}
+	return acc.cells[k], nil
+}
+
 // Metrics evaluates a metrics query.
 func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 	m := req.Query.Metrics
 	if m == nil {
 		return nil, badData(errors.New("the query has no metrics function such as rate() or count_over_time()"))
 	}
-	if req.End.Before(req.Start) {
-		return nil, badData(errors.New("the end must not be before the start"))
+	if err := validateRange(req.Start, req.End); err != nil {
+		return nil, err
 	}
-	if req.End.Sub(req.Start) > MaxRange {
-		return nil, badData(fmt.Errorf("the range is longer than the %s a query may read", MaxRange))
+	if req.Step > MaxRange || req.Step < 0 {
+		return nil, badData(fmt.Errorf("step must be between zero and %s", MaxRange))
 	}
-	instant := req.Step <= 0
+	instant := req.Step == 0
 	points := 1
 	readAfter := req.Start
 	if !instant {
-		points = int(req.End.Sub(req.Start)/req.Step) + 1
-		if points > MaxPointsPerSeries {
+		steps := req.End.Sub(req.Start) / req.Step
+		if steps >= MaxPointsPerSeries {
 			return nil, badData(fmt.Errorf("exceeded maximum resolution of %d points per series; increase the step", MaxPointsPerSeries))
 		}
+		points = int(steps) + 1
 		readAfter = req.Start.Add(-req.Step)
 	}
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
@@ -119,21 +160,11 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		return int(k), k < int64(points)
 	}
 
-	series := map[string]*seriesAcc{}
+	store := &metricStore{series: map[string]*seriesAcc{}, points: points, fanout: max(1, len(m.Quantiles))}
 	add := func(labels []Label, k int, v float64, hasValue bool, s *Span) error {
-		key := labelsKey(labels)
-		acc := series[key]
-		if acc == nil {
-			if len(series) >= maxSeries {
-				return execution("the query produced more than %d series; group by fewer attributes", maxSeries)
-			}
-			acc = &seriesAcc{labels: labels, cells: map[int]*cell{}}
-			series[key] = acc
-		}
-		c := acc.cells[k]
-		if c == nil {
-			c = &cell{}
-			acc.cells[k] = c
+		c, err := store.cell(labels, k)
+		if err != nil {
+			return err
 		}
 		c.count++
 		if req.Exemplars > 0 {
@@ -161,15 +192,14 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		return nil
 	}
 
-	cmp := newComparison(m)
+	cmp := newComparison(m, store)
 	observe := func(s *Span) error {
 		k, ok := bucketOf(int64(s.Start()))
 		if !ok {
 			return nil
 		}
 		if cmp != nil {
-			cmp.observe(s, k)
-			return nil
+			return cmp.observe(ctx, s, k)
 		}
 		var labels []Label
 		for _, a := range m.By {
@@ -180,7 +210,7 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 			return add(labels, k, 0, false, s)
 		}
 		v, ok := m.Attr.Value(s).Number()
-		if !ok {
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil
 		}
 		if m.Fn == "histogram_over_time" {
@@ -189,19 +219,22 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		return add(labels, k, v, true, s)
 	}
 
-	result := &MetricsResult{Instant: instant}
+	result := &MetricsResult{Instant: instant, Step: req.Step}
 	predicate := req.Query.predicate()
 	sel := shared.TraceQLSelect{ProjectId: req.ProjectId, After: readAfter, Until: req.End, Where: predicate}
 	if !req.Query.spanLocal() {
 		sel.WholeTraces, sel.Margin = true, traceMargin
 	}
-	err := streamTraces(ctx, sel, &result.Stats, func(t *Trace) error {
+	err := streamTraces(ctx, sel, &result.Stats, req.Query.filters, func(t *Trace) error {
 		var spans []*Span
-		for _, set := range req.Query.Pipeline.eval([]Spanset{{Spans: t.Spans}}) {
+		for _, set := range req.Query.Pipeline.eval(ctx, []Spanset{{Spans: t.Spans}}) {
 			spans = append(spans, set.Spans...)
 		}
 		seen := map[*Span]bool{}
 		for _, s := range spans {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if seen[s] {
 				continue
 			}
@@ -230,9 +263,12 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 	emit := func(labels []Label, cells map[int]*cell, value func(*cell) (float64, bool), fill bool) {
 		s := Series{Labels: labels}
 		for k := 0; k < points; k++ {
+			if k%256 == 0 && ctx.Err() != nil {
+				return
+			}
 			c := cells[k]
 			if c == nil {
-				if fill {
+				if fill && !req.Sparse {
 					s.Samples = append(s.Samples, Sample{T: timeOf(k), V: 0})
 				}
 				continue
@@ -241,7 +277,9 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 			if v, ok := value(c); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
 				s.Samples = append(s.Samples, Sample{T: timeOf(k), V: v})
 				if c.exemplar != nil && !math.IsNaN(c.exemplar.V) && !math.IsInf(c.exemplar.V, 0) {
-					s.Exemplars = append(s.Exemplars, *c.exemplar)
+					e := *c.exemplar
+					e.bucket = timeOf(k).UnixNano()
+					s.Exemplars = append(s.Exemplars, e)
 				}
 			}
 		}
@@ -249,10 +287,15 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 			out = append(out, s)
 		}
 	}
+	series := store.series
 	if cmp != nil {
 		series = cmp.series()
 	}
-	for _, acc := range series {
+	for _, key := range slices.Sorted(maps.Keys(series)) {
+		acc := series[key]
+		if err := ctx.Err(); err != nil {
+			return nil, storageFailed(ctx, err)
+		}
 		labels := acc.labels
 		if len(labels) == 0 && m.Fn != "quantile_over_time" && m.Fn != "compare" {
 			labels = []Label{{Key: "__name__", Value: String(m.Fn)}}
@@ -276,21 +319,32 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		case "avg_over_time":
 			emit(labels, acc.cells, func(c *cell) (float64, bool) { return c.sum / float64(c.count), c.hasValue }, false)
 		case "quantile_over_time":
+			for _, c := range acc.cells {
+				if err := ctx.Err(); err != nil {
+					return nil, storageFailed(ctx, err)
+				}
+				slices.Sort(c.values)
+			}
 			for _, q := range m.Quantiles {
+				if err := ctx.Err(); err != nil {
+					return nil, storageFailed(ctx, err)
+				}
 				qLabels := append(slices.Clone(acc.labels), Label{Key: quantileLabel, Value: Float(q)})
 				emit(qLabels, acc.cells, func(c *cell) (float64, bool) {
 					if len(c.values) == 0 {
 						return 0, false
 					}
-					return quantile(c.values, q), true
+					return sortedQuantile(c.values, q), true
 				}, false)
 			}
 		}
 	}
 	if req.Query.second != nil {
-		out = applySecondStage(*req.Query.second, out)
+		out = applySecondStage(ctx, *req.Query.second, out)
 	}
-	slices.SortFunc(out, func(a, b Series) int { return strings.Compare(labelsKey(a.Labels), labelsKey(b.Labels)) })
+	if err := ctx.Err(); err != nil {
+		return nil, storageFailed(ctx, err)
+	}
 	thinExemplars(out, req.Exemplars)
 	result.Series = out
 	return result, nil
@@ -317,6 +371,10 @@ func histogramBucket(v float64) float64 {
 // quantile_over_time does.
 func quantile(values []float64, q float64) float64 {
 	slices.Sort(values)
+	return sortedQuantile(values, q)
+}
+
+func sortedQuantile(values []float64, q float64) float64 {
 	rank := q * float64(len(values)-1)
 	lower := math.Floor(rank)
 	upper := math.Ceil(rank)
@@ -331,7 +389,7 @@ func labelsKey(labels []Label) string {
 	for _, l := range labels {
 		b.WriteString(strconv.Quote(l.Key))
 		b.WriteByte('=')
-		b.WriteString(l.Value.key())
+		b.WriteString(strconv.Quote(l.Value.key()))
 		b.WriteByte(',')
 	}
 	return b.String()
@@ -339,19 +397,25 @@ func labelsKey(labels []Label) string {
 
 // applySecondStage keeps, at each sample time, the n series with the highest
 // (topk) or lowest (bottomk) values.
-func applySecondStage(s secondStage, series []Series) []Series {
+func applySecondStage(ctx context.Context, s secondStage, series []Series) []Series {
 	type ref struct {
 		series int
 		v      float64
 	}
 	byTime := map[int64][]ref{}
 	for i, ser := range series {
+		if ctx.Err() != nil {
+			return nil
+		}
 		for _, sample := range ser.Samples {
 			byTime[sample.T.UnixNano()] = append(byTime[sample.T.UnixNano()], ref{i, sample.V})
 		}
 	}
 	keep := map[int]map[int64]bool{}
 	for t, refs := range byTime {
+		if ctx.Err() != nil {
+			return nil
+		}
 		slices.SortStableFunc(refs, func(a, b ref) int {
 			if s.fn == "bottomk" {
 				a, b = b, a
@@ -373,6 +437,9 @@ func applySecondStage(s secondStage, series []Series) []Series {
 	}
 	var out []Series
 	for i, ser := range series {
+		if ctx.Err() != nil {
+			return nil
+		}
 		var samples []Sample
 		for _, sample := range ser.Samples {
 			if keep[i][sample.T.UnixNano()] {
@@ -380,22 +447,42 @@ func applySecondStage(s secondStage, series []Series) []Series {
 			}
 		}
 		if len(samples) > 0 {
-			out = append(out, Series{Labels: ser.Labels, Samples: samples, Exemplars: ser.Exemplars})
+			exemplars := slices.DeleteFunc(ser.Exemplars, func(e Exemplar) bool { return !keep[i][e.bucket] })
+			out = append(out, Series{Labels: ser.Labels, Samples: samples, Exemplars: exemplars})
 		}
 	}
 	return out
 }
 
 // PromLabels are a series' labels as Prometheus labels, which a dashboard
-// widget is drawn from. A missing value and the name Tempo gives an ungrouped
-// series are left out.
+// widget is drawn from. Keep typed groups distinct even when their text is
+// identical. Escape a leading # in a literal string.
 func (s Series) PromLabels() labels.Labels {
 	b := labels.NewScratchBuilder(len(s.Labels))
 	for _, l := range s.Labels {
-		if l.Value.IsNil() || l.Key == "__name__" {
+		if l.Key == "__name__" {
 			continue
 		}
-		b.Add(l.Key, l.Value.Text())
+		value := l.Value.Text()
+		switch l.Value.K {
+		case KindString:
+			// Shared dashboards strip empty Prometheus labels, which would
+			// merge compare() values from distinct attributes.
+			if value == "" {
+				value = "#empty"
+			} else if strings.HasPrefix(value, "#") {
+				value = "#" + value
+			}
+		case KindNil:
+			value = "#nil"
+		case KindArray:
+			value = "#array:" + l.Value.key()
+		case KindInt, KindFloat, KindBool:
+			if l.Key != quantileLabel && l.Key != bucketLabel {
+				value = "#" + l.Value.TypeName() + ":" + value
+			}
+		}
+		b.Add(l.Key, value)
 	}
 	b.Sort()
 	return b.Labels()
@@ -446,7 +533,12 @@ func thinExemplars(series []Series, limit int) {
 	}
 	for i := range series {
 		ex := series[i].Exemplars
+		if total == 0 {
+			break
+		}
 		keep := len(ex) * limit / total
+		total -= len(ex)
+		limit -= keep
 		if keep == 0 {
 			series[i].Exemplars = nil
 			continue

@@ -5,9 +5,11 @@
 package tracequery
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -46,8 +48,9 @@ var (
 	maxSeries = 10_000
 	// traceBatch is how many traces a search reads at a time.
 	traceBatch = 100
-	// maxSliceTraces bounds the traces one slice of a search considers.
-	maxSliceTraces = 50_000
+	// maxSliceTraces is the page size for candidate IDs within a time slice.
+	maxSliceTraces       = 1000
+	maxTraceBytes  int64 = 64 << 20
 )
 
 type ErrorType string
@@ -108,17 +111,20 @@ func (s *Stats) read(row shared.TraceQLSpanRow) error {
 var errStop = errors.New("stop")
 
 // streamTraces reads the selected spans and hands them to fn a trace at a time.
-func streamTraces(ctx context.Context, sel shared.TraceQLSelect, stats *Stats, fn func(*Trace) error) error {
+func streamTraces(ctx context.Context, sel shared.TraceQLSelect, stats *Stats, filters map[string]string, fn func(*Trace) error) error {
 	var b *traceBuilder
 	flush := func() error {
 		if b == nil {
 			return nil
 		}
-		t, err := b.build()
+		t, err := b.build(ctx, filters)
 		if err != nil {
-			return &Error{ErrorInternal, err}
+			return err
 		}
 		b = nil
+		if len(t.Spans) == 0 {
+			return nil
+		}
 		stats.InspectedTraces++
 		return fn(t)
 	}
@@ -133,7 +139,10 @@ func streamTraces(ctx context.Context, sel shared.TraceQLSelect, stats *Stats, f
 			b = &traceBuilder{id: row.TraceId}
 		}
 		b.add(row)
-		return nil
+		if len(b.rows) > maxTraceSpans || b.bytes > maxTraceBytes {
+			return execution("a trace exceeds the query limit of %d spans or %d bytes", maxTraceSpans, maxTraceBytes)
+		}
+		return ctx.Err()
 	})
 	if err == nil {
 		err = flush()
@@ -168,13 +177,28 @@ type SearchResult struct {
 	Stats  Stats
 }
 
+func validateRange(start, end time.Time) error {
+	if end.Before(start) {
+		return badData(errors.New("the end must not be before the start"))
+	}
+	if end.Sub(start) > MaxRange {
+		return badData(fmt.Errorf("the range is longer than the %s a query may read", MaxRange))
+	}
+	// Metrics may read one full step before start. Whole traces need the
+	// margin on both sides. Keep all storage bounds representable as UnixNano.
+	if start.Before(time.Unix(0, math.MinInt64).Add(MaxRange+traceMargin)) || end.After(time.Unix(0, math.MaxInt64).Add(-traceMargin)) {
+		return badData(errors.New("the time range is outside the supported nanosecond timestamps"))
+	}
+	return nil
+}
+
 // Search finds the traces that match a query, those that ran last first.
 func Search(ctx context.Context, req SearchRequest) (*SearchResult, error) {
+	if err := validateRange(req.Start, req.End); err != nil {
+		return nil, err
+	}
 	if req.Query.Metrics != nil {
 		return nil, badData(errors.New("a metrics query is answered by the metrics API, not by a search"))
-	}
-	if req.End.Sub(req.Start) > MaxRange {
-		return nil, badData(fmt.Errorf("the range is longer than the %s a query may read", MaxRange))
 	}
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
@@ -182,68 +206,97 @@ func Search(ctx context.Context, req SearchRequest) (*SearchResult, error) {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
+	limit = min(limit, MaxLimit)
 	result := &SearchResult{}
 	predicate := req.Query.predicate()
 	seen := map[string]bool{}
+	newer := func(a, b TraceMatch) int {
+		if c := cmp.Compare(b.Trace.Start, a.Trace.Start); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Trace.ID, b.Trace.ID)
+	}
+	var retained int64
 	until, width := req.End, firstSearchSlice
-	for until.After(req.Start) || until.Equal(req.Start) {
+	for !until.Before(req.Start) {
 		after := until.Add(-width)
 		if after.Before(req.Start) {
 			after = req.Start
 		}
-		ids, err := telemetry.OtelSpanRepository.TraceQLTraceIds(ctx, shared.TraceQLSelect{
-			ProjectId: req.ProjectId, After: after, Until: until, Where: predicate, Limit: maxSliceTraces,
-		})
-		if err != nil {
-			return nil, storageFailed(ctx, err)
-		}
-		fresh := ids[:0]
-		for _, id := range ids {
-			if !seen[id] {
-				seen[id] = true
-				fresh = append(fresh, id)
-			}
-		}
-		for len(fresh) > 0 && len(result.Traces) < limit {
-			batch := fresh[:min(traceBatch, len(fresh))]
-			fresh = fresh[len(batch):]
-			// The traces arrive by id; keep the matches in the order they ran.
-			matches := map[string]TraceMatch{}
-			err := streamTraces(ctx, shared.TraceQLSelect{ProjectId: req.ProjectId, After: after, Until: until, TraceIds: batch, Margin: traceMargin}, &result.Stats, func(t *Trace) error {
-				if sets := req.Query.Pipeline.eval([]Spanset{{Spans: t.Spans}}); len(sets) > 0 {
-					matches[t.ID] = TraceMatch{Trace: t, Spansets: sets}
-				}
-				return nil
-			})
+		sel := shared.TraceQLSelect{ProjectId: req.ProjectId, After: after, Until: until, Where: predicate, Limit: maxSliceTraces}
+		for {
+			ids, err := telemetry.OtelSpanRepository.TraceQLTraceIds(ctx, sel)
 			if err != nil {
-				return nil, err
+				return nil, storageFailed(ctx, err)
 			}
-			for _, id := range batch {
-				if match, ok := matches[id]; ok && len(result.Traces) < limit {
-					result.Traces = append(result.Traces, match)
+			sel.Offset += len(ids)
+			for batch := range slices.Chunk(ids, traceBatch) {
+				fresh := batch[:0]
+				for _, id := range batch {
+					if !seen[id] {
+						seen[id] = true
+						fresh = append(fresh, id)
+					}
+				}
+				if len(fresh) == 0 {
+					continue
+				}
+				// Use the same context window whichever slice first found this trace.
+				read := shared.TraceQLSelect{ProjectId: req.ProjectId, After: req.Start, Until: req.End, TraceIds: fresh, Margin: traceMargin}
+				err := streamTraces(ctx, read, &result.Stats, req.Query.filters, func(t *Trace) error {
+					match := TraceMatch{Trace: t}
+					i, _ := slices.BinarySearchFunc(result.Traces, match, newer)
+					if i >= limit {
+						return nil
+					}
+					match.Spansets = req.Query.Pipeline.eval(ctx, []Spanset{{Spans: t.Spans}})
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					if !inRange(match.Spansets, req.Start.UnixNano(), req.End.UnixNano()) {
+						return nil
+					}
+					if len(result.Traces) == limit {
+						retained -= result.Traces[limit-1].Trace.payloadSize
+						result.Traces = result.Traces[:limit-1]
+					}
+					retained += t.payloadSize
+					if retained > maxTraceBytes {
+						return execution("the search retained more than %d bytes of trace data; lower the trace limit", maxTraceBytes)
+					}
+					result.Traces = slices.Insert(result.Traces, i, match)
+					return nil
+				})
+				if err != nil {
+					return nil, err
 				}
 			}
+			// Candidates are ordered by latest span, an upper bound on the
+			// trace start. Tightening the lower edge removes only a suffix.
+			if len(result.Traces) == limit {
+				cutoff := time.Unix(0, int64(result.Traces[limit-1].Trace.Start)).UTC()
+				if cutoff.After(sel.After) {
+					sel.After = cutoff
+				}
+			}
+			if len(ids) < sel.Limit {
+				break
+			}
 		}
-		if len(result.Traces) >= limit || !after.After(req.Start) {
+		if !after.After(req.Start) || len(result.Traces) == limit && int64(result.Traces[limit-1].Trace.Start) >= after.UnixNano() {
 			break
 		}
-		until, width = after, width*4
+		until, width = after.Add(-time.Nanosecond), width*4
 	}
-	slices.SortStableFunc(result.Traces, func(a, b TraceMatch) int {
-		switch {
-		case a.Trace.Start > b.Trace.Start:
-			return -1
-		case a.Trace.Start < b.Trace.Start:
-			return 1
-		}
-		return 0
-	})
 	return result, nil
 }
 
 // FindTrace reads every span of a trace recorded from start to end. It reports
 // whether the trace had more spans than one answer holds.
 func FindTrace(ctx context.Context, projectId uuid.UUID, traceId string, start, end time.Time) (*Trace, bool, error) {
+	if err := validateRange(start, end); err != nil {
+		return nil, false, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
 	var found *Trace
@@ -260,6 +313,9 @@ func FindTrace(ctx context.Context, projectId uuid.UUID, traceId string, start, 
 			n++
 		}
 		b.add(row)
+		if b.bytes > maxTraceBytes {
+			return execution("the trace is larger than %d bytes", maxTraceBytes)
+		}
 		return stats.read(row)
 	})
 	if err != nil && !errors.Is(err, errStop) {
@@ -268,9 +324,20 @@ func FindTrace(ctx context.Context, projectId uuid.UUID, traceId string, start, 
 	if len(b.rows) == 0 {
 		return nil, false, nil
 	}
-	found, err = b.build()
+	found, err = b.build(ctx, nil)
 	if err != nil {
-		return nil, false, &Error{ErrorInternal, err}
+		return nil, false, storageFailed(ctx, err)
 	}
 	return found, partial, nil
+}
+
+func inRange(sets []Spanset, start, end int64) bool {
+	for _, set := range sets {
+		for _, s := range set.Spans {
+			if ts := int64(s.Start()); ts >= start && ts <= end {
+				return true
+			}
+		}
+	}
+	return false
 }

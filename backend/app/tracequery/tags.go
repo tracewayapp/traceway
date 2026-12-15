@@ -1,7 +1,9 @@
 package tracequery
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
 
 // The tag endpoints answer from a sample, not an index: the newest spans of each
@@ -31,6 +34,13 @@ type TagsRequest struct {
 	Query      *Query
 }
 
+func (req TagsRequest) Validate() error {
+	if req.Query != nil && !req.Query.spanLocal() {
+		return badData(errors.New("tag discovery requires a single span filter without trace-level conditions"))
+	}
+	return validateRange(req.Start, req.End)
+}
+
 func sampleSpans(ctx context.Context, req TagsRequest, fn func(*Span)) error {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
@@ -38,15 +48,13 @@ func sampleSpans(ctx context.Context, req TagsRequest, fn func(*Span)) error {
 	var filter *filterExpr
 	if req.Query != nil {
 		predicate = req.Query.predicate()
-		if req.Query.spanLocal() {
-			filter = req.Query.Pipeline.stages[0].(*spansetStage).e.(*filterExpr)
-		}
+		filter = req.Query.Pipeline.stages[0].(*spansetStage).e.(*filterExpr)
 	}
 	width := req.End.Sub(req.Start) / tagSlices
 	for i := 0; i < tagSlices; i++ {
 		until := req.End.Add(-time.Duration(i) * width)
-		after := until.Add(-width)
-		if width == 0 {
+		after := until.Add(-width).Add(time.Nanosecond)
+		if width == 0 || i == tagSlices-1 {
 			after = req.Start
 		}
 		err := telemetry.OtelSpanRepository.StreamTraceQL(ctx, shared.TraceQLSelect{
@@ -54,12 +62,27 @@ func sampleSpans(ctx context.Context, req TagsRequest, fn func(*Span)) error {
 		}, func(row shared.TraceQLSpanRow) error {
 			s, err := decodeSpan(row)
 			if err != nil {
-				return nil
+				return err
 			}
-			if filter == nil || filter.matches(s) {
-				fn(s)
+			if filter != nil {
+				if !s.inScope(req.Query.filters) || !filter.matches(ctx, s) {
+					return ctx.Err()
+				}
+				// The sample owns this decoded span. Keep all matching events
+				// and links, excluding unrelated ones on the same span.
+				if filter.events {
+					s.S.Events = slices.DeleteFunc(s.S.Events, func(e *tracepb.Span_Event) bool {
+						return ctx.Err() != nil || !filter.matchContext(ctx, evalContext{span: s, event: e}, false)
+					})
+				}
+				if filter.links {
+					s.S.Links = slices.DeleteFunc(s.S.Links, func(l *tracepb.Span_Link) bool {
+						return ctx.Err() != nil || !filter.matchContext(ctx, evalContext{span: s, link: l}, false)
+					})
+				}
 			}
-			return nil
+			fn(s)
+			return ctx.Err()
 		})
 		if err != nil {
 			return storageFailed(ctx, err)
@@ -73,6 +96,9 @@ func sampleSpans(ctx context.Context, req TagsRequest, fn func(*Span)) error {
 
 // Tags lists the attribute names of the sampled spans, by scope.
 func Tags(ctx context.Context, req TagsRequest) (map[string][]string, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
 	found := map[string]map[string]bool{}
 	for _, scope := range TagScopes {
 		found[scope] = map[string]bool{}
@@ -113,6 +139,9 @@ func Tags(ctx context.Context, req TagsRequest) (map[string][]string, error) {
 // ParseTag reads a tag name of the tag values API: an intrinsic, a scoped
 // attribute (span.http.method), or a name without a scope.
 func ParseTag(name string) (Attribute, bool) {
+	if len(name) > MaxQueryLength {
+		return Attribute{}, false
+	}
 	if in, ok := bareIntrinsics[name]; ok {
 		return Attribute{Name: name, Intrinsic: in, Text: name}, true
 	}
@@ -127,6 +156,9 @@ func ParseTag(name string) (Attribute, bool) {
 // TagValues lists the values the sampled spans hold for a tag, at most
 // MaxTagValues of them.
 func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
 	switch a.Intrinsic {
 	case iStatus:
 		return []Value{{K: KindStatus, I: 2}, {K: KindStatus, I: 1}, {K: KindStatus, I: 0}}, nil
@@ -136,7 +168,7 @@ func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, erro
 			out[i] = Value{K: KindSpanKind, I: int64(i)}
 		}
 		return out, nil
-	case iSpanID, iParentID, iTraceID, iDuration, iTraceDuration, iEventTimeSinceStart, iLinkSpanID, iLinkTraceID, iChildCount:
+	case iSpanID, iParentID, iTraceID, iDuration, iTraceDuration, iEventTimeSinceStart, iLinkSpanID, iLinkTraceID, iChildCount, iNestedSetLeft, iNestedSetRight, iNestedSetParent:
 		// Unique per span, or a measure: nothing worth listing.
 		return []Value{}, nil
 	}
@@ -147,7 +179,12 @@ func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, erro
 		}
 		if v.K == KindArray {
 			for _, item := range v.Arr {
-				values[item.key()] = item
+				if len(values) >= MaxTagValues {
+					break
+				}
+				if !item.IsNil() {
+					values[item.key()] = item
+				}
 			}
 			return
 		}
@@ -195,6 +232,12 @@ func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, erro
 	slices.SortFunc(out, func(x, y Value) int {
 		if x.K != y.K {
 			return int(x.K) - int(y.K)
+		}
+		if x.K == KindBool || x.K == KindArray {
+			return cmp.Compare(x.key(), y.key())
+		}
+		if x.K == KindFloat {
+			return cmp.Compare(x.F, y.F)
 		}
 		return compareValues(x, y)
 	})

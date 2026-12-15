@@ -306,7 +306,9 @@
 			</div>
 
 			<div>
-				<label class="text-sm font-medium">{m.dashboards_widget_type_label()}</label>
+				<label for="widget-type" class="text-sm font-medium"
+					>{m.dashboards_widget_type_label()}</label
+				>
 				<Select.Root
 					type="single"
 					value={widgetType}
@@ -314,7 +316,7 @@
 						if (v) handleTypeChange(v);
 					}}
 				>
-					<Select.Trigger>
+					<Select.Trigger id="widget-type">
 						{(
 							{
 								line_chart: m.dashboards_widget_type_line_chart(),
@@ -349,7 +351,9 @@
 
 			{#if CHART_TYPES.includes(widgetType)}
 				<div>
-					<label class="text-sm font-medium">{m.dashboards_widget_legend_label()}</label>
+					<label for="widget-legend" class="text-sm font-medium"
+						>{m.dashboards_widget_legend_label()}</label
+					>
 					<Select.Root
 						type="single"
 						value={legend}
@@ -357,7 +361,7 @@
 							if (v) legend = v as 'auto' | 'on' | 'off';
 						}}
 					>
-						<Select.Trigger>
+						<Select.Trigger id="widget-legend">
 							{(
 								{
 									auto: m.dashboards_widget_legend_auto(),
@@ -524,7 +528,9 @@
 							placeholder={logql
 								? 'sum by (detected_level) (count_over_time({service_name="api"} |= "timeout" [$__auto]))'
 								: traceql
-									? '{ resource.service.name = "api" && kind = server } | quantile_over_time(duration, .95) by (span.http.route)'
+									? m.dashboards_widget_traceql_example({
+											filter: '{ resource.service.name = "api" && kind = server }'
+										})
 									: 'histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))'}
 							class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						></textarea>

@@ -849,7 +849,9 @@
 											})
 										: m.slos_query_promql_example()}
 							></textarea>
-							<p class="text-xs text-muted-foreground">{m.slos_query_help()}</p>
+							<p class="text-xs text-muted-foreground">
+								{metricSource === 'traceql' ? m.slos_query_traceql_help() : m.slos_query_help()}
+							</p>
 						</div>
 					{:else}
 						<div class="space-y-2">

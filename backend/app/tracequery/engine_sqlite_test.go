@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +135,25 @@ func TestSearchSQLite(t *testing.T) {
 	}
 }
 
+func TestTraceReadRange(t *testing.T) {
+	projectID := setupTraces(t)
+	id := hex.EncodeToString(traceID(0))
+	for _, tt := range []struct{ start, end time.Time }{
+		{t0, t0.Add(MaxRange + time.Nanosecond)},
+		{t0, t0.Add(-time.Nanosecond)},
+		{time.Unix(0, math.MinInt64).Add(MaxRange), time.Unix(0, math.MinInt64).Add(MaxRange + time.Second)},
+		{time.Unix(0, math.MaxInt64).Add(-time.Second), time.Unix(0, math.MaxInt64)},
+	} {
+		var queryErr *Error
+		if _, _, err := FindTrace(t.Context(), projectID, id, tt.start, tt.end); !errors.As(err, &queryErr) || queryErr.Type != ErrorBadData {
+			t.Errorf("lookup %v: %v", tt, err)
+		}
+	}
+	if trace, _, err := FindTrace(t.Context(), projectID, id, t0, t0.Add(MaxRange)); err != nil || trace == nil {
+		t.Errorf("lookup at the inclusive range limit: %v %v", trace, err)
+	}
+}
+
 func TestFindTraceSQLite(t *testing.T) {
 	projectId := setupTraces(t)
 	tr, partial, err := FindTrace(context.Background(), projectId, hex.EncodeToString(traceID(0)), t0.Add(-time.Hour), t0.Add(time.Hour))
@@ -143,8 +163,8 @@ func TestFindTraceSQLite(t *testing.T) {
 	if len(tr.Spans) != 2 || tr.Root.Duration() != int64(100*time.Millisecond) {
 		t.Fatalf("%d spans, root duration %d: the retried version must lose", len(tr.Spans), tr.Root.Duration())
 	}
-	if tr, _, _ := FindTrace(context.Background(), projectId, hex.EncodeToString(traceID(0)), t0.Add(time.Hour), t0.Add(2*time.Hour)); tr != nil {
-		t.Fatal("a trace outside the range was found")
+	if tr, partial, err := FindTrace(context.Background(), projectId, hex.EncodeToString(traceID(0)), t0.Add(time.Hour), t0.Add(2*time.Hour)); err != nil || partial || tr != nil {
+		t.Fatalf("out-of-range trace %v, partial %v, error %v", tr, partial, err)
 	}
 	previous := maxTraceSpans
 	maxTraceSpans = 1
@@ -284,5 +304,201 @@ func TestTagsSQLite(t *testing.T) {
 		if got := values(c[0], c[1]); got != c[2] {
 			t.Errorf("values of %s: %s, want %s", c[0], got, c[2])
 		}
+	}
+}
+
+func TestSearchPagesAndTraceWindow(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	p := uuid.New()
+	old := maxSliceTraces
+	maxSliceTraces = 1
+	t.Cleanup(func() { maxSliceTraces = old })
+	storeTrace(t, p, 1, t0, []testSpan{{name: "first", parent: -1}, {name: "latest child", startMs: 240000}})
+	storeTrace(t, p, 2, t0.Add(3*time.Minute), []testSpan{{name: "later root", parent: -1}})
+	if r := search(t, p, "{}", 1); len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "later root" {
+		t.Fatalf("trace ordering: %+v", r)
+	}
+	if r := search(t, p, "{} | count() = 1", 1); len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "later root" {
+		t.Fatalf("candidate paging: %+v", r)
+	}
+
+	storeTrace(t, p, 3, t0.Add(-40*time.Hour), []testSpan{{name: "long", parent: -1}, {name: "late", startMs: (35 * time.Hour).Milliseconds()}})
+	q, _ := Parse(`{} | count() = 2`)
+	r, err := Search(t.Context(), SearchRequest{ProjectId: p, Query: q, Start: t0.Add(-41 * time.Hour), End: t0.Add(-time.Hour)})
+	if err != nil || len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "long" {
+		t.Fatalf("whole trace: %+v %v", r, err)
+	}
+	q, _ = Parse(`{ name = "first" }`)
+	r, err = Search(t.Context(), SearchRequest{ProjectId: p, Query: q, Start: t0.Add(time.Nanosecond), End: t0.Add(time.Second)})
+	if err != nil || len(r.Traces) != 0 {
+		t.Fatalf("start boundary: %+v %v", r, err)
+	}
+}
+
+func TestTraceQLScope(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	p := uuid.New()
+	storeTrace(t, p, 1, t0, []testSpan{
+		{name: "outside", parent: -1, resource: []*commonpb.KeyValue{str("account", "b")}},
+		{name: "inside", parent: 0, startMs: 1000, durMs: 1, attrs: []*commonpb.KeyValue{str("account", "a")}},
+		{name: "conflict", parent: 1, startMs: 2000, resource: []*commonpb.KeyValue{str("account", "b")}, attrs: []*commonpb.KeyValue{str("account", "a")}},
+	})
+	for text, want := range map[string]int{
+		`{trace:rootName = "outside"} | count_over_time()`: 0,
+		`{trace:duration > 100ms} | count_over_time()`:     0,
+		`{childCount > 0} | count_over_time()`:             0,
+		`{} | count_over_time() by (trace:rootService)`:    1,
+	} {
+		q, err := Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Metrics(t.Context(), MetricsRequest{ProjectId: p, Query: q.WithTagFilters(map[string]string{"account": "a"}), Start: t0.Add(-time.Second), End: t0.Add(time.Minute)})
+		if err != nil || len(res.Series) != want {
+			t.Fatalf("%s: %+v %v", text, res, err)
+		}
+		if want == 1 && (!res.Series[0].Labels[0].Value.IsNil() || res.Series[0].Samples[0].V != 1) {
+			t.Fatalf("cross-scope series: %+v", res.Series)
+		}
+	}
+}
+
+func TestMetricBudgetsAndMissingBuckets(t *testing.T) {
+	project := setupTraces(t)
+	run := func(text string, sparse bool) (*MetricsResult, error) {
+		q, err := Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Metrics(t.Context(), MetricsRequest{ProjectId: project, Query: q, Start: t0, End: t0.Add(time.Minute), Step: time.Minute, Sparse: sparse})
+	}
+	for _, fn := range []string{"rate()", "count_over_time()"} {
+		for _, sparse := range []bool{false, true} {
+			r, err := run("{status=error} | "+fn, sparse)
+			if err != nil || len(r.Series) != 1 || len(r.Series[0].Samples) != map[bool]int{false: 2, true: 1}[sparse] || !r.Series[0].Samples[len(r.Series[0].Samples)-1].T.Equal(t0.Add(time.Minute)) {
+				t.Fatalf("%s sparse=%t: %+v %v", fn, sparse, r, err)
+			}
+		}
+	}
+	oldPoints, oldSeries := maxMetricPoints, maxSeries
+	t.Cleanup(func() { maxMetricPoints, maxSeries = oldPoints, oldSeries })
+	for _, limits := range [][2]int{{3, 100}, {1000, 1}} {
+		maxMetricPoints, maxSeries = limits[0], limits[1]
+		for _, text := range []string{`{} | count_over_time() by (name)`, `{} | quantile_over_time(duration,.5,.9)`, `{} | compare({status=error})`} {
+			_, err := run(text, false)
+			var qerr *Error
+			if !errors.As(err, &qerr) || qerr.Type != ErrorExecution {
+				t.Fatalf("%s: limits %v, got %v", text, limits, err)
+			}
+		}
+	}
+}
+
+func TestTagFilterAndEventProjection(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	p := uuid.New()
+	items := make([]*commonpb.AnyValue, MaxTagValues+5)
+	for i := range items {
+		items[i] = num("n", int64(i)).Value
+	}
+	tags := &commonpb.KeyValue{Key: "items", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_ArrayValue{ArrayValue: &commonpb.ArrayValue{Values: items}}}}
+	storeTrace(t, p, 1, t0, []testSpan{{
+		name: "a", parent: -1, attrs: []*commonpb.KeyValue{tags},
+		events: []*tracepb.Span_Event{
+			{Name: "other", Attributes: []*commonpb.KeyValue{str("id", "wrong"), str("unrelated", "x")}},
+			{Name: "wanted", Attributes: []*commonpb.KeyValue{str("id", "right")}},
+			{Name: "wanted", Attributes: []*commonpb.KeyValue{str("id", "also")}},
+		},
+		links: []*tracepb.Span_Link{
+			{Attributes: []*commonpb.KeyValue{str("id", "wrong"), str("other", "y")}},
+			{Attributes: []*commonpb.KeyValue{str("id", "right")}},
+		},
+	}})
+	req := TagsRequest{ProjectId: p, Start: t0.Add(-time.Minute), End: t0.Add(time.Minute)}
+	values, err := TagValues(t.Context(), req, Attribute{Name: "items"})
+	if err != nil || len(values) != MaxTagValues {
+		t.Fatalf("array tag count %d %v", len(values), err)
+	}
+	req.Query, _ = Parse(`{trace:rootName="other"}`)
+	if _, err := Tags(t.Context(), req); err == nil {
+		t.Fatal("trace-level tag filter ignored")
+	}
+	req.Query, _ = Parse(`{event:name="wanted"}`)
+	tag, _ := ParseTag("event.id")
+	ids, err := TagValues(t.Context(), req, tag)
+	if err != nil || len(ids) != 2 || ids[0].S != "also" || ids[1].S != "right" {
+		t.Fatalf("matching events: %+v %v", ids, err)
+	}
+	tagsByScope, err := Tags(t.Context(), req)
+	if err != nil || strings.Join(tagsByScope["event"], ",") != "id" {
+		t.Fatalf("tags from unrelated events: %+v %v", tagsByScope, err)
+	}
+	req.Query, _ = Parse(`{event:name="wanted" && event.id=link.id}`)
+	for _, scope := range []string{"event", "link"} {
+		tag, _ := ParseTag(scope + ".id")
+		ids, err := TagValues(t.Context(), req, tag)
+		if err != nil || len(ids) != 1 || ids[0].S != "right" {
+			t.Fatalf("matching %s: %+v %v", scope, ids, err)
+		}
+	}
+	q := `{event:name="wanted"} | select(event.id)`
+	r := search(t, p, q, 1)
+	span := r.Traces[0].Spansets[0].Spans[0]
+	parsed, _ := Parse(q)
+	attrs := parsed.ResultAttributes()
+	if attrs[0].Value(span).S != "wanted" || attrs[1].Value(span).S != "right" {
+		t.Fatal("event projection lost the matching event")
+	}
+}
+
+func TestStructuralQueryAcrossTimeBoundary(t *testing.T) {
+	project := setupTraces(t)
+	start, end := t0.Add(time.Millisecond), t0.Add(20*time.Millisecond)
+	for _, text := range []string{
+		`{kind=server} > {}`,
+		`{name="SELECT"} && {kind=server}`,
+		`{name="SELECT"} &< {kind=server}`,
+	} {
+		q, err := Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		search, err := Search(t.Context(), SearchRequest{ProjectId: project, Query: q, Start: start, End: end})
+		if err != nil || len(search.Traces) != 1 {
+			t.Errorf("%s: search returned %+v, %v", text, search, err)
+		}
+		q, err = Parse(text + " | count_over_time()")
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := Metrics(t.Context(), MetricsRequest{ProjectId: project, Query: q, Start: start, End: end})
+		if err != nil || len(result.Series) != 1 || result.Series[0].Samples[0].V != 1 {
+			t.Errorf("%s: metrics returned %+v, %v", text, result, err)
+		}
+	}
+}
+
+func TestSearchLongPredicate(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	p := uuid.New()
+	storeTrace(t, p, 1, t0, []testSpan{{name: "target", parent: -1}})
+	storeTrace(t, p, 2, t0, []testSpan{{name: "other", parent: -1}})
+	query := "{" + strings.Repeat(`name="a" || `, 1050) + `name="target"}`
+	if r := search(t, p, query, 10); len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "target" {
+		t.Fatal("the complete disjunction must still be checked in Go")
+	}
+}
+
+func TestPartialTraceUsesWinningRetry(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	p := uuid.New()
+	old := maxTraceSpans
+	maxTraceSpans = 1
+	t.Cleanup(func() { maxTraceSpans = old })
+	storeTrace(t, p, 1, t0, []testSpan{{name: "old", parent: -1, durMs: 1}, {name: "next", parent: 0, startMs: 1}})
+	storeTrace(t, p, 1, t0, []testSpan{{name: "winner", parent: -1, startMs: 2, durMs: 2}})
+	trace, partial, err := FindTrace(t.Context(), p, hex.EncodeToString(traceID(1)), t0, t0.Add(time.Minute))
+	if err != nil || !partial || trace == nil || len(trace.Spans) != 1 || trace.Spans[0].S.Name != "winner" {
+		t.Fatalf("partial trace used an obsolete span: %v %v %v", trace, partial, err)
 	}
 }

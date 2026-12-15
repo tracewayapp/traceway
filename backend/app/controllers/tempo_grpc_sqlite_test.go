@@ -5,6 +5,7 @@ package controllers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
+	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -202,7 +205,137 @@ func TestTempoGRPC(t *testing.T) {
 		t.Errorf("a bad query: %v", err)
 	}
 	_, err = call("Search", "", appendString(nil, 8, `{ }`))
-	if s, _ := status.FromError(err); s.Code() != codes.PermissionDenied || s.Message() != "Access denied" {
+	if s, _ := status.FromError(err); s.Code() != codes.InvalidArgument || !strings.Contains(s.Message(), "X-Scope-OrgID") {
 		t.Errorf("without the tenant header: %v", err)
+	}
+	malformed := appendString(nil, 8, "{}")
+	for range 5000 {
+		malformed = appendMessage(malformed, 1, nil)
+	}
+	_, err = call("Search", tenant, malformed)
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid tags: %v", err)
+	}
+
+	manyTags := appendString(nil, 8, "{}")
+	for range maxGRPCTags + 1 {
+		manyTags = appendMessage(manyTags, 1, appendString(nil, 1, "a"))
+	}
+	if _, err := call("Search", tenant, manyTags); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("too many tags with an explicit query: %v", err)
+	}
+
+	var large []byte
+	large = appendString(large, 1, "{} | count_over_time() by (span:id)")
+	large = appendUint(large, 2, uint64(now.Add(-2*time.Hour).UnixNano()))
+	large = appendUint(large, 3, uint64(now.UnixNano()))
+	large = appendUint(large, 4, uint64(time.Second))
+	msgs, err = call("MetricsQueryRange", tenant, large)
+	if err != nil || len(msgs) < 2 {
+		t.Fatalf("large range: %d messages, %v", len(msgs), err)
+	}
+	count := 0
+	for i, msg := range msgs {
+		batch := fields(t, msg)
+		if len(msg) > maxGRPCMessage || len(batch[5]) != 1 || len(batch[2]) != 1 {
+			t.Fatalf("batch %d: size %d, step or progress missing", i, len(msg))
+		}
+		progress := fields(t, batch[2][0].([]byte))
+		if len(progress[5]) != 1 || (len(progress[4]) == 1) != (i == len(msgs)-1) {
+			t.Fatalf("batch %d: unexpected job progress %v", i, progress)
+		}
+		for _, raw := range batch[1] {
+			if n := len(fields(t, raw.([]byte))[2]); n != 7201 {
+				t.Fatalf("lost samples: %d", n)
+			}
+			count++
+		}
+	}
+	if count != 40 {
+		t.Fatalf("got %d series", count)
+	}
+
+	// Search and instant results can exceed the receive limit even without
+	// a sample grid. Use distinct names so each span makes an instant series.
+	var rows []models.OtelSpan
+	for i := range 9 {
+		at := now.Add(-time.Minute)
+		rows = append(rows, models.OtelSpan{Span: models.Span{
+			ProjectId: projectId, TraceId: fmt.Sprintf("%032x", i+100), SpanId: fmt.Sprintf("%016x", i+100),
+			Name:      fmt.Sprintf("large%d", i) + strings.Repeat("x", maxGRPCMessage/8),
+			StartTime: at, RecordedAt: at, Duration: time.Second,
+		}})
+	}
+	if _, err := telemetry.OtelSpanRepository.InsertAsync(t.Context(), rows); err != nil {
+		t.Fatal(err)
+	}
+	for method, request := range map[string][]byte{
+		"Search":              appendString(nil, 8, `{name =~ "large.*"}`),
+		"MetricsQueryInstant": appendString(nil, 1, `{name =~ "large.*"} | count_over_time() by (name)`),
+	} {
+		batches, err := call(method, tenant, request)
+		if err != nil || len(batches) < 2 {
+			t.Fatalf("%s: %d batches, %v", method, len(batches), err)
+		}
+		seen := map[string]bool{}
+		for i, b := range batches {
+			batch := fields(t, b)
+			progress := fields(t, batch[2][0].([]byte))
+			if (len(progress[4]) == 1) != (i == len(batches)-1) {
+				t.Fatalf("%s: wrong progress %v", method, progress)
+			}
+			for _, entry := range batch[1] {
+				seen[string(fields(t, entry.([]byte))[1][0].([]byte))] = true
+			}
+		}
+		if len(seen) != len(rows) {
+			t.Fatalf("%s returned %d distinct results", method, len(seen))
+		}
+	}
+}
+
+func TestTempoReadTokenProjectAccess(t *testing.T) {
+	f := setupAgentFixture(t)
+	RegisterTempoGRPC(f.engine)
+	token := f.pat(t, models.ScopeRead)
+	own, other := f.project.Id.String(), f.otherProject.Id.String()
+	for _, tc := range []struct {
+		project, query, token string
+		wantHTTP, wantGRPC    int
+	}{
+		{own, other, token, http.StatusOK, grpcOK},
+		{other, own, token, http.StatusForbidden, int(codes.PermissionDenied)},
+		{own, own, "", http.StatusUnauthorized, int(codes.Unauthenticated)},
+	} {
+		suffix := "?projectId=" + tc.query
+		req := httptest.NewRequest(http.MethodGet, "/api/tempo/"+tc.project+"/api/echo"+suffix, nil)
+		req.SetBasicAuth("grafana", tc.token)
+		res := httptest.NewRecorder()
+		f.engine.ServeHTTP(res, req)
+		if res.Code != tc.wantHTTP {
+			t.Errorf("Tempo HTTP: status %d, want %d", res.Code, tc.wantHTTP)
+		}
+
+		req = httptest.NewRequest(http.MethodPost, tempoGRPCService+"Search"+suffix, strings.NewReader("\x00\x00\x00\x00\x00"))
+		req.SetBasicAuth("grafana", tc.token)
+		req.Header.Set("X-Scope-OrgID", tc.project)
+		req.Header.Set("Content-Type", "application/grpc")
+		res = httptest.NewRecorder()
+		f.engine.ServeHTTP(res, req)
+		if got := res.Result().Trailer.Get("Grpc-Status"); got != fmt.Sprint(tc.wantGRPC) {
+			t.Errorf("Tempo gRPC: status %q, want %d", got, tc.wantGRPC)
+		}
+	}
+	for _, headers := range [][]string{nil, {""}, {own, other}} {
+		req := httptest.NewRequest(http.MethodPost, tempoGRPCService+"Search?projectId="+own, strings.NewReader("\x00\x00\x00\x00\x00"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		for _, project := range headers {
+			req.Header.Add("X-Scope-OrgID", project)
+		}
+		res := httptest.NewRecorder()
+		f.engine.ServeHTTP(res, req)
+		if got := res.Result().Trailer.Get("Grpc-Status"); got != fmt.Sprint(grpcInvalidArgument) {
+			t.Errorf("ambiguous or missing tenant %q: gRPC status %q", headers, got)
+		}
 	}
 }

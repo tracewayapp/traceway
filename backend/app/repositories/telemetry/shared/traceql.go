@@ -16,7 +16,6 @@ const (
 	TraceQLKind      = "kind"
 	TraceQLDuration  = "duration"
 	TraceQLTraceId   = "trace_id"
-	TraceQLSpanId    = "span_id"
 	TraceQLAttribute = "attribute"
 )
 
@@ -84,12 +83,11 @@ type TraceQLDialect struct {
 	// IsArray tests whether stored attribute text holds an array.
 	IsArray func(text string) string
 	// Traces restricts the rows to the traces, as a predicate.
-	Traces    func(project uuid.UUID, ids []string) (string, []any)
-	StartNs   string
-	Columns   string
-	Version   string
-	Settings  string
-	ProjectEq string
+	Traces   func(project uuid.UUID, ids []string) (string, []any)
+	StartNs  string
+	Columns  string
+	Version  string
+	Settings string
 }
 
 var traceQLColumns = map[string]string{
@@ -99,7 +97,6 @@ var traceQLColumns = map[string]string{
 	TraceQLKind:     "span_kind",
 	TraceQLDuration: "duration",
 	TraceQLTraceId:  "trace_id",
-	TraceQLSpanId:   "span_id",
 }
 
 var traceQLOps = map[string]bool{"=": true, "!=": true, "<": true, "<=": true, ">": true, ">=": true}
@@ -174,7 +171,7 @@ func traceQLText(value any) (string, bool) {
 func (s TraceQLSelect) rangeClause(d TraceQLDialect, from, to time.Time) (string, []any) {
 	// recorded_at prunes partitions, but only the original timestamp is
 	// precise enough at the edges on every store.
-	return d.ProjectEq + " AND recorded_at >= ? AND recorded_at <= ? AND " + d.StartNs + " >= ? AND " + d.StartNs + " <= ?", []any{
+	return "project_id = ? AND recorded_at >= ? AND recorded_at <= ? AND " + d.StartNs + " >= ? AND " + d.StartNs + " <= ?", []any{
 		d.Project(s.ProjectId), d.Time(from.Truncate(time.Second)), d.Time(to.Truncate(time.Second).Add(time.Second)), from.UnixNano(), to.UnixNano(),
 	}
 }

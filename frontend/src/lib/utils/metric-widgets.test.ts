@@ -92,17 +92,6 @@ describe('breakdownRows of a counter', () => {
 		expect(rows[0].share).toBeCloseTo(20 / 28);
 	});
 
-	it('keeps interval samples for TraceQL single values and gauges', () => {
-		const source: DashboardWidgetSource = {
-			type: 'traceql',
-			name: '',
-			aggregation: '',
-			query: '{} | count_over_time()'
-		};
-		expect(needsWholeRange('single_value', [source])).toBe(false);
-		expect(needsWholeRange('gauge', [source])).toBe(false);
-	});
-
 	it('knows which aggregations add up', () => {
 		expect(isAdditiveAggregation('sum')).toBe(true);
 		expect(isAdditiveAggregation('count')).toBe(true);

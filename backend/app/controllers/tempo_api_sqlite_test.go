@@ -86,17 +86,7 @@ func setupTempoAPI(t *testing.T) (*gin.Engine, uuid.UUID, time.Time) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Access denied"})
 		}
 	}, withProject)
-	api.GET("/echo", TempoAPIController.Echo)
-	api.GET("/status/buildinfo", TempoAPIController.BuildInfo)
-	api.GET("/search", TempoAPIController.Search)
-	api.GET("/search/tags", TempoAPIController.SearchTags)
-	api.GET("/v2/search/tags", TempoAPIController.SearchTagsV2)
-	api.GET("/search/tag/:name/values", TempoAPIController.TagValues)
-	api.GET("/v2/search/tag/:name/values", TempoAPIController.TagValuesV2)
-	api.GET("/traces/:traceId", TempoAPIController.TraceByID)
-	api.GET("/v2/traces/:traceId", TempoAPIController.TraceByIDV2)
-	api.GET("/metrics/query_range", TempoAPIController.MetricsQueryRange)
-	api.GET("/metrics/query", TempoAPIController.MetricsQuery)
+	registerTempoReads(api)
 	router.POST("/api/metrics/query", withProject, MetricQueryController.Query)
 	return router, projectId, now
 }
@@ -382,6 +372,21 @@ func TestTraceQLWidgetSource(t *testing.T) {
 	}
 	if code, body := post(`{"from":"` + from + `","to":"` + to + `","queries":[{"type":"traceql","query":"{ }"}]}`); code != http.StatusUnprocessableEntity || !strings.Contains(body, "metrics query") {
 		t.Errorf("a search query as a widget: %d %s", code, body)
+	}
+}
+
+func TestTempoQueryLength(t *testing.T) {
+	router, projectId, _ := setupTempoAPI(t)
+	padding := strings.Repeat(" ", tracequery.MaxQueryLength)
+	for path, q := range map[string]string{
+		"/search":         "{}",
+		"/v2/search/tags": "{ span.foo =",
+		"/metrics/query":  "{} | count_over_time()",
+	} {
+		code, _ := tempoGet(t, router, projectId, path, url.Values{"q": {padding + q}})
+		if code != http.StatusBadRequest {
+			t.Errorf("%s accepted an oversized query (status %d)", path, code)
+		}
 	}
 }
 

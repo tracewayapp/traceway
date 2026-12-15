@@ -100,6 +100,8 @@ func TestEvaluate(t *testing.T) {
 		`{ status = error } ~ { kind = client }`:        "SELECT,cache.get",
 		`{ kind = server } !> { }`:                      "GET /orders,pool.acquire",
 		`{ name = "GET /orders" } !>> { }`:              "GET /orders",
+		`{ name = "pool.acquire" } &< { }`:              "SELECT,pool.acquire",
+		`{ name = "cache.get" } &~ { kind = consumer }`: "cache.get,process",
 		`{ kind = server } &> { status = error }`:       "GET /orders,SELECT",
 		`{ kind = server } &>> { kind = internal }`:     "GET /orders,pool.acquire",
 		`{ status = error } && { name = "process" }`:    "SELECT,process",
@@ -413,6 +415,17 @@ func TestEmptyArrayNegation(t *testing.T) {
 		if got := matchNames(t, tr, q); got != "empty" {
 			t.Errorf("%s: got %q", q, got)
 		}
+	}
+}
+
+func TestScalarAverageDoesNotOverflow(t *testing.T) {
+	attr := &commonpb.KeyValue{Key: "v", Value: Float(1e308).Proto()}
+	tr := memoryTrace(0, []testSpan{
+		{name: "a", parent: -1, attrs: []*commonpb.KeyValue{attr}},
+		{name: "b", parent: 0, attrs: []*commonpb.KeyValue{attr}},
+	})
+	if got := matchNames(t, tr, "{} | avg(span.v) = 1e308"); got != "a,b" {
+		t.Errorf("average of two equal finite values: %q", got)
 	}
 }
 

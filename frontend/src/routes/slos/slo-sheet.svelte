@@ -30,7 +30,8 @@
 		type SloPreview,
 		type SpanSliAttribute
 	} from '$lib/state/slos.svelte';
-	import type { DiscoveredMetric } from '$lib/types/dashboard';
+	import { isQueryLanguage, metricSourceOptions, queryLabel } from '$lib/utils/metric-widgets';
+	import type { DiscoveredMetric, QueryLanguage } from '$lib/types/dashboard';
 	import { SPAN_KIND_OPTIONS } from '$lib/utils/span-fields';
 	import { parseSpanAttributeFilter, type SpanAttributeFilter } from '$lib/utils/span-explorer';
 	import { getErrorMessage } from '$lib/utils/errors';
@@ -73,14 +74,9 @@
 
 	let checkIds = $state<string[]>([]);
 
-	let metricSource = $state<'metric' | 'promql' | 'logql' | 'traceql'>('metric');
+	let metricSource = $state<'metric' | QueryLanguage>('metric');
 	let metricQuery = $state('');
-	const sourceOptions = $derived([
-		{ value: 'metric', label: m.slos_field_metric() },
-		{ value: 'promql', label: m.dashboards_source_promql() },
-		{ value: 'logql', label: m.dashboards_source_logql() },
-		{ value: 'traceql', label: m.dashboards_source_traceql() }
-	]);
+	const sourceOptions = $derived(metricSourceOptions(m.slos_field_metric()));
 	let metricName = $state('');
 	let metricTags = $state<Record<string, string>>({});
 	let metricAggregation = $state<MetricAggregation>('avg');
@@ -256,10 +252,7 @@
 				checkIds = ((cfg.checkIds as number[]) ?? []).map(String);
 				break;
 			case 'metric':
-				metricSource =
-					cfg.type === 'logql' || cfg.type === 'promql' || cfg.type === 'traceql'
-						? cfg.type
-						: 'metric';
+				metricSource = isQueryLanguage(cfg.type) ? cfg.type : 'metric';
 				metricQuery = (cfg.query as string) ?? '';
 				metricName = (cfg.metricName as string) ?? '';
 				metricTags = { ...((cfg.tags as Record<string, string>) ?? {}) };
@@ -825,13 +818,7 @@
 					</div>
 					{#if metricSource !== 'metric'}
 						<div class="space-y-2">
-							<Label for="slo-query"
-								>{metricSource === 'logql'
-									? m.dashboards_widget_logql_aria()
-									: metricSource === 'traceql'
-										? m.dashboards_widget_traceql_aria()
-										: m.dashboards_widget_promql_aria()}</Label
-							>
+							<Label for="slo-query">{queryLabel(metricSource)}</Label>
 							<textarea
 								id="slo-query"
 								class="w-full rounded-md border bg-background p-3 font-mono text-sm"

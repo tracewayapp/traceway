@@ -21,11 +21,10 @@ var clickhouseTraceQLDialect = shared.TraceQLDialect{
 	Traces: func(_ uuid.UUID, ids []string) (string, []any) {
 		return "trace_id IN (?)", []any{ids}
 	},
-	StartNs:   "start_time_unix_nano",
-	Version:   "span_version",
-	Columns:   "trace_id, span_id, duration, span_version, resource_pb, scope_pb, span_pb",
-	Settings:  traceQLSettings,
-	ProjectEq: "project_id = ?",
+	StartNs:  "start_time_unix_nano",
+	Version:  "span_version",
+	Columns:  "trace_id, span_id, duration, span_version, resource_pb, scope_pb, span_pb",
+	Settings: traceQLSettings,
 }
 
 // StreamTraceQL hands the stored spans a TraceQL query reads to fn one at a time.

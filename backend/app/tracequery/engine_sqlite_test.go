@@ -98,6 +98,9 @@ func search(t *testing.T, projectId uuid.UUID, query string, limit int) *SearchR
 func TestSearchSQLite(t *testing.T) {
 	projectId := setupTraces(t)
 	for query, want := range map[string]int{
+		`{ trace:id = "0000000000000000000000000000000A" }`:     1,
+		`{ "00000000-0000-0000-0000-00000000000A" = trace:id }`: 1,
+		`{ trace:id != "0000000000000000000000000000000A" }`:    testTraces + testTraces/4 - 1,
 		`{ }`:                                                             testTraces + testTraces/4,
 		`{ resource.service.name = "worker" }`:                            testTraces / 4,
 		`{ status = error }`:                                              testTraces / 5,
@@ -257,6 +260,23 @@ func TestMetricsSQLite(t *testing.T) {
 	var qerr *Error
 	if !errors.As(err, &qerr) || qerr.Type != ErrorExecution {
 		t.Fatalf("over the span budget: %v", err)
+	}
+}
+
+func TestTagValuesFollowSpanPrecedence(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	project := uuid.New()
+	storeTrace(t, project, 1, t0, []testSpan{{
+		parent: -1, attrs: []*commonpb.KeyValue{str("env", "prod")},
+		resource: []*commonpb.KeyValue{str("env", "dev")},
+	}})
+	req := TagsRequest{ProjectId: project, Start: t0, End: t0.Add(time.Minute)}
+	for tag, want := range map[string]string{".env": "prod", "span.env": "prod", "resource.env": "dev"} {
+		a, _ := ParseTag(tag)
+		values, err := TagValues(t.Context(), req, a)
+		if err != nil || len(values) != 1 || values[0].Text() != want {
+			t.Errorf("%s: got %v, %v, want only %s", tag, values, err, want)
+		}
 	}
 }
 

@@ -86,15 +86,8 @@ func fieldPredicate(e expr) shared.TraceQLPredicate {
 	case "||":
 		return or(fieldPredicate(b.l), fieldPredicate(b.r))
 	}
-	op := b.op
-	a, aok := b.l.(*attrExpr)
-	s, sok := b.r.(*staticExpr)
-	if !aok || !sok {
-		a, aok = b.r.(*attrExpr)
-		s, sok = b.l.(*staticExpr)
-		op = mirror(op)
-	}
-	if !aok || !sok {
+	a, s, op := b.attributeLiteral()
+	if a == nil || s == nil {
 		return shared.TraceQLPredicate{}
 	}
 	if c := leafCondition(a.a, op, s.v); c != nil {
@@ -115,7 +108,7 @@ func leafCondition(a Attribute, op string, v Value) *shared.TraceQLCondition {
 	case a.Intrinsic == iDuration && v.K == KindDuration && op != "=~" && op != "!~":
 		return &shared.TraceQLCondition{Field: shared.TraceQLDuration, Op: op, Value: v.I}
 	case a.Intrinsic == iTraceID && op == "=" && v.K == KindString:
-		return &shared.TraceQLCondition{Field: shared.TraceQLTraceId, Op: op, Value: shared.NormalizeTraceId(v.S)}
+		return &shared.TraceQLCondition{Field: shared.TraceQLTraceId, Op: op, Value: v.S}
 	case a.Intrinsic != notIntrinsic:
 		return nil
 	case a.Scope == "resource" && a.Name == "service.name" && equality && v.K == KindString:

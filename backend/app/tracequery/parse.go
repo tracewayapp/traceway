@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/prometheus/prometheus/model/labels"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 )
 
 var spansetAggregates = map[string]bool{"count": true, "avg": true, "min": true, "max": true, "sum": true}
@@ -18,12 +19,6 @@ var metricsFunctions = map[string]bool{
 }
 
 var secondStageFunctions = map[string]bool{"topk": true, "bottomk": true}
-
-var structuralOps = map[string]bool{
-	">": true, ">>": true, "<": true, "<<": true, "~": true,
-	"!>": true, "!>>": true, "!<": true, "!<<": true, "!~": true,
-	"&>": true, "&>>": true, "&<": true, "&<<": true, "&~": true,
-}
 
 var comparisonOps = map[string]bool{"=": true, "!=": true, "<": true, "<=": true, ">": true, ">=": true, "=~": true, "!~": true}
 
@@ -274,7 +269,7 @@ func (p *parser) parseSpansetStructural() (spansetExpr, error) {
 	if err != nil {
 		return nil, err
 	}
-	for t := p.peek(); t.kind == tOp && structuralOps[t.text]; t = p.peek() {
+	for t := p.peek(); t.kind == tOp && reverseRelation[relationBase(t.text)] != ""; t = p.peek() {
 		p.next()
 		r, err := p.parseSpansetPrimary()
 		if err != nil {
@@ -357,6 +352,13 @@ func (p *parser) parseComparison() (expr, error) {
 		return nil, err
 	}
 	b := &binaryExpr{op: t.text, l: l, r: r}
+	// Normalize the literal once so SQL and the evaluator compare the same ID.
+	if t.is("=") || t.is("!=") {
+		a, v, _ := b.attributeLiteral()
+		if a != nil && a.a.Intrinsic == iTraceID && v != nil && v.v.K == KindString {
+			v.v.S = shared.NormalizeTraceId(v.v.S)
+		}
+	}
 	if t.text == "=~" || t.text == "!~" {
 		s, ok := r.(*staticExpr)
 		if !ok || s.v.K != KindString {
@@ -571,18 +573,9 @@ func (p *parser) parseAttributeList() ([]Attribute, error) {
 	}
 	var attrs []Attribute
 	for {
-		t := p.next()
-		var a Attribute
-		switch {
-		case t.kind == tAttr:
-			var err error
-			if a, err = p.attribute(t); err != nil {
-				return nil, err
-			}
-		case t.kind == tIdent && bareIntrinsics[t.text] != notIntrinsic:
-			a = Attribute{Name: t.text, Intrinsic: bareIntrinsics[t.text], Text: t.text}
-		default:
-			return nil, p.errorf(t, "expected an attribute")
+		a, err := p.parseAttributeArg()
+		if err != nil {
+			return nil, err
 		}
 		attrs = append(attrs, a)
 		if !p.peek().is(",") {

@@ -1,5 +1,6 @@
 import { api } from '$lib/api';
 import { projectsState } from '$lib/state/projects.svelte';
+import type { QueryLanguage } from '$lib/types/dashboard';
 import type { NotificationRuleConfig } from '$lib/types/notifications';
 
 export type SliKind = 'endpoint' | 'span' | 'task' | 'monitor' | 'metric' | 'session';
@@ -39,7 +40,7 @@ export interface MonitorSliConfig {
 }
 
 export interface QuerySliConfig {
-	type: 'promql' | 'logql' | 'traceql';
+	type: QueryLanguage;
 	query: string;
 	operator: MetricOperator;
 	threshold: number | null;

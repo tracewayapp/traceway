@@ -270,13 +270,7 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 	var results []MetricQueryResult
 	for _, q := range req.Queries {
 		if isQuerySource(q.Type) {
-			language := "PromQL"
-			switch q.Type {
-			case MetricSourceLogQL:
-				language = "LogQL"
-			case MetricSourceTraceQL:
-				language = "TraceQL"
-			}
+			var language string
 			spanCtx, span := traceway.StartSpan(queryCtx, "query "+q.Type)
 			var series map[string][]models.TimeSeriesPoint
 			var truncated bool
@@ -285,10 +279,13 @@ func executeMetricQuery(ctx *gin.Context, projectId uuid.UUID, req MetricQueryRe
 			var err error
 			switch q.Type {
 			case MetricSourceLogQL:
+				language = "LogQL"
 				series, truncated, status, problem, err = queryLogQLSeries(spanCtx, projectId, q, req)
 			case MetricSourceTraceQL:
+				language = "TraceQL"
 				series, truncated, status, problem, err = queryTraceQLSeries(spanCtx, projectId, q, req)
 			default:
+				language = "PromQL"
 				series, truncated, status, problem, err = queryPromQLSeries(spanCtx, projectId, q, req, promquery.Counters(registry))
 			}
 			span.End()

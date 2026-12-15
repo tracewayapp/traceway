@@ -1,6 +1,7 @@
 package tracequery
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"math"
@@ -283,18 +284,18 @@ func compare(op string, l, r Value, re *labels.FastRegexMatcher) bool {
 		case l.K == KindFloat && math.IsNaN(l.F), r.K == KindFloat && math.IsNaN(r.F):
 			return op == "!="
 		case l.K == KindFloat && r.K == KindFloat:
-			c = cmpFloat(l.F, r.F)
+			c = cmp.Compare(l.F, r.F)
 		case l.K == KindFloat:
 			c = -cmpIntFloat(r.I, l.F)
 		case r.K == KindFloat:
 			c = cmpIntFloat(l.I, r.F)
 		default:
-			c = cmpInt(l.I, r.I)
+			c = cmp.Compare(l.I, r.I)
 		}
 	case l.K != r.K:
 		return false
 	case l.K == KindString:
-		c = cmpString(l.S, r.S)
+		c = cmp.Compare(l.S, r.S)
 	case l.K == KindBool, l.K == KindStatus, l.K == KindSpanKind:
 		if op != "=" && op != "!=" {
 			return false
@@ -331,41 +332,20 @@ func cmpIntFloat(i int64, f float64) int {
 	if f < -1<<63 {
 		return 1
 	}
-	if cmp := cmpInt(i, int64(f)); cmp != 0 {
-		return cmp
+	if order := cmp.Compare(i, int64(f)); order != 0 {
+		return order
 	}
 	// Only the fractional part can differ now.
-	return cmpFloat(float64(i), f)
+	return cmp.Compare(float64(i), f)
 }
 
-func cmpInt(a, b int64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
+// Keep the mean finite even when the sum or the difference would overflow.
+func updateMean(mean, value float64, count int64) float64 {
+	n := float64(count)
+	if math.Signbit(value) != math.Signbit(mean) {
+		return mean - mean/n + value/n
 	}
-	return 0
-}
-
-func cmpFloat(a, b float64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
-}
-
-func cmpString(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
+	return mean + (value-mean)/n
 }
 
 // arithmetic applies + - * / % ^ to numbers. Two integers stay an integer except

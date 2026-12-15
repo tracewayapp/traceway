@@ -1,5 +1,5 @@
 import * as m from '$lib/paraglide/messages';
-import type { DashboardWidgetSource, TimeSeriesPoint } from '$lib/types/dashboard';
+import type { DashboardWidgetSource, QueryLanguage, TimeSeriesPoint } from '$lib/types/dashboard';
 
 export const PERCENTILE_AGGREGATIONS = ['p50', 'p75', 'p90', 'p95', 'p99'];
 export const GOOD_RATIO = 'good_ratio';
@@ -91,9 +91,36 @@ export function breakdownRows(
 		.slice(0, Math.max(1, limit));
 }
 
-/** Whether a source holds a query, PromQL over metrics, LogQL over logs or TraceQL over spans, instead of a metric name. */
-export function isQuerySource(source: DashboardWidgetSource | undefined): boolean {
-	return source?.type === 'promql' || source?.type === 'logql' || source?.type === 'traceql';
+const languageNames = {
+	promql: m.dashboards_source_promql,
+	logql: m.dashboards_source_logql,
+	traceql: m.dashboards_source_traceql
+} satisfies Record<QueryLanguage, () => string>;
+
+export function isQueryLanguage(type: unknown): type is QueryLanguage {
+	return typeof type === 'string' && Object.hasOwn(languageNames, type);
+}
+
+export function isQuerySource(
+	source: DashboardWidgetSource | undefined
+): source is DashboardWidgetSource & { type: QueryLanguage } {
+	return isQueryLanguage(source?.type);
+}
+
+export function queryLanguageName(type: QueryLanguage): string {
+	return languageNames[type]();
+}
+
+export function queryLabel(type: QueryLanguage): string {
+	return m.dashboards_widget_query_label({ language: queryLanguageName(type) });
+}
+
+export function metricSourceOptions(metricLabel: string) {
+	const languages = Object.keys(languageNames) as QueryLanguage[];
+	return [
+		{ value: 'metric' as const, label: metricLabel },
+		...languages.map((value) => ({ value, label: queryLanguageName(value) }))
+	];
 }
 
 /** Widgets that read a distribution's buckets per group, which a query result does not have. */

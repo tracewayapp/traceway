@@ -17,7 +17,9 @@
 		PERCENTILE_AGGREGATIONS,
 		dropsWrittenQuery,
 		isDistributionAggregation,
-		isQuerySource
+		isQuerySource,
+		metricSourceOptions,
+		queryLabel
 	} from '$lib/utils/metric-widgets';
 	import type {
 		DashboardWidget,
@@ -206,14 +208,7 @@
 		const first = validSources[0];
 		const displayTitle =
 			title.trim() ||
-			(isQuerySource(first)
-				? first?.label ||
-					(first?.type === 'logql'
-						? m.dashboards_widget_logql_default_title()
-						: first?.type === 'traceql'
-							? m.dashboards_widget_traceql_default_title()
-							: m.dashboards_widget_promql_default_title())
-				: first?.name) ||
+			(isQuerySource(first) ? first.label || queryLabel(first.type) : first?.name) ||
 			'';
 		const config: DashboardWidgetConfig = { sources: validSources };
 		if (unit) config.unit = unit;
@@ -496,7 +491,7 @@
 							role="radiogroup"
 							aria-label={m.dashboards_widget_source_type_aria()}
 						>
-							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: m.dashboards_source_promql() }, { value: 'logql', label: m.dashboards_source_logql() }, { value: 'traceql', label: m.dashboards_source_traceql() }] as option (option.value)}
+							{#each metricSourceOptions(m.dashboards_widget_source_metric()) as option (option.value)}
 								<button
 									type="button"
 									role="radio"
@@ -505,7 +500,7 @@
 									option.value
 										? 'bg-muted font-medium text-foreground'
 										: 'text-muted-foreground hover:text-foreground'}"
-									onclick={() => setSourceType(i, option.value as DashboardWidgetSource['type'])}
+									onclick={() => setSourceType(i, option.value)}
 								>
 									{option.label}
 								</button>
@@ -520,11 +515,7 @@
 							bind:value={sources[i].query}
 							rows="3"
 							spellcheck="false"
-							aria-label={logql
-								? m.dashboards_widget_logql_aria()
-								: traceql
-									? m.dashboards_widget_traceql_aria()
-									: m.dashboards_widget_promql_aria()}
+							aria-label={queryLabel(source.type)}
 							placeholder={logql
 								? 'sum by (detected_level) (count_over_time({service_name="api"} |= "timeout" [$__auto]))'
 								: traceql

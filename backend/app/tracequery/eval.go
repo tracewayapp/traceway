@@ -338,9 +338,9 @@ func evalScalar(ctx context.Context, e expr, set Spanset) Value {
 			return Int(int64(len(set.Spans)))
 		}
 		var result Value
-		var sum float64
+		var sum, mean float64
 		var integerSum big.Int
-		n := 0
+		var n int64
 		for _, span := range set.Spans {
 			if ctx.Err() != nil {
 				return nilValue
@@ -360,7 +360,11 @@ func evalScalar(ctx context.Context, e expr, set Spanset) Value {
 					result = v
 				}
 			default:
-				sum += v.float()
+				if e.fn == "avg" {
+					mean = updateMean(mean, v.float(), n)
+				} else {
+					sum += v.float()
+				}
 				if result.IsNil() {
 					result.K = v.K
 				} else if result.K != v.K {
@@ -385,7 +389,7 @@ func evalScalar(ctx context.Context, e expr, set Spanset) Value {
 			}
 			return Value{K: result.K, I: integerSum.Int64()}
 		case "avg":
-			return typedNumber(result.K, sum/float64(n))
+			return typedNumber(result.K, mean)
 		}
 		return result
 	case *staticExpr:
@@ -492,13 +496,19 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 	if len(r) == 0 || (len(l) == 0 && op[0] != '!') {
 		return nil
 	}
+	base := relationBase(op)
+	matched := relatedSpans(ctx, base, l, r, op[0] == '!')
+	if op[0] != '&' || len(matched) == 0 {
+		return matched
+	}
+	// The other endpoints are exactly the matches of the reverse relation.
+	return union(matched, relatedSpans(ctx, reverseRelation[base], matched, l, false))
+}
+
+func relatedSpans(ctx context.Context, base string, l, r []*Span, negate bool) []*Span {
 	inL := make(map[int]bool, len(l))
 	for _, s := range l {
 		inL[s.order] = true
-	}
-	base := op
-	if op[0] == '!' || op[0] == '&' {
-		base = op[1:]
 	}
 	var related func(*Span) bool
 	switch base {
@@ -538,55 +548,11 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if related(s) != (op[0] == '!') {
+		if related(s) != negate {
 			matched = append(matched, s)
 		}
 	}
-	if op[0] != '&' || len(matched) == 0 {
-		return matched
-	}
-	// The spans of l on the other end of a relation with a matched span.
-	inMatched := make(map[int]bool, len(matched))
-	for _, s := range matched {
-		inMatched[s.order] = true
-	}
-	var partner func(*Span) bool
-	switch base {
-	case ">":
-		parents := map[int]bool{}
-		for _, s := range matched {
-			parents[s.parent.order] = true
-		}
-		partner = func(c *Span) bool { return parents[c.order] }
-	case ">>":
-		partner = hasDescendant(ctx, matched)
-	case "<":
-		partner = func(c *Span) bool { return c.parent != nil && inMatched[c.parent.order] }
-	case "<<":
-		partner = hasAncestor(ctx, inMatched)
-	case "~":
-		siblings := map[string]int{}
-		for _, s := range matched {
-			siblings[s.ParentID]++
-		}
-		partner = func(c *Span) bool {
-			n := siblings[c.ParentID]
-			if inMatched[c.order] {
-				n--
-			}
-			return c.ParentID != "" && n > 0
-		}
-	}
-	var others []*Span
-	for _, c := range l {
-		if ctx.Err() != nil {
-			return nil
-		}
-		if partner(c) {
-			others = append(others, c)
-		}
-	}
-	return union(matched, others)
+	return matched
 }
 
 func hasDescendant(ctx context.Context, targets []*Span) func(*Span) bool {

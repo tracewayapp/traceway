@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/tracequery"
 )
@@ -68,10 +67,7 @@ func queryTraceQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryI
 			return nil, false, http.StatusInternalServerError, "", qerr
 		}
 	}
-	var series map[string][]models.TimeSeriesPoint
-	var seriesLabels map[string]labels.Labels
-	var problem string
-	series, seriesLabels, problem = widgetSeries(result.PromValue(), req.WholeRange)
+	series, seriesLabels, problem := widgetSeries(result.PromValue(), req.WholeRange)
 	if problem != "" {
 		return nil, false, http.StatusUnprocessableEntity, problem, nil
 	}

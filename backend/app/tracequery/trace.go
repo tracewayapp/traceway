@@ -2,6 +2,7 @@ package tracequery
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -20,8 +21,6 @@ type Span struct {
 	S        *tracepb.Span
 	ID       string
 	ParentID string
-	// Payload is the stored OTLP payload: a ResourceSpans holding this span.
-	Payload []byte
 
 	trace        *Trace
 	parent       *Span
@@ -104,7 +103,7 @@ func decodeSpan(row shared.TraceQLSpanRow) (*Span, error) {
 	}
 	scope := rs.ScopeSpans[0]
 	s := scope.Spans[0]
-	return &Span{Context: &rs, Scope: scope.Scope, S: s, ID: hex.EncodeToString(s.SpanId), ParentID: hex.EncodeToString(s.ParentSpanId), Payload: row.Payload}, nil
+	return &Span{Context: &rs, Scope: scope.Scope, S: s, ID: hex.EncodeToString(s.SpanId), ParentID: hex.EncodeToString(s.ParentSpanId)}, nil
 }
 
 // traceBuilder collects the rows of one trace, which arrive together, and keeps
@@ -153,19 +152,7 @@ func (b *traceBuilder) build(ctx context.Context, filters map[string]string) (*T
 		t.Spans = append(t.Spans, s)
 	}
 	slices.SortFunc(t.Spans, func(a, b *Span) int {
-		if a.Start() != b.Start() {
-			if a.Start() < b.Start() {
-				return -1
-			}
-			return 1
-		}
-		if a.ID < b.ID {
-			return -1
-		}
-		if a.ID > b.ID {
-			return 1
-		}
-		return 0
+		return cmp.Or(cmp.Compare(a.Start(), b.Start()), cmp.Compare(a.ID, b.ID))
 	})
 	byID := make(map[string]*Span, len(t.Spans))
 	for i, s := range t.Spans {

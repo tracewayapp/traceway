@@ -294,9 +294,8 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
 		return
 	}
-	text := strings.TrimSpace(query)
-	if text == "" {
-		if text, err = tracequery.FromTagSearch(strings.TrimSpace(tags.String()), time.Duration(minMs)*time.Millisecond, time.Duration(maxMs)*time.Millisecond); err != nil {
+	if query == "" {
+		if query, err = tracequery.FromTagSearch(strings.TrimSpace(tags.String()), time.Duration(minMs)*time.Millisecond, time.Duration(maxMs)*time.Millisecond); err != nil {
 			finishGRPC(c, grpcInvalidArgument, err.Error())
 			return
 		}
@@ -309,7 +308,7 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 	if perSet == 0 {
 		perSet = tracequery.DefaultSpansPerSet
 	}
-	traces, stats, err := runTempoSearch(c.Request.Context(), projectId, text, start, end, n, perSet)
+	traces, stats, err := runTempoSearch(c.Request.Context(), projectId, query, start, end, n, perSet)
 	if err != nil {
 		failGRPC(c, err)
 		return
@@ -317,7 +316,10 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 	writeTempoBatches(c, traces, stats, 0, encodeTraceSearchMetadata)
 }
 
-func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
+func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context)   { t.grpcMetrics(c, false) }
+func (t tempoAPIController) GRPCMetricsQueryInstant(c *gin.Context) { t.grpcMetrics(c, true) }
+
+func (t tempoAPIController) grpcMetrics(c *gin.Context, instantRPC bool) {
 	projectId, ok := lokiProject(c)
 	if !ok {
 		return
@@ -327,12 +329,16 @@ func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
 		failGRPCRead(c, err)
 		return
 	}
-	// QueryRangeRequest: query 1, start 2, end 3 and step 4 (nanoseconds),
-	// exemplars 16, maxSeries 17, instant 18.
+	// Both requests use query 1, start 2 and end 3. Only QueryRangeRequest
+	// takes step 4, exemplars 16, maxSeries 17 and the newer instant flag 18.
+	// An instant evaluation on the range RPC still returns TimeSeries.
 	var query string
 	var startNs, endNs, stepNs, exemplars, maxSeries uint64
-	var instant bool
+	instant := instantRPC
 	err = grpcFields(msg, func(num protowire.Number, typ protowire.Type, v uint64, b []byte) {
+		if instantRPC && num > 3 {
+			return
+		}
 		switch num {
 		case 1:
 			query = string(b)
@@ -369,52 +375,11 @@ func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
 		failGRPC(c, err)
 		return
 	}
-	writeTempoBatches(c, result.Series, result.Stats, result.Step, encodeTimeSeries)
-}
-
-func (t tempoAPIController) GRPCMetricsQueryInstant(c *gin.Context) {
-	projectId, ok := lokiProject(c)
-	if !ok {
-		return
+	if instantRPC {
+		writeTempoBatches(c, result.Series, result.Stats, 0, encodeInstantSeries)
+	} else {
+		writeTempoBatches(c, result.Series, result.Stats, result.Step, encodeTimeSeries)
 	}
-	msg, err := readGRPCMessage(c)
-	if err != nil {
-		failGRPCRead(c, err)
-		return
-	}
-	// QueryInstantRequest: query 1, start 2 and end 3 (nanoseconds).
-	var query string
-	var startNs, endNs uint64
-	err = grpcFields(msg, func(num protowire.Number, typ protowire.Type, v uint64, b []byte) {
-		switch num {
-		case 1:
-			query = string(b)
-		case 2:
-			startNs = v
-		case 3:
-			endNs = v
-		}
-	})
-	if err != nil {
-		finishGRPC(c, grpcInvalidArgument, err.Error())
-		return
-	}
-	if max(startNs, endNs) > math.MaxInt64 {
-		finishGRPC(c, grpcInvalidArgument, "timestamp outside nanosecond range")
-		return
-	}
-	start, end, err := grpcRange(unixNanos(startNs), unixNanos(endNs), tempoDefaultRange)
-	if err != nil {
-		finishGRPC(c, grpcInvalidArgument, err.Error())
-		return
-	}
-	result, err := runTempoMetrics(c.Request.Context(), projectId, query, start, end, 0, 0, 0, true)
-	if err != nil {
-		failGRPC(c, err)
-		return
-	}
-	// QueryInstantResponse: series 1 (InstantSeries: labels 1, value 2), metrics 2.
-	writeTempoBatches(c, result.Series, result.Stats, 0, encodeInstantSeries)
 }
 
 func encodeInstantSeries(s tracequery.Series) []byte {

@@ -22,10 +22,9 @@ var duckdbTraceQLDialect = shared.TraceQLDialect{
 		}
 		return "trace_key IN (" + shared.OtelPlaceholders(len(ids)) + ")", keys
 	},
-	StartNs:   "start_time_unix_nano",
-	Version:   "otlp",
-	Columns:   "trace_id, span_id, duration, otlp",
-	ProjectEq: "project_id = ?",
+	StartNs: "start_time_unix_nano",
+	Version: "otlp",
+	Columns: "trace_id, span_id, duration, otlp",
 }
 
 // StreamTraceQL hands the stored spans a TraceQL query reads to fn one at a time.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/tracequery"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -30,6 +31,20 @@ import (
 type tempoAPIController struct{}
 
 var TempoAPIController = tempoAPIController{}
+
+func registerTempoReads(tempo gin.IRoutes) {
+	tempo.GET("/echo", TempoAPIController.Echo)
+	tempo.GET("/status/buildinfo", TempoAPIController.BuildInfo)
+	tempo.GET("/search", TempoAPIController.Search)
+	tempo.GET("/search/tags", TempoAPIController.SearchTags)
+	tempo.GET("/v2/search/tags", TempoAPIController.SearchTagsV2)
+	tempo.GET("/search/tag/:name/values", TempoAPIController.TagValues)
+	tempo.GET("/v2/search/tag/:name/values", TempoAPIController.TagValuesV2)
+	tempo.GET("/traces/:traceId", TempoAPIController.TraceByID)
+	tempo.GET("/v2/traces/:traceId", TempoAPIController.TraceByIDV2)
+	tempo.GET("/metrics/query_range", TempoAPIController.MetricsQueryRange)
+	tempo.GET("/metrics/query", TempoAPIController.MetricsQuery)
+}
 
 // tempoCompatibleVersion is the Tempo release whose API this follows. Grafana
 // reads it from buildinfo to decide which features to offer.
@@ -204,7 +219,7 @@ func (t tempoAPIController) Search(c *gin.Context) {
 	if !ok {
 		return
 	}
-	text := strings.TrimSpace(c.Query("q"))
+	text := c.Query("q")
 	if text == "" {
 		var minDuration, maxDuration time.Duration
 		for name, target := range map[string]*time.Duration{"minDuration": &minDuration, "maxDuration": &maxDuration} {
@@ -236,7 +251,7 @@ func runTempoSearch(ctx context.Context, projectId uuid.UUID, text string, start
 	if err != nil {
 		return nil, tracequery.Stats{}, err
 	}
-	result, err := tracequery.Search(ctx, tracequery.SearchRequest{ProjectId: projectId, Query: q, Start: start, End: end, Limit: limit, SpansPerSet: spss})
+	result, err := tracequery.Search(ctx, tracequery.SearchRequest{ProjectId: projectId, Query: q, Start: start, End: end, Limit: limit})
 	if err != nil {
 		return nil, tracequery.Stats{}, err
 	}
@@ -309,20 +324,6 @@ func tempoAttributeKey(a tracequery.Attribute) string {
 	return a.Name
 }
 
-// tempoTagsQuery reads the optional q of the tag endpoints. Grafana sends the
-// filters being edited, which may not parse yet; such a query is ignored.
-func tempoTagsQuery(c *gin.Context) *tracequery.Query {
-	text := strings.TrimSpace(c.Query("q"))
-	if text == "" {
-		return nil
-	}
-	q, err := tracequery.Parse(text)
-	if err != nil {
-		return nil
-	}
-	return q
-}
-
 func (t tempoAPIController) tagsRequest(c *gin.Context) (tracequery.TagsRequest, bool) {
 	projectId, ok := lokiProject(c)
 	if !ok {
@@ -335,7 +336,16 @@ func (t tempoAPIController) tagsRequest(c *gin.Context) (tracequery.TagsRequest,
 	if end.Sub(start) > tracequery.MaxRange {
 		start = end.Add(-tracequery.MaxRange)
 	}
-	return tracequery.TagsRequest{ProjectId: projectId, Start: start, End: end, Query: tempoTagsQuery(c)}, true
+	req := tracequery.TagsRequest{ProjectId: projectId, Start: start, End: end}
+	if text := c.Query("q"); text != "" {
+		if len(text) > tracequery.MaxQueryLength {
+			tempoBadRequest(c, "the query exceeds %d bytes", tracequery.MaxQueryLength)
+			return tracequery.TagsRequest{}, false
+		}
+		// Grafana asks for suggestions while the filter is still being typed.
+		req.Query, _ = tracequery.Parse(text)
+	}
+	return req, true
 }
 
 func tempoScopes(c *gin.Context) ([]string, bool, bool) {
@@ -468,7 +478,7 @@ func (t tempoAPIController) TagValuesV2(c *gin.Context) {
 // tempoTraceId reads a trace id as Tempo does: hex, with leading zeros left out
 // at will.
 func tempoTraceId(raw string) (string, bool) {
-	id := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), "-", ""))
+	id := shared.NormalizeTraceId(raw)
 	if id == "" || len(id) > 32 {
 		return "", false
 	}
@@ -650,9 +660,9 @@ func (t tempoAPIController) metrics(c *gin.Context, instant bool) {
 	if !ok {
 		return
 	}
-	text := strings.TrimSpace(c.Query("q"))
+	text := c.Query("q")
 	if text == "" {
-		text = strings.TrimSpace(c.Query("query"))
+		text = c.Query("query")
 	}
 	if text == "" {
 		tempoBadRequest(c, "the q parameter is required")

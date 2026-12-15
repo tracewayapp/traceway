@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
@@ -213,6 +215,15 @@ func TestTempoGRPC(t *testing.T) {
 	if s, _ := status.FromError(err); s.Code() != codes.InvalidArgument || !strings.Contains(s.Message(), "parse error") {
 		t.Errorf("a bad query: %v", err)
 	}
+	msgs, err = call("MetricsQueryRange", tenant, appendUint(instant, 18, 1))
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("instant evaluation on range RPC: %d messages, %v", len(msgs), err)
+	}
+	samples := fields(t, fields(t, msgs[0])[1][0].([]byte))[2]
+	if len(samples) != 1 || fields(t, samples[0].([]byte))[1][0].(float64) != 20 {
+		t.Errorf("expected a single time series sample, got %v", samples)
+	}
+
 	_, err = call("Search", "", appendString(nil, 8, `{ }`))
 	if s, _ := status.FromError(err); s.Code() != codes.InvalidArgument || !strings.Contains(s.Message(), "X-Scope-OrgID") {
 		t.Errorf("without the tenant header: %v", err)
@@ -299,6 +310,50 @@ func TestTempoGRPC(t *testing.T) {
 		}
 		if len(seen) != len(rows) {
 			t.Fatalf("%s returned %d distinct results", method, len(seen))
+		}
+	}
+}
+
+func TestTempoReadOnly(t *testing.T) {
+	f := setupAgentFixture(t)
+	RegisterTempoGRPC(f.engine)
+	token := f.pat(t, models.ScopeRead)
+	if _, err := db.TelemetryDB.Exec("PRAGMA query_only = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range f.engine.Routes() {
+		switch {
+		case strings.HasPrefix(route.Path, "/api/tempo/"):
+			if route.Method != http.MethodGet {
+				t.Errorf("unexpected Tempo method %s %s", route.Method, route.Path)
+			}
+		case strings.HasPrefix(route.Path, "/tempopb."):
+			if route.Method != http.MethodPost {
+				t.Errorf("unexpected RPC method %s %s", route.Method, route.Path)
+			}
+			switch route.Path {
+			case tempoGRPCService + "Search", tempoGRPCService + "MetricsQueryRange", tempoGRPCService + "MetricsQueryInstant":
+			default:
+				t.Errorf("unexpected Tempo RPC %s", route.Path)
+			}
+		}
+	}
+	for _, path := range []string{
+		"/echo", "/status/buildinfo", "/search", "/search/tags", "/v2/search/tags",
+		"/search/tag/name/values", "/v2/search/tag/name/values", "/traces/1", "/v2/traces/1",
+		"/metrics/query_range", "/metrics/query",
+	} {
+		query := "{}"
+		if strings.HasPrefix(path, "/metrics/") {
+			query += " | count_over_time()"
+		}
+		want := http.StatusOK
+		if strings.Contains(path, "/traces/") {
+			want = http.StatusNotFound
+		}
+		status, body := tempoGet(t, f.engine, f.project.Id, path, url.Values{"q": {query}}, "Authorization", "Bearer "+token)
+		if status != want {
+			t.Errorf("%s: got %d %s, want %d", path, status, body, want)
 		}
 	}
 }

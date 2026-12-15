@@ -18,10 +18,9 @@ var sqliteTraceQLDialect = shared.TraceQLDialect{
 	Traces: func(_ uuid.UUID, ids []string) (string, []any) {
 		return "trace_id IN (" + shared.OtelPlaceholders(len(ids)) + ")", sqlitetypes.TraceQLIds(ids)
 	},
-	StartNs:   "CAST(start_time_unix_nano AS INTEGER)",
-	Version:   "otlp",
-	Columns:   "trace_id, span_id, duration, otlp",
-	ProjectEq: "project_id = ?",
+	StartNs: "CAST(start_time_unix_nano AS INTEGER)",
+	Version: "otlp",
+	Columns: "trace_id, span_id, duration, otlp",
 }
 
 // StreamTraceQL hands the stored spans a TraceQL query reads to fn one at a time.

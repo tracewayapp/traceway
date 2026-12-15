@@ -152,7 +152,7 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
 
-	startNs, endNs, afterNs := req.Start.UnixNano(), req.End.UnixNano(), readAfter.UnixNano()
+	endNs, afterNs := req.End.UnixNano(), readAfter.UnixNano()
 	stepNs := int64(req.Step)
 	bucketOf := func(ts int64) (int, bool) {
 		if ts <= afterNs || ts > endNs {
@@ -161,8 +161,8 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		if instant {
 			return 0, true
 		}
-		d := ts - startNs
-		k := -floorDiv(-d, stepNs)
+		// Buckets are open on the left and closed on the right.
+		k := (ts - afterNs - 1) / stepNs
 		return int(k), k < int64(points)
 	}
 
@@ -197,14 +197,7 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 			case "sum_over_time":
 				c.sum += v
 			case "avg_over_time":
-				// Neither the sum nor, for opposite signs, the difference
-				// is guaranteed to fit even when the mean is finite.
-				n := float64(c.count)
-				if math.Signbit(v) != math.Signbit(c.mean) {
-					c.mean = c.mean - c.mean/n + v/n
-				} else {
-					c.mean += (v - c.mean) / n
-				}
+				c.mean = updateMean(c.mean, v, c.count)
 			case "quantile_over_time":
 				c.values = append(c.values, v)
 			}
@@ -245,24 +238,19 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		WholeTraces: !req.Query.spanLocal(), Margin: traceMargin,
 	}
 	err := streamTraces(ctx, sel, &result.Stats, req.Query.filters, func(t *Trace) error {
-		var spans []*Span
+		// Each stage partitions or deduplicates its input, so a span can
+		// contribute to only one output set.
 		for _, set := range req.Query.Pipeline.eval(ctx, []Spanset{{Spans: t.Spans}}) {
-			spans = append(spans, set.Spans...)
-		}
-		seen := map[int]bool{}
-		for _, s := range spans {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if seen[s.order] {
-				continue
-			}
-			seen[s.order] = true
-			if err := observe(s); err != nil {
-				return err
+			for _, s := range set.Spans {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := observe(s); err != nil {
+					return err
+				}
 			}
 		}
-		return nil
+		return ctx.Err()
 	})
 	if err != nil {
 		return nil, err
@@ -367,14 +355,6 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 	thinExemplars(out, req.Exemplars)
 	result.Series = out
 	return result, nil
-}
-
-func floorDiv(a, b int64) int64 {
-	q := a / b
-	if (a%b != 0) && ((a < 0) != (b < 0)) {
-		q--
-	}
-	return q
 }
 
 // histogramBucket is the upper bound of the power-of-two bucket a value falls

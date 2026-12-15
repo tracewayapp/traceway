@@ -103,6 +103,16 @@ type binaryExpr struct {
 	re   *labels.FastRegexMatcher
 }
 
+func (b *binaryExpr) attributeLiteral() (*attrExpr, *staticExpr, string) {
+	left, right, op := b.l, b.r, b.op
+	if _, ok := left.(*staticExpr); ok {
+		left, right, op = right, left, mirror(op)
+	}
+	a, _ := left.(*attrExpr)
+	v, _ := right.(*staticExpr)
+	return a, v, op
+}
+
 type unaryExpr struct {
 	op string
 	e  expr
@@ -111,6 +121,15 @@ type unaryExpr struct {
 type staticExpr struct{ v Value }
 
 type attrExpr struct{ a Attribute }
+
+var reverseRelation = map[string]string{">": "<", "<": ">", ">>": "<<", "<<": ">>", "~": "~"}
+
+func relationBase(op string) string {
+	if op[0] == '!' || op[0] == '&' {
+		return op[1:]
+	}
+	return op
+}
 
 type spansetExpr interface{}
 

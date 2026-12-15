@@ -217,13 +217,6 @@ func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, erro
 				c.link = l
 				add(c.attribute(a))
 			}
-		case a.Scope == "" && a.Intrinsic == notIntrinsic:
-			if v, ok := findAttribute(s.S.GetAttributes(), a.Name); ok {
-				add(v)
-			}
-			if v, ok := s.resourceAttribute(a.Name); ok {
-				add(v)
-			}
 		default:
 			add(c.attribute(a))
 		}
@@ -239,23 +232,14 @@ func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, erro
 		if x.K != y.K {
 			return int(x.K) - int(y.K)
 		}
-		if x.K == KindBool || x.K == KindArray {
-			return cmp.Compare(x.key(), y.key())
-		}
-		if x.K == KindFloat {
+		switch x.K {
+		case KindFloat:
 			return cmp.Compare(x.F, y.F)
+		case KindInt, KindDuration, KindStatus, KindSpanKind:
+			return cmp.Compare(x.I, y.I)
+		default:
+			return cmp.Compare(x.Text(), y.Text())
 		}
-		return compareValues(x, y)
 	})
 	return out, nil
-}
-
-func compareValues(x, y Value) int {
-	if compare("<", x, y, nil) {
-		return -1
-	}
-	if compare(">", x, y, nil) {
-		return 1
-	}
-	return 0
 }

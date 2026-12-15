@@ -108,8 +108,6 @@ func (s *Stats) read(row shared.TraceQLSpanRow) error {
 	return nil
 }
 
-var errStop = errors.New("stop")
-
 // streamTraces reads the selected spans and hands them to fn a trace at a time.
 func streamTraces(ctx context.Context, sel shared.TraceQLSelect, stats *Stats, filters map[string]string, fn func(*Trace) error) error {
 	var b *traceBuilder
@@ -147,9 +145,6 @@ func streamTraces(ctx context.Context, sel shared.TraceQLSelect, stats *Stats, f
 	if err == nil {
 		err = flush()
 	}
-	if errors.Is(err, errStop) {
-		return nil
-	}
 	if err != nil {
 		return storageFailed(ctx, err)
 	}
@@ -159,11 +154,10 @@ func streamTraces(ctx context.Context, sel shared.TraceQLSelect, stats *Stats, f
 // SearchRequest asks for the traces with spans recorded from Start to End that
 // match a query.
 type SearchRequest struct {
-	ProjectId   uuid.UUID
-	Query       *Query
-	Start, End  time.Time
-	Limit       int
-	SpansPerSet int
+	ProjectId  uuid.UUID
+	Query      *Query
+	Start, End time.Time
+	Limit      int
 }
 
 // TraceMatch is a trace that matched, with the spansets the query selected.
@@ -302,18 +296,14 @@ func FindTrace(ctx context.Context, projectId uuid.UUID, traceId string, start, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
-	var found *Trace
+	errStop := errors.New("trace span limit reached")
 	partial := false
 	b := &traceBuilder{id: traceId}
-	n := 0
 	stats := &Stats{}
 	err := telemetry.OtelSpanRepository.StreamTraceQL(ctx, shared.TraceQLSelect{ProjectId: projectId, After: start, Until: end, TraceIds: []string{traceId}}, func(row shared.TraceQLSpanRow) error {
-		if _, ok := b.rows[row.SpanId]; !ok {
-			if n >= maxTraceSpans {
-				partial = true
-				return errStop
-			}
-			n++
+		if _, ok := b.rows[row.SpanId]; !ok && len(b.rows) >= maxTraceSpans {
+			partial = true
+			return errStop
 		}
 		b.add(row)
 		if b.bytes > maxTraceBytes {
@@ -327,7 +317,7 @@ func FindTrace(ctx context.Context, projectId uuid.UUID, traceId string, start, 
 	if len(b.rows) == 0 {
 		return nil, false, nil
 	}
-	found, err = b.build(ctx, nil)
+	found, err := b.build(ctx, nil)
 	if err != nil {
 		return nil, false, storageFailed(ctx, err)
 	}

@@ -125,7 +125,7 @@ A name with spaces or other characters goes in quotes: `span."my attribute"`. Co
 
 **Operators:** `=`, `!=`, `>`, `>=`, `<`, `<=`, `=~` and `!~` (a regular expression, which must match the whole value), `&&`, `||` and `!`, and arithmetic with `+`, `-`, `*`, `/`, `%` and `^`. `&&` and `||` have equal precedence and evaluate from left to right. Use parentheses to change the grouping.
 
-- A comparison with an attribute the span does not have is false, `!=` included. Test for presence with `span.x != nil` and absence with `span.x = nil`.
+- Test for an absent attribute with `span.x = nil` and for a present one with `span.x != nil`. Other comparisons with an absent attribute return false, including `span.x != "a"`.
 - Integers, floats and durations compare by value: `{ .http.response.status_code = 200 }` matches `200` whether it was sent as an integer or a float. A number never equals a string: `{ .http.response.status_code = "200" }` does not match an integer.
 - An array attribute matches when one of its elements does, and `!=` when none is equal.
 
@@ -230,7 +230,7 @@ Error rate per service:
 
 A search looks for traces from the end of the range backwards, five minutes at first and four times as far at each step, until no older candidate can displace the latest `limit` matches. Results are ordered by trace start time. The database narrows the read with the conditions of the query's first filter it can check itself: `name`, `status`, `kind`, `duration`, `trace:id`, `resource.service.name` and equality on a `span.` attribute. Every other condition, and every span, is then checked against the span as it was received. A trace is read whole, with its spans from 24 hours either side of the range, so structure, `rootName` and `traceDuration` see all of it.
 
-A metrics query reads every matching span in the range. When the query names only the span's own fields, and no tree operators, pipeline stages or trace intrinsics, only the matching spans are read; otherwise their traces are read whole.
+For a metrics query with a single filter that uses only fields available on each span, Traceway can read individual spans. This includes filtering by `trace:id`, which every span carries. The database supplies candidates and Traceway checks each one against the full filter. Queries that need information from other spans, such as a root name or the trace duration, read the whole trace within the same time margins.
 
 If an export retries a span, Traceway counts it once. Both metrics query plans choose the longest version within the same 24-hour margins before checking the time and filter for the winning span.
 

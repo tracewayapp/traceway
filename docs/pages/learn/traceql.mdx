@@ -9,7 +9,7 @@ Use a TraceQL metrics query to turn the current project's [spans](/learn/spans) 
 
 ## Chart request latency by route
 
-1. Open a [dashboard](/learn/dashboards#step-2-add-a-widget) and click **New Widget**.
+1. Open a [dashboard](/learn/dashboards#step-2-add-a-widget) and click **Add Metric Widget**.
 2. Choose **Line Chart** and switch the source from **Metric** to **TraceQL**.
 3. Enter this query to calculate the 95th percentile of server span durations for each HTTP route.
 
@@ -17,7 +17,7 @@ Use a TraceQL metrics query to turn the current project's [spans](/learn/spans) 
    { kind = server && span.http.route != nil } | quantile_over_time(duration, 0.95) by (span.http.route)
    ```
 
-4. Set the unit to seconds and click **New Widget**.
+4. Enter `s` in **Unit** and click **New Widget**.
 
 The filter inside braces picks the spans. The function after the pipe turns them into numbers. The final `by (...)` makes a separate line for each route. Leave it out to calculate a single percentile across all matching spans.
 
@@ -45,7 +45,7 @@ A widget requires a metrics function. A filter alone finds spans and cannot be c
 
 ## How chart intervals work
 
-Each point uses spans that started in the preceding chart interval. A five-minute point at 12:05 includes spans that started after 12:00 and up to and including 12:05. The last interval ends at the selected end time. Single Value and Gauge widgets show the latest sample.
+Each point uses spans that started in the preceding chart interval. A five-minute point at 12:05 includes spans that started after 12:00 and up to and including 12:05. The last interval ends at the selected end time. The first point can include spans from up to one interval before the selected start. The chart aligns timestamps with the other metric sources. Single Value and Gauge widgets show the latest sample.
 
 For a series with data, counts and rates show zero in empty intervals. Averages and percentiles leave gaps. If nothing matches anywhere in the range, the chart has no series. Durations are in seconds.
 

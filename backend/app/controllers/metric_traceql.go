@@ -44,7 +44,8 @@ func queryTraceQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryI
 		return nil, false, http.StatusUnprocessableEntity, "TraceQL: " + err.Error(), nil
 	}
 	treq := tracequery.MetricsRequest{ProjectId: projectId, Query: parsed.WithTagFilters(q.TagFilters), Start: req.From, End: req.To}
-	if !req.WholeRange {
+	instant := req.WholeRange || q.Instant
+	if !instant {
 		treq.Step = interval
 		// Samples look backwards, as LogQL's do: end at the requested time so the
 		// latest spans appear before the next aligned chart tick.
@@ -67,11 +68,11 @@ func queryTraceQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryI
 			return nil, false, http.StatusInternalServerError, "", qerr
 		}
 	}
-	series, seriesLabels, problem := widgetSeries(result.PromValue(), req.WholeRange)
+	series, seriesLabels, problem := widgetSeries(result.PromValue(), instant)
 	if problem != "" {
 		return nil, false, http.StatusUnprocessableEntity, problem, nil
 	}
-	if !req.WholeRange {
+	if !instant {
 		for _, points := range series {
 			for i := range points {
 				points[i].Timestamp = truncateUnix(points[i].Timestamp, interval)

@@ -164,7 +164,12 @@
 
 			const queries = sources.map((s: DashboardWidgetSource) =>
 				isQuerySource(s)
-					? { type: s.type, query: s.query ?? '', tagFilters: { ...scopeTagFilters } }
+					? {
+							type: s.type,
+							query: s.query ?? '',
+							...(s.type === 'traceql' && s.instant ? { instant: true } : {}),
+							tagFilters: { ...scopeTagFilters }
+						}
 					: {
 							name: s.name,
 							aggregation: s.aggregation || 'avg',
@@ -218,7 +223,7 @@
 				const complement = sources[idx]?.complement === true;
 				const multiple = Object.keys(result.series).length > 1;
 				for (const [key, points] of Object.entries(result.series)) {
-					// A PromQL or LogQL series is named by its labels, as Grafana's legend does.
+					// A query series is named by its labels, as Grafana's legend does.
 					const seriesLabel = written ? querySeriesLabel(key) : key;
 					let label = multiple ? `${baseName} (${seriesLabel})` : baseName;
 					if (written && !customLabel) label = seriesLabel || result.name;

@@ -200,6 +200,7 @@ type MetricQueryItem struct {
 	// Type MetricSourcePromQL, MetricSourceLogQL or MetricSourceTraceQL evaluates Query; any other
 	// reads the metric Name.
 	Type        string            `json:"type,omitempty"`
+	Instant     bool              `json:"instant,omitempty"` // A TraceQL source can request one sample even in a mixed panel.
 	Query       string            `json:"query,omitempty"`
 	Name        string            `json:"name"`
 	Aggregation string            `json:"aggregation"`

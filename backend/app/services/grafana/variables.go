@@ -60,7 +60,7 @@ func (d *grafanaDashboard) variables() dashboardVariables {
 	return v
 }
 
-var variableName = regexp.MustCompile(`^(?:\$(\w+)|\$\{(\w+)(?::regex)?\}|\[\[(\w+)\]\])$`)
+var variableName = regexp.MustCompile(`^(?:\$(\w+)|\$\{(\w+)(?::regex)?\}|\[\[(\w+)(?::regex)?\]\])$`)
 
 func referenceName(ref string) string {
 	match := variableName.FindStringSubmatch(ref)

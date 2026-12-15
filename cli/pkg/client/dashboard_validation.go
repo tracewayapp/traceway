@@ -81,6 +81,7 @@ func validateDashboard(raw json.RawMessage) error {
 				Aggregation string            `json:"aggregation"`
 				TagFilters  map[string]string `json:"tagFilters"`
 				GroupBy     string            `json:"groupBy"`
+				Instant     bool              `json:"instant"`
 				Complement  bool              `json:"complement"`
 			} `json:"sources"`
 		}

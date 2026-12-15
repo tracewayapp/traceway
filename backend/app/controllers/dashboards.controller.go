@@ -108,9 +108,10 @@ var metricOnlyWidgetTypes = map[string]bool{"rating_bar": true, "breakdown_table
 func validateWidgetConfig(widgetType string, raw json.RawMessage) string {
 	var cfg struct {
 		Sources []struct {
-			Type  string `json:"type"`
-			Name  string `json:"name"`
-			Query string `json:"query"`
+			Type    string `json:"type"`
+			Name    string `json:"name"`
+			Query   string `json:"query"`
+			Instant bool   `json:"instant"`
 		} `json:"sources"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {

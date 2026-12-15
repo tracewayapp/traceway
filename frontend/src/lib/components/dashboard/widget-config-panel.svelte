@@ -200,9 +200,10 @@
 					? ({
 							type: s.type,
 							query: s.query?.trim(),
+							...(s.type === 'traceql' && s.instant ? { instant: true } : {}),
 							...(s.complement ? { complement: true } : {})
 						} as DashboardWidgetSource)
-					: { ...rest, query: undefined };
+					: { ...rest, query: undefined, instant: undefined };
 				return label?.trim() ? { ...source, label: label.trim() } : source;
 			});
 		const first = validSources[0];
@@ -552,6 +553,18 @@
 							class="h-8 text-xs"
 						/>
 
+						{#if traceql}
+							<label class="flex items-center gap-2 text-xs text-muted-foreground">
+								<Checkbox
+									checked={source.instant === true}
+									onCheckedChange={(checked) => {
+										sources[i].instant = checked === true;
+									}}
+									aria-label={m.dashboards_widget_traceql_instant()}
+								/>
+								{m.dashboards_widget_traceql_instant()}
+							</label>
+						{/if}
 						{@render invertCheckbox(i)}
 					{:else}
 						<div class="flex items-center gap-2">

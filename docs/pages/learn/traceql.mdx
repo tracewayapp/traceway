@@ -23,6 +23,21 @@ The filter inside braces picks the spans. The function after the pipe turns them
 
 A widget requires a metrics function. A filter alone finds spans and cannot be charted. **Rating Bar** and **Breakdown Table** require named distribution metrics.
 
+## Read a query from left to right
+
+Start with `{} | count_over_time()` to check that the project has spans in the selected time range. Then narrow the question. For example, to find the five services with the most slow server spans in each interval, use
+
+```traceql
+{ kind = server && duration > 500ms }
+  | count_over_time() by (resource.service.name)
+  | topk(5)
+```
+
+- **Filter** with `{ ... }`. Both conditions here must hold on the same span. Write enum values like `server` and `error` without quotes. Quote text like `"checkout"`. Give a duration a unit, such as `500ms` or `2s`.
+- **Measure** with `| count_over_time()`. This counts matching spans, so a trace with two matching server spans contributes twice. Use `rate()` for spans per second.
+- **Group** with `by (resource.service.name)`. Use `span.http.route` instead for one line per route, or list both fields separated by a comma for each service and route pair.
+- **Rank** with `| topk(5)`. The five services can change from one interval to the next.
+
 ## More examples
 
 **Failed requests per second by service** uses server spans so that a failed database call inside a request does not count as another failed request.
@@ -45,7 +60,9 @@ A widget requires a metrics function. A filter alone finds spans and cannot be c
 
 ## How chart intervals work
 
-Each point uses spans that started in the preceding chart interval. A five-minute point at 12:05 includes spans that started after 12:00 and up to and including 12:05. The last interval ends at the selected end time. The first point can include spans from up to one interval before the selected start. The chart aligns timestamps with the other metric sources. Single Value and Gauge widgets show the latest sample.
+Each point uses spans that started in the preceding chart interval. A five-minute point at 12:05 includes spans that started after 12:00 and up to and including 12:05. The last interval ends at the selected end time. The first point can include spans from up to one interval before the selected start. The chart aligns timestamps with the other metric sources. By default, Single Value and Gauge widgets show the latest sample.
+
+For a **total over the selected range**, choose Single Value, enter `{ kind = server } | count_over_time()` and check **Calculate one value per series over the entire time range**. The query then calculates one point per series using span starts after the selected start and through the selected end. For example, with 15 requests in the first five minutes and 5 in the last five minutes, the total is **20**. With the box unchecked and a five-minute interval, the latest count is **5**. The same choice computes a percentile over all matching spans in the range. Leave off `by (...)` when you want a single number across services.
 
 For a series with data, counts and rates show zero in empty intervals. Averages and percentiles leave gaps. If nothing matches anywhere in the range, the chart has no series. Durations are in seconds.
 
@@ -89,7 +106,7 @@ Use `span.`, `resource.`, `instrumentation.`, `event.` or `link.` to name an att
 | `statusMessage`, `span:statusMessage` | string | The status description |
 | `kind`, `span:kind` | `server`, `client`, `producer`, `consumer`, `internal`, `unspecified` | The span kind |
 | `duration`, `span:duration` | duration | The span's duration |
-| `span:id`, `span:parentID` | string | Hex ids |
+| `span:id`, `span:parentID` | string | Hex IDs as shown in Traceway. A root has an empty parent ID |
 | `span:childCount`, `childCount` | int | The spans directly under it |
 | `nestedSetLeft`, `nestedSetRight`, `nestedSetParent` | int | The span's place in the trace tree: a depth-first walk from the root, children in the order they started, numbers each span on the way in (left) and on the way out (right), counting from 1. A span's descendants are numbered between its left and right; `nestedSetParent` is the parent's left, `-1` for a root |
 | `trace:id` | string | The trace's hex ID. Equality comparisons accept uppercase and dashed IDs |
@@ -116,6 +133,12 @@ Combine filters before the metrics function to measure related spans. In the tab
 | `A !> B`, `!>>`, `!<`, `!<<`, `!~` | Spans of B for which the relation does not hold |
 | `A &> B`, `&>>`, `&<`, `&<<`, `&~` | The spans on both ends of the relation |
 
+The position of `&&` changes the question. `{ kind = server && status = error }` selects failed server spans. `{ kind = server } && { status = error }` selects both sets of spans in traces that contain each, even if a client span failed and the server span succeeded. To count only server spans that have a failing descendant, use
+
+```traceql
+{ status = error } << { kind = server } | count_over_time()
+```
+
 The tree operators bind tighter than `&&` and `||`. Use parentheses to group, as in `({ kind = server } && { status = error }) > { name = "SELECT" }`.
 
 A pipeline can also filter sets of spans within a trace. For example, `{ kind = client } | count() > 10 | count_over_time()` counts client spans from traces with more than ten client spans. The per-trace comparison also accepts `avg`, `min`, `max` and `sum`. An intermediate `by(...)` partitions a trace before the comparison and `coalesce()` recombines those groups. Use tree operators for parent relationships. The `parent.` prefix is unsupported.
@@ -132,7 +155,15 @@ For a dashboard JSON file, use a source like this one.
 { "type": "traceql", "query": "{ kind = server } | count_over_time()" }
 ```
 
-[Import from Grafana](/learn/dashboards#importing-from-grafana) preserves supported TraceQL metrics queries from Tempo panels. Traceway evaluates them locally. It skips trace searches and builder queries with a warning. Traceway does not expose a Tempo data source.
+Set `"instant": true` on a TraceQL source for one value per series over the selected range. Other sources in the same widget keep their own intervals.
+
+### Try a Grafana import
+
+1. Save the [example Grafana dashboard JSON](/dashboards/traceql-grafana.json) or export a dashboard from Grafana in **Classic** JSON format.
+2. In Traceway, choose a project that receives server spans. Open **Dashboards**, press <kbd>Ctrl K</kbd> or <kbd>⌘K</kbd>, then select **Import from Grafana**. Load the file and click **Import Dashboard**.
+3. The example creates **Server spans** with a total for the selected range and a chart of p95 durations in seconds. If the total appears but the chart is empty, check a server span in [Spans](/learn/spans) for `http.route`. Try `{ kind = server } | quantile_over_time(duration, 0.95) by (name)` when the service only sends span names.
+
+Traceway runs the imported query on this project's stored spans. It makes no connection to Tempo. The importer keeps text queries in both **Instant** and **Range** mode. A custom Grafana step is replaced by the dashboard interval with a warning. Review [import warnings](/learn/dashboards#importing-from-grafana) for skipped searches, builder targets and unresolved dashboard variables. Use **Import JSON** for dashboards exported from Traceway.
 
 ## Query limits
 

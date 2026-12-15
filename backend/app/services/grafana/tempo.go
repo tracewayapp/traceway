@@ -12,15 +12,18 @@ import (
 // source. A search, or a query builder target, finds traces, which a widget
 // cannot draw.
 func (v dashboardVariables) convertTempoTarget(target grafanaTarget, panel string) (map[string]any, string) {
-	var query, queryType string
+	var query, queryType, mode string
 	if (len(target.QueryType) > 0 && json.Unmarshal(target.QueryType, &queryType) != nil) ||
 		(queryType != "" && queryType != "traceql") ||
 		(len(target.Query) > 0 && json.Unmarshal(target.Query, &query) != nil) {
 		return nil, fmt.Sprintf("Skipped a Tempo query of %s: only TraceQL queries written as text can be converted.", panel)
 	}
+	if (len(target.MetricsQueryType) > 0 && json.Unmarshal(target.MetricsQueryType, &mode) != nil) || (mode != "" && mode != "range" && mode != "instant") {
+		return nil, fmt.Sprintf("Skipped a Tempo query of %s: expected range or instant mode.", panel)
+	}
 	query = strings.TrimSpace(query)
 	if query == "" {
-		return nil, ""
+		return nil, fmt.Sprintf("Skipped a Tempo query of %s: no TraceQL text.", panel)
 	}
 	var pinned []string
 	var out strings.Builder
@@ -39,6 +42,9 @@ func (v dashboardVariables) convertTempoTarget(target grafanaTarget, panel strin
 		}
 		end := quotedEnd(query, i)
 		operand := query[i:end]
+		if len(operand) < 2 || operand[len(operand)-1] != operand[0] {
+			return nil, fmt.Sprintf("Skipped a Tempo query of %s: unterminated string.", panel)
+		}
 		if templateVariableRe.MatchString(operand) {
 			ref := operand[1 : len(operand)-1]
 			prefix := strings.TrimSpace(query[:i])
@@ -71,6 +77,9 @@ func (v dashboardVariables) convertTempoTarget(target grafanaTarget, panel strin
 		return nil, fmt.Sprintf("Skipped a Tempo query of %s: it searches traces, and a widget charts TraceQL metrics queries only.", panel)
 	}
 	source := map[string]any{"type": "traceql", "query": query}
+	if mode == "instant" {
+		source["instant"] = true
+	}
 	if label := strings.TrimSpace(target.LegendFormat); label != "" && label != "__auto" && !strings.Contains(label, "{{") {
 		source["label"] = label
 	}

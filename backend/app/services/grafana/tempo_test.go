@@ -52,7 +52,10 @@ func TestTempoVariableBounds(t *testing.T) {
 	if src == nil || !strings.Contains(src["query"].(string), "\"web\"") || !strings.Contains(w, "Fixed") {
 		t.Fatal(src, w)
 	}
-	for _, q := range []string{"{name = `$missing`} | rate()", "{name =~ \"$svc.*\"} | rate()", "{name = \"$big\" || name = \"$big\"} | rate()"} {
+	if src, w := v.convertTempoTarget(target("{name =~ `[[svc:regex]]`} | rate()"), "panel"); src == nil || src["query"] != `{name =~ "web"} | rate()` || !strings.Contains(w, "Fixed") {
+		t.Fatal(src, w)
+	}
+	for _, q := range []string{"{name = `$missing`} | rate()", "{name =~ `[[missing:regex]]`} | rate()", "{name = `[[svc:raw]]`} | rate()", "{name =~ \"$svc.*\"} | rate()", "{name = \"$big\" || name = \"$big\"} | rate()"} {
 		if src, w := v.convertTempoTarget(target(q), "panel"); src != nil || !strings.Contains(w, "Skipped") {
 			t.Fatal(q, w)
 		}
@@ -92,5 +95,23 @@ func TestConvertMixedTempoTargets(t *testing.T) {
 		if !hasWarningContaining(result.Warnings, want) {
 			t.Errorf("missing %s: %v", want, result.Warnings)
 		}
+	}
+}
+
+func TestTempoTargetModeAndMissingDatasource(t *testing.T) {
+	doc := `{"panels":[{"type":"timeseries","targets":[
+		{"queryType":"traceql","query":"{} | rate()"},
+		{"queryType":"traceql","query":"{} | rate()","metricsQueryType":"unknown"},
+		{"queryType":"traceql","query":"{} | rate()","metricsQueryType":{}},
+		{"queryType":"traceql","query":"{} | rate()","hide":true},
+		{"queryType":"traceql","datasource":{"type":"custom"},"query":"{} | rate()"}
+	]}]}`
+	result, err := Convert([]byte(doc))
+	if err != nil || len(result.Definition.Widgets) != 1 || len(result.Warnings) != 2 || !hasWarningContaining(result.Warnings, "expected range or instant") {
+		t.Fatalf("modes: %+v, %v", result, err)
+	}
+	sources := parseConfig(t, result.Definition.Widgets[0].Config).Sources
+	if len(sources) != 1 || sources[0].Type != "traceql" || sources[0].Query != "{} | rate()" {
+		t.Fatalf("sources: %+v", sources)
 	}
 }

@@ -144,3 +144,72 @@ func TestTraceQLSharedDashboardScopeAndLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestTraceQLGrafanaRoundTrip(t *testing.T) {
+	f := setupAgentFixture(t)
+	_, _, session := f.member(t, "tempo@example.com", "user")
+	scope := "?projectId=" + f.project.Id.String()
+	end := time.Now().UTC().Truncate(time.Minute)
+	var rows []models.OtelSpan
+	for i, service := range []string{"orders.api", "orders.api", "orders-api"} {
+		rows = append(rows, models.OtelSpan{Span: models.Span{
+			ProjectId: f.project.Id, TraceId: fmt.Sprintf("%032x", i+1), SpanId: "0000000000000001",
+			Name: "POST /orders", ServiceName: service, StartTime: end.Add(-time.Duration(1+5*i) * time.Minute),
+			SpanKind: int32(tracepb.Span_SPAN_KIND_SERVER), Duration: time.Second,
+		}})
+	}
+	if rejected, err := telemetry.OtelSpanRepository.InsertAsync(t.Context(), rows); err != nil || rejected != 0 {
+		t.Fatalf("insert: %v %v", rejected, err)
+	}
+	doc := json.RawMessage(`{
+		"kind":"Dashboard","spec":{
+			"title":"Requests",
+			"__inputs":[{"name":"DS_TEMPO","type":"datasource","pluginId":"tempo"}],
+			"templating":{"list":[{"type":"query","name":"svc","current":{"value":"orders.api"}}]},
+			"panels":[{"type":"timeseries","title":"Orders","datasource":{"uid":"${DS_TEMPO}"},"targets":[
+				{"queryType":"traceql","query":"{resource.service.name =~ \"$svc\"} | count_over_time()","metricsQueryType":"instant"},
+				{"queryType":"traceql","query":"{kind=server} | count_over_time()","metricsQueryType":"range","step":"15s"},
+				{"queryType":"traceql","query":"{kind=server}"}
+			]}]
+		}
+	}`)
+	rec := f.do(t, session, http.MethodPost, "/api/dashboards/import/grafana"+scope, map[string]any{"grafana": doc})
+	var imported struct {
+		Dashboard DashboardListItem
+		Warnings  []string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &imported); err != nil || rec.Code != http.StatusCreated || len(imported.Warnings) != 3 {
+		t.Fatalf("Grafana import: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do(t, session, http.MethodGet, "/api/dashboards/"+itoa(imported.Dashboard.Id)+"/export"+scope, nil)
+	var export models.DashboardExport
+	if err := json.Unmarshal(rec.Body.Bytes(), &export); err != nil || rec.Code != http.StatusOK || len(export.Widgets) != 1 {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body)
+	}
+	export.Name = "Reimported"
+	rec = f.do(t, session, http.MethodPost, "/api/dashboards/import"+scope, map[string]any{"data": export})
+	var reimport struct{ Dashboards []DashboardListItem }
+	if err := json.Unmarshal(rec.Body.Bytes(), &reimport); err != nil || rec.Code != http.StatusCreated || len(reimport.Dashboards) != 1 {
+		t.Fatalf("native import: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do(t, session, http.MethodGet, "/api/dashboards/"+itoa(reimport.Dashboards[0].Id)+scope, nil)
+	var saved struct{ Widgets []models.DashboardWidget }
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil || rec.Code != http.StatusOK || len(saved.Widgets) != 1 {
+		t.Fatalf("dashboard: %d %s", rec.Code, rec.Body)
+	}
+	view := services.DashboardEmbedView{From: end.Add(-15 * time.Minute), To: end}
+	req, err := embedWidgetQuery(saved.Widgets[0], view)
+	if err != nil || len(req.Queries) != 2 || !req.Queries[0].Instant || req.Queries[1].Instant {
+		t.Fatalf("saved sources: %+v, %v", req, err)
+	}
+	req.IntervalMinutes = 5
+	rec = f.do(t, session, http.MethodPost, "/api/metrics/query"+scope, req)
+	var res MetricQueryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || rec.Code != http.StatusOK || len(res.Results) != 2 {
+		t.Fatalf("query: %d %s", rec.Code, rec.Body)
+	}
+	total, intervals := res.Results[0].Series["__all__"], res.Results[1].Series["__all__"]
+	if len(total) != 1 || total[0].Value != 2 || len(intervals) != 4 || intervals[0].Value != 0 || intervals[1].Value != 1 || intervals[2].Value != 1 || intervals[3].Value != 1 {
+		t.Fatalf("instant and range results: %s", rec.Body)
+	}
+}

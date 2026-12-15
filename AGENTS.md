@@ -692,7 +692,7 @@ User preferences (`user_preference.controller.go`, `user_preferences` in the mai
 
 - `StreamTraceQL` on each telemetry backend reads candidate spans for one project. SQL can widen the read. The evaluator checks the typed OTLP payload in Go. Simple filters can read individual spans. Tree relations and trace-level fields need whole traces. Both plans select the longest retry within 24 hours either side of the range, breaking ties by version.
 - Apply instance and signed dashboard filters **before** building trace trees. Otherwise out-of-scope spans can affect root names, durations and relationships. Keep the series and point limits ahead of ranking and account for every quantile.
-- Each chart sample covers span starts in the preceding interval, open on the left and closed on the right. Durations are in seconds. The final interval ends at the requested end time.
+- Each chart sample covers span starts in the preceding interval, open on the left and closed on the right. Durations are in seconds. The final interval ends at the requested end time. A TraceQL source with `instant: true` (Grafana `metricsQueryType: "instant"`) measures the selected range once, independently of other sources. Use the original stored span and parent IDs for the tree since native OTLP exports shorten those IDs.
 
 **Dashboards & Templates**
 

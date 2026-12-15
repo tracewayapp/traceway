@@ -33,6 +33,8 @@ type grafanaDashboard struct {
 	}
 
 	Dashboard   *grafanaDashboard `json:"dashboard"`
+	Kind        string            `json:"kind"`
+	Spec        *grafanaDashboard `json:"spec"`
 	Title       string            `json:"title"`
 	Description string            `json:"description"`
 	Panels      []grafanaPanel    `json:"panels"`
@@ -57,11 +59,13 @@ type grafanaGridPos struct {
 type grafanaTarget struct {
 	Expr string `json:"expr"`
 	// Other Grafana plugins can use objects or numbers for Tempo's text fields.
-	Query        json.RawMessage `json:"query"`
-	QueryType    json.RawMessage `json:"queryType"`
-	Hide         bool            `json:"hide"`
-	LegendFormat string          `json:"legendFormat"`
-	Datasource   json.RawMessage `json:"datasource"`
+	Query            json.RawMessage `json:"query"`
+	QueryType        json.RawMessage `json:"queryType"`
+	MetricsQueryType json.RawMessage `json:"metricsQueryType"`
+	Step             json.RawMessage `json:"step"`
+	Hide             bool            `json:"hide"`
+	LegendFormat     string          `json:"legendFormat"`
+	Datasource       json.RawMessage `json:"datasource"`
 }
 
 var panelTypeMap = map[string]string{
@@ -105,6 +109,8 @@ func Convert(raw []byte) (*ConvertResult, error) {
 	root := &doc
 	if doc.Dashboard != nil {
 		root = doc.Dashboard
+	} else if doc.Kind == "Dashboard" && doc.Spec != nil {
+		root = doc.Spec
 	}
 
 	result := &ConvertResult{
@@ -119,7 +125,7 @@ func Convert(raw []byte) (*ConvertResult, error) {
 
 	panels := flattenPanels(root.Panels)
 	if len(panels) == 0 {
-		result.Warnings = append(result.Warnings, "The dashboard has no panels.")
+		result.Warnings = append(result.Warnings, "No panels found. Export the dashboard in Grafana’s Classic JSON format.")
 	}
 
 	vars := root.variables()
@@ -191,12 +197,16 @@ func convertPanel(panel grafanaPanel, vars dashboardVariables) (*models.Dashboar
 			continue
 		}
 		ds := vars.targetDatasource(target, panel.Datasource)
-		if ds == "tempo" {
+		if ds == "tempo" || ((ds == "" || ds == "mixed") && string(target.QueryType) == `"traceql"`) {
 			source, warning := vars.convertTempoTarget(target, panelLabel(panel))
 			if warning != "" {
 				warnings = append(warnings, warning)
 			}
 			if source != nil {
+				var step string
+				if source["instant"] != true && json.Unmarshal(target.Step, &step) == nil && strings.TrimSpace(step) != "" {
+					warnings = append(warnings, fmt.Sprintf("The TraceQL query in %s uses the dashboard interval instead of Grafana's step %q.", panelLabel(panel), step))
+				}
 				sources = append(sources, source)
 			}
 			continue
@@ -443,7 +453,7 @@ func sizeFromHeight(h int) string {
 
 // templateVariableRe finds a Grafana template variable ($var, ${var} or [[var]])
 // left in a matcher value once the dashboard's own variables are expanded.
-var templateVariableRe = regexp.MustCompile(`\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*\]\]`)
+var templateVariableRe = regexp.MustCompile(`\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*(?::[^\]]+)?\]\]`)
 
 func (v dashboardVariables) rewriteMatchers(expr string) (string, []string, []string) {
 	var out strings.Builder

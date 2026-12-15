@@ -101,6 +101,7 @@ export type QueryLanguage = 'promql' | 'logql' | 'traceql';
 export type DashboardWidgetSource = {
 	/** A 'promql', 'logql' or 'traceql' source evaluates `query`; a metric source reads `name` with `aggregation`. */
 	type: 'metric' | QueryLanguage;
+	instant?: boolean;
 	name: string;
 	aggregation: string;
 	query?: string;

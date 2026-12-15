@@ -1,11 +1,16 @@
 package notifications
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 func TestPushoverPriority(t *testing.T) {
@@ -64,5 +69,34 @@ func TestPushoverKeepsShortAlerts(t *testing.T) {
 	form := adapter.form(msg)
 	if form.Get("message") != msg.Body || form.Get("title") != msg.Subject {
 		t.Errorf("short alert changed: title %q, message %q", form.Get("title"), form.Get("message"))
+	}
+}
+
+func TestPushoverRejectionIsNotRetried(t *testing.T) {
+	respond := func(status int, body string) error {
+		transport := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		defer func() { http.DefaultTransport = transport }()
+		return (&PushoverAdapter{UserKey: "u", AppToken: "a"}).Send(context.Background(), Message{Subject: "s", Body: "b"})
+	}
+
+	var permanent *outbox.PermanentError
+	err := respond(http.StatusBadRequest, `{"status":0,"errors":["application token is invalid"]}`)
+	if !errors.As(err, &permanent) || err.Error() != "Pushover returned 400: application token is invalid" {
+		t.Errorf("error = %v, want a permanent rejection", err)
+	}
+
+	err = respond(http.StatusBadRequest, "<html>bad request</html>")
+	if !errors.As(err, &permanent) || err.Error() != "Pushover returned status 400" {
+		t.Errorf("error = %v, want a permanent %q", err, "Pushover returned status 400")
+	}
+
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
+		err := respond(status, `{"status":0,"errors":["try later"]}`)
+		if err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a retryable error", status, err)
+		}
 	}
 }

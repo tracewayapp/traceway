@@ -245,6 +245,7 @@ jobs:
           file: ./Dockerfile
           build-args: |
             NODE_VERSION=${{ steps.node.outputs.version }}
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/traceway:v${{ inputs.version }}
@@ -260,6 +261,7 @@ jobs:
           file: ./Dockerfile.minimal
           build-args: |
             NODE_VERSION=${{ steps.node.outputs.version }}
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/traceway:v${{ inputs.version }}-minimal

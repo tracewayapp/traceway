@@ -256,7 +256,7 @@ The search builder's service graph view requires Prometheus span metrics. Tracew
 
 A widget on a Traceway [dashboard](/learn/dashboards) can chart a TraceQL metrics query, next to metric, PromQL and LogQL sources.
 
-1. Open the widget editor, as in [Dashboards](/learn/dashboards#step-2-add-a-widget).
+1. Open a [dashboard](/learn/dashboards#step-2-add-a-widget) and click **Add Metric Widget**.
 2. Switch the source from **Metric** to **TraceQL**.
 3. Write a metrics query. A search query finds traces, which a widget cannot draw, so it is refused when you save it.
 4. Optional: give the source a **Label**. Without one, each series is named by its labels, as in Grafana.
@@ -268,7 +268,7 @@ In the dashboard's JSON, the source is:
 { "type": "traceql", "query": "{ kind = server } | quantile_over_time(duration, 0.95) by (span.http.route)" }
 ```
 
-Each point uses spans that started in the preceding chart interval. The last point includes spans through the selected end time. Single Value and Gauge widgets show the last interval sample.
+Each point uses spans that started in the preceding chart interval. The last point includes spans through the selected end time. The first point can include spans from up to one interval before the selected start. The chart aligns timestamps with the other metric sources. Single Value and Gauge widgets show the last interval sample.
 
 Widget legends distinguish an integer such as `#int:1` from the string `1`. An empty string appears as `#empty` and a missing value as `#nil`. A string that starts with `#` gets an extra `#` so it stays distinct.
 

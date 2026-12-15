@@ -307,3 +307,37 @@ func (s Series) testLabels() string {
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
 }
+
+func TestNativeSpanIdentity(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	project := uuid.New()
+	root := models.Span{ProjectId: project, TraceId: fmt.Sprintf("%032x", 1), SpanId: fmt.Sprintf("%032x", 2), Name: "root", StartTime: t0, Duration: time.Second}
+	child := root
+	child.Name, child.SpanId, child.ParentSpanId = "child", fmt.Sprintf("%032x", 3), root.SpanId
+	if rejected, err := telemetry.OtelSpanRepository.InsertAsync(t.Context(), []models.OtelSpan{{Span: root}, {Span: child}}); err != nil || rejected != 0 {
+		t.Fatalf("insert: %v %v", rejected, err)
+	}
+	for _, text := range []string{
+		fmt.Sprintf(`{span:id = %q} > {span:parentID = %q}`, root.SpanId, root.SpanId),
+		fmt.Sprintf(`{span.traceway.native.span_id = %q}`, child.SpanId),
+		fmt.Sprintf(`{span.traceway.native.parent_span_id = %q}`, root.SpanId),
+	} {
+		got := metrics(t, project, text+" | count_over_time() by (span:id)", t0.Add(-time.Second), t0.Add(time.Second), 0)
+		if want := fmt.Sprintf(`{span:id=%q} 1s=1`, child.SpanId); got != want {
+			t.Errorf("%s: got %s, want %s", text, got, want)
+		}
+	}
+}
+
+func TestTraceQLDoesNotExposeSymbolicationMetadata(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	p := uuid.New()
+	attrs := []*commonpb.KeyValue{str(shared.DebugIdsAttribute, "private")}
+	storeTrace(t, p, 1, t0, []testSpan{{name: "root", parent: -1, resource: attrs, attrs: attrs, events: []*tracepb.Span_Event{{Attributes: attrs}}}})
+	for _, text := range []string{`{} | compare({})`, `{} | count_over_time() by (span.traceway.debug_ids)`, `{event.traceway.debug_ids != nil} | count_over_time()`} {
+		got := metrics(t, p, text, t0.Add(-time.Second), t0.Add(time.Second), 0)
+		if strings.Contains(got, "private") || (strings.HasPrefix(text, "{event.") && got != "") {
+			t.Errorf("%s exposed symbolication metadata: %s", text, got)
+		}
+	}
+}

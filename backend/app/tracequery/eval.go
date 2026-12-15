@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
@@ -21,6 +22,9 @@ type evalContext struct {
 }
 
 func findAttribute(attrs []*commonpb.KeyValue, key string) (Value, bool) {
+	if key == shared.DebugIdsAttribute {
+		return nilValue, false
+	}
 	// Match the last value kept in the indexed span_attributes map.
 	for _, kv := range slices.Backward(attrs) {
 		if kv.Key == key {

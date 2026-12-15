@@ -60,11 +60,12 @@ type TraceQLSelect struct {
 // a retried span: the one with the longest duration, then the greatest Version,
 // is the one every other read shows.
 type TraceQLSpanRow struct {
-	TraceId  string
-	SpanId   string
-	Duration int64
-	Version  []byte
-	Payload  []byte
+	TraceId      string
+	SpanId       string
+	ParentSpanId string
+	Duration     int64
+	Version      []byte
+	Payload      []byte
 }
 
 // TraceQLDialect holds what differs between the backends. Every fragment uses ?

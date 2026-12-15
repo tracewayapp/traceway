@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/hex"
 	"fmt"
 	"slices"
 
@@ -102,7 +101,9 @@ func decodeSpan(row shared.TraceQLSpanRow) (*Span, error) {
 	}
 	scope := rs.ScopeSpans[0]
 	s := scope.Spans[0]
-	return &Span{Context: &rs, Scope: scope.Scope, S: s, ID: hex.EncodeToString(s.SpanId), ParentID: hex.EncodeToString(s.ParentSpanId)}, nil
+	// Synthesized OTLP payloads hash native span IDs to eight bytes. Use
+	// Traceway's original IDs for both query results and tree edges.
+	return &Span{Context: &rs, Scope: scope.Scope, S: s, ID: row.SpanId, ParentID: row.ParentSpanId}, nil
 }
 
 // traceBuilder collects the rows of one trace, which arrive together, and keeps

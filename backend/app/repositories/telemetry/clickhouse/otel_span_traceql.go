@@ -20,7 +20,7 @@ var clickhouseTraceQLDialect = shared.TraceQLDialect{
 	IsArray:   func(text string) string { return "startsWith(" + text + ", '[')" },
 	StartNs:   "start_time_unix_nano",
 	Version:   "span_version",
-	Columns:   "trace_id, span_id, duration, span_version, resource_pb, scope_pb, span_pb",
+	Columns:   "trace_id, span_id, parent_span_id, duration, span_version, resource_pb, scope_pb, span_pb",
 	Settings:  traceQLSettings,
 }
 
@@ -35,7 +35,7 @@ func (r *otelSpanRepository) StreamTraceQL(ctx context.Context, sel shared.Trace
 	for rows.Next() {
 		var row shared.TraceQLSpanRow
 		var version, resourcePB, scopePB, spanPB string
-		if err := rows.Scan(&row.TraceId, &row.SpanId, &row.Duration, &version, &resourcePB, &scopePB, &spanPB); err != nil {
+		if err := rows.Scan(&row.TraceId, &row.SpanId, &row.ParentSpanId, &row.Duration, &version, &resourcePB, &scopePB, &spanPB); err != nil {
 			return err
 		}
 		row.Version = []byte(version)

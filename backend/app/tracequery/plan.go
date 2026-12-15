@@ -10,9 +10,11 @@ import (
 // Span attributes whose stored copy differs from the payload, so SQL cannot
 // test them.
 var unstoredAttributes = map[string]bool{
-	shared.DebugIdsAttribute:  true,
-	shared.SessionIdAttribute: true,
-	"exception.stacktrace":    true,
+	shared.DebugIdsAttribute:         true,
+	shared.SessionIdAttribute:        true,
+	"exception.stacktrace":           true,
+	"traceway.native.span_id":        true,
+	"traceway.native.parent_span_id": true,
 }
 
 // predicate is a condition every span the query selects first must meet, for

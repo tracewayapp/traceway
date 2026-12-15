@@ -16,7 +16,7 @@ func StreamTraceQL(ctx context.Context, query string, args []any, fn func(shared
 	defer rows.Close()
 	for rows.Next() {
 		var row shared.TraceQLSpanRow
-		if err := rows.Scan(&row.TraceId, &row.SpanId, &row.Duration, &row.Payload); err != nil {
+		if err := rows.Scan(&row.TraceId, &row.SpanId, &row.ParentSpanId, &row.Duration, &row.Payload); err != nil {
 			return err
 		}
 		row.Version = row.Payload

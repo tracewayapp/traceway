@@ -96,7 +96,7 @@ func memoryTrace(trace int, spans []testSpan) *Trace {
 	for _, rs := range buildOTLP(trace, 1_700_000_000_000_000_000, spans) {
 		payload, _ := proto.Marshal(rs)
 		s := rs.ScopeSpans[0].Spans[0]
-		b.add(shared.TraceQLSpanRow{TraceId: b.id, SpanId: hex.EncodeToString(s.SpanId), Payload: payload})
+		b.add(shared.TraceQLSpanRow{TraceId: b.id, SpanId: hex.EncodeToString(s.SpanId), ParentSpanId: hex.EncodeToString(s.ParentSpanId), Payload: payload})
 	}
 	t, err := b.build(context.Background(), nil)
 	if err != nil {

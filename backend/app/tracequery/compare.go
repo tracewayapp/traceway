@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 )
 
@@ -106,6 +107,9 @@ func (c *comparison) observe(ctx context.Context, s *Span, k int) error {
 		for _, kv := range scope.attrs {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if kv.Key == shared.DebugIdsAttribute {
+				continue
 			}
 			key := scope.prefix + kv.Key
 			if !c.attributes[key] {

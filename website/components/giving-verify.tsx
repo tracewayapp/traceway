@@ -55,7 +55,9 @@ export function GivingVerify() {
       void confirm();
     }
 
-    void confirm();
+    queueMicrotask(() => {
+      if (attempt === 0) void confirm();
+    });
     window.addEventListener("hashchange", onHashChange);
     return () => {
       attempt++;
@@ -73,11 +75,7 @@ export function GivingVerify() {
 
   if (state.phase === "failed") {
     const message =
-      state.status === 404
-        ? "This link is not valid."
-        : state.status === 410
-          ? "This link has expired. Send your note again and we'll email you a new one."
-          : state.error;
+      state.status === 404 ? "This link is not valid." : state.error;
     return (
       <div className="text-center">
         <h1 className="text-3xl md:text-4xl">We couldn&apos;t confirm it.</h1>
@@ -85,7 +83,7 @@ export function GivingVerify() {
           {message}
         </p>
         <Link href="/giving" className="btn btn-accent mt-8 inline-flex">
-          Back to the form
+          Back to reviews
         </Link>
       </div>
     );

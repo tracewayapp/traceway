@@ -136,7 +136,7 @@ export default function PrivacyPolicy() {
           </p>
           <h3 id="reviews">Reviews and gift cards</h3>
           <p>
-            Until January 7, 2027, we thank people who review Traceway on{" "}
+            Until January 7, 2027, we thank invited reviewers on{" "}
             <Link href="/giving">/giving</Link> with a coffee gift card. When
             you send that form, we store your name, email address, your role
             and company if you give them, what you wrote, and whether you let

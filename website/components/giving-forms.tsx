@@ -1,21 +1,17 @@
 "use client";
 
+import { useState, useEffect, type FormEvent, type ReactNode } from "react";
+import Link from "next/link";
+import { Mail, MailCheck } from "lucide-react";
 import {
-  useState,
-  useSyncExternalStore,
-  type FormEvent,
-  type ReactNode,
-} from "react";
-import { MailCheck } from "lucide-react";
-import {
+  GIVING_ENDS,
   NAME_MAX,
   ROLE_MAX,
   TESTIMONIAL_MAX,
   TESTIMONIAL_MIN,
+  TESTIMONIAL_MIN_SENTENCES,
   postGiving,
-  prefillSnapshot,
-  serverPrefill,
-  subscribePrefill,
+  sentenceCount,
 } from "@/lib/giving";
 
 const inputClass =
@@ -112,8 +108,7 @@ function Sent({ email }: { email: string }) {
         >
           {email}
         </strong>
-        . Open it to confirm the address is yours: that&apos;s what gets you
-        the coffee.
+        . Confirm your address so we can review your note.
       </p>
       <ol
         className="mt-4 space-y-2 text-[14px] leading-relaxed"
@@ -124,7 +119,7 @@ function Sent({ email }: { email: string }) {
           works for 48 hours.
         </li>
         <li>2. We read your note.</li>
-        <li>3. Your coffee gift card arrives at the same address.</li>
+        <li>3. Your $5 gift card arrives at the same address.</li>
       </ol>
       <p className="mt-4 text-[13px]" style={{ color: "var(--fg-3)" }}>
         Nothing there? Look in spam or promotions. We can only send the coffee
@@ -139,13 +134,11 @@ function NameAndEmail({
   name,
   email,
   setName,
-  setEmail,
 }: {
   prefix: string;
   name: string;
   email: string;
   setName: (value: string) => void;
-  setEmail: (value: string) => void;
 }) {
   return (
     <>
@@ -162,14 +155,14 @@ function NameAndEmail({
           style={inputStyle}
         />
       </Field>
-      <Field id={`${prefix}-email`} label="Email">
+      <Field id={`${prefix}-email`} label="Invited email">
         <input
           id={`${prefix}-email`}
           type="email"
           required
           autoComplete="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          readOnly
           className={inputClass}
           style={inputStyle}
         />
@@ -196,18 +189,133 @@ function SubmitButton({
   );
 }
 
-export function TestimonialForm() {
-  // Name and email start from the link that brought the person here, until
-  // they type their own.
-  const prefill = useSyncExternalStore(
-    subscribePrefill,
-    prefillSnapshot,
-    serverPrefill,
+type Invite = { name: string; email: string };
+type Access =
+  | { phase: "public"; error?: string }
+  | { phase: "checking" }
+  | { phase: "invited"; invite: string; recipient: Invite };
+
+export function GivingReviews() {
+  const [access, setAccess] = useState<Access>({ phase: "public" });
+
+  useEffect(() => {
+    let generation = 0;
+    async function checkInvite() {
+      const current = ++generation;
+      const params = new URLSearchParams(location.hash.slice(1));
+      const invite = params.get("invite");
+      if (params.has("invite") || params.has("email") || params.has("name")) {
+        history.replaceState(
+          history.state,
+          "",
+          location.pathname + location.search,
+        );
+      }
+      if (!invite) {
+        setAccess({ phase: "public" });
+        return;
+      }
+
+      setAccess({ phase: "checking" });
+      const result = await postGiving<Invite>("invite", { invite });
+      if (current !== generation) return;
+      if (result.ok && result.data?.email) {
+        setAccess({ phase: "invited", invite, recipient: result.data });
+      } else {
+        setAccess({
+          phase: "public",
+          error:
+            result.ok || result.status === 404
+              ? "This invitation is invalid or has already been used."
+              : result.error,
+        });
+      }
+    }
+
+    // Only the active effect should take the fragment on initial mount.
+    queueMicrotask(() => {
+      if (generation === 0 && location.hash) void checkInvite();
+    });
+    window.addEventListener("hashchange", checkInvite);
+    return () => {
+      generation++;
+      window.removeEventListener("hashchange", checkInvite);
+    };
+  }, []);
+
+  if (access.phase === "checking") {
+    return (
+      <p role="status" className="text-center">
+        Checking your invitation…
+      </p>
+    );
+  }
+
+  return (
+    <>
+      {access.phase === "invited" ? (
+        <TestimonialForm
+          key={access.invite}
+          invite={access.invite}
+          recipient={access.recipient}
+        />
+      ) : (
+        <div className="rounded-[14px] p-6 md:p-8" style={formStyle}>
+          <h2 className="text-[24px] font-semibold" style={labelStyle}>
+            Reviews are now invite-only
+          </h2>
+          <div
+            className="mt-4 space-y-4 text-[16px] leading-relaxed"
+            style={{ color: "var(--fg-1)" }}
+          >
+            <p>
+              We offer one gift card per person. Bots broke that rule by
+              submitting fake reviews in bulk, so we’re sending personal
+              invitations to people who use Traceway.
+            </p>
+            <p>
+              We’ll send you a <strong>$5 gift card</strong> for an honest
+              review. We welcome criticism as much as praise.
+            </p>
+            <p>Want an invite? Just email Dusan and he’ll send you a link.</p>
+          </div>
+          <a
+            className="btn btn-accent mt-5 w-full justify-center"
+            href="mailto:dusan@tracewayapp.com?subject=Traceway%20review%20invitation"
+          >
+            <Mail className="size-4 shrink-0" aria-hidden />
+            dusan@tracewayapp.com
+          </a>
+          <FormError message={access.error ?? ""} />
+        </div>
+      )}
+      <p
+        className="mt-6 text-[13px] leading-relaxed"
+        style={{ color: "var(--fg-2)" }}
+      >
+        One $5 gift card per person, delivered by email through Tremendous. The
+        offer runs through {GIVING_ENDS}. We’ll only publish your review with
+        your permission and will disclose that you received a gift card.{" "}
+        <Link
+          href="/privacy-policy#reviews"
+          className="underline underline-offset-4"
+        >
+          Privacy Policy
+        </Link>
+      </p>
+    </>
   );
-  const [typedName, setName] = useState<string | null>(null);
-  const [typedEmail, setEmail] = useState<string | null>(null);
-  const name = typedName ?? prefill.name;
-  const email = typedEmail ?? prefill.email;
+}
+
+function TestimonialForm({
+  invite,
+  recipient,
+}: {
+  invite: string;
+  recipient: Invite;
+}) {
+  const [name, setName] = useState(recipient.name);
+  const email = recipient.email;
   const [role, setRole] = useState("");
   const [body, setBody] = useState("");
   const [publishConsent, setPublishConsent] = useState(false);
@@ -215,11 +323,21 @@ export function TestimonialForm() {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
 
+  const length = Array.from(body.trim()).length;
+  const sentences = sentenceCount(body);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (length < TESTIMONIAL_MIN || sentences < TESTIMONIAL_MIN_SENTENCES) {
+      setError(
+        `Please write at least ${TESTIMONIAL_MIN_SENTENCES} complete sentences and ${TESTIMONIAL_MIN} characters.`,
+      );
+      return;
+    }
     setSending(true);
     setError("");
     const result = await postGiving("testimonials", {
+      invite,
       name: name.trim(),
       email: email.trim(),
       role: role.trim(),
@@ -233,8 +351,6 @@ export function TestimonialForm() {
 
   if (sent) return <Sent email={email.trim()} />;
 
-  const length = body.trim().length;
-
   return (
     <form
       onSubmit={handleSubmit}
@@ -246,7 +362,6 @@ export function TestimonialForm() {
         name={name}
         email={email}
         setName={setName}
-        setEmail={setEmail}
       />
       <Field id="testimonial-role" label="Role and company" optional>
         <input
@@ -267,8 +382,9 @@ export function TestimonialForm() {
           className="mt-1 text-[13px] leading-relaxed"
           style={{ color: "var(--fg-2)" }}
         >
-          You could tell us what it helped you find or fix, what is missing or
-          gets in your way, and what you used before.
+          Write at least {TESTIMONIAL_MIN_SENTENCES} complete sentences (
+          {TESTIMONIAL_MIN} characters minimum). What did you use before? What
+          did Traceway help you fix? What could we improve?
         </p>
         <textarea
           id="testimonial-body"
@@ -277,9 +393,12 @@ export function TestimonialForm() {
           maxLength={TESTIMONIAL_MAX}
           rows={7}
           value={body}
-          onChange={(e) => setBody(e.target.value)}
+          onChange={(e) => {
+            setBody(e.target.value);
+            setError("");
+          }}
           aria-describedby="testimonial-hint testimonial-count"
-          placeholder="A few lines is plenty."
+          placeholder="We started using Traceway when…"
           className={`${inputClass} resize-y leading-relaxed`}
           style={inputStyle}
         />
@@ -288,14 +407,18 @@ export function TestimonialForm() {
           className="mt-1.5 text-right text-[12px] tabular-nums"
           style={{
             color:
-              length > 0 && length < TESTIMONIAL_MIN
+              length > 0 &&
+              (length < TESTIMONIAL_MIN ||
+                sentences < TESTIMONIAL_MIN_SENTENCES)
                 ? "var(--fg-1)"
-                : "var(--fg-3)",
+                : "var(--fg-2)",
             fontFamily: "var(--font-mono)",
           }}
         >
+          {Math.min(sentences, TESTIMONIAL_MIN_SENTENCES)} /{" "}
+          {TESTIMONIAL_MIN_SENTENCES} sentences ·{" "}
           {length < TESTIMONIAL_MIN
-            ? `${length} / at least ${TESTIMONIAL_MIN} characters`
+            ? `${length} / ${TESTIMONIAL_MIN} characters`
             : `${length} / ${TESTIMONIAL_MAX}`}
         </p>
       </Field>

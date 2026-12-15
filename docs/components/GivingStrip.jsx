@@ -108,7 +108,7 @@ export default function GivingStrip() {
         <span className="giving-strip-long">
           Tell us how Traceway is working for you.
         </span>{" "}
-        <span className="giving-strip-cta">Share your experience →</span>
+        <span className="giving-strip-cta">Request an invite →</span>
       </a>
     </>
   );

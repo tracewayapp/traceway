@@ -17,7 +17,9 @@
 		PERCENTILE_AGGREGATIONS,
 		dropsWrittenQuery,
 		isDistributionAggregation,
-		isQuerySource
+		isQuerySource,
+		metricSourceOptions,
+		queryLabel
 	} from '$lib/utils/metric-widgets';
 	import type {
 		DashboardWidget,
@@ -28,7 +30,7 @@
 
 	const CHART_TYPES = ['line_chart', 'area_chart', 'stacked_area'];
 
-	// A saved PromQL or LogQL source has no metric fields; the editor keeps them so that
+	// A saved query source has no metric fields; the editor keeps them so that
 	// switching a source back to a metric has something to bind to.
 	function editableSources(saved?: DashboardWidgetSource[]): DashboardWidgetSource[] {
 		if (!saved) return [{ type: 'metric', name: '', aggregation: 'avg' }];
@@ -198,20 +200,16 @@
 					? ({
 							type: s.type,
 							query: s.query?.trim(),
+							...(s.type === 'traceql' && s.instant ? { instant: true } : {}),
 							...(s.complement ? { complement: true } : {})
 						} as DashboardWidgetSource)
-					: { ...rest, query: undefined };
+					: { ...rest, query: undefined, instant: undefined };
 				return label?.trim() ? { ...source, label: label.trim() } : source;
 			});
 		const first = validSources[0];
 		const displayTitle =
 			title.trim() ||
-			(isQuerySource(first)
-				? first?.label ||
-					(first?.type === 'logql'
-						? m.dashboards_widget_logql_default_title()
-						: m.dashboards_widget_promql_default_title())
-				: first?.name) ||
+			(isQuerySource(first) ? first.label || queryLabel(first.type) : first?.name) ||
 			'';
 		const config: DashboardWidgetConfig = { sources: validSources };
 		if (unit) config.unit = unit;
@@ -304,7 +302,9 @@
 			</div>
 
 			<div>
-				<label class="text-sm font-medium">{m.dashboards_widget_type_label()}</label>
+				<label for="widget-type" class="text-sm font-medium"
+					>{m.dashboards_widget_type_label()}</label
+				>
 				<Select.Root
 					type="single"
 					value={widgetType}
@@ -312,7 +312,7 @@
 						if (v) handleTypeChange(v);
 					}}
 				>
-					<Select.Trigger>
+					<Select.Trigger id="widget-type">
 						{(
 							{
 								line_chart: m.dashboards_widget_type_line_chart(),
@@ -347,7 +347,9 @@
 
 			{#if CHART_TYPES.includes(widgetType)}
 				<div>
-					<label class="text-sm font-medium">{m.dashboards_widget_legend_label()}</label>
+					<label for="widget-legend" class="text-sm font-medium"
+						>{m.dashboards_widget_legend_label()}</label
+					>
 					<Select.Root
 						type="single"
 						value={legend}
@@ -355,7 +357,7 @@
 							if (v) legend = v as 'auto' | 'on' | 'off';
 						}}
 					>
-						<Select.Trigger>
+						<Select.Trigger id="widget-legend">
 							{(
 								{
 									auto: m.dashboards_widget_legend_auto(),
@@ -490,7 +492,7 @@
 							role="radiogroup"
 							aria-label={m.dashboards_widget_source_type_aria()}
 						>
-							{#each [{ value: 'metric', label: m.dashboards_widget_source_metric() }, { value: 'promql', label: m.dashboards_source_promql() }, { value: 'logql', label: m.dashboards_source_logql() }] as option (option.value)}
+							{#each metricSourceOptions() as option (option.value)}
 								<button
 									type="button"
 									role="radio"
@@ -499,7 +501,7 @@
 									option.value
 										? 'bg-muted font-medium text-foreground'
 										: 'text-muted-foreground hover:text-foreground'}"
-									onclick={() => setSourceType(i, option.value as DashboardWidgetSource['type'])}
+									onclick={() => setSourceType(i, option.value)}
 								>
 									{option.label}
 								</button>
@@ -509,16 +511,19 @@
 
 					{#if isQuerySource(source)}
 						{@const logql = source.type === 'logql'}
+						{@const traceql = source.type === 'traceql'}
 						<textarea
 							bind:value={sources[i].query}
 							rows="3"
 							spellcheck="false"
-							aria-label={logql
-								? m.dashboards_widget_logql_aria()
-								: m.dashboards_widget_promql_aria()}
+							aria-label={queryLabel(source.type)}
 							placeholder={logql
 								? 'sum by (detected_level) (count_over_time({service_name="api"} |= "timeout" [$__auto]))'
-								: 'histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))'}
+								: traceql
+									? m.dashboards_widget_traceql_example({
+											filter: '{ resource.service.name = "api" && kind = server }'
+										})
+									: 'histogram_quantile(0.95, sum by (http_route) (rate(http_server_request_duration[$__rate_interval])))'}
 							class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						></textarea>
 						<p class="text-xs text-muted-foreground">
@@ -528,6 +533,11 @@
 									escaped: 'k8s_namespace_name',
 									level: 'detected_level',
 									variables: '$__auto, $__interval, $__range'
+								})}
+							{:else if traceql}
+								{m.dashboards_widget_traceql_hint({
+									functions: 'rate(), count_over_time(), quantile_over_time(duration, .95)',
+									scoped: 'span.http.route, resource.service.name'
 								})}
 							{:else}
 								{m.dashboards_widget_promql_hint({
@@ -543,6 +553,18 @@
 							class="h-8 text-xs"
 						/>
 
+						{#if traceql}
+							<label class="flex items-center gap-2 text-xs text-muted-foreground">
+								<Checkbox
+									checked={source.instant === true}
+									onCheckedChange={(checked) => {
+										sources[i].instant = checked === true;
+									}}
+									aria-label={m.dashboards_widget_traceql_instant()}
+								/>
+								{m.dashboards_widget_traceql_instant()}
+							</label>
+						{/if}
 						{@render invertCheckbox(i)}
 					{:else}
 						<div class="flex items-center gap-2">

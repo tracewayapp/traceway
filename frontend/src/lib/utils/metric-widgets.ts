@@ -1,5 +1,5 @@
 import * as m from '$lib/paraglide/messages';
-import type { DashboardWidgetSource, TimeSeriesPoint } from '$lib/types/dashboard';
+import type { DashboardWidgetSource, QueryLanguage, TimeSeriesPoint } from '$lib/types/dashboard';
 
 export const PERCENTILE_AGGREGATIONS = ['p50', 'p75', 'p90', 'p95', 'p99'];
 export const GOOD_RATIO = 'good_ratio';
@@ -91,12 +91,31 @@ export function breakdownRows(
 		.slice(0, Math.max(1, limit));
 }
 
-/** Whether a source holds a query, PromQL over metrics or LogQL over logs, instead of a metric name. */
-export function isQuerySource(source: DashboardWidgetSource | undefined): boolean {
-	return source?.type === 'promql' || source?.type === 'logql';
+const languageNames = {
+	promql: m.dashboards_source_promql,
+	logql: m.dashboards_source_logql,
+	traceql: m.dashboards_source_traceql
+} satisfies Record<QueryLanguage, () => string>;
+
+export function isQuerySource(
+	source: DashboardWidgetSource | undefined
+): source is DashboardWidgetSource & { type: QueryLanguage } {
+	return !!source?.type && Object.hasOwn(languageNames, source.type);
 }
 
-/** Widgets that read a distribution's buckets per group, which a PromQL or LogQL result does not have. */
+export function queryLabel(type: QueryLanguage): string {
+	return m.dashboards_widget_query_label({ language: languageNames[type]() });
+}
+
+export function metricSourceOptions() {
+	const languages = Object.keys(languageNames) as QueryLanguage[];
+	return [
+		{ value: 'metric' as const, label: m.dashboards_widget_source_metric() },
+		...languages.map((value) => ({ value, label: languageNames[value]() }))
+	];
+}
+
+/** Widgets that read a distribution's buckets per group, which a query result does not have. */
 export const METRIC_ONLY_WIDGETS = ['rating_bar', 'breakdown_table'];
 
 /** Whether saving would lose a written query, because the widget takes metric sources only. */
@@ -107,7 +126,7 @@ export function dropsWrittenQuery(widgetType: string, sources: DashboardWidgetSo
 	);
 }
 
-/** The legend text of one series of a PromQL or LogQL result, as Grafana writes it: the metric name, then its other labels in braces. */
+/** The legend text of one series of a query result, as Grafana writes it: the metric name, then its other labels in braces. */
 export function querySeriesLabel(key: string): string {
 	if (key === '__all__') return '';
 	if (!key.startsWith('{') || !key.endsWith('}')) return key;

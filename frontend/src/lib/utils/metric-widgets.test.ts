@@ -31,6 +31,17 @@ describe('needsWholeRange', () => {
 		).toBe(false);
 	});
 
+	it('keeps interval samples for TraceQL single values and gauges', () => {
+		const source: DashboardWidgetSource = {
+			type: 'traceql',
+			name: '',
+			aggregation: '',
+			query: '{} | count_over_time()'
+		};
+		expect(needsWholeRange('single_value', [source])).toBe(false);
+		expect(needsWholeRange('gauge', [source])).toBe(false);
+	});
+
 	it('knows which aggregations need a distribution', () => {
 		expect(['p50', 'p99', 'good_ratio'].every(isDistributionAggregation)).toBe(true);
 		expect(['avg', 'count', 'rate', '', undefined].some(isDistributionAggregation)).toBe(false);
@@ -111,8 +122,13 @@ describe('dropsWrittenQuery', () => {
 		...s
 	});
 	const promql = source({ type: 'promql', query: 'sum(up)' });
-	it('flags a written PromQL or LogQL query in a metric-only widget', () => {
+	it('flags a written PromQL, LogQL or TraceQL query in a metric-only widget', () => {
 		expect(dropsWrittenQuery('rating_bar', [promql])).toBe(true);
+		expect(
+			dropsWrittenQuery('rating_bar', [
+				source({ type: 'traceql', query: '{ status = error } | rate()' })
+			])
+		).toBe(true);
 		expect(
 			dropsWrittenQuery('rating_bar', [
 				source({ type: 'logql', query: 'sum(count_over_time({service_name="api"}[5m]))' })

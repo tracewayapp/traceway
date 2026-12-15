@@ -46,9 +46,11 @@ The active tab's menu: **Rename Dashboard** (names are unique in the organizatio
 
 **As code**: every dashboard is one JSON document (`schemaVersion`, `name`, `widgets` in display order, each with `id`, `title`, `widgetType`, `config.sources`). Edit it in place, export it, or import a single dashboard or a whole organization bundle. The import API has an upsert mode that matches by name, so CI can keep dashboards in sync from files. Keep widget ids when editing so home page stars survive.
 
-**Grafana import** keeps supported Prometheus and Loki metric expressions as PromQL and LogQL widget sources. Check the warnings for saved selections fixed in place, dropped matchers, approximations and skipped panels. Verify names and data against this project. A query returning one number per slice can also power a metric SLO.
+**Grafana import** keeps supported Prometheus, Loki and Tempo metric queries as PromQL, LogQL and TraceQL widget sources. Check the warnings for saved selections fixed in place, dropped matchers, approximations and skipped panels. Verify names and data against this project. A PromQL or LogQL query returning one number per slice can also power a metric SLO.
 
 **LogQL** reads project logs. Use a numeric query in a widget, or connect Grafana to `/api/loki/<project id>` as a Loki data source with a read token as the Basic auth password. Docs: https://docs.tracewayapp.com/learn/logql
+
+**TraceQL** reads project spans in dashboard widgets. For example, `{ status = error } | rate() by (resource.service.name)` charts error spans per second for each service. The [TraceQL guide](https://docs.tracewayapp.com/learn/traceql) covers metrics queries and Grafana dashboard import.
 
 **PromQL**: a widget source can be a PromQL query instead of a metric and an aggregation, for ratios, sums across metrics and percentiles of distributions in one expression. Each project also answers the Prometheus HTTP API at `/api/prometheus/<project id>`, so Grafana can add it as a Prometheus data source with a read-only token as the Basic auth password. Docs: https://docs.tracewayapp.com/learn/promql
 

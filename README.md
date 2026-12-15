@@ -54,7 +54,7 @@ All of it. One MIT repo, no paid tier holding the good parts back.
 - **Span explorer**: filter every span by any attribute
 - **Endpoints**: P50/P95/P99, Apdex, impact score
 - **Metrics**: host, runtime, custom
-- **Dashboards**: templates, PromQL and LogQL, Grafana import, embeddable
+- **Dashboards**: templates, PromQL, LogQL and [TraceQL](https://docs.tracewayapp.com/learn/traceql), Grafana import, embeddable
 - **Exceptions**: grouped into ranked issues
 - **Symbolication**: source maps, dSYM, R8, Dart
 - **Mobile crashes**: native crashes, ANRs, app hangs

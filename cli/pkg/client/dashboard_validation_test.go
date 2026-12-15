@@ -34,6 +34,13 @@ func TestValidateDashboardImport(t *testing.T) {
 
 	promql := strings.Replace(valid, `{"type":"metric","name":"queue.depth","aggregation":"max"}`, `{"type":"promql","query":"sum(rate(http_server_requests[$__rate_interval]))"}`, 1)
 	logql := strings.Replace(valid, `{"type":"metric","name":"queue.depth","aggregation":"max"}`, `{"type":"logql","query":"sum(count_over_time({service_name=\"api\"}[$__auto]))"}`, 1)
+	traceql := strings.Replace(valid, `{"type":"metric","name":"queue.depth","aggregation":"max"}`, `{"type":"traceql","instant":true,"query":"{ status = error } | rate() by (resource.service.name)"}`, 1)
+	if err := ValidateDashboardImport(json.RawMessage(traceql), "create"); err != nil {
+		t.Fatalf("rejected a traceql source: %v", err)
+	}
+	if err := ValidateDashboardImport(json.RawMessage(strings.Replace(traceql, `"instant":true`, `"instant":"true"`, 1)), "create"); err == nil {
+		t.Fatal("accepted a non-boolean instant setting")
+	}
 	if err := ValidateDashboardImport(json.RawMessage(logql), "create"); err != nil {
 		t.Fatalf("rejected a logql source: %v", err)
 	}

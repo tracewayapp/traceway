@@ -95,6 +95,7 @@ func TestValidateMetricQuerySLI(t *testing.T) {
 		{"promql", "up offset -5m", false},
 		{"promql", "rate(up[$unknown])", false},
 		{"logql", "", false},
+		{"traceql", "{} | count_over_time()", false},
 		{"sql", "up", false},
 	} {
 		raw, _ := json.Marshal(map[string]any{"type": tc.source, "query": tc.query, "operator": "lt", "threshold": 2})

@@ -157,7 +157,15 @@ Open `http://localhost:8082`, log in, and hit your app to see traces appear. Ful
 
 ## Supported Integrations
 
-Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps are OpenTelemetry too, through a custom Traceway SDK that adds remote capture balancing: what each client collects is tuned from the dashboard, without a new build. Metrics can be read back with PromQL: every project answers the Prometheus HTTP API, so Grafana can use it as a Prometheus data source ([PromQL and Grafana](https://docs.tracewayapp.com/learn/promql)). Logs answer LogQL the same way: every project serves the Loki HTTP API, so Grafana can use it as a Loki data source ([LogQL and Grafana](https://docs.tracewayapp.com/learn/logql)).
+Traceway integrates with the tools you already use. Backends report over **OTLP/HTTP**, so any OpenTelemetry SDK works. Browser and mobile apps are OpenTelemetry too, through a custom Traceway SDK that adds remote capture balancing: what each client collects is tuned from the dashboard, without a new build.
+
+Grafana can query each project through three read-only data sources.
+
+| Data | Grafana data source | Query language |
+| --- | --- | --- |
+| Metrics | Prometheus | [PromQL](https://docs.tracewayapp.com/learn/promql) |
+| Logs | Loki | [LogQL](https://docs.tracewayapp.com/learn/logql) |
+| Traces | Tempo | [TraceQL](https://docs.tracewayapp.com/learn/traceql) |
 
 > View the full list in the [documentation](https://docs.tracewayapp.com/client). Missing a framework? [Open an issue](https://github.com/tracewayapp/traceway/issues) to request it.
 

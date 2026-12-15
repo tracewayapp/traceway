@@ -204,25 +204,33 @@ func mirror(op string) string {
 // matches checks a filter's condition on a span: on any of its events, or links,
 // when the condition reads them.
 func (f *filterExpr) matches(ctx context.Context, s *Span) bool {
+	return f.matchContext(ctx, evalContext{span: s}, true)
+}
+
+// A tag lookup can fix one event or link and still needs to check the other
+// scope. Only search projections need to remember the first matching pair.
+func (f *filterExpr) matchContext(ctx context.Context, c evalContext, remember bool) bool {
 	if f.cond == nil {
 		return true
 	}
-	c := evalContext{span: s}
+	s := c.span
 	check := func(candidate evalContext) bool {
 		v := candidate.eval(f.cond)
 		if v.K != KindBool || !v.B {
 			return false
 		}
-		if candidate.event != nil {
-			s.matchedEvent = candidate.event
-		}
-		if candidate.link != nil {
-			s.matchedLink = candidate.link
+		if remember {
+			if candidate.event != nil {
+				s.matchedEvent = candidate.event
+			}
+			if candidate.link != nil {
+				s.matchedLink = candidate.link
+			}
 		}
 		return true
 	}
 	withLinks := func(c evalContext) bool {
-		if !f.links || len(s.S.GetLinks()) == 0 {
+		if c.link != nil || !f.links || len(s.S.GetLinks()) == 0 {
 			return check(c)
 		}
 		for _, l := range s.S.GetLinks() {
@@ -236,7 +244,7 @@ func (f *filterExpr) matches(ctx context.Context, s *Span) bool {
 		}
 		return false
 	}
-	if !f.events || len(s.S.GetEvents()) == 0 {
+	if c.event != nil || !f.events || len(s.S.GetEvents()) == 0 {
 		return withLinks(c)
 	}
 	for _, e := range s.S.GetEvents() {
@@ -251,11 +259,20 @@ func (f *filterExpr) matches(ctx context.Context, s *Span) bool {
 	return false
 }
 
-// A Spanset holds the spans selected together within one trace.
+// Spanset is spans of one trace that a query selected together, with the
+// values of the by() stages that grouped them.
 type Spanset struct {
-	Spans []*Span
+	Spans  []*Span
+	Groups []GroupValue
 }
 
+type GroupValue struct {
+	Text  string
+	Value Value
+}
+
+// evalPipeline runs the pipeline over a trace's spans, returning the spansets
+// that came through every stage.
 func (p *Pipeline) eval(ctx context.Context, input []Spanset) []Spanset {
 	sets := input
 	for _, s := range p.stages {
@@ -273,7 +290,7 @@ func evalStage(ctx context.Context, s stage, sets []Spanset) []Spanset {
 	case *spansetStage:
 		for _, set := range sets {
 			if spans := evalSpanset(ctx, s.e, set); len(spans) > 0 {
-				out = append(out, Spanset{Spans: spans})
+				out = append(out, Spanset{Spans: spans, Groups: set.Groups})
 			}
 		}
 	case *scalarFilter:
@@ -296,7 +313,8 @@ func evalStage(ctx context.Context, s stage, sets []Spanset) []Spanset {
 				if !ok {
 					i = len(out)
 					index[k] = i
-					out = append(out, Spanset{})
+					groups := append(append([]GroupValue{}, set.Groups...), GroupValue{Text: s.text, Value: v})
+					out = append(out, Spanset{Groups: groups})
 				}
 				out[i].Spans = append(out[i].Spans, span)
 			}

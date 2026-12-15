@@ -1,86 +1,104 @@
 ---
-title: "TraceQL in dashboards"
-description: "Build dashboard widgets that calculate request counts, error rates and latency percentiles from stored spans."
+title: "TraceQL and Grafana"
+description: "Query Traceway traces with TraceQL: connect Grafana as a Tempo data source, search traces by their spans and turn spans into metrics."
 ---
 
-# TraceQL in dashboards
+# TraceQL and Grafana
 
-Use a TraceQL metrics query to turn the current project's [spans](/learn/spans) into a chart. Queries read the spans you already send through OpenTelemetry. Saving a widget stores its query and display settings. It never writes trace data.
+Use [TraceQL](https://grafana.com/docs/tempo/latest/traceql/) to search a project's [spans](/learn/spans) and calculate metrics from them. Grafana can query Traceway directly as a Tempo data source. You can also use TraceQL metrics in [dashboard widgets](#traceql-in-dashboard-widgets).
 
-## Chart request latency by route
+**TraceQL is read-only.** The Tempo endpoints cannot ingest, update or delete spans. Send traces through [OpenTelemetry](/client/otel) as usual. Grafana and Traceway read the same stored spans, so you only export them once.
 
-1. Open a [dashboard](/learn/dashboards#step-2-add-a-widget) and click **New Widget**.
-2. Choose **Line Chart** and switch the source from **Metric** to **TraceQL**.
-3. Enter this query to calculate the 95th percentile of server span durations for each HTTP route.
+## Connect Grafana
 
-   ```traceql
-   { kind = server && span.http.route != nil } | quantile_over_time(duration, 0.95) by (span.http.route)
+Each data source reads one project. Use a read-only token for an account that belongs to the project's organization.
+
+1. Find the project's ID with `traceway projects list` (see [CLI](/learn/cli#step-3-pick-a-project)).
+2. Create a [personal access token](/learn/cli-auth#personal-access-tokens). **Read only** is enough.
+3. In Grafana, open **Connections**, then **Data sources**, then **Add data source**, and pick **Tempo**.
+4. Set **URL** to your instance followed by `/api/tempo/` and the project ID:
+
+   ```
+   https://cloud.tracewayapp.com/api/tempo/1e5b3c0f-0e8e-4652-b917-dfe3ce55ed11
    ```
 
-4. Set the unit to seconds and click **New Widget**.
+   A self-hosted instance uses its own address, such as `https://traceway.mycompany.com/api/tempo/<project id>`. Grafana adds `/api/...` itself, so the URL ends with the project ID.
+5. Under **Authentication**, choose **Basic authentication**, enter any user name, and paste the token as the password. A custom HTTP header `Authorization` with the value `Bearer <token>` works as well.
+6. Leave **Streaming** off unless your Traceway instance has enabled gRPC. Streaming uses gRPC, which Grafana sends to the data source's host without the path, so it needs the project in a header: under **HTTP headers**, add `X-Scope-OrgID` with the project ID as its value. With Grafana 12.3, use Basic authentication for HTTPS. For a local HTTP connection, turn off Basic authentication and set the custom header `Authorization` to `Bearer <token>`. Grafana 12.3 selects TLS for gRPC when Basic authentication is enabled. See [streaming](#streaming) for what the network between Grafana and Traceway must allow.
+7. Click **Save & test**.
 
-The filter inside braces picks the spans. The function after the pipe turns them into numbers. The final `by (...)` makes a separate line for each route. Leave it out to calculate a single percentile across all matching spans.
+To jump from a log line to its trace, point the **Derived fields** of a [Loki data source](/learn/logql#connect-grafana) at this one with the `trace_id` label, or set **Trace to logs** here to the Loki data source of the same project.
 
-A widget requires a metrics function. A filter alone finds spans and cannot be charted. **Rating Bar** and **Breakdown Table** require named distribution metrics.
+## Query the API directly
 
-## More examples
+Traceway supports the [Tempo HTTP API](https://grafana.com/docs/tempo/latest/api_docs/) endpoints listed below. For example, this request finds traces with errors in the checkout service during the last hour.
 
-**Failed requests per second by service** uses server spans so that a failed database call inside a request does not count as another failed request.
-
-```traceql
-{ kind = server && status = error } | rate() by (resource.service.name)
+```bash
+curl -s -H "Authorization: Bearer $TRACEWAY_TOKEN" -G \
+  "https://cloud.tracewayapp.com/api/tempo/$PROJECT_ID/api/search" \
+  --data-urlencode 'q={ resource.service.name = "checkout" && status = error }' \
+  --data-urlencode "start=$(date -d '-1 hour' +%s)" \
+  --data-urlencode "end=$(date +%s)"
 ```
 
-**Slow database calls under the orders endpoint** counts descendant spans that ran for more than 200 ms.
-
-```traceql
-{ kind = server && span.http.route = "/orders" } >> { span.db.system = "postgresql" && duration > 200ms } | count_over_time()
-```
-
-**Requests with a timeout exception** counts each matching server span once, even when several of its events match.
-
-```traceql
-{ kind = server && event:name = "exception" && event.exception.message =~ ".*timeout.*" } | count_over_time()
-```
-
-## How chart intervals work
-
-Each point uses spans that started in the preceding chart interval. A five-minute point at 12:05 includes spans that started after 12:00 and up to and including 12:05. The last interval ends at the selected end time. Single Value and Gauge widgets show the latest sample.
-
-For a series with data, counts and rates show zero in empty intervals. Averages and percentiles leave gaps. If nothing matches anywhere in the range, the chart has no series. Durations are in seconds.
-
-## Metrics functions
-
-| Function | Value per series and step |
+| Endpoint | What it answers |
 | --- | --- |
-| `rate()` | Spans per second |
-| `count_over_time()` | Spans |
-| `min_over_time(attr)`, `max_over_time(attr)`, `avg_over_time(attr)`, `sum_over_time(attr)` | The attribute's smallest, largest, average or total value |
-| `quantile_over_time(attr, 0.5, 0.95, ...)` | One series per quantile, labelled `p` |
-| `histogram_over_time(attr)` | Spans per power-of-two bucket of the attribute, labelled `__bucket` with the bucket's upper bound |
-| `compare({ filter }, topN, start, end)` | Compares the spans the filter selects with the rest (see below) |
+| `/api/search` | The traces that match `q`, the latest first |
+| `/api/traces/<trace id>` | One trace as OTLP, under `batches` |
+| `/api/v2/traces/<trace id>` | One trace as OTLP, under `trace` |
+| `/api/v2/search/tags` | Attribute names by scope (`span`, `resource`, `event`, `link`, `instrumentation`) and the intrinsics |
+| `/api/v2/search/tag/<name>/values` | The values of one attribute or intrinsic, with their types |
+| `/api/search/tags`, `/api/search/tag/<name>/values` | The same without scopes and types, as older clients ask |
+| `/api/metrics/query_range` | A metrics query from `start` to `end` every `step` |
+| `/api/metrics/query` | A metrics query over the whole range from `start` to `end`, as one value per series |
+| `/api/echo`, `/api/status/buildinfo` | The checks Grafana makes; buildinfo names the Tempo version the API follows (2.8.0) |
 
-For example, `quantile_over_time(duration, 0.5, 0.95)` gives two series per group. Traceway sorts the observed values and interpolates between ranks. Functions that take a numeric attribute skip spans with missing or nonnumeric values.
+Use `GET` and append each path to `/api/tempo/<project id>`. The HTTP endpoints accept Unix seconds, integer nanoseconds or RFC 3339 timestamps.
 
-Append `| topk(5)` or `| bottomk(5)` to keep the five largest or smallest values at each point. Event and link attributes can filter spans but cannot serve as metric arguments or series labels.
+- **Search** takes `q`, `start` and `end` (default: the last hour), `limit` (default 20, at most 1,000 traces) and `spss`, the spans shown per spanset (default 3, at most 1,000). Without `q` it runs Tempo's older tag search: `tags` (logfmt, up to 1,024 entries over gRPC, such as `service.name=api http.route=/orders`), `minDuration` and `maxDuration`. String tags match a case-insensitive substring. Status, kind and numeric HTTP status codes match exactly. Duration bounds apply to the entire trace.
+- **A trace** is looked for over the last 30 days unless the request names `start` and `end`. In Grafana, turn on **Enable time range** under the data source's **TraceID query** settings to choose a different window of up to 721 hours. The answer is protobuf when the request accepts `application/protobuf`, as Grafana's does, and JSON otherwise. A trace with more than 100,000 spans is cut at that count, and the v2 answer says it is `PARTIAL`.
+- **Tag endpoints** take `start` and `end` (default: the last 6 hours), and `q`, a filter such as `{ resource.service.name = "api" }`, to list only what such spans hold. Suggestions come from a sample of up to 500 recent spans in each of eight time slices. Event and link filters limit suggestions to matching events and links on each span. Grafana sends the query being written. Traceway ignores incomplete syntax and rejects metrics queries and filters that require a whole trace.
+- **Metrics** take `q`, `start`, `end` and for a range query `step` (minimum 1 ms). The default step is a hundredth of the range rounded down to whole seconds, with a minimum of one second. `exemplars` sets how many exemplars the answer may hold (default 100, `0` for none): spans behind the samples, which Grafana shows as points you can open as traces. For a function of an attribute, the exemplar carries the largest observed attribute value in its original unit, with durations expressed in seconds. For counts and rates it carries the longest span’s duration in seconds.
 
-### Comparing groups
+### Streaming
 
-`{ kind = server } | compare({ status = error })` splits server spans into a selection (errors) and a baseline (all other server spans). For each attribute, it counts each value on each side per interval. The `__meta_type` label identifies the side or its total. Totals include spans with the attribute even when its value is an array.
+For self-hosted streaming, set `TEMPO_GRPC_ENABLED=true` and restart Traceway. This enables cleartext HTTP/2 alongside HTTP/1.1 on every listening port. Leave it unset to keep the default HTTP behavior. Search, metrics and dashboards all work without streaming.
 
-The optional second argument keeps the most frequent values per attribute and side over the whole range (default 10, maximum 1,000). Optional third and fourth arguments restrict the selection to span starts within a window in Unix nanoseconds. Traceway tracks up to 100 attributes and the first 100 distinct scalar values per attribute and side. This function groups and ranks its own results.
+Grafana calls the gRPC service `tempopb.StreamingQuerier` at the origin root. Traceway implements three read methods, `Search`, `MetricsQueryRange` and `MetricsQueryInstant`. They use HTTP POST for gRPC framing. Search times are Unix seconds. Metrics times and steps are nanoseconds.
 
-## Filters
+Every hop must support gRPC over HTTP/2. For HTTPS, terminate TLS at the proxy and forward cleartext HTTP/2 (h2c) to Traceway.
 
-Use `span.`, `resource.`, `instrumentation.`, `event.` or `link.` to name an attribute. A leading dot such as `.http.route` checks the span first and falls back to its resource. Quote names containing spaces, as in `span."my attribute"`. Conditions on events or links must match the same event or link on the span.
+- A self-hosted instance behind a reverse proxy needs the proxy to forward HTTP/2 to the backend for paths starting with `/tempopb.`: `grpc_pass grpc://traceway:8082;` in nginx, `reverse_proxy h2c://traceway:8082` in Caddy, `h2c` as the backend protocol in Traefik. Plain HTTP/1.1 forwarding breaks gRPC.
+- Traceway evaluates the query before sending results. Large results arrive in batches of complete traces or series. Each gRPC message can hold up to 4 MiB. If a single result is too large, request fewer spans or attributes. If streaming fails through your network, turn it off: every feature works without it.
 
-- Use `=`, `!=`, `>`, `>=`, `<` and `<=` for comparisons. Regular expressions (`=~` and `!~`) match the whole string.
-- Combine conditions with `&&`, `||` and `!`. Both binary operators have equal precedence and evaluate left to right. Use parentheses for clarity.
-- Test for absence with `span.x = nil` and presence with `span.x != nil`. Other comparisons with missing attributes are false.
-- Strings, numbers, booleans and durations retain their types. The number `200` and the string `"200"` are distinct. An array matches equality if any element matches.
-- Arithmetic supports `+`, `-`, `*`, `/`, `%` and `^`.
+Set `X-Scope-OrgID` to the project ID for gRPC. HTTP reads the project ID from the URL. Both use the `Authorization` header.
 
-### Built-in fields
+## Search queries
+
+A query selects **spansets**: spans of one trace that match together. A trace matches when at least one spanset comes through the whole query.
+
+### Spanset filters
+
+A filter in braces keeps the spans that meet its condition. `{ }` keeps every span.
+
+```traceql
+{ resource.service.name = "checkout" && span.http.response.status_code >= 500 }
+```
+
+**Attributes** are written with their scope:
+
+| Scope | Reads |
+| --- | --- |
+| `span.` | An attribute of the span: `span.http.route` |
+| `resource.` | An attribute of the span's resource: `resource.service.name`, `resource.k8s.pod.name` |
+| `event.` | An attribute of one of the span's events: `event.exception.message` |
+| `link.` | An attribute of one of the span's links |
+| `instrumentation.` | An attribute of the instrumentation scope |
+| `.` alone | The span's attribute, else its resource's: `.http.route` |
+
+A name with spaces or other characters goes in quotes: `span."my attribute"`. Conditions on `event.` or `link.` attributes hold for one event or link: `{ event:name = "exception" && event.exception.type = "TimeoutError" }` needs both on the same event.
+
+**Intrinsics** are fields every span has:
 
 | Intrinsic | Type | Meaning |
 | --- | --- | --- |
@@ -100,9 +118,15 @@ Use `span.`, `resource.`, `instrumentation.`, `event.` or `link.` to name an att
 | `link:traceID`, `link:spanID` | string | A link's target |
 | `instrumentation:name`, `instrumentation:version` | string | The instrumentation scope |
 
-### Relationships within a trace
+**Values** are strings in double quotes or backticks, integers, floats, booleans (`true`, `false`), durations (`300ms`, `1.5s`, `1h30m`, `1d`, `2w`, `1y`), the status and kind keywords above, and `nil`.
 
-Combine filters before the metrics function to measure related spans. In the table, A and B each stand for a filter.
+**Operators:** `=`, `!=`, `>`, `>=`, `<`, `<=`, `=~` and `!~` (a regular expression, which must match the whole value), `&&`, `||` and `!`, and arithmetic with `+`, `-`, `*`, `/`, `%` and `^`. `&&` and `||` have equal precedence and evaluate from left to right. Use parentheses to change the grouping.
+
+- Test for an absent attribute with `span.x = nil` and for a present one with `span.x != nil`. Other comparisons with an absent attribute return false, including `span.x != "a"`.
+- Integers, floats and durations compare by value: `{ .http.response.status_code = 200 }` matches `200` whether it was sent as an integer or a float. A number never equals a string: `{ .http.response.status_code = "200" }` does not match an integer.
+- An array attribute matches when one of its elements does, and `!=` when none is equal.
+
+### Combining spansets
 
 | Operator | Keeps |
 | --- | --- |
@@ -118,26 +142,134 @@ Combine filters before the metrics function to measure related spans. In the tab
 
 The tree operators bind tighter than `&&` and `||`. Use parentheses to group, as in `({ kind = server } && { status = error }) > { name = "SELECT" }`.
 
-A pipeline can also filter sets of spans within a trace. For example, `{ kind = client } | count() > 10 | count_over_time()` counts client spans from traces with more than ten client spans. The per-trace comparison also accepts `avg`, `min`, `max` and `sum`. An intermediate `by(...)` partitions a trace before the comparison and `coalesce()` recombines those groups. Use tree operators for parent relationships. The `parent.` prefix is unsupported.
+### Pipelines
 
-## Dashboard settings and import
+Stages after `|` act on each spanset:
 
-The instance filter selects `resource.service.name`. [Shared dashboard filters](/learn/dashboards#share-and-embed-a-dashboard) apply before Traceway builds the trace tree, so only matching spans contribute to the root, duration and relationships. Other filter keys require an exact string match on the span or resource. Conflicting values exclude the span. The viewer receives the chart data and labels. The saved query stays on the server.
+| Stage | Effect |
+| --- | --- |
+| `count() > 2`, `avg(duration) > 1s`, `min(...)`, `max(...)`, `sum(...)` | Keeps the spansets whose aggregate passes the comparison |
+| `by(resource.service.name)` | Splits each spanset by the value of an attribute or expression |
+| `{ ... }`, `A && B`, ... | Filters again, within each spanset |
+| `select(span.http.url, resource.k8s.pod.name)` | Shows these attributes on the spans of the search result |
+| `coalesce()` | Merges the spansets of a trace into one |
 
-Legends distinguish numbers such as `#int:1` from the string `1`. An empty string appears as `#empty`, a missing value as `#nil`, and a literal leading `#` is doubled.
+A parenthesized pipeline can be combined with other spansets: `({ kind = client } | count() > 10) && { status = error }`.
 
-For a dashboard JSON file, use a source like this one.
+For each returned span, the result includes attributes named in filters and `select()` when present. The `matched` count includes matches beyond the `spss` display limit.
 
-```json
-{ "type": "traceql", "query": "{ kind = server } | count_over_time()" }
+## Metrics queries
+
+A metrics query ends in a function that turns the selected spans into time series:
+
+| Function | Value per series and step |
+| --- | --- |
+| `rate()` | Spans per second |
+| `count_over_time()` | Spans |
+| `min_over_time(attr)`, `max_over_time(attr)`, `avg_over_time(attr)`, `sum_over_time(attr)` | The attribute's smallest, largest, average or total value |
+| `quantile_over_time(attr, 0.5, 0.95, ...)` | One series per quantile, labelled `p` |
+| `histogram_over_time(attr)` | Spans per power-of-two bucket of the attribute, labelled `__bucket` with the bucket's upper bound |
+| `compare({ filter }, topN, start, end)` | Compares the spans the filter selects with the rest (see below) |
+
+`by (attr, ...)` after the function makes one series per value, such as `{ status = error } | rate() by (resource.service.name)`. A query without `by` gives one series, named after its function. Durations are measured in seconds. Spans without a number for the attribute are left out. You can filter by event and link attributes, but cannot use them as metric arguments or grouping keys.
+
+A range query evaluates at `start` and every `step` after it through `end`. A sample at 12:05 with a five-minute step uses spans that started after 12:00 and up to and including 12:05. An instant query uses the same rule over the entire range. Quantiles are computed exactly from the spans, between their closest ranks, where Tempo estimates them from buckets.
+
+`| topk(5)` or `| bottomk(5)` after the function keeps, at each step, the five series with the highest or lowest values. `with (...)` hints at the end of a query are accepted and ignored.
+
+### compare()
+
+`compare()` shows what sets some spans apart: `{ resource.service.name = "checkout" } | compare({ status = error })` splits the spans of the checkout service into the **selection**, the errors, and the **baseline**, every other span. For each attribute of the span, its resource and its instrumentation scope, and for the intrinsics below, it counts per step the spans of each side that hold each value, labelled `__meta_type="selection"` or `"baseline"` and the attribute, such as `span.http.route="/pay"`. The series labelled `selection_total` and `baseline_total` count the spans of each side that hold the attribute at all, with the attribute's value `nil`. Grafana's Traces Drilldown draws them as the comparison view.
+
+Intrinsics are counted under their TraceQL names: `span:name`, `span:status`, `span:statusMessage`, `span:kind`, `instrumentation:name` and `instrumentation:version`. Ids, durations and trace-wide fields are not.
+
+The second argument keeps the values held by the most spans, over the whole range, per attribute and side (default 10, at most 1,000). The third and fourth, a start and an end in Unix nanoseconds, put into the selection only the selected spans that started after the start and up to the end. `compare()` takes no `by`, `topk` or `bottomk`. Traceway tracks the first 100 attributes it encounters. For each attribute on each side, it ranks only the first 100 distinct scalar values it encounters. Later values and arrays still contribute to the totals.
+
+## Examples
+
+Requests of a service that failed:
+
+```traceql
+{ resource.service.name = "checkout" && kind = server && status = error }
 ```
 
-[Import from Grafana](/learn/dashboards#importing-from-grafana) preserves supported TraceQL metrics queries from Tempo panels. Traceway evaluates them locally. It skips trace searches and builder queries with a warning. Traceway does not expose a Tempo data source.
+Slow database calls under a given endpoint:
 
-## Query limits
+```traceql
+{ span.http.route = "/orders" && kind = server } >> { span.db.system = "postgresql" && duration > 200ms }
+```
 
-Queries can cover up to 721 hours and contain up to 16 KiB of text. The execution limit is 30 seconds. If a widget reaches a limit, shorten the time range, filter by service or span name, or group by fewer attributes.
+Traces with more than 50 queries in one request, the N+1 pattern:
 
-Traceway checks up to 5 million spans per query. When a query needs whole traces, it reads related spans up to 24 hours either side of the range. Each trace is limited to 100,000 spans and 64 MiB of stored payloads. Retried spans count once.
+```traceql
+{ kind = server } > { span.db.system != nil } | count() > 50
+```
 
-Before ranking, the evaluator allows up to 10,000 series, 1 million points across all series and 32 MiB of grouping keys. Each quantile counts separately. The dashboard displays up to 200 series per query.
+Exceptions by message:
+
+```traceql
+{ event:name = "exception" && event.exception.message =~ ".*timeout.*" }
+```
+
+Error rate per service:
+
+```traceql
+{ status = error } | rate() by (resource.service.name)
+```
+
+95th percentile latency per route:
+
+```traceql
+{ kind = server } | quantile_over_time(duration, 0.95) by (span.http.route)
+```
+
+## How traces are read
+
+A search looks for traces from the end of the range backwards, five minutes at first and four times as far at each step, until no older candidate can displace the latest `limit` matches. Results are ordered by trace start time. The database narrows the read with the conditions of the query's first filter it can check itself: `name`, `status`, `kind`, `duration`, `trace:id`, `resource.service.name` and equality on a `span.` attribute. Every other condition, and every span, is then checked against the span as it was received. A trace is read whole, with its spans from 24 hours either side of the range, so structure, `rootName` and `traceDuration` see all of it.
+
+For a metrics query with a single filter that uses only fields available on each span, Traceway can read individual spans. This includes filtering by `trace:id`, which every span carries. The database supplies candidates and Traceway checks each one against the full filter. Queries that need information from other spans, such as a root name or the trace duration, read the whole trace within the same time margins.
+
+If an export retries a span, Traceway counts it once. Both metrics query plans choose the longest version within the same 24-hour margins before checking the time and filter for the winning span.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Query length | 16 KB |
+| Range of a search or metrics query | 721 hours |
+| Time per query | 30 seconds |
+| Time to write each gRPC message | 30 seconds |
+| Spans read per query | 5 million |
+| Traces per search | 1,000 |
+| Series per metrics query | 10,000, or a smaller positive `maxSeries` in a streaming range request |
+| Points per series | 11,000 |
+| Series × steps before ranking, including each quantile | 1 million |
+| Encoded metric grouping keys | 32 MiB |
+| Stored span payloads retained for one trace or a search result | 64 MiB |
+| Spans per trace returned | 100,000 |
+
+Search caps the number of results at 1,000. Trace lookups stop at 100,000 spans and the v2 endpoint marks the result as partial. If a query exceeds a processing limit, shorten the time range or add a filter on a field the database can check.
+
+The search builder's service graph view requires Prometheus span metrics. Traceway does not support that view or `parent.` attributes. Use [tree operators](#combining-spansets) to match parents and children.
+
+## TraceQL in dashboard widgets
+
+A widget on a Traceway [dashboard](/learn/dashboards) can chart a TraceQL metrics query, next to metric, PromQL and LogQL sources.
+
+1. Open the widget editor, as in [Dashboards](/learn/dashboards#step-2-add-a-widget).
+2. Switch the source from **Metric** to **TraceQL**.
+3. Write a metrics query. A search query finds traces, which a widget cannot draw, so it is refused when you save it.
+4. Optional: give the source a **Label**. Without one, each series is named by its labels, as in Grafana.
+5. Click **New Widget**.
+
+In the dashboard's JSON, the source is:
+
+```json
+{ "type": "traceql", "query": "{ kind = server } | quantile_over_time(duration, 0.95) by (span.http.route)" }
+```
+
+Each point uses spans that started in the preceding chart interval. The last point includes spans through the selected end time. Single Value and Gauge widgets show the last interval sample.
+
+Widget legends distinguish an integer such as `#int:1` from the string `1`. An empty string appears as `#empty` and a missing value as `#nil`. A string that starts with `#` gets an extra `#` so it stays distinct.
+
+The instance filter of the Dashboards page selects the spans of that service (`resource.service.name`), and [shared dashboard](/learn/dashboards#share-and-embed-a-dashboard) filters restrict the spans used to compute the trace tree, root and duration. The `server_name` filter names the service. Other keys must match a string attribute on the span or its resource. Conflicting values exclude the span. As for a PromQL widget, the query of a shared dashboard's TraceQL widget runs on the server and is never sent to the viewer. **Rating Bar** and **Breakdown Table** take metric sources only.

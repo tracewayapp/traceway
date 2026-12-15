@@ -137,3 +137,24 @@ func TestParsePorts(t *testing.T) {
 		}
 	}
 }
+
+func TestTempoStreamingOptIn(t *testing.T) {
+	for _, value := range []string{"", "false", "invalid", "true"} {
+		t.Setenv("TEMPO_GRPC_ENABLED", value)
+		embedded := &config.Cfg{}
+		applyEnvOverrides(embedded)
+		for _, cfg := range []*config.Cfg{config.LoadFromEnv(), embedded} {
+			r := gin.New()
+			protocols := configureTempoGRPC(r, cfg)
+			if value != "true" {
+				if protocols != nil || len(r.Routes()) != 0 {
+					t.Fatalf("TEMPO_GRPC_ENABLED=%q changed the default server", value)
+				}
+				continue
+			}
+			if protocols == nil || !protocols.HTTP1() || !protocols.UnencryptedHTTP2() || len(r.Routes()) != 3 {
+				t.Fatal("streaming requires HTTP/1.1, h2c and the three Tempo RPCs")
+			}
+		}
+	}
+}

@@ -43,17 +43,22 @@ func (p TraceQLPredicate) IsTrue() bool {
 
 // TraceQLSelect is what a TraceQL query reads. Its spans are those recorded from
 // After to Until that meet Where, and with WholeTraces every span of the traces
-// that hold one, recorded within Margin of the range.
+// that hold one, recorded within Margin of the range. With TraceIds it reads
+// every span of those traces within Margin of the range instead.
 //
 // The query checks every span again, so Where may keep more spans than the query
-// wants, never fewer. Rows come ordered by trace.
+// wants, never fewer. Rows come ordered by trace, or newest first with Newest.
 type TraceQLSelect struct {
-	ProjectId   uuid.UUID
-	After       time.Time
-	Until       time.Time
-	Where       TraceQLPredicate
-	WholeTraces bool
-	Margin      time.Duration
+	ProjectId     uuid.UUID
+	After         time.Time
+	Until         time.Time
+	Where         TraceQLPredicate
+	TraceIds      []string
+	WholeTraces   bool
+	Margin        time.Duration
+	Newest        bool
+	Limit         int
+	BeforeTraceID string
 }
 
 // TraceQLSpanRow is one stored version of a span. Version orders the versions of
@@ -76,7 +81,9 @@ type TraceQLDialect struct {
 	// placeholder: '' or NULL when the span lacks it.
 	Attribute string
 	// IsArray tests whether stored attribute text holds an array.
-	IsArray  func(text string) string
+	IsArray func(text string) string
+	// Traces restricts the rows to the traces, as a predicate.
+	Traces   func(project uuid.UUID, ids []string) (string, []any)
 	StartNs  string
 	Columns  string
 	Version  string
@@ -172,11 +179,17 @@ func (s TraceQLSelect) rangeClause(d TraceQLDialect, from, to time.Time) (string
 // SQL is the query that reads the selected spans, with dialect.Columns.
 func (s TraceQLSelect) SQL(d TraceQLDialect) (string, []any) {
 	where, args := s.rangeClause(d, s.After.Add(-s.Margin), s.Until.Add(s.Margin))
-	inner, innerArgs := s.matchingSQL(d)
-	where += " AND trace_id IN (SELECT trace_id FROM " + SpansTable + " WHERE " + inner + ")"
-	args = append(args, innerArgs...)
+	if len(s.TraceIds) > 0 {
+		traces, traceArgs := d.Traces(s.ProjectId, s.TraceIds)
+		where += " AND " + traces
+		args = append(args, traceArgs...)
+	} else if s.WholeTraces || s.Margin > 0 {
+		inner, innerArgs := s.matchingSQL(d)
+		where += " AND trace_id IN (SELECT trace_id FROM " + SpansTable + " WHERE " + inner + ")"
+		args = append(args, innerArgs...)
+	}
 	var query string
-	if s.WholeTraces {
+	if len(s.TraceIds) > 0 || s.WholeTraces {
 		query = "SELECT " + d.Columns + " FROM " + SpansTable + " WHERE " + where
 	} else {
 		// Choose the same retry as the whole-trace plan, including versions
@@ -191,7 +204,19 @@ func (s TraceQLSelect) SQL(d TraceQLDialect) (string, []any) {
 			args = append(args, s.After.UnixNano(), s.Until.UnixNano())
 		}
 	}
-	return query + " ORDER BY trace_id" + d.Settings, args
+	if s.Newest {
+		query += " ORDER BY " + d.StartNs + " DESC"
+	} else if len(s.TraceIds) == 1 {
+		// FindTrace may stop at the first new span past the cap. Keep every
+		// version of an admitted span together even when its start changed.
+		query += " ORDER BY span_id"
+	} else {
+		query += " ORDER BY trace_id"
+	}
+	if s.Limit > 0 {
+		query += " LIMIT " + strconv.Itoa(s.Limit)
+	}
+	return query + d.Settings, args
 }
 
 func (s TraceQLSelect) matchingSQL(d TraceQLDialect) (string, []any) {
@@ -202,4 +227,19 @@ func (s TraceQLSelect) matchingSQL(d TraceQLDialect) (string, []any) {
 		args = append(args, predArgs...)
 	}
 	return where, args
+}
+
+// Page on immutable trace IDs. A late span can change the latest timestamp
+// of a trace between reads, but cannot move that trace across this cursor.
+func (s TraceQLSelect) TraceIdsSQL(d TraceQLDialect) (string, []any) {
+	where, args := s.matchingSQL(d)
+	if s.BeforeTraceID != "" {
+		where += " AND trace_id < ?"
+		args = append(args, s.BeforeTraceID)
+	}
+	query := "SELECT DISTINCT trace_id FROM " + SpansTable + " WHERE " + where + " ORDER BY trace_id DESC"
+	if s.Limit > 0 {
+		query += " LIMIT " + strconv.Itoa(s.Limit)
+	}
+	return query + d.Settings, args
 }

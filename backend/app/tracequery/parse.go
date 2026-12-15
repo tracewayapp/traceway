@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
@@ -31,6 +32,7 @@ var staticKeywords = map[string]Value{
 type parser struct {
 	tokens []token
 	pos    int
+	query  string
 }
 
 // Parse parses a TraceQL query.
@@ -42,7 +44,7 @@ func Parse(query string) (*Query, error) {
 	if err != nil {
 		return nil, badData(err)
 	}
-	p := &parser{tokens: tokens}
+	p := &parser{tokens: tokens, query: query}
 	q, err := p.parseQuery()
 	if err != nil {
 		return nil, badData(err)
@@ -188,19 +190,23 @@ func (p *parser) parseStage(first bool) (stage, error) {
 		if err := p.expect("("); err != nil {
 			return nil, err
 		}
+		start := p.peek().pos
 		e, err := p.parseField()
 		if err != nil {
 			return nil, err
 		}
+		end := p.peek().pos
 		if err := p.expect(")"); err != nil {
 			return nil, err
 		}
-		return &groupStage{e: e}, nil
+		return &groupStage{e: e, text: "by(" + strings.TrimSpace(p.query[start:end]) + ")"}, nil
 	case t.isIdent("select"):
 		p.next()
-		// select() only affects trace display, so widgets need just the syntax check.
-		_, err := p.parseAttributeList()
-		return &selectStage{}, err
+		attrs, err := p.parseAttributeList()
+		if err != nil {
+			return nil, err
+		}
+		return &selectStage{attrs: attrs}, nil
 	case t.isIdent("coalesce"):
 		p.next()
 		if err := p.expect("("); err != nil {

@@ -103,7 +103,9 @@ func TestOtelSpanRepository_TraceQL(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		slices.Sort(out)
+		if !s.Newest {
+			slices.Sort(out)
+		}
 		return strings.Join(out, ",")
 	}
 
@@ -140,6 +142,28 @@ func TestOtelSpanRepository_TraceQL(t *testing.T) {
 	if got := names(whole); got != "GET /a,SELECT,late" {
 		t.Errorf("whole traces: %s", got)
 	}
+	byId := sel(shared.TraceQLPredicate{})
+	byId.TraceIds, byId.Margin = []string{fmt.Sprintf("%032x", 1), fmt.Sprintf("%032x", 3)}, 24*time.Hour
+	if got := names(byId); got != "GET /a,SELECT,job,late" {
+		t.Errorf("by id: %s", got)
+	}
+	byId.Margin = 0
+	if got := names(byId); got != "GET /a,SELECT,job" {
+		t.Errorf("by id without margin: %s", got)
+	}
+	newest := sel(shared.TraceQLPredicate{})
+	newest.Newest, newest.Limit = true, 2
+	if got := names(newest); got != "job,GET /b" {
+		t.Errorf("newest: %s", got)
+	}
+
+	ids, err := OtelSpanRepository.TraceQLTraceIds(ctx, sel(leaf(shared.TraceQLKind, "", "!=", int64(5))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(ids, ","); got != fmt.Sprintf("%032x,%032x", 2, 1) {
+		t.Errorf("trace ids in descending order: %s", got)
+	}
 	retry := rows[1]
 	retry.OTLP = proto.CloneOf(retry.OTLP)
 	retry.OTLP.Status = nil
@@ -149,8 +173,12 @@ func TestOtelSpanRepository_TraceQL(t *testing.T) {
 	if _, err := OtelSpanRepository.InsertAsync(ctx, []models.OtelSpan{retry}); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(sel(leaf(shared.TraceQLStatus, "", "=", int64(2)))); got != "" {
-		t.Errorf("obsolete retry matched: %q", got)
+	for _, newest := range []bool{false, true} {
+		selected := sel(leaf(shared.TraceQLStatus, "", "=", int64(2)))
+		selected.Newest = newest
+		if got := names(selected); got != "" {
+			t.Errorf("obsolete retry matched: %q", got)
+		}
 	}
 	moved := rows[0]
 	moved.OTLP = proto.CloneOf(moved.OTLP)
@@ -174,7 +202,32 @@ func TestOtelSpanRepository_TraceQL(t *testing.T) {
 	exact := sel(shared.TraceQLPredicate{})
 	exact.After = base.Add(time.Nanosecond)
 	exact.Until = base.Add(time.Second - time.Nanosecond)
-	if got := names(exact); got != "" {
-		t.Fatalf("subsecond bounds: %s", got)
+	if ids, err := OtelSpanRepository.TraceQLTraceIds(ctx, exact); err != nil || len(ids) > 0 {
+		t.Fatalf("subsecond bounds: %v %v", ids, err)
+	}
+
+	page := sel(shared.TraceQLPredicate{})
+	page.Limit = 1
+	ids, err = OtelSpanRepository.TraceQLTraceIds(ctx, page)
+	if err != nil || len(ids) != 1 || ids[0] != rows[3].TraceId {
+		t.Fatalf("first page: %v %v", ids, err)
+	}
+	page.BeforeTraceID = ids[0]
+	// A delayed span makes the oldest trace the newest by span time.
+	late := rows[4]
+	late.OTLP = proto.CloneOf(late.OTLP)
+	late.StartTime = base.Add(6 * time.Minute)
+	late.RecordedAt = late.StartTime
+	late.OTLP.StartTimeUnixNano = uint64(late.StartTime.UnixNano())
+	late.OTLP.EndTimeUnixNano = uint64(late.StartTime.Add(late.Duration).UnixNano())
+	if _, err := OtelSpanRepository.InsertAsync(ctx, []models.OtelSpan{late}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{rows[2].TraceId, rows[0].TraceId} {
+		ids, err = OtelSpanRepository.TraceQLTraceIds(ctx, page)
+		if err != nil || len(ids) != 1 || ids[0] != want {
+			t.Fatalf("page after %s: %v %v, want %s", page.BeforeTraceID, ids, err, want)
+		}
+		page.BeforeTraceID = ids[0]
 	}
 }

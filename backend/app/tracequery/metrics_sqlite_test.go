@@ -35,8 +35,8 @@ func TestMetricsDuplicateSpanAttribute(t *testing.T) {
 	for query, want := range map[string]string{
 		`{span.key="one"} | count_over_time()`:      "",
 		`{} | {span.key="one"} | count_over_time()`: "",
-		`{span.key="two"} | count_over_time()`:      `{} 1s=1`,
-		`{} | {span.key="two"} | count_over_time()`: `{} 1s=1`,
+		`{span.key="two"} | count_over_time()`:      `{__name__="count_over_time"} 1s=1`,
+		`{} | {span.key="two"} | count_over_time()`: `{__name__="count_over_time"} 1s=1`,
 	} {
 		if got := metrics(t, p, query, t0.Add(-time.Second), t0.Add(time.Second), 0); got != want {
 			t.Errorf("%s got %q, want %q", query, got, want)
@@ -56,8 +56,8 @@ func TestMetricsLargeFiniteAverage(t *testing.T) {
 		start time.Duration
 		want  string
 	}{
-		{"avg_over_time", -time.Second, `{} 1s=1e+308`},
-		{"avg_over_time", 0, `{} 2s=0`},
+		{"avg_over_time", -time.Second, `{__name__="avg_over_time"} 1s=1e+308`},
+		{"avg_over_time", 0, `{__name__="avg_over_time"} 2s=0`},
 		{"sum_over_time", -time.Second, ""},
 	} {
 		query := "{} | " + test.fn + "(span.v)"

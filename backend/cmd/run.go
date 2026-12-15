@@ -250,6 +250,8 @@ func run(standalone bool, opts ...Option) {
 	router.Match(wellKnown, "/.well-known/oauth-protected-resource"+mcpmount.Path, middleware.WellKnownCors, controllers.WellKnownController.ProtectedResourceMCP)
 	router.Match(wellKnown, "/.well-known/oauth-protected-resource"+mcpmount.WritePath, middleware.WellKnownCors, controllers.WellKnownController.ProtectedResourceMCPWrite)
 
+	protocols := configureTempoGRPC(router, cfg)
+
 	mcpHandler := mcpmount.GinHandler(router, "0.0.1", false)
 	mcpWriteHandler := mcpmount.GinHandler(router, "0.0.1", true)
 	mcpMethods := []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions}
@@ -315,13 +317,13 @@ func run(standalone bool, opts ...Option) {
 	for _, listener := range listeners[1:] {
 		go func(listener net.Listener) {
 			config.Logln("Starting server on " + listener.Addr().String())
-			serveHTTP(router, listener)
+			serveHTTP(router, listener, protocols)
 		}(listener)
 	}
 
 	notifySystemd(ctx)
 	config.Logln("Starting server on " + listeners[0].Addr().String())
-	serveHTTP(router, listeners[0])
+	serveHTTP(router, listeners[0], protocols)
 }
 
 func runStartupMigrations(dbType string, standalone bool) {
@@ -455,16 +457,30 @@ const serverReadTimeout = time.Hour
 // itself started, which ListenAndServe cannot express. The timeouts are the
 // point of this helper and must survive that change -- gin's RunListener sets
 // none of them.
-func serveHTTP(router *gin.Engine, listener net.Listener) {
+func serveHTTP(router *gin.Engine, listener net.Listener, protocols *http.Protocols) {
 	srv := &http.Server{
 		Handler:           compressResponses(router),
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       serverReadTimeout,
 		IdleTimeout:       2 * time.Minute,
+		Protocols:         protocols,
 	}
 	if err := srv.Serve(listener); err != nil {
 		panic(fmt.Errorf("server on %s stopped: %w", listener.Addr().String(), err))
 	}
+}
+
+// Enabling h2c affects every route on the listener. Keep net/http's defaults
+// unless the operator has opted into Grafana's streaming transport.
+func configureTempoGRPC(router *gin.Engine, cfg *config.Cfg) *http.Protocols {
+	if !strings.EqualFold(cfg.TempoGRPCEnabled, "true") {
+		return nil
+	}
+	controllers.RegisterTempoGRPC(router)
+	p := &http.Protocols{}
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	return p
 }
 
 func configureClientIP(router *gin.Engine, cfg *config.Cfg) error {
@@ -487,6 +503,7 @@ func applyEnvOverrides(cfg *config.Cfg) {
 		envVar string
 		dest   *string
 	}{
+		{"TEMPO_GRPC_ENABLED", &cfg.TempoGRPCEnabled},
 		{"SMTP_ENABLED", &cfg.SMTPEnabled},
 		{"SMTP_HOST", &cfg.SMTPHost},
 		{"SMTP_PORT", &cfg.SMTPPort},

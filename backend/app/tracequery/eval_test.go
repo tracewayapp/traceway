@@ -47,7 +47,11 @@ func matchNames(t *testing.T, tr *Trace, query string) string {
 		for _, s := range set.Spans {
 			names = append(names, s.S.GetName())
 		}
-		sets = append(sets, strings.Join(names, ","))
+		prefix := ""
+		for _, g := range set.Groups {
+			prefix += g.Text + "=" + g.Value.Text() + ":"
+		}
+		sets = append(sets, prefix+strings.Join(names, ","))
 	}
 	return strings.Join(sets, " | ")
 }
@@ -109,9 +113,9 @@ func TestEvaluate(t *testing.T) {
 		`{ kind = client } | avg(duration) > 50ms`:                 "SELECT,SELECT,cache.get",
 		`{ kind = client } | max(duration) = 120ms`:                "SELECT,SELECT,cache.get",
 		`{ kind = client } | sum(duration) > 200ms`:                "",
-		`{ } | by(resource.service.name)`:                          "GET /orders,SELECT,SELECT,pool.acquire,cache.get | process",
-		`{ } | by(resource.service.name) | count() = 1`:            "process",
-		`{ } | by(kind) | { status = error }`:                      "SELECT",
+		`{ } | by(resource.service.name)`:                          "by(resource.service.name)=api:GET /orders,SELECT,SELECT,pool.acquire,cache.get | by(resource.service.name)=worker:process",
+		`{ } | by(resource.service.name) | count() = 1`:            "by(resource.service.name)=worker:process",
+		`{ } | by(kind) | { status = error }`:                      "by(kind)=client:SELECT",
 		`{ } | by(kind) | coalesce()`:                              "GET /orders,SELECT,SELECT,pool.acquire,cache.get,process",
 		`({ kind = client } | count() > 2) && { kind = consumer }`: "SELECT,SELECT,cache.get,process",
 	} {
@@ -191,6 +195,30 @@ func TestQuantileAndHistogram(t *testing.T) {
 	}
 }
 
+func TestTagSearch(t *testing.T) {
+	text, err := FromTagSearch(`service.name=api http.status_code="500" status=error`, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := memoryTrace(0, []testSpan{
+		{name: "integer", service: "api", status: tracepb.Status_STATUS_CODE_ERROR, attrs: []*commonpb.KeyValue{num("http.status_code", 500)}},
+		{name: "string", service: "api", status: tracepb.Status_STATUS_CODE_ERROR, attrs: []*commonpb.KeyValue{str("http.status_code", "500")}},
+		{name: "other-service", service: "web", status: tracepb.Status_STATUS_CODE_ERROR, attrs: []*commonpb.KeyValue{str("http.status_code", "500")}},
+		{name: "other-status", service: "api", attrs: []*commonpb.KeyValue{num("http.status_code", 500)}},
+		{name: "unknown", service: "api", attrs: []*commonpb.KeyValue{str("http.status_code", "unknown")}},
+	})
+	if got := matchNames(t, tr, text); got != "integer,string" {
+		t.Fatalf("%s matched %q", text, got)
+	}
+	text, err = FromTagSearch("http.status_code=unknown", 0, 0)
+	if err != nil || matchNames(t, tr, text) != "unknown" {
+		t.Fatalf("%s: %v", text, err)
+	}
+	if _, err := FromTagSearch(`status=broken`, 0, 0); err == nil {
+		t.Fatal("an unknown status was accepted")
+	}
+}
+
 func TestTraceQLValues(t *testing.T) {
 	for _, pair := range [][2]Value{{Int(9007199254740993), Float(9007199254740992)}, {Float(1 << 63), Int(math.MaxInt64)}, {Int(-3), Float(-3.5)}} {
 		a, b := pair[0], pair[1]
@@ -247,7 +275,11 @@ func TestTraceQLGrammarEdges(t *testing.T) {
 	if _, err := Parse("{name = \"v\" \"100%s\"}"); err == nil || strings.Contains(err.Error(), "%!") {
 		t.Errorf("diagnostic: %v", err)
 	}
-
+	for _, tags := range []string{"status=server", "kind=true", "status=nil"} {
+		if _, err := FromTagSearch(tags, 0, 0); err == nil {
+			t.Errorf("accepted %s", tags)
+		}
+	}
 }
 
 func TestCompareOverflowTotals(t *testing.T) {
@@ -266,9 +298,9 @@ func TestCompareOverflowTotals(t *testing.T) {
 	}
 }
 
-func TestRankedSamples(t *testing.T) {
+func TestRankedExemplars(t *testing.T) {
 	series := func(a, b float64) Series {
-		return Series{Samples: []Sample{{time.Unix(0, 10), a}, {time.Unix(0, 20), b}}}
+		return Series{Samples: []Sample{{time.Unix(0, 10), a}, {time.Unix(0, 20), b}}, Exemplars: []Exemplar{{T: time.Unix(0, 8), bucket: 10}, {T: time.Unix(0, 13), bucket: 20}}}
 	}
 	for op, want := range map[string]float64{"topk": 2, "bottomk": 1} {
 		out := applySecondStage(t.Context(), secondStage{op, 1}, []Series{series(1, 2), series(2, 1)})
@@ -279,6 +311,17 @@ func TestRankedSamples(t *testing.T) {
 			if len(s.Samples) != 1 || s.Samples[0].V != want {
 				t.Fatalf("%s retained %v, want one sample with value %v", op, s.Samples, want)
 			}
+			if len(s.Exemplars) != 1 || s.Exemplars[0].bucket != s.Samples[0].T.UnixNano() {
+				t.Fatal(s)
+			}
+		}
+		thinExemplars(out, 1)
+		if len(out[0].Exemplars)+len(out[1].Exemplars) != 1 {
+			t.Fatal("unallocated exemplar")
+		}
+		thinExemplars(out, 0)
+		if len(out[0].Exemplars)+len(out[1].Exemplars) != 0 {
+			t.Fatal("zero budget")
 		}
 	}
 }
@@ -330,13 +373,13 @@ func TestFilterBindingsFollowRetainedSpans(t *testing.T) {
 			links: []*tracepb.Span_Link{{Attributes: []*commonpb.KeyValue{str("id", "y")}}}},
 	})
 	for query, want := range map[string]string{
-		`{event:name="a"} &> {event:name="b"} | by(event:name)`:              "root | child",
-		`{link.id="x"} &> {link.id="y"} | by(link.id)`:                       "root | child",
-		`({event:name="b"} | count() > 2) || {name="root"} | by(event:name)`: "root",
-		`{event:name=~".*"} | by(event:name)`:                                "root | child",
+		`{event:name="a"} &> {event:name="b"} | by(event:name)`:              "by(event:name)=a:root | by(event:name)=b:child",
+		`{link.id="x"} &> {link.id="y"} | by(link.id)`:                       "by(link.id)=x:root | by(link.id)=y:child",
+		`({event:name="b"} | count() > 2) || {name="root"} | by(event:name)`: "by(event:name)=nil:root",
+		`{event:name=~".*"} | by(event:name)`:                                "by(event:name)=a:root | by(event:name)=b:child",
 		`{event:name="a"} || {event:name="b"}`:                               "root,child",
-		`{event:name="a"} && {link.id="x"} | by(event:name) | by(link.id)`:   "root",
-		`{event:name="a"} | {link.id="y"} | by(event:name)`:                  "root",
+		`{event:name="a"} && {link.id="x"} | by(event:name) | by(link.id)`:   "by(event:name)=a:by(link.id)=x:root",
+		`{event:name="a"} | {link.id="y"} | by(event:name)`:                  "by(event:name)=a:root",
 	} {
 		if got := matchNames(t, tr, query); got != want {
 			t.Errorf("%s: got %q, want %q", query, got, want)
@@ -366,7 +409,7 @@ func TestBooleanOperatorPrecedence(t *testing.T) {
 }
 
 func TestEmptyArrayNegation(t *testing.T) {
-	empty := &commonpb.KeyValue{Key: "tags", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_ArrayValue{ArrayValue: &commonpb.ArrayValue{}}}}
+	empty := &commonpb.KeyValue{Key: "tags", Value: Value{K: KindArray}.Proto()}
 	tr := memoryTrace(0, []testSpan{{name: "empty", parent: -1, attrs: []*commonpb.KeyValue{empty}}, {name: "missing", parent: 0}})
 	for _, q := range []string{`{ span.tags != "a" }`, `{ span.tags !~ "a" }`} {
 		if got := matchNames(t, tr, q); got != "empty" {
@@ -376,7 +419,7 @@ func TestEmptyArrayNegation(t *testing.T) {
 }
 
 func TestScalarAverageDoesNotOverflow(t *testing.T) {
-	attr := &commonpb.KeyValue{Key: "v", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: 1e308}}}
+	attr := &commonpb.KeyValue{Key: "v", Value: Float(1e308).Proto()}
 	tr := memoryTrace(0, []testSpan{
 		{name: "a", parent: -1, attrs: []*commonpb.KeyValue{attr}},
 		{name: "b", parent: 0, attrs: []*commonpb.KeyValue{attr}},
@@ -389,7 +432,7 @@ func TestScalarAverageDoesNotOverflow(t *testing.T) {
 func TestScalarSums(t *testing.T) {
 	tr := memoryTrace(0, []testSpan{
 		{name: "a", parent: -1, attrs: []*commonpb.KeyValue{num("offset", 9007199254740993), num("over", math.MaxInt64), num("mixed", 1), num("n", 1)}},
-		{name: "b", parent: 0, attrs: []*commonpb.KeyValue{num("over", 1), {Key: "mixed", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: 0.5}}}, num("n", 2)}},
+		{name: "b", parent: 0, attrs: []*commonpb.KeyValue{num("over", 1), {Key: "mixed", Value: Float(0.5).Proto()}, num("n", 2)}},
 	})
 	for q, want := range map[string]string{
 		"{} | sum(span.offset) = 9007199254740993": "a,b",
@@ -404,7 +447,7 @@ func TestScalarSums(t *testing.T) {
 	}
 }
 
-func TestTraceQLDurations(t *testing.T) {
+func TestTempoDurations(t *testing.T) {
 	for literal, want := range map[string]time.Duration{
 		"1d":        24 * time.Hour,
 		"1w":        7 * 24 * time.Hour,
@@ -416,6 +459,17 @@ func TestTraceQLDurations(t *testing.T) {
 		tok, n, err := lexNumber(literal)
 		if err != nil || n != len(literal) || tok.kind != tDuration || tok.i != int64(want) {
 			t.Errorf("%s: got %+v %v", literal, tok, err)
+		}
+	}
+}
+
+func TestDoubleAnyValue(t *testing.T) {
+	for _, test := range []struct {
+		f    float64
+		want any
+	}{{math.Inf(1), "Infinity"}, {math.Inf(-1), "-Infinity"}, {math.NaN(), "NaN"}, {1.25, 1.25}} {
+		if got := Float(test.f).AnyValue(); got["doubleValue"] != test.want {
+			t.Errorf("%v: got %v", test.f, got)
 		}
 	}
 }

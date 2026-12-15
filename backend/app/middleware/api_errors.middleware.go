@@ -34,7 +34,12 @@ func PrometheusErrors(c *gin.Context) {
 // LokiErrors answers every error of the Loki API as plain text, as Loki does, so
 // Grafana shows the reason: the handlers already answer that way, and this turns
 // the JSON errors of the middleware in front of them into their message.
-func LokiErrors(c *gin.Context) {
+func LokiErrors(c *gin.Context) { plainTextErrors(c) }
+
+// TempoErrors answers every error of the Tempo API as plain text, as Tempo does.
+func TempoErrors(c *gin.Context) { plainTextErrors(c) }
+
+func plainTextErrors(c *gin.Context) {
 	holdErrors(c, func(status int, body []byte) (string, []byte) {
 		var envelope struct {
 			Error string `json:"error"`
@@ -97,6 +102,8 @@ type heldErrorWriter struct {
 	status int
 	buf    bytes.Buffer
 }
+
+func (w *heldErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *heldErrorWriter) WriteHeader(code int) {
 	if code >= http.StatusBadRequest && !w.ResponseWriter.Written() {

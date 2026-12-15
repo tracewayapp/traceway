@@ -56,6 +56,15 @@ var scopedIntrinsics = map[string]map[string]intrinsic{
 	"instrumentation": {"name": iScopeName, "version": iScopeVersion},
 }
 
+// IntrinsicTags are the intrinsics Tempo's tags API lists.
+var IntrinsicTags = []string{
+	"duration", "event:name", "event:timeSinceStart", "instrumentation:name", "instrumentation:version", "kind",
+	"link:spanID", "link:traceID", "name", "nestedSetLeft", "nestedSetParent", "nestedSetRight", "rootName", "rootServiceName",
+	"span:childCount", "span:duration", "span:id", "span:kind", "span:name", "span:parentID", "span:status",
+	"span:statusMessage", "status", "statusMessage",
+	"trace:duration", "trace:id", "trace:rootName", "trace:rootService", "traceDuration",
+}
+
 // Attribute names a value of a span: an attribute in a scope ("span",
 // "resource", "event", "link", "instrumentation", or "" for span then
 // resource), or an intrinsic.
@@ -66,6 +75,8 @@ type Attribute struct {
 	// Text is the attribute as the query wrote it.
 	Text string
 }
+
+func (a Attribute) IsIntrinsic() bool { return a.Intrinsic != notIntrinsic }
 
 // traceLevel reports whether the attribute is a property of the whole trace.
 func (a Attribute) traceLevel() bool {
@@ -151,9 +162,12 @@ type aggregateExpr struct {
 	e  expr
 }
 
-type groupStage struct{ e expr }
+type groupStage struct {
+	e    expr
+	text string
+}
 
-type selectStage struct{}
+type selectStage struct{ attrs []Attribute }
 
 type coalesceStage struct{}
 

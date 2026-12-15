@@ -54,7 +54,7 @@ When every span is stored twice, a search uses about ten times as much memory an
 
 ## Span explorer
 
-The **Spans** page searches every span of the project in a time range, the last hour by default and up to 31 days: by name, service, kind, status, minimum and maximum duration, trace ID and span attributes. Click a result to open its whole trace with that span selected.
+The **Spans** page searches every span of the project in a time range, the last hour by default and up to 31 days: by name, service, kind, status, minimum and maximum duration, trace ID and span attributes. Click a result to open its whole trace with that span selected. To search by how spans relate, such as a slow query under a given endpoint, or to search from Grafana, use [TraceQL](/learn/traceql).
 
 <img src="/spans/spans-explorer.png" alt="The span explorer with the Duration chart showing P50, P95 and P99 lines over time, above the list of matching spans with their service, name, kind, status, duration and trace" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 

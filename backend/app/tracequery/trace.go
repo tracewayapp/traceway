@@ -65,11 +65,12 @@ func (s *Span) resourceAttribute(key string) (Value, bool) {
 
 // Trace is the spans of one trace, in the order they start.
 type Trace struct {
-	ID    string
-	Spans []*Span
-	Root  *Span
-	Start uint64
-	End   uint64
+	ID          string
+	Spans       []*Span
+	Root        *Span
+	Start       uint64
+	End         uint64
+	payloadSize int64
 }
 
 const missingRootService = "<root span not yet received>"
@@ -135,7 +136,7 @@ func preferRow(a, b shared.TraceQLSpanRow) bool {
 }
 
 func (b *traceBuilder) build(ctx context.Context, filters map[string]string) (*Trace, error) {
-	t := &Trace{ID: b.id, Spans: make([]*Span, 0, len(b.rows))}
+	t := &Trace{ID: b.id, payloadSize: b.bytes, Spans: make([]*Span, 0, len(b.rows))}
 	for _, row := range b.rows {
 		if err := ctx.Err(); err != nil {
 			return nil, err

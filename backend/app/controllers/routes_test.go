@@ -44,7 +44,6 @@ func TestAgentRoutesAreRegistered(t *testing.T) {
 
 	engine := gin.New()
 	RegisterControllers(engine.Group("/api"))
-	RegisterTempoGRPC(engine)
 
 	registered := map[string]bool{}
 	for _, r := range engine.Routes() {

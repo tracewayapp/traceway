@@ -14,7 +14,7 @@
   "dashboards": "Dashboards",
   "promql": "PromQL and Grafana",
   "logql": "LogQL and Grafana",
-  "traceql": "TraceQL and Grafana",
+  "traceql": "TraceQL in dashboards",
   "ai-tracing": "AI Tracing",
   "organization-overview": "Organization Overview",
   "-- frontend": { "type": "separator", "title": "Frontend & Mobile" },

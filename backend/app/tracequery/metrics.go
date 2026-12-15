@@ -27,12 +27,6 @@ type MetricsRequest struct {
 	Query      *Query
 	Start, End time.Time
 	Step       time.Duration
-	// Exemplars bounds the exemplars of the result; zero leaves them out.
-	Exemplars int
-	// MaxSeries may lower the server limit. Zero keeps the default.
-	MaxSeries int
-	// Sparse leaves unobserved buckets absent for the SLO missing-data policy.
-	Sparse bool
 }
 
 type Label struct {
@@ -46,26 +40,13 @@ type Sample struct {
 }
 
 type Series struct {
-	Labels    []Label
-	Samples   []Sample
-	Exemplars []Exemplar
-}
-
-// Exemplar is a span behind a sample: for a function of an attribute the one
-// with the largest value, else the longest, with its duration in seconds.
-type Exemplar struct {
-	TraceID string
-	SpanID  string
-	bucket  int64
-	T       time.Time
-	V       float64
+	Labels  []Label
+	Samples []Sample
 }
 
 type MetricsResult struct {
-	Step    time.Duration
 	Series  []Series
 	Instant bool
-	Stats   Stats
 }
 
 // The label a quantile and a histogram bucket are told apart by, as in Tempo.
@@ -79,7 +60,6 @@ type cell struct {
 	sum, mean, minV, maxV float64
 	values                []float64
 	hasValue              bool
-	exemplar              *Exemplar
 }
 
 type seriesAcc struct {
@@ -92,8 +72,8 @@ const maxLabelBytes = 32 << 20
 var maxMetricPoints = 1_000_000
 
 type metricStore struct {
-	series                                  map[string]*seriesAcc
-	points, fanout, labelBytes, seriesLimit int
+	series                     map[string]*seriesAcc
+	points, fanout, labelBytes int
 }
 
 // Reserve the full grid, including quantile fanout, before allocating cells.
@@ -103,12 +83,8 @@ func (m *metricStore) cell(labels []Label, k int) (*cell, error) {
 	acc := m.series[key]
 	if acc == nil {
 		count := (len(m.series) + 1) * m.fanout
-		limit := maxSeries
-		if m.seriesLimit > 0 {
-			limit = min(limit, m.seriesLimit)
-		}
-		if count > limit {
-			return nil, execution("the query produced more than %d series; group by fewer attributes", limit)
+		if count > maxSeries {
+			return nil, execution("the query produced more than %d series; group by fewer attributes", maxSeries)
 		}
 		if count > maxMetricPoints/m.points {
 			return nil, execution("the query exceeds %d total points; increase the step or group by fewer attributes", maxMetricPoints)
@@ -168,23 +144,14 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 
 	store := &metricStore{
 		series: map[string]*seriesAcc{}, points: points,
-		fanout: max(1, len(m.Quantiles)), seriesLimit: req.MaxSeries,
+		fanout: max(1, len(m.Quantiles)),
 	}
-	add := func(labels []Label, k int, v float64, hasValue bool, s *Span) error {
+	add := func(labels []Label, k int, v float64, hasValue bool) error {
 		c, err := store.cell(labels, k)
 		if err != nil {
 			return err
 		}
 		c.count++
-		if req.Exemplars > 0 {
-			ev := v
-			if !hasValue {
-				ev = time.Duration(s.Duration()).Seconds()
-			}
-			if c.exemplar == nil || ev > c.exemplar.V {
-				c.exemplar = &Exemplar{TraceID: s.trace.ID, SpanID: s.ID, T: time.Unix(0, int64(s.Start())).UTC(), V: ev}
-			}
-		}
 		if hasValue {
 			if !c.hasValue || v < c.minV {
 				c.minV = v
@@ -220,7 +187,7 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		}
 		switch m.Fn {
 		case "rate", "count_over_time":
-			return add(labels, k, 0, false, s)
+			return add(labels, k, 0, false)
 		}
 		v, ok := m.Attr.Value(s).Number()
 		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
@@ -229,15 +196,15 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		if m.Fn == "histogram_over_time" {
 			labels = append(labels, Label{Key: bucketLabel, Value: Float(histogramBucket(v))})
 		}
-		return add(labels, k, v, true, s)
+		return add(labels, k, v, true)
 	}
 
-	result := &MetricsResult{Instant: instant, Step: req.Step}
+	result := &MetricsResult{Instant: instant}
 	sel := shared.TraceQLSelect{
 		ProjectId: req.ProjectId, After: readAfter, Until: req.End, Where: req.Query.predicate(),
 		WholeTraces: !req.Query.spanLocal(), Margin: traceMargin,
 	}
-	err := streamTraces(ctx, sel, &result.Stats, req.Query.filters, func(t *Trace) error {
+	err := streamTraces(ctx, sel, req.Query.filters, func(t *Trace) error {
 		// Each stage partitions or deduplicates its input, so a span can
 		// contribute to only one output set.
 		for _, set := range req.Query.Pipeline.eval(ctx, []Spanset{{Spans: t.Spans}}) {
@@ -275,7 +242,7 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 			}
 			c := cells[k]
 			if c == nil {
-				if fill && !req.Sparse {
+				if fill {
 					s.Samples = append(s.Samples, Sample{T: timeOf(k), V: 0})
 				}
 				continue
@@ -283,11 +250,6 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 			// JSON holds no NaN or infinity.
 			if v, ok := value(c); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
 				s.Samples = append(s.Samples, Sample{T: timeOf(k), V: v})
-				if c.exemplar != nil && !math.IsNaN(c.exemplar.V) && !math.IsInf(c.exemplar.V, 0) {
-					e := *c.exemplar
-					e.bucket = timeOf(k).UnixNano()
-					s.Exemplars = append(s.Exemplars, e)
-				}
 			}
 		}
 		if len(s.Samples) > 0 {
@@ -304,9 +266,6 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 			return nil, storageFailed(ctx, err)
 		}
 		labels := acc.labels
-		if len(labels) == 0 && m.Fn != "quantile_over_time" && m.Fn != "compare" {
-			labels = []Label{{Key: "__name__", Value: String(m.Fn)}}
-		}
 		switch m.Fn {
 		case "rate":
 			emit(labels, acc.cells, func(c *cell) (float64, bool) {
@@ -352,7 +311,6 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, storageFailed(ctx, err)
 	}
-	thinExemplars(out, req.Exemplars)
 	result.Series = out
 	return result, nil
 }
@@ -450,8 +408,7 @@ func applySecondStage(ctx context.Context, s secondStage, series []Series) []Ser
 			}
 		}
 		if len(samples) > 0 {
-			exemplars := slices.DeleteFunc(ser.Exemplars, func(e Exemplar) bool { return !keep[i][e.bucket] })
-			out = append(out, Series{Labels: ser.Labels, Samples: samples, Exemplars: exemplars})
+			out = append(out, Series{Labels: ser.Labels, Samples: samples})
 		}
 	}
 	return out
@@ -463,9 +420,6 @@ func applySecondStage(ctx context.Context, s secondStage, series []Series) []Ser
 func (s Series) PromLabels() labels.Labels {
 	b := labels.NewScratchBuilder(len(s.Labels))
 	for _, l := range s.Labels {
-		if l.Key == "__name__" {
-			continue
-		}
 		value := l.Value.Text()
 		switch l.Value.K {
 		case KindString:
@@ -513,43 +467,4 @@ func (r *MetricsResult) PromValue() promparser.Value {
 		matrix = append(matrix, promql.Series{Metric: s.PromLabels(), Floats: points})
 	}
 	return matrix
-}
-
-// PromString formats a series' labels as Tempo's promLabels field does.
-func (s Series) PromString() string {
-	parts := make([]string, 0, len(s.Labels))
-	for _, l := range s.Labels {
-		parts = append(parts, l.Key+"="+strconv.Quote(l.Value.Text()))
-	}
-	return "{" + strings.Join(parts, ", ") + "}"
-}
-
-// thinExemplars keeps at most limit exemplars across the series, spread evenly
-// over each series' time range.
-func thinExemplars(series []Series, limit int) {
-	total := 0
-	for _, s := range series {
-		total += len(s.Exemplars)
-	}
-	if total <= limit {
-		return
-	}
-	for i := range series {
-		ex := series[i].Exemplars
-		if total == 0 {
-			break
-		}
-		keep := len(ex) * limit / total
-		total -= len(ex)
-		limit -= keep
-		if keep == 0 {
-			series[i].Exemplars = nil
-			continue
-		}
-		thinned := make([]Exemplar, 0, keep)
-		for j := 0; j < keep; j++ {
-			thinned = append(thinned, ex[j*len(ex)/keep])
-		}
-		series[i].Exemplars = thinned
-	}
 }

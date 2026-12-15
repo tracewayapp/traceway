@@ -491,7 +491,7 @@
 							role="radiogroup"
 							aria-label={m.dashboards_widget_source_type_aria()}
 						>
-							{#each metricSourceOptions(m.dashboards_widget_source_metric()) as option (option.value)}
+							{#each metricSourceOptions() as option (option.value)}
 								<button
 									type="button"
 									role="radio"

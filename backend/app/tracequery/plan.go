@@ -172,47 +172,6 @@ func (q *Query) WithTagFilters(filters map[string]string) *Query {
 	return &out
 }
 
-// ResultAttributes are the attributes a search shows for each matching span:
-// those the query's filters and select() read.
-func (q *Query) ResultAttributes() []Attribute {
-	var out []Attribute
-	seen := map[string]bool{}
-	add := func(a Attribute) {
-		if a.Intrinsic == iName || a.Intrinsic == iDuration || seen[a.Text] {
-			return
-		}
-		seen[a.Text] = true
-		out = append(out, a)
-	}
-	var walkSpanset func(spansetExpr)
-	var walkPipeline func(*Pipeline)
-	walkSpanset = func(e spansetExpr) {
-		switch e := e.(type) {
-		case *filterExpr:
-			walkAttributes(e.cond, add)
-		case *pipelineExpr:
-			walkPipeline(e.p)
-		case *spansetOp:
-			walkSpanset(e.l)
-			walkSpanset(e.r)
-		}
-	}
-	walkPipeline = func(p *Pipeline) {
-		for _, s := range p.stages {
-			switch s := s.(type) {
-			case *spansetStage:
-				walkSpanset(s.e)
-			case *selectStage:
-				for _, a := range s.attrs {
-					add(a)
-				}
-			}
-		}
-	}
-	walkPipeline(q.Pipeline)
-	return out
-}
-
 // Value reads an attribute of a span, as a filter does.
 func (a Attribute) Value(s *Span) Value {
 	return evalContext{span: s, event: s.matchedEvent, link: s.matchedLink}.attribute(a)

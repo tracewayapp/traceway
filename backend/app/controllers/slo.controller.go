@@ -165,8 +165,8 @@ func validateSLIDefinition(tx *sql.Tx, projectId uuid.UUID, kind string, raw jso
 			c.Type = ""
 		}
 		if c.Type != "" || c.Query != "" {
-			if !isQuerySource(c.Type) {
-				return def, "Choose promql, logql or traceql for a query source.", nil
+			if c.Type != MetricSourcePromQL && c.Type != MetricSourceLogQL {
+				return def, "Choose promql or logql for a query source.", nil
 			}
 			if c.MetricName != "" || c.Aggregation != "" || len(c.Tags) > 0 {
 				return def, "Put metric names, filters and aggregations in the query.", nil

@@ -97,29 +97,21 @@ const languageNames = {
 	traceql: m.dashboards_source_traceql
 } satisfies Record<QueryLanguage, () => string>;
 
-export function isQueryLanguage(type: unknown): type is QueryLanguage {
-	return typeof type === 'string' && Object.hasOwn(languageNames, type);
-}
-
 export function isQuerySource(
 	source: DashboardWidgetSource | undefined
 ): source is DashboardWidgetSource & { type: QueryLanguage } {
-	return isQueryLanguage(source?.type);
-}
-
-export function queryLanguageName(type: QueryLanguage): string {
-	return languageNames[type]();
+	return !!source?.type && Object.hasOwn(languageNames, source.type);
 }
 
 export function queryLabel(type: QueryLanguage): string {
-	return m.dashboards_widget_query_label({ language: queryLanguageName(type) });
+	return m.dashboards_widget_query_label({ language: languageNames[type]() });
 }
 
-export function metricSourceOptions(metricLabel: string) {
+export function metricSourceOptions() {
 	const languages = Object.keys(languageNames) as QueryLanguage[];
 	return [
-		{ value: 'metric' as const, label: metricLabel },
-		...languages.map((value) => ({ value, label: queryLanguageName(value) }))
+		{ value: 'metric' as const, label: m.dashboards_widget_source_metric() },
+		...languages.map((value) => ({ value, label: languageNames[value]() }))
 	];
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -82,26 +83,13 @@ func setupTraces(t *testing.T) uuid.UUID {
 	return projectId
 }
 
-func search(t *testing.T, projectId uuid.UUID, query string, limit int) *SearchResult {
-	t.Helper()
-	q, err := Parse(query)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := Search(context.Background(), SearchRequest{ProjectId: projectId, Query: q, Start: t0.Add(-time.Minute), End: t0.Add(time.Hour), Limit: limit})
-	if err != nil {
-		t.Fatalf("%s: %v", query, err)
-	}
-	return r
-}
-
-func TestSearchSQLite(t *testing.T) {
+func TestMetricFilters(t *testing.T) {
 	projectId := setupTraces(t)
 	for query, want := range map[string]int{
-		`{ trace:id = "0000000000000000000000000000000A" }`:     1,
-		`{ "00000000-0000-0000-0000-00000000000A" = trace:id }`: 1,
-		`{ trace:id != "0000000000000000000000000000000A" }`:    testTraces + testTraces/4 - 1,
-		`{ }`:                                                             testTraces + testTraces/4,
+		`{ trace:id = "0000000000000000000000000000000A" }`:     2,
+		`{ "00000000-0000-0000-0000-00000000000A" = trace:id }`: 2,
+		`{ trace:id != "0000000000000000000000000000000A" }`:    2*testTraces + testTraces/4 - 2,
+		`{ }`:                                                             2*testTraces + testTraces/4,
 		`{ resource.service.name = "worker" }`:                            testTraces / 4,
 		`{ status = error }`:                                              testTraces / 5,
 		`{ span.http.route = "/users" }`:                                  testTraces / 2,
@@ -109,38 +97,21 @@ func TestSearchSQLite(t *testing.T) {
 		`{ kind = server } > { status = error }`:                          testTraces / 5,
 		`{ event.exception.message = "deadlock" }`:                        testTraces / 5,
 		`{ duration >= 100ms && kind = client }`:                          testTraces / 10,
-		`{ } | count() = 2`:                                               testTraces,
+		`{ } | count() = 2`:                                               2 * testTraces,
 		`{ name = "GET /orders" && duration = 1ms }`:                      0,
 		`{ name = "GET /users" } || { resource.service.name = "worker" }`: testTraces/2 + testTraces/4,
 	} {
-		r := search(t, projectId, query, 1000)
-		if len(r.Traces) != want {
-			t.Errorf("%s: %d traces, want %d", query, len(r.Traces), want)
+		got := metrics(t, projectId, query+" | count_over_time()", t0.Add(-time.Minute), t0.Add(time.Hour), 0)
+		if want == 0 && got == "" {
+			continue
 		}
-	}
-
-	r := search(t, projectId, `{ status = error }`, 3)
-	if len(r.Traces) != 3 {
-		t.Fatalf("limit 3 returned %d traces", len(r.Traces))
-	}
-	// The newest first: traces 35, 30 and 25.
-	for i, want := range []int{35, 30, 25} {
-		if got := r.Traces[i].Trace.ID; got != hex.EncodeToString(traceID(want)) {
-			t.Errorf("trace %d is %s, want trace %d", i, got, want)
+		if got != fmt.Sprintf(`{} 1h0m0s=%d`, want) {
+			t.Errorf("%s: %s, want %d spans", query, got, want)
 		}
-	}
-	first := r.Traces[0]
-	if first.Trace.RootName() != "GET /users" || first.Trace.RootService() != "api" || len(first.Trace.Spans) != 2 {
-		t.Errorf("root %q of %q with %d spans", first.Trace.RootName(), first.Trace.RootService(), len(first.Trace.Spans))
-	}
-	if len(first.Spansets) != 1 || first.Spansets[0].Spans[0].S.GetName() != "SELECT" {
-		t.Errorf("spansets %+v", first.Spansets)
 	}
 }
 
 func TestTraceReadRange(t *testing.T) {
-	projectID := setupTraces(t)
-	id := hex.EncodeToString(traceID(0))
 	for _, tt := range []struct{ start, end time.Time }{
 		{t0, t0.Add(MaxRange + time.Nanosecond)},
 		{t0, t0.Add(-time.Nanosecond)},
@@ -148,33 +119,12 @@ func TestTraceReadRange(t *testing.T) {
 		{time.Unix(0, math.MaxInt64).Add(-time.Second), time.Unix(0, math.MaxInt64)},
 	} {
 		var queryErr *Error
-		if _, _, err := FindTrace(t.Context(), projectID, id, tt.start, tt.end); !errors.As(err, &queryErr) || queryErr.Type != ErrorBadData {
+		if err := validateRange(tt.start, tt.end); !errors.As(err, &queryErr) || queryErr.Type != ErrorBadData {
 			t.Errorf("lookup %v: %v", tt, err)
 		}
 	}
-	if trace, _, err := FindTrace(t.Context(), projectID, id, t0, t0.Add(MaxRange)); err != nil || trace == nil {
-		t.Errorf("lookup at the inclusive range limit: %v %v", trace, err)
-	}
-}
-
-func TestFindTraceSQLite(t *testing.T) {
-	projectId := setupTraces(t)
-	tr, partial, err := FindTrace(context.Background(), projectId, hex.EncodeToString(traceID(0)), t0.Add(-time.Hour), t0.Add(time.Hour))
-	if err != nil || partial {
-		t.Fatal(err, partial)
-	}
-	if len(tr.Spans) != 2 || tr.Root.Duration() != int64(100*time.Millisecond) {
-		t.Fatalf("%d spans, root duration %d: the retried version must lose", len(tr.Spans), tr.Root.Duration())
-	}
-	if tr, partial, err := FindTrace(context.Background(), projectId, hex.EncodeToString(traceID(0)), t0.Add(time.Hour), t0.Add(2*time.Hour)); err != nil || partial || tr != nil {
-		t.Fatalf("out-of-range trace %v, partial %v, error %v", tr, partial, err)
-	}
-	previous := maxTraceSpans
-	maxTraceSpans = 1
-	t.Cleanup(func() { maxTraceSpans = previous })
-	tr, partial, err = FindTrace(context.Background(), projectId, hex.EncodeToString(traceID(0)), t0.Add(-time.Hour), t0.Add(time.Hour))
-	if err != nil || !partial || len(tr.Spans) != 1 {
-		t.Fatalf("partial %v with %v spans: %v", partial, tr, err)
+	if err := validateRange(t0, t0.Add(MaxRange)); err != nil {
+		t.Errorf("lookup at the inclusive range limit: %v", err)
 	}
 }
 
@@ -194,7 +144,7 @@ func metrics(t *testing.T, projectId uuid.UUID, query string, start, end time.Ti
 		for _, sample := range s.Samples {
 			samples = append(samples, fmt.Sprintf("%s=%g", sample.T.Sub(t0), sample.V))
 		}
-		out = append(out, s.PromString()+" "+strings.Join(samples, " "))
+		out = append(out, s.testLabels()+" "+strings.Join(samples, " "))
 	}
 	return strings.Join(out, "\n")
 }
@@ -204,14 +154,14 @@ func TestMetricsSQLite(t *testing.T) {
 	end := t0.Add(5 * time.Minute)
 	for query, want := range map[string]string{
 		// Ten traces start in each five minutes; samples look back one step.
-		`{ kind = server } | count_over_time()`: `{__name__="count_over_time"} 0s=1 5m0s=10`,
+		`{ kind = server } | count_over_time()`: `{} 0s=1 5m0s=10`,
 		`{ kind = server } | rate() by (span.http.route)`: `{span.http.route="/orders"} 0s=0.0033333333333333335 5m0s=0.016666666666666666` + "\n" +
 			`{span.http.route="/users"} 0s=0 5m0s=0.016666666666666666`,
 		`{ status = error } | count_over_time() by (resource.service.name)`:  `{resource.service.name="api"} 0s=0 5m0s=2`,
-		`{ kind = client } | max_over_time(duration)`:                        `{__name__="max_over_time"} 5m0s=0.1`,
+		`{ kind = client } | max_over_time(duration)`:                        `{} 5m0s=0.1`,
 		`{ kind = client } | quantile_over_time(duration, 0.5)`:              `{p="0.5"} 5m0s=0.055`,
-		`{ kind = server } > { status = error } | count_over_time()`:         `{__name__="count_over_time"} 0s=0 5m0s=2`,
-		`{ resource.service.name = "worker" } | count_over_time() | topk(1)`: `{__name__="count_over_time"} 0s=0 5m0s=3`,
+		`{ kind = server } > { status = error } | count_over_time()`:         `{} 0s=0 5m0s=2`,
+		`{ resource.service.name = "worker" } | count_over_time() | topk(1)`: `{} 0s=0 5m0s=3`,
 		// Ten client spans start in the second step, two of them errors.
 		`{ kind = client } | compare({ status = error }, 1)`: `{__meta_type="baseline", instrumentation:name="test"} 0s=0 5m0s=8` + "\n" +
 			`{__meta_type="baseline", resource.service.name="api"} 0s=0 5m0s=8` + "\n" +
@@ -263,98 +213,6 @@ func TestMetricsSQLite(t *testing.T) {
 	}
 }
 
-func TestTagValuesFollowSpanPrecedence(t *testing.T) {
-	dbtest.SetupSQLite(t)
-	project := uuid.New()
-	storeTrace(t, project, 1, t0, []testSpan{{
-		parent: -1, attrs: []*commonpb.KeyValue{str("env", "prod")},
-		resource: []*commonpb.KeyValue{str("env", "dev")},
-	}})
-	req := TagsRequest{ProjectId: project, Start: t0, End: t0.Add(time.Minute)}
-	for tag, want := range map[string]string{".env": "prod", "span.env": "prod", "resource.env": "dev"} {
-		a, _ := ParseTag(tag)
-		values, err := TagValues(t.Context(), req, a)
-		if err != nil || len(values) != 1 || values[0].Text() != want {
-			t.Errorf("%s: got %v, %v, want only %s", tag, values, err, want)
-		}
-	}
-}
-
-func TestTagsSQLite(t *testing.T) {
-	projectId := setupTraces(t)
-	req := TagsRequest{ProjectId: projectId, Start: t0.Add(-time.Minute), End: t0.Add(time.Hour)}
-	tags, err := Tags(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(tags["span"], ","); got != "db.system,http.route,http.status_code" {
-		t.Errorf("span tags %s", got)
-	}
-	if got := strings.Join(tags["event"], ","); got != "exception.message" {
-		t.Errorf("event tags %s", got)
-	}
-	values := func(name string, q string) string {
-		t.Helper()
-		a, ok := ParseTag(name)
-		if !ok {
-			t.Fatalf("tag %s", name)
-		}
-		req := req
-		if q != "" {
-			req.Query, _ = Parse(q)
-		}
-		vs, err := TagValues(context.Background(), req, a)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, v := range vs {
-			out = append(out, v.TypeName()+":"+v.Text())
-		}
-		return strings.Join(out, ",")
-	}
-	for _, c := range [][3]string{
-		{"resource.service.name", "", "string:api,string:worker"},
-		{"service.name", "", "string:api,string:worker"},
-		{"span.http.status_code", "", "int:200,int:500"},
-		{"name", `{ resource.service.name = "worker" }`, "string:sync"},
-		{"status", "", "keyword:error,keyword:ok,keyword:unset"},
-		{"rootServiceName", "", "string:api,string:worker"},
-	} {
-		if got := values(c[0], c[1]); got != c[2] {
-			t.Errorf("values of %s: %s, want %s", c[0], got, c[2])
-		}
-	}
-}
-
-func TestSearchPagesAndTraceWindow(t *testing.T) {
-	dbtest.SetupSQLite(t)
-	p := uuid.New()
-	old := maxSliceTraces
-	maxSliceTraces = 1
-	t.Cleanup(func() { maxSliceTraces = old })
-	storeTrace(t, p, 1, t0, []testSpan{{name: "first", parent: -1}, {name: "latest child", startMs: 240000}})
-	storeTrace(t, p, 2, t0.Add(3*time.Minute), []testSpan{{name: "later root", parent: -1}})
-	if r := search(t, p, "{}", 1); len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "later root" {
-		t.Fatalf("trace ordering: %+v", r)
-	}
-	if r := search(t, p, "{} | count() = 1", 1); len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "later root" {
-		t.Fatalf("candidate paging: %+v", r)
-	}
-
-	storeTrace(t, p, 3, t0.Add(-40*time.Hour), []testSpan{{name: "long", parent: -1}, {name: "late", startMs: (35 * time.Hour).Milliseconds()}})
-	q, _ := Parse(`{} | count() = 2`)
-	r, err := Search(t.Context(), SearchRequest{ProjectId: p, Query: q, Start: t0.Add(-41 * time.Hour), End: t0.Add(-time.Hour)})
-	if err != nil || len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "long" {
-		t.Fatalf("whole trace: %+v %v", r, err)
-	}
-	q, _ = Parse(`{ name = "first" }`)
-	r, err = Search(t.Context(), SearchRequest{ProjectId: p, Query: q, Start: t0.Add(time.Nanosecond), End: t0.Add(time.Second)})
-	if err != nil || len(r.Traces) != 0 {
-		t.Fatalf("start boundary: %+v %v", r, err)
-	}
-}
-
 func TestTraceQLScope(t *testing.T) {
 	dbtest.SetupSQLite(t)
 	p := uuid.New()
@@ -385,19 +243,17 @@ func TestTraceQLScope(t *testing.T) {
 
 func TestMetricBudgetsAndMissingBuckets(t *testing.T) {
 	project := setupTraces(t)
-	run := func(text string, sparse bool) (*MetricsResult, error) {
+	run := func(text string) (*MetricsResult, error) {
 		q, err := Parse(text)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Metrics(t.Context(), MetricsRequest{ProjectId: project, Query: q, Start: t0, End: t0.Add(time.Minute), Step: time.Minute, Sparse: sparse})
+		return Metrics(t.Context(), MetricsRequest{ProjectId: project, Query: q, Start: t0, End: t0.Add(time.Minute), Step: time.Minute})
 	}
 	for _, fn := range []string{"rate()", "count_over_time()"} {
-		for _, sparse := range []bool{false, true} {
-			r, err := run("{status=error} | "+fn, sparse)
-			if err != nil || len(r.Series) != 1 || len(r.Series[0].Samples) != map[bool]int{false: 2, true: 1}[sparse] || !r.Series[0].Samples[len(r.Series[0].Samples)-1].T.Equal(t0.Add(time.Minute)) {
-				t.Fatalf("%s sparse=%t: %+v %v", fn, sparse, r, err)
-			}
+		r, err := run("{status=error} | " + fn)
+		if err != nil || len(r.Series) != 1 || len(r.Series[0].Samples) != 2 || r.Series[0].Samples[0].V != 0 || r.Series[0].Samples[1].V == 0 {
+			t.Fatalf("%s: %+v %v", fn, r, err)
 		}
 	}
 	oldPoints, oldSeries := maxMetricPoints, maxSeries
@@ -405,69 +261,12 @@ func TestMetricBudgetsAndMissingBuckets(t *testing.T) {
 	for _, limits := range [][2]int{{3, 100}, {1000, 1}} {
 		maxMetricPoints, maxSeries = limits[0], limits[1]
 		for _, text := range []string{`{} | count_over_time() by (name)`, `{} | quantile_over_time(duration,.5,.9)`, `{} | compare({status=error})`} {
-			_, err := run(text, false)
+			_, err := run(text)
 			var qerr *Error
 			if !errors.As(err, &qerr) || qerr.Type != ErrorExecution {
 				t.Fatalf("%s: limits %v, got %v", text, limits, err)
 			}
 		}
-	}
-}
-
-func TestTagFilterAndEventProjection(t *testing.T) {
-	dbtest.SetupSQLite(t)
-	p := uuid.New()
-	items := make([]*commonpb.AnyValue, MaxTagValues+5)
-	for i := range items {
-		items[i] = num("n", int64(i)).Value
-	}
-	tags := &commonpb.KeyValue{Key: "items", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_ArrayValue{ArrayValue: &commonpb.ArrayValue{Values: items}}}}
-	storeTrace(t, p, 1, t0, []testSpan{{
-		name: "a", parent: -1, attrs: []*commonpb.KeyValue{tags},
-		events: []*tracepb.Span_Event{
-			{Name: "other", Attributes: []*commonpb.KeyValue{str("id", "wrong"), str("unrelated", "x")}},
-			{Name: "wanted", Attributes: []*commonpb.KeyValue{str("id", "right")}},
-			{Name: "wanted", Attributes: []*commonpb.KeyValue{str("id", "also")}},
-		},
-		links: []*tracepb.Span_Link{
-			{Attributes: []*commonpb.KeyValue{str("id", "wrong"), str("other", "y")}},
-			{Attributes: []*commonpb.KeyValue{str("id", "right")}},
-		},
-	}})
-	req := TagsRequest{ProjectId: p, Start: t0.Add(-time.Minute), End: t0.Add(time.Minute)}
-	values, err := TagValues(t.Context(), req, Attribute{Name: "items"})
-	if err != nil || len(values) != MaxTagValues {
-		t.Fatalf("array tag count %d %v", len(values), err)
-	}
-	req.Query, _ = Parse(`{trace:rootName="other"}`)
-	if _, err := Tags(t.Context(), req); err == nil {
-		t.Fatal("trace-level tag filter ignored")
-	}
-	req.Query, _ = Parse(`{event:name="wanted"}`)
-	tag, _ := ParseTag("event.id")
-	ids, err := TagValues(t.Context(), req, tag)
-	if err != nil || len(ids) != 2 || ids[0].S != "also" || ids[1].S != "right" {
-		t.Fatalf("matching events: %+v %v", ids, err)
-	}
-	tagsByScope, err := Tags(t.Context(), req)
-	if err != nil || strings.Join(tagsByScope["event"], ",") != "id" {
-		t.Fatalf("tags from unrelated events: %+v %v", tagsByScope, err)
-	}
-	req.Query, _ = Parse(`{event:name="wanted" && event.id=link.id}`)
-	for _, scope := range []string{"event", "link"} {
-		tag, _ := ParseTag(scope + ".id")
-		ids, err := TagValues(t.Context(), req, tag)
-		if err != nil || len(ids) != 1 || ids[0].S != "right" {
-			t.Fatalf("matching %s: %+v %v", scope, ids, err)
-		}
-	}
-	q := `{event:name="wanted"} | select(event.id)`
-	r := search(t, p, q, 1)
-	span := r.Traces[0].Spansets[0].Spans[0]
-	parsed, _ := Parse(q)
-	attrs := parsed.ResultAttributes()
-	if attrs[0].Value(span).S != "wanted" || attrs[1].Value(span).S != "right" {
-		t.Fatal("event projection lost the matching event")
 	}
 }
 
@@ -479,15 +278,7 @@ func TestStructuralQueryAcrossTimeBoundary(t *testing.T) {
 		`{name="SELECT"} && {kind=server}`,
 		`{name="SELECT"} &< {kind=server}`,
 	} {
-		q, err := Parse(text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		search, err := Search(t.Context(), SearchRequest{ProjectId: project, Query: q, Start: start, End: end})
-		if err != nil || len(search.Traces) != 1 {
-			t.Errorf("%s: search returned %+v, %v", text, search, err)
-		}
-		q, err = Parse(text + " | count_over_time()")
+		q, err := Parse(text + " | count_over_time()")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -498,53 +289,21 @@ func TestStructuralQueryAcrossTimeBoundary(t *testing.T) {
 	}
 }
 
-func TestSearchLongPredicate(t *testing.T) {
+func TestLongPredicate(t *testing.T) {
 	dbtest.SetupSQLite(t)
 	p := uuid.New()
 	storeTrace(t, p, 1, t0, []testSpan{{name: "target", parent: -1}})
 	storeTrace(t, p, 2, t0, []testSpan{{name: "other", parent: -1}})
 	query := "{" + strings.Repeat(`name="a" || `, 1050) + `name="target"}`
-	if r := search(t, p, query, 10); len(r.Traces) != 1 || r.Traces[0].Trace.RootName() != "target" {
+	if got := metrics(t, p, query+" | count_over_time()", t0.Add(-time.Second), t0.Add(time.Second), 0); got != `{} 1s=1` {
 		t.Fatal("the complete disjunction must still be checked in Go")
 	}
 }
 
-func TestPartialTraceUsesWinningRetry(t *testing.T) {
-	dbtest.SetupSQLite(t)
-	p := uuid.New()
-	old := maxTraceSpans
-	maxTraceSpans = 1
-	t.Cleanup(func() { maxTraceSpans = old })
-	storeTrace(t, p, 1, t0, []testSpan{{name: "old", parent: -1, durMs: 1}, {name: "next", parent: 0, startMs: 1}})
-	storeTrace(t, p, 1, t0, []testSpan{{name: "winner", parent: -1, startMs: 2, durMs: 2}})
-	trace, partial, err := FindTrace(t.Context(), p, hex.EncodeToString(traceID(1)), t0, t0.Add(time.Minute))
-	if err != nil || !partial || trace == nil || len(trace.Spans) != 1 || trace.Spans[0].S.Name != "winner" {
-		t.Fatalf("partial trace used an obsolete span: %v %v %v", trace, partial, err)
+func (s Series) testLabels() string {
+	parts := make([]string, 0, len(s.Labels))
+	for _, l := range s.Labels {
+		parts = append(parts, l.Key+"="+strconv.Quote(l.Value.Text()))
 	}
-}
-
-func TestLegacyTagSearch(t *testing.T) {
-	dbtest.SetupSQLite(t)
-	p := uuid.New()
-	storeTrace(t, p, 1, t0, []testSpan{
-		{name: "GET /orders", parent: -1, durMs: 100, attrs: []*commonpb.KeyValue{str("http.url", "https://www.example.org/api")}},
-		{name: "finish", startMs: 1900, durMs: 100},
-	})
-	for _, tc := range []struct {
-		tags         string
-		lower, upper time.Duration
-		want         int
-	}{
-		{"http.url=EXAMPLE.Org name=ORDER", time.Second, 2 * time.Second, 1},
-		{"http.url=example", 0, time.Second, 0},
-		{"http.url=example.*", 0, 0, 0},
-	} {
-		text, err := FromTagSearch(tc.tags, tc.lower, tc.upper)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r := search(t, p, text, 1); len(r.Traces) != tc.want {
-			t.Errorf("%s found %d traces, want %d", text, len(r.Traces), tc.want)
-		}
-	}
+	return "{" + strings.Join(parts, ", ") + "}"
 }

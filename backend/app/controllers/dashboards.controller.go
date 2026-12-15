@@ -102,8 +102,7 @@ func validateDashboardName(name string) (string, string) {
 	return name, ""
 }
 
-// metricOnlyWidgetTypes read a distribution's buckets per group, which a PromQL
-// or LogQL result does not have.
+// These widgets require distribution buckets per group, which query sources lack.
 var metricOnlyWidgetTypes = map[string]bool{"rating_bar": true, "breakdown_table": true}
 
 func validateWidgetConfig(widgetType string, raw json.RawMessage) string {

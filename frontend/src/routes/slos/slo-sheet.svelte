@@ -30,8 +30,7 @@
 		type SloPreview,
 		type SpanSliAttribute
 	} from '$lib/state/slos.svelte';
-	import { isQueryLanguage, metricSourceOptions, queryLabel } from '$lib/utils/metric-widgets';
-	import type { DiscoveredMetric, QueryLanguage } from '$lib/types/dashboard';
+	import type { DiscoveredMetric } from '$lib/types/dashboard';
 	import { SPAN_KIND_OPTIONS } from '$lib/utils/span-fields';
 	import { parseSpanAttributeFilter, type SpanAttributeFilter } from '$lib/utils/span-explorer';
 	import { getErrorMessage } from '$lib/utils/errors';
@@ -74,9 +73,13 @@
 
 	let checkIds = $state<string[]>([]);
 
-	let metricSource = $state<'metric' | QueryLanguage>('metric');
+	let metricSource = $state<'metric' | 'promql' | 'logql'>('metric');
 	let metricQuery = $state('');
-	const sourceOptions = $derived(metricSourceOptions(m.slos_field_metric()));
+	const sourceOptions = $derived([
+		{ value: 'metric', label: m.slos_field_metric() },
+		{ value: 'promql', label: m.dashboards_source_promql() },
+		{ value: 'logql', label: m.dashboards_source_logql() }
+	]);
 	let metricName = $state('');
 	let metricTags = $state<Record<string, string>>({});
 	let metricAggregation = $state<MetricAggregation>('avg');
@@ -252,7 +255,7 @@
 				checkIds = ((cfg.checkIds as number[]) ?? []).map(String);
 				break;
 			case 'metric':
-				metricSource = isQueryLanguage(cfg.type) ? cfg.type : 'metric';
+				metricSource = cfg.type === 'logql' || cfg.type === 'promql' ? cfg.type : 'metric';
 				metricQuery = (cfg.query as string) ?? '';
 				metricName = (cfg.metricName as string) ?? '';
 				metricTags = { ...((cfg.tags as Record<string, string>) ?? {}) };
@@ -818,7 +821,11 @@
 					</div>
 					{#if metricSource !== 'metric'}
 						<div class="space-y-2">
-							<Label for="slo-query">{queryLabel(metricSource)}</Label>
+							<Label for="slo-query"
+								>{metricSource === 'logql'
+									? m.dashboards_widget_logql_aria()
+									: m.dashboards_widget_promql_aria()}</Label
+							>
 							<textarea
 								id="slo-query"
 								class="w-full rounded-md border bg-background p-3 font-mono text-sm"
@@ -830,15 +837,9 @@
 									? m.slos_query_logql_example({
 											selector: '{service_name="api", detected_level="error"}'
 										})
-									: metricSource === 'traceql'
-										? m.slos_query_traceql_example({
-												filter: '{ resource.service.name = "api" && status = error }'
-											})
-										: m.slos_query_promql_example()}
+									: m.slos_query_promql_example()}
 							></textarea>
-							<p class="text-xs text-muted-foreground">
-								{metricSource === 'traceql' ? m.slos_query_traceql_help() : m.slos_query_help()}
-							</p>
+							<p class="text-xs text-muted-foreground">{m.slos_query_help()}</p>
 						</div>
 					{:else}
 						<div class="space-y-2">

@@ -1,6 +1,5 @@
 import * as m from '$lib/paraglide/messages';
 import type { SLO, SloSeriesBucket } from '$lib/state/slos.svelte';
-import { isQueryLanguage, queryLanguageName } from './metric-widgets';
 import { spanKindLabel } from '$lib/utils/span-fields';
 
 export type SloTone = 'success' | 'warning' | 'danger' | 'neutral';
@@ -211,7 +210,7 @@ export function sliSummary(slo: Pick<SLO, 'sliKind' | 'sliConfig' | 'bucketMinut
 			const operator =
 				{ gt: '>', gte: '≥', lt: '<', lte: '≤' }[cfg.operator as string] ?? cfg.operator;
 			const source = cfg.query
-				? `${queryLanguageName(isQueryLanguage(cfg.type) ? cfg.type : 'promql')} · ${cfg.query}`
+				? `${cfg.type === 'logql' ? m.dashboards_source_logql() : m.dashboards_source_promql()} · ${cfg.query}`
 				: `${cfg.aggregation}(${cfg.metricName})`;
 			return m.slos_slice_summary({
 				source,

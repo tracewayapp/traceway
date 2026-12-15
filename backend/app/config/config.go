@@ -106,7 +106,6 @@ type Cfg struct {
 	MonitoringTracewayURL string
 	APIOnly               string
 	Ports                 string
-	TempoGRPCEnabled      string
 	TurnstileSecretKey    string
 	ReportMaxBodyMB       string
 
@@ -326,7 +325,6 @@ func LoadFromEnv() *Cfg {
 		MonitoringTracewayURL: os.Getenv("MONITORING_TRACEWAY_URL"),
 		APIOnly:               os.Getenv("API_ONLY"),
 		Ports:                 os.Getenv("PORTS"),
-		TempoGRPCEnabled:      os.Getenv("TEMPO_GRPC_ENABLED"),
 		TurnstileSecretKey:    os.Getenv("TURNSTILE_SECRET_KEY"),
 		ReportMaxBodyMB:       os.Getenv("REPORT_MAX_BODY_MB"),
 

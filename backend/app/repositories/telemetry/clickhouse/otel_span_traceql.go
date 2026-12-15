@@ -18,13 +18,10 @@ var clickhouseTraceQLDialect = shared.TraceQLDialect{
 	Time:      clickhouseOtelCodec.Time,
 	Attribute: "span_attributes[?]",
 	IsArray:   func(text string) string { return "startsWith(" + text + ", '[')" },
-	Traces: func(_ uuid.UUID, ids []string) (string, []any) {
-		return "trace_id IN (?)", []any{ids}
-	},
-	StartNs:  "start_time_unix_nano",
-	Version:  "span_version",
-	Columns:  "trace_id, span_id, duration, span_version, resource_pb, scope_pb, span_pb",
-	Settings: traceQLSettings,
+	StartNs:   "start_time_unix_nano",
+	Version:   "span_version",
+	Columns:   "trace_id, span_id, duration, span_version, resource_pb, scope_pb, span_pb",
+	Settings:  traceQLSettings,
 }
 
 // StreamTraceQL hands the stored spans a TraceQL query reads to fn one at a time.
@@ -48,23 +45,4 @@ func (r *otelSpanRepository) StreamTraceQL(ctx context.Context, sel shared.Trace
 		}
 	}
 	return rows.Err()
-}
-
-// TraceQLTraceIds finds the traces that hold a span a TraceQL query selects.
-func (r *otelSpanRepository) TraceQLTraceIds(ctx context.Context, sel shared.TraceQLSelect) ([]string, error) {
-	query, args := sel.TraceIdsSQL(clickhouseTraceQLDialect)
-	rows, err := chdb.Conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }

@@ -139,9 +139,6 @@ func RegisterControllers(router *gin.RouterGroup) {
 	loki.GET("/index/volume_range", LokiAPIController.VolumeRange)
 	loki.GET("/status/buildinfo", LokiAPIController.BuildInfo)
 
-	tempo := router.Group("/tempo/:projectId/api", middleware.TempoErrors, middleware.BasicAuthToken, middleware.UseAppAuth, middleware.RequireProjectAccess)
-	registerTempoReads(tempo)
-
 	router.GET("/dashboards", middleware.UseAppAuth, middleware.RequireProjectAccess, middleware.Transactional, DashboardsController.List)
 	router.POST("/dashboards", middleware.UseAppAuth, middleware.Transactional, DashboardsController.Create)
 	router.GET("/dashboards/library", middleware.UseAppAuth, middleware.Transactional, DashboardsController.Library)

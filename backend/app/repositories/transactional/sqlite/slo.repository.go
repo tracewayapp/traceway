@@ -51,7 +51,7 @@ func storedSLIKind(slo *models.SLO) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if cfg.Metric.Type == "promql" || cfg.Metric.Type == "logql" || cfg.Metric.Type == "traceql" {
+		if cfg.Metric.Type == "promql" || cfg.Metric.Type == "logql" {
 			return storedQueryKind, nil
 		}
 	}

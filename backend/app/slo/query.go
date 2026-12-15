@@ -12,7 +12,6 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/logquery"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
-	"github.com/tracewayapp/traceway/backend/v2/app/tracequery"
 )
 
 // QueryProblem can be shown in a preview. Storage failures stay internal.
@@ -31,14 +30,6 @@ func ValidateQuery(cfg *models.MetricSLIConfig, step time.Duration) error {
 			if a.Offset < 0 {
 				return errors.New("SLO queries cannot look ahead with a negative offset")
 			}
-		}
-	case "traceql":
-		q, err := tracequery.Parse(cfg.Query)
-		if err != nil {
-			return fmt.Errorf("TraceQL: %w", err)
-		}
-		if q.Metrics == nil {
-			return errors.New("TraceQL: an SLO needs a metrics query, such as { status = error } | count_over_time()")
 		}
 	case "promql":
 		expr, err := promquery.ParseDashboardQueryAt(cfg.Query, step, step)
@@ -75,7 +66,7 @@ func querySlices(ctx context.Context, s *models.SLO, cfg *models.MetricSLIConfig
 	}
 	ctx, cancel := context.WithTimeout(ctx, promquery.QueryTimeout)
 	defer cancel()
-	// Every engine evaluates at the right edge. SLO buckets are keyed by their start.
+	// Both engines evaluate at the right edge. SLO buckets are keyed by their start.
 	consume := func(value parser.Value) error {
 		matrix, ok := value.(promql.Matrix)
 		if !ok {
@@ -88,9 +79,6 @@ func querySlices(ctx context.Context, s *models.SLO, cfg *models.MetricSLIConfig
 			for _, p := range series.Floats {
 				key := time.UnixMilli(p.T).Add(-step).Unix()
 				if _, ok := values[key]; ok {
-					if cfg.Type == "traceql" {
-						return &QueryProblem{errors.New("the TraceQL query returned multiple values in one slice. Omit by() and use a function that returns one value, such as count_over_time() or quantile_over_time(duration, .95)")}
-					}
 					return &QueryProblem{errors.New("the query returned multiple values in one slice; aggregate to one value with sum, avg, min or max")}
 				}
 				values[key] = p.F
@@ -121,25 +109,6 @@ func querySlices(ctx context.Context, s *models.SLO, cfg *models.MetricSLIConfig
 			}
 		}
 		return err
-	case "traceql":
-		q, err := tracequery.Parse(cfg.Query)
-		if err != nil {
-			return err
-		}
-		result, err := tracequery.Metrics(ctx, tracequery.MetricsRequest{Sparse: true, ProjectId: s.ProjectId, Query: q, Start: from.Add(step), End: to, Step: step})
-		var e *tracequery.Error
-		if errors.As(err, &e) {
-			switch e.Type {
-			case tracequery.ErrorBadData, tracequery.ErrorExecution:
-				return &QueryProblem{e}
-			case tracequery.ErrorTimeout:
-				return context.DeadlineExceeded
-			}
-		}
-		if err != nil {
-			return err
-		}
-		return consume(result.PromValue())
 	case "promql":
 		expr, err := promquery.ParseDashboardQueryAt(cfg.Query, step, step)
 		if err != nil {

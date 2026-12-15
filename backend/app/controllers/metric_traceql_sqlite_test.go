@@ -12,13 +12,87 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/tracewayapp/traceway/backend/v2/app/db"
+	"github.com/tracewayapp/traceway/backend/v2/app/dbtest"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/services"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
 
+func TestTraceQLWidgetSource(t *testing.T) {
+	f := setupAgentFixture(t)
+	token := f.pat(t, models.ScopeRead)
+	now := time.Now().UTC().Truncate(time.Minute)
+	var rows []models.OtelSpan
+	for i := 1; i <= 20; i++ {
+		span := models.Span{
+			ProjectId: f.project.Id, TraceId: fmt.Sprintf("%032x", i), SpanId: "0000000000000001",
+			Name: "GET /orders", ServiceName: "api", SpanKind: int32(tracepb.Span_SPAN_KIND_SERVER),
+			StartTime: now.Add(-time.Duration(i)*time.Minute + time.Millisecond), Duration: time.Second,
+			Attributes: map[string]string{"http.route": "/orders"},
+		}
+		if i%4 == 0 {
+			span.StatusCode = int32(tracepb.Status_STATUS_CODE_ERROR)
+		}
+		rows = append(rows, models.OtelSpan{Span: span})
+	}
+	if rejected, err := telemetry.OtelSpanRepository.InsertAsync(t.Context(), rows); err != nil || rejected != 0 {
+		t.Fatalf("insert: %v %v", rejected, err)
+	}
+	if _, err := db.TelemetryDB.Exec("PRAGMA query_only = ON"); err != nil {
+		t.Fatal(err)
+	}
+
+	req := MetricQueryRequest{
+		From: now.Add(-20 * time.Minute), To: now, IntervalMinutes: 10,
+		Queries: []MetricQueryItem{
+			{Type: "traceql", Query: "{ status = error } | count_over_time() by (resource.service.name)"},
+			{Type: "traceql", Query: "{ kind = server && span.http.route != nil } | quantile_over_time(duration, 0.95) by (span.http.route)"},
+		},
+	}
+	post := func(project *models.Project, want int) string {
+		t.Helper()
+		w := f.do(t, token, http.MethodPost, "/api/metrics/query?projectId="+project.Id.String(), req)
+		if w.Code != want {
+			t.Fatalf("got %d %s, want %d", w.Code, w.Body, want)
+		}
+		return w.Body.String()
+	}
+	post(f.otherProject, http.StatusForbidden)
+	body := post(f.project, http.StatusOK)
+	var res MetricQueryResponse
+	if err := json.Unmarshal([]byte(body), &res); err != nil || len(res.Results) != 2 {
+		t.Fatalf("widget: %s (%v)", body, err)
+	}
+	failures := res.Results[0].Series[`{"resource.service.name"="api"}`]
+	if len(failures) != 3 || failures[0].Value != 0 || failures[1].Value != 3 || failures[2].Value != 2 {
+		t.Errorf("error counts by service: %v", res.Results[0].Series)
+	}
+	latency := res.Results[1].Series[`{p="0.95", "span.http.route"="/orders"}`]
+	if len(latency) != 2 || latency[0].Value != 1 || latency[1].Value != 1 {
+		t.Errorf("p95 by route in seconds: %v", res.Results[1].Series)
+	}
+
+	req.WholeRange = true
+	req.Queries = []MetricQueryItem{{Type: "traceql", Query: "{ kind = server } | count_over_time()", TagFilters: map[string]string{"server_name": "api"}}}
+	if body := post(f.project, http.StatusOK); !strings.Contains(body, `"value":20`) {
+		t.Errorf("whole range with instance filter: %s", body)
+	}
+	req.Queries[0].TagFilters["server_name"] = "web"
+	if body := post(f.project, http.StatusOK); strings.Contains(body, `"value"`) {
+		t.Errorf("another instance: %s", body)
+	}
+	req.Queries[0].Query = "{ }"
+	if body := post(f.project, http.StatusUnprocessableEntity); !strings.Contains(body, "metrics query") {
+		t.Errorf("search query as a widget: %s", body)
+	}
+}
+
 func TestTraceQLSharedDashboardScopeAndLabels(t *testing.T) {
-	_, project, now := setupTempoAPI(t)
+	dbtest.SetupSQLite(t)
+	project, now := uuid.New(), time.Now().UTC().Truncate(time.Minute)
 	var rows []models.OtelSpan
 	for i, service := range []string{"private-api", "private-worker"} {
 		trace := fmt.Sprintf("%032x", i+100)

@@ -130,7 +130,7 @@ func (v Value) json() any {
 	return v.Text()
 }
 
-// TypeName is the type Tempo's tag values API names.
+// TypeName distinguishes numeric and boolean grouping keys from strings.
 func (v Value) TypeName() string {
 	switch v.K {
 	case KindInt:
@@ -190,61 +190,6 @@ func fromAnyValue(value *commonpb.AnyValue) Value {
 		return String(string(text))
 	}
 	return nilValue
-}
-
-// AnyValue is the value as OTLP JSON writes it, for Tempo's responses.
-func (v Value) AnyValue() map[string]any {
-	switch v.K {
-	case KindString:
-		return map[string]any{"stringValue": v.S}
-	case KindInt:
-		return map[string]any{"intValue": strconv.FormatInt(v.I, 10)}
-	case KindFloat:
-		switch {
-		case math.IsNaN(v.F):
-			return map[string]any{"doubleValue": "NaN"}
-		case math.IsInf(v.F, 1):
-			return map[string]any{"doubleValue": "Infinity"}
-		case math.IsInf(v.F, -1):
-			return map[string]any{"doubleValue": "-Infinity"}
-		}
-		return map[string]any{"doubleValue": v.F}
-	case KindBool:
-		return map[string]any{"boolValue": v.B}
-	case KindArray:
-		items := make([]map[string]any, len(v.Arr))
-		for i, item := range v.Arr {
-			items[i] = item.AnyValue()
-		}
-		return map[string]any{"arrayValue": map[string]any{"values": items}}
-	case KindNil:
-		return map[string]any{}
-	}
-	return map[string]any{"stringValue": v.Text()}
-}
-
-// Proto is the value as an OTLP AnyValue, which Tempo's protobuf answers use;
-// a missing value is an empty AnyValue.
-func (v Value) Proto() *commonpb.AnyValue {
-	switch v.K {
-	case KindNil:
-		return &commonpb.AnyValue{}
-	case KindString:
-		return &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v.S}}
-	case KindInt:
-		return &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: v.I}}
-	case KindFloat:
-		return &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: v.F}}
-	case KindBool:
-		return &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: v.B}}
-	case KindArray:
-		items := make([]*commonpb.AnyValue, len(v.Arr))
-		for i, item := range v.Arr {
-			items[i] = item.Proto()
-		}
-		return &commonpb.AnyValue{Value: &commonpb.AnyValue_ArrayValue{ArrayValue: &commonpb.ArrayValue{Values: items}}}
-	}
-	return &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v.Text()}}
 }
 
 // compare applies a comparison operator. A missing value matches nothing, an

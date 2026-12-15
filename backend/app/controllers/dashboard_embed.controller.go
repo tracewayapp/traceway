@@ -250,7 +250,7 @@ func (c *dashboardsController) GetEmbed(ctx *gin.Context) {
 // metric, saved filters and threshold) stays on the server, which runs the query:
 // a saved filter can name an account other than the viewer's.
 type embedWidgetSource struct {
-	// Type tells the page how to label a PromQL or LogQL source's series; the query
+	// Type tells the page how to label a query source's series; the query
 	// is not sent.
 	Type        string `json:"type,omitempty"`
 	Aggregation string `json:"aggregation,omitempty"`
@@ -324,7 +324,7 @@ func embedWidgetQuery(widget models.DashboardWidget, view services.DashboardEmbe
 	for i := range req.Queries {
 		q := &req.Queries[i]
 		if isQuerySource(q.Type) {
-			// The dashboard page sends a PromQL or LogQL source with the scope filters
+			// The dashboard page sends a query source with the scope filters
 			// only; its matchers are its filters.
 			q.TagFilters = nil
 		}

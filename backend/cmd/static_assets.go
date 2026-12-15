@@ -41,9 +41,6 @@ var uncompressedPathPrefixes = []string{
 	"/api/profiles/ingest",
 	"/api/runners/",
 	"/mcp",
-	// gRPC streams its messages and ends in trailers, which buffering for
-	// compression would hold back.
-	"/tempopb.",
 }
 
 // gzhttp's default filter skips content that is already compressed (images,

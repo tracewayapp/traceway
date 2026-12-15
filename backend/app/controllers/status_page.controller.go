@@ -49,12 +49,13 @@ const (
 )
 
 type statusPageRequest struct {
-	Name         string `json:"name"`
-	Slug         string `json:"slug"`
-	IsPublic     bool   `json:"isPublic"`
-	CheckIds     []int  `json:"checkIds"`
-	Description  string `json:"description"`
-	CustomDomain string `json:"customDomain"`
+	Name              string `json:"name"`
+	Slug              string `json:"slug"`
+	IsPublic          bool   `json:"isPublic"`
+	CheckIds          []int  `json:"checkIds"`
+	Description       string `json:"description"`
+	CustomDomain      string `json:"customDomain"`
+	ExpectedUpdatedAt string `json:"expectedUpdatedAt"`
 }
 
 var customDomainPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
@@ -153,7 +154,8 @@ func (ctrl *statusPageController) Create(ctx *gin.Context) {
 	}
 
 	checkIdsJSON, _ := json.Marshal(req.CheckIds)
-	now := time.Now().UTC()
+	// Return the same revision PostgreSQL stores, including its microsecond precision.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	page := &models.StatusPage{
 		OrganizationId: organizationId,
 		Slug:           req.Slug,
@@ -174,6 +176,14 @@ func (ctrl *statusPageController) Create(ctx *gin.Context) {
 	ctx.JSON(http.StatusCreated, page)
 }
 
+func nextStatusPageRevision(previous time.Time) time.Time {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if !now.After(previous) {
+		return previous.UTC().Truncate(time.Microsecond).Add(time.Microsecond)
+	}
+	return now
+}
+
 func (ctrl *statusPageController) Update(ctx *gin.Context) {
 	organizationId, ok := organizationIdFromPath(ctx)
 	if !ok {
@@ -190,7 +200,7 @@ func (ctrl *statusPageController) Update(ctx *gin.Context) {
 		return
 	}
 	tx := db.GetTx(ctx)
-	page, err := transactional.StatusPageRepository.FindByIdForOrganization(tx, id, organizationId)
+	page, err := transactional.StatusPageRepository.FindByIdForUpdate(tx, id, organizationId)
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to load status page: %w", err))
 		return
@@ -198,6 +208,21 @@ func (ctrl *statusPageController) Update(ctx *gin.Context) {
 	if page == nil {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "Status page not found"})
 		return
+	}
+	if identity := middleware.GetBearerIdentity(ctx); identity != nil && identity.IsAgent() && req.ExpectedUpdatedAt == "" {
+		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": "expectedUpdatedAt is required for agent updates. Use updatedAt from the status page list."})
+		return
+	}
+	if req.ExpectedUpdatedAt != "" {
+		expected, err := time.Parse(time.RFC3339Nano, req.ExpectedUpdatedAt)
+		if err != nil {
+			ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": "expectedUpdatedAt must be an RFC3339 timestamp."})
+			return
+		}
+		if !page.UpdatedAt.Equal(expected) {
+			ctx.JSON(http.StatusConflict, gin.H{"error": "Status page changed since it was read. List status pages again and review the changes before saving."})
+			return
+		}
 	}
 	if message, err := validateStatusPageRequest(tx, organizationId, ctx.Request.Host, &req); err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to validate status page: %w", err))
@@ -233,7 +258,7 @@ func (ctrl *statusPageController) Update(ctx *gin.Context) {
 	page.CheckIds = models.JSONText(checkIdsJSON)
 	page.Description = req.Description
 	page.CustomDomain = req.CustomDomain
-	page.UpdatedAt = time.Now().UTC()
+	page.UpdatedAt = nextStatusPageRevision(page.UpdatedAt)
 	if err := transactional.StatusPageRepository.Update(tx, page); err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to update status page: %w", err))
 		return
@@ -256,7 +281,7 @@ func (ctrl *statusPageController) Delete(ctx *gin.Context) {
 		return
 	}
 	tx := db.GetTx(ctx)
-	page, err := transactional.StatusPageRepository.FindByIdForOrganization(tx, id, organizationId)
+	page, err := transactional.StatusPageRepository.FindByIdForUpdate(tx, id, organizationId)
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to load status page: %w", err))
 		return
@@ -544,7 +569,7 @@ func (ctrl *statusPageController) UploadLogo(ctx *gin.Context) {
 		return
 	}
 	tx := db.GetTx(ctx)
-	page, err := transactional.StatusPageRepository.FindByIdForOrganization(tx, id, organizationId)
+	page, err := transactional.StatusPageRepository.FindByIdForUpdate(tx, id, organizationId)
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to load status page: %w", err))
 		return
@@ -570,7 +595,7 @@ func (ctrl *statusPageController) UploadLogo(ctx *gin.Context) {
 		return
 	}
 	page.LogoKey = key
-	page.UpdatedAt = time.Now().UTC()
+	page.UpdatedAt = nextStatusPageRevision(page.UpdatedAt)
 	if err := transactional.StatusPageRepository.Update(tx, page); err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("failed to save status page logo key: %w", err))
 		return

@@ -1,0 +1,109 @@
+---
+title: "Core Web Vitals in plain words"
+date: "2026-12-15"
+category: "engineering"
+cover: "/blog/core-web-vitals-in-plain-words/og.png"
+author: "jovan"
+image: "/blog/core-web-vitals-in-plain-words/og.png"
+description: "What LCP, INP and CLS measure, how they're calculated from real visits, how to add them to your app, and how to chart and alert on them."
+---
+
+Your frontend probably feels fast on your laptop. Whether it feels fast on a three-year-old phone on a train is a different question, and that phone is often what your visitors use. Core Web Vitals answer that question with three numbers, measured in your visitors' browsers: does the page load quickly, does it react quickly, and does it stay still.
+
+Google publishes what counts as good and poor for each number, and it [recommends good scores](https://developers.google.com/search/docs/appearance/core-web-vitals) for doing well in Google Search. So the same three numbers tell you how your site feels and play a part in how people find it.
+
+This post covers what the three numbers measure, how they're calculated, how to add them to your app, how to watch them, and what measuring them costs.
+
+## The three numbers
+
+- **LCP, Largest Contentful Paint, for loading.** How long until the biggest image or block of text on the screen appears. On a product page that's usually the product photo. Good is 2.5 s or less, poor is over 4 s.
+- **INP, Interaction to Next Paint, for responsiveness.** How long the page takes to visibly react to a click, tap or key press. Scrolling and hovering don't count. Good is 200 ms or less, poor is over 500 ms.
+- **CLS, Cumulative Layout Shift, for visual stability.** How much the content jumps around on its own, like a button that moves just as you tap it. It's a score, not a time. Good is 0.1 or less, poor is over 0.25.
+
+Google picked these three because each one is a different way a page lets people down: it makes them wait, it ignores them, or it moves things under their finger. All three are measured in the visitor's browser, so they show what the person actually went through.
+
+## Try it on a shop page
+
+The numbers make the most sense once you break them yourself. Below is a small shop page, measured live in your browser. Pick something to break and watch what happens.
+
+<ShopPlayground />
+
+Each of these is a common mistake on real sites:
+
+- **The main image arrives late.** Often it has `loading="lazy"`, which tells the browser to wait, or JavaScript adds it after the page loads. Load it right away, mark it `fetchpriority="high"`, and serve it at the size it's shown.
+- **A click runs a long task.** The browser does almost everything on one main thread: it runs your JavaScript, handles clicks and draws the screen, one thing at a time. A long task holds that thread for more than 50 ms, here 650 ms, and nothing else happens until it's done, like a drinks trolley in a narrow aisle. Split the work into smaller pieces and update the screen first.
+- **A banner arrives with no space saved** and pushes the page down. Reserve the space up front, and give images and videos a `width` and `height`.
+
+Every click goes through three steps: waiting for the main thread to be free, running your code, and drawing the result. The long task above lands in the middle one.
+
+<InpDiagram />
+
+## How the numbers are calculated
+
+The playground measured one visit: yours. A real site has thousands, and each visit gives its own values:
+
+- **LCP** is the moment the biggest element appeared. The browser stops updating it once the visitor scrolls, taps or presses a key.
+- **INP** is the slowest click of the visit. A visit with no clicks, taps or key presses has no INP at all.
+- **CLS** is the worst burst of shifts. Shifts right after a click don't count, because the visitor expected something to change. Only Chrome, Edge and other Chromium-based browsers measure it.
+
+To turn thousands of values into one number, Google takes the 75th percentile, p75: sort the visits from best to worst and take the one three quarters of the way along. A quarter of your visitors had it worse than that.
+
+<P75Bars />
+
+That's why the average misleads. Here it looks good, while a quarter of the visits took longer than 2.93 s. Add a handful of slow phones and the p75 jumps past the poor line. Look at phones and desktops separately too, the way Google does: a fast desktop can hide a slow phone.
+
+All of this is field data, from your visitors' real devices. A lab test like Lighthouse, Chrome's built-in page check, is useful before a release, but it loads the page once on your machine and can't measure INP, because nobody clicks.
+
+## Adding them to your app
+
+If enough people visit your site in Chrome, [PageSpeed Insights](https://pagespeed.web.dev/) already shows these numbers for free, but weeks late and without saying which release or page is to blame. To see that, you measure yourself. Google's [`web-vitals`](https://github.com/GoogleChrome/web-vitals) library measures them in the browser:
+
+```js
+import { onCLS, onINP, onLCP } from "web-vitals";
+
+const send = (metric) => navigator.sendBeacon("/analytics", JSON.stringify(metric));
+
+onLCP(send);
+onINP(send);
+onCLS(send);
+```
+
+That leaves two jobs. Something has to receive the values, store them and calculate the percentiles. And single-page apps need more. In a React or Vue app that changes pages without reloading, the browser treats the whole visit as one page. Say someone lands on the home page, opens a product and checks out: a slow click at the checkout and a jump on the product page end up in one number. Only your router knows which page was which, and that `/orders/42` and `/orders/43` are the same page, `/orders/:id`. That's why this has to be set up per framework.
+
+Traceway's browser SDK does both jobs:
+
+```js
+import { init } from "@tracewayapp/frontend";
+
+init({ token: import.meta.env.VITE_TRACEWAY_TOKEN });
+```
+
+It measures the three numbers on every page load, and again for every page a visitor moves to in a single-page app, named by the router's pattern. Most routers it reads by itself, and the [JS SDK docs](https://docs.tracewayapp.com/client/js-sdk) show the one line the others need.
+
+## How to observe Web Vitals
+
+Once the values arrive, you need to see them, and to hear when they get worse. Here is a visualization for our demo store:
+
+![The Web Performance dashboard for the demo store. Good visits: 87% for LCP, 89% for INP and 88% for CLS. Poor visits: 1.6% for LCP, 8.0% for INP and 1.3% for CLS.](/blog/how-frontend-observability-works/web-performance.webp)
+
+The top row shows p75 over time, next to p95, the value only the slowest 1 in 20 visits are worse than. The bottom row counts the visits in each rating. LCP and CLS look like most sites: 87% and 88% good, a few poor. INP is different. 8.0% of its visits are poor, more than the 2.8% in between, because release 0.2.0 of the demo is slow to answer clicks on purpose. A bar like that means one thing is slow, not everything. Split the chart by release, page or device and it stands out.
+
+To hear about it before your users do, set an alert on a line, like p75 LCP over 2.5 s, or on a new release that's slower than the one before. For the long run, an SLO, a service level objective, turns it into a promise, like "90% of clicks answered within 200 ms over 7 days". The 10% it allows to fail is the error budget. Here's that SLO for the slow release:
+
+![The SLO "Fast interactions (0.2.0)": target 90% over 7 days, current SLI 0.00%, error budget left -900%, burn rate 10x over both the last hour and the last six hours.](/blog/core-web-vitals-in-plain-words/slo-detail.png)
+
+Not one click was answered within 200 ms, so the budget is used up ten times over and is burning ten times faster than allowed. An alert on that speed, the burn rate, would warn whoever is on call long before the week is out. To learn more about SLOs you can check out the [docs](https://docs.tracewayapp.com/learn/slos).
+
+## What it costs, and what it misses
+
+Measuring runs on your visitors' devices. Our SDK is a 77 KB download, so the page appears about 100 ms later, and it uses 7 to 12 MB of memory. Sending the numbers is cheap: they're counted into a small summary on the device and uploaded a few times per visit. Session replay, a recording of what the visitor saw, costs the most, so record only the sessions you need. [The full numbers](https://docs.tracewayapp.com/learn/rum-performance) are in the docs.
+
+Field data also has blind spots. Safari and Firefox don't report CLS. A visit without a click has no INP. And a visitor who leaves before the script loads isn't counted at all, which hides some of the slowest loads.
+
+## When to use them
+
+Use them on any page where real people wait: stores, sign-ups, the app your customers open every day. And keep measuring rather than checking once. The scores move with every release, every new script from another company and every change in who visits.
+
+They won't help on a page with a handful of visits, where one visitor moves the p75, or before a release, when there are no visits yet. And when the slow part is your server, you want a trace, which [Traces vs spans](/blog/traces-vs-spans) explains.
+
+If you have any questions or want to leave feedback you can always email me at [jovan@tracewayapp.com](mailto:jovan@tracewayapp.com).

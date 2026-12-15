@@ -1,6 +1,6 @@
 ---
 name: traceway-write
-description: 'Configure Traceway alerting, monitors, SLOs, on-call routing, personal notifications, dashboards and browser and mobile SDK collection, issue shared dashboard links and embed dashboards in another application, or perform incident actions through the write CLI or MCP server. Use when the user asks to change Traceway configuration or operational state, or to share or embed a dashboard. Requires a write credential and organization Agent Access.'
+description: 'Configure Traceway alerting, monitors, status pages, SLOs, on-call routing, personal notifications, dashboards and browser and mobile SDK collection, issue shared dashboard links and embed dashboards in another application, or perform incident actions through the write CLI or MCP server. Use when the user asks to change Traceway configuration or operational state, or to share or embed a dashboard. Requires a write credential and organization Agent Access.'
 ---
 
 # Write to Traceway
@@ -12,6 +12,7 @@ Use the connected write MCP server when available, otherwise `traceway-write`. E
 | Setup | [write-setup.md](write-setup.md) | Install, authenticate and understand permissions |
 | Alerting | [alert-configuration.md](alert-configuration.md) | Channels, delivery tests and project alert rules |
 | Monitors | [monitor-configuration.md](monitor-configuration.md) | Create HTTP and TCP monitors and manage existing monitors. Browser scripts and environments require manual review and dashboard editing. |
+| Status pages | [monitor-configuration.md](monitor-configuration.md) | Create and manage the organization's public status pages. Incidents, timeline updates and logos stay in the dashboard. |
 | SLOs | [slo-configuration.md](slo-configuration.md) | Service level objectives: create, preview, change, pause and delete, plus their burn-rate alerts |
 | On-call routing | [oncall-configuration.md](oncall-configuration.md) | Teams, ownership, schedules, overrides and escalation policies |
 | Personal delivery | [personal-notifications.md](personal-notifications.md) | Own contact methods and high/low urgency notification chains |

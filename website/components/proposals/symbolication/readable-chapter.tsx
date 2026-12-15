@@ -11,7 +11,7 @@ const CHAPTER_TITLE: React.CSSProperties = {
 
 const PRODUCTS = [
   { label: "Errors", href: "/product/stack-traces" },
-  { label: "Session replay", href: "/product/session-replay" },
+  { label: "Session replay", href: "/product/rum#replay" },
   { label: "Real user monitoring", href: "/product/rum" },
   { label: "Traces", href: "/product/traces" },
   { label: "Logs", href: "/product/logs" },

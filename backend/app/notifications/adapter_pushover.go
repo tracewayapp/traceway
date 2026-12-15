@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 const (
@@ -156,9 +158,14 @@ func (a *PushoverAdapter) Send(ctx context.Context, msg Message) error {
 	var errResult struct {
 		Errors []string `json:"errors"`
 	}
-	if err := json.Unmarshal(respBody, &errResult); err == nil && len(errResult.Errors) > 0 {
-		return fmt.Errorf("Pushover returned %d: %s", resp.StatusCode, strings.Join(errResult.Errors, "; "))
+	err = fmt.Errorf("Pushover returned status %d", resp.StatusCode)
+	if json.Unmarshal(respBody, &errResult) == nil && len(errResult.Errors) > 0 {
+		err = fmt.Errorf("Pushover returned %d: %s", resp.StatusCode, strings.Join(errResult.Errors, "; "))
 	}
-
-	return fmt.Errorf("Pushover returned status %d", resp.StatusCode)
+	// An invalid app token or user key is refused the same way on every retry.
+	// 429 and 5xx stay retryable.
+	if resp.StatusCode == http.StatusBadRequest {
+		return &outbox.PermanentError{Err: err}
+	}
+	return err
 }

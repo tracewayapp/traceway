@@ -1,6 +1,5 @@
 import { useRouter } from "next/router";
 import SdkSelector from "./components/SdkSelector";
-import HiddenItem from "./components/HiddenItem";
 import { LearnSidebarTitle } from "./components/LearnSidebar";
 import { useSdk } from "./components/SdkContext";
 import Holiday from "./components/Holiday";
@@ -125,19 +124,8 @@ export default {
 
 function SdkGuard({ requiredSdk, children }) {
   const { sdk } = useSdk();
-  if (!sdk) {
-    return <HiddenItem />;
-  }
-  let visible;
-  if (Array.isArray(requiredSdk)) {
-    visible = requiredSdk.includes(sdk);
-  } else if (requiredSdk.endsWith("-")) {
-    visible = sdk.startsWith(requiredSdk);
-  } else {
-    visible = sdk === requiredSdk;
-  }
-  if (!visible) {
-    return <HiddenItem />;
-  }
-  return <>{children}</>;
+  const visible = Array.isArray(requiredSdk)
+    ? requiredSdk.includes(sdk)
+    : sdk === requiredSdk;
+  return visible ? children : <span data-sdk-hidden="">{children}</span>;
 }

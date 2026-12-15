@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://tracewayapp.com">Website</a> · <a href="https://docs.tracewayapp.com">Docs</a> · <a href="https://cloud.tracewayapp.com">Cloud</a> · <a href="https://discord.gg/RZq9NT62nc">Discord</a>
+  <a href="https://tracewayapp.com">Website</a> · <a href="https://docs.tracewayapp.com/client">Docs</a> · <a href="https://cloud.tracewayapp.com">Cloud</a> · <a href="https://discord.gg/RZq9NT62nc">Discord</a>
 </p>
 
 ---
@@ -287,7 +287,7 @@ The `docker-compose*.yml` files in this repo build the images from source, for w
 
 ## Documentation
 
-Full documentation at **[docs.tracewayapp.com](https://docs.tracewayapp.com)**:
+Full documentation at **[docs.tracewayapp.com](https://docs.tracewayapp.com/client)**:
 
 - [**Client SDKs**](https://docs.tracewayapp.com/client): OpenTelemetry, Go, Node.js, Python, and more
 - [**Self-Hosting**](https://docs.tracewayapp.com/server): Docker Compose and production deployment
@@ -319,6 +319,6 @@ Contributions are welcome. Pull requests get reviewed and merged. If you're not 
 ## Links
 
 - [Website](https://tracewayapp.com)
-- [Documentation](https://docs.tracewayapp.com)
+- [Documentation](https://docs.tracewayapp.com/client)
 - [Traceway Cloud](https://cloud.tracewayapp.com): managed hosting (same MIT code, run by us)
 - [Community Discord](https://discord.gg/RZq9NT62nc): chat with the team and other users

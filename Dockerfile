@@ -9,7 +9,7 @@
 # ==============================================================================
 ARG NODE_VERSION=26
 
-FROM node:${NODE_VERSION}-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -24,7 +24,7 @@ RUN npm run build
 # ==============================================================================
 # Stage 2: Build Backend with embedded frontend
 # ==============================================================================
-FROM golang:1.27.5-alpine AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS backend-builder
 
 WORKDIR /app/backend
 
@@ -37,7 +37,9 @@ COPY --from=frontend-builder /app/frontend/build ./static/frontend/
 RUN go mod tidy
 RUN go mod download
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "transactional_pg telemetry_ch" -ldflags="-s -w" -o /traceway ./cmd/traceway
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -tags "transactional_pg telemetry_ch" -ldflags="-s -w" -o /traceway ./cmd/traceway
 
 # ==============================================================================
 # Stage 3: ClickHouse binary source

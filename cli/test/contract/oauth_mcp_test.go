@@ -412,8 +412,8 @@ func TestContract_mcpOverStreamableHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 45 {
-		t.Errorf("got %d tools, want 45", len(tools.Tools))
+	if len(tools.Tools) != 46 {
+		t.Errorf("got %d tools, want 46", len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {
 		if !tool.Annotations.ReadOnlyHint {
@@ -554,8 +554,8 @@ func TestContract_mcpWriteMount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 96 {
-		t.Errorf("/mcp/write tools = %d, want 96", len(tools.Tools))
+	if len(tools.Tools) != 100 {
+		t.Errorf("/mcp/write tools = %d, want 100", len(tools.Tools))
 	}
 
 	archive := func() (*mcp.CallToolResult, string) {

@@ -109,7 +109,7 @@ A status page publishes the uptime of selected monitors at `/status/<slug>`, wit
 | Description | Optional, up to 500 characters |
 | Logo | PNG or JPEG up to 1 MB, uploaded after saving. SVG is refused. |
 | Custom domain | Self-hosted only (see below). Optional hostname such as `status.acme.com`, unique, never the Traceway host itself. On Traceway Cloud leave it empty and frame the page instead. |
-| Publicly accessible | On by default. A private page answers 404, the same as an unknown slug. |
+| Publicly accessible | On by default in the dashboard. An API or tool request that omits `isPublic` saves a private page. A private page answers 404, the same as an unknown slug. |
 | Monitors | 1 to 50. The dashboard picker offers the current project's monitors. |
 
 What visitors see:
@@ -139,10 +139,16 @@ Internal write-ups of an incident: what happened, the impact, the timeline, the 
 |---|---|---|
 | List monitors with their current status | `traceway monitors list` | `list_checks` |
 | One monitor with its incidents | `traceway monitors show <id>` | `get_check` |
+| List the organization's status pages | `traceway status-pages list --organization N` | `list_status_pages` |
 | List post-mortems | `traceway post-mortems list [--search S] [--tag T]` | `list_post_mortems` |
 | Read a post-mortem | `traceway post-mortems show <id>` | `get_post_mortem` |
 | Create, edit or delete a monitor (write) | `traceway-write monitors create --file F` / `update <id> --file F` / `delete <id>` | `create_check` / `update_check` / `delete_check` |
 | Run a monitor now (write) | `traceway-write monitors run <id>` | `run_check` |
+| Create, edit or delete a status page (write) | `traceway-write status-pages create --organization N --file F` / `update <id> --organization N --file F` / `delete <id> --organization N` | `create_status_page` / `update_status_page` / `delete_status_page` |
 | Create or edit a post-mortem (write) | `traceway-write post-mortems create\|update` | `create_post_mortem` / `update_post_mortem` |
 
-Playwright tests run code on the runner. A person writes, manually tests and reviews the test and creates the browser monitor by hand in the dashboard. An agent can manage an existing browser monitor with its saved probe. Creating or editing status pages, incidents and public timeline updates stays in the dashboard. Status pages and updates are public, so a person should decide what the world reads.
+For status page updates, copy the page's `updatedAt` from the list into `expectedUpdatedAt` in the full replacement document. On 409, read the page again and review the changes before retrying. Deleting the page permanently removes its manual incidents and their timeline updates. Monitor incidents survive.
+
+For noninteractive writes, use `--yes` or `TRACEWAY_ASSUME_YES=1` only after the user approves the specific change.
+
+Playwright tests run code on the runner. A person writes, manually tests and reviews the test and creates the browser monitor by hand in the dashboard. An agent can manage an existing browser monitor with its saved probe. A write-enabled agent can also configure status pages, but recording incidents and posting public timeline updates stays in the dashboard: those are public content, so a person should decide what the world reads. The logo upload is dashboard-only too.

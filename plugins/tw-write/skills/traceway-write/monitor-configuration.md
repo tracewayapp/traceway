@@ -32,3 +32,27 @@ Treat credentials in headers, auth, scripts and environment values as secrets.
 For updates, read the current check and resend its name, interval, timeout and failure threshold. Omit `config` to keep the stored probe settings, including credentials. Supply a complete config only to replace those settings. Its type is fixed. Set `enabled` to false to pause or true to resume. Omitting it preserves the current setting on update and enables a new monitor on creation. Read back the saved monitor to verify. Use `monitors run <id>` when the user requests an immediate run.
 
 Before confirming deletion, identify any status pages that display the monitor and name them to the user. If you cannot inspect the status pages, ask the user to check their assignments in the dashboard. Deletion removes the monitor from those pages, deletes its queued and claimed run records and incidents, and resolves its open check-down pages.
+
+## Configure status pages
+
+A status page publishes the uptime of 1 to 50 monitors at `/status/<slug>`, or on its custom domain, with no login. It belongs to the organization, and writing one needs an organization admin or owner. There is no single-page read, so the list is what an update reads from: it returns every page with its `checkIds`, slug, visibility and custom domain.
+
+List with `traceway status-pages list --organization N`. After the user approves the specific change, create, replace or delete with `traceway-write status-pages create --organization N --file status-page.json --yes`, `traceway-write status-pages update <id> --organization N --file status-page.json --yes` and `traceway-write status-pages delete <id> --organization N --yes`. Validate the request offline with `traceway-write status-pages validate create --organization N --file status-page.json`.
+
+```json
+{
+  "name": "Acme status",
+  "slug": "acme-status",
+  "isPublic": true,
+  "checkIds": [12, 34],
+  "description": "Live availability of Acme services"
+}
+```
+
+Use a nonempty `name` of up to 200 UTF-8 bytes and a `description` of up to 500 UTF-8 bytes. The `slug` must be unique across the instance and contain 3 to 60 lowercase letters, digits or hyphens, with a letter or digit at each end. Choose 1 to 50 monitor IDs from the same organization for `checkIds`.
+
+Before saving, state whether the page will be public. Omitting `isPublic` or setting it to false makes the page private, even on update. Setting it to true publishes the page at `/status/<slug>`. Changing the slug or custom domain changes the public address. On self-hosted instances, `customDomain` requires DNS and a TLS proxy that forwards the Host header. Use a unique bare hostname distinct from the dashboard host. On Traceway Cloud, embed the page in an iframe instead.
+
+For an update, copy the selected page's `updatedAt` from the list into `expectedUpdatedAt` in the request document. Send the full replacement, including `name`, `slug`, `isPublic`, `checkIds`, `description` and `customDomain`. If the server returns 409, read the page again and review intervening changes with the user before retrying. Never attach a fresh timestamp to the old document.
+
+Before deletion, confirm the page by name and slug and warn that deletion permanently removes its manual incidents and their timeline updates. Monitor incidents survive. Recording incidents, posting public timeline updates and uploading logos stay in the dashboard.

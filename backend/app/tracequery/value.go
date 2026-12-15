@@ -199,8 +199,13 @@ func (v Value) AnyValue() map[string]any {
 	case KindInt:
 		return map[string]any{"intValue": strconv.FormatInt(v.I, 10)}
 	case KindFloat:
-		if math.IsNaN(v.F) || math.IsInf(v.F, 0) {
-			return map[string]any{"stringValue": v.Text()}
+		switch {
+		case math.IsNaN(v.F):
+			return map[string]any{"doubleValue": "NaN"}
+		case math.IsInf(v.F, 1):
+			return map[string]any{"doubleValue": "Infinity"}
+		case math.IsInf(v.F, -1):
+			return map[string]any{"doubleValue": "-Infinity"}
 		}
 		return map[string]any{"doubleValue": v.F}
 	case KindBool:
@@ -262,7 +267,7 @@ func compare(op string, l, r Value, re *labels.FastRegexMatcher) bool {
 				return !negated
 			}
 		}
-		return negated && len(l.Arr) > 0
+		return negated
 	}
 	switch op {
 	case "=~", "!~":

@@ -229,7 +229,10 @@ func Search(ctx context.Context, req SearchRequest) (*SearchResult, error) {
 			if err != nil {
 				return nil, storageFailed(ctx, err)
 			}
-			sel.Offset += len(ids)
+			if len(ids) == 0 {
+				break
+			}
+			sel.BeforeTraceID = ids[len(ids)-1]
 			for batch := range slices.Chunk(ids, traceBatch) {
 				fresh := batch[:0]
 				for _, id := range batch {
@@ -271,8 +274,8 @@ func Search(ctx context.Context, req SearchRequest) (*SearchResult, error) {
 					return nil, err
 				}
 			}
-			// Candidates are ordered by latest span, an upper bound on the
-			// trace start. Tightening the lower edge removes only a suffix.
+			// Every matching trace starts at or before its matching span.
+			// Keep ties for the trace ID tiebreaker.
 			if len(result.Traces) == limit {
 				cutoff := time.Unix(0, int64(result.Traces[limit-1].Trace.Start)).UTC()
 				if cutoff.After(sel.After) {

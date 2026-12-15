@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/prometheus/common/model"
 )
 
 type tokenKind int
@@ -224,7 +226,12 @@ func lexNumber(s string) (token, int, error) {
 		}
 		d, err := time.ParseDuration(s[:n])
 		if err != nil {
-			return token{}, 0, fmt.Errorf("invalid duration %q", s[:n])
+			// Prometheus additionally understands Tempo's d, w and y units.
+			extended, err := model.ParseDuration(s[:n])
+			if err != nil {
+				return token{}, 0, fmt.Errorf("invalid duration %q", s[:n])
+			}
+			d = time.Duration(extended)
 		}
 		return token{kind: tDuration, text: s[:n], i: int64(d)}, n, nil
 	}

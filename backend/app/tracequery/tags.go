@@ -35,7 +35,7 @@ type TagsRequest struct {
 }
 
 func (req TagsRequest) Validate() error {
-	if req.Query != nil && !req.Query.spanLocal() {
+	if req.Query != nil && (req.Query.Metrics != nil || !req.Query.spanLocal()) {
 		return badData(errors.New("tag discovery requires a single span filter without trace-level conditions"))
 	}
 	return validateRange(req.Start, req.End)
@@ -161,8 +161,14 @@ func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, erro
 	}
 	switch a.Intrinsic {
 	case iStatus:
+		if req.Query != nil {
+			break
+		}
 		return []Value{{K: KindStatus, I: 2}, {K: KindStatus, I: 1}, {K: KindStatus, I: 0}}, nil
 	case iKind:
+		if req.Query != nil {
+			break
+		}
 		out := make([]Value, len(kindNames))
 		for i := range kindNames {
 			out[i] = Value{K: KindSpanKind, I: int64(i)}
@@ -215,7 +221,7 @@ func TagValues(ctx context.Context, req TagsRequest, a Attribute) ([]Value, erro
 			if v, ok := findAttribute(s.S.GetAttributes(), a.Name); ok {
 				add(v)
 			}
-			if v, ok := findAttribute(s.Context.GetResource().GetAttributes(), a.Name); ok {
+			if v, ok := s.resourceAttribute(a.Name); ok {
 				add(v)
 			}
 		default:

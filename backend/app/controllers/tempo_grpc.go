@@ -31,8 +31,9 @@ import (
 const tempoGRPCService = "/tempopb.StreamingQuerier/"
 
 const (
-	maxGRPCMessage = 4 << 20
-	maxGRPCTags    = 1024
+	maxGRPCMessage   = 4 << 20
+	maxGRPCTags      = 1024
+	grpcWriteTimeout = 30 * time.Second
 )
 
 // gRPC status codes (https://grpc.github.io/grpc/core/md_doc_statuscodes.html).
@@ -74,6 +75,14 @@ func readGRPCMessage(c *gin.Context) ([]byte, error) {
 	return msg, nil
 }
 
+func failGRPCRead(c *gin.Context, err error) {
+	if status, message, ok := middleware.BodyReadError(err); ok {
+		c.AbortWithStatusJSON(status, gin.H{"error": message})
+		return
+	}
+	finishGRPC(c, grpcInvalidArgument, err.Error())
+}
+
 func startGRPC(c *gin.Context) {
 	if !c.Writer.Written() {
 		c.Header("Content-Type", "application/grpc+proto")
@@ -82,9 +91,26 @@ func startGRPC(c *gin.Context) {
 	}
 }
 
+// Gin's Flush discards the error. Reach net/http's FlushError so a stalled
+// stream stops the batch loop even if the frame fit in the write buffer.
+func grpcResponseController(w http.ResponseWriter) *http.ResponseController {
+	for {
+		wrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return http.NewResponseController(w)
+		}
+		w = wrapper.Unwrap()
+	}
+}
+
 func writeGRPCMessage(c *gin.Context, msg []byte) bool {
 	if len(msg) > maxGRPCMessage {
 		finishGRPC(c, grpcResourceExhausted, "the response exceeds 4 MiB; narrow the query")
+		return false
+	}
+	ctl := grpcResponseController(c.Writer)
+	if err := ctl.SetWriteDeadline(time.Now().Add(grpcWriteTimeout)); err != nil {
+		failGRPC(c, fmt.Errorf("setting the stream write deadline: %w", err))
 		return false
 	}
 	startGRPC(c)
@@ -93,8 +119,7 @@ func writeGRPCMessage(c *gin.Context, msg []byte) bool {
 	if _, err := c.Writer.Write(append(frame, msg...)); err != nil {
 		return false
 	}
-	c.Writer.Flush()
-	return true
+	return ctl.Flush() == nil
 }
 
 // finishGRPC ends the call with a status, in the trailers.
@@ -190,7 +215,7 @@ func (t tempoAPIController) GRPCSearch(c *gin.Context) {
 	}
 	msg, err := readGRPCMessage(c)
 	if err != nil {
-		finishGRPC(c, grpcInvalidArgument, err.Error())
+		failGRPCRead(c, err)
 		return
 	}
 	// SearchRequest: Tags 1, MinDurationMs 2, MaxDurationMs 3, Limit 4, start 5
@@ -299,13 +324,13 @@ func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
 	}
 	msg, err := readGRPCMessage(c)
 	if err != nil {
-		finishGRPC(c, grpcInvalidArgument, err.Error())
+		failGRPCRead(c, err)
 		return
 	}
 	// QueryRangeRequest: query 1, start 2, end 3 and step 4 (nanoseconds),
-	// exemplars 16, instant 18.
+	// exemplars 16, maxSeries 17, instant 18.
 	var query string
-	var startNs, endNs, stepNs, exemplars uint64
+	var startNs, endNs, stepNs, exemplars, maxSeries uint64
 	var instant bool
 	err = grpcFields(msg, func(num protowire.Number, typ protowire.Type, v uint64, b []byte) {
 		switch num {
@@ -319,6 +344,8 @@ func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
 			stepNs = v
 		case 16:
 			exemplars = v
+		case 17:
+			maxSeries = v
 		case 18:
 			instant = v != 0
 		}
@@ -337,7 +364,7 @@ func (t tempoAPIController) GRPCMetricsQueryRange(c *gin.Context) {
 		return
 	}
 	step := time.Duration(min(stepNs, math.MaxInt64))
-	result, err := runTempoMetrics(c.Request.Context(), projectId, query, start, end, step, int(min(exemplars, tempoMaxExemplars)), instant)
+	result, err := runTempoMetrics(c.Request.Context(), projectId, query, start, end, step, int(min(exemplars, tempoMaxExemplars)), int(min(maxSeries, math.MaxInt)), instant)
 	if err != nil {
 		failGRPC(c, err)
 		return
@@ -352,7 +379,7 @@ func (t tempoAPIController) GRPCMetricsQueryInstant(c *gin.Context) {
 	}
 	msg, err := readGRPCMessage(c)
 	if err != nil {
-		finishGRPC(c, grpcInvalidArgument, err.Error())
+		failGRPCRead(c, err)
 		return
 	}
 	// QueryInstantRequest: query 1, start 2 and end 3 (nanoseconds).
@@ -381,7 +408,7 @@ func (t tempoAPIController) GRPCMetricsQueryInstant(c *gin.Context) {
 		finishGRPC(c, grpcInvalidArgument, err.Error())
 		return
 	}
-	result, err := runTempoMetrics(c.Request.Context(), projectId, query, start, end, 0, 0, true)
+	result, err := runTempoMetrics(c.Request.Context(), projectId, query, start, end, 0, 0, 0, true)
 	if err != nil {
 		failGRPC(c, err)
 		return

@@ -2,6 +2,7 @@ package tracequery
 
 import (
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ func FromTagSearch(tags string, minDuration, maxDuration time.Duration) (string,
 			if kind := staticKeywords[value].K; pair[0] == "status" && kind != KindStatus || pair[0] == "kind" && kind != KindSpanKind {
 				return "", errors.New("invalid " + pair[0] + " " + strconv.Quote(pair[1]))
 			}
+			conditions = append(conditions, a+" = "+value)
+			continue
 		}
 		if pair[0] == "http.status_code" {
 			if n, err := strconv.ParseInt(pair[1], 10, 64); err == nil {
@@ -40,13 +43,14 @@ func FromTagSearch(tags string, minDuration, maxDuration time.Duration) (string,
 				continue
 			}
 		}
-		conditions = append(conditions, a+" = "+value)
+		pattern := "(?is).*" + regexp.QuoteMeta(pair[1]) + ".*"
+		conditions = append(conditions, a+" =~ "+strconv.Quote(pattern))
 	}
 	if minDuration > 0 {
-		conditions = append(conditions, "duration >= "+minDuration.String())
+		conditions = append(conditions, "trace:duration >= "+minDuration.String())
 	}
 	if maxDuration > 0 {
-		conditions = append(conditions, "duration <= "+maxDuration.String())
+		conditions = append(conditions, "trace:duration <= "+maxDuration.String())
 	}
 	return "{ " + strings.Join(conditions, " && ") + " }", nil
 }

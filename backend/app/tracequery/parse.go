@@ -220,7 +220,7 @@ func (p *parser) parseStage(first bool) (stage, error) {
 		return &coalesceStage{}, p.expect(")")
 	}
 	if p.startsSpanset() {
-		e, err := p.parseSpansetOr()
+		e, err := p.parseSpanset()
 		if err != nil {
 			return nil, err
 		}
@@ -253,34 +253,18 @@ func (p *parser) startsSpanset() bool {
 	}
 }
 
-func (p *parser) parseSpansetOr() (spansetExpr, error) {
-	l, err := p.parseSpansetAnd()
-	if err != nil {
-		return nil, err
-	}
-	for p.peek().is("||") {
-		p.next()
-		r, err := p.parseSpansetAnd()
-		if err != nil {
-			return nil, err
-		}
-		l = &spansetOp{op: "||", l: l, r: r}
-	}
-	return l, nil
-}
-
-func (p *parser) parseSpansetAnd() (spansetExpr, error) {
+func (p *parser) parseSpanset() (spansetExpr, error) {
 	l, err := p.parseSpansetStructural()
 	if err != nil {
 		return nil, err
 	}
-	for p.peek().is("&&") {
-		p.next()
+	for p.peek().is("&&") || p.peek().is("||") {
+		op := p.next()
 		r, err := p.parseSpansetStructural()
 		if err != nil {
 			return nil, err
 		}
-		l = &spansetOp{op: "&&", l: l, r: r}
+		l = &spansetOp{op: op.text, l: l, r: r}
 	}
 	return l, nil
 }
@@ -340,38 +324,20 @@ func (p *parser) parseSpansetPrimary() (spansetExpr, error) {
 	return nil, p.errorf(t, "expected a spanset filter { ... }")
 }
 
-// Field expressions, by increasing precedence: ||, &&, comparisons, + -, * / %,
-// ^, then the unary ! and -.
-func (p *parser) parseField() (expr, error) { return p.parseFieldOr() }
-
-func (p *parser) parseFieldOr() (expr, error) {
-	l, err := p.parseFieldAnd()
-	if err != nil {
-		return nil, err
-	}
-	for p.peek().is("||") {
-		p.next()
-		r, err := p.parseFieldAnd()
-		if err != nil {
-			return nil, err
-		}
-		l = &binaryExpr{op: "||", l: l, r: r}
-	}
-	return l, nil
-}
-
-func (p *parser) parseFieldAnd() (expr, error) {
+// Tempo gives && and || equal precedence, left to right, for both field
+// expressions and spanset expressions.
+func (p *parser) parseField() (expr, error) {
 	l, err := p.parseComparison()
 	if err != nil {
 		return nil, err
 	}
-	for p.peek().is("&&") {
-		p.next()
+	for p.peek().is("&&") || p.peek().is("||") {
+		op := p.next()
 		r, err := p.parseComparison()
 		if err != nil {
 			return nil, err
 		}
-		l = &binaryExpr{op: "&&", l: l, r: r}
+		l = &binaryExpr{op: op.text, l: l, r: r}
 	}
 	return l, nil
 }

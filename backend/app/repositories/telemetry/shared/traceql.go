@@ -50,16 +50,16 @@ func (p TraceQLPredicate) IsTrue() bool {
 // The query checks every span again, so Where may keep more spans than the query
 // wants, never fewer. Rows come ordered by trace, or newest first with Newest.
 type TraceQLSelect struct {
-	ProjectId   uuid.UUID
-	After       time.Time
-	Until       time.Time
-	Where       TraceQLPredicate
-	TraceIds    []string
-	WholeTraces bool
-	Margin      time.Duration
-	Newest      bool
-	Limit       int
-	Offset      int
+	ProjectId     uuid.UUID
+	After         time.Time
+	Until         time.Time
+	Where         TraceQLPredicate
+	TraceIds      []string
+	WholeTraces   bool
+	Margin        time.Duration
+	Newest        bool
+	Limit         int
+	BeforeTraceID string
 }
 
 // TraceQLSpanRow is one stored version of a span. Version orders the versions of
@@ -181,31 +181,31 @@ func (s TraceQLSelect) rangeClause(d TraceQLDialect, from, to time.Time) (string
 
 // SQL is the query that reads the selected spans, with dialect.Columns.
 func (s TraceQLSelect) SQL(d TraceQLDialect) (string, []any) {
-	query := "SELECT " + d.Columns + " FROM " + SpansTable + " WHERE "
-	var args []any
-	switch {
-	case len(s.TraceIds) > 0 || s.WholeTraces:
-		where, whereArgs := s.rangeClause(d, s.After.Add(-s.Margin), s.Until.Add(s.Margin))
-		query += where
-		args = whereArgs
-		if len(s.TraceIds) > 0 {
-			traces, traceArgs := d.Traces(s.ProjectId, s.TraceIds)
-			query += " AND " + traces
-			args = append(args, traceArgs...)
-		} else {
-			inner, innerArgs := s.matchingSQL(d)
-			query += " AND trace_id IN (SELECT trace_id FROM " + SpansTable + " WHERE " + inner + ")"
-			args = append(args, innerArgs...)
-		}
-	default:
-		// Filtering before ranking can resurrect an obsolete retry. Rank the
-		// versions within the range before applying the predicate or a tag limit.
-		where, whereArgs := s.rangeClause(d, s.After, s.Until)
+	where, args := s.rangeClause(d, s.After.Add(-s.Margin), s.Until.Add(s.Margin))
+	if len(s.TraceIds) > 0 {
+		traces, traceArgs := d.Traces(s.ProjectId, s.TraceIds)
+		where += " AND " + traces
+		args = append(args, traceArgs...)
+	} else if s.WholeTraces || s.Margin > 0 {
+		inner, innerArgs := s.matchingSQL(d)
+		where += " AND trace_id IN (SELECT trace_id FROM " + SpansTable + " WHERE " + inner + ")"
+		args = append(args, innerArgs...)
+	}
+	var query string
+	if len(s.TraceIds) > 0 || s.WholeTraces {
+		query = "SELECT " + d.Columns + " FROM " + SpansTable + " WHERE " + where
+	} else {
+		// Choose the same retry as the whole-trace plan, including versions
+		// that moved outside the bucket range but still fall within Margin.
 		pred, predArgs := s.Where.sql(d, 0)
 		query = "SELECT " + d.Columns + " FROM (SELECT " + d.Columns + ", start_time_unix_nano, (" + pred + ") AS matches_span, " +
 			"row_number() OVER (PARTITION BY trace_id, span_id ORDER BY duration DESC, " + d.Version + " DESC) AS retry_rank " +
 			"FROM " + SpansTable + " WHERE " + where + ") AS versions WHERE retry_rank = 1 AND matches_span"
-		args = append(predArgs, whereArgs...)
+		args = append(predArgs, args...)
+		if s.Margin > 0 {
+			query += " AND " + d.StartNs + " BETWEEN ? AND ?"
+			args = append(args, s.After.UnixNano(), s.Until.UnixNano())
+		}
 	}
 	if s.Newest {
 		query += " ORDER BY " + d.StartNs + " DESC"
@@ -232,16 +232,17 @@ func (s TraceQLSelect) matchingSQL(d TraceQLDialect) (string, []any) {
 	return where, args
 }
 
-// TraceIdsSQL is the query that finds the traces holding a selected span, those
-// with the latest span first, at most s.Limit of them.
+// Page on immutable trace IDs. A late span can change the latest timestamp
+// of a trace between reads, but cannot move that trace across this cursor.
 func (s TraceQLSelect) TraceIdsSQL(d TraceQLDialect) (string, []any) {
 	where, args := s.matchingSQL(d)
-	query := "SELECT trace_id FROM " + SpansTable + " WHERE " + where + " GROUP BY trace_id ORDER BY max(" + d.StartNs + ") DESC, trace_id"
+	if s.BeforeTraceID != "" {
+		where += " AND trace_id < ?"
+		args = append(args, s.BeforeTraceID)
+	}
+	query := "SELECT DISTINCT trace_id FROM " + SpansTable + " WHERE " + where + " ORDER BY trace_id DESC"
 	if s.Limit > 0 {
 		query += " LIMIT " + strconv.Itoa(s.Limit)
-	}
-	if s.Offset > 0 {
-		query += " OFFSET " + strconv.Itoa(s.Offset)
 	}
 	return query + d.Settings, args
 }

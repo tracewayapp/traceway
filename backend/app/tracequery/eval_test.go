@@ -300,12 +300,15 @@ func TestRankedExemplars(t *testing.T) {
 	series := func(a, b float64) Series {
 		return Series{Samples: []Sample{{time.Unix(0, 10), a}, {time.Unix(0, 20), b}}, Exemplars: []Exemplar{{T: time.Unix(0, 8), bucket: 10}, {T: time.Unix(0, 13), bucket: 20}}}
 	}
-	for _, op := range []string{"topk", "bottomk"} {
+	for op, want := range map[string]float64{"topk": 2, "bottomk": 1} {
 		out := applySecondStage(t.Context(), secondStage{op, 1}, []Series{series(1, 2), series(2, 1)})
 		if len(out) != 2 {
 			t.Fatal(out)
 		}
 		for _, s := range out {
+			if len(s.Samples) != 1 || s.Samples[0].V != want {
+				t.Fatalf("%s retained %v, want one sample with value %v", op, s.Samples, want)
+			}
 			if len(s.Exemplars) != 1 || s.Exemplars[0].bucket != s.Samples[0].T.UnixNano() {
 				t.Fatal(s)
 			}
@@ -356,6 +359,104 @@ func TestSignedFiltersRequireUnambiguousStrings(t *testing.T) {
 	for _, s := range tr.Spans {
 		if s.inScope(filters) != (s.S.Name == "valid") || s.inScope(map[string]string{"server_name": "api"}) != (s.S.Name != "conflict") {
 			t.Fatalf("filter mismatch on %s", s.S.Name)
+		}
+	}
+}
+
+func TestFilterBindingsFollowRetainedSpans(t *testing.T) {
+	tr := memoryTrace(0, []testSpan{
+		{name: "root", parent: -1, events: []*tracepb.Span_Event{{Name: "a"}, {Name: "b"}},
+			links: []*tracepb.Span_Link{{Attributes: []*commonpb.KeyValue{str("id", "x")}}, {Attributes: []*commonpb.KeyValue{str("id", "y")}}}},
+		{name: "child", parent: 0, events: []*tracepb.Span_Event{{Name: "b"}},
+			links: []*tracepb.Span_Link{{Attributes: []*commonpb.KeyValue{str("id", "y")}}}},
+	})
+	for query, want := range map[string]string{
+		`{event:name="a"} &> {event:name="b"} | by(event:name)`:              "by(event:name)=a:root | by(event:name)=b:child",
+		`{link.id="x"} &> {link.id="y"} | by(link.id)`:                       "by(link.id)=x:root | by(link.id)=y:child",
+		`({event:name="b"} | count() > 2) || {name="root"} | by(event:name)`: "by(event:name)=nil:root",
+		`{event:name=~".*"} | by(event:name)`:                                "by(event:name)=a:root | by(event:name)=b:child",
+		`{event:name="a"} || {event:name="b"}`:                               "root,child",
+		`{event:name="a"} && {link.id="x"} | by(event:name) | by(link.id)`:   "by(event:name)=a:by(link.id)=x:root",
+		`{event:name="a"} | {link.id="y"} | by(event:name)`:                  "by(event:name)=a:root",
+	} {
+		if got := matchNames(t, tr, query); got != want {
+			t.Errorf("%s: got %q, want %q", query, got, want)
+		}
+	}
+}
+
+func TestDuplicateResourceServiceUsesIngestedName(t *testing.T) {
+	tr := memoryTrace(0, []testSpan{{name: "root", parent: -1, service: "api", resource: []*commonpb.KeyValue{str("service.name", "worker")}}})
+	if got := matchNames(t, tr, `{resource.service.name="api" && rootServiceName="api"}`); got != "root" {
+		t.Errorf("duplicate service name: got %q", got)
+	}
+}
+
+func TestBooleanOperatorPrecedence(t *testing.T) {
+	tr := memoryTrace(0, []testSpan{{name: "a", parent: -1}})
+	for q, want := range map[string]string{
+		`{ name = "a" || span.b = 1 && span.c = 1 }`:           "",
+		`{ name = "a" || (span.b = 1 && span.c = 1) }`:         "a",
+		`{ name = "a" } || { span.b = 1 } && { span.c = 1 }`:   "",
+		`{ name = "a" } || ({ span.b = 1 } && { span.c = 1 })`: "a",
+	} {
+		if got := matchNames(t, tr, q); got != want {
+			t.Errorf("%s: got %q, want %q", q, got, want)
+		}
+	}
+}
+
+func TestEmptyArrayNegation(t *testing.T) {
+	empty := &commonpb.KeyValue{Key: "tags", Value: Value{K: KindArray}.Proto()}
+	tr := memoryTrace(0, []testSpan{{name: "empty", parent: -1, attrs: []*commonpb.KeyValue{empty}}, {name: "missing", parent: 0}})
+	for _, q := range []string{`{ span.tags != "a" }`, `{ span.tags !~ "a" }`} {
+		if got := matchNames(t, tr, q); got != "empty" {
+			t.Errorf("%s: got %q", q, got)
+		}
+	}
+}
+
+func TestScalarSums(t *testing.T) {
+	tr := memoryTrace(0, []testSpan{
+		{name: "a", parent: -1, attrs: []*commonpb.KeyValue{num("offset", 9007199254740993), num("over", math.MaxInt64), num("mixed", 1), num("n", 1)}},
+		{name: "b", parent: 0, attrs: []*commonpb.KeyValue{num("over", 1), {Key: "mixed", Value: Float(0.5).Proto()}, num("n", 2)}},
+	})
+	for q, want := range map[string]string{
+		"{} | sum(span.offset) = 9007199254740993": "a,b",
+		"{} | sum(span.offset) = 9007199254740992": "",
+		"{} | sum(span.over) != 0":                 "",
+		"{} | sum(span.mixed) = 1.5":               "a,b",
+		"{} | avg(span.n) = 1.5":                   "a,b",
+	} {
+		if got := matchNames(t, tr, q); got != want {
+			t.Errorf("%s: got %q, want %q", q, got, want)
+		}
+	}
+}
+
+func TestTempoDurations(t *testing.T) {
+	for literal, want := range map[string]time.Duration{
+		"1d":        24 * time.Hour,
+		"1w":        7 * 24 * time.Hour,
+		"1y":        365 * 24 * time.Hour,
+		"1w1d1h30m": 193*time.Hour + 30*time.Minute,
+		"1h30m":     90 * time.Minute,
+		"1.5s":      1500 * time.Millisecond,
+	} {
+		tok, n, err := lexNumber(literal)
+		if err != nil || n != len(literal) || tok.kind != tDuration || tok.i != int64(want) {
+			t.Errorf("%s: got %+v %v", literal, tok, err)
+		}
+	}
+}
+
+func TestDoubleAnyValue(t *testing.T) {
+	for _, test := range []struct {
+		f    float64
+		want any
+	}{{math.Inf(1), "Infinity"}, {math.Inf(-1), "-Infinity"}, {math.NaN(), "NaN"}, {1.25, 1.25}} {
+		if got := Float(test.f).AnyValue(); got["doubleValue"] != test.want {
+			t.Errorf("%v: got %v", test.f, got)
 		}
 	}
 }

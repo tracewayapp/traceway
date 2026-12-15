@@ -58,10 +58,10 @@ curl -s -H "Authorization: Bearer $TRACEWAY_TOKEN" -G \
 
 Use `GET` for the HTTP endpoints. The three streaming methods use gRPC over HTTP/2. Times can be Unix seconds, integer nanoseconds, or RFC 3339 timestamps.
 
-- **Search** takes `q`, `start` and `end` (default: the last hour), `limit` (default 20, at most 1,000 traces) and `spss`, the spans shown per spanset (default 3). Without `q` it runs Tempo's older tag search: `tags` (logfmt, up to 1,024 entries over gRPC, such as `service.name=api http.route=/orders`), `minDuration` and `maxDuration`.
+- **Search** takes `q`, `start` and `end` (default: the last hour), `limit` (default 20, at most 1,000 traces) and `spss`, the spans shown per spanset (default 3). Without `q` it runs Tempo's older tag search: `tags` (logfmt, up to 1,024 entries over gRPC, such as `service.name=api http.route=/orders`), `minDuration` and `maxDuration`. String tags match a case-insensitive substring. Status, kind and numeric HTTP status codes match exactly. Duration bounds apply to the entire trace.
 - **A trace** is looked for over the last 30 days unless the request names `start` and `end`. In Grafana, turn on **Enable time range** under the data source's **TraceID query** settings to choose a different window of up to 721 hours. The answer is protobuf when the request accepts `application/protobuf`, as Grafana's does, and JSON otherwise. A trace with more than 100,000 spans is cut at that count, and the v2 answer says it is `PARTIAL`.
-- **Tag endpoints** take `start` and `end` (default: the last 6 hours), and `q`, a filter such as `{ resource.service.name = "api" }`, to list only what such spans hold. Event and link filters limit suggestions to matching events and links on each span. Grafana sends the query being written. Traceway ignores incomplete syntax and rejects filters that require a whole trace.
-- **Metrics** take `q`, `start`, `end` and for a range query `step` (default: a hundredth of the range, at least a second). `exemplars` sets how many exemplars the answer may hold (default 100, `0` for none): spans behind the samples, which Grafana shows as points you can open as traces. For a function of an attribute, the exemplar carries the largest observed attribute value in its original unit, with durations expressed in seconds. For counts and rates it carries the longest span’s duration in seconds.
+- **Tag endpoints** take `start` and `end` (default: the last 6 hours), and `q`, a filter such as `{ resource.service.name = "api" }`, to list only what such spans hold. Event and link filters limit suggestions to matching events and links on each span. Grafana sends the query being written. Traceway ignores incomplete syntax and rejects metrics queries and filters that require a whole trace.
+- **Metrics** take `q`, `start`, `end` and for a range query `step` (minimum 1 ms). The default step is a hundredth of the range rounded down to whole seconds, with a minimum of one second. `exemplars` sets how many exemplars the answer may hold (default 100, `0` for none): spans behind the samples, which Grafana shows as points you can open as traces. For a function of an attribute, the exemplar carries the largest observed attribute value in its original unit, with durations expressed in seconds. For counts and rates it carries the longest span’s duration in seconds.
 
 Pushing spans is not part of the API: Traceway receives spans over [OpenTelemetry](/client/otel).
 
@@ -121,9 +121,9 @@ A name with spaces or other characters goes in quotes: `span."my attribute"`. Co
 | `link:traceID`, `link:spanID` | string | A link's target |
 | `instrumentation:name`, `instrumentation:version` | string | The instrumentation scope |
 
-**Values** are strings in double quotes or backticks, integers, floats, booleans (`true`, `false`), durations (`300ms`, `1.5s`, `1h30m`), the status and kind keywords above, and `nil`.
+**Values** are strings in double quotes or backticks, integers, floats, booleans (`true`, `false`), durations (`300ms`, `1.5s`, `1h30m`, `1d`, `2w`, `1y`), the status and kind keywords above, and `nil`.
 
-**Operators:** `=`, `!=`, `>`, `>=`, `<`, `<=`, `=~` and `!~` (a regular expression, which must match the whole value), `&&`, `||` and `!`, and arithmetic with `+`, `-`, `*`, `/`, `%` and `^`. `&&` binds tighter than `||`.
+**Operators:** `=`, `!=`, `>`, `>=`, `<`, `<=`, `=~` and `!~` (a regular expression, which must match the whole value), `&&`, `||` and `!`, and arithmetic with `+`, `-`, `*`, `/`, `%` and `^`. `&&` and `||` have equal precedence and evaluate from left to right. Use parentheses to change the grouping.
 
 - A comparison with an attribute the span does not have is false, `!=` included. Test for presence with `span.x != nil` and absence with `span.x = nil`.
 - Integers, floats and durations compare by value: `{ .http.response.status_code = 200 }` matches `200` whether it was sent as an integer or a float. A number never equals a string: `{ .http.response.status_code = "200" }` does not match an integer.
@@ -186,7 +186,7 @@ Each sample counts the spans that started in the `step` before it, and for an in
 
 Intrinsics are counted under their TraceQL names: `span:name`, `span:status`, `span:statusMessage`, `span:kind`, `instrumentation:name` and `instrumentation:version`. Ids, durations and trace-wide fields are not.
 
-The second argument keeps the values held by the most spans, over the whole range, per attribute and side (default 10, at most 1,000). The third and fourth, a start and an end in Unix nanoseconds, put into the selection only the selected spans that started after the start and up to the end. `compare()` takes no `by`, `topk` or `bottomk`. Traceway tracks the first 100 attributes and up to 100 distinct values per attribute on each side. The totals include spans with additional values.
+The second argument keeps the values held by the most spans, over the whole range, per attribute and side (default 10, at most 1,000). The third and fourth, a start and an end in Unix nanoseconds, put into the selection only the selected spans that started after the start and up to the end. `compare()` takes no `by`, `topk` or `bottomk`. Traceway tracks the first 100 attributes it encounters. For each attribute on each side, it ranks only the first 100 distinct scalar values it encounters. Later values and arrays still contribute to the totals.
 
 ## Examples
 
@@ -232,7 +232,7 @@ A search looks for traces from the end of the range backwards, five minutes at f
 
 A metrics query reads every matching span in the range. When the query names only the span's own fields, and no tree operators, pipeline stages or trace intrinsics, only the matching spans are read; otherwise their traces are read whole.
 
-A span sent twice, as a retried export does, counts once.
+If an export retries a span, Traceway counts it once. Both metrics query plans choose the longest version within the same 24-hour margins before checking the time and filter for the winning span.
 
 ## Limits
 
@@ -241,9 +241,10 @@ A span sent twice, as a retried export does, counts once.
 | Query length | 16 KB |
 | Range of a search or metrics query | 721 hours |
 | Time per query | 30 seconds |
+| Time to write each gRPC message | 30 seconds |
 | Spans read per query | 5 million |
 | Traces per search | 1,000 |
-| Series per metrics query | 10,000 |
+| Series per metrics query | 10,000, or a smaller positive `maxSeries` in a streaming range request |
 | Points per series | 11,000 |
 | Series × steps before ranking, including each quantile | 1 million |
 | Encoded metric grouping keys | 32 MiB |

@@ -29,6 +29,8 @@ type MetricsRequest struct {
 	Step       time.Duration
 	// Exemplars bounds the exemplars of the result; zero leaves them out.
 	Exemplars int
+	// MaxSeries may lower the server limit. Zero keeps the default.
+	MaxSeries int
 	// Sparse leaves unobserved buckets absent for the SLO missing-data policy.
 	Sparse bool
 }
@@ -73,11 +75,11 @@ const (
 )
 
 type cell struct {
-	count           int64
-	sum, minV, maxV float64
-	values          []float64
-	hasValue        bool
-	exemplar        *Exemplar
+	count                 int64
+	sum, mean, minV, maxV float64
+	values                []float64
+	hasValue              bool
+	exemplar              *Exemplar
 }
 
 type seriesAcc struct {
@@ -90,8 +92,8 @@ const maxLabelBytes = 32 << 20
 var maxMetricPoints = 1_000_000
 
 type metricStore struct {
-	series                     map[string]*seriesAcc
-	points, fanout, labelBytes int
+	series                                  map[string]*seriesAcc
+	points, fanout, labelBytes, seriesLimit int
 }
 
 // Reserve the full grid, including quantile fanout, before allocating cells.
@@ -101,8 +103,12 @@ func (m *metricStore) cell(labels []Label, k int) (*cell, error) {
 	acc := m.series[key]
 	if acc == nil {
 		count := (len(m.series) + 1) * m.fanout
-		if count > maxSeries {
-			return nil, execution("the query produced more than %d series; group by fewer attributes", maxSeries)
+		limit := maxSeries
+		if m.seriesLimit > 0 {
+			limit = min(limit, m.seriesLimit)
+		}
+		if count > limit {
+			return nil, execution("the query produced more than %d series; group by fewer attributes", limit)
 		}
 		if count > maxMetricPoints/m.points {
 			return nil, execution("the query exceeds %d total points; increase the step or group by fewer attributes", maxMetricPoints)
@@ -160,7 +166,10 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		return int(k), k < int64(points)
 	}
 
-	store := &metricStore{series: map[string]*seriesAcc{}, points: points, fanout: max(1, len(m.Quantiles))}
+	store := &metricStore{
+		series: map[string]*seriesAcc{}, points: points,
+		fanout: max(1, len(m.Quantiles)), seriesLimit: req.MaxSeries,
+	}
 	add := func(labels []Label, k int, v float64, hasValue bool, s *Span) error {
 		c, err := store.cell(labels, k)
 		if err != nil {
@@ -184,8 +193,19 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 				c.maxV = v
 			}
 			c.hasValue = true
-			c.sum += v
-			if m.Fn == "quantile_over_time" {
+			switch m.Fn {
+			case "sum_over_time":
+				c.sum += v
+			case "avg_over_time":
+				// Neither the sum nor, for opposite signs, the difference
+				// is guaranteed to fit even when the mean is finite.
+				n := float64(c.count)
+				if math.Signbit(v) != math.Signbit(c.mean) {
+					c.mean = c.mean - c.mean/n + v/n
+				} else {
+					c.mean += (v - c.mean) / n
+				}
+			case "quantile_over_time":
 				c.values = append(c.values, v)
 			}
 		}
@@ -220,25 +240,24 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 	}
 
 	result := &MetricsResult{Instant: instant, Step: req.Step}
-	predicate := req.Query.predicate()
-	sel := shared.TraceQLSelect{ProjectId: req.ProjectId, After: readAfter, Until: req.End, Where: predicate}
-	if !req.Query.spanLocal() {
-		sel.WholeTraces, sel.Margin = true, traceMargin
+	sel := shared.TraceQLSelect{
+		ProjectId: req.ProjectId, After: readAfter, Until: req.End, Where: req.Query.predicate(),
+		WholeTraces: !req.Query.spanLocal(), Margin: traceMargin,
 	}
 	err := streamTraces(ctx, sel, &result.Stats, req.Query.filters, func(t *Trace) error {
 		var spans []*Span
 		for _, set := range req.Query.Pipeline.eval(ctx, []Spanset{{Spans: t.Spans}}) {
 			spans = append(spans, set.Spans...)
 		}
-		seen := map[*Span]bool{}
+		seen := map[int]bool{}
 		for _, s := range spans {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if seen[s] {
+			if seen[s.order] {
 				continue
 			}
-			seen[s] = true
+			seen[s.order] = true
 			if err := observe(s); err != nil {
 				return err
 			}
@@ -317,7 +336,7 @@ func Metrics(ctx context.Context, req MetricsRequest) (*MetricsResult, error) {
 		case "sum_over_time":
 			emit(labels, acc.cells, func(c *cell) (float64, bool) { return c.sum, c.hasValue }, false)
 		case "avg_over_time":
-			emit(labels, acc.cells, func(c *cell) (float64, bool) { return c.sum / float64(c.count), c.hasValue }, false)
+			emit(labels, acc.cells, func(c *cell) (float64, bool) { return c.mean, c.hasValue }, false)
 		case "quantile_over_time":
 			for _, c := range acc.cells {
 				if err := ctx.Err(); err != nil {
@@ -364,7 +383,11 @@ func histogramBucket(v float64) float64 {
 	if v <= 0 {
 		return 0
 	}
-	return math.Pow(2, math.Ceil(math.Log2(v)))
+	fraction, exponent := math.Frexp(v)
+	if fraction == 0.5 {
+		return v
+	}
+	return math.Ldexp(1, exponent)
 }
 
 // quantile interpolates linearly between the closest ranks, as Prometheus'

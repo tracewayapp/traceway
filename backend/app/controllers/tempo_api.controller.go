@@ -676,7 +676,7 @@ func (t tempoAPIController) metrics(c *gin.Context, instant bool) {
 		}
 		exemplars = min(n, tempoMaxExemplars)
 	}
-	result, err := runTempoMetrics(c.Request.Context(), projectId, text, start, end, step, exemplars, instant)
+	result, err := runTempoMetrics(c.Request.Context(), projectId, text, start, end, step, exemplars, 0, instant)
 	if err != nil {
 		tempoFail(c, err)
 		return
@@ -713,16 +713,18 @@ func tempoExemplarLabels(e tracequery.Exemplar) []tempoKeyValue {
 
 // runTempoMetrics evaluates a metrics query. A range query without a step gets
 // a hundredth of the range, at least a second.
-func runTempoMetrics(ctx context.Context, projectId uuid.UUID, text string, start, end time.Time, step time.Duration, exemplars int, instant bool) (*tracequery.MetricsResult, error) {
+func runTempoMetrics(ctx context.Context, projectId uuid.UUID, text string, start, end time.Time, step time.Duration, exemplars, maxSeries int, instant bool) (*tracequery.MetricsResult, error) {
 	q, err := tracequery.Parse(text)
 	if err != nil {
 		return nil, err
 	}
-	req := tracequery.MetricsRequest{ProjectId: projectId, Query: q, Start: start, End: end, Step: step, Exemplars: exemplars}
+	req := tracequery.MetricsRequest{ProjectId: projectId, Query: q, Start: start, End: end, Step: step, Exemplars: exemplars, MaxSeries: maxSeries}
 	if instant {
 		req.Step = 0
 	} else if req.Step <= 0 {
 		req.Step = max(time.Second, (end.Sub(start) / tempoDefaultPoints).Truncate(time.Second))
+	} else if req.Step < time.Millisecond {
+		return nil, &tracequery.Error{Type: tracequery.ErrorBadData, Err: errors.New("Tempo sample timestamps require a step of at least 1ms")}
 	}
 	return tracequery.Metrics(ctx, req)
 }

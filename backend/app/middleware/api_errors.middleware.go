@@ -103,6 +103,8 @@ type heldErrorWriter struct {
 	buf    bytes.Buffer
 }
 
+func (w *heldErrorWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w *heldErrorWriter) WriteHeader(code int) {
 	if code >= http.StatusBadRequest && !w.ResponseWriter.Written() {
 		w.held, w.status = true, code

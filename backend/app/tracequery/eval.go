@@ -1,8 +1,10 @@
 package tracequery
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
+	"math/big"
 	"slices"
 	"time"
 
@@ -19,7 +21,8 @@ type evalContext struct {
 }
 
 func findAttribute(attrs []*commonpb.KeyValue, key string) (Value, bool) {
-	for _, kv := range attrs {
+	// Match the last value kept in the indexed span_attributes map.
+	for _, kv := range slices.Backward(attrs) {
 		if kv.Key == key {
 			return fromAnyValue(kv.Value), true
 		}
@@ -37,7 +40,7 @@ func (c evalContext) attribute(a Attribute) Value {
 		v, _ := findAttribute(s.S.GetAttributes(), a.Name)
 		return v
 	case "resource":
-		v, _ := findAttribute(s.Context.GetResource().GetAttributes(), a.Name)
+		v, _ := s.resourceAttribute(a.Name)
 		return v
 	case "event":
 		v, _ := findAttribute(c.event.GetAttributes(), a.Name)
@@ -52,7 +55,7 @@ func (c evalContext) attribute(a Attribute) Value {
 	if v, ok := findAttribute(s.S.GetAttributes(), a.Name); ok {
 		return v
 	}
-	v, _ := findAttribute(s.Context.GetResource().GetAttributes(), a.Name)
+	v, _ := s.resourceAttribute(a.Name)
 	return v
 }
 
@@ -336,6 +339,7 @@ func evalScalar(ctx context.Context, e expr, set Spanset) Value {
 		}
 		var result Value
 		var sum float64
+		var integerSum big.Int
 		n := 0
 		for _, span := range set.Spans {
 			if ctx.Err() != nil {
@@ -357,8 +361,13 @@ func evalScalar(ctx context.Context, e expr, set Spanset) Value {
 				}
 			default:
 				sum += v.float()
-				if result.IsNil() || v.K == KindFloat {
+				if result.IsNil() {
 					result.K = v.K
+				} else if result.K != v.K {
+					result.K = KindFloat
+				}
+				if e.fn == "sum" && result.K != KindFloat {
+					integerSum.Add(&integerSum, big.NewInt(v.I))
 				}
 			}
 		}
@@ -367,7 +376,14 @@ func evalScalar(ctx context.Context, e expr, set Spanset) Value {
 		}
 		switch e.fn {
 		case "sum":
-			return typedNumber(result.K, sum)
+			if result.K == KindFloat {
+				return Float(sum)
+			}
+			// Check only the final total so cancellation is order independent.
+			if !integerSum.IsInt64() {
+				return nilValue
+			}
+			return Value{K: result.K, I: integerSum.Int64()}
 		case "avg":
 			return typedNumber(result.K, sum/float64(n))
 		}
@@ -398,6 +414,12 @@ func evalSpanset(ctx context.Context, e spansetExpr, set Spanset) []*Span {
 			if ctx.Err() != nil {
 				return nil
 			}
+			// Each operand owns its bindings until a relation decides which
+			// matches survive. The OTLP payload and parent tree stay shared.
+			if e.events || e.links {
+				bound := *s
+				s = &bound
+			}
 			if e.matches(ctx, s) {
 				out = append(out, s)
 			}
@@ -427,17 +449,30 @@ func evalSpanset(ctx context.Context, e spansetExpr, set Spanset) []*Span {
 }
 
 // union merges span lists of one trace, in the trace's order, without repeats.
+// The position in the trace identifies a span across operand-local bindings.
 func union(lists ...[]*Span) []*Span {
 	if len(lists) == 1 {
 		return lists[0]
 	}
-	seen := map[*Span]bool{}
+	index := map[int]int{}
 	var out []*Span
 	for _, list := range lists {
 		for _, s := range list {
-			if !seen[s] {
-				seen[s] = true
+			i, seen := index[s.order]
+			if !seen {
+				index[s.order] = len(out)
 				out = append(out, s)
+				continue
+			}
+			// A span retained on both sides may bind a different scope on
+			// each side. Keep the first retained match for each scope.
+			prev := out[i]
+			event := cmp.Or(prev.matchedEvent, s.matchedEvent)
+			link := cmp.Or(prev.matchedLink, s.matchedLink)
+			if event != prev.matchedEvent || link != prev.matchedLink {
+				merged := *prev
+				merged.matchedEvent, merged.matchedLink = event, link
+				out[i] = &merged
 			}
 		}
 	}
@@ -457,9 +492,9 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 	if len(r) == 0 || (len(l) == 0 && op[0] != '!') {
 		return nil
 	}
-	inL := make(map[*Span]bool, len(l))
+	inL := make(map[int]bool, len(l))
 	for _, s := range l {
-		inL[s] = true
+		inL[s.order] = true
 	}
 	base := op
 	if op[0] == '!' || op[0] == '&' {
@@ -468,17 +503,17 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 	var related func(*Span) bool
 	switch base {
 	case ">":
-		related = func(s *Span) bool { return s.parent != nil && inL[s.parent] }
+		related = func(s *Span) bool { return s.parent != nil && inL[s.parent.order] }
 	case ">>":
 		related = hasAncestor(ctx, inL)
 	case "<":
-		parents := map[*Span]bool{}
+		parents := map[int]bool{}
 		for _, c := range l {
 			if c.parent != nil {
-				parents[c.parent] = true
+				parents[c.parent.order] = true
 			}
 		}
-		related = func(s *Span) bool { return parents[s] }
+		related = func(s *Span) bool { return parents[s.order] }
 	case "<<":
 		related = hasDescendant(ctx, l)
 	case "~":
@@ -490,7 +525,7 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 		}
 		related = func(s *Span) bool {
 			n := siblings[s.ParentID]
-			if inL[s] {
+			if inL[s.order] {
 				n--
 			}
 			return s.ParentID != "" && n > 0
@@ -511,22 +546,22 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 		return matched
 	}
 	// The spans of l on the other end of a relation with a matched span.
-	inMatched := make(map[*Span]bool, len(matched))
+	inMatched := make(map[int]bool, len(matched))
 	for _, s := range matched {
-		inMatched[s] = true
+		inMatched[s.order] = true
 	}
 	var partner func(*Span) bool
 	switch base {
 	case ">":
-		parents := map[*Span]bool{}
+		parents := map[int]bool{}
 		for _, s := range matched {
-			parents[s.parent] = true
+			parents[s.parent.order] = true
 		}
-		partner = func(c *Span) bool { return parents[c] }
+		partner = func(c *Span) bool { return parents[c.order] }
 	case ">>":
 		partner = hasDescendant(ctx, matched)
 	case "<":
-		partner = func(c *Span) bool { return c.parent != nil && inMatched[c.parent] }
+		partner = func(c *Span) bool { return c.parent != nil && inMatched[c.parent.order] }
 	case "<<":
 		partner = hasAncestor(ctx, inMatched)
 	case "~":
@@ -536,7 +571,7 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 		}
 		partner = func(c *Span) bool {
 			n := siblings[c.ParentID]
-			if inMatched[c] {
+			if inMatched[c.order] {
 				n--
 			}
 			return c.ParentID != "" && n > 0
@@ -555,22 +590,22 @@ func structural(ctx context.Context, op string, l, r []*Span) []*Span {
 }
 
 func hasDescendant(ctx context.Context, targets []*Span) func(*Span) bool {
-	ancestors := map[*Span]bool{}
+	ancestors := map[int]bool{}
 	for _, s := range targets {
-		for p := s.parent; p != nil && !ancestors[p]; p = p.parent {
+		for p := s.parent; p != nil && !ancestors[p.order]; p = p.parent {
 			if ctx.Err() != nil {
 				return func(*Span) bool { return false }
 			}
-			ancestors[p] = true
+			ancestors[p.order] = true
 		}
 	}
-	return func(s *Span) bool { return ancestors[s] }
+	return func(s *Span) bool { return ancestors[s.order] }
 }
 
 // Memoize the path in both directions of the descendant operator. A chain
 // of n spans must not visit every ancestor separately for each span.
-func hasAncestor(ctx context.Context, targets map[*Span]bool) func(*Span) bool {
-	memo := map[*Span]bool{}
+func hasAncestor(ctx context.Context, targets map[int]bool) func(*Span) bool {
+	memo := map[int]bool{}
 	var path []*Span
 	return func(s *Span) bool {
 		path = path[:0]
@@ -579,18 +614,18 @@ func hasAncestor(ctx context.Context, targets map[*Span]bool) func(*Span) bool {
 			if ctx.Err() != nil {
 				return false
 			}
-			if targets[p] {
+			if targets[p.order] {
 				found = true
 				break
 			}
-			if known, ok := memo[p]; ok {
+			if known, ok := memo[p.order]; ok {
 				found = known
 				break
 			}
 			path = append(path, p)
 		}
 		for _, n := range path {
-			memo[n] = found
+			memo[n.order] = found
 		}
 		return found
 	}

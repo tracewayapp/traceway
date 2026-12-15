@@ -49,9 +49,8 @@ func (c *comparison) observe(ctx context.Context, s *Span, k int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	seen := map[string]bool{}
 	count := func(key string, v Value) error {
-		if v.IsNil() || v.K == KindArray || seen[key] {
+		if v.IsNil() {
 			return nil
 		}
 		attr := comparisonAttribute{side, key}
@@ -64,13 +63,14 @@ func (c *comparison) observe(ctx context.Context, s *Span, k int) error {
 			counts = map[string]int64{}
 			c.counts[attr] = counts
 		}
-		// Count spans, even if a payload repeats an attribute key.
-		seen[key] = true
 		total, err := c.store.cell([]Label{{Key: compareTypeLabel, Value: String(side + "_total")}, {Key: key}}, k)
 		if err != nil {
 			return err
 		}
 		total.count++
+		if v.K == KindArray {
+			return nil
+		}
 		vk := v.key()
 		if counts[vk] == 0 && len(counts) >= maxCompareValues {
 			return nil
@@ -91,6 +91,10 @@ func (c *comparison) observe(ctx context.Context, s *Span, k int) error {
 			}
 		}
 	}
+	// Preserve encounter order for admission but resolve repeated keys the
+	// same way as the evaluator before counting each span once.
+	var keys []string
+	values := map[string]*commonpb.AnyValue{}
 	for _, scope := range []struct {
 		prefix string
 		attrs  []*commonpb.KeyValue
@@ -103,9 +107,29 @@ func (c *comparison) observe(ctx context.Context, s *Span, k int) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := count(scope.prefix+kv.Key, fromAnyValue(kv.Value)); err != nil {
-				return err
+			key := scope.prefix + kv.Key
+			if !c.attributes[key] {
+				if len(c.attributes) >= maxCompareAttributes || kv.GetValue().GetValue() == nil {
+					continue
+				}
+				c.attributes[key] = true
 			}
+			if _, seen := values[key]; !seen {
+				keys = append(keys, key)
+			}
+			values[key] = kv.Value
+		}
+	}
+	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		v := fromAnyValue(values[key])
+		if key == "resource.service.name" {
+			v, _ = s.resourceAttribute("service.name")
+		}
+		if err := count(key, v); err != nil {
+			return err
 		}
 	}
 	return nil

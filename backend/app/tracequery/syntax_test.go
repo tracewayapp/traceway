@@ -85,8 +85,8 @@ func TestPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	cond := q.Pipeline.stages[0].(*spansetStage).e.(*filterExpr).cond.(*binaryExpr)
-	if cond.op != "||" || cond.r.(*binaryExpr).op != "&&" {
-		t.Fatalf("&& must bind tighter than ||: %#v", cond)
+	if cond.op != "&&" || cond.l.(*binaryExpr).op != "||" {
+		t.Fatalf("&& and || must associate left to right: %#v", cond)
 	}
 	q, err = Parse(`{ name = "a" } || { name = "b" } > { name = "c" }`)
 	if err != nil {

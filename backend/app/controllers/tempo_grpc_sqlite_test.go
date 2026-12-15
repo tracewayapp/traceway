@@ -10,8 +10,10 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -187,6 +189,13 @@ func TestTempoGRPC(t *testing.T) {
 		}
 	}
 
+	if _, err := call("MetricsQueryRange", tenant, appendUint(metrics, 17, 1)); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "series") {
+		t.Errorf("two groups with maxSeries=1: %v", err)
+	}
+	if _, err := call("MetricsQueryRange", tenant, appendUint(metrics, 17, 2)); err != nil {
+		t.Errorf("two groups with maxSeries=2: %v", err)
+	}
+
 	var instant []byte
 	instant = appendString(instant, 1, `{ kind = server } | count_over_time()`)
 	instant = appendUint(instant, 2, uint64(now.Add(-time.Hour).UnixNano()))
@@ -321,7 +330,7 @@ func TestTempoReadTokenProjectAccess(t *testing.T) {
 		req.Header.Set("X-Scope-OrgID", tc.project)
 		req.Header.Set("Content-Type", "application/grpc")
 		res = httptest.NewRecorder()
-		f.engine.ServeHTTP(res, req)
+		f.engine.ServeHTTP(&grpcRecorder{ResponseRecorder: res}, req)
 		if got := res.Result().Trailer.Get("Grpc-Status"); got != fmt.Sprint(tc.wantGRPC) {
 			t.Errorf("Tempo gRPC: status %q, want %d", got, tc.wantGRPC)
 		}
@@ -336,6 +345,76 @@ func TestTempoReadTokenProjectAccess(t *testing.T) {
 		f.engine.ServeHTTP(res, req)
 		if got := res.Result().Trailer.Get("Grpc-Status"); got != fmt.Sprint(grpcInvalidArgument) {
 			t.Errorf("ambiguous or missing tenant %q: gRPC status %q", headers, got)
+		}
+	}
+}
+
+func TestTempoGRPCReadErrors(t *testing.T) {
+	f := setupAgentFixture(t)
+	RegisterTempoGRPC(f.engine)
+	token := f.pat(t, models.ScopeRead)
+	for _, method := range []string{"Search", "MetricsQueryRange", "MetricsQueryInstant"} {
+		for _, tc := range []struct {
+			body io.Reader
+			want int
+		}{
+			{iotest.ErrReader(middleware.ErrBodyTimedOut), grpcDeadlineExceeded},
+			{io.MultiReader(strings.NewReader("\x00\x00\x00\x00\x01"), iotest.ErrReader(middleware.ErrBodyTooSlow)), grpcDeadlineExceeded},
+			{strings.NewReader("\x00\x00"), grpcInvalidArgument},
+		} {
+			req := httptest.NewRequest(http.MethodPost, tempoGRPCService+method, tc.body)
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-Scope-OrgID", f.project.Id.String())
+			res := httptest.NewRecorder()
+			f.engine.ServeHTTP(res, req)
+			if got := res.Result().Trailer.Get("Grpc-Status"); got != fmt.Sprint(tc.want) {
+				t.Errorf("%s: got status %q, want %d", method, got, tc.want)
+			}
+		}
+	}
+}
+
+type grpcRecorder struct {
+	*httptest.ResponseRecorder
+	deadline           time.Time
+	writeErr, flushErr error
+}
+
+func (r *grpcRecorder) SetWriteDeadline(d time.Time) error {
+	r.deadline = d
+	return nil
+}
+
+func (r *grpcRecorder) Write(b []byte) (int, error) {
+	if r.writeErr != nil {
+		return 0, r.writeErr
+	}
+	return r.ResponseRecorder.Write(b)
+}
+
+func (r *grpcRecorder) FlushError() error {
+	r.Flush()
+	return r.flushErr
+}
+
+func TestTempoGRPCWriteDeadline(t *testing.T) {
+	router := gin.New()
+	router.POST("/", middleware.GRPCErrors, func(c *gin.Context) {
+		if writeGRPCMessage(c, []byte{1}) {
+			t.Error("continued after stream write or flush timed out")
+		}
+	})
+	for _, failWrite := range []bool{true, false} {
+		res := &grpcRecorder{ResponseRecorder: httptest.NewRecorder()}
+		if failWrite {
+			res.writeErr = os.ErrDeadlineExceeded
+		} else {
+			res.flushErr = os.ErrDeadlineExceeded
+		}
+		before := time.Now()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/", nil))
+		if !res.deadline.After(before) || res.deadline.After(time.Now().Add(grpcWriteTimeout)) || res.Flushed == failWrite {
+			t.Errorf("failWrite=%t: deadline %v, flushed %t", failWrite, res.deadline, res.Flushed)
 		}
 	}
 }

@@ -502,3 +502,29 @@ func TestPartialTraceUsesWinningRetry(t *testing.T) {
 		t.Fatalf("partial trace used an obsolete span: %v %v %v", trace, partial, err)
 	}
 }
+
+func TestLegacyTagSearch(t *testing.T) {
+	dbtest.SetupSQLite(t)
+	p := uuid.New()
+	storeTrace(t, p, 1, t0, []testSpan{
+		{name: "GET /orders", parent: -1, durMs: 100, attrs: []*commonpb.KeyValue{str("http.url", "https://www.example.org/api")}},
+		{name: "finish", startMs: 1900, durMs: 100},
+	})
+	for _, tc := range []struct {
+		tags         string
+		lower, upper time.Duration
+		want         int
+	}{
+		{"http.url=EXAMPLE.Org name=ORDER", time.Second, 2 * time.Second, 1},
+		{"http.url=example", 0, time.Second, 0},
+		{"http.url=example.*", 0, 0, 0},
+	} {
+		text, err := FromTagSearch(tc.tags, tc.lower, tc.upper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := search(t, p, text, 1); len(r.Traces) != tc.want {
+			t.Errorf("%s found %d traces, want %d", text, len(r.Traces), tc.want)
+		}
+	}
+}

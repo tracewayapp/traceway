@@ -177,7 +177,7 @@ func TestTempoAPISearch(t *testing.T) {
 	}
 
 	// The search before TraceQL: tags and durations.
-	code, body = tempoGet(t, router, projectId, "/search", url.Values{"tags": {"db.system=postgresql"}, "minDuration": {"150ms"}, "start": {unix(now.Add(-time.Hour))}, "end": {unix(now)}})
+	code, body = tempoGet(t, router, projectId, "/search", url.Values{"tags": {"db.system=GrEs"}, "minDuration": {"151ms"}, "start": {unix(now.Add(-time.Hour))}, "end": {unix(now)}})
 	if code != http.StatusOK || strings.Count(body, `"traceID"`) != 6 {
 		t.Errorf("tag search %d: %s", code, body)
 	}
@@ -244,6 +244,20 @@ func TestTempoAPITags(t *testing.T) {
 			t.Errorf("%s accepted a trace-level tag filter: %d %s", path, status, body)
 		}
 	}
+	for _, path := range []string{"/v2/search/tags", "/search/tag/status/values", "/v2/search/tag/kind/values"} {
+		if status, body := tempoGet(t, router, projectId, path, url.Values{"q": {"{} | rate()"}}); status != http.StatusBadRequest {
+			t.Errorf("%s accepted a metrics query: %d %s", path, status, body)
+		}
+	}
+	for _, tc := range []struct{ tag, query, want string }{
+		{"status", "{status=error}", `{"tagValues":["error"]}`},
+		{"kind", "{kind=client}", `{"tagValues":["client"]}`},
+		{"kind", "{kind=consumer}", `{"tagValues":[]}`},
+	} {
+		if status, body := tempoGet(t, router, projectId, "/search/tag/"+tc.tag+"/values", url.Values{"q": {tc.query}}); status != http.StatusOK || body != tc.want {
+			t.Errorf("%s returned %d %s", tc.query, status, body)
+		}
+	}
 	code, body := tempoGet(t, router, projectId, "/v2/search/tags", nil)
 	if code != http.StatusOK || !strings.Contains(body, `{"name":"span","tags":["db.system","http.route"]}`) ||
 		!strings.Contains(body, `{"name":"resource","tags":["service.name"]}`) || !strings.Contains(body, `"rootServiceName"`) {
@@ -272,6 +286,14 @@ func TestTempoAPITags(t *testing.T) {
 func TestTempoAPIMetrics(t *testing.T) {
 	router, projectId, now := setupTempoAPI(t)
 	unix := func(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) }
+	for step, want := range map[string]int{"0.0005": http.StatusBadRequest, "0.001": http.StatusOK} {
+		code, body := tempoGet(t, router, projectId, "/metrics/query_range", url.Values{
+			"q": {"{} | count_over_time()"}, "start": {unix(now.Add(-time.Second))}, "end": {unix(now)}, "step": {step},
+		})
+		if code != want {
+			t.Errorf("step %s: %d %s", step, code, body)
+		}
+	}
 	code, body := tempoGet(t, router, projectId, "/metrics/query_range", url.Values{
 		"q": {`{ kind = client } | count_over_time() by (status)`}, "start": {unix(now.Add(-10 * time.Minute))}, "end": {unix(now)}, "step": {"10m"},
 	})

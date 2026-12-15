@@ -42,12 +42,26 @@ func (s *Span) Duration() int64 {
 }
 
 func (s *Span) ServiceName() string {
-	for _, kv := range s.Context.GetResource().GetAttributes() {
-		if kv.Key == "service.name" {
-			return kv.GetValue().GetStringValue()
-		}
+	v, _ := s.resourceAttribute("service.name")
+	if v.K == KindString {
+		return v.S
 	}
 	return ""
+}
+
+func (s *Span) resourceAttribute(key string) (Value, bool) {
+	attrs := s.Context.GetResource().GetAttributes()
+	// Ingest takes the first string service.name for the indexed service column.
+	if key == "service.name" {
+		for _, kv := range attrs {
+			if kv.Key == key {
+				if v, ok := kv.GetValue().GetValue().(*commonpb.AnyValue_StringValue); ok {
+					return String(v.StringValue), true
+				}
+			}
+		}
+	}
+	return findAttribute(attrs, key)
 }
 
 // Trace is the spans of one trace, in the order they start.

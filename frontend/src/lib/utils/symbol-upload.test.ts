@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { SDK_VERSION } from './sdk-start';
 import { ANDROID_SYMBOL_UPLOAD_COMMAND, getAndroidSymbolUploadFiles } from './symbol-upload';
 
 const CLOUD = 'https://cloud.tracewayapp.com';
@@ -37,7 +36,7 @@ describe('Android symbol upload snippets', () => {
 				'uploadToken = System.getenv("TRACEWAY_UPLOAD_TOKEN") ?: localProperties.getProperty("TRACEWAY_UPLOAD_TOKEN")'
 			);
 			expect(gradle.code).toContain('rootProject.file("local.properties")');
-			expect(gradle.code).toContain(`id("com.tracewayapp.symbols") version "${SDK_VERSION}"`);
+			expect(gradle.code).toContain('id("com.tracewayapp.symbols") version "2.1.0"');
 			expect(gradle.code).toContain('release { isMinifyEnabled = true }');
 		}
 	);

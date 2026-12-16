@@ -5,6 +5,7 @@ package monitoring
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -104,4 +105,22 @@ func TestReadRunningQueriesSeesALongReadAndNotItself(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestReportableDiskSkipsObjectStorageAndTemporaryDisks(t *testing.T) {
+	cases := []struct {
+		name  string
+		total uint64
+		want  bool
+	}{
+		{"default", 106758647808, true},
+		{"s3WithKeeperDisk", math.MaxUint64, false},
+		{"__tmp_internal_103741877612681361758463906318952233856", 106758647808, false},
+		{"empty", 0, false},
+	}
+	for _, c := range cases {
+		if got := reportableDisk(c.name, c.total); got != c.want {
+			t.Errorf("reportableDisk(%q, %d) = %v, want %v", c.name, c.total, got, c.want)
+		}
+	}
 }

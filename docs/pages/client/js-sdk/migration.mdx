@@ -15,7 +15,7 @@ npm install @tracewayapp/frontend@2
 # or @tracewayapp/react@2, @tracewayapp/vue@2, @tracewayapp/svelte@2, @tracewayapp/jquery@2
 ```
 
-With a CDN script, the URL pins the major, `@2`, and so loads the newest 2.x release:
+For a CDN script, use `@2` in the URL to follow the 2.x releases.
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2/dist/traceway.iife.global.js"></script>
@@ -23,7 +23,9 @@ With a CDN script, the URL pins the major, `@2`, and so loads the newest 2.x rel
 
 ## Upgrading from 2.1
 
-Update the packages together and keep your existing initialization and collection settings. If you already use the `@2` CDN URL, it picks up 2.2.0 automatically.
+Update the packages together and keep your existing initialization and collection settings.
+
+The `@2` CDN URL picks up the new version when cached copies expire. To load this release immediately, replace `@2` with `@2.2.0` in the script URL. That pins the version until you change it again.
 
 The first input after a session timeout starts a new session, even if the browser delayed its timers. Metrics with different units or dimensions stay separate, and remote configuration polling recovers from stalled requests. See the [2.2.0 changelog](https://github.com/tracewayapp/js-client/blob/v2.2.0/CHANGELOG.md#220) for framework and build tool fixes.
 

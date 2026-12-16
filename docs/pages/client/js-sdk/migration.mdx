@@ -1,10 +1,10 @@
 ---
-description: "Upgrade the JavaScript SDK and its framework wrappers from 1.x or 2.0. Update credentials, initialization options and collection settings."
+description: "Upgrade the Traceway browser SDK and its framework wrappers to 2.2.0 from 2.1, 2.0 or 1.x."
 ---
 
 # Upgrading
 
-This page brings a browser app to the current SDK, 2.1.0: from 2.0 first, then from 1.x. It applies to `@tracewayapp/frontend` and its React, Vue, Svelte and jQuery wrappers. `@tracewayapp/react-native` shares the version number and has its own page: see [Upgrading from 1.x](/client/react-native#upgrading-from-1x) there.
+This guide covers upgrading `@tracewayapp/frontend` and its React, Vue, Svelte and jQuery wrappers to 2.2.0. For `@tracewayapp/react-native`, see the [React Native guide](/client/react-native).
 
 ## Upgrade the packages
 
@@ -20,6 +20,12 @@ With a CDN script, the URL pins the major, `@2`, and so loads the newest 2.x rel
 ```html
 <script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2/dist/traceway.iife.global.js"></script>
 ```
+
+## Upgrading from 2.1
+
+Update the packages together and keep your existing initialization and collection settings. If you already use the `@2` CDN URL, it picks up 2.2.0 automatically.
+
+The first input after a session timeout starts a new session, even if the browser delayed its timers. Metrics with different units or dimensions stay separate, and remote configuration polling recovers from stalled requests. See the [2.2.0 changelog](https://github.com/tracewayapp/js-client/blob/v2.2.0/CHANGELOG.md#220) for framework and build tool fixes.
 
 ## Upgrading from 2.0
 
@@ -69,7 +75,9 @@ A `baseUrl` passed on its own is read by the same rules, so `baseUrl: "https://c
 
 ### The SDK no longer calls /api/report
 
-2.0 could fall back to the 1.x report endpoint (`transport: "auto"` or `"legacy"`) when a server had no remote config. 2.1.0 removes that transport: the SDK always sends OTLP. The `transport` option is accepted and ignored, with one deprecation warning. A server without remote config (it answers 404, 405 or 501) still receives everything, and the local settings apply. A self-hosted Traceway server from before OTLP support receives nothing: upgrade the server first.
+Since 2.1.0 the browser SDK always sends OTLP. It accepts the old `transport` option and ignores it with one deprecation warning. If the remote config endpoint returns 404, 405 or 501, the SDK uses local settings.
+
+If you self-host Traceway, upgrade the server to 2.0.11 or later first. Earlier servers lack the browser replay endpoint (`/api/recordings`) and cannot link replays to issues sent over OTLP.
 
 ### Other changes
 

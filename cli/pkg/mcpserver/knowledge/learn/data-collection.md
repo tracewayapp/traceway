@@ -76,7 +76,7 @@ In an iOS project the builder says **Tap** and **View selector** and offers no h
 
 ## Seeing it work
 
-The SDK reports what it did as log records of the browser or mobile project that always stream unless the kill switch is on: `traceway.config.applied` (with the config hash), `traceway.trigger.fired` and `traceway.capture.started`. Breadcrumbs that were sent are stored once, as log records and spans tagged with `session.id`. The session page reads them for the whole session, and an issue's event card reads the 10 minutes before the exception. A session's overview shows the SDK that recorded it in its **SDK** row (`JavaScript 2.1.0`, `Flutter 2.1.0`, `iOS 2.1.0`, `Android 2.1.0` or `React Native 2.1.0`, or `… v1 · legacy ingestion` for a 1.x client), which tells a 2.x client from a 1.x one.
+The SDK reports what it did as log records of the browser or mobile project that always stream unless the kill switch is on: `traceway.config.applied` (with the config hash), `traceway.trigger.fired` and `traceway.capture.started`. Breadcrumbs that were sent are stored once, as log records and spans tagged with `session.id`. The session page reads them for the whole session, and an issue's event card reads the 10 minutes before the exception. A session's overview shows the SDK that recorded it in its **SDK** row (`JavaScript 2.2.0`, `Flutter 2.1.0`, `iOS 2.1.0`, `Android 2.1.0` or `React Native 2.2.0`, or `… v1 · legacy ingestion` for a 1.x client), which tells a 2.x client from a 1.x one.
 
 ## Reading and changing it from an agent
 

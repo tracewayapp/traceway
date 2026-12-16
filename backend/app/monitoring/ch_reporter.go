@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strings"
 	"sync"
@@ -277,7 +278,7 @@ func reportDiskUsage(ctx context.Context) {
 	var rows driver.Rows
 	err := withRetry(func() error {
 		var e error
-		rows, e = chdb.Conn.Query(ctx, "SELECT name, free_space, total_space FROM system.disks")
+		rows, e = chdb.Conn.Query(ctx, "SELECT hostName(), name, free_space, total_space FROM system.disks")
 		return e
 	})
 	if err != nil {
@@ -287,16 +288,19 @@ func reportDiskUsage(ctx context.Context) {
 	defer rows.Close()
 
 	for rows.Next() {
-		var name string
+		var host, name string
 		var free, total uint64
-		if err := rows.Scan(&name, &free, &total); err != nil {
+		if err := rows.Scan(&host, &name, &free, &total); err != nil {
 			captureMonitoringErr(fmt.Errorf("monitoring: system.disks scan failed: %w", err))
 			return
 		}
-		if total == 0 {
+		if !reportableDisk(name, total) {
 			continue
 		}
-		tags := map[string]string{"disk": name}
+		// Behind a load balancer (ClickHouse Cloud) each tick reaches one
+		// replica, each with its own local disk: without the replica tag their
+		// readings interleave in one series.
+		tags := map[string]string{"disk": name, "replica": host}
 		traceway.CaptureMetricWithTags("traceway.ch.disk.free_bytes", float64(free), tags)
 		traceway.CaptureMetricWithTags("traceway.ch.disk.total_bytes", float64(total), tags)
 		traceway.CaptureMetricWithTags("traceway.ch.disk.used_pcnt", float64(total-free)/float64(total)*100, tags)
@@ -304,6 +308,16 @@ func reportDiskUsage(ctx context.Context) {
 	if err := rows.Err(); err != nil {
 		captureMonitoringErr(fmt.Errorf("monitoring: system.disks rows failed: %w", err))
 	}
+}
+
+// reportableDisk skips disks that cannot fill up: object storage reports
+// math.MaxUint64 as its size, and ClickHouse creates a short-lived
+// __tmp_internal_* disk per spilling query, which would mint a series each.
+func reportableDisk(name string, total uint64) bool {
+	if total == 0 || total == math.MaxUint64 {
+		return false
+	}
+	return !strings.HasPrefix(name, "__tmp_internal_")
 }
 
 func reportServerMemory(ctx context.Context) {

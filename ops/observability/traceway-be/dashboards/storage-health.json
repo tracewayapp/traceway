@@ -31,7 +31,10 @@
             "type": "metric",
             "name": "traceway.ch.disk.free_bytes",
             "aggregation": "max",
-            "groupBy": "disk"
+            "groupBy": "replica",
+            "tagFilters": {
+              "disk": "default"
+            }
           }
         ],
         "showLegend": true,
@@ -50,7 +53,10 @@
             "type": "metric",
             "name": "traceway.ch.disk.total_bytes",
             "aggregation": "max",
-            "groupBy": "disk"
+            "groupBy": "replica",
+            "tagFilters": {
+              "disk": "default"
+            }
           }
         ],
         "showLegend": true,
@@ -69,7 +75,10 @@
             "type": "metric",
             "name": "traceway.ch.disk.used_pcnt",
             "aggregation": "max",
-            "groupBy": "disk"
+            "groupBy": "replica",
+            "tagFilters": {
+              "disk": "default"
+            }
           }
         ],
         "showLegend": true,

@@ -218,21 +218,24 @@
       "rationale": "85% leaves 15% CPU headroom; evaluated independently per server."
     },
     {
-      "name": "Reliability: ClickHouse disk above 85 percent",
+      "name": "Reliability: ClickHouse disk above 93 percent",
       "ruleType": "metric_threshold",
       "config": {
         "metricName": "traceway.ch.disk.used_pcnt",
         "aggregation": "max",
         "operator": "gt",
-        "thresholdValue": 85,
+        "thresholdValue": 93,
         "lookbackMinutes": 5,
+        "tags": {
+          "disk": "default"
+        },
         "groupBy": [
-          "server_name"
+          "replica"
         ]
       },
       "cooldownMinutes": 30,
       "severity": "warning",
-      "rationale": "Observed 24h peak 81.1%; preserve at least 15% free capacity."
+      "rationale": "On ClickHouse Cloud the default disk is each replica's local cache and temporary space, evicted by ClickHouse; it sat between 67% and 88% over 30 days. Evaluated per replica, since each tick reaches one replica."
     },
     {
       "name": "Reliability: ClickHouse insert failures",

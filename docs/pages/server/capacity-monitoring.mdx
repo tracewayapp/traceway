@@ -137,11 +137,11 @@ Not emitted in SQLite mode.
 | `traceway.ch.failed_inserts.delta` | Failed insert queries since the last tick |
 | `traceway.ch.delayed_inserts.delta` | Inserts ClickHouse throttled since the last tick (parts back-pressure) |
 | `traceway.ch.rejected_inserts.delta` | Inserts ClickHouse rejected since the last tick (`parts_to_throw` hit) |
-| `traceway.ch.disk.free_bytes` / `total_bytes` / `used_pcnt` | Disk usage per ClickHouse disk (tagged `disk`) |
+| `traceway.ch.disk.free_bytes` / `total_bytes` / `used_pcnt` | Disk usage per ClickHouse disk and server (tagged `disk` and `replica`, the server's `hostName()`). Object storage disks and ClickHouse's temporary `__tmp_internal_*` disks are not reported |
 | `traceway.ch.memory.tracking_bytes` | Memory the ClickHouse server is currently tracking |
 | `traceway.ch.memory.os_available_bytes` | Available OS memory on the ClickHouse host |
 
-The four `*.delta` insert counters come from `system.events`, which every ClickHouse server keeps for itself since it started. Behind a load balancer, as on ClickHouse Cloud, each tick is answered by one replica, so it reports what that replica counted since the reporter last read the same replica.
+The four `*.delta` insert counters come from `system.events`, which every ClickHouse server keeps for itself since it started. Behind a load balancer, as on ClickHouse Cloud, each tick is answered by one replica, so it reports what that replica counted since the reporter last read the same replica. The disk metrics carry the answering replica in the `replica` tag for the same reason: every replica has its own local disk. On ClickHouse Cloud the data lives in object storage, and the `default` disk holds each replica's cache and temporary files, which ClickHouse evicts on its own, so it runs fuller than a self-hosted data disk.
 
 ### Session recording uploader (every 10s)
 
@@ -236,7 +236,7 @@ Sizing guidance:
 
 Create rules in the monitoring project under **Notifications** using the **Metric threshold** rule type. A rule is defined by: metric name, aggregation (`avg`, `max`, `min`, `sum`, `p95`, `p99`), operator (`gt`, `gte`, `lt`, `lte`, `eq`), threshold value, and lookback window in minutes. Rules are evaluated every 60 seconds.
 
-**Tag caveat:** metric threshold rules aggregate across *all* tag combinations of a metric name. That is what you want for the metrics on this page: `max` on `traceway.ch.parts.max_per_partition` gives you the worst partition across every table, and `max` on `traceway.ch.disk.used_pcnt` gives you the fullest disk. Just avoid `avg` on per-table/per-disk metrics, where mixing series would dilute the signal.
+**Tag caveat:** metric threshold rules aggregate across *all* tag combinations of a metric name. That is what you want for the metrics on this page: `max` on `traceway.ch.parts.max_per_partition` gives you the worst partition across every table, and `max` on `traceway.ch.disk.used_pcnt` grouped by `replica` gives you the fullest disk of each ClickHouse server. Just avoid `avg` on per-table/per-disk metrics, where mixing series would dilute the signal.
 
 Two more rule types complete the picture:
 

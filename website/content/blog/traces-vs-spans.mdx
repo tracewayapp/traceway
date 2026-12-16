@@ -8,7 +8,7 @@ image: "/blog/traces-vs-spans/og.png"
 description: "A quick and simple OpenTelemetry guide to understanding traces and spans."
 ---
 
-Picture a road trip. You drive for a few hours, stop for gas, camp, eat, and drive back home. The whole trip is a single trace and every stop in it is a span. Each stop has the time when it started and it's duration.
+Picture a road trip. You drive for a few hours, stop for gas, camp, eat, and drive back home. The whole trip is a single trace and every stop in it is a span. Each stop has the time when it started and its duration.
 
 ![Five spans in a row: drive 3 h, get gas 20 min, camp 20 h, eat 1 h, drive home 3 h. A bracket under all five says the trace is the whole trip.](/blog/traces-vs-spans/trip.png)
 
@@ -20,39 +20,39 @@ Trees are great at showing what sits inside what, but they throw away time. That
 
 ![The trip as a waterfall: one row per span, indented under its parent, with bars on a Saturday to Sunday time axis.](/blog/traces-vs-spans/waterfall.png)
 
-In distributed systems spans can happen in multiple different services but they all belong to the same trace, which has to be propagated from the starting point. A common mistake developers make is that they use traces for individual steps, like filling the tank, which makes it nearly impossible to trace across service boundaries.
+In distributed systems, spans can happen in multiple different services, but they all belong to the same trace, which has to be propagated from the starting point. A common mistake developers make is that they use traces for individual steps, like filling the tank, which makes it nearly impossible to trace across service boundaries.
 
 ***
 
 ## OpenTelemetry
 
-Now that we've covered the basics let's get into the implementation details of how traces and spans work under the hood.
+Now that we've covered the basics, let's get into the implementation details of how traces and spans work under the hood.
 
 ## What is a trace?
 
-In OpenTelemetry a trace is just a single identifier, the trace\_id. All of the spans that have the same trace\_id are connected to it. The first span in the trace is it's root span it encompasses all the other spans. A trace has no duration of its own. "The trace took 1.94 s" is the root span's duration.
+In OpenTelemetry a trace is just a single identifier, the trace\_id. All of the spans that have the same trace\_id are connected to it. The first span in the trace is its root span, and it encompasses all the other spans. A trace has no duration of its own. "The trace took 1.94 s" is the root span's duration.
 
 ![The root span orders.send\_confirmation\_email spans the whole 1.94 seconds.](/blog/traces-vs-spans/root-duration.webp)
 
 ## What is a span?
 
-A span is an actual object, in a flattened structure it contains:
+A span is an actual object. In a flattened structure, it contains:
 
 - **`trace_id`**: Every span in the same trace shares it.
-- **`span_id`**: unique to this span.
-- **`parent_span_id`**: the span this one sits under. Empty for a root span.
-- **`trace_state`**: vendor-specific key/value data
-- **`flags`**: trace flags
+- **`span_id`**: Unique to this span.
+- **`parent_span_id`**: The span this one sits under. Empty for a root span.
+- **`trace_state`**: Vendor-specific key/value data.
+- **`flags`**: Trace flags.
 
 ![Two real traces with their span types labeled: task, HTTP call, endpoint and database in the shop trace; AI agent, model call and tool call in an agent trace.](/blog/traces-vs-spans/span-types.webp)
 
 It's best to use spans to represent units of work you want to time. Endpoints, tasks, queries, outgoing calls, model calls and tool calls are all spans. Each span carries a map of attributes you can group and search them by.
 
-A common pitfall is mapping every single function as a span, this is wasteful and it costs more than it tells you, spans are not profilers.
+A common pitfall is mapping every single function as a span. This is wasteful and costs more than it tells you. Spans are not profilers.
 
 ## When should you start a trace?
 
-Traces should be started when something new kicks off like a new frontend request or a cron job but always pass the same trace to everything downstream that it touches. When a trace id is not passed on each service starts its own trace and you loose the full picture.
+Traces should be started when something new kicks off, like a new frontend request or a cron job, but always pass the same trace to everything downstream that it touches. When a trace ID is not passed on, each service starts its own trace and you lose the full picture.
 
 ## Explore a real trace
 
@@ -68,13 +68,13 @@ Click any span to view its details, switch to Table to see all spans in rows, or
 
 ## Conclusion
 
-Spans answer questions about a single unit of work, how long did it take, how often does it fail, what tools does it call. We can aggregate them by their name and attributes and get latency, error rate, throughput and more.
+Spans answer questions about a single unit of work: how long did it take, how often does it fail, what tools does it call? We can aggregate them by their name and attributes and get latency, error rate, throughput and more.
 
-Traces answer questions about the full operation. When there is a failure they allow us to get a full picture across services.
+Traces answer questions about the full operation. When there is a failure, they allow us to get a full picture across services.
 
 Always remember to:
 
 - Pass context between services
 - Create spans instead of traces when possible
 
-If you have any questions or want to leave feedback you can always email me at [dusan@tracewayapp.com](mailto:dusan@tracewayapp.com).
+If you have any questions or want to leave feedback, you can always email me at [dusan@tracewayapp.com](mailto:dusan@tracewayapp.com).

@@ -1,10 +1,10 @@
 # Browser SDK Reference
 
-Browser apps use the Traceway browser SDK, `@tracewayapp/frontend`, directly or through a thin wrapper: `@tracewayapp/react`, `@tracewayapp/vue`, `@tracewayapp/svelte` or `@tracewayapp/jquery`. This file describes 2.1.0. It is built on OpenTelemetry and follows the project's **Data Collection** rules. Read [rum.md](rum.md) for performance measurement and verification. Docs: https://docs.tracewayapp.com/client/js-sdk (and `/client/react`, `/vue`, `/svelte`, `/jquery`).
+Browser apps use the Traceway browser SDK, `@tracewayapp/frontend`, directly or through a thin wrapper: `@tracewayapp/react`, `@tracewayapp/vue`, `@tracewayapp/svelte` or `@tracewayapp/jquery`. This file describes 2.2.0. It is built on OpenTelemetry and follows the project's **Data Collection** rules. Read [rum.md](rum.md) for performance measurement and verification. Docs: https://docs.tracewayapp.com/client/js-sdk (and `/client/react`, `/vue`, `/svelte`, `/jquery`).
 
 ## Choose the version
 
-- **New integration**: install 2.1.0 (the dashboard's install line pins it: `npm install @tracewayapp/react@2.1.0`). SKILL.md, Step 7, says how to check the npm registry first.
+- **New integration**: install 2.2.0 (the dashboard's install line pins it: `npm install @tracewayapp/react@2.2.0`). SKILL.md, Step 7, says how to check the npm registry first.
 - **An app on 2.x**: update it within 2.x. The start options `token` and `baseUrl` need 2.1.0 or later. An app on 2.0.x starts with a connection string until it is upgraded (see "Upgrading from 2.0").
 - **An app on 1.x** (older projects): keep it on 1.x unless the user asks to move. See "Older projects: 1.x" at the end. Moving to 2.x is a migration, not a version bump: https://docs.tracewayapp.com/client/js-sdk/migration.
 
@@ -21,7 +21,7 @@ Read the installed version from the lockfile, not only from the range in `packag
 | `@tracewayapp/jquery` | jQuery: also reports failed `$.ajax` calls |
 
 ```bash
-npm install @tracewayapp/react@2.1.0   # or frontend, vue, svelte, jquery
+npm install @tracewayapp/react@2.2.0   # or frontend, vue, svelte, jquery
 ```
 
 Each wrapper depends on the exact `@tracewayapp/frontend` version it was released with and re-exports its whole API (everything except `init` and the client class). Do not add a separate `@tracewayapp/frontend` dependency next to a wrapper. Use the repository's package manager and update the lockfile.
@@ -31,13 +31,13 @@ The Traceway project's framework is `react`, `vuejs`, `svelte` or `jquery`. Next
 CDN, no bundler:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2.1.0/dist/traceway.iife.global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2.2.0/dist/traceway.iife.global.js"></script>
 <script>
   Traceway.init({ token: "YOUR_TOKEN" });
 </script>
 ```
 
-jQuery's CDN build is `https://cdn.jsdelivr.net/npm/@tracewayapp/jquery@2.1.0/dist/traceway-jquery.iife.global.js` (`window.TracewayJQuery`), loaded after jQuery. Pin an exact version so a later release does not change the page unannounced.
+jQuery's CDN build is `https://cdn.jsdelivr.net/npm/@tracewayapp/jquery@2.2.0/dist/traceway-jquery.iife.global.js` (`window.TracewayJQuery`), loaded after jQuery. Pin an exact version so a later release does not change the page unannounced.
 
 ## Initialize
 
@@ -163,7 +163,7 @@ The apply step writes `VITE_TRACEWAY_TOKEN`, plus `VITE_TRACEWAY_URL` on a serve
 
 ### Upgrading from 2.0
 
-2.0 started with a connection string: `init("<token>@https://host", options)`, `<TracewayProvider connectionString="…">`, `connectionString:` in the Vue plugin and in `setupTraceway`. It still works in 2.1.0, every spelling of it, but it is deprecated and logs one warning that names the new form. Rewrite it as `token` (+ `baseUrl: "https://host"` for a self-hosted server) and rename the env variable to `…_TRACEWAY_TOKEN` (+ `…_TRACEWAY_URL`). An app pinned to 2.0.x keeps its connection string until it is upgraded. The `transport` option is ignored with a warning: the SDK always sends OTLP.
+2.0 started with a connection string: `init("<token>@https://host", options)`, `<TracewayProvider connectionString="…">`, `connectionString:` in the Vue plugin and in `setupTraceway`. It still works in 2.2.0, but it is deprecated and logs one warning that names the new form. Rewrite it as `token` (+ `baseUrl: "https://host"` for a self-hosted server) and rename the env variable to `…_TRACEWAY_TOKEN` (+ `…_TRACEWAY_URL`). An app pinned to 2.0.x keeps its connection string until it is upgraded. The `transport` option is ignored with a warning: the SDK always sends OTLP.
 
 ## What is captured automatically
 

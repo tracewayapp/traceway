@@ -1,22 +1,23 @@
+import { SDK_VERSION as JS_SDK_VERSION } from '@tracewayapp/frontend';
 import type { Framework } from '$lib/state/projects.svelte';
 import { isJsFramework } from '$lib/state/projects.svelte';
 import { normalizeBaseUrl } from './connection-string';
-import { SDK_VERSION, getStartCode, usesStartApi, type StartVariant } from './sdk-start';
+import { NATIVE_SDK_VERSION, getStartCode, usesStartApi, type StartVariant } from './sdk-start';
 
 // Legacy Go and Node.js projects (LEGACY_GO_FRAMEWORKS, LEGACY_NODE_FRAMEWORKS) get the OpenTelemetry setup
 // guide instead, so the retired Go and 1.x Node.js SDKs have no install command or snippet here.
 export function getInstallCommand(framework: Framework): string {
 	switch (framework) {
 		case 'react':
-			return `npm install @tracewayapp/react@${SDK_VERSION}`;
+			return `npm install @tracewayapp/react@${JS_SDK_VERSION}`;
 		case 'svelte':
-			return `npm install @tracewayapp/svelte@${SDK_VERSION}`;
+			return `npm install @tracewayapp/svelte@${JS_SDK_VERSION}`;
 		case 'vuejs':
-			return `npm install @tracewayapp/vue@${SDK_VERSION}`;
+			return `npm install @tracewayapp/vue@${JS_SDK_VERSION}`;
 		case 'jquery':
-			return `npm install @tracewayapp/jquery@${SDK_VERSION}`;
+			return `npm install @tracewayapp/jquery@${JS_SDK_VERSION}`;
 		case 'react-native':
-			return `npm install @tracewayapp/react-native@${SDK_VERSION}\ncd ios && USE_FRAMEWORKS=dynamic pod install`;
+			return `npm install @tracewayapp/react-native@${JS_SDK_VERSION}\ncd ios && USE_FRAMEWORKS=dynamic pod install`;
 		case 'hono':
 			return '';
 		case 'symfony':
@@ -30,11 +31,11 @@ export function getInstallCommand(framework: Framework): string {
 		case 'opentelemetry':
 			return '';
 		case 'flutter':
-			return `flutter pub add 'traceway:^${SDK_VERSION}'`;
+			return `flutter pub add 'traceway:^${NATIVE_SDK_VERSION}'`;
 		case 'android':
-			return `implementation("com.tracewayapp:traceway:${SDK_VERSION}")`;
+			return `implementation("com.tracewayapp:traceway:${NATIVE_SDK_VERSION}")`;
 		case 'ios':
-			return `.package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "${SDK_VERSION}")`;
+			return `.package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "${NATIVE_SDK_VERSION}")`;
 		default:
 			return '';
 	}

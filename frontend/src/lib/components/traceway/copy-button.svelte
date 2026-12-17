@@ -8,6 +8,7 @@
 		text: string | (() => string);
 		label?: string;
 		copiedLabel?: string;
+		onCopyError?: () => void;
 		size?: 'sm' | 'default';
 		bare?: boolean;
 		class?: string;
@@ -19,6 +20,7 @@
 		text,
 		label,
 		copiedLabel = m.shell_copied(),
+		onCopyError,
 		size = 'sm',
 		bare = false,
 		class: className,
@@ -31,7 +33,14 @@
 
 	async function copy() {
 		const value = typeof text === 'function' ? text() : text;
-		await navigator.clipboard.writeText(value);
+		try {
+			await navigator.clipboard.writeText(value);
+		} catch (error) {
+			if (!onCopyError) throw error;
+			copied = false;
+			onCopyError();
+			return;
+		}
 		copied = true;
 		clearTimeout(timer);
 		timer = setTimeout(() => (copied = false), 2000);

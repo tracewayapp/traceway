@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import {
 		Card,
 		CardContent,
@@ -8,6 +9,7 @@
 	} from '$lib/components/ui/card';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { ExternalLink } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		projectsState,
@@ -18,7 +20,9 @@
 		supportsSymbolUpload
 	} from '$lib/state/projects.svelte';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
+	import CopyButton from '$lib/components/traceway/copy-button.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
+	import { normalizeBaseUrl } from '$lib/utils/connection-string';
 	import go from 'svelte-highlight/languages/go';
 	import javascript from 'svelte-highlight/languages/javascript';
 	import bash from 'svelte-highlight/languages/bash';
@@ -49,6 +53,23 @@
 	import * as m from '$lib/paraglide/messages';
 
 	let projectWithToken = $derived(projectsState.currentProject);
+	const agentGuideUrl = 'https://tracewayapp.com/llm.txt';
+	const instanceOrigin = $derived(
+		new URL(normalizeBaseUrl(projectWithToken?.backendUrl) ?? window.location.origin).origin
+	);
+	const agentPrompt = $derived(
+		m.conn_agent_prompt({ guide: agentGuideUrl, instance: instanceOrigin })
+	);
+	let showAgentPrompt = $state(false);
+	let promptField = $state<HTMLTextAreaElement>();
+
+	async function selectAgentPrompt() {
+		showAgentPrompt = true;
+		await tick();
+		promptField?.focus();
+		promptField?.select();
+	}
+
 	let setupMode = $state(getSetupMode());
 	let startVariant = $state<StartVariant>('vite');
 	const startVariants = $derived(
@@ -166,7 +187,40 @@ service:
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.conn_page_title()} description={m.conn_page_desc()} />
+	<PageHeader title={m.conn_page_title()} description={m.conn_page_desc()}>
+		{#snippet actions()}
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+				<a
+					href={agentGuideUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="inline-flex items-center gap-1 text-sm text-primary underline-offset-4 hover:underline"
+				>
+					{m.conn_agent_guide()}
+					<ExternalLink class="size-3.5" aria-hidden="true" />
+				</a>
+				<CopyButton
+					text={agentPrompt}
+					label={m.conn_agent_copy_prompt()}
+					copiedLabel={m.conn_agent_prompt_copied()}
+					onCopyError={selectAgentPrompt}
+				/>
+			</div>
+		{/snippet}
+	</PageHeader>
+
+	{#if showAgentPrompt}
+		<label class="block space-y-2 text-sm">
+			<span>{m.conn_agent_copy_manually()}</span>
+			<textarea
+				bind:this={promptField}
+				class="block field-sizing-content w-full rounded-md border bg-muted p-3 text-sm"
+				readonly
+				rows="4"
+				value={agentPrompt}
+			></textarea>
+		</label>
+	{/if}
 
 	{#if projectWithToken}
 		<SetupModeTabs mode={setupMode} onModeChange={(mode) => (setupMode = mode)} />

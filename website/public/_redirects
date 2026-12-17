@@ -1,4 +1,5 @@
 /sitemap-0.xml /sitemap.xml 301
+/llms.txt /llm.txt 301
 
 /product/issue-tracking         /product/stack-traces               301
 /product/distributed-tracing    /product/traces                     301

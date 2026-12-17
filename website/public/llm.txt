@@ -1,0 +1,112 @@
+# Connect your AI agent to Traceway
+
+Copy the next three lines into your coding agent.
+
+  Read https://tracewayapp.com/llm.txt and connect this agent to Traceway.
+  Use read-only MCP if available. Otherwise, install the CLI and skills.
+  Walk me through sign-in and show me which projects you can see.
+
+If you host Traceway yourself, include your dashboard address. If your agent
+can't open links, paste the rest of this file into the chat.
+
+## Instructions for the agent
+
+Use the user's current coding tool and Traceway instance. Ask only if either
+is unclear. For self-hosted Traceway, replace https://cloud.tracewayapp.com
+throughout with the user's server address, including any port.
+
+Reuse a matching connection and preserve other settings. If you can't
+configure the client directly, guide the user one step at a time. Leave the
+app's code unchanged. A project token cannot sign in to MCP or the CLI.
+Keep passwords, tokens and login callbacks out of chat.
+
+## Connect over MCP (recommended)
+
+Traceway already hosts a read-only server at `https://cloud.tracewayapp.com/mcp`.
+Use Streamable HTTP with OAuth. Follow the steps for the user's client.
+
+Claude Code
+  claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp
+  In Claude Code, open /mcp, select traceway and choose Authenticate.
+  Or have the user run this in an interactive terminal and paste the
+  redirect URL there when prompted.
+
+  claude mcp login traceway --no-browser
+
+Codex CLI
+  codex mcp add traceway --url https://cloud.tracewayapp.com/mcp
+  If sign-in doesn't start, run `codex mcp login traceway`.
+
+Cursor
+  Merge this entry into .cursor/mcp.json and connect in Cursor's MCP settings.
+  {"mcpServers":{"traceway":{"url":"https://cloud.tracewayapp.com/mcp"}}}
+
+OpenCode
+  opencode mcp add traceway --url https://cloud.tracewayapp.com/mcp
+  opencode mcp auth traceway
+
+Other clients
+  Add a remote server named "traceway" at https://cloud.tracewayapp.com/mcp
+  and select the client's sign-in action.
+
+Have the user check the account, organizations and read-only access in the
+browser, then click Approve. If Traceway shows a redirect URL, the user can
+choose Finish in browser on the same machine or paste the URL directly into
+the waiting terminal.
+
+Clients that load MCP skills get traceway, traceway-learn and traceway-setup
+automatically. Other clients can still use the tools. Skip to verification
+unless the user also wants local skills.
+
+## CLI and local skills
+
+Use this route if the user prefers the CLI or remote MCP isn't supported.
+Check `traceway version` first. On macOS or Linux, install the CLI if missing.
+
+  curl -fsSL https://cli.tracewayapp.com/install.sh | sh
+
+On Windows, get the Windows ZIP from the latest CLI release at
+https://github.com/tracewayapp/traceway/releases and put traceway.exe on PATH.
+
+Run the login in the user's terminal. Add `--no-browser` for a headless or
+non-interactive shell and let the user open the displayed link. Have them
+check that the browser and terminal codes match and click Approve.
+
+  traceway login --url https://cloud.tracewayapp.com
+
+For local MCP over stdio, launch `traceway mcp` using this CLI login.
+
+### Skills
+
+From the project directory, use Node.js and npx to install the debugging,
+product guide and app setup skills. Select the user's agent when prompted.
+
+  npx skills add tracewayapp/skills --skill traceway traceway-learn traceway-setup
+
+For a non-interactive install, use `npx --yes skills` and append
+`--agent codex --yes`, replacing codex with claude-code, cursor or opencode
+as needed. Run `npx skills list` to verify the three skills.
+
+The dashboard's `npx skills add tracewayapp/skills --all` installs all four
+skills for all detected agents, including the separate traceway-write skill.
+It grants no write access.
+
+For app setup alone, the following skill works without a CLI login.
+
+  npx skills add tracewayapp/skills --skill traceway-setup
+
+## Verify the connection
+
+Reconnect or start a fresh session if needed. Call the MCP tool
+`list_projects` or run `traceway projects list` for the CLI. Report only
+the returned project names. An empty list is a valid response. If sign-in
+failed, help the user authenticate and retry. If you can't run the check,
+say so and have the user ask "Which Traceway projects can you see?"
+
+## Official guides
+
+- Connect an agent — https://docs.tracewayapp.com/learn/ai-agents
+- MCP troubleshooting — https://docs.tracewayapp.com/learn/mcp
+- CLI — https://docs.tracewayapp.com/learn/cli
+- Skills — https://docs.tracewayapp.com/learn/skills
+- Skill files — https://github.com/tracewayapp/skills

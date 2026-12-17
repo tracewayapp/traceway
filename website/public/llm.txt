@@ -11,15 +11,18 @@ can't open links, paste the rest of this file into the chat.
 
 ## Instructions for the agent
 
-Use the user's current coding tool and Traceway instance. Ask only if either
-is unclear. For self-hosted Traceway, replace https://cloud.tracewayapp.com
-throughout with the user's base URL, including any port and path prefix.
-For example, if the base URL ends in /traceway, use /traceway/mcp.
+Use the user's current coding tool. Ask which Traceway instance to connect
+if unclear. For self-hosted Traceway, confirm the full public base URL with
+the user before connecting. A proxy may hide a path prefix from the dashboard.
+Replace https://cloud.tracewayapp.com throughout with that URL, keeping the
+port and prefix. For example, a base ending in /traceway uses /traceway/mcp.
 
-Reuse a matching connection and preserve other settings. If you can't
-configure the client directly, guide the user one step at a time. Leave the
-app's code unchanged. A project token cannot sign in to MCP or the CLI.
-Keep passwords, tokens and login callbacks out of chat.
+Reuse a connection only if the instance and account match. If the name
+"traceway" is taken by another server, pick an unused name and use it
+throughout. Preserve other settings and leave the app's code unchanged.
+If you can't configure the client directly, guide the user one step at a time.
+Keep passwords, tokens and login callbacks out of chat. A project token
+cannot sign in to MCP or the CLI.
 
 ## Connect over MCP (recommended)
 
@@ -69,13 +72,22 @@ Check `traceway version` first. On macOS or Linux, install the CLI if missing.
 On Windows, get the Windows ZIP from the latest CLI release at
 https://github.com/tracewayapp/traceway/releases and put traceway.exe on PATH.
 
-Run the login in the user's terminal. Add `--no-browser` for a headless or
-non-interactive shell and let the user open the displayed link. Have them
-check that the browser and terminal codes match and click Approve.
+Run `traceway profiles list`. Reuse a working profile for the same URL and
+account, or choose an unused name for a new login. Never overwrite an
+existing profile or switch the user's current one. Replace "traceway-agent"
+in every command below with the chosen name, and keep passing `--profile`
+when using the CLI through skills.
 
-  traceway login --url https://cloud.tracewayapp.com
+For a new login, run this in the user's terminal. Add `--no-browser` for a
+headless or non-interactive shell. Have the user open the displayed link,
+check the account and matching codes, then click Approve.
 
-For local MCP over stdio, launch `traceway mcp` using this CLI login.
+  traceway login --url https://cloud.tracewayapp.com --profile traceway-agent
+
+For local MCP over stdio, configure the client to launch the following
+command. The explicit profile takes precedence over environment settings.
+
+  traceway mcp --profile traceway-agent
 
 ### Skills
 
@@ -98,11 +110,16 @@ For app setup alone, the following skill works without a CLI login.
 
 ## Verify the connection
 
-Reconnect or start a fresh session if needed. Call the MCP tool
-`list_projects` or run `traceway projects list` for the CLI. Report only
-the returned project names. An empty list is a valid response. If sign-in
-failed, help the user authenticate and retry. If you can't run the check,
-say so and have the user ask "Which Traceway projects can you see?"
+For the CLI, check the selected URL and account in `traceway profiles list`,
+then run `traceway projects list --profile traceway-agent`.
+
+For remote or local MCP, reconnect or start a fresh agent session if needed.
+Call `list_projects` through the configured MCP server in that agent. A CLI
+check alone cannot verify MCP.
+
+Report only the returned project names. An empty list is a valid response.
+If sign-in failed, help the user authenticate and retry. If you can't run
+the check, say so and have the user ask "Which Traceway projects can you see?"
 
 ## Official guides
 

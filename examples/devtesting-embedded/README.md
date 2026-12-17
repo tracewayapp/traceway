@@ -10,7 +10,7 @@ go run .
 
 Then:
 - App: http://localhost:8080/cdn (no build step) or http://localhost:8080 (requires `cd frontend && npm install && npm run build` first)
-- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
+- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `HOPSCOTCH_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
 - Dashboard: http://localhost:8082 — login `admin@localhost.com` / `admin`
 
 The demo listens on all network interfaces and does not authenticate chat callers. Run it only on a trusted network or behind an access boundary; anyone who can reach it can use the configured provider key.
@@ -86,12 +86,16 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # ATLASCLOUD_API_KEY=...
 # ATLASCLOUD_MODEL=deepseek-ai/deepseek-v4-flash
 
+# Hopscotch (https://docs.hopscotchlabs.ai/integrations/overview), model ids are provider/model
+# HOPSCOTCH_API_KEY=...
+# HOPSCOTCH_MODEL=z-ai/glm-5.3
+
 # OpenRouter (https://openrouter.ai)
 # OPENROUTER_API_KEY=sk-or-...
 # OPENROUTER_MODEL=anthropic/claude-sonnet-5
 ```
 
-Set one provider API key. If multiple keys are set, the example checks them in this order: `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, then `OPENROUTER_API_KEY`.
+Set one provider API key. If multiple keys are set, the example checks them in this order: `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `HOPSCOTCH_API_KEY`, then `OPENROUTER_API_KEY`.
 
 How it maps to Traceway:
 

@@ -13,13 +13,17 @@ can't open links, paste the rest of this file into the chat.
 
 Use the user's current coding tool. Ask which Traceway instance to connect
 if unclear. For self-hosted Traceway, confirm the full public base URL with
-the user before connecting. A proxy may hide a path prefix from the dashboard.
-Replace https://cloud.tracewayapp.com throughout with that URL, keeping the
-port and prefix. For example, a base ending in /traceway uses /traceway/mcp.
+the user. Keep the port and path prefix, remove trailing slashes and use
+that base in place of https://cloud.tracewayapp.com throughout. For example,
+https://example.org:8443/team/ uses https://example.org:8443/team/mcp.
+If a sign-in link drops the prefix, ask the operator to set APP_BASE_URL to
+the full public base URL including the prefix, then retry.
 
-Reuse a connection only if the instance and account match. If the name
-"traceway" is taken by another server, pick an unused name and use it
-throughout. Preserve other settings and leave the app's code unchanged.
+Reuse a remote connection only if the account matches and the server URL
+is the chosen base plus /mcp. Never use /mcp/write for this setup. When
+adding a server, use an unused name such as "traceway-read" if "traceway"
+is taken. Use that name for sign-in and verification too. Preserve existing
+connections, other settings and the app's code.
 If you can't configure the client directly, guide the user one step at a time.
 Keep passwords, tokens and login callbacks out of chat. A project token
 cannot sign in to MCP or the CLI.

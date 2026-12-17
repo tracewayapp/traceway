@@ -92,6 +92,19 @@ html[class~="dark"] {
   --code-punctuation: #9a9aa3;
 }
 
+.agent-connection-shot {
+  display: block;
+  margin-top: 1rem;
+  overflow: hidden;
+  border: 1px solid var(--hair);
+  border-radius: 0.5rem;
+}
+
+html.dark .agent-connection-shot[data-theme="light"],
+html:not(.dark) .agent-connection-shot[data-theme="dark"] {
+  display: none;
+}
+
 /* Nextra sets its shiki variables on :root and .dark (and again under
    @supports for lab colors); html:root and html.dark outrank both. */
 html:root,

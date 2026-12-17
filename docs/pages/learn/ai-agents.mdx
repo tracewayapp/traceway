@@ -6,16 +6,32 @@ description: "Connect a coding agent to Traceway over MCP to investigate product
 
 import { Tabs } from "nextra/components";
 
-Connect your coding agent to Traceway and it can look into production for you: find what is failing, read the stack trace and the logs around it, see which endpoint got slow and when, and check who is on call. It can also instrument a new repository for you. It works with Claude Code, Cursor, Codex and every other client that speaks [MCP](https://modelcontextprotocol.io).
+Ask your coding agent to investigate an error, explain a slow request, or check who is on call. To connect it to Traceway, start with a prompt from your dashboard.
 
-Every Traceway instance serves an MCP server at `/mcp`, so there is nothing to install. The connection gives your agent read tools, a guide to the product, and the [Traceway skills](#the-skills). It is read only. To let an agent change things, see [Agent Write Access](/learn/agent-write-access).
+## Set up with a prompt
 
-| | What you do | How often |
-|---|---|---|
-| **1** | [Add the server](#step-1-add-the-server-to-your-mcp-client) to your MCP client | Once per client |
-| **2** | [Approve the connection](#step-2-approve-the-connection) in a browser, on any device | Once per client |
+Open a project in Traceway and select **Connection** in the sidebar. Under **Connect your AI agent**, click **Copy prompt for AI**. You can skip the **Connect your application** steps below it.
 
-After that you ask your agent in plain language. The [example prompts](#example-prompts) show what to type.
+<picture className="agent-connection-shot" data-theme="light">
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" />
+  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connection page shows Copy prompt for AI above the MCP and CLI setup guide." />
+</picture>
+<picture className="agent-connection-shot" data-theme="dark">
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" />
+  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connection page shows Copy prompt for AI above the MCP and CLI setup guide." />
+</picture>
+
+1. Paste the prompt into Claude Code, Codex, Cursor, or another coding agent and send it.
+2. Follow the sign-in link. Check the account, organizations, and requested access before you click **Approve**.
+3. Your agent should list your Traceway projects. If it needs a fresh session, open a new chat and ask **Which Traceway projects can you see?**
+
+If your agent can't open links, paste the contents of the [MCP and CLI setup guide](https://tracewayapp.com/llm.txt) into the same chat. The prompt already includes your server address. You don't need to share a password or project token.
+
+The agent first tries [MCP](https://modelcontextprotocol.io), a way for it to use Traceway's tools and [skills](#the-skills). Every Traceway instance already hosts a read-only server at `/mcp`.
+
+If your tool needs the command-line interface (CLI), the guide offers `traceway-write` and asks before requesting [write access](/learn/agent-write-access). Choose `traceway` to keep CLI access read-only.
+
+Once connected, try an [example prompt](#example-prompts). To configure MCP yourself, follow the two steps below.
 
 ## Step 1: Add the server to your MCP client
 

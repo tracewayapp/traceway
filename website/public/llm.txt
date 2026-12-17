@@ -4,7 +4,7 @@ Copy the next three lines into your coding agent.
 
   Read https://tracewayapp.com/llm.txt and connect this agent to Traceway.
   Use read-only MCP if available. Otherwise, install the CLI and skills.
-  Walk me through sign-in and show me which projects you can see.
+  Ask before requesting write access. Help me sign in and list my projects.
 
 If you host Traceway yourself, include your dashboard address. If your agent
 can't open links, paste the rest of this file into the chat.
@@ -71,18 +71,36 @@ unless the user also wants local skills.
 ## CLI and local skills
 
 Use this route if the user prefers the CLI or remote MCP isn't supported.
-Check `traceway version` first. On macOS or Linux, install the CLI if missing.
+Offer traceway-write by default. It includes all read commands and can also
+change alerts, dashboards and other settings. Ask the user to choose before
+installing it, signing in or reusing an existing write login. Use traceway
+for read-only access. The two programs have separate logins.
 
+Writes require permission from the user's role and an admin's opt-in under
+Settings > Agent Access for the organization. Leave this setting alone.
+Make no changes to Traceway data during setup.
+
+Check the chosen program's version. On macOS or Linux, run its installer
+only if missing. Follow just one of these paths.
+
+Read and write
+  traceway-write version
+  curl -fsSL https://cli.tracewayapp.com/install.sh | sh -s -- --write
+
+Read only
+  traceway version
   curl -fsSL https://cli.tracewayapp.com/install.sh | sh
 
-On Windows, get the Windows ZIP from the latest CLI release at
-https://github.com/tracewayapp/traceway/releases and put traceway.exe on PATH.
+On Windows, download the matching Windows ZIP from the latest cli/v release
+at https://github.com/tracewayapp/traceway/releases and put the selected
+executable (traceway-write.exe or traceway.exe) on PATH.
 
-Run `traceway profiles list`. Reuse a working profile for the same URL and
-account, or choose an unused name for a new login. Never overwrite an
-existing profile or switch the user's current one. Replace "traceway-agent"
-in every command below with the chosen name, and keep passing `--profile`
-when using the CLI through skills.
+Run `traceway-write profiles list` or `traceway profiles list`. Reuse a
+working profile for the same URL and account, or choose an unused name for
+a new login. Never overwrite a profile or switch the user's current one.
+Replace "traceway-agent" in every command below with the chosen name. When
+a skill shows a traceway command, use the selected binary and keep passing
+`--profile`.
 
 For a new login, run this in the user's terminal while other Traceway CLI and
 local MCP sessions sharing the configuration are idle. Run one login at a
@@ -90,23 +108,33 @@ time. Add `--no-browser` for a headless or non-interactive shell. Have the
 user open the displayed link, check the account and matching codes, then
 click Approve.
 
+Read and write
+  traceway-write login --url https://cloud.tracewayapp.com --profile traceway-agent
+
+Read only
   traceway login --url https://cloud.tracewayapp.com --profile traceway-agent
 
-For local MCP over stdio, configure the client to launch the following
-command. The explicit profile takes precedence over environment settings.
+For local MCP over stdio, configure the client to launch the selected
+program with `mcp` and the same profile. The explicit profile takes
+precedence over environment settings.
 
+Read and write
+  traceway-write mcp --profile traceway-agent
+
+Read only
   traceway mcp --profile traceway-agent
 
 ### Skills
 
-From the project directory, use Node.js and npx to install the debugging,
-product guide and app setup skills. Select the user's agent when prompted.
+From the project directory, use Node.js and npx to install the skills.
+Choose the user's agent when prompted. For read-only CLI or remote MCP,
+leave off the final skill name, traceway-write.
 
-  npx skills add tracewayapp/skills --skill traceway traceway-learn traceway-setup
+  npx skills add tracewayapp/skills --skill traceway traceway-learn traceway-setup traceway-write
 
 For a non-interactive install, use `npx --yes skills` and append
 `--agent codex --yes`, replacing codex with claude-code, cursor or opencode
-as needed. Run `npx skills list` to verify the three skills.
+as needed. Run `npx skills list` to verify the selected skills.
 
 The dashboard's `npx skills add tracewayapp/skills --all` installs all four
 skills for all detected agents, including the separate traceway-write skill.
@@ -118,8 +146,14 @@ For app setup alone, the following skill works without a CLI login.
 
 ## Verify the connection
 
-For the CLI, check the selected URL and account in `traceway profiles list`,
-then run `traceway projects list --profile traceway-agent`.
+For the CLI, check the URL and account in the chosen binary's profile list.
+Verify with the command that matches the user's choice.
+
+Read and write
+  traceway-write projects list --profile traceway-agent
+
+Read only
+  traceway projects list --profile traceway-agent
 
 For remote or local MCP, reconnect or start a fresh agent session if needed.
 Call `list_projects` through the configured MCP server in that agent. A CLI
@@ -139,6 +173,7 @@ paths, ask for a dedicated Traceway hostname.
 
 - Connect an agent — https://docs.tracewayapp.com/learn/ai-agents
 - MCP troubleshooting — https://docs.tracewayapp.com/learn/mcp
+- Write permissions — https://docs.tracewayapp.com/learn/agent-write-access
 - CLI — https://docs.tracewayapp.com/learn/cli
 - Skills — https://docs.tracewayapp.com/learn/skills
 - Skill files — https://github.com/tracewayapp/skills

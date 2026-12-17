@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { projectsState, type Project } from '$lib/state/projects.svelte';
 import ConnectionPage from './+page.svelte';
@@ -21,17 +21,21 @@ it('links to the guide and keeps the instance path without exposing credentials'
 		} as Project
 	]);
 	render(ConnectionPage);
-	const guide = screen.getByRole('link', { name: /MCP/ });
+	const section = screen.getByRole('region', { name: 'Connect your AI agent' });
+	const guide = within(section).getByRole('link', { name: 'MCP and CLI setup guide' });
+	const copy = within(section).getByRole('button', { name: 'Copy prompt for AI' });
+	expect(section.textContent).not.toContain('secret');
 	expect(guide.getAttribute('href')).toBe('https://tracewayapp.com/llm.txt');
 	expect(guide.getAttribute('rel')).toContain('noreferrer');
 
 	const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
 	vi.stubGlobal('navigator', { clipboard: { writeText } });
-	await fireEvent.click(screen.getByRole('button', { name: 'Copy prompt for AI' }));
+	await fireEvent.click(copy);
 	const [prompt] = writeText.mock.calls[0];
 	expect(prompt).toContain(guide.getAttribute('href'));
 	expect(prompt).toContain('https://traceway.example.org:8443/team/traceway');
-	expect(prompt).toContain('read-only');
+	expect(prompt).toContain('read-only MCP');
+	expect(prompt).toContain('Ask before requesting write access');
 	expect(prompt).not.toMatch(/secret|project-id|\/api|fragment|user:/);
 	expect(screen.queryByRole('textbox', { name: /copy the selected text/i })).toBeNull();
 });

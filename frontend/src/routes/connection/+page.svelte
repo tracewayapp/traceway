@@ -9,7 +9,7 @@
 	} from '$lib/components/ui/card';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { ExternalLink } from '@lucide/svelte';
+	import { Bot, ExternalLink } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		projectsState,
@@ -187,9 +187,34 @@ service:
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.conn_page_title()} description={m.conn_page_desc()}>
-		{#snippet actions()}
-			<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+	<PageHeader title={m.conn_page_title()} />
+
+	<section
+		aria-labelledby="agent-setup-title"
+		class="@container space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-4"
+	>
+		<div
+			class="flex flex-col gap-3 @2xl:flex-row @2xl:items-center @2xl:justify-between @2xl:gap-6"
+		>
+			<div class="min-w-0">
+				<h2 id="agent-setup-title" class="flex items-center gap-2 text-lg font-semibold">
+					<Bot class="size-5 shrink-0 text-primary" aria-hidden="true" />
+					{m.conn_agent_title()}
+				</h2>
+				<p class="mt-1 max-w-prose text-sm text-muted-foreground">
+					{m.conn_agent_instructions()}
+				</p>
+			</div>
+			<div class="flex shrink-0 flex-col items-center gap-2 @2xl:w-52">
+				<CopyButton
+					text={agentPrompt}
+					label={m.conn_agent_copy_prompt()}
+					copiedLabel={m.conn_agent_prompt_copied()}
+					onCopyError={selectAgentPrompt}
+					size="default"
+					variant="default"
+					class="w-full"
+				/>
 				<a
 					href={agentGuideUrl}
 					target="_blank"
@@ -199,30 +224,25 @@ service:
 					{m.conn_agent_guide()}
 					<ExternalLink class="size-3.5" aria-hidden="true" />
 				</a>
-				<CopyButton
-					text={agentPrompt}
-					label={m.conn_agent_copy_prompt()}
-					copiedLabel={m.conn_agent_prompt_copied()}
-					onCopyError={selectAgentPrompt}
-				/>
 			</div>
-		{/snippet}
-	</PageHeader>
+		</div>
 
-	{#if showAgentPrompt}
-		<label class="block space-y-2 text-sm">
-			<span>{m.conn_agent_copy_manually()}</span>
-			<textarea
-				bind:this={promptField}
-				class="block field-sizing-content w-full rounded-md border bg-muted p-3 text-sm"
-				readonly
-				rows="4"
-				value={agentPrompt}
-			></textarea>
-		</label>
-	{/if}
+		{#if showAgentPrompt}
+			<label class="block space-y-2 text-sm">
+				<span>{m.conn_agent_copy_manually()}</span>
+				<textarea
+					bind:this={promptField}
+					class="block field-sizing-content w-full rounded-md border bg-background p-3 text-sm"
+					readonly
+					rows="4"
+					value={agentPrompt}
+				></textarea>
+			</label>
+		{/if}
+	</section>
 
 	{#if projectWithToken}
+		<h2 class="pt-2 text-lg font-semibold">{m.conn_app_title()}</h2>
 		<SetupModeTabs mode={setupMode} onModeChange={(mode) => (setupMode = mode)} />
 		{#if setupMode === 'ai'}
 			<AiSetupSteps backendUrl={projectWithToken.backendUrl} token={projectWithToken.token} />

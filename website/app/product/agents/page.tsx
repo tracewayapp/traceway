@@ -6,7 +6,7 @@ import { ArrowRight } from "lucide-react";
 
 import { AuroraBackground } from "@/components/aurora-background";
 import { AgentDebugTerminal } from "@/components/agent-debug-terminal";
-import { SkillInstallCommand } from "@/components/skill-install-command";
+import { AgentSetupPrompt } from "@/components/agents/setup-prompt";
 import { TopShade } from "@/components/band-decor";
 import { ThreeWays } from "@/components/agents/three-ways";
 import { DemoVideo } from "@/components/agents/demo-video";
@@ -37,21 +37,18 @@ export const metadata: Metadata = {
 export default function AgentsPage() {
   return (
     <main className="relative">
-      <section className="hero relative isolate">
+      <section className="hero relative isolate max-sm:pt-8">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <div className="grid items-center gap-12 pt-6 lg:grid-cols-[minmax(0,10fr)_minmax(0,11fr)] lg:gap-14">
+          <div className="grid items-center gap-12 sm:pt-6 lg:grid-cols-[minmax(0,10fr)_minmax(0,11fr)] lg:gap-14">
             <div className="min-w-0">
               <h1 style={{ fontSize: "clamp(38px, 4.4vw, 62px)" }}>
                 Your coding agent <em>can debug production now.</em>
               </h1>
-              <p className="hero-sub text-pretty">
-                Traceway&apos;s skills, CLI and MCP server hand Claude Code, Codex or Cursor your errors, traces and
-                logs.
+              <p className="hero-sub text-pretty max-sm:text-[17px]">
+                Give Claude Code, Codex or Cursor access to your errors, traces and logs in Traceway.
               </p>
-              <div className="mt-8">
-                <SkillInstallCommand size="lg" className="w-full max-w-[520px]" />
-              </div>
+              <AgentSetupPrompt />
               <div className="hero-cta-row">
                 <Link href={CLOUD_REGISTER_URL} className="btn btn-accent">
                   Start for free <ArrowRight className="h-4 w-4" />

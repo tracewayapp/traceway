@@ -2,7 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Github } from "lucide-react";
 import { DiscordIcon } from "@/components/discord-icon";
-import { GITHUB_URL, DISCORD_URL } from "@/lib/links";
+import { AGENT_SETUP_GUIDE, GITHUB_URL, DISCORD_URL } from "@/lib/links";
 import { CookieSettingsLink } from "@/components/cookie-settings-link";
 import { Holiday } from "@/components/holiday";
 import { HolidayOnRoute } from "@/components/holiday-on-route";
@@ -44,6 +44,7 @@ const COLUMNS: Column[] = [
       { label: "MCP server", href: "/product/mcp" },
       { label: "Agent skills", href: "/product/agent-skills" },
       { label: "CLI", href: "/product/cli" },
+      { label: "llm.txt", href: AGENT_SETUP_GUIDE, external: true },
     ],
   },
   {
@@ -149,7 +150,7 @@ export function SiteFooter() {
                     <Link
                       href={l.href}
                       {...(l.external
-                        ? { target: "_blank", rel: "noopener noreferrer" }
+                        ? { target: "_blank", rel: "noopener noreferrer", prefetch: false }
                         : {})}
                       className="text-[13px] inline-block py-1 transition-colors hover:text-[color:var(--fg-0)]"
                       style={{ color: "var(--fg-1)" }}

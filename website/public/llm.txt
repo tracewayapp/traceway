@@ -13,7 +13,8 @@ can't open links, paste the rest of this file into the chat.
 
 Use the user's current coding tool and Traceway instance. Ask only if either
 is unclear. For self-hosted Traceway, replace https://cloud.tracewayapp.com
-throughout with the user's server address, including any port.
+throughout with the user's base URL, including any port and path prefix.
+For example, if the base URL ends in /traceway, use /traceway/mcp.
 
 Reuse a matching connection and preserve other settings. If you can't
 configure the client directly, guide the user one step at a time. Leave the

@@ -9,14 +9,15 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it('links to the public guide and copies only the instance origin from the project', async () => {
+it('links to the guide and keeps the instance path without exposing credentials', async () => {
 	projectsState.setProjects([
 		{
 			id: 'project-id',
 			framework: 'react',
 			token: 'project-secret',
 			sourceMapToken: 'upload-secret',
-			backendUrl: 'https://user:secret@traceway.example.org:8443/api?key=url-secret'
+			backendUrl:
+				'https://user:secret@traceway.example.org:8443/team/traceway/api/report/?key=url-secret#fragment'
 		} as Project
 	]);
 	render(ConnectionPage);
@@ -29,9 +30,9 @@ it('links to the public guide and copies only the instance origin from the proje
 	await fireEvent.click(screen.getByRole('button', { name: 'Copy prompt for AI' }));
 	const [prompt] = writeText.mock.calls[0];
 	expect(prompt).toContain(guide.getAttribute('href'));
-	expect(prompt).toContain('https://traceway.example.org:8443');
+	expect(prompt).toContain('https://traceway.example.org:8443/team/traceway');
 	expect(prompt).toContain('read-only');
-	expect(prompt).not.toMatch(/secret|project-id|\/api/);
+	expect(prompt).not.toMatch(/secret|project-id|\/api|fragment|user:/);
 	expect(screen.queryByRole('textbox', { name: /copy the selected text/i })).toBeNull();
 });
 

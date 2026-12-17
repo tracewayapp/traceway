@@ -54,12 +54,12 @@
 
 	let projectWithToken = $derived(projectsState.currentProject);
 	const agentGuideUrl = 'https://tracewayapp.com/llm.txt';
-	const instanceOrigin = $derived(
-		new URL(normalizeBaseUrl(projectWithToken?.backendUrl) ?? window.location.origin).origin
-	);
-	const agentPrompt = $derived(
-		m.conn_agent_prompt({ guide: agentGuideUrl, instance: instanceOrigin })
-	);
+	const agentPrompt = $derived.by(() => {
+		const base = normalizeBaseUrl(projectWithToken?.backendUrl) ?? window.location.origin;
+		const { origin, pathname } = new URL(base);
+		const instance = pathname === '/' ? origin : origin + pathname;
+		return m.conn_agent_prompt({ guide: agentGuideUrl, instance });
+	});
 	let showAgentPrompt = $state(false);
 	let promptField = $state<HTMLTextAreaElement>();
 

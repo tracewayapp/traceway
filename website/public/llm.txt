@@ -12,12 +12,14 @@ can't open links, paste the rest of this file into the chat.
 ## Instructions for the agent
 
 Use the user's current coding tool. Ask which Traceway instance to connect
-if unclear. For self-hosted Traceway, confirm the full public base URL with
-the user. Keep the port and path prefix, remove trailing slashes and use
-that base in place of https://cloud.tracewayapp.com throughout. For example,
+if unclear. For self-hosted Traceway, confirm the public base URL with the
+user. Require HTTPS for remote connections, including CLI sign-in. If given
+a remote HTTP address, stop and ask for the HTTPS address before connecting.
+Only use HTTP for a local server on localhost, 127.0.0.1 or [::1].
+
+Keep the port and path prefix, remove trailing slashes and use that base
+in place of https://cloud.tracewayapp.com throughout. For example,
 https://example.org:8443/team/ uses https://example.org:8443/team/mcp.
-If a sign-in link drops the prefix, ask the operator to set APP_BASE_URL to
-the full public base URL including the prefix, then retry.
 
 Reuse a remote connection only if the account matches and the server URL
 is the chosen base plus /mcp. Never use /mcp/write for this setup. When
@@ -82,9 +84,11 @@ existing profile or switch the user's current one. Replace "traceway-agent"
 in every command below with the chosen name, and keep passing `--profile`
 when using the CLI through skills.
 
-For a new login, run this in the user's terminal. Add `--no-browser` for a
-headless or non-interactive shell. Have the user open the displayed link,
-check the account and matching codes, then click Approve.
+For a new login, run this in the user's terminal while other Traceway CLI and
+local MCP sessions sharing the configuration are idle. Run one login at a
+time. Add `--no-browser` for a headless or non-interactive shell. Have the
+user open the displayed link, check the account and matching codes, then
+click Approve.
 
   traceway login --url https://cloud.tracewayapp.com --profile traceway-agent
 
@@ -124,6 +128,12 @@ check alone cannot verify MCP.
 Report only the returned project names. An empty list is a valid response.
 If sign-in failed, help the user authenticate and retry. If you can't run
 the check, say so and have the user ask "Which Traceway projects can you see?"
+
+If a self-hosted sign-in link drops a path prefix, ask the operator to set
+APP_BASE_URL to the full public base URL including the prefix. The dashboard
+also calls /api/* at the site root, including /api/device and /api/oauth/*.
+The proxy must route these requests to Traceway. If another app owns those
+paths, ask for a dedicated Traceway hostname.
 
 ## Official guides
 

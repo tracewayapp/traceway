@@ -2,7 +2,6 @@ import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, Github } from "lucide-react";
 
-import { AuroraBackground } from "@/components/aurora-background";
 import { SnowGarland } from "@/components/giving-garland";
 import { GITHUB_URL } from "@/lib/links";
 import { CLOUD_REGISTER_URL } from "@/lib/home-facts";
@@ -10,7 +9,6 @@ import { CLOUD_REGISTER_URL } from "@/lib/home-facts";
 export function HomeHero() {
   return (
     <section className="hero relative">
-      <AuroraBackground variant="hero" />
       <SnowGarland className="holiday absolute inset-x-0 top-0 h-[72px]" />
       <div className="wrap relative z-10">
         <div className="mx-auto flex max-w-4xl flex-col items-center text-center">

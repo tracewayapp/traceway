@@ -319,3 +319,31 @@ func TestLogRecordRepository_HistogramGroupsByBucketAndLevel(t *testing.T) {
 		t.Errorf("min severity 17: total %d, want 2 (the error and the fatal)", total)
 	}
 }
+
+func TestLogRecordRepository_LiteralSearch(t *testing.T) {
+	setupTestDB(t)
+	projectId := uuid.New()
+	now := truncateMs(time.Now().UTC())
+	match := makeLogRecord(projectId, 9, `user_id: 100% done in C:\tmp`, now)
+	match.ServiceName = "billing_api"
+	other := makeLogRecord(projectId, 9, `userXid: 1000 done in C:tmp`, now)
+	other.ServiceName = "billingXapi"
+	if err := LogRecordRepository.InsertAsync(t.Context(), []models.LogRecord{match, other}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ field, search string }{
+		{"body", "USER_ID"},
+		{"body", "100% done"},
+		{"body", `c:\`},
+		{"service", "BILLING_"},
+	} {
+		bodies, total := searchBodies(t, shared.LogSearchParams{
+			ProjectId: projectId, FromDate: now.Add(-time.Minute), ToDate: now.Add(time.Minute),
+			SearchType: tc.field, Search: tc.search, Page: 1, PageSize: 10,
+		})
+		if total != 1 || len(bodies) != 1 || bodies[0] != match.Body {
+			t.Errorf("%s search %q: total %d, got %q, want only %q", tc.field, tc.search, total, bodies, match.Body)
+		}
+	}
+}

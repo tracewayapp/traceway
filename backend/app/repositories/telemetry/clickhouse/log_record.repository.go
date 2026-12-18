@@ -403,7 +403,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		switch params.SearchType {
 		case "service":
 			clauses = append(clauses, "service_name ILIKE ?")
-			args = append(args, "%"+params.Search+"%")
+			args = append(args, shared.LikeSubstringPattern(params.Search))
 		case "trace":
 			clauses = append(clauses, "trace_id = ?")
 			args = append(args, params.Search)
@@ -416,7 +416,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 				args = append(args, params.Search)
 			} else {
 				clauses = append(clauses, "body ILIKE ?")
-				args = append(args, "%"+params.Search+"%")
+				args = append(args, shared.LikeSubstringPattern(params.Search))
 			}
 		}
 	}

@@ -45,24 +45,32 @@ func TestFiredNotificationSearchMatchesWildcardsLiterally(t *testing.T) {
 	match.Subject = "Écart de 5% ce matin"
 	other := makeFiredNotification(projectId, "CPUxusage", "sent", now)
 	other.ChannelName = "ops%"
-	other.Subject = "Écart de 50 ce matin"
-	for _, n := range []FiredNotification{match, other} {
+	other.Subject = "écart de 50% ce matin"
+	unrelated := match
+	unrelated.ProjectId = uuid.New()
+	for _, n := range []FiredNotification{match, other, unrelated} {
 		if err := FiredNotificationRepository.Insert(t.Context(), n); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	for _, search := range []string{"cpu_", `OPS\`, "5%", "ÉCART DE 5%"} {
-		items, total, err := FiredNotificationRepository.FindByProject(t.Context(), projectId, 1, 10, search, nil, nil)
+	for _, tc := range []struct{ search, want string }{
+		{"cpu_", match.RuleName},
+		{`OPS\`, match.RuleName},
+		{"5%", match.RuleName},
+		{"ÉCART DE 5%", match.RuleName},
+		{"ÉCART DE 50%", other.RuleName},
+	} {
+		items, total, err := FiredNotificationRepository.FindByProject(t.Context(), projectId, 1, 10, tc.search, nil, nil)
 		if err != nil {
-			t.Fatalf("search %q: %v", search, err)
+			t.Fatalf("search %q: %v", tc.search, err)
 		}
-		if total != 1 || len(items) != 1 || items[0].RuleName != match.RuleName {
+		if total != 1 || len(items) != 1 || items[0].RuleName != tc.want {
 			var got []string
 			for _, item := range items {
 				got = append(got, item.RuleName)
 			}
-			t.Errorf("search %q: total %d, got %q, want only %q", search, total, got, match.RuleName)
+			t.Errorf("search %q: total %d, got %q, want only %q", tc.search, total, got, tc.want)
 		}
 	}
 }

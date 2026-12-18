@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"html/template"
 	"io"
 	"net/http"
 	"os"
@@ -19,27 +21,47 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// An AI chat agent backed by OpenRouter, OrcaRouter, Cheaper Inference,
-// UberLLM, WorldRouter, Nodecode, Atlara, Atlas Cloud or Hopscotch, instrumented with gen_ai.* span attributes so every LLM call lands
-// in Traceway's AI Traces / Conversations analytics: conversation grouping
-// (gen_ai.conversation.id), per-user stats (user.id), tool calls parsed from
-// the completion payload, and sub-agents as separate trace names inside the
-// same conversation.
-//
-// Set one provider API key. If multiple keys are set, selection order is
-// ORCAROUTER_API_KEY, CHEAPER_INFERENCE_API_KEY, UBERLLM_API_KEY,
-// WORLDROUTER_API_KEY, NODECODE_API_KEY, ATLARA_API_KEY, ATLASCLOUD_API_KEY,
-// HOPSCOTCH_API_KEY, then OPENROUTER_API_KEY.
+// The first configured provider wins. Select its credentials and model together
+// so the chat page, the gateway request and the gen_ai span always agree.
+var chatProviders = []struct {
+	envPrefix, system, endpoint, defaultModel string
+}{
+	{"ORCAROUTER", "orcarouter", "https://api.orcarouter.ai/v1/chat/completions", "orcarouter/auto"},
+	{"CHEAPER_INFERENCE", "cheaperinference", "https://api.cheaperinference.com/v1/chat/completions", "gpt-5.4-mini"},
+	{"UBERLLM", "uberllm", "https://api.uberllm.dev/v1/chat/completions", "openai/gpt-5.4-mini"},
+	{"WORLDROUTER", "worldrouter", "https://inference-api.worldrouter.ai/v1/chat/completions", "claude-sonnet-4-6:value-lite"},
+	{"NODECODE", "nodecode", "https://api.nodecode.ai/v1/chat/completions", "nodecode-cyber-v1"},
+	{"ATLARA", "atlara", "https://api.atlara.ai/v1/chat/completions", "DeepSeek-V4.1-Flash"},
+	{"ATLASCLOUD", "atlascloud", "https://api.atlascloud.ai/v1/chat/completions", "deepseek-ai/deepseek-v4-flash"},
+	{"HOPSCOTCH", "hopscotch", "https://api.hopscotchlabs.ai/v1/chat/completions", "z-ai/glm-5.3"},
+	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
+}
 
-const openRouterURL = "https://openrouter.ai/api/v1/chat/completions"
-const orcaRouterURL = "https://api.orcarouter.ai/v1/chat/completions"
-const cheaperInferenceURL = "https://api.cheaperinference.com/v1/chat/completions"
-const uberLLMURL = "https://api.uberllm.dev/v1/chat/completions"
-const worldRouterURL = "https://inference-api.worldrouter.ai/v1/chat/completions"
-const nodecodeURL = "https://api.nodecode.ai/v1/chat/completions"
-const atlasCloudURL = "https://api.atlascloud.ai/v1/chat/completions"
-const atlaraURL = "https://api.atlara.ai/v1/chat/completions"
-const hopscotchURL = "https://api.hopscotchlabs.ai/v1/chat/completions"
+type chatGateway struct {
+	system, endpoint, apiKey, model string
+}
+
+func loadChatGateway() chatGateway {
+	for _, provider := range chatProviders {
+		if key := os.Getenv(provider.envPrefix + "_API_KEY"); key != "" {
+			return chatGateway{
+				system:   provider.system,
+				endpoint: provider.endpoint,
+				apiKey:   key,
+				model:    cmp.Or(os.Getenv(provider.envPrefix+"_MODEL"), provider.defaultModel),
+			}
+		}
+	}
+	return chatGateway{}
+}
+
+func missingChatKeyMessage() string {
+	var keys []string
+	for _, provider := range chatProviders {
+		keys = append(keys, provider.envPrefix+"_API_KEY")
+	}
+	return "To enable chat, set one provider key in examples/devtesting-embedded/.env (" + strings.Join(keys, ", ") + ")."
+}
 
 var aiHTTPClient = &http.Client{Timeout: 120 * time.Second}
 
@@ -188,7 +210,7 @@ var mathAgent = agentDef{
 
 type chatContext struct {
 	svc            *otelService
-	model          string
+	gateway        chatGateway
 	conversationId string
 	userId         string
 	events         []toolEvent
@@ -204,26 +226,8 @@ type toolEvent struct {
 // callGateway makes one chat-completions call and emits the gen_ai.* span
 // Traceway promotes to an ai_traces row.
 func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages []orMessage) (*orResponse, error) {
-	endpoint, apiKey, system := openRouterURL, os.Getenv("OPENROUTER_API_KEY"), "openrouter"
-	if os.Getenv("ORCAROUTER_API_KEY") != "" {
-		endpoint, apiKey, system = orcaRouterURL, os.Getenv("ORCAROUTER_API_KEY"), "orcarouter"
-	} else if os.Getenv("CHEAPER_INFERENCE_API_KEY") != "" {
-		endpoint, apiKey, system = cheaperInferenceURL, os.Getenv("CHEAPER_INFERENCE_API_KEY"), "cheaperinference"
-	} else if os.Getenv("UBERLLM_API_KEY") != "" {
-		endpoint, apiKey, system = uberLLMURL, os.Getenv("UBERLLM_API_KEY"), "uberllm"
-	} else if os.Getenv("WORLDROUTER_API_KEY") != "" {
-		endpoint, apiKey, system = worldRouterURL, os.Getenv("WORLDROUTER_API_KEY"), "worldrouter"
-	} else if os.Getenv("NODECODE_API_KEY") != "" {
-		endpoint, apiKey, system = nodecodeURL, os.Getenv("NODECODE_API_KEY"), "nodecode"
-	} else if os.Getenv("ATLARA_API_KEY") != "" {
-		endpoint, apiKey, system = atlaraURL, os.Getenv("ATLARA_API_KEY"), "atlara"
-	} else if os.Getenv("ATLASCLOUD_API_KEY") != "" {
-		endpoint, apiKey, system = atlasCloudURL, os.Getenv("ATLASCLOUD_API_KEY"), "atlascloud"
-	} else if os.Getenv("HOPSCOTCH_API_KEY") != "" {
-		endpoint, apiKey, system = hopscotchURL, os.Getenv("HOPSCOTCH_API_KEY"), "hopscotch"
-	}
-
-	reqBody := orRequest{Model: cc.model, Messages: messages, Tools: agent.Tools}
+	gateway := cc.gateway
+	reqBody := orRequest{Model: gateway.model, Messages: messages, Tools: agent.Tools}
 	reqBody.Usage.Include = true
 
 	payload, err := json.Marshal(reqBody)
@@ -231,7 +235,7 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		return nil, err
 	}
 
-	spanCtx, span := cc.svc.tr.Start(ctx, "chat "+cc.model, trace.WithSpanKind(trace.SpanKindClient))
+	spanCtx, span := cc.svc.tr.Start(ctx, "chat "+gateway.model, trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
 
 	promptJSON, _ := json.Marshal(map[string]any{"messages": messages})
@@ -240,18 +244,18 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		attribute.String("gen_ai.conversation.id", cc.conversationId),
 		attribute.String("user.id", cc.userId),
 		attribute.String("gen_ai.operation.name", "chat"),
-		attribute.String("gen_ai.system", system),
-		attribute.String("gen_ai.request.model", cc.model),
+		attribute.String("gen_ai.system", gateway.system),
+		attribute.String("gen_ai.request.model", gateway.model),
 		attribute.String("gen_ai.prompt", string(promptJSON)),
 	)
 
-	httpReq, err := http.NewRequestWithContext(spanCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(spanCtx, http.MethodPost, gateway.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	httpReq.Header.Set("Authorization", "Bearer "+gateway.apiKey)
 	httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
 
 	httpResp, err := aiHTTPClient.Do(httpReq)
@@ -270,15 +274,15 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	var resp orResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("%s returned non-JSON (%d): %.300s", system, httpResp.StatusCode, string(body))
+		return nil, fmt.Errorf("%s returned non-JSON (%d): %.300s", gateway.system, httpResp.StatusCode, string(body))
 	}
 	if resp.Error != nil {
 		span.SetStatus(codes.Error, resp.Error.Message)
-		return nil, fmt.Errorf("%s error: %s", system, resp.Error.Message)
+		return nil, fmt.Errorf("%s error: %s", gateway.system, resp.Error.Message)
 	}
 	if len(resp.Choices) == 0 {
 		span.SetStatus(codes.Error, "no choices in response")
-		return nil, fmt.Errorf("%s returned no choices (%d): %.300s", system, httpResp.StatusCode, string(body))
+		return nil, fmt.Errorf("%s returned no choices (%d): %.300s", gateway.system, httpResp.StatusCode, string(body))
 	}
 
 	completionJSON, _ := json.Marshal(map[string]any{"choices": resp.Choices})
@@ -562,69 +566,16 @@ type chatRequest struct {
 	} `json:"messages"`
 }
 
-// defaultModel mirrors the gateway selection in callGateway, so the fallback
-// model always belongs to the provider that will actually serve the request.
-func defaultModel() string {
-	if os.Getenv("ORCAROUTER_API_KEY") != "" {
-		if model := os.Getenv("ORCAROUTER_MODEL"); model != "" {
-			return model
-		}
-		return "orcarouter/auto"
-	}
-	if os.Getenv("CHEAPER_INFERENCE_API_KEY") != "" {
-		if model := os.Getenv("CHEAPER_INFERENCE_MODEL"); model != "" {
-			return model
-		}
-		return "gpt-5.4-mini"
-	}
-	if os.Getenv("UBERLLM_API_KEY") != "" {
-		if model := os.Getenv("UBERLLM_MODEL"); model != "" {
-			return model
-		}
-		return "openai/gpt-5.4-mini"
-	}
-	if os.Getenv("WORLDROUTER_API_KEY") != "" {
-		if model := os.Getenv("WORLDROUTER_MODEL"); model != "" {
-			return model
-		}
-		return "claude-sonnet-4-6:value-lite"
-	}
-	if os.Getenv("NODECODE_API_KEY") != "" {
-		if model := os.Getenv("NODECODE_MODEL"); model != "" {
-			return model
-		}
-		return "nodecode-cyber-v1"
-	}
-	if os.Getenv("ATLARA_API_KEY") != "" {
-		if model := os.Getenv("ATLARA_MODEL"); model != "" {
-			return model
-		}
-		return "DeepSeek-V4.1-Flash"
-	}
-	if os.Getenv("ATLASCLOUD_API_KEY") != "" {
-		if model := os.Getenv("ATLASCLOUD_MODEL"); model != "" {
-			return model
-		}
-		return "deepseek-ai/deepseek-v4-flash"
-	}
-	if os.Getenv("HOPSCOTCH_API_KEY") != "" {
-		if model := os.Getenv("HOPSCOTCH_MODEL"); model != "" {
-			return model
-		}
-		return "z-ai/glm-5.3"
-	}
-	if model := os.Getenv("OPENROUTER_MODEL"); model != "" {
-		return model
-	}
-	return "anthropic/claude-sonnet-5"
-}
-
-func registerAIChatRoutes(router *gin.Engine, svc *otelService) {
-	model := defaultModel()
+func registerAIChatRoutes(router *gin.Engine, svc *otelService, gateway chatGateway) {
+	chat := template.Must(template.New("chat").Parse(string(withTracewayHost(chatHTML))))
+	router.SetHTMLTemplate(chat)
+	router.GET("/chat", func(c *gin.Context) {
+		c.HTML(http.StatusOK, "chat", gateway.model)
+	})
 
 	router.POST("/api/ai/chat", func(c *gin.Context) {
-		if os.Getenv("ORCAROUTER_API_KEY") == "" && os.Getenv("CHEAPER_INFERENCE_API_KEY") == "" && os.Getenv("UBERLLM_API_KEY") == "" && os.Getenv("WORLDROUTER_API_KEY") == "" && os.Getenv("NODECODE_API_KEY") == "" && os.Getenv("ATLARA_API_KEY") == "" && os.Getenv("ATLASCLOUD_API_KEY") == "" && os.Getenv("HOPSCOTCH_API_KEY") == "" && os.Getenv("OPENROUTER_API_KEY") == "" {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ORCAROUTER_API_KEY, CHEAPER_INFERENCE_API_KEY, UBERLLM_API_KEY, WORLDROUTER_API_KEY, NODECODE_API_KEY, ATLARA_API_KEY, ATLASCLOUD_API_KEY, HOPSCOTCH_API_KEY or OPENROUTER_API_KEY is not set; add it to examples/devtesting-embedded/.env"})
+		if gateway.apiKey == "" {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": missingChatKeyMessage()})
 			return
 		}
 
@@ -655,7 +606,7 @@ func registerAIChatRoutes(router *gin.Engine, svc *otelService) {
 
 		cc := &chatContext{
 			svc:            svc,
-			model:          model,
+			gateway:        gateway,
 			conversationId: req.SessionId,
 			userId:         req.UserId,
 		}
@@ -671,7 +622,7 @@ func registerAIChatRoutes(router *gin.Engine, svc *otelService) {
 		c.JSON(http.StatusOK, gin.H{
 			"reply":  reply,
 			"events": cc.events,
-			"model":  model,
+			"model":  gateway.model,
 		})
 	})
 }

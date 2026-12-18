@@ -4,15 +4,16 @@ package sqlite
 
 import (
 	"context"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/sqlitetypes"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/tracewayapp/lit/v2"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/sqlitetypes"
 )
 
 type firedNotificationRow struct {
@@ -89,9 +90,21 @@ func (r *firedNotificationRepository) FindByProject(ctx context.Context, project
 	args := []interface{}{projectId.String()}
 
 	if search != "" {
-		where += " AND (LOWER(rule_name) LIKE ? OR LOWER(channel_name) LIKE ? OR LOWER(subject) LIKE ?)"
-		pattern := "%" + strings.ToLower(search) + "%"
+		const matches = `LOWER(rule_name) LIKE ? ESCAPE '\'
+			OR LOWER(channel_name) LIKE ? ESCAPE '\'
+			OR LOWER(subject) LIKE ? ESCAPE '\'`
+		where += " AND (" + matches
+		pattern := shared.LikeSubstringPattern(strings.ToLower(search))
 		args = append(args, pattern, pattern, pattern)
+
+		// SQLite LIKE folds ASCII only. When Go also lowercases an accented
+		// letter, keep the original spelling so both Écart and écart match ÉCART.
+		if strings.ContainsFunc(search, func(r rune) bool { return r > unicode.MaxASCII && unicode.ToLower(r) != r }) {
+			where += " OR " + matches
+			original := shared.LikeSubstringPattern(search)
+			args = append(args, original, original, original)
+		}
+		where += ")"
 	}
 	if from != nil {
 		where += " AND fired_at >= ?"

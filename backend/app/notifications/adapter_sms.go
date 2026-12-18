@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 var e164Pattern = regexp.MustCompile(`^\+[1-9]\d{1,14}$`)
@@ -73,12 +74,22 @@ func (a *SmsAdapter) Send(ctx context.Context, msg Message) error {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
+	err = fmt.Errorf("twilio returned %d", resp.StatusCode)
 	if json.Unmarshal(payload, &twilioError) == nil && twilioError.Message != "" {
 		message := strings.ReplaceAll(twilioError.Message, a.PhoneNumber, MaskPhoneNumber(a.PhoneNumber))
-		return fmt.Errorf("twilio returned %d (code %d): %s", resp.StatusCode, twilioError.Code, message)
+		err = fmt.Errorf("twilio returned %d (code %d): %s", resp.StatusCode, twilioError.Code, message)
 	}
-	return fmt.Errorf("twilio returned %d", resp.StatusCode)
+	// A 400 is about the recipient (an invalid or landline number, one that
+	// replied STOP) and fails the same way on every retry. A full sender queue
+	// clears on its own, and 401/404 come from the server's credentials, which
+	// a restart can fix while the row is still queued.
+	if resp.StatusCode == http.StatusBadRequest && twilioError.Code != twilioQueueFullCode {
+		return &outbox.PermanentError{Err: err}
+	}
+	return err
 }
+
+const twilioQueueFullCode = 21611
 
 // MaskPhoneNumber keeps only the last 4 digits, so a number can be shown in
 // logs, errors and delivery records without disclosing it.

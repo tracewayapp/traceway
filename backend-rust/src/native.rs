@@ -1,0 +1,564 @@
+use super::*;
+use opentelemetry_proto::tonic::{
+    common::v1::{AnyValue, InstrumentationScope, KeyValue, any_value::Value as Field},
+    resource::v1::Resource,
+    trace::v1::{ResourceSpans, ScopeSpans, Span, Status},
+};
+use prost::Message;
+use std::collections::{BTreeMap, HashSet};
+
+type Fields = BTreeMap<String, String>;
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Report {
+    proguard_uuid: String,
+    collection_frames: Option<Vec<Frame>>,
+    server_name: String,
+    app_version: String,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Frame {
+    traces: Option<Vec<Option<Run>>>,
+    metrics: Option<Vec<Metric>>,
+    stack_traces: Option<Vec<Exception>>,
+    sessions: Option<Vec<Session>>,
+    session_recordings: Option<Vec<Option<Segment>>>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Run {
+    id: String,
+    endpoint: String,
+    is_task: bool,
+    recorded_at: Option<DateTime<Utc>>,
+    duration: i64,
+    status_code: i64,
+    body_size: i64,
+    #[serde(rename = "clientIP")]
+    client_ip: String,
+    attributes: Option<Fields>,
+    spans: Option<Vec<Option<Child>>>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Child {
+    id: String,
+    parent_span_id: String,
+    name: String,
+    duration: i64,
+    start_time: Option<DateTime<Utc>>,
+    attributes: Option<Fields>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Metric {
+    name: String,
+    value: f64,
+    tags: Option<Fields>,
+    recorded_at: Option<DateTime<Utc>>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Exception {
+    trace_id: Option<String>,
+    session_id: Option<String>,
+    stack_trace: String,
+    debug_ids: Option<Fields>,
+    is_task: bool,
+    is_message: bool,
+    recorded_at: Option<DateTime<Utc>>,
+    attributes: Option<Fields>,
+    session_recording_id: Option<String>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Session {
+    id: String,
+    started_at: Option<DateTime<Utc>>,
+    ended_at: Option<DateTime<Utc>>,
+    attributes: Option<Fields>,
+}
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Segment {
+    session_id: String,
+    exception_id: String,
+    segment_index: i32,
+    events: Value,
+    logs: Value,
+    actions: Value,
+    started_at: Option<DateTime<Utc>>,
+    ended_at: Option<DateTime<Utc>>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Recordings {
+    #[serde(rename = "debugIds")]
+    debug_ids: Option<Fields>,
+    segments: Vec<Option<Segment>>,
+}
+
+fn recorded(t: Option<DateTime<Utc>>) -> String {
+    t.map(stamp)
+        .unwrap_or_else(|| "0001-01-01T00:00:00.000000000Z".into())
+}
+fn id(s: &str) -> Option<Uuid> {
+    Uuid::parse_str(s).ok().filter(|v| !v.is_nil())
+}
+
+fn export_id(id: Uuid) -> Vec<u8> {
+    let digest = Sha256::new()
+        .chain_update(b"traceway.native.span-id.v1:")
+        .chain_update(id.as_bytes())
+        .finalize();
+    let mut result = digest[..8].to_vec();
+    if result == [0; 8] {
+        result[7] = 1
+    }
+    result
+}
+fn attr(key: &str, value: &str) -> KeyValue {
+    KeyValue {
+        key: key.into(),
+        value: Some(AnyValue {
+            value: Some(Field::StringValue(value.into())),
+        }),
+        ..Default::default()
+    }
+}
+
+struct Batch<'a> {
+    events: &'a monitor::Events,
+    ip: String,
+    js: bool,
+    mobile: Option<&'a str>,
+    android_build: Option<&'a str>,
+    db: &'a telemetry::Connection,
+    project: &'a str,
+    server: &'a str,
+    version: &'a str,
+}
+struct Node<'a> {
+    trace: Uuid,
+    id: Uuid,
+    parent: Option<Uuid>,
+    kind: i32,
+    status: i32,
+    name: &'a str,
+    at: Option<DateTime<Utc>>,
+    duration: i64,
+    fields: Fields,
+}
+impl Batch<'_> {
+    fn span(&self, mut node: Node<'_>) -> Result<()> {
+        let start = node
+            .at
+            .and_then(|t| t.timestamp_nanos_opt())
+            .unwrap_or_default() as u64;
+        let end = start.wrapping_add_signed(node.duration);
+        let trace = node.trace.simple().to_string();
+        let span = node.id.simple().to_string();
+        let parent = node
+            .parent
+            .map(|id| id.simple().to_string())
+            .unwrap_or_default();
+        let mut attributes: Vec<_> = node
+            .fields
+            .iter()
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    "traceway.native.span_id" | "traceway.native.parent_span_id"
+                )
+            })
+            .map(|(k, v)| attr(k, v))
+            .collect();
+        attributes.push(attr("traceway.native.span_id", &span));
+        if node.parent.is_some() {
+            attributes.push(attr("traceway.native.parent_span_id", &parent))
+        }
+        let resource = Resource {
+            attributes: if self.server.is_empty() {
+                vec![]
+            } else {
+                vec![attr("service.name", self.server)]
+            },
+            ..Default::default()
+        };
+        let raw = Span {
+            trace_id: node.trace.as_bytes().to_vec(),
+            span_id: export_id(node.id),
+            parent_span_id: node.parent.map(export_id).unwrap_or_default(),
+            name: node.name.to_owned(),
+            kind: node.kind,
+            start_time_unix_nano: start,
+            end_time_unix_nano: end,
+            attributes,
+            status: (node.status != 0).then_some(Status {
+                code: node.status,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let metadata = json!({"attributes":ingest::attrs(&resource.attributes)});
+        let payload = ResourceSpans {
+            resource: Some(resource),
+            scope_spans: vec![ScopeSpans {
+                scope: Some(InstrumentationScope::default()),
+                spans: vec![raw],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .encode_to_vec();
+        node.fields.remove("traceway.debug_ids");
+        let at = if start == 0 || start > 4_294_967_295_000_000_000 {
+            now()
+        } else {
+            ingest::otel_time(start)
+        };
+        self.db.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,
+             end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp"))?
+            .execute(telemetry::params![self.project,trace,span,parent,node.name,node.kind,node.status,self.server,start.to_string(),end.to_string(),node.duration,at,json!(node.fields),metadata,r#"{"attributes":{}}"#,payload])?;
+        Ok(())
+    }
+    fn run(&self, run: Run, trace: Uuid) -> Result<()> {
+        let hex = trace.simple().to_string();
+        let fields = run.attributes.unwrap_or_default();
+        let at = recorded(run.recorded_at);
+        if run.is_task {
+            self.db.prepare_cached("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![trace.to_string(),self.project,hex,hex,run.endpoint,run.duration,at,run.client_ip,json!(fields),self.version,self.server])?;
+        } else {
+            let endpoint = if run.status_code as i16 == 404 {
+                "UNMATCHED"
+            } else {
+                &run.endpoint
+            };
+            let stream = fields
+                .get("traceway.is_stream")
+                .is_some_and(|s| s == "true");
+            self.db.prepare_cached("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![trace.to_string(),self.project,hex,hex,endpoint,run.duration,at,run.status_code as i16,run.body_size as i32,run.client_ip,json!(fields),self.version,self.server,stream])?;
+        }
+        self.span(Node {
+            trace,
+            id: trace,
+            parent: None,
+            kind: if run.is_task { 1 } else { 2 },
+            status: if run.status_code >= 500 { 2 } else { 0 },
+            name: &run.endpoint,
+            at: run.recorded_at,
+            duration: run.duration,
+            fields,
+        })?;
+        for s in run.spans.into_iter().flatten().flatten() {
+            self.span(Node {
+                trace,
+                id: id(&s.id).unwrap_or_else(Uuid::new_v4),
+                parent: Some(id(&s.parent_span_id).unwrap_or(trace)),
+                kind: 0,
+                status: 0,
+                name: &s.name,
+                at: s.start_time,
+                duration: s.duration,
+                fields: s.attributes.unwrap_or_default(),
+            })?;
+        }
+        Ok(())
+    }
+    fn session(&self, s: Session, client: bool) -> Result<()> {
+        let mut fields = s.attributes.unwrap_or_default();
+        fields.insert("client.ip".into(), self.ip.clone());
+        if client {
+            fields.insert("traceway.sdk.generation".into(), "1".into());
+        }
+        let duration = s.ended_at.zip(s.started_at).map_or(0, |(end, start)| {
+            (end - start).num_nanoseconds().unwrap_or_default().max(0)
+        });
+        self.db.prepare_cached("INSERT INTO sessions(id,project_id,started_at,ended_at,duration,client_ip,attributes,app_version,server_name,trace_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
+            duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE sessions.duration END,
+            attributes=excluded.attributes,app_version=excluded.app_version,server_name=excluded.server_name,trace_id=''
+            WHERE sessions.project_id=excluded.project_id")?.execute(telemetry::params![Uuid::parse_str(&s.id).unwrap_or_else(|_|Uuid::new_v4()).to_string(),self.project,recorded(s.started_at),s.ended_at.map(stamp),duration,self.ip,json!(fields),self.version,self.server,""])?;
+        Ok(())
+    }
+    fn exception(&self, mut e: Exception) -> Result<Uuid> {
+        let trace = e
+            .trace_id
+            .as_deref()
+            .and_then(id)
+            .map(|id| id.simple().to_string())
+            .unwrap_or_default();
+        let session = e
+            .session_id
+            .and_then(|s| Uuid::parse_str(&s).ok())
+            .map(|v| v.to_string());
+        if let Some(lang) = self.mobile {
+            e.stack_trace = symbols::dwarf::resolve(self.project, &e.stack_trace, lang)
+        } else if let Some(build) = self.android_build {
+            e.stack_trace = symbols::android(self.project, build, &e.stack_trace);
+        } else if self.js {
+            e.stack_trace =
+                symbols::resolve(self.project, &e.stack_trace, e.debug_ids.as_ref(), false);
+        }
+        let hash = fingerprint::hash(&e.stack_trace, e.is_message);
+        let key = Uuid::new_v4();
+        self.db.prepare_cached("INSERT INTO exceptions_v2(id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![key.to_string(),self.project,trace,trace,if e.is_task{"task"}else{"endpoint"},hash,e.stack_trace,recorded(e.recorded_at),json!(e.attributes.unwrap_or_default()),self.version,self.server,e.is_message,session])?;
+        self.events.add(hash);
+        Ok(key)
+    }
+    fn recording(
+        &self,
+        uploads: &recordings::Queue,
+        ids: Option<&Fields>,
+        mut item: Segment,
+        exception: Uuid,
+    ) -> Result<()> {
+        let session = Uuid::parse_str(&item.session_id)
+            .ok()
+            .map(|s| s.to_string());
+        let key = if let Some(s) = &session {
+            format!(
+                "recordings/{}/sessions/{s}/{}.json",
+                self.project, item.segment_index
+            )
+        } else if !exception.is_nil() {
+            format!("recordings/{}/{exception}.json", self.project)
+        } else {
+            return Ok(());
+        };
+        let mut keep = false;
+        for v in [&mut item.events, &mut item.logs, &mut item.actions] {
+            if let Some(items) = v.as_array_mut() {
+                items.retain(Value::is_object);
+                keep |= !items.is_empty()
+            } else {
+                *v = Value::Null
+            }
+        }
+        if !keep {
+            return Ok(());
+        }
+        if self.js
+            && let Some(entries) = item.logs.as_array_mut()
+        {
+            for entry in entries {
+                if entry["level"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("error"))
+                    && let Some(text) = entry["message"].as_str()
+                {
+                    entry["message"] = json!(symbols::recording(self.project, text, ids));
+                }
+            }
+        }
+        uploads.enqueue(recordings::Job {
+            project: self.project.to_string(),
+            exception,
+            key,
+            body: serde_json::to_vec(&item).map_err(internal)?,
+            recorded: now(),
+            session,
+            index: item.segment_index,
+            end: item.ended_at.map(stamp),
+        });
+        Ok(())
+    }
+}
+
+pub fn probe(endpoint: &str, custom: &[String]) -> bool {
+    let Some(("GET" | "HEAD", path)) = endpoint.split_once(' ') else {
+        return false;
+    };
+    let path = path.trim().trim_end_matches('/').to_lowercase();
+    matches!(
+        path.as_str(),
+        "/health"
+            | "/healthz"
+            | "/healthcheck"
+            | "/health-check"
+            | "/health_check"
+            | "/ping"
+            | "/livez"
+            | "/readyz"
+            | "/live"
+            | "/ready"
+            | "/alive"
+            | "/up"
+            | "/heartbeat"
+            | "/status"
+            | "/ht"
+    ) || path.ends_with("/health")
+        || path.starts_with("/actuator/health/")
+        || custom.iter().any(|pattern| {
+            let p = pattern.trim().to_lowercase();
+            match (p.strip_prefix('*'), p.strip_suffix('*')) {
+                _ if p.is_empty() || p == "*" => false,
+                (Some(x), Some(_)) => path.contains(&x[..x.len() - 1]),
+                (Some(x), None) => path.ends_with(x),
+                (None, Some(x)) => path.starts_with(x),
+                _ => path == p.trim_end_matches('/'),
+            }
+        })
+}
+fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8]) -> Result<T> {
+    let mut decoder = serde_json::Deserializer::from_slice(data);
+    Option::<T>::deserialize(&mut decoder)
+        .map(Option::unwrap_or_default)
+        .map_err(|e| {
+            let bytes = data.trim_ascii_start();
+            if bytes.is_empty() {
+                return err(400, "EOF");
+            }
+            if e.is_eof() {
+                return err(400, "unexpected EOF");
+            }
+            if bytes[0].is_ascii_control() {
+                return err(
+                    400,
+                    &format!(
+                        "invalid character '\\x{:02x}' looking for beginning of value",
+                        bytes[0]
+                    ),
+                );
+            }
+            invalid()
+        })
+}
+pub fn ingest(
+    app: &App,
+    ip: IpAddr,
+    project: &str,
+    data: &[u8],
+    recordings: bool,
+    symbols_enabled: bool,
+) -> Result<Response> {
+    let mut ids = None;
+    let input: Report = if recordings {
+        let Recordings {
+            segments,
+            debug_ids,
+        } = payload(data)?;
+        ids = debug_ids;
+        if !(1..=100).contains(&segments.len()) {
+            return Err(err(
+                400,
+                "segments must hold between 1 and 100 recording segments",
+            ));
+        }
+        Report {
+            collection_frames: Some(vec![Frame {
+                session_recordings: Some(segments),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }
+    } else {
+        payload(data)?
+    };
+    let frames = input.collection_frames.unwrap_or_default();
+    let failing: HashSet<_> = frames
+        .iter()
+        .flat_map(|f| f.stack_traces.iter().flatten())
+        .filter_map(|e| e.trace_id.as_deref().and_then(id))
+        .collect();
+    let (drop_probes, custom, framework): (bool, Value, String) = app.db()?.query_row(
+        "SELECT drop_healthy_healthchecks,healthcheck_paths,framework FROM projects WHERE id=?",
+        [project],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let custom: Vec<String> = serde_json::from_value(custom).unwrap_or_default();
+    let client = matches!(
+        framework.as_str(),
+        "react"
+            | "vuejs"
+            | "svelte"
+            | "nextjs"
+            | "remix"
+            | "jquery"
+            | "flutter"
+            | "android"
+            | "ios"
+            | "react-native"
+    );
+    let events = monitor::Events::default();
+    let mut db = app.store()?;
+    let tx = db.transaction()?;
+    let batch = Batch {
+        events: &events,
+        ip: ip.to_string(),
+        mobile: (symbols_enabled && matches!(framework.as_str(), "flutter" | "ios"))
+            .then_some(framework.as_str()),
+        android_build: (framework == "android").then_some(&input.proguard_uuid),
+        js: symbols_enabled
+            && matches!(
+                framework.as_str(),
+                "react"
+                    | "svelte"
+                    | "vuejs"
+                    | "jquery"
+                    | "nextjs"
+                    | "nestjs"
+                    | "express"
+                    | "remix"
+                    | "react-native"
+            ),
+        db: &tx,
+        project,
+        server: &input.server_name,
+        version: &input.app_version,
+    };
+    let mut clips = HashMap::new();
+    for frame in frames {
+        for run in frame.traces.into_iter().flatten().flatten() {
+            let trace = id(&run.id).unwrap_or_else(Uuid::new_v4);
+            if drop_probes
+                && !run.is_task
+                && run.status_code < 400
+                && !failing.contains(&trace)
+                && probe(&run.endpoint, &custom)
+            {
+                continue;
+            }
+            batch.run(run, trace)?;
+        }
+        for session in frame.sessions.into_iter().flatten() {
+            batch.session(session, client)?;
+        }
+        for e in frame.stack_traces.into_iter().flatten() {
+            let clip = e.session_recording_id.clone();
+            let key = batch.exception(e)?;
+            if let Some(clip) = clip {
+                clips.insert(clip, key);
+            }
+        }
+        for m in frame.metrics.into_iter().flatten() {
+            let mut tags = m.tags.unwrap_or_default();
+            if !batch.server.is_empty() {
+                tags.insert("server_name".into(), batch.server.to_owned());
+            }
+            tx.prepare_cached("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)")?
+                .execute(telemetry::params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
+        }
+        for segment in frame.session_recordings.into_iter().flatten().flatten() {
+            let key = if recordings {
+                id(&segment.exception_id)
+            } else {
+                clips.get(&segment.exception_id).copied()
+            };
+            batch.recording(
+                &app.recordings,
+                ids.as_ref(),
+                segment,
+                key.unwrap_or_default(),
+            )?;
+        }
+    }
+    tx.commit()?;
+    drop(db);
+    events.publish(app, project);
+    Ok(Json(json!({})).into_response())
+}

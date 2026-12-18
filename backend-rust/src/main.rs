@@ -1,0 +1,1415 @@
+#[cfg(all(feature = "duckdb", feature = "pgch"))]
+compile_error!("choose one telemetry backend");
+mod account;
+mod admission;
+mod ai;
+mod auth;
+mod backfill;
+mod body;
+mod bootstrap;
+mod charts;
+mod client_logs;
+mod client_metrics;
+mod dashboards;
+mod details;
+mod device;
+mod documents;
+mod filters;
+mod fingerprint;
+mod frontend;
+mod groups;
+mod ingest;
+mod issues;
+mod logs;
+mod mcp;
+mod members;
+mod metrics;
+mod monitor;
+mod monitoring;
+mod moveover;
+mod native;
+mod oauth;
+mod overview;
+mod plan;
+mod profiles;
+mod proxies;
+mod query;
+mod recordings;
+mod recovery;
+#[cfg(feature = "pgch")]
+mod remote;
+mod retention;
+mod routes;
+mod sdk;
+mod sessions;
+mod setup;
+mod slo;
+mod spans;
+mod sso;
+mod storage;
+mod symbols;
+mod systemd;
+mod telemetry;
+mod tokens;
+
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, Request, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use chrono::{DateTime, SecondsFormat, Utc};
+#[cfg(feature = "pgch")]
+use remote::Connection;
+#[cfg(not(feature = "pgch"))]
+use rusqlite::Connection;
+use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    env,
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
+
+type Result<T = Value> = std::result::Result<T, Error>;
+type Query = HashMap<String, String>;
+#[derive(Debug)]
+struct Error(u16, String, Option<u64>);
+fn err(status: u16, message: &str) -> Error {
+    Error(status, message.into(), None)
+}
+fn invalid() -> Error {
+    err(400, "Invalid request body")
+}
+fn validation(msg: &str) -> Error {
+    err(422, msg)
+}
+fn internal(e: impl std::fmt::Display) -> Error {
+    eprintln!("request failed: {e}");
+    err(500, "")
+}
+// A busy or locked store is worth retrying: ingest answers such a failure with 503.
+fn storage_error(e: impl std::fmt::Display, transient: &[&str]) -> Error {
+    let message = e.to_string().to_lowercase();
+    let mut error = internal(e);
+    if transient.iter().any(|m| message.contains(m)) {
+        error.2 = Some(2);
+    }
+    error
+}
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        storage_error(
+            e,
+            &[
+                "database is locked",
+                "database table is locked",
+                "sqlite_busy",
+                #[cfg(feature = "pgch")]
+                remote::TRANSIENT,
+            ],
+        )
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = StatusCode::from_u16(self.0).unwrap();
+        if self.1.is_empty() {
+            status.into_response()
+        } else {
+            let mut response = (status, Json(json!({"error":self.1}))).into_response();
+            if self.0 == 403 && self.1 == auth::SCOPE_REQUIRED {
+                response.headers_mut().insert(
+                    "www-authenticate",
+                    r#"Bearer error="insufficient_scope", scope="traceway:write""#
+                        .parse()
+                        .unwrap(),
+                );
+            }
+            if let Some(after) = self.2 {
+                response.headers_mut().insert("retry-after", after.into());
+            }
+            response
+        }
+    }
+}
+fn parse<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
+    serde_json::from_slice(data).map_err(|_| invalid())
+}
+fn stamp(d: DateTime<Utc>) -> String {
+    d.to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
+fn now() -> String {
+    stamp(Utc::now())
+}
+fn date(s: &str) -> Result<DateTime<Utc>> {
+    s.parse().map_err(|_| invalid())
+}
+fn display_date(s: String) -> String {
+    let s = s.replace(" +0000 UTC", "Z").replace(' ', "T");
+    let s = if s.len() >= 19 && !s[19..].contains(['Z', '+', '-']) {
+        format!("{s}Z")
+    } else {
+        s
+    };
+    date(&s)
+        .map(|d| d.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        .unwrap_or(s)
+}
+fn get<'a>(q: &'a Query, key: &str) -> &'a str {
+    q.get(key).map(String::as_str).unwrap_or_default()
+}
+#[cfg(not(feature = "pgch"))]
+fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
+    let mut db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
+    if telemetry {
+        let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
+            .ok()
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|v| *v > 0)
+            .and_then(|v| v.checked_mul(1024))
+            .unwrap_or(512 * 1024);
+        db.pragma_update(None, "cache_size", -cache_kib)?;
+        db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA synchronous=NORMAL;
+            PRAGMA temp_store=MEMORY; PRAGMA mmap_size=1073741824; PRAGMA wal_autocheckpoint=50000;")?;
+    } else {
+        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+    }
+    db.execute_batch("PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT (datetime('now')))")?;
+    for (name, sql) in migrations {
+        if db
+            .prepare_cached("SELECT 1 FROM schema_migrations WHERE version=?")?
+            .exists([name])?
+        {
+            continue;
+        }
+        let tx = db.transaction()?;
+        tx.execute_batch(sql)
+            .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+        tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
+        tx.commit()?;
+    }
+    Ok(db)
+}
+
+struct App {
+    proxies: proxies::Proxies,
+    reporter: Option<monitoring::Reporter>,
+    recordings: recordings::Queue,
+    executor: monitor::Executor,
+    client_metrics: Mutex<client_metrics::Pipeline>,
+    client_flush: Mutex<()>,
+    client_logs: Mutex<client_logs::Limiter>,
+    client_slots: admission::Admission,
+    progress: sdk::progress::Progress,
+    providers: Vec<sso::Provider>,
+    health: overview::Health,
+    slo_publish: Mutex<()>,
+    slo_wake: std::sync::mpsc::SyncSender<()>,
+    local: String,
+    mcp: mcp::Sessions,
+    gate: admission::Admission,
+    upload_gate: admission::Admission,
+    polls: admission::Admission,
+    report_limit: usize,
+    main: Mutex<Connection>,
+    telemetry: Mutex<telemetry::Connection>,
+    #[cfg(any(feature = "pgch", feature = "duckdb"))]
+    log_writers: ingest::Writers,
+    secret: String,
+    url: String,
+    limiter: Mutex<HashMap<String, (Instant, u32)>>,
+    issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
+    histograms: Mutex<metrics::histogram::Cache>,
+    rotations: Mutex<HashMap<String, (Instant, Value)>>,
+}
+
+impl App {
+    fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        monitoring::MAIN_POOL.lock(&self.main)
+    }
+    fn store(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
+        monitoring::TELEMETRY_POOL.lock(&self.telemetry)
+    }
+    fn limit(&self, ip: IpAddr, path: &str, max: u32) -> Result<()> {
+        self.limit_key(format!("{ip} {path}"), max, 60)
+    }
+    fn limit_key(&self, key: String, max: u32, seconds: u64) -> Result<()> {
+        let mut limits = self.limiter.lock().map_err(internal)?;
+        let now = Instant::now();
+        limits.retain(|_, (end, _)| *end > now);
+        let (end, n) = limits
+            .entry(key)
+            .or_insert((now + Duration::from_secs(seconds), 0));
+        if *n >= max {
+            let remaining = (*end - now).as_secs_f64().ceil().max(1.) as u64;
+            return Err(Error(
+                429,
+                format!("Too many requests, try again in {remaining}s"),
+                Some(remaining),
+            ));
+        }
+        *n += 1;
+        Ok(())
+    }
+}
+struct Call {
+    project: Option<account::Project>,
+    user: Option<auth::Identity>,
+    audit: bool,
+    sso_cookie: String,
+    host: String,
+    ip: IpAddr,
+    ingest_project: Option<(String, bool, bool)>,
+    country: String,
+    method: String,
+    path: String,
+    query: Query,
+    tags: Vec<String>,
+    selectors: Vec<String>,
+    visitor_filters: Vec<String>,
+    timeframes: usize,
+    token: String,
+    body: Vec<u8>,
+    gzip: bool,
+    protobuf: bool,
+    uid: String,
+    form: bool,
+    categorize: bool,
+}
+impl Call {
+    fn user(&self) -> Result<&auth::Identity> {
+        self.user.as_ref().ok_or_else(|| err(401, ""))
+    }
+    fn record(&self, app: &App, status: u16) {
+        if self.audit
+            && let Err(e) = auth::audit(app, self, status)
+        {
+            eprintln!("failed to record agent write: {e:?}");
+        }
+    }
+
+    fn run(&self, app: &App) -> Result<Response> {
+        let route = (self.method.as_str(), self.path.as_str());
+        let created = matches!(
+            route,
+            (
+                "POST",
+                "register"
+                    | "oauth/register"
+                    | "auth/finish-setup"
+                    | "organizations"
+                    | "setup-tokens"
+                    | "projects/batch"
+                    | "projects"
+                    | "saved-filters"
+                    | "personal-access-tokens"
+                    | "synthetics/checks"
+                    | "slos"
+                    | "notification-rules"
+                    | "notification-channels"
+            )
+        );
+        let resource = self.path.split('/').next().unwrap_or_default();
+        let created = matches!(route, ("POST", "sdk-config/rules" | "sdk-config/captures"))
+            || (route.0 == "POST"
+                && monitor::paging::agent(self).is_some_and(|(path, _)| {
+                    matches!(
+                        path,
+                        "contact-methods"
+                            | "organizations/:organizationId/teams"
+                            | "organizations/:organizationId/schedules"
+                            | "organizations/:organizationId/schedules/:scheduleId/overrides"
+                            | "organizations/:organizationId/escalation-policies"
+                    )
+                }))
+            || created
+            || (route.0 == "POST"
+                && matches!(
+                    resource,
+                    "post-mortems" | "dashboards" | "dashboard-templates"
+                ));
+        let value = match route {
+            ("GET", p) if p.starts_with("status/") => return monitor::status::public(app, self),
+            ("GET" | "POST", p) if p.starts_with("ack/") => {
+                monitor::paging::ack_link(app, self, &p[4..])?
+            }
+            ("GET", "setup/session" | "setup/plan") | ("PUT", "setup/plan") => {
+                setup::session(app, self)?
+            }
+            ("POST", "otel/v1/opamp") => return sdk::poll(app, self),
+            ("GET", path) if path.starts_with("embedded-dashboards/") => {
+                dashboards::embed::read(app, self)?
+            }
+            ("GET", path) if path == "email-preview" || path.starts_with("email-preview/") => {
+                return monitor::mail::preview(self);
+            }
+            ("GET", "auth/providers") => sso::list(app),
+            ("GET", path)
+                if path.starts_with("auth/start/") || path.starts_with("auth/callback/") =>
+            {
+                return sso::browser(app, self);
+            }
+            (_, path)
+                if (matches!(path, "login" | "register" | "forgot-password")
+                    || path.starts_with("password-reset/"))
+                    && !sso::password_enabled() =>
+            {
+                return Err(err(
+                    403,
+                    "Password login is disabled. Please use SSO to sign in.",
+                ));
+            }
+            ("GET", "health/deep") => return overview::health(app, self),
+            ("GET", "has-organizations") => {
+                json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
+            }
+            ("POST", "forgot-password") => recovery::reset(app, self)?,
+            ("POST" | "GET", p) if p.starts_with("password-reset/") => recovery::reset(app, self)?,
+            (_, p)
+                if p.starts_with("invitations/")
+                    || p == "me/invitations"
+                    || p.starts_with("me/invitations/") =>
+            {
+                return recovery::accept(app, self);
+            }
+            ("POST", "login" | "register") => auth::login(app, self)?,
+            ("POST", "oauth/register") => oauth::register(app, self)?,
+            ("POST", "auth/device/authorize") => device::start(app, self)?,
+            ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
+            (
+                "POST",
+                "report"
+                | "recordings"
+                | "profiles/ingest"
+                | "otel/v1development/profiles"
+                | "otel/v1/logs"
+                | "otel/v1/metrics"
+                | "otel/v1/traces",
+            ) => {
+                let result = ingest::export(app, self);
+                if matches!(result, Err(Error(500, ..))) {
+                    app.health
+                        .failures
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                return result;
+            }
+            _ => {
+                let user = self.user()?;
+                if matches!(self.method.as_str(), "GET" | "POST")
+                    && let Some((_, log, endpoint)) = query::route(&self.path)
+                {
+                    let project = account::access(app, self, user.id)?;
+                    return Ok(
+                        Json(query::api(app, self, &project.id, log, endpoint)?).into_response()
+                    );
+                }
+                match route {
+                    ("POST", "setup-tokens" | "projects/batch") | ("GET", "setup/drafts") => {
+                        setup::dashboard(app, self, user.id)?
+                    }
+                    ("POST", path) if path.starts_with("setup/drafts/") => {
+                        setup::dashboard(app, self, user.id)?
+                    }
+                    ("GET", "oauth/client") | ("POST", "oauth/approve" | "oauth/deny") => {
+                        oauth::consent(app, self, user.id)?
+                    }
+                    ("GET", "device") | ("POST", "device/approve" | "device/deny") => {
+                        device::consent(app, self, user.id)?
+                    }
+                    ("POST", p) if p.starts_with("distributed-traces/") => {
+                        details::distributed(app, self, user.id)?
+                    }
+                    _ if overview::org_path(self) => overview::organization(app, self, user.id)?,
+                    ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
+                    ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
+                    ("POST", "personal-access-tokens") if user.kind == "session" => {
+                        tokens::create(app, self, user)?
+                    }
+                    ("DELETE", p) if p.starts_with("personal-access-tokens/") => {
+                        tokens::revoke(app, self, user.id)?
+                    }
+                    ("GET", "projects") => {
+                        Value::Array(account::projects(&*app.db()?, user.id, &app.url)?)
+                    }
+                    ("POST", "auth/finish-setup" | "organizations") => {
+                        sso::create(app, self, user.id)?
+                    }
+                    ("GET", "me/login-bundle") => account::bundle(&*app.db()?, user.id, &app.url)?,
+                    ("GET", "me/preferences")
+                    | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
+                        account::preferences(app, self, user.id)?
+                    }
+                    _ if monitor::status::route(self) => {
+                        return monitor::status::handle(app, self, user.id);
+                    }
+                    _ if monitor::paging::agent(self).is_some()
+                        || matches!(
+                            route,
+                            ("POST", "pages/bulk-resolve" | "pages/bulk-acknowledge")
+                        ) =>
+                    {
+                        monitor::paging::handle(app, self, user)?
+                    }
+                    (_, p)
+                        if p.starts_with("organizations/")
+                            && p.split('/').nth(2) == Some("invitations") =>
+                    {
+                        return recovery::admin(app, self, user.id);
+                    }
+                    ("GET" | "PUT" | "DELETE", p) if p.starts_with("organizations/") => {
+                        members::handle(app, self, user.id)?
+                    }
+                    _ if matches!(resource, "dashboard-templates" | "dashboards")
+                        && dashboards::unscoped(self)
+                        && !(user.kind != "session"
+                            && documents::agent(self).is_some_and(|r| r.1)) =>
+                    {
+                        let mut db = app.db()?;
+                        let tx = db.transaction()?;
+                        let result = dashboards::handle(
+                            &tx,
+                            self,
+                            None,
+                            user,
+                            &self.path.split('/').collect::<Vec<_>>(),
+                        )?;
+                        tx.commit()?;
+                        result
+                    }
+                    _ => {
+                        let project = account::access(app, self, user.id)?;
+                        match route {
+                            ("POST", path)
+                                if path.starts_with("dashboards/")
+                                    && path.ends_with("/embed-token") =>
+                            {
+                                dashboards::embed::issue(
+                                    app,
+                                    self,
+                                    &project,
+                                    path[11..].trim_end_matches("/embed-token"),
+                                )?
+                            }
+
+                            _ if matches!(
+                                resource,
+                                "dashboards"
+                                    | "dashboard-templates"
+                                    | "starred-widgets"
+                                    | "post-mortems"
+                            ) =>
+                            {
+                                documents::handle(app, self, &project, user)?
+                            }
+                            ("GET", "synthetics/output" | "synthetics/screenshot") => {
+                                return monitor::runner::artifact(&project.id, self);
+                            }
+                            _ if monitor::route(self).is_some() => {
+                                monitor::handle(app, self, &project, user)?
+                            }
+                            ("POST", "personal-access-tokens") => tokens::create(app, self, user)?,
+                            ("POST", "projects/source-map-token") => {
+                                if project.readonly {
+                                    return Err(err(403, "Access denied"));
+                                }
+                                let token = Uuid::new_v4().simple().to_string();
+                                app.db()?.execute(
+                                    "UPDATE projects SET source_map_token=? WHERE id=?",
+                                    params![token, project.id],
+                                )?;
+                                json!({"sourceMapToken":token})
+                            }
+                            ("PUT" | "DELETE", "projects") => {
+                                account::edit(app, self, &project, user.id)?
+                            }
+                            ("POST", "projects") => {
+                                account::create(app, self, user.id, project.org)?
+                            }
+                            ("GET" | "POST", "saved-filters") => {
+                                filters::handle(app, self, &project, user.id)?
+                            }
+                            ("PUT" | "DELETE", p) if p.starts_with("saved-filters/") => {
+                                filters::handle(app, self, &project, user.id)?
+                            }
+                            (
+                                "POST",
+                                "exception-stack-traces/archive"
+                                | "exception-stack-traces/unarchive",
+                            ) => issues::archive(app, self, &project, user)?,
+                            ("POST", p) if issues::read_path(p) => {
+                                issues::read(app, self, &project.id)?
+                            }
+                            ("GET", "visitor-paths") => {
+                                sessions::visitor::query(app, self, &project.id)?
+                            }
+                            ("GET", "dashboard/overview") => overview::home(app, &project.id)?,
+                            (
+                                "GET",
+                                "dashboard"
+                                | "metrics/application"
+                                | "metrics/stats"
+                                | "metrics/server",
+                            )
+                            | ("POST", "stats") => overview::metrics(app, self, &project.id)?,
+                            _ if profiles::agent(self) || route == ("POST", "profiles/pprof") => {
+                                return profiles::query(app, self, &project.id);
+                            }
+                            _ if ai::read(self) => ai::handle(app, self, &project.id)?,
+                            _ if resource == "slos" => slo::handle(app, self, &project, user)?,
+                            _ if resource == "sdk-config" => {
+                                sdk::handle(app, self, &project, user)?
+                            }
+                            _ if resource == "sessions" => {
+                                sessions::handle(app, self, &project.id)?
+                            }
+                            _ if details::read(self) && resource != "sessions" => {
+                                details::handle(app, self, &project.id)?
+                            }
+                            ("POST", "spans/search" | "spans/distribution" | "spans/series") => {
+                                spans::search(app, self, &project)?
+                            }
+                            ("GET", path) if path.starts_with("otel/spans/") => {
+                                return spans::raw(app, self, &project.id);
+                            }
+                            ("GET", path) if path.starts_with("spans/traces/") => {
+                                spans::graph(app, self, &project)?
+                            }
+                            ("POST", "endpoints/grouped" | "tasks/grouped") => {
+                                groups::list(app, self, &project.id)?
+                            }
+                            (
+                                "POST",
+                                "logs"
+                                | "logs/histogram"
+                                | "logs/attribute-distribution"
+                                | "logs/attribute-series",
+                            ) => logs::query(app, self, &project)?,
+                            ("PUT", "metrics/registry") => metrics::update(app, self, &project)?,
+                            ("POST", "metrics/exemplars") => {
+                                metrics::exemplars(app, self, &project.id)?
+                            }
+                            ("POST", "metrics/query") => metrics::query(app, self, &project.id)?,
+                            (
+                                "GET",
+                                "metrics/discover"
+                                | "metrics/discover/tags"
+                                | "metrics/discover/instances",
+                            ) => metrics::discover(app, self, &project.id)?,
+                            ("POST" | "GET", "endpoints/slow") => {
+                                account::slow(app, self, &project)?
+                            }
+                            _ => return Err(err(404, "")),
+                        }
+                    }
+                }
+            }
+        };
+        Ok((
+            if created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            Json(value),
+        )
+            .into_response())
+    }
+}
+
+// Do not advertise reuse after refusing a request with an unread body.
+fn reject_unread(error: Error) -> Response {
+    let mut response = error.into_response();
+    response
+        .headers_mut()
+        .insert("connection", "close".parse().unwrap());
+    response
+}
+
+// A client may still be sending when admission expires. Drain small uploads a
+// frame at a time so the SDK can read Retry-After without holding an ingest slot.
+async fn reject_busy(body: axum::body::Body, error: Error) -> Response {
+    drain_or_close(body, error.into_response()).await
+}
+
+async fn drain_or_close(mut body: axum::body::Body, mut response: Response) -> Response {
+    use axum::body::HttpBody;
+    use std::{future::poll_fn, pin::Pin};
+    if body
+        .size_hint()
+        .upper()
+        .is_some_and(|n| n <= 2 * 1024 * 1024)
+    {
+        let drain = async {
+            while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+                if frame.is_err() {
+                    return false;
+                }
+            }
+            true
+        };
+        if tokio::time::timeout(Duration::from_secs(1), drain)
+            .await
+            .unwrap_or(false)
+        {
+            return response;
+        }
+    }
+    response
+        .headers_mut()
+        .insert("connection", "close".parse().unwrap());
+    response
+}
+
+async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
+    let path = req.uri().path();
+    if req.method() == "OPTIONS" && routes::cors(path).is_some() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    if req.method() == "GET" {
+        match path {
+            "/health" => return Ok("OK".into_response()),
+            "/version" => return Ok(Json(json!({"version":"0.0.1"})).into_response()),
+            _ => {}
+        }
+    }
+    if matches!(
+        req.uri().path(),
+        "/mcp" | "/mcp/write" | "/mcp/" | "/mcp/write/"
+    ) || req.uri().path().starts_with("/.well-known/oauth-")
+    {
+        return mcp::handle(app, req).await;
+    }
+    if !req.uri().path().starts_with("/api/") {
+        if env::var("API_ONLY").as_deref() == Ok("true") {
+            return Err(err(404, "Not found"));
+        }
+        return frontend::handle(app, req).await;
+    }
+    if req.method() == "OPTIONS" {
+        return Err(err(404, "Not found"));
+    }
+    let Some(route) = routes::pattern(req.method().as_str(), &path[4..]) else {
+        return routes::redirect_or_missing(&req);
+    };
+    let (parts, body) = req.into_parts();
+    let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
+    let ingest = matches!(
+        path,
+        "report"
+            | "recordings"
+            | "profiles/ingest"
+            | "otel/v1development/profiles"
+            | "otel/v1/logs"
+            | "otel/v1/metrics"
+            | "otel/v1/traces"
+    );
+    let poll = path == "otel/v1/opamp";
+    let method = parts.method.as_str();
+    if let Some(max) = routes::ip_limit(method, route)
+        && let Err(e) = app.limit(ip, &format!("{method} {route}"), max)
+    {
+        return Ok(drain_or_close(body, e.into_response()).await);
+    }
+    let max = match path {
+        "login"
+        | "register"
+        | "forgot-password"
+        | "auth/device/authorize"
+        | "oauth/register"
+        | "auth/token"
+        | "auth/device/token"
+        | "auth/logout" => 65536,
+        _ if method == "POST"
+            && matches!(
+                route,
+                "/invitations/:token/accept" | "/password-reset/:token"
+            ) =>
+        {
+            65536
+        }
+        "otel/v1/opamp" => 65536,
+        "metrics/query" | "metrics/exemplars" => 256 * 1024,
+        "report" => app.report_limit.saturating_mul(2),
+        "recordings" | "profiles/ingest" => app.report_limit,
+        _ if ingest => 10 * 1024 * 1024,
+        _ => 8 * 1024 * 1024,
+    };
+    let header = |k: &str| {
+        parts
+            .headers
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+    };
+    let content = header("content-type");
+    let mut token = header("authorization")
+        .strip_prefix("Bearer ")
+        .unwrap_or_default()
+        .to_owned();
+    if query::route(path).is_some()
+        && let Some((scheme, basic)) = header("authorization").split_once(' ')
+        && scheme.eq_ignore_ascii_case("Basic")
+    {
+        use base64::Engine;
+        if let Ok(buf) = base64::engine::general_purpose::STANDARD.decode(basic)
+            && let Ok(pair) = std::str::from_utf8(&buf)
+            && let Some((_, password)) = pair.split_once(':')
+        {
+            token = password.to_owned();
+        }
+    }
+    if parts.method == "POST" && (path == "runners/poll" || path.starts_with("runners/results/")) {
+        if let Err(e) = monitor::runner::authorize(&token) {
+            return Ok(reject_unread(e));
+        }
+        let limit = if path == "runners/poll" { max } else { 6 << 20 };
+        let data = body::read(body, path, limit, false).await?;
+        return monitor::runner::handle(
+            app,
+            path,
+            header("x-traceway-runner-name"),
+            header("x-traceway-runner-version"),
+            &data,
+        )
+        .await;
+    }
+    if matches!(path, "sourcemaps/upload" | "symbols/upload") && parts.method == "POST" {
+        return tokio::time::timeout(
+            Duration::from_secs(1800),
+            symbols::upload(app, Request::from_parts(parts, body), token),
+        )
+        .await
+        .map_err(|_| err(408, "request body timeout"))?;
+    }
+    let ingest_project = if ingest || poll {
+        let app = app.clone();
+        let credential = token.clone();
+        match tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
+            .await
+            .map_err(internal)?
+        {
+            Ok(project) => Some(project),
+            Err(error) => return Ok(reject_unread(error)),
+        }
+    } else {
+        None
+    };
+    let client = path == "otel/v1/metrics" && ingest_project.as_ref().is_some_and(|p| p.2);
+    let max = if client { 65536 } else { max };
+    let prefetch = if ingest && !client {
+        app.gate.prefetch(
+            header("content-length"),
+            if path == "report" {
+                app.report_limit
+            } else {
+                max
+            },
+        )
+    } else {
+        None
+    };
+    let gate = if client {
+        Some(&app.client_slots)
+    } else if poll {
+        Some(&app.polls)
+    } else if ingest && prefetch.is_none() {
+        Some(&app.gate)
+    } else {
+        None
+    };
+    let mut permit = if let Some(gate) = gate {
+        match gate.acquire().await {
+            Ok(slot) => Some(slot),
+            Err(error) => return Ok(reject_busy(body, error).await),
+        }
+    } else {
+        None
+    };
+    let mut call = Call {
+        project: None,
+        user: None,
+        audit: false,
+        sso_cookie: header("cookie")
+            .split(';')
+            .find_map(|s| s.trim().strip_prefix("tw_sso="))
+            .unwrap_or_default()
+            .into(),
+        host: header("host").into(),
+        country: if ingest {
+            client_metrics::country(header)
+        } else {
+            String::new()
+        },
+        ingest_project,
+        ip,
+        method: parts.method.to_string(),
+        path: path.into(),
+        timeframes: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "timeframe")
+            .count(),
+        visitor_filters: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "filter")
+            .map(|(_, v)| v.into_owned())
+            .collect(),
+        selectors: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "match[]")
+            .map(|(_, v)| v.into_owned())
+            .collect(),
+        tags: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .filter(|(k, _)| k == "tag")
+            .map(|(_, v)| v.into_owned())
+            .collect(),
+        query: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .into_owned()
+            .collect(),
+        token,
+        body: Vec::new(),
+        gzip: if matches!(path, "report" | "recordings" | "profiles/ingest") {
+            header("content-encoding") == "gzip"
+        } else {
+            header("content-encoding").eq_ignore_ascii_case("gzip")
+        },
+        uid: header("opamp-instance-uid").into(),
+        protobuf: if poll {
+            content.split(';').next() == Some("application/x-protobuf")
+        } else {
+            content.contains("application/x-protobuf") || content.contains("application/protobuf")
+        },
+        categorize: header("x-loki-response-encoding-flags")
+            .split(',')
+            .any(|s| s.trim() == "categorize-labels"),
+        form: content.starts_with("application/x-www-form-urlencoded"),
+    };
+    if let Some(policy) = auth::policy(&call) {
+        let app = app.clone();
+        call = match tokio::task::spawn_blocking(move || {
+            let authorized = auth::guard(&app, &mut call, policy).and_then(|_| {
+                if let Some((max, seconds)) = routes::user_limit(&call.method, route) {
+                    app.limit_key(
+                        format!("{} {} {route}", call.user()?.id, call.method),
+                        max,
+                        seconds,
+                    )?;
+                }
+                Ok(())
+            });
+            if let Err(e) = authorized {
+                call.record(&app, e.0);
+                return Err(e);
+            }
+            Ok(call)
+        })
+        .await
+        .map_err(internal)?
+        {
+            Ok(c) => c,
+            Err(e) => {
+                let response = error_response(query::route(path).map(|(_, log, _)| log), e);
+                return Ok(drain_or_close(body, response).await);
+            }
+        };
+    }
+    call.body = match body::read(body, path, max, ingest).await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            if call.audit {
+                let status = e.0;
+                tokio::task::spawn_blocking(move || call.record(&app, status))
+                    .await
+                    .map_err(internal)?;
+            }
+            return Err(e);
+        }
+    };
+    if prefetch.is_some() {
+        permit = Some(app.gate.acquire().await?);
+    }
+    if matches!(path, "auth/token" | "auth/device/token")
+        && let Err(e) = app.limit(ip, "auth/token", 60)
+    {
+        if auth::parameters(&call).is_ok_and(|q| auth::is_device(&q)) {
+            return Err(err(400, "slow_down"));
+        }
+        return Err(e);
+    }
+    tokio::task::spawn_blocking(move || {
+        let _permit = (permit, prefetch);
+        let result = call.run(&app);
+        call.record(
+            &app,
+            result
+                .as_ref()
+                .map_or_else(|e| e.0, |r| r.status().as_u16()),
+        );
+        result
+    })
+    .await
+    .map_err(internal)?
+}
+
+fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
+    if protocol.is_some() && e.1.is_empty() {
+        e.1 = StatusCode::from_u16(e.0)
+            .ok()
+            .and_then(|s| s.canonical_reason())
+            .unwrap_or_default()
+            .into();
+    }
+    match protocol {
+        Some(false) => {
+            let kind = match e.0 {
+                400 => "bad_data",
+                401 => "unauthorized",
+                403 => "forbidden",
+                422 => "execution",
+                503 => "timeout",
+                _ => "internal",
+            };
+            (
+                StatusCode::from_u16(e.0).unwrap(),
+                Json(json!({"status":"error","errorType":kind,"error":e.1})),
+            )
+                .into_response()
+        }
+        Some(true) => (StatusCode::from_u16(e.0).unwrap(), e.1).into_response(),
+        None => e.into_response(),
+    }
+}
+
+async fn handle(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let protocol = req
+        .uri()
+        .path()
+        .strip_prefix("/api/")
+        .and_then(query::route)
+        .map(|(_, log, _)| log);
+    let frameable = req.uri().path().starts_with("/api/status/")
+        || req.uri().path().starts_with("/status/")
+        || req.uri().path() == "/embed/dashboard";
+    let poll = req.uri().path() == "/api/otel/v1/opamp";
+    let embed = req.uri().path().starts_with("/api/embedded-dashboards/")
+        || req.uri().path().ends_with("/embed-token");
+    let upload = matches!(
+        req.uri().path(),
+        "/api/sourcemaps/upload" | "/api/symbols/upload"
+    );
+    let cors = routes::cors(req.uri().path());
+    let oauth = req.uri().path().starts_with("/api/auth/");
+    let ingest = req.uri().path().starts_with("/api/otel/")
+        || matches!(
+            req.uri().path(),
+            "/api/report" | "/api/recordings" | "/api/profiles/ingest"
+        );
+    let plain = [
+        "/api/report",
+        "/api/otel/",
+        "/api/profiles/ingest",
+        "/api/runners/",
+        "/mcp",
+    ]
+    .iter()
+    .any(|prefix| req.uri().path().starts_with(prefix));
+    let span = app.reporter.as_ref().and_then(|r| r.request(&req));
+    let client = app.proxies.client(peer.ip().to_canonical(), req.headers());
+    let mut res = process(app.clone(), client, req)
+        .await
+        .unwrap_or_else(|e| error_response(protocol, e));
+    if let (Some(s), Some(r)) = (span, &app.reporter) {
+        r.record(s, &res);
+    }
+    if plain {
+        res.extensions_mut().insert(frontend::Plain);
+    }
+    let status = res.status();
+    let h = res.headers_mut();
+    if !frameable && !h.contains_key("content-security-policy") {
+        h.insert("x-frame-options", "DENY".parse().unwrap());
+        h.insert(
+            "content-security-policy",
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+                .parse()
+                .unwrap(),
+        );
+    }
+    h.insert(
+        "referrer-policy",
+        "strict-origin-when-cross-origin".parse().unwrap(),
+    );
+    h.insert("x-content-type-options", "nosniff".parse().unwrap());
+    if let Some(methods) = cors {
+        h.insert("access-control-allow-origin", "*".parse().unwrap());
+        h.insert("access-control-allow-methods", methods.parse().unwrap());
+        h.insert("access-control-allow-headers","Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID".parse().unwrap());
+        h.insert("access-control-max-age", "600".parse().unwrap());
+        if methods.contains("DELETE") {
+            h.insert(
+                "access-control-expose-headers",
+                "Mcp-Session-Id, WWW-Authenticate".parse().unwrap(),
+            );
+        }
+    }
+    if oauth || embed {
+        h.insert("cache-control", "no-store".parse().unwrap());
+        h.insert("pragma", "no-cache".parse().unwrap());
+    }
+    if (status == 429 || status == 503) && !h.contains_key("retry-after") {
+        h.insert(
+            "retry-after",
+            (if status == 503 && (upload || ingest && !poll) {
+                "2"
+            } else {
+                "60"
+            })
+            .parse()
+            .unwrap(),
+        );
+    }
+    if ingest {
+        h.insert("access-control-allow-origin", "*".parse().unwrap());
+        h.insert(
+            "access-control-allow-methods",
+            "POST, OPTIONS".parse().unwrap(),
+        );
+        h.insert(
+            "access-control-allow-headers",
+            if poll {
+                "Content-Type, Content-Encoding, Authorization, OpAMP-Instance-UID"
+            } else {
+                "Content-Type, Content-Encoding, Authorization"
+            }
+            .parse()
+            .unwrap(),
+        );
+        h.insert(
+            "access-control-expose-headers",
+            "Retry-After".parse().unwrap(),
+        );
+        h.insert("access-control-max-age", "7200".parse().unwrap());
+    }
+    res
+}
+
+// Like Go's net.Listen(":port"): one dual-stack socket, IPv4-only where IPv6 is unavailable.
+fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    use std::os::fd::FromRawFd;
+    let v6 = unsafe {
+        libc::socket(
+            libc::AF_INET6,
+            libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+            0,
+        )
+    };
+    if v6 < 0 {
+        let listener = std::net::TcpListener::bind(("0.0.0.0", port))?;
+        listener.set_nonblocking(true)?;
+        return tokio::net::TcpListener::from_std(listener);
+    }
+    let socket = unsafe { std::net::TcpListener::from_raw_fd(v6) };
+    let set = |level, name, value: libc::c_int| {
+        let r = unsafe {
+            libc::setsockopt(
+                v6,
+                level,
+                name,
+                (&value as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if r < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    };
+    set(libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    set(libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, 0)?;
+    let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+    addr.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+    addr.sin6_port = port.to_be();
+    let bound = unsafe {
+        libc::bind(
+            v6,
+            (&addr as *const libc::sockaddr_in6).cast(),
+            std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+        )
+    };
+    if bound < 0 || unsafe { libc::listen(v6, 1024) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    tokio::net::TcpListener::from_std(socket)
+}
+
+fn main() -> anyhow::Result<()> {
+    let _ = dotenvy::from_path(".env");
+    run()
+}
+#[tokio::main]
+async fn run() -> anyhow::Result<()> {
+    let proxies = proxies::Proxies::from_env()?;
+    symbols::check_settings()?;
+    let secret = env::var("JWT_SECRET")?;
+    tokio::task::spawn_blocking(storage::init).await??;
+    anyhow::ensure!(
+        secret.len() >= 32
+            && !matches!(
+                hex::encode(Sha256::digest(&secret)).as_str(),
+                "87710a3651ef56a2d43bfaafce1ee73dc8228c3c071788c8165bcf313e873127"
+                    | "e7e45a50bcc0f78bf9cf470d4600937c1eeb0bda41d7eba67e3951a536f39221"
+            ),
+        "JWT_SECRET must be unique and at least 32 bytes"
+    );
+    #[cfg(not(feature = "pgch"))]
+    let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
+    let ports = env::var("PORTS")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("80,8082".into());
+    let mut listeners = vec![];
+    for value in ports.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let Ok(port) = value.parse::<u16>() else {
+            eprintln!("WARNING: invalid port {value}");
+            continue;
+        };
+        match listen(port) {
+            Ok(listener) => listeners.push(listener),
+            Err(e) => eprintln!("WARNING: not listening on :{port}: {e}"),
+        }
+    }
+    anyhow::ensure!(
+        !listeners.is_empty(),
+        "could not listen on any port in PORTS"
+    );
+    let port = listeners[0].local_addr()?.port();
+    let expected = if cfg!(feature = "pgch") {
+        "postgres"
+    } else {
+        "sqlite"
+    };
+    if let Ok(kind) = env::var("DB_TYPE") {
+        anyhow::ensure!(
+            kind.is_empty() || kind == expected,
+            "This binary requires DB_TYPE={expected}"
+        );
+    }
+    let heartbeat = systemd::migrations();
+    #[cfg(feature = "pgch")]
+    let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
+    #[cfg(not(feature = "pgch"))]
+    let main_db = connect(&path, false, SQLITE)?;
+    #[cfg(not(feature = "pgch"))]
+    let telemetry_db = telemetry::open(&path)?;
+    let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
+    let (progress, start_progress) = sdk::progress::Progress::new();
+    let (recordings, uploads) = recordings::Queue::new();
+    let app = App {
+        proxies,
+        reporter: monitoring::Reporter::start(),
+        recordings,
+        executor: monitor::Executor::default(),
+        client_metrics: Mutex::default(),
+        client_flush: Mutex::default(),
+        client_logs: Mutex::default(),
+        client_slots: admission::Admission::client_slots(),
+        progress,
+        providers: tokio::task::spawn_blocking(sso::providers).await?,
+        health: overview::Health::default(),
+        slo_publish: Mutex::default(),
+        slo_wake,
+        local: format!("http://127.0.0.1:{port}"),
+        mcp: mcp::Sessions::default(),
+        gate: admission::Admission::from_env(),
+        upload_gate: admission::Admission::uploads(),
+        polls: admission::Admission::polls(),
+        report_limit: env::var("REPORT_MAX_BODY_MB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|v| *v > 0)
+            .and_then(|v| v.checked_mul(1024 * 1024))
+            .unwrap_or(64 * 1024 * 1024),
+        main: Mutex::new(main_db),
+        #[cfg(any(feature = "pgch", feature = "duckdb"))]
+        log_writers: ingest::Writers::new(&telemetry_db)?,
+        telemetry: Mutex::new(telemetry_db),
+        secret,
+        url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
+        limiter: Mutex::default(),
+        issue_cooldowns: Mutex::default(),
+        histograms: Mutex::default(),
+        rotations: Mutex::default(),
+    };
+    let app = Arc::new(app);
+    auth::start_touches(&app);
+    backfill::run(&app)?;
+    drop(heartbeat);
+    bootstrap::apply(&app)?;
+    monitor::runner::start(&app)?;
+    start_progress(&app);
+    recordings::start(&app, uploads);
+    client_metrics::start(&app);
+    retention::start(&app);
+    moveover::start(&app);
+    monitor::start(&app);
+    slo::start(&app, wakeups);
+    monitoring::start(&app);
+    let weak = Arc::downgrade(&app);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let Some(app) = weak.upgrade() else { break };
+            app.mcp.prune();
+        }
+    });
+    let router = Router::new()
+        .fallback(handle)
+        .layer(
+            tower_http::compression::CompressionLayer::new()
+                .gzip(true)
+                .compress_when(frontend::compression()),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(250 << 20))
+        .with_state(app.clone());
+    let mut servers = tokio::task::JoinSet::new();
+    let (shutdown, stop) = tokio::sync::watch::channel(false);
+    for listener in listeners {
+        let service = router
+            .clone()
+            .into_make_service_with_connect_info::<SocketAddr>();
+        let mut stop = stop.clone();
+        servers.spawn(async move {
+            axum::serve(listener, service)
+                .with_graceful_shutdown(async move {
+                    let _ = stop.changed().await;
+                })
+                .await
+        });
+    }
+    systemd::ready();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let signal = tokio::select! {
+        _=term.recv()=>Some(libc::SIGTERM),
+        _=tokio::signal::ctrl_c()=>Some(libc::SIGINT),
+        Some(result)=servers.join_next()=>{result??; None}
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stopping = app.clone();
+    // The listeners stay open meanwhile: this instance may be its own OTLP collector.
+    tokio::task::spawn_blocking(move || shut_down(&stopping, deadline)).await?;
+    let _ = shutdown.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(1), servers.join_all()).await;
+    if let Some(signal) = signal {
+        // End exactly as the signal would have without a handler.
+        unsafe {
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+// Go's cmd.Shutdown: hand SLO shards and claimed monitor runs back and save the
+// client metric cells, all under one deadline. Self-monitoring keeps exporting
+// throughout, with a snapshot halfway, and shuts down last.
+fn shut_down(app: &Arc<App>, deadline: Instant) {
+    type Work = fn(&App);
+    let drain: Work = |app| {
+        if let Err(e) = client_metrics::flush(app) {
+            eprintln!("could not flush client metrics during shutdown: {e:?}")
+        }
+    };
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let start = |work: Box<dyn FnOnce(&App) + Send>| {
+        let (app, done) = (app.clone(), done.clone());
+        std::thread::spawn(move || {
+            work(&app);
+            let _ = done.send(());
+        });
+    };
+    #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
+    let mut workers: Vec<Work> = vec![drain, |app| {
+        if let Err(e) = app.executor.stop(app) {
+            eprintln!("monitor handoff failed: {e:?}")
+        }
+    }];
+    #[cfg(feature = "pgch")]
+    workers.push(|app| {
+        if let Err(e) = slo::shards::release(app) {
+            eprintln!("SLO handoff failed: {e:?}")
+        }
+    });
+    let mut pending = workers.len();
+    for work in workers {
+        start(Box::new(work));
+    }
+    let mut midpoint = app
+        .reporter
+        .is_some()
+        .then(|| Instant::now() + deadline.saturating_duration_since(Instant::now()) / 2);
+    let mut final_drain = true;
+    while pending > 0 {
+        let until = midpoint.unwrap_or(deadline).min(deadline);
+        match finished.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(()) => {
+                pending -= 1;
+                // Ingest can still buffer cells during the handoffs.
+                if pending == 0 && final_drain && Instant::now() < deadline {
+                    final_drain = false;
+                    pending += 1;
+                    start(Box::new(drain));
+                }
+            }
+            Err(_) if Instant::now() < deadline && midpoint.take().is_some() => {
+                pending += 1;
+                start(Box::new(move |app: &App| {
+                    if let Some(reporter) = &app.reporter {
+                        reporter.flush(deadline.saturating_duration_since(Instant::now()))
+                    }
+                }));
+            }
+            Err(_) => break,
+        }
+    }
+    if let Some(reporter) = &app.reporter {
+        reporter.stop(deadline.saturating_duration_since(Instant::now()))
+    }
+}
+
+#[cfg(test)]
+mod overload_tests {
+    use super::*;
+    use axum::body::Body;
+
+    #[tokio::test]
+    async fn overloaded_uploads_drain_only_bounded_bodies() {
+        for size in [
+            0,
+            512 * 1024,
+            700 * 1024,
+            2 * 1024 * 1024,
+            2 * 1024 * 1024 + 1,
+        ] {
+            let response = reject_busy(Body::from(vec![0u8; size]), err(503, "busy")).await;
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                response.headers().contains_key("connection"),
+                size > 2 * 1024 * 1024
+            );
+        }
+    }
+}

@@ -1,0 +1,84 @@
+import gzip
+import hashlib
+import json
+import unittest
+from uuid import uuid4
+from server import fresh
+
+
+def field(number, data):
+    return bytes([8*number+2,len(data)])+data
+
+
+def rule(mode):
+    return dict(name="Console",settings=dict(signals=dict(console=dict(mode=mode))))
+
+
+class Sdk(unittest.TestCase):
+    def setUp(self):
+        self.c=self.enterContext(fresh())
+        self.c.register(framework="react")
+
+    def f(self,method,path,body=None,status=200):
+        return self.c.call(method,"sdk-config/"+path,body,status=status,scoped=True)
+
+    def test_rules(self):
+        f=self.f
+        only=dict(all=[dict(key="version",op="version",value=">=2.4 <3"),
+                       dict(key="name",op="glob",value="P*?e"),
+                       dict(key="cost",op="gte",value="100")])
+        a=f("POST","rules",rule("stream"),201)
+        b=f("POST","rules",dict(rule("buffer"),conditions=only),201)
+        self.assertEqual(b["conditions"]["all"][2]["value"],100)
+        def preview(**extra):
+            return f("POST","preview",dict(attributes=dict(version="2.5.0",cost="101",name="probe")|extra))
+        self.assertEqual(preview()["settings"]["signals"]["console"]["mode"],"buffer")
+        self.assertEqual(preview(version="3.0")["configHash"],"cb092b3d7ca94214802ab9dfa636d4a48510fe3c593f640160c34fc1d7a5b3d2")
+        f("PUT","rules/reorder",dict(ids=[a["id"],a["id"]]),422)
+        f("PUT","rules/reorder",dict(ids=[b["id"],a["id"]]))
+        self.assertEqual([x["id"] for x in preview()["matchedRules"]],[b["id"],a["id"]])
+        old=f("GET","rules")["data"][0]
+        path="rules/"+str(b["id"])
+        edit=dict(rule("off"),expectedUpdatedAt=old["updatedAt"])
+        f("PUT",path,edit)
+        f("PUT",path,edit,409)
+        f("DELETE",path)
+        for settings in [dict(enabled=True,unknown=True),dict(metrics=dict(sampleRate=.0001)),
+                         dict(limits={}),dict(captures=[{}]),dict(signals=dict(console=dict(mode="unknown")))]:
+            f("POST","rules",dict(name="Invalid",settings=settings),422)
+        self.assertEqual(len(f("GET","rules")["data"]),1)
+
+    def test_wire(self):
+        f=self.f
+        uid=uuid4()
+        bare=field(1,uid.bytes)
+        user=field(1,b"user.id")+field(2,field(1,b"test"))
+        poll=bare+field(3,field(1,user))+b"\x20\x02"
+        def send(raw,status=200,**headers):
+            return self.c.call("POST","otel/v1/opamp",raw,headers={"Content-Type":"application/x-protobuf",**headers},
+                               token=self.c.ingest,status=status)
+        send(poll,415,**{"Content-Type":"application/json"})
+        send(b"bad",400)
+        send(poll,400,**{"OpAMP-Instance-UID":str(uuid4())})
+        send(gzip.compress(b"x"*65537),413,**{"Content-Encoding":"gzip"})
+        self.assertIn(b"\x30\x01",send(bare))
+        f("POST","rules",rule("stream"),201)
+        preview=f("POST","preview",dict(attributes={"user.id":"test"}))
+        raw=send(gzip.compress(poll),**{"Content-Encoding":"gzip"})
+        expected=json.dumps(preview["settings"],separators=(",",":")).encode()
+        digest=hashlib.sha256(expected).digest()
+        for token in [uid.bytes,expected,b"application/json",digest,hashlib.sha256(b"300").digest()]:
+            self.assertIn(token,raw)
+        self.assertNotIn(expected,send(poll+field(7,field(1,digest))))
+        cap=f("POST","captures",dict(target=dict(kind="user",value="test"),durationMinutes=10),201)
+        current=f("POST","preview",dict(attributes={"user.id":"test"}))
+        self.assertEqual(current["matchedCaptures"],[cap["id"]])
+        self.assertEqual(current["heartbeatIntervalSeconds"],60)
+        self.assertIn(cap["id"].encode(),send(poll))
+        f("DELETE","captures/"+cap["id"])
+        self.assertEqual(f("GET","captures")["data"][0]["status"],"Cancelled")
+        self.assertNotIn(cap["id"].encode(),send(poll))
+
+
+if __name__=="__main__":
+    unittest.main()

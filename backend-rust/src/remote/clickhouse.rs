@@ -1,0 +1,650 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
+use prost::Message;
+use reqwest::blocking::Client;
+use serde_json::Value as Json;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+    io::Write,
+};
+
+// ClickHouse's default max_partitions_per_insert_block. Async inserts are checked per flush, which mixes
+// requests, so they switch that check off and every insert is held to it here instead (Go's chdb.SendBatch).
+const MAX_PARTITIONS_PER_INSERT: usize = 100;
+const ASYNC_INSERT: &[(&str, &str)] = &[
+    ("async_insert", "1"),
+    ("wait_for_async_insert", "1"),
+    ("throw_on_max_partitions_per_insert_block", "0"),
+    ("async_insert_busy_timeout_ms", "200"),
+];
+
+// Errors worth a retry carry this prefix, so ingest answers them with 503 and Retry-After (Go's
+// IsTransientStorageError with transientClickHouseCodes and chdb.IsConnError).
+pub const TRANSIENT: &str = "clickhouse unavailable";
+const TRANSIENT_CODES: &[i32] = &[
+    159, 160, 164, 202, 203, 209, 210, 236, 241, 242, 243, 252, 319, 394, 425, 999,
+];
+
+fn exception_code(header: Option<&str>, message: &str) -> Option<i32> {
+    header
+        .or_else(|| {
+            let rest = &message[message.find("Code: ")? + 6..];
+            rest.split(|c: char| !c.is_ascii_digit()).next()
+        })?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn transient_exception(code: Option<i32>, message: &str) -> bool {
+    // 252 is also raised for one insert spanning too many partitions, which no retry can fix.
+    code.is_some_and(|code| {
+        TRANSIENT_CODES.contains(&code)
+            && !(code == 252 && message.contains("partitions for single INSERT block"))
+    })
+}
+
+fn unavailable(e: impl std::fmt::Display) -> Error {
+    failure(format!("{TRANSIENT}: {e}"))
+}
+
+fn async_insert() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        matches!(
+            setting("CH_ASYNC_INSERT", "").trim(),
+            "1" | "t" | "T" | "TRUE" | "true" | "True"
+        )
+    });
+    *ON
+}
+
+// The HTTP interface of the server Go reaches over the native protocol: 8123, or 8443 with TLS. Like Go,
+// TLS is on unless CLICKHOUSE_TLS is "false".
+fn http_url(explicit: &str, server: &str, tls: &str) -> String {
+    if !explicit.is_empty() {
+        return explicit.into();
+    }
+    let server = if server.is_empty() {
+        "localhost:9000"
+    } else {
+        server
+    };
+    let host = match server.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => server,
+    };
+    if tls == "false" {
+        format!("http://{host}:8123")
+    } else {
+        format!("https://{host}:8443")
+    }
+}
+
+// The partition a row lands in, for the tables whose times come from clients (Go's partitions.go).
+fn partition_column(table: &str) -> Option<(&'static str, bool)> {
+    Some(match table.trim().strip_prefix("INSERT INTO ")?.trim() {
+        "ai_traces_v2" | "endpoints_v2" | "exceptions_v2" | "spans_v2" | "tasks_v2"
+        | "metric_histograms" | "metric_points" | "profiles" | "session_recordings" => {
+            ("recorded_at", false)
+        }
+        "metric_exemplars" => ("recorded_at", true),
+        "log_records" => ("timestamp", false),
+        "profiling_samples" => ("start_time", false),
+        "sessions" => ("started_at", false),
+        _ => return None,
+    })
+}
+fn partition_value(table: &str, fields: &[&str], args: &[Value]) -> Option<(String, bool)> {
+    let (column, monthly) = partition_column(table)?;
+    match args.get(fields.iter().position(|f| *f == column)?)? {
+        Value::Text(s) => Some((s.clone(), monthly)),
+        _ => None,
+    }
+}
+fn partition_key(value: &Option<(String, bool)>) -> Option<i64> {
+    use chrono::Datelike;
+    let (text, monthly) = value.as_ref()?;
+    let date = chrono::DateTime::parse_from_rfc3339(text)
+        .map(|t| t.with_timezone(&chrono::Utc).date_naive())
+        .ok()
+        .or_else(|| chrono::NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok())?;
+    let day = if *monthly { 0 } else { date.day() as i64 };
+    Some(date.year() as i64 * 10000 + date.month() as i64 * 100 + day)
+}
+
+pub struct Store {
+    client: Client,
+    url: String,
+    user: String,
+    password: String,
+    database: String,
+    batches: RefCell<Option<BTreeMap<String, Vec<u8>>>>,
+    partitions: RefCell<BTreeMap<String, HashSet<i64>>>,
+}
+impl Store {
+    pub fn writer(&self) -> Self {
+        Self {
+            client: self.client.clone(),
+            url: self.url.clone(),
+            user: self.user.clone(),
+            password: self.password.clone(),
+            database: self.database.clone(),
+            batches: RefCell::default(),
+            partitions: RefCell::default(),
+        }
+    }
+
+    pub fn open() -> anyhow::Result<Self> {
+        let url = http_url(
+            &setting("CLICKHOUSE_HTTP_URL", ""),
+            &setting("CLICKHOUSE_SERVER", ""),
+            &setting("CLICKHOUSE_TLS", ""),
+        );
+        if setting("CLICKHOUSE_HTTP_URL", "").is_empty() {
+            eprintln!(
+                "ClickHouse: using the HTTP interface at {url}, derived from CLICKHOUSE_SERVER and CLICKHOUSE_TLS; set CLICKHOUSE_HTTP_URL to override"
+            );
+        }
+        let db = Self {
+            client: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+            url,
+            user: setting("CLICKHOUSE_USERNAME", "default"),
+            password: setting("CLICKHOUSE_PASSWORD", ""),
+            database: setting("CLICKHOUSE_DATABASE", "traceway"),
+            batches: RefCell::default(),
+            partitions: RefCell::default(),
+        };
+        db.send("CREATE TABLE IF NOT EXISTS schema_migrations(version Int64, dirty UInt8, sequence UInt64) ENGINE=MergeTree ORDER BY sequence",vec![])?;
+        let current = db.query(
+            "SELECT version,dirty FROM schema_migrations ORDER BY sequence DESC LIMIT 1",
+            vec![],
+        )?;
+        let mut applied = 0;
+        if let Some(row) = current.first() {
+            anyhow::ensure!(!row.get::<_, bool>(1)?, "ClickHouse migrations are dirty");
+            applied = row.get(0)?;
+        }
+        for &(name, sql) in crate::CH {
+            let version = name[..4].parse::<i64>()?;
+            if version <= applied {
+                continue;
+            }
+            for dirty in [1, 0] {
+                db.send(
+                    &format!(
+                        "INSERT INTO schema_migrations VALUES ({version},{dirty},{})",
+                        chrono::Utc::now().timestamp_nanos_opt().unwrap()
+                    ),
+                    vec![],
+                )?;
+                if dirty == 1 {
+                    db.send(sql, vec![])
+                        .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+                }
+            }
+        }
+        Ok(db)
+    }
+    fn send(&self, sql: &str, data: Vec<u8>) -> Result<Vec<u8>> {
+        self.request(sql, data, &[])
+    }
+    pub fn command(&self, sql: &str) -> Result<()> {
+        self.send(sql, vec![]).map(drop)
+    }
+    pub fn query_command(&self, sql: &str, args: Vec<Value>) -> Result<()> {
+        let (sql, params) = bind(sql, &args)?;
+        self.request(&sql, vec![], &params).map(drop)
+    }
+    fn request(
+        &self,
+        sql: &str,
+        mut data: Vec<u8>,
+        params: &[(String, String)],
+    ) -> Result<Vec<u8>> {
+        let mut request = self
+            .client
+            .post(&self.url)
+            .query(params)
+            .basic_auth(&self.user, Some(&self.password))
+            .query(&[
+                ("database", self.database.as_str()),
+                ("date_time_input_format", "best_effort"),
+                ("output_format_json_quote_64bit_integers", "0"),
+                ("session_timezone", "UTC"),
+                ("wait_end_of_query", "1"),
+            ]);
+        if data.is_empty() {
+            data = sql.as_bytes().to_vec()
+        } else {
+            request = request.query(&[("query", sql)]);
+            if async_insert() {
+                request = request.query(ASYNC_INSERT);
+            }
+        }
+        let response = request.body(data).send().map_err(unavailable)?;
+        if !response.status().is_success() {
+            let header = response
+                .headers()
+                .get("x-clickhouse-exception-code")
+                .and_then(|v| v.to_str().ok())
+                .map(String::from);
+            let msg = response.text().map_err(unavailable)?;
+            let msg = msg.chars().take(400).collect::<String>();
+            return Err(
+                if transient_exception(exception_code(header.as_deref(), &msg), &msg) {
+                    unavailable(msg)
+                } else {
+                    failure(msg)
+                },
+            );
+        }
+        Ok(response.bytes().map_err(unavailable)?.to_vec())
+    }
+    pub fn begin(&self) {
+        *self.batches.borrow_mut() = Some(BTreeMap::new())
+    }
+    pub fn discard(&self) {
+        self.batches.take();
+        self.partitions.take();
+    }
+    pub fn flush(&self) -> Result<()> {
+        self.partitions.take();
+        for (sql, rows) in self.batches.take().unwrap_or_default() {
+            self.send(&sql, rows)?;
+        }
+        Ok(())
+    }
+    pub fn execute(&self, sql: &str, mut args: Vec<Value>) -> Result<usize> {
+        if sql.starts_with("DELETE FROM ") {
+            let (sql, params) = bind(sql, &args)?;
+            self.request(&sql, vec![], &params)?;
+            return Ok(0);
+        }
+        let (table, fields) = sql
+            .split_once('(')
+            .ok_or_else(|| failure("missing insert columns"))?;
+        let table = table.replace("INSERT OR REPLACE", "INSERT");
+        let fields = fields
+            .split_once(')')
+            .ok_or_else(|| failure("missing columns"))?
+            .0;
+        let mut fields: Vec<_> = fields.split(',').map(str::trim).collect();
+        if fields.last() == Some(&"otlp") {
+            fields.pop();
+            let Some(Value::Blob(blob)) = args.pop() else {
+                return Err(failure("missing OTLP bytes"));
+            };
+            let mut resource = ResourceSpans::decode(&*blob).map_err(failure)?;
+            let mut scope = resource
+                .scope_spans
+                .pop()
+                .ok_or_else(|| failure("missing scope"))?;
+            let span = scope.spans.pop().ok_or_else(|| failure("missing span"))?;
+            fields.extend(["resource_pb", "scope_pb", "span_pb"]);
+            args.extend(
+                [
+                    resource.encode_to_vec(),
+                    scope.encode_to_vec(),
+                    span.encode_to_vec(),
+                ]
+                .map(Value::Blob),
+            );
+        }
+        if fields.len() != args.len() {
+            return Err(failure(format!("bad column count in {table}")));
+        }
+        let values = partition_value(&table, &fields, &args);
+        let query = format!("{table}({}) FORMAT TabSeparated", fields.join(","));
+        let mut row = vec![];
+        for (i, (field, v)) in fields.iter().zip(args).enumerate() {
+            if i > 0 {
+                row.push(b'\t')
+            }
+            match v {
+                Value::Null => row.extend(b"\\N"),
+                Value::Integer(n) if *field == "stack_hash" => write!(row, "{}", n as u64).unwrap(),
+                Value::Text(s) if *field == "stack" => {
+                    let values: Vec<String> = serde_json::from_str(&s).map_err(failure)?;
+                    row.push(b'[');
+                    for (i, v) in values.iter().enumerate() {
+                        if i > 0 {
+                            row.push(b',')
+                        }
+                        row.push(39);
+                        escaped(&mut row, v.as_bytes());
+                        row.push(39);
+                    }
+                    row.push(b']');
+                }
+                Value::Integer(n) => write!(row, "{n}").unwrap(),
+                Value::Real(x) => write!(row, "{x}").unwrap(),
+                Value::Blob(b) => escaped(&mut row, &b),
+                Value::Text(s)
+                    if (table.trim_end() == "INSERT INTO sessions" && *field == "attributes")
+                        || matches!(
+                            *field,
+                            "tags"
+                                | "dims"
+                                | "labels"
+                                | "resource_attributes"
+                                | "log_attributes"
+                                | "scope_attributes"
+                                | "span_attributes"
+                        ) =>
+                {
+                    let map: BTreeMap<String, String> =
+                        serde_json::from_str(&s).map_err(failure)?;
+                    row.push(b'{');
+                    for (i, (k, v)) in map.iter().enumerate() {
+                        if i > 0 {
+                            row.push(b',')
+                        }
+                        row.push(b'\'');
+                        escaped(&mut row, k.as_bytes());
+                        row.extend(b"':'");
+                        escaped(&mut row, v.as_bytes());
+                        row.push(b'\'');
+                    }
+                    row.push(b'}');
+                }
+                Value::Text(s) => escaped(&mut row, s.as_bytes()),
+            }
+        }
+        row.push(b'\n');
+        if let Some(b) = self.batches.borrow_mut().as_mut() {
+            if let Some(key) = partition_key(&values) {
+                let mut seen = self.partitions.borrow_mut();
+                let seen = seen.entry(query.clone()).or_default();
+                if !seen.contains(&key) && seen.len() >= MAX_PARTITIONS_PER_INSERT {
+                    return Err(failure(format!(
+                        "one insert would write rows into more than {MAX_PARTITIONS_PER_INSERT} partitions"
+                    )));
+                }
+                seen.insert(key);
+            }
+            b.entry(query).or_default().extend(row)
+        } else {
+            self.send(&query, row)?;
+        }
+        Ok(1)
+    }
+    pub fn query(&self, sql: &str, args: Vec<Value>) -> Result<Vec<Row>> {
+        let sql=sql.replace("SELECT otlp FROM","SELECT base64Encode(resource_pb),base64Encode(scope_pb),base64Encode(span_pb) FROM")
+            .replace("otlp DESC","span_version DESC").replace("instr(","position(");
+        let raw = sql.starts_with("SELECT base64Encode(resource_pb)");
+        let (sql, params) = bind(&sql, &args)?;
+        let data = self.request(&format!("{sql} FORMAT JSONCompact"), vec![], &params)?;
+        let result: Json = serde_json::from_slice(&data).map_err(failure)?;
+        let meta = result["meta"]
+            .as_array()
+            .ok_or_else(|| failure("missing metadata"))?;
+        let names = Arc::new(
+            meta.iter()
+                .map(|m| m["name"].as_str().unwrap_or_default().into())
+                .collect::<Vec<_>>(),
+        );
+        result["data"]
+            .as_array()
+            .ok_or_else(|| failure("missing rows"))?
+            .iter()
+            .map(|r| {
+                let values = if raw {
+                    let b = |i: usize| {
+                        STANDARD
+                            .decode(r[i].as_str().unwrap_or_default())
+                            .map_err(failure)
+                    };
+                    let mut resource = ResourceSpans::decode(&*b(0)?).map_err(failure)?;
+                    let mut scope = ScopeSpans::decode(&*b(1)?).map_err(failure)?;
+                    scope.spans.push(Span::decode(&*b(2)?).map_err(failure)?);
+                    resource.scope_spans.push(scope);
+                    vec![Value::Blob(resource.encode_to_vec())]
+                } else {
+                    r.as_array()
+                        .ok_or_else(|| failure("invalid row"))?
+                        .iter()
+                        .map(|v| match v {
+                            Json::Null => Value::Null,
+                            Json::String(s) => Value::Text(s.clone()),
+                            Json::Number(n) => n
+                                .as_i64()
+                                .map_or_else(|| Value::Real(n.as_f64().unwrap()), Value::Integer),
+                            Json::Bool(v) => Value::Integer(*v as i64),
+                            _ => Value::Text(v.to_string()),
+                        })
+                        .collect()
+                };
+                Ok(Row {
+                    names: names.clone(),
+                    values,
+                })
+            })
+            .collect()
+    }
+}
+fn escaped(buf: &mut Vec<u8>, s: &[u8]) {
+    for &b in s {
+        match b {
+            0 => buf.extend(b"\\0"),
+            b'\t' => buf.extend(b"\\t"),
+            b'\n' => buf.extend(b"\\n"),
+            b'\r' => buf.extend(b"\\r"),
+            b'\\' | b'\'' => buf.extend([b'\\', b]),
+            _ => buf.push(b),
+        }
+    }
+}
+type BoundQuery = (String, Vec<(String, String)>);
+fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
+    static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at|start_time|end_time)(?:[<>]?=|[<>]| BETWEEN (?:\?[0-9]* AND )?)$").unwrap()
+    });
+    let mut params = BTreeMap::new();
+    let mut missing = false;
+    let query = placeholders(sql, |i, prefix| {
+        match i.checked_sub(1).and_then(|i| args.get(i)) {
+            Some(Value::Text(s)) => {
+                let mut buf = vec![];
+                escaped(&mut buf, s.as_bytes());
+                params.insert(format!("param_p{i}"), String::from_utf8(buf).unwrap());
+                if TIME.is_match(prefix) {
+                    format!("parseDateTime64BestEffort({{p{i}:String}},9,'UTC')")
+                } else if prefix.ends_with("LIMIT ") || prefix.ends_with("OFFSET ") {
+                    format!("{{p{i}:UInt64}}")
+                } else {
+                    format!("{{p{i}:String}}")
+                }
+            }
+            Some(Value::Real(n)) => n.to_string(),
+            Some(Value::Integer(n)) => n.to_string(),
+            Some(Value::Null) => "NULL".into(),
+            _ => {
+                missing = true;
+                String::new()
+            }
+        }
+    });
+    if missing {
+        return Err(failure("missing SQL argument"));
+    }
+    Ok((query, params.into_iter().collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_parameters() {
+        let s = "ü?\t\n\\";
+        let (sql, args) = bind("SELECT '?',?2,?3,?4,?1,?1 FROM logs WHERE timestamp BETWEEN ?5 AND ?6 LIMIT ?7 OFFSET ?8",
+            &[Value::Text(s.into()), Value::Null, Value::Integer(-9), Value::Real(0.25),
+              Value::Text("2026-01-01".into()),Value::Text("2026-01-02".into()),Value::Text("3".into()),Value::Text("1".into())]).unwrap();
+        assert_eq!(
+            sql,
+            "SELECT '?',NULL,-9,0.25,{p1:String},{p1:String} FROM logs WHERE timestamp BETWEEN parseDateTime64BestEffort({p5:String},9,'UTC') AND parseDateTime64BestEffort({p6:String},9,'UTC') LIMIT {p7:UInt64} OFFSET {p8:UInt64}"
+        );
+        assert_eq!(args.len(), 5);
+        assert_eq!(args[0].1, "ü?\\t\\n\\\\");
+        assert!(bind("SELECT ?2", &[Value::Null]).is_err());
+    }
+
+    #[test]
+    fn transient_failures_are_retryable() {
+        let classify = |status: &str, code: Option<&str>, body: &str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let response = format!(
+                "HTTP/1.1 {status}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                code.map(|c| format!("X-ClickHouse-Exception-Code: {c}\r\n"))
+                    .unwrap_or_default(),
+                body.len()
+            );
+            let server = std::thread::spawn(move || {
+                use std::io::Read;
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf);
+                stream.write_all(response.as_bytes()).unwrap();
+            });
+            let error = store(&format!("http://127.0.0.1:{port}"))
+                .command("SELECT 1")
+                .unwrap_err();
+            server.join().unwrap();
+            crate::Error::from(error).2.is_some()
+        };
+        assert!(classify(
+            "500 Internal Server Error",
+            Some("252"),
+            "Code: 252. DB::Exception: Too many parts (300)."
+        ));
+        assert!(classify(
+            "503 Service Unavailable",
+            None,
+            "Code: 202. DB::Exception: Too many simultaneous queries."
+        ));
+        assert!(classify(
+            "500 Internal Server Error",
+            Some("241"),
+            "Code: 241. DB::Exception: Memory limit exceeded"
+        ));
+        assert!(!classify(
+            "500 Internal Server Error",
+            Some("252"),
+            "Code: 252. DB::Exception: Too many partitions for single INSERT block (more than 100)."
+        ));
+        assert!(!classify(
+            "400 Bad Request",
+            Some("62"),
+            "Code: 62. DB::Exception: Syntax error"
+        ));
+        assert!(!classify(
+            "404 Not Found",
+            Some("60"),
+            "Code: 60. DB::Exception: Table traceway.x does not exist."
+        ));
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let refused = store(&url).command("SELECT 1").unwrap_err();
+        assert!(crate::Error::from(refused).2.is_some());
+        assert_eq!(
+            exception_code(None, "Code: 209. DB::NetException: Timeout"),
+            Some(209)
+        );
+        assert_eq!(exception_code(None, "oops"), None);
+    }
+
+    fn store(url: &str) -> Store {
+        Store {
+            client: Client::new(),
+            url: url.into(),
+            user: String::new(),
+            password: String::new(),
+            database: String::new(),
+            batches: RefCell::default(),
+            partitions: RefCell::default(),
+        }
+    }
+
+    #[test]
+    fn http_address_from_go_variables() {
+        assert_eq!(http_url("http://ch:1", "x:9000", "false"), "http://ch:1");
+        assert_eq!(
+            http_url("", "ch.local:9000", "false"),
+            "http://ch.local:8123"
+        );
+        assert_eq!(http_url("", "ch.cloud:9440", ""), "https://ch.cloud:8443");
+        assert_eq!(http_url("", "", "false"), "http://localhost:8123");
+        assert_eq!(http_url("", "[::1]:9000", "false"), "http://[::1]:8123");
+        assert_eq!(http_url("", "ch", "true"), "https://ch:8443");
+    }
+
+    #[test]
+    fn partitions_per_insert() {
+        let key = |table: &str, at: &str| {
+            partition_key(&partition_value(
+                table,
+                &["project_id", "recorded_at"],
+                &[Value::Text("p".into()), Value::Text(at.into())],
+            ))
+        };
+        assert_eq!(
+            key("INSERT INTO spans_v2", "2026-03-04T23:59:59.999999999Z"),
+            Some(20260304)
+        );
+        assert_eq!(
+            key("INSERT INTO metric_exemplars", "2026-03-04T01:00:00Z"),
+            Some(20260300)
+        );
+        assert_eq!(
+            key("INSERT INTO check_results", "2026-03-04T01:00:00Z"),
+            None
+        );
+        assert_eq!(
+            key("INSERT INTO metric_points", "2026-03-04 01:00:00"),
+            Some(20260304)
+        );
+
+        let store = Store {
+            client: Client::new(),
+            url: "http://127.0.0.1:9".into(),
+            user: String::new(),
+            password: String::new(),
+            database: String::new(),
+            batches: RefCell::default(),
+            partitions: RefCell::default(),
+        };
+        store.begin();
+        let day = |i: i64| {
+            Value::Text(crate::stamp(
+                chrono::DateTime::from_timestamp(1_700_000_000 + i * 86_400, 0).unwrap(),
+            ))
+        };
+        let insert =
+            "INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)";
+        let row = |i| {
+            vec![
+                Value::Text("p".into()),
+                Value::Text("m".into()),
+                Value::Real(1.),
+                Value::Text("{}".into()),
+                day(i),
+            ]
+        };
+        for i in 0..MAX_PARTITIONS_PER_INSERT as i64 {
+            store.execute(insert, row(i)).unwrap();
+            store.execute(insert, row(i)).unwrap();
+        }
+        assert!(store.execute(insert, row(-1)).is_err());
+        store.execute(insert, row(5)).unwrap();
+        store.discard();
+        store.begin();
+        store.execute(insert, row(-1)).unwrap();
+        store.discard();
+    }
+}

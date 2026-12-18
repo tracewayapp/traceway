@@ -1,0 +1,210 @@
+use super::*;
+use anyhow::{Context, ensure};
+use std::{collections::HashSet, io::Read};
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct File {
+    organization: Organization,
+    users: Vec<User>,
+    projects: Vec<Project>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Organization {
+    name: String,
+    timezone: String,
+}
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct User {
+    email: String,
+    name: String,
+    role: String,
+    password: String,
+    password_hash: String,
+}
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct Project {
+    name: String,
+    framework: String,
+    token: String,
+    source_map_token: String,
+}
+
+fn empty(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM organizations) AND NOT EXISTS(SELECT 1 FROM users)",
+        [],
+        |r| r.get(0),
+    )
+}
+
+impl File {
+    fn validate(&mut self) -> anyhow::Result<()> {
+        let org = &mut self.organization;
+        org.name = org.name.trim().into();
+        ensure!(
+            (1..=100).contains(&org.name.chars().count()),
+            "organization.name must be between 1 and 100 characters"
+        );
+        org.timezone = org.timezone.trim().into();
+        if org.timezone.is_empty() {
+            org.timezone = "UTC".into()
+        }
+        ensure!(
+            org.timezone.parse::<chrono_tz::Tz>().is_ok(),
+            "invalid organization.timezone"
+        );
+        let mut emails = HashSet::new();
+        let hash = regex::Regex::new(r"^\$2[aby]\$(0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{53}$")?;
+        ensure!(
+            self.users.iter().any(|u| u.role == "owner"),
+            "users must include an owner"
+        );
+        for (i, u) in self.users.iter_mut().enumerate() {
+            u.email = u.email.trim().into();
+            ensure!(
+                u.email.parse::<lettre::Address>().is_ok()
+                    && u.email
+                        .rsplit_once('@')
+                        .is_some_and(|(_, d)| d.contains('.'))
+                    && u.email.chars().count() <= 255,
+                "invalid users[{i}].email"
+            );
+            ensure!(
+                emails.insert(u.email.to_lowercase()),
+                "duplicate users[{i}].email"
+            );
+            u.name = u.name.trim().into();
+            if u.name.is_empty() {
+                u.name = u.email.split('@').next().unwrap_or_default().into()
+            }
+            ensure!(u.name.chars().count() <= 255, "users[{i}].name is too long");
+            ensure!(
+                matches!(u.role.as_str(), "owner" | "admin" | "user" | "readonly"),
+                "invalid users[{i}].role"
+            );
+            ensure!(
+                if u.password_hash.is_empty() {
+                    (8..=72).contains(&u.password.len())
+                } else {
+                    u.password.is_empty() && hash.is_match(&u.password_hash)
+                },
+                "invalid users[{i}] password or passwordHash"
+            );
+        }
+        let mut names = HashSet::new();
+        let mut tokens = HashSet::new();
+        let valid = regex::Regex::new(r"^[A-Za-z0-9._~-]{16,64}$")?;
+        for (i, p) in self.projects.iter_mut().enumerate() {
+            p.name = p.name.trim().into();
+            if p.framework.is_empty() {
+                p.framework = "opentelemetry".into()
+            }
+            ensure!(
+                account::validate_name(&p.name).is_ok() && names.insert(p.name.to_lowercase()),
+                "invalid or duplicate projects[{i}].name"
+            );
+            ensure!(
+                account::FRAMEWORKS.split(", ").any(|s| s == p.framework),
+                "invalid projects[{i}].framework"
+            );
+            for token in [&p.token, &p.source_map_token] {
+                ensure!(
+                    token.is_empty() || (valid.is_match(token) && tokens.insert(token)),
+                    "invalid or duplicate token for projects[{i}]"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+pub fn apply(app: &App) -> anyhow::Result<()> {
+    let Some(path) = env::var("BOOTSTRAP_FILE").ok().filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let mut db = app
+        .main
+        .lock()
+        .map_err(|_| anyhow::anyhow!("database unavailable"))?;
+    if !empty(&db)? {
+        return Ok(());
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(&path)
+        .context("opening bootstrap file")?
+        .take((1 << 20) + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() <= 1 << 20, "bootstrap file exceeds 1 MB");
+    // A YAML diagnostic can contain passwords and tokens from the input.
+    let mut file: File = serde_yaml_ng::from_slice(&data).map_err(|e| {
+        anyhow::anyhow!(
+            "invalid bootstrap file or unknown fields near line {}",
+            e.location().map_or(1, |l| l.line())
+        )
+    })?;
+    file.validate()?;
+    for u in &mut file.users {
+        if u.password_hash.is_empty() {
+            u.password_hash = bcrypt::hash(&u.password, 12)?;
+        }
+    }
+    let tx = db.transaction()?;
+    #[cfg(feature = "pgch")]
+    tx.query_row("SELECT pg_advisory_xact_lock(824737010)", [], |_| Ok(()))?;
+    if !empty(&tx)? {
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT INTO organizations(name,timezone,created_at) VALUES(?,?,?)",
+        params![file.organization.name, file.organization.timezone, now()],
+    )?;
+    let org = tx.last_insert_rowid();
+    let mut owner = None;
+    for u in file.users {
+        tx.execute(
+            "INSERT INTO users(email,name,password,created_at) VALUES(?,?,?,?)",
+            params![u.email, u.name, u.password_hash, now()],
+        )?;
+        let id = tx.last_insert_rowid();
+        if u.role == "owner" {
+            owner.get_or_insert(id);
+        }
+        tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES(?,?,?,?)",params![id,org,u.role,now()])?;
+    }
+    let mut generated = vec![];
+    for p in file.projects {
+        let id = account::insert_project(
+            &tx,
+            org,
+            &p.name,
+            &p.framework,
+            owner.context("missing owner")?,
+            422,
+        )
+        .map_err(|_| anyhow::anyhow!("creating bootstrap project failed"))?;
+        if p.token.is_empty() {
+            let token: String =
+                tx.query_row("SELECT token FROM projects WHERE id=?", [&id], |r| r.get(0))?;
+            generated.push((p.name, token));
+        } else {
+            tx.execute(
+                "UPDATE projects SET token=? WHERE id=?",
+                params![p.token, id],
+            )?;
+        }
+        if !p.source_map_token.is_empty() {
+            tx.execute(
+                "UPDATE projects SET source_map_token=? WHERE id=?",
+                params![p.source_map_token, id],
+            )?;
+        }
+    }
+    tx.commit()?;
+    for (name, token) in generated {
+        println!("Bootstrap: project {name:?} was given the token {token}");
+    }
+    Ok(())
+}

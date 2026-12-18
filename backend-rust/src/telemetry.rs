@@ -1,0 +1,104 @@
+#[cfg(feature = "pgch")]
+pub use super::remote::{Connection, Row, params_from_iter};
+#[cfg(feature = "duckdb")]
+pub use duckdb::{Connection, Result, Row, ToSql, params, params_from_iter};
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+pub use rusqlite::{Connection, Result, Row, ToSql, params, params_from_iter};
+#[cfg(feature = "pgch")]
+pub use rusqlite::{Result, params};
+
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+pub fn open(path: &str) -> anyhow::Result<Connection> {
+    super::connect(
+        &format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(path)),
+        true,
+        super::SQLITE_TELEMETRY,
+    )
+}
+
+#[cfg(feature = "duckdb")]
+impl From<duckdb::Error> for super::Error {
+    fn from(e: duckdb::Error) -> Self {
+        super::storage_error(e, &["out of memory", "could not set lock on file"])
+    }
+}
+
+#[cfg(feature = "duckdb")]
+pub fn open(path: &str) -> anyhow::Result<Connection> {
+    // Match the Go driver's file format even when linked against DuckDB 2.x.
+    let config = duckdb::Config::default().with("storage_compatibility_version", "v1.5.0")?;
+    let mut db = Connection::open_with_flags(
+        format!(
+            "{}_telemetry.duckdb",
+            path.strip_suffix(".db").unwrap_or(path)
+        ),
+        config,
+    )?;
+    db.execute_batch("SET preserve_insertion_order=false;CREATE TABLE IF NOT EXISTS schema_migrations(version VARCHAR PRIMARY KEY, applied_at TIMESTAMP DEFAULT now())")?;
+    for setting in ["threads", "memory_limit", "checkpoint_threshold"] {
+        if let Ok(value) = std::env::var(format!("DUCKDB_{}", setting.to_ascii_uppercase()))
+            && !value.is_empty()
+        {
+            db.execute_batch(&format!("SET {setting}='{}'", value.replace('\'', "''")))?;
+        }
+    }
+    for (name, sql) in super::DUCKDB_TELEMETRY {
+        if db.query_row(
+            "SELECT count(*) FROM schema_migrations WHERE version=?",
+            [name],
+            |r| r.get::<_, usize>(0),
+        )? != 0
+        {
+            continue;
+        }
+        let tx = db.transaction()?;
+        tx.execute_batch(sql)
+            .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+        tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
+        tx.commit()?;
+    }
+    Ok(db)
+}
+
+pub fn json_string(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        return format!("arrayElementOrNull({column}, JSONExtractString(substring(?, 3)))");
+    }
+    let function = if cfg!(feature = "duckdb") {
+        "json_extract_string"
+    } else {
+        "json_extract"
+    };
+    format!("{function}({column},?)")
+}
+pub fn epoch(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        return format!("toInt64(toUnixTimestamp({column}))");
+    }
+    if cfg!(feature = "duckdb") {
+        format!("CAST(floor(epoch({column})) AS BIGINT)")
+    } else {
+        format!("unixepoch({column})")
+    }
+}
+
+pub fn span_insert(fields: &str) -> String {
+    let args = vec!["?"; fields.split(',').count()].join(",");
+    if cfg!(feature = "duckdb") {
+        format!(
+            "INSERT INTO spans_v2(project_id,trace_id,{fields},trace_key) VALUES(?,?,{args},?1||':'||?2)"
+        )
+    } else {
+        format!("INSERT INTO spans_v2(project_id,trace_id,{fields}) VALUES(?,?,{args})")
+    }
+}
+
+pub fn bucket(step: i64) -> String {
+    let seconds = epoch("recorded_at");
+    if cfg!(any(feature = "duckdb", feature = "pgch")) {
+        format!("CAST(floor({seconds}/{step}) AS BIGINT)*{step}")
+    } else {
+        // Bundled SQLite lacks floor(). Also align times before the Unix epoch.
+        format!("({seconds}-(({seconds}%{step}+{step})%{step}))")
+    }
+}

@@ -1,0 +1,539 @@
+use super::*;
+
+pub fn route(c: &Call) -> bool {
+    matches!(
+        c.path.split('/').collect::<Vec<_>>().as_slice(),
+        ["organizations", _, "status-pages" | "incidents", ..]
+            | [
+                "organizations",
+                _,
+                "overview",
+                "incidents" | "counts" | "monitors"
+            ]
+    )
+}
+pub fn read(c: &Call) -> bool {
+    matches!(
+        (
+            c.method.as_str(),
+            c.path.split('/').collect::<Vec<_>>().as_slice()
+        ),
+        (
+            "GET",
+            ["organizations", _, "status-pages" | "incidents"]
+                | ["organizations", _, "incidents", _, "updates"]
+                | ["organizations", _, "status-pages", _, "incidents"]
+                | ["organizations", _, "overview", "counts" | "monitors"]
+        ) | ("POST", ["organizations", _, "overview", "incidents"])
+    )
+}
+fn id(s: &str) -> Result<i64> {
+    s.parse().ok().filter(|n| *n > 0).ok_or_else(invalid)
+}
+fn page(r: &Row) -> rusqlite::Result<Value> {
+    let s = |k: &str| r.get::<_, String>(k);
+    Ok(
+        json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"name":s("name")?,
+ "slug":s("slug")?,"isPublic":r.get::<_,bool>("is_public")?,"description":s("description")?,
+ "checkIds":r.get::<_,Value>("check_ids")?,"customDomain":s("custom_domain")?,"logoKey":s("logo_key")?,
+ "createdAt":display_date(s("created_at")?),"updatedAt":display_date(s("updated_at")?)}),
+    )
+}
+fn lookup(db: &Connection, org: i64, key: i64) -> Result {
+    db.query_row(
+        "SELECT * FROM status_pages WHERE organization_id=? AND id=?",
+        [org, key],
+        page,
+    )
+    .optional()?
+    .ok_or_else(|| err(404, "Status page not found"))
+}
+fn save(db: &Connection, org: i64, c: &Call, key: i64, base: &str) -> Result {
+    let req: Value = parse(&c.body)?;
+    let name = text(&req, "name").trim();
+    let slug = text(&req, "slug").trim().to_ascii_lowercase();
+    let public = req["isPublic"] == true;
+    let domain = text(&req, "customDomain").trim().to_ascii_lowercase();
+    let desc = text(&req, "description").trim();
+    if name.is_empty() || name.len() > 200 {
+        return Err(validation(
+            "Name is required and must be 200 characters or fewer.",
+        ));
+    }
+    if !regex::Regex::new("^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$")
+        .unwrap()
+        .is_match(&slug)
+    {
+        return Err(validation(
+            "Slug must be 3-60 characters of lowercase letters, digits, and hyphens.",
+        ));
+    }
+    if desc.len() > 500 {
+        return Err(validation("Description must be 500 characters or fewer."));
+    }
+    if !domain.is_empty()
+        && (!regex::Regex::new(
+            r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
+        )
+        .unwrap()
+        .is_match(&domain)
+            || url::Url::parse(base)
+                .ok()
+                .is_some_and(|u| u.host_str() == Some(domain.as_str()))
+            || domain.eq_ignore_ascii_case(c.host.split(':').next().unwrap_or_default()))
+    {
+        return Err(validation("Invalid custom domain."));
+    }
+    let ids = req["checkIds"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| validation("Select at least one check."))?;
+    if ids.len() > 50 {
+        return Err(validation("Select at most 50 checks."));
+    }
+    for n in ids {
+        if !db.prepare("SELECT 1 FROM synthetic_checks c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=?")?.exists([org,n.as_i64().ok_or_else(invalid)?])?{return Err(validation("Check not found in this organization."))}
+    }
+    if db
+        .prepare("SELECT 1 FROM status_pages WHERE slug=? AND id<>?")?
+        .exists(params![slug, key])?
+    {
+        return Err(validation("This slug is already taken."));
+    }
+    if !domain.is_empty()
+        && db
+            .prepare("SELECT 1 FROM status_pages WHERE custom_domain=? AND id<>?")?
+            .exists(params![domain, key])?
+    {
+        return Err(validation(
+            "This custom domain is already used by another status page.",
+        ));
+    }
+    let t = now();
+    let ids = &req["checkIds"];
+    let key = if key == 0 {
+        db.query_row("INSERT INTO status_pages(organization_id,slug,name,is_public,check_ids,description,custom_domain,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![org,slug,name,public,ids,desc,domain,t,t],|r|r.get::<_,i64>(0))?
+    } else {
+        db.execute("UPDATE status_pages SET slug=?,name=?,is_public=?,check_ids=?,description=?,custom_domain=?,updated_at=? WHERE organization_id=? AND id=?",params![slug,name,public,ids,desc,domain,t,org,key])?;
+        key
+    };
+    lookup(db, org, key)
+}
+fn image(bytes: &[u8]) -> Result<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Ok("image/png")
+    } else if bytes.starts_with(&[255, 216, 255]) {
+        Ok("image/jpeg")
+    } else {
+        Err(validation("The logo must be a PNG or JPEG image."))
+    }
+}
+fn path(key: i64) -> String {
+    format!("statuspages/{key}/logo")
+}
+fn logo(db: &Connection, org: i64, key: i64, data: &[u8]) -> Result {
+    if data.len() > 1 << 20 {
+        return Err(validation("The logo must be 1MB or smaller."));
+    }
+    image(data)?;
+    storage::write(path(key), data).map_err(internal)?;
+    db.execute(
+        "UPDATE status_pages SET logo_key=?,updated_at=? WHERE organization_id=? AND id=?",
+        params![format!("statuspages/{key}/logo"), now(), org, key],
+    )?;
+    lookup(db, org, key)
+}
+fn incident(r: &Row) -> rusqlite::Result<Value> {
+    let n = |k: &str| r.get::<_, Option<i64>>(k);
+    Ok(
+        json!({"id":n("id")?,"checkId":n("check_id")?,"projectId":r.get::<_,Option<String>>("project_id")?,
+ "statusPageId":n("status_page_id")?,"title":r.get::<_,String>("title")?,"startedAt":display_date(r.get("started_at")?),
+ "resolvedAt":r.get::<_,Option<String>>("resolved_at")?.map(display_date),"errorMessage":r.get::<_,String>("error_message")?}),
+    )
+}
+const JOIN: &str = "FROM check_incidents i LEFT JOIN synthetic_checks c ON c.id=i.check_id LEFT JOIN projects p ON p.id=c.project_id LEFT JOIN status_pages s ON s.id=i.status_page_id WHERE coalesce(s.organization_id,p.organization_id)=?";
+fn load(db: &Connection, org: i64, key: i64) -> Result {
+    db.query_row(
+        &format!("SELECT i.* {JOIN} AND i.id=?"),
+        [org, key],
+        incident,
+    )
+    .optional()?
+    .ok_or_else(|| err(404, "Incident not found"))
+}
+fn history(db: &Connection, org: i64, pg: Option<&Value>, days: bool) -> Result<Vec<Value>> {
+    let sql = format!(
+        "SELECT i.id,i.check_id,i.project_id,i.status_page_id,i.title,i.started_at,i.resolved_at,i.error_message,c.name,s.name,(SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id),(SELECT m.id FROM post_mortems m WHERE m.incident_id=i.id) {JOIN} AND (i.started_at>=? OR i.resolved_at IS NULL OR i.resolved_at>=?) ORDER BY i.started_at DESC,i.id DESC"
+    );
+    let start = if days {
+        stamp(Utc::now() - chrono::Duration::days(90))
+    } else {
+        "0001-01-01T00:00:00Z".into()
+    };
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(params![org, start, start])?;
+    let mut list = vec![];
+    while let Some(r) = rows.next()? {
+        let mut entry = incident(r)?;
+        if let Some(pg) = pg
+            && entry["statusPageId"] != pg["id"]
+            && !pg["checkIds"]
+                .as_array()
+                .is_some_and(|a| a.contains(&entry["checkId"]))
+        {
+            continue;
+        }
+        let s = |k: usize| r.get::<_, Option<String>>(k);
+        entry["checkName"] = json!(s(8)?);
+        entry["statusPageName"] = json!(s(9)?);
+        entry["updatesCount"] = json!(r.get::<_, i64>(10)?);
+        entry["postMortemId"] = json!(r.get::<_, Option<i64>>(11)?);
+        list.push(entry);
+    }
+    Ok(list)
+}
+fn update(r: &Row) -> rusqlite::Result<Value> {
+    Ok(
+        json!({"id":r.get::<_,i64>("id")?,"incidentId":r.get::<_,i64>("incident_id")?,"message":r.get::<_,String>("message")?,"status":r.get::<_,String>("status")?,"createdBy":r.get::<_,Option<i64>>("created_by")?,"createdAt":display_date(r.get("created_at")?)}),
+    )
+}
+fn timeline(db: &Connection, key: i64) -> Result<Vec<Value>> {
+    Ok(db
+        .prepare(
+            "SELECT * FROM incident_updates WHERE incident_id=? ORDER BY created_at DESC,id DESC",
+        )?
+        .query_map([key], update)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+fn post(db: &Connection, key: i64, user: i64, req: &Value, status: &str, t: &str) -> Result {
+    let msg = text(req, "message").trim();
+    if msg.chars().count() > 2000 {
+        return Err(validation("Message must be 2000 characters or fewer."));
+    }
+    if !matches!(
+        status,
+        "investigating" | "identified" | "monitoring" | "update" | "resolved"
+    ) {
+        return Err(validation(
+            "Status must be one of investigating, identified, monitoring, update, resolved.",
+        ));
+    }
+    Ok(db.query_row("INSERT INTO incident_updates(incident_id,status,message,created_by,created_at) VALUES(?,?,?,?,?) RETURNING *",params![key,status,msg,user,t],update)?)
+}
+fn edit(db: &Connection, org: i64, user: i64, req: &Value, old: &Value, page_id: i64) -> Result {
+    let title = text(req, "title").trim();
+    let manual = page_id > 0 || !old["statusPageId"].is_null();
+    if manual && title.is_empty() {
+        return Err(validation("Title is required."));
+    }
+    if title.chars().count() > 200 {
+        return Err(validation("Title must be 200 characters or fewer."));
+    }
+    if !manual && (!req["startedAt"].is_null() || !req["resolvedAt"].is_null()) {
+        return Err(validation(
+            "Start and resolve times of auto-detected incidents are managed by the monitor.",
+        ));
+    }
+    let start = match req["startedAt"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or(old["startedAt"].as_str())
+    {
+        Some(s) => date(s).map_err(|_| validation("Started at must be an RFC 3339 timestamp."))?,
+        None => Utc::now(),
+    };
+    let end = req["resolvedAt"]
+        .as_str()
+        .or(old["resolvedAt"].as_str())
+        .filter(|s| !s.is_empty())
+        .map(date)
+        .transpose()
+        .map_err(|_| validation("Resolved at must be an RFC 3339 timestamp."))?;
+    if end.is_some_and(|t| t < start) {
+        return Err(validation("Resolved at must not be before started at."));
+    }
+    let key = if page_id > 0 {
+        let key=db.query_row("INSERT INTO check_incidents(status_page_id,title,started_at,resolved_at) VALUES(?,?,?,?) RETURNING id",params![page_id,title,stamp(start),end.map(stamp)],|r|r.get::<_,i64>(0))?;
+        post(
+            db,
+            key,
+            user,
+            req,
+            if end.is_some() {
+                "resolved"
+            } else {
+                "investigating"
+            },
+            &stamp(end.unwrap_or(start)),
+        )?;
+        key
+    } else {
+        let key = number(old, "id");
+        if manual {
+            db.execute(
+                "UPDATE check_incidents SET title=?,started_at=?,resolved_at=? WHERE id=?",
+                params![title, stamp(start), end.map(stamp), key],
+            )?;
+        } else {
+            db.execute(
+                "UPDATE check_incidents SET title=? WHERE id=?",
+                params![title, key],
+            )?;
+        }
+        key
+    };
+    load(db, org, key)
+}
+fn listing(db: &Connection, org: i64, c: &Call, pg: Option<&Value>) -> Result {
+    let mut list = history(db, org, pg, false)?;
+    let pagination = if pg.is_some() {
+        groups::Page {
+            page: get(&c.query, "page").parse().unwrap_or(1),
+            page_size: get(&c.query, "pageSize").parse().unwrap_or(25),
+        }
+    } else {
+        let req: Value = parse(&c.body)?;
+        let search = text(&req, "search").to_lowercase();
+        let (from, to) = range(&req, true)?;
+        list.retain(|i| {
+            text(i, "startedAt") <= to.as_str()
+                && (i["resolvedAt"].is_null() || text(i, "resolvedAt") >= from.as_str())
+                && ["title", "checkName", "errorMessage", "statusPageName"]
+                    .iter()
+                    .any(|k| text(i, k).to_lowercase().contains(&search))
+        });
+        serde_json::from_value(req["pagination"].clone()).unwrap_or(groups::Page {
+            page: 1,
+            page_size: 25,
+        })
+    };
+    let offset = pagination.offset()?;
+    let mut result = json!({"pagination":pagination.response(list.len()),"data":list.into_iter().skip(offset).take(pagination.page_size).collect::<Vec<_>>()});
+    if let Some(pg) = pg {
+        result["statusPage"] = json!({"id":pg["id"],"name":pg["name"]})
+    }
+    Ok(result)
+}
+fn manage(db: &Connection, org: i64, user: i64, c: &Call, base: &str, parts: &[&str]) -> Result {
+    match (c.method.as_str(), parts) {
+        ("GET", ["status-pages"]) => {
+            let pages = db
+                .prepare("SELECT * FROM status_pages WHERE organization_id=? ORDER BY name,id")?
+                .query_map([org], page)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(json!({"statusPages":pages}))
+        }
+        ("POST", ["status-pages"]) => save(db, org, c, 0, base),
+        (m, ["status-pages", key, rest @ ..]) => {
+            let key = id(key)?;
+            let pg = lookup(db, org, key)?;
+            match (m, rest) {
+                ("PUT", []) => save(db, org, c, key, base),
+                ("DELETE", []) => {
+                    db.execute(
+                        "DELETE FROM status_pages WHERE id=? AND organization_id=?",
+                        [key, org],
+                    )?;
+                    Ok(json!({"deleted":true}))
+                }
+                ("POST", ["logo"]) => logo(db, org, key, &c.body),
+                ("GET", ["incidents"]) => listing(db, org, c, Some(&pg)),
+                ("POST", ["incidents"]) => edit(db, org, user, &parse(&c.body)?, &Value::Null, key),
+                _ => Err(err(404, "Not found")),
+            }
+        }
+        ("GET", ["incidents"]) => Ok(json!({"incidents":history(db,org,None,true)?})),
+        ("POST", ["overview", "incidents"]) => listing(db, org, c, None),
+        ("GET", ["overview", "counts"]) => {
+            let down=db.query_row("SELECT count(*) FROM synthetic_checks c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.enabled=true AND c.current_status='down'",[org],|r|r.get::<_,i64>(0))?;
+            let open = db.query_row(
+                "SELECT count(*) FROM pages WHERE organization_id=? AND status='open'",
+                [org],
+                |r| r.get::<_, i64>(0),
+            )?;
+            Ok(json!({"downMonitorsCount":down,"openPagesCount":open}))
+        }
+        (m, ["incidents", key, rest @ ..]) => {
+            let key = id(key)?;
+            let old = load(db, org, key)?;
+            let manual = !old["statusPageId"].is_null();
+            match (m, rest) {
+                ("PUT", []) => edit(db, org, user, &parse(&c.body)?, &old, 0),
+                ("DELETE", []) => {
+                    if !manual {
+                        return Err(validation(
+                            "Only manually recorded incidents can be deleted.",
+                        ));
+                    }
+                    db.execute("DELETE FROM check_incidents WHERE id=?", [key])?;
+                    Ok(json!({"deleted":true}))
+                }
+                ("GET", ["updates"]) => Ok(json!({"incident":old,"updates":timeline(db,key)?})),
+                ("POST", ["updates"]) => {
+                    let req = parse(&c.body)?;
+                    let status = text(&req, "status");
+                    let t = now();
+                    if status == "resolved" {
+                        if !manual {
+                            return Err(validation(
+                                "Auto-detected incidents resolve when the monitor recovers.",
+                            ));
+                        }
+                        db.execute("UPDATE check_incidents SET resolved_at=? WHERE id=? AND resolved_at IS NULL",params![t,key])?;
+                    }
+                    post(db, key, user, &req, status, &t)
+                }
+                ("DELETE", ["updates", update]) => {
+                    if db.execute(
+                        "DELETE FROM incident_updates WHERE id=? AND incident_id=?",
+                        [id(update)?, key],
+                    )? == 0
+                    {
+                        return Err(err(404, "Update not found"));
+                    }
+                    Ok(json!({"deleted":true}))
+                }
+                _ => Err(err(404, "Not found")),
+            }
+        }
+        _ => Err(err(404, "Not found")),
+    }
+}
+pub fn handle(app: &App, c: &Call, user: i64) -> Result<Response> {
+    let path = c.path.split('/').collect::<Vec<_>>();
+    let org = id(path[1])?;
+    let parts = &path[2..];
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let role = members::role(&tx, org, user)?.ok_or(err(403, "Access denied"))?;
+    if !read(c) && !matches!(role.as_str(), "admin" | "owner") {
+        return Err(err(403, "Access denied"));
+    }
+    if parts == ["overview", "monitors"] && c.method == "GET" {
+        let projects = tx
+            .prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY name")?
+            .query_map([org], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        tx.commit()?;
+        drop(db);
+        let mut checks = vec![];
+        let mut partial = false;
+        let input = json!({"fromDate":Utc::now()-chrono::Duration::days(30)});
+        for (p, name) in projects {
+            let mut data = aggregate_range(app, &input, &p, 0).or_else(|_| {
+                partial = true;
+                list(&*app.db()?, CHECKS, &p)
+            })?;
+            for mut item in data["checks"].take().as_array_mut().unwrap().drain(..) {
+                item["projectName"] = json!(name);
+                checks.push(item);
+            }
+        }
+        return Ok(Json(json!({"checks":checks,"partial":partial})).into_response());
+    }
+    let response = manage(&tx, org, user, c, &app.url, parts)?;
+    tx.commit()?;
+    let created = c.method == "POST"
+        && matches!(
+            parts,
+            ["status-pages"] | ["status-pages", _, "incidents"] | ["incidents", _, "updates"]
+        );
+    Ok((
+        if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        },
+        Json(response),
+    )
+        .into_response())
+}
+pub fn public(app: &App, c: &Call) -> Result<Response> {
+    let parts = c.path.split('/').collect::<Vec<_>>();
+    let (slug, logo) = match parts.as_slice() {
+        ["status", slug] => (*slug, false),
+        ["status", slug, "logo"] => (*slug, true),
+        _ => return Err(err(404, "Status page not found")),
+    };
+    let db = app.db()?;
+    let page = db
+        .query_row(
+            "SELECT * FROM status_pages WHERE slug=? AND is_public=true",
+            [slug],
+            page,
+        )
+        .optional()?
+        .ok_or_else(|| err(404, "Status page not found"))?;
+    let has_logo = !text(&page, "logoKey").is_empty();
+    if logo {
+        if !has_logo {
+            return Err(err(404, "Logo not found"));
+        }
+        let data =
+            storage::read(path(number(&page, "id"))).map_err(|_| err(404, "Logo not found"))?;
+        return Ok((
+            [
+                ("content-type", image(&data)?),
+                ("cache-control", "public, max-age=300"),
+            ],
+            data,
+        )
+            .into_response());
+    }
+    let org = number(&page, "organizationId");
+    let history = history(&db, org, Some(&page), true)?;
+    let mut past = vec![];
+    for item in history.iter().take(30) {
+        let mut updates = timeline(&db, number(item, "id"))?;
+        for u in &mut updates {
+            u.as_object_mut()
+                .unwrap()
+                .retain(|k, _| matches!(k.as_str(), "message" | "createdAt" | "status"))
+        }
+        let mut title = text(item, "title").to_string();
+        if title.is_empty() {
+            title = format!("{} is down", text(item, "checkName"))
+        }
+        past.push(json!({"title":title,"startedAt":item["startedAt"],"resolvedAt":item["resolvedAt"],"updates":updates}));
+    }
+    let mut checks = vec![];
+    for key in page["checkIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+    {
+        if let Some(check)=db.query_row("SELECT c.* FROM synthetic_checks c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=?",[org,key],|r|row(r,CHECKS)).optional()?{checks.push(check)}
+    }
+    drop(db);
+    let time = Utc::now();
+    let input =
+        json!({"fromDate":time-chrono::Duration::days(90),"toDate":time,"intervalMinutes":1440});
+    for check in &mut checks {
+        let key = number(check, "id");
+        let mut days =
+            aggregate_range(app, &input, text(check, "projectId"), key)?["series"].take();
+        let (mut measured, mut up) = (0, 0);
+        for day in days.as_array_mut().unwrap() {
+            measured += number(day, "total") - number(day, "missed");
+            up += number(day, "up");
+            day["avgLatencyMs"] = json!(0);
+            day["maxLatencyMs"] = json!(0);
+        }
+        let incidents = history
+            .iter()
+            .filter(|i| i["checkId"] == key)
+            .take(20)
+            .map(|i| json!({"startedAt":i["startedAt"],"resolvedAt":i["resolvedAt"]}))
+            .collect::<Vec<_>>();
+        let status = if check["enabled"] == true {
+            text(check, "currentStatus")
+        } else {
+            "unknown"
+        };
+        *check = json!({"name":check["name"],"checkType":check["checkType"],"status":status,"days":days,"incidents":incidents,"uptimePct":(measured>0).then(||100.*up as f64/measured as f64)})
+    }
+    Ok(Json(json!({"name":page["name"],"description":page["description"],"hasLogo":has_logo,"checks":checks,"pastIncidents":past,"generatedAt":time})).into_response())
+}

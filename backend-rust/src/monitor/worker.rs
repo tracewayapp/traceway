@@ -1,0 +1,579 @@
+use super::*;
+use openssl::{
+    asn1::Asn1Time,
+    ssl::{SslConnector, SslMethod},
+    x509::X509,
+};
+use reqwest::blocking::Client;
+use reqwest::redirect::Policy;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+
+pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
+    if kind == "tcp" {
+        if text(cfg, "host").trim().is_empty() {
+            return Err(validation("Host is required."));
+        }
+        if !(1..=65535).contains(&number(cfg, "port")) {
+            return Err(validation("Port must be between 1 and 65535."));
+        }
+    } else if kind == "http" {
+        let url = text(cfg, "url").trim();
+        if url.is_empty() {
+            return Err(validation("URL is required."));
+        }
+        let Ok(parsed) = url::Url::parse(url) else {
+            return Err(validation(
+                "The URL must be a valid http:// or https:// address.",
+            ));
+        };
+        if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+            return Err(validation(
+                "The URL must be a valid http:// or https:// address.",
+            ));
+        }
+        if !matches!(
+            text(cfg, "method").to_uppercase().as_str(),
+            "" | "HEAD" | "GET" | "PUT" | "POST" | "PATCH" | "DELETE" | "OPTIONS"
+        ) {
+            return Err(validation(
+                "Method must be one of: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS.",
+            ));
+        }
+        let a = &cfg["assertions"];
+        if regex::Regex::new(text(a, "bodyRegex")).is_err() {
+            return Err(validation(
+                "The body regex is not a valid regular expression.",
+            ));
+        }
+        if a["statusCodes"].as_array().is_some_and(|codes| {
+            codes
+                .iter()
+                .any(|v| !v.as_i64().is_some_and(|n| (100..=599).contains(&n)))
+        }) {
+            return Err(validation(
+                "Expected status codes must be between 100 and 599.",
+            ));
+        }
+        if network::restricted() {
+            network::validate(&parsed)?
+        }
+    } else if kind == "browser" {
+        let script = text(cfg, "script");
+        if script.trim().is_empty() {
+            return Err(validation("A Playwright test script is required."));
+        }
+        if script.len() > 100 * 1024 {
+            return Err(validation("The test script must be 100KB or smaller."));
+        }
+        if let Some(fields) = cfg.get("env").filter(|v| !v.is_null())
+            && !fields
+                .as_object()
+                .is_some_and(|o| o.values().all(Value::is_string))
+        {
+            return Err(validation("The check configuration is not valid JSON."));
+        }
+    } else {
+        return Err(validation("Check type must be one of: http, tcp, browser."));
+    }
+    Ok(())
+}
+
+pub fn enqueue(db: &Connection, project: &str, id: i64, kind: &str) -> Result<()> {
+    let at = Utc::now();
+    let expiry = if cfg!(feature = "pgch") {
+        "?1::timestamptz + least(interval_seconds,300) * interval '1 second'"
+    } else {
+        "strftime('%Y-%m-%dT%H:%M:%fZ',?1,'+'||min(interval_seconds,300)||' seconds')"
+    };
+    if db.execute(&format!("INSERT INTO check_runs(check_id,project_id,check_type,scheduled_for,expires_at,created_at)
+        SELECT id,project_id,check_type,?1,{expiry},?1 FROM synthetic_checks
+        WHERE id=?2 AND project_id=?3 AND check_type=?4 AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=?2)"),
+        params![stamp(at),id,project,kind])?==0{return Err(validation("A run for this check is already queued."))}
+    Ok(())
+}
+
+fn schedule(app: &App) -> Result<bool> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    #[cfg(feature = "pgch")]
+    tx.query_row("SELECT pg_advisory_xact_lock(824737004)", [], |_| Ok(()))?;
+    let at = Utc::now();
+    tx.execute("UPDATE check_runs SET status='queued',claimed_by='',claimed_at=NULL WHERE status='claimed' AND claimed_at<? AND check_type IN ('http','tcp','browser')",[stamp(at-chrono::Duration::minutes(5))])?;
+    let expired=tx.prepare("SELECT id,check_id,project_id,check_type,scheduled_for FROM check_runs WHERE status='queued' AND expires_at<=? AND check_type IN ('http','tcp','browser')")?.query_map([stamp(at)],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut missed = vec![];
+    let mut enqueued = 0;
+    for item in expired {
+        let run = item.0;
+        if tx.execute(
+            "DELETE FROM check_runs WHERE id=? AND status='queued' AND expires_at<=?",
+            params![run, stamp(at)],
+        )? == 1
+        {
+            missed.push(item);
+        }
+    }
+    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for check in due {
+        if check["checkType"] == "browser" && !runner::active() {
+            continue;
+        }
+        let id = number(&check, "id");
+        enqueue(
+            &tx,
+            text(&check, "projectId"),
+            id,
+            text(&check, "checkType"),
+        )?;
+        enqueued += 1;
+        tx.execute(
+            "UPDATE synthetic_checks SET next_run_at=? WHERE id=?",
+            params![
+                stamp(
+                    at + chrono::Duration::seconds(
+                        number(&check, "intervalSeconds").clamp(30, 86400)
+                    )
+                ),
+                id
+            ],
+        )?;
+    }
+    tx.commit()?;
+    drop(db);
+    app.health
+        .missed
+        .fetch_add(missed.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    let busy = enqueued > 0 || !missed.is_empty();
+    for (run, id, project, kind, scheduled) in missed {
+        app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"])?;
+    }
+    Ok(busy)
+}
+
+fn remaining(cert: &X509) -> i64 {
+    // Certificates use whole seconds. A fractional day left counts as zero.
+    Asn1Time::from_unix(Utc::now().timestamp() + 1)
+        .and_then(|now| now.diff(cert.not_after()))
+        .map_or(-1, |diff| i64::from(diff.days.max(0)))
+}
+
+fn expiry(days: i64, minimum: i64, tcp: bool) -> Option<String> {
+    if minimum <= 0 || days >= minimum {
+        return None;
+    }
+    Some(if days < 0 {
+        if tcp {
+            "TLS expiry assertion set but the check does not use TLS".into()
+        } else {
+            "TLS expiry assertion set but the connection was not TLS".into()
+        }
+    } else {
+        format!("TLS certificate expires in {days} days (minimum {minimum})")
+    })
+}
+
+fn exchange(
+    mut sock: impl Read + Write,
+    cfg: &Value,
+    deadline: Instant,
+) -> std::result::Result<(), String> {
+    sock.write_all(text(cfg, "sendPayload").as_bytes())
+        .map_err(|e| format!("write failed: {e}"))?;
+    let expected = text(cfg, "expectContains");
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let mut buf = [0; 4096];
+    let mut received = Vec::new();
+    while received.len() < 65536 && Instant::now() < deadline {
+        let Ok(n) = sock.read(&mut buf) else { break };
+        if n == 0 {
+            break;
+        }
+        received.extend_from_slice(&buf[..n]);
+        if String::from_utf8_lossy(&received).contains(expected) {
+            return Ok(());
+        }
+    }
+    let preview = String::from_utf8_lossy(&received[..received.len().min(200)]);
+    Err(format!(
+        "response does not contain {expected:?} (got {preview:?})"
+    ))
+}
+
+fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(), String> {
+    let cfg = &check["config"];
+    let kind = text(check, "checkType");
+    validate(kind, cfg).map_err(|e| e.1)?;
+    let timeout = Duration::from_secs(number(check, "timeoutSeconds").clamp(1, 120) as u64);
+    let start = Instant::now();
+    if kind == "tcp" {
+        let host = (text(cfg, "host"), number(cfg, "port") as u16);
+        let addresses = host
+            .to_socket_addrs()
+            .map_err(|e| e.to_string())?
+            .collect::<Vec<_>>();
+        if network::restricted() && addresses.iter().any(|addr| network::private(addr.ip())) {
+            return Err(format!(
+                "destination {:?} resolves to a private address",
+                host.0
+            ));
+        }
+        let sock = addresses
+            .into_iter()
+            .find_map(|addr| {
+                TcpStream::connect_timeout(&addr, timeout.saturating_sub(start.elapsed())).ok()
+            })
+            .ok_or("connection failed")?;
+        sock.set_read_timeout(Some(timeout))
+            .map_err(|e| e.to_string())?;
+        sock.set_write_timeout(Some(timeout))
+            .map_err(|e| e.to_string())?;
+        let deadline = start + timeout;
+        if cfg["useTls"] == true {
+            let tls = SslConnector::builder(SslMethod::tls_client())
+                .map_err(|e| e.to_string())?
+                .build();
+            let stream = tls
+                .connect(host.0, sock)
+                .map_err(|e| format!("TLS handshake failed: {e}"))?;
+            if let Some(cert) = stream.ssl().peer_certificate() {
+                *days = remaining(&cert)
+            }
+            exchange(stream, cfg, deadline)?;
+        } else {
+            exchange(sock, cfg, deadline)?;
+        }
+        if let Some(error) = expiry(*days, number(cfg, "tlsMinDaysRemaining"), true) {
+            return Err(error);
+        }
+        return Ok(());
+    }
+    let method = text(cfg, "method").to_uppercase();
+    let method = if method.is_empty() { "GET" } else { &method };
+    let mut builder = Client::builder()
+        .tls_info(true)
+        .no_proxy()
+        .timeout(timeout)
+        .redirect(if cfg["followRedirects"] == true {
+            Policy::limited(10)
+        } else {
+            Policy::none()
+        })
+        .danger_accept_invalid_certs(cfg["skipTlsVerify"] == true);
+    if network::restricted() {
+        builder = builder.dns_resolver(Arc::new(network::PublicDns));
+        if cfg["followRedirects"] == true {
+            builder = builder.redirect(network::redirects())
+        }
+    }
+    if let Some(path) = env::var_os("SSL_CERT_FILE")
+        && let Ok(pem) = std::fs::read(path)
+        && let Ok(certs) = reqwest::Certificate::from_pem_bundle(&pem)
+    {
+        for cert in certs {
+            builder = builder.add_root_certificate(cert)
+        }
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
+    let mut req = client.request(
+        method.parse().map_err(|_| "invalid method")?,
+        text(cfg, "url").trim(),
+    );
+    if let Some(headers) = cfg["headers"].as_object() {
+        for (k, v) in headers {
+            req = req.header(k, v.as_str().unwrap_or_default());
+        }
+    }
+    let auth = &cfg["auth"];
+    req = match text(auth, "type") {
+        "basic" => req.basic_auth(text(auth, "username"), Some(text(auth, "password"))),
+        "bearer" => req.bearer_auth(text(auth, "token")),
+        "header" => req.header(text(auth, "headerName"), text(auth, "headerValue")),
+        _ => req,
+    };
+    if let Some(body) = cfg["body"].as_str() {
+        req = req.body(body.to_owned());
+        if let Some(ct) = cfg["bodyContentType"].as_str() {
+            req = req.header("Content-Type", ct)
+        }
+    }
+    let response = req.send().map_err(|e| e.without_url().to_string())?;
+    *code = response.status().as_u16();
+    if let Some(der) = response
+        .extensions()
+        .get::<reqwest::tls::TlsInfo>()
+        .and_then(|info| info.peer_certificate())
+        && let Ok(cert) = X509::from_der(der)
+    {
+        *days = remaining(&cert);
+    }
+    let mut bytes = vec![];
+    let close_delimited = matches!(
+        response.version(),
+        reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11
+    ) && !response.headers().contains_key("transfer-encoding")
+        && !response.headers().contains_key("content-length");
+    if let Err(e) = response.take(1 << 20).read_to_end(&mut bytes) {
+        // Go treats a TLS close without close_notify as EOF on a close-delimited body.
+        // Never accept a short fixed-length body or a truncated chunked transfer.
+        let error = anyhow::Error::new(e);
+        if !close_delimited
+            || !error.chain().any(|e| {
+                e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
+            })
+        {
+            return Err(format!("failed to read response body: {error}"));
+        }
+    }
+    let body = String::from_utf8_lossy(&bytes);
+    let a = &cfg["assertions"];
+    let mut failures = vec![];
+    if let Some(codes) = a["statusCodes"].as_array().filter(|v| !v.is_empty()) {
+        if !codes.contains(&json!(*code)) {
+            failures.push(format!(
+                "status code {code} not in expected set {}",
+                a["statusCodes"]
+            ))
+        }
+    } else if *code >= 400 {
+        failures.push(format!("status code {code}"))
+    }
+    let contains = text(a, "bodyContains");
+    if !body.contains(contains) {
+        failures.push(format!("body does not contain {contains:?}"))
+    }
+    let pattern = text(a, "bodyRegex");
+    if !pattern.is_empty() && !regex::Regex::new(pattern).is_ok_and(|r| r.is_match(&body)) {
+        failures.push(format!("body does not match regex {pattern:?}"))
+    }
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let limit = number(a, "maxResponseTimeMs");
+    if limit > 0 && elapsed > limit as f64 {
+        failures.push(format!("response time {elapsed:.0}ms exceeds {limit}ms"))
+    }
+    if let Some(error) = expiry(*days, number(a, "tlsMinDaysRemaining"), false) {
+        failures.push(error)
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+fn execute(app: &App, owner: &str) -> Result<bool> {
+    let Some(_attempt) = app.executor.enter() else {
+        return Ok(false);
+    };
+    let (run, scheduled, check) = {
+        let db = app.db()?;
+        if app.executor.stopped() {
+            return Ok(false);
+        }
+        let Some((run,scheduled,check))=db.query_row("SELECT c.*,r.id AS run,r.scheduled_for FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=true AND r.expires_at>? AND r.check_type IN ('http','tcp') ORDER BY r.scheduled_for LIMIT 1",[now()],|r|Ok((r.get::<_,i64>("run")?,r.get::<_,String>("scheduled_for")?,row(r,CHECKS)?))).optional()?else{return Ok(false)};
+        let method = text(&check["config"], "method").to_uppercase();
+        let replay = check["checkType"] == "tcp"
+            || matches!(method.as_str(), "" | "GET" | "HEAD" | "OPTIONS");
+        if db.execute("UPDATE check_runs SET status='claimed',claimed_by=?,claimed_at=?,expires_at=CASE WHEN ? THEN expires_at ELSE created_at END WHERE id=? AND status='queued' AND expires_at>? AND EXISTS(SELECT 1 FROM synthetic_checks WHERE id=check_runs.check_id AND enabled=true)",params![owner,now(),replay,run,now()])?!=1{return Ok(false)}
+        (run, scheduled, check)
+    };
+    let id = number(&check, "id");
+    let project = text(&check, "projectId");
+    let started = Instant::now();
+    let mut code = 0;
+    let mut days = -1;
+    let err = probe(&check, &mut code, &mut days)
+        .err()
+        .unwrap_or_default();
+    let ok = err.is_empty();
+    let latency = started.elapsed().as_secs_f64() * 1000.;
+    finish(
+        app,
+        Outcome {
+            owner,
+            run,
+            scheduled: &scheduled,
+            id,
+            project,
+            code,
+            days,
+            latency,
+            ok,
+            error: &err,
+            executor: "embedded",
+            screenshot: "",
+            output: "",
+        },
+    )
+}
+pub(super) struct Outcome<'a> {
+    pub owner: &'a str,
+    pub run: i64,
+    pub scheduled: &'a str,
+    pub id: i64,
+    pub project: &'a str,
+    pub code: u16,
+    pub days: i64,
+    pub latency: f64,
+    pub ok: bool,
+    pub error: &'a str,
+    pub executor: &'a str,
+    pub screenshot: &'a str,
+    pub output: &'a str,
+}
+pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
+    let Outcome {
+        owner,
+        run,
+        scheduled,
+        id,
+        project,
+        code,
+        days,
+        latency,
+        ok,
+        error: err,
+        executor,
+        screenshot,
+        output,
+    } = outcome;
+    let at = now();
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    if tx.execute(
+        "DELETE FROM check_runs WHERE id=? AND claimed_by=? AND claimed_by<>'' AND status IN ('claimed','queued')",
+        params![run, owner],
+    )? == 0
+    {
+        return Ok(false);
+    }
+    #[cfg(feature = "pgch")]
+    tx.query_row(
+        "SELECT id FROM synthetic_checks WHERE project_id=? AND id=? FOR NO KEY UPDATE",
+        params![project, id],
+        |_| Ok(()),
+    )?;
+    let check = one(&tx, CHECKS, project, id)?;
+    let old = text(&check, "currentStatus");
+    let failures = if ok {
+        0
+    } else {
+        number(&check, "consecutiveFailures") + 1
+    };
+    let new = if ok {
+        "up"
+    } else if failures >= number(&check, "failureThreshold") {
+        "down"
+    } else {
+        old
+    };
+    tx.execute("UPDATE synthetic_checks SET last_run_at=?1,consecutive_failures=?2,last_state_change_at=CASE WHEN current_status!=?3 THEN ?1 ELSE last_state_change_at END,current_status=?3 WHERE id=?4",params![at,failures,new,id])?;
+    let history = if old != new && (new == "down" || old == "down") {
+        let incident = if new == "down" {
+            tx.execute("INSERT INTO check_incidents(project_id,check_id,started_at,error_message) VALUES(?,?,?,?)",params![project,id,at,err])?;
+            Some(tx.last_insert_rowid())
+        } else {
+            tx.query_row("UPDATE check_incidents SET resolved_at=? WHERE check_id=? AND resolved_at IS NULL RETURNING id",params![at,id],|r|r.get(0)).optional()?
+        };
+        if let Some(incident) = incident {
+            tx.execute(
+                "INSERT INTO incident_updates(incident_id,status,created_at) VALUES(?,?,?)",
+                params![incident, if ok { "resolved" } else { "investigating" }, at],
+            )?;
+        }
+        delivery::queue(&tx, &check, &app.url, failures, err)?
+    } else {
+        Vec::new()
+    };
+    tx.commit()?;
+    drop(db);
+    wake();
+    for item in history {
+        if let Err(e) = item.record(app, project) {
+            eprintln!("Failed to record monitor notification history: {e:?}");
+        }
+    }
+    app.health
+        .executed
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    app.store()?.execute("INSERT INTO check_results(project_id,check_id,run_id,check_type,recorded_at,executed_at,status,latency_ms,status_code,error_message,executed_by,tls_days_remaining,screenshot_key,output_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![project,id,run,text(&check,"checkType"),scheduled,at,if ok{"up"}else{"down"},latency,code,err,executor,days,screenshot,output])?;
+    Ok(true)
+}
+
+pub fn start(app: &Arc<App>) {
+    rules::start(app);
+    let period = env::var("SYNTHETICS_POLL_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n >= 5)
+        .unwrap_or(15);
+    let n = env::var("SYNTHETICS_HTTP_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(8)
+        .min(128);
+    let weak = Arc::downgrade(app);
+    for _ in 0..n {
+        let app = weak.clone();
+        std::thread::spawn(move || {
+            while let Some(state) = app.upgrade() {
+                if state.executor.stopped() {
+                    break;
+                }
+                if !execute(&state, &state.executor.owner).unwrap_or(false) {
+                    std::thread::sleep(Duration::from_millis(150))
+                }
+            }
+        });
+    }
+    let pager = weak.clone();
+    let escalation = rules::poll_seconds("ONCALL_POLL_SECONDS", 30);
+    std::thread::spawn(move || {
+        while let Some(state) = pager.upgrade() {
+            if let Err(e) = monitoring::task("oncall.escalate", |t| {
+                let result = paging::tick(&state);
+                t.outcome(&result);
+                result
+            }) {
+                eprintln!("page escalation failed: {e:?}")
+            }
+            drop(state);
+            ESCALATOR.wait(Duration::from_secs(escalation));
+        }
+    });
+    let sender = weak.clone();
+    let drain = rules::poll_seconds("OUTBOX_POLL_SECONDS", 15);
+    std::thread::spawn(move || {
+        while let Some(state) = sender.upgrade() {
+            while monitoring::task("outbox.drain", |t| {
+                let result = delivery::drain(&state);
+                t.outcome(&result);
+                result
+            })
+            .unwrap_or(false)
+            {}
+            drop(state);
+            OUTBOX.wait(Duration::from_secs(drain));
+        }
+    });
+    std::thread::spawn(move || {
+        while let Some(state) = weak.upgrade() {
+            drop(state);
+            std::thread::sleep(Duration::from_secs(period));
+            let Some(state) = weak.upgrade() else { break };
+            if state.executor.stopped() {
+                break;
+            }
+            if let Err(e) = monitoring::task("synthetics.schedule", |t| {
+                let result = schedule(&state);
+                t.outcome(&result);
+                result
+            }) {
+                eprintln!("monitor scheduling failed: {e:?}")
+            }
+        }
+    });
+}

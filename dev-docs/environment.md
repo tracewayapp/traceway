@@ -33,6 +33,7 @@ DUCKDB_CHECKPOINT_THRESHOLD=          # e.g. 256MB. Unset = DuckDB default (16MB
 
 # Ingest admission gate (all telemetry ingest endpoints: /api/report, /api/profiles/ingest, /api/otel/*)
 INGEST_MAX_CONCURRENT=                # max concurrently processed ingest requests. Unset = 4×CPU cores (`middleware.IngestSlotsPerCPU`, which a binary built on `Run` may raise before calling it), min 4 (a slot is held while the store inserts, so it is mostly waiting, not CPU; a body the prefetch could not read ahead is also uploaded under it). Bounds ingest memory so overload sheds load with 503s instead of the process being OOM-killed (on DuckDB an OOM death is followed by a minutes-long WAL-replay stall on restart). The gate (`newAdmissionGate` in `middleware/ingest_admission.go`, a buffered-channel semaphore) also bounds waiters at 16×capacity (min 64, `admissionWaitersPerSlot`; a waiter holds a connection and a timer but no body, so the room is sized by what the slots can serve inside the wait window, not by memory); beyond that a request gets an immediate 503 instead of parking a goroutine and a timer for the wait window.
+CLIENT_LOG_LIMIT_30S=1000             # browser and mobile OTLP logs per project and client IP per 30s. Session events and exceptions share a separate allowance of the same size. Excess records produce partial success and one review issue per window.
 CLIENT_METRICS_MAX_CONCURRENT=        # concurrent OTLP metrics requests of client (browser/mobile) projects; unset = 64x CPU cores, min 256. Own gate (`client_metrics`, `middleware.MetricsAdmission` picks it by `clientlogs.IsClient`), no waiting: over it an immediate 503 + Retry-After: 60, and the SDK sends the payload once more on the next page load. A slot costs one body of at most 64 KB and is held while a slow phone delivers it, hence the high default.
 CLIENT_METRICS_FLUSH_SECONDS=10       # how often the in-memory client metrics cells are written (see telemetry-internals.md). A crash loses at most this much; the binary flushes on SIGTERM/SIGINT.
 CLIENT_METRICS_MAX_CELLS=500000       # cells held between two flushes; bounds the aggregator's memory. New cells past it are dropped and counted (reason `memory`).
@@ -69,6 +70,15 @@ SYNTHETICS_ALLOW_PRIVATE_TARGETS=true # "false" rejects checks that resolve to p
 SYNTHETICS_PLAYWRIGHT_DIR=/opt/traceway-playwright   # Playwright harness dir (node_modules with pinned @playwright/test; docker/playwright/package.json pins the version)
 SYNTHETICS_SCREENSHOT_RETENTION_DAYS=30 # browser failure artifacts under STORAGE_PATH/synthetics/ (.png screenshots AND .log Playwright output tails — failed browser runs store both, referenced by screenshot_key/output_key on check_results, served via GET /api/synthetics/screenshot|output?key= with project prefix checks); local storage only, 0 disables the cleanup worker
 
+# Object storage
+STORAGE_TYPE=local                    # local or s3
+STORAGE_PATH=./storage                # root for local objects
+S3_BUCKET=                            # required for s3
+S3_REGION=                            # required for s3
+S3_ACCESS_KEY=                        # supply both credentials or use AWS credentials
+S3_SECRET_KEY=
+S3_ENDPOINT=                          # custom endpoint uses path-style requests
+
 # Retention (see "Data Retention" in AGENTS.md)
 SQLITE_RETENTION_DAYS=30              # 0 to disable; only applies in SQLite mode
 DUCKDB_RETENTION_DAYS=30              # telemetry TTL on the DuckDB backend; when set it wins over SQLITE_RETENTION_DAYS there, when unset SQLITE_RETENTION_DAYS applies as fallback; 0 to disable
@@ -95,3 +105,5 @@ SOURCEMAP_CACHE_TYPE=memory           # memory (default) or disk (mmap-backed .t
 SOURCEMAP_DISK_CACHE_PATH=./twcache   # only used when SOURCEMAP_CACHE_TYPE=disk
 SOURCEMAP_DISK_CACHE_MAX_MB=2048      # capacity-based LRU eviction of local .tw files
 ```
+
+The experimental Rust `pgch` build requires `CLICKHOUSE_HTTP_URL` (for example `http://127.0.0.1:8123`). Its URL scheme controls TLS. It uses the same database, username and password as Go. The Go backend continues to use the native address in `CLICKHOUSE_SERVER`.

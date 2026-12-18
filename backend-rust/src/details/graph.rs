@@ -1,0 +1,189 @@
+use super::*;
+use plan::field;
+use telemetry::params_from_iter;
+
+pub const COLUMNS: &str = "project_id,trace_id,span_id,parent_span_id,name,duration,recorded_at,service_name,scope_name,status_message,span_kind,status_code";
+const MAX_ROWS: usize = 20000;
+const PER_SPAN: usize = 256 << 10;
+const BUDGET: usize = 32 << 20;
+pub struct Graphs<'a> {
+    db: &'a telemetry::Connection,
+    remaining: usize,
+    anchors: usize,
+}
+impl<'a> Graphs<'a> {
+    pub fn new(db: &'a telemetry::Connection) -> Self {
+        Self {
+            db,
+            remaining: BUDGET,
+            anchors: 8,
+        }
+    }
+    pub fn read(&mut self, project: &str, trace: &str, root: &str, at: DateTime<Utc>) -> Result {
+        let from = stamp(at - chrono::Duration::hours(24));
+        let to = stamp(at + chrono::Duration::hours(24));
+        let params = [project, trace, &from, &to];
+        let (mut spans, truncated) = self.subtree(params, root, None)?;
+        let mut reasons = vec![];
+        if truncated {
+            reasons.push("row_limit");
+            if self.anchors > 0 {
+                self.anchors -= 1;
+                let (anchored, _) = self.subtree(params, root, Some(at))?;
+                if anchored.len() > spans.len() {
+                    spans = anchored
+                }
+            }
+        }
+        let mut omitted = 0;
+        for chunk in spans.chunks_mut(4000) {
+            let mut attrs = if self.remaining == 0 {
+                HashMap::new()
+            } else {
+                attributes(
+                    self.db,
+                    params,
+                    chunk.iter().map(|s| field(s, "spanId")),
+                    self.remaining,
+                )?
+            };
+            for s in chunk {
+                let Some((bytes, fields)) = attrs.remove(field(s, "spanId")) else {
+                    if self.remaining == 0 {
+                        omit(s, "attribute_budget", &mut reasons, &mut omitted);
+                    }
+                    continue;
+                };
+                if fields.is_empty() {
+                    omit(
+                        s,
+                        if bytes > PER_SPAN {
+                            "attribute_size"
+                        } else {
+                            "attribute_budget"
+                        },
+                        &mut reasons,
+                        &mut omitted,
+                    );
+                } else {
+                    self.remaining = self.remaining.saturating_sub(bytes);
+                    if fields != "{}" && fields != "null" {
+                        s["attributes"] = serde_json::from_str(&fields).map_err(internal)?;
+                    }
+                }
+            }
+        }
+        let mut status = if reasons.is_empty() {
+            json!({"state":"complete"})
+        } else {
+            json!({"state":"partial","reasons":reasons})
+        };
+        if omitted > 0 {
+            status["omittedAttributes"] = json!(omitted)
+        }
+        Ok(json!({"spans":spans,"spanGraphStatus":status}))
+    }
+    fn subtree(
+        &self,
+        params: [&str; 4],
+        root: &str,
+        anchor: Option<DateTime<Utc>>,
+    ) -> Result<(Vec<Value>, bool)> {
+        let mut scope = String::from("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
+        let mut args = params.to_vec();
+        let lower;
+        if let Some(at) = anchor {
+            scope.push_str(" AND recorded_at>=?");
+            lower = stamp(at);
+            args.push(&lower)
+        }
+        let sql = spans::winning(&scope);
+        let mut stmt = self.db.prepare(&format!(
+            "SELECT {COLUMNS} FROM {sql} ORDER BY recorded_at,span_id LIMIT 20001"
+        ))?;
+        let mut rows = stmt.query(params_from_iter(args))?;
+        let mut items = Vec::new();
+        while let Some(r) = rows.next()? {
+            items.push(spans::topology(r, false)?);
+        }
+        let truncated = items.len() > MAX_ROWS;
+        items.truncate(MAX_ROWS);
+        let ids = items
+            .iter()
+            .map(|v| field(v, "spanId"))
+            .collect::<HashSet<_>>();
+        let mut children = HashMap::<&str, Vec<usize>>::new();
+        let mut pending = vec![root];
+        let is_root = items
+            .iter()
+            .any(|v| field(v, "spanId") == root && field(v, "parentSpanId").is_empty());
+        for (i, s) in items.iter().enumerate() {
+            let parent = field(s, "parentSpanId");
+            if parent.is_empty() || parent == field(s, "spanId") {
+                continue;
+            }
+            // Only a stored root can take subtrees stranded by a dropped parent.
+            if is_root && !ids.contains(parent) {
+                pending.push(parent)
+            }
+            children.entry(parent).or_default().push(i);
+        }
+        let mut include = vec![false; items.len()];
+        while let Some(parent) = pending.pop() {
+            for i in children.remove(parent).unwrap_or_default() {
+                let id = field(&items[i], "spanId");
+                if id != root {
+                    include[i] = true;
+                    pending.push(id)
+                }
+            }
+        }
+        Ok((
+            items
+                .into_iter()
+                .zip(include)
+                .filter_map(|(v, yes)| yes.then_some(v))
+                .collect(),
+            truncated,
+        ))
+    }
+}
+fn omit(s: &mut Value, reason: &'static str, reasons: &mut Vec<&'static str>, omitted: &mut usize) {
+    s["attributesOmitted"] = json!(true);
+    *omitted += 1;
+    if !reasons.contains(&reason) {
+        reasons.push(reason)
+    }
+}
+pub fn attributes<'a>(
+    db: &telemetry::Connection,
+    params: [&'a str; 4],
+    ids: impl Iterator<Item = &'a str>,
+    budget: usize,
+) -> Result<HashMap<String, (usize, String)>> {
+    let args = params.into_iter().chain(ids).collect::<Vec<_>>();
+    let marks = vec!["?"; args.len() - 4].join(",");
+    let scope = spans::winning(&format!(
+        "project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ? AND span_id IN ({marks})"
+    ));
+    let (encoded, bytes) = if cfg!(feature = "pgch") {
+        ("toJSONString(span_attributes)", "length(encoded)")
+    } else if cfg!(feature = "duckdb") {
+        ("span_attributes", "octet_length(encode(encoded))")
+    } else {
+        ("span_attributes", "length(CAST(encoded AS BLOB))")
+    };
+    // Bound the bytes before they leave the database, including on a remote store.
+    let query=format!("SELECT span_id,nbytes,CASE WHEN nbytes>{PER_SPAN} OR running>{budget} THEN '' ELSE encoded END
+        FROM (SELECT span_id,encoded,nbytes,sum(CASE WHEN nbytes>{PER_SPAN} THEN 0 ELSE nbytes END)
+        OVER (ORDER BY recorded_at,span_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running
+        FROM (SELECT span_id,recorded_at,encoded,{bytes} AS nbytes
+        FROM (SELECT span_id,recorded_at,{encoded} AS encoded FROM {scope}) AS fields) AS sized) AS limited");
+    let mut stmt = db.prepare(&query)?;
+    let mut rows = stmt.query(params_from_iter(args))?;
+    let mut result = HashMap::new();
+    while let Some(row) = rows.next()? {
+        result.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+    }
+    Ok(result)
+}

@@ -1,0 +1,129 @@
+"""Cross-runtime query tests. The LogQL cases need the separate logql reference."""
+import base64
+import statistics
+import sys
+import time
+import unittest
+from urllib.parse import urlencode
+
+from server import AT, fresh, iso, logs, metrics
+
+
+class Queries(unittest.TestCase):
+    def setUp(self):
+        self.c = self.enterContext(fresh())
+        self.c.register()
+        self.c.call("POST", "otel/v1/logs", logs(3), token=self.c.ingest)
+        self.c.call("POST", "otel/v1/metrics", metrics(), token=self.c.ingest)
+
+    def api(self, endpoint, query=None, *, status=200, post=False, **kw):
+        base = f"prometheus/{self.c.project}/api/v1/" if self.kind == "promql" else f"loki/{self.c.project}/loki/api/v1/"
+        args = dict(start=AT, end=AT+3, step=1, time=AT+2, **kw)
+        if query is not None:
+            args["query"] = query
+        if post:
+            cred = base64.b64encode(("user:"+self.c.token).encode()).decode()
+            result = self.c.call("POST", base+endpoint, urlencode(args).encode(), status=status, token="",
+                        headers={"Authorization":"Basic "+cred, "Content-Type":"application/x-www-form-urlencoded"})
+        else:
+            result = self.c.call("GET", base+endpoint+"?"+urlencode(args), status=status)
+        if status == 200:
+            self.assertEqual(result["status"], "success")
+            return result["data"]
+
+    def widget(self, query):
+        body = {"from":iso(AT), "to":iso(AT+3), "wholeRange":True,
+                "queries":[dict(type=self.kind, query=query)]}
+        return self.c.call("POST", "metrics/query", body, scoped=True)["results"][0]["series"]
+
+    def test_promql(self):
+        self.kind = "promql"
+        labels = dict(__name__="temp", room="A", server_name="orders")
+        self.assertEqual(self.api("status/buildinfo")["version"],"3.16.0")
+        for post in (True,False):
+            self.assertEqual(self.api("format_query","temp+1",post=post),"temp + 1")
+            self.assertEqual(self.api("query_exemplars","temp",post=post),[])
+        self.assertEqual(self.api("labels",post=True), sorted(labels))
+        self.assertEqual(self.api("series",post=True,**{"match[]":"temp"}), [labels])
+        self.assertEqual(len(self.api("query_range","temp",post=True)["result"][0]["values"]),4)
+        self.assertEqual(self.api("labels"), sorted(labels))
+        self.assertEqual(self.api("series", **{"match[]":"temp"}), [labels])
+        self.assertEqual(self.api("label/room/values"), ["A"])
+        self.assertEqual(self.api("metadata")["temp"], [dict(type="gauge", help="", unit="C")])
+        q = 'sum by(room)(temp{server_name=~"ord.+"})'
+        self.assertEqual(self.api("query", q, post=True)["result"], [dict(metric={"room":"A"},value=[AT+2,"2"])])
+        self.assertEqual(self.api("query_range", q, projectId="wrong")["result"][0]["values"],
+                         [[AT, "0"],[AT+1,"1"],[AT+2,"2"],[AT+3,"2"]])
+        self.assertEqual(self.api("query","rate(temp[1m])")["result"][0]["value"], [AT+2,str(2/60)])
+        self.assertEqual(self.widget(q), {'{room="A"}':[dict(timestamp=iso(AT+3),value=2)]})
+        self.api("query", "sum(", status=400)
+
+    def test_promql_operators(self):
+        self.kind = "promql"
+        labels = dict(__name__="temp", room="A", server_name="orders")
+        tags = dict(room="A",server_name="orders")
+        for q,metric,value in [
+            ("temp > 1",labels,"2"),("temp < bool 1",tags,"0"),("1 < temp",labels,"2"),
+            ("temp / on(room) group_left sum by(room)(temp)",tags,"1"),
+            ("sum by(room)(temp) - on(room) group_right temp",tags,"0"),
+            ("temp + ignoring(server_name) sum by(room)(temp)",dict(room="A"),"4"),
+            ("temp and on(room) sum by(room)(temp)",labels,"2"),
+            ("temp or temp",labels,"2"),("temp unless absent_metric",labels,"2"),
+            ("temp offset 1s",labels,"1"),("clamp_max(temp,1)",tags,"1"),
+            ("quantile_over_time(0.75,temp[1m])",tags,"1.5")]:
+            with self.subTest(q=q):
+                self.assertEqual(self.api("query",q)["result"],[dict(metric=metric,value=[AT+2,value])])
+        self.assertEqual(self.api("query","temp > 2")["result"], [])
+        self.assertEqual(self.api("query","temp unless temp")["result"], [])
+
+    def test_logql(self):
+        self.kind = "logql"
+        stream = '{service_name="orders"}'
+        self.assertEqual(self.api("labels"), ["detected_level","service_name"])
+        self.assertEqual(self.api("series", **{"match[]":stream}), [{"service_name":"orders"}])
+        self.assertEqual(self.api("label/region/values"), ["South"])
+        self.assertEqual(self.api("label"),self.api("labels",post=True))
+        self.assertEqual(self.api("series",post=True,**{"match[]":stream}),[{"service_name":"orders"}])
+        self.assertEqual(self.c.call("GET",f"loki/{self.c.project}/loki/api/v1/status/buildinfo")["version"],"3.4.0")
+        lines = self.api("query_range", stream+' |= "Order 2"', post=True)
+        self.assertEqual(lines["resultType"], "streams")
+        self.assertEqual(lines["result"][0]["values"], [[str((AT+2)*10**9),"Order 2"]])
+        self.assertEqual(lines["result"][0]["stream"]["detected_level"], "error")
+        self.api("query", stream, status=400)
+        q = 'sum(count_over_time('+stream+'[1m]))'
+        self.assertEqual(self.api("query",q,post=True)["result"],self.api("query",q)["result"])
+        self.assertEqual(self.api("query", q)["result"], [dict(metric={}, value=[AT+2,"3"])])
+        self.assertEqual(self.api("query_range", q)["result"][0]["values"],
+                         [[AT,"1"], [AT+1,"2"], [AT+2,"3"], [AT+3,"3"]])
+        self.assertEqual(self.widget(q), {"__all__":[dict(timestamp=iso(AT+3), value=3)]})
+
+    def test_logql_pipelines(self):
+        self.kind="logql"
+        stream = '{service_name="orders"}'
+        for stage, expected in [
+            ('| regexp "Order (?P<order_id>[0-9]+)" | order_id="2"', "Order 2"),
+            ('| ms >= 2 | line_format "{{.region}}: {{.ms}}"', "South: 2"),
+            ('|~ "Order (1|2)" != "1"', "Order 2"),
+            ('| logfmt | ms = "2"', "Order 2")]:
+            with self.subTest(stage=stage):
+                line, = self.api("query_range", stream+" "+stage)["result"]
+                self.assertEqual(line["values"],[[str((AT+2)*10**9),expected]])
+        q='sum(sum_over_time('+stream+' | unwrap ms [1m]))'
+        self.assertEqual(self.api("query", q)["result"],[dict(metric={},value=[AT+2,"3"])])
+
+    def bench(self):
+        for self.kind, q in [("promql","sum by(room)(temp)"), ("logql",'sum(count_over_time({service_name="orders"}[1m]))')]:
+            samples = []
+            for i in range(110):
+                start = time.perf_counter_ns()
+                self.assertTrue(self.api("query_range", q)["result"])
+                if i >= 10:
+                    samples.append((time.perf_counter_ns()-start)/1000)
+            print(self.kind, statistics.median(samples), sorted(samples)[94])
+
+
+if __name__ == "__main__":
+    if "--bench" in sys.argv:
+        Queries("bench").debug()
+    else:
+        unittest.main()

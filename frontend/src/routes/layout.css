@@ -30,11 +30,12 @@
 	--fg-2: #9294a0;
 	--fg-3: #62646d;
 
-	/* Cobalt calmed for dark surfaces: fills carry white text at 5.5:1. */
-	--cobalt: #3d5fd6;
-	--cobalt-hover: #4a6ae0;
-	--cobalt-text: #93a9f5;
-	--cobalt-bright: #7f98ef;
+	/* The website's dark-mode cobalt: fills carry white text at 6.5:1, and
+	   text takes the lighter shade because the fill is only 3.3:1 on black. */
+	--cobalt: #1f4fe0;
+	--cobalt-hover: #3460ea;
+	--cobalt-text: #7b98ff;
+	--cobalt-bright: #7b98ff;
 
 	/* Accent family — shared by both modes */
 	--blue: oklch(0.623 0.214 259.815);
@@ -133,7 +134,7 @@
 	--destructive: oklch(0.66 0.21 33);
 	--border: rgb(255 255 255 / 7%);
 	--input: rgb(255 255 255 / 11%);
-	--ring: rgb(127 152 239 / 70%);
+	--ring: rgb(123 152 255 / 70%);
 	/* Okabe-Ito, the colour-blind-safe series set, lifted for charcoal. */
 	--chart-1: #56b4e9;
 	--chart-2: #e69f00;
@@ -161,7 +162,7 @@
 	--sidebar-accent: var(--cobalt);
 	--sidebar-accent-foreground: #fff;
 	--sidebar-border: transparent;
-	--sidebar-ring: rgb(127 152 239 / 70%);
+	--sidebar-ring: rgb(123 152 255 / 70%);
 
 	/* Status colours for dark: red and green differ in lightness as well
 	   as hue, so they stay apart under red-green colour blindness. The 600

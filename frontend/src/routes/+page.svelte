@@ -61,6 +61,7 @@
 	import { getSetupMode } from '$lib/utils/setup-storage';
 	import SetupModeTabs from '$lib/components/setup/setup-mode-tabs.svelte';
 	import AiSetupSteps from '$lib/components/setup/ai-setup-steps.svelte';
+	import ConnectAgentBanner from '$lib/components/setup/connect-agent-banner.svelte';
 	import OtelSetupSteps from '$lib/components/setup/otel-setup-steps.svelte';
 	import { legacyOtelGuide } from '$lib/utils/otel-setup';
 	import OtelExporterConfig from '$lib/components/setup/otel-exporter-config.svelte';
@@ -430,6 +431,8 @@ service:
 					</Button>
 				</div>
 			</div>
+
+			<ConnectAgentBanner />
 
 			{#if projectWithToken}
 				<SetupModeTabs mode={setupMode} onModeChange={(m) => (setupMode = m)} />

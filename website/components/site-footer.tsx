@@ -3,6 +3,7 @@ import Image from "next/image";
 import { Github } from "lucide-react";
 import { DiscordIcon } from "@/components/discord-icon";
 import { GITHUB_URL, DISCORD_URL } from "@/lib/links";
+import { ConnectAgentDialog } from "@/components/agents/connect-agent";
 import { CookieSettingsLink } from "@/components/cookie-settings-link";
 import { Holiday } from "@/components/holiday";
 import { HolidayOnRoute } from "@/components/holiday-on-route";
@@ -149,7 +150,7 @@ export function SiteFooter() {
                     <Link
                       href={l.href}
                       {...(l.external
-                        ? { target: "_blank", rel: "noopener noreferrer" }
+                        ? { target: "_blank", rel: "noopener noreferrer", prefetch: false }
                         : {})}
                       className="text-[13px] inline-block py-1 transition-colors hover:text-[color:var(--fg-0)]"
                       style={{ color: "var(--fg-1)" }}
@@ -158,6 +159,19 @@ export function SiteFooter() {
                     </Link>
                   </li>
                 ))}
+                {col.heading === "Share & automate" ? (
+                  <li>
+                    <ConnectAgentDialog>
+                      <button
+                        type="button"
+                        className="text-[13px] inline-block py-1 transition-colors hover:text-[color:var(--fg-0)] cursor-pointer"
+                        style={{ color: "var(--fg-1)" }}
+                      >
+                        Connect your agent
+                      </button>
+                    </ConnectAgentDialog>
+                  </li>
+                ) : null}
                 {col.heading === "Legal" ? (
                   <li>
                     <CookieSettingsLink

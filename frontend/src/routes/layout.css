@@ -246,7 +246,8 @@
 	& .text-primary {
 		color: var(--cobalt-text);
 	}
-	& [data-tabs-list] {
+	/* Pill tab lists only: underline tabs (underlineTabListClass) stay transparent. */
+	& [data-tabs-list]:not(.bg-transparent) {
 		background: var(--ink-0);
 	}
 	& [data-slot='page-title'] {

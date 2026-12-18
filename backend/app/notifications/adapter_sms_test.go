@@ -2,11 +2,15 @@ package notifications
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 func TestSmsValidateE164(t *testing.T) {
@@ -115,6 +119,55 @@ func TestTwilioEnabledRequiresSender(t *testing.T) {
 	for _, tc := range cases {
 		if got := tc.cfg.TwilioEnabled(); got != tc.want {
 			t.Errorf("%s: TwilioEnabled() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSmsRejectionIsNotRetried(t *testing.T) {
+	prevCfg := config.Config
+	config.Config = &config.Cfg{
+		TwilioAccountSID: "AC123",
+		TwilioAuthToken:  "secret",
+		TwilioFromNumber: "+12025550100",
+	}
+	defer func() { config.Config = prevCfg }()
+
+	respond := func(status int, body string) error {
+		transport := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		defer func() { http.DefaultTransport = transport }()
+		return (&SmsAdapter{PhoneNumber: "+12025550123"}).Send(context.Background(), Message{Subject: "s", Severity: SeverityCritical})
+	}
+
+	var permanent *outbox.PermanentError
+	refusals := map[int]string{
+		http.StatusBadRequest:   `{"code":21211,"message":"The 'To' number +12025550123 is not a valid phone number."}`,
+		http.StatusUnauthorized: `{"code":20003,"message":"Authenticate"}`,
+		http.StatusForbidden:    `{"code":20008,"message":"Resource not accessible with Test Account Credentials"}`,
+		http.StatusNotFound:     `{"code":20404,"message":"The requested resource was not found"}`,
+	}
+	for status, body := range refusals {
+		if err := respond(status, body); !errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a permanent error", status, err)
+		}
+	}
+
+	err := respond(http.StatusBadRequest, refusals[http.StatusBadRequest])
+	if want := "twilio returned 400 (code 21211): The 'To' number ***0123 is not a valid phone number."; err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+
+	err = respond(http.StatusNotFound, "<html>not found</html>")
+	if !errors.As(err, &permanent) || err.Error() != "twilio returned 404" {
+		t.Errorf("error = %v, want a permanent %q", err, "twilio returned 404")
+	}
+
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
+		err := respond(status, `{"code":20429,"message":"Too Many Requests"}`)
+		if err == nil || errors.As(err, &permanent) {
+			t.Errorf("status %d = %v, want a retryable error", status, err)
 		}
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"context"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/sqlitetypes"
-	"strings"
 	"time"
 
 	"github.com/duckdb/duckdb-go/v2"
@@ -49,8 +48,10 @@ func (r *firedNotificationRepository) FindByProject(ctx context.Context, project
 	args := []interface{}{projectId.String()}
 
 	if search != "" {
-		where += " AND (LOWER(rule_name) LIKE ? ESCAPE '\\' OR LOWER(channel_name) LIKE ? ESCAPE '\\' OR LOWER(subject) LIKE ? ESCAPE '\\')"
-		pattern := "%" + shared.LikeEscaper.Replace(strings.ToLower(search)) + "%"
+		where += ` AND (LOWER(rule_name) LIKE LOWER(?) ESCAPE '\'
+			OR LOWER(channel_name) LIKE LOWER(?) ESCAPE '\'
+			OR LOWER(subject) LIKE LOWER(?) ESCAPE '\')`
+		pattern := shared.LikeSubstringPattern(search)
 		args = append(args, pattern, pattern, pattern)
 	}
 	if from != nil {

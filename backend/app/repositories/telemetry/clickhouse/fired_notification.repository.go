@@ -38,7 +38,7 @@ func (r *firedNotificationRepository) FindByProject(ctx context.Context, project
 
 	if search != "" {
 		where += " AND (rule_name ILIKE ? OR channel_name ILIKE ? OR subject ILIKE ?)"
-		pattern := "%" + shared.LikeEscaper.Replace(search) + "%"
+		pattern := shared.LikeSubstringPattern(search)
 		args = append(args, pattern, pattern, pattern)
 	}
 	if from != nil {

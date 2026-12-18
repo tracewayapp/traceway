@@ -116,7 +116,7 @@
 
 {#snippet step(number: 1 | 2)}
 	<span
-		class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-medium text-primary-foreground sm:size-7"
+		class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-medium text-primary-foreground"
 		aria-hidden="true">{number}</span
 	>
 {/snippet}
@@ -137,7 +137,7 @@
 			/>
 		</div>
 		{#if manualCopy}
-			<label class="block text-sm sm:ml-10">
+			<label class="block text-sm sm:ml-9">
 				{m.conn_agent_manual_copy()}
 				<textarea
 					bind:this={copyField}
@@ -149,7 +149,7 @@
 			</label>
 		{:else}
 			<code
-				class="block rounded-lg border bg-muted/55 p-3 font-mono text-xs leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap select-all max-[374px]:text-balance max-[340px]:px-2 min-[405px]:text-[13px] sm:ml-10 sm:p-4 sm:text-sm sm:leading-6"
+				class="block rounded-lg border bg-muted/55 p-3 font-mono text-xs leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap select-all max-[374px]:text-balance max-[340px]:px-2 min-[405px]:text-[13px] sm:ml-9"
 			>
 				{#if command}
 					{#each value.split(' ') as word, i (i)}{i ? ' ' : ''}<span
@@ -165,16 +165,16 @@
 
 <div class="min-w-0">
 	<div class="flex flex-wrap items-center gap-1.5 pr-8 min-[360px]:gap-2">
-		<span class="text-lg font-semibold tracking-tight min-[360px]:text-xl sm:text-2xl"
+		<span class="text-lg font-semibold tracking-tight min-[360px]:text-xl"
 			>{m.conn_agent_connect()}</span
 		>
 		<AgentToolSelect
 			value={tool}
 			onChange={selectTool}
-			class="gap-1.5 px-2 text-sm font-semibold data-[size=sm]:h-9 min-[360px]:px-2.5 min-[360px]:text-base sm:text-lg sm:data-[size=sm]:h-10 [&_svg]:size-4"
+			class="gap-1.5 px-2 text-sm font-semibold data-[size=sm]:h-9 min-[360px]:px-2.5 min-[360px]:text-base [&_svg]:size-4"
 		/>
 	</div>
-	<details class="group mt-2 text-sm text-muted-foreground sm:mt-3 sm:text-[15px]">
+	<details class="group mt-2 text-sm text-muted-foreground">
 		<summary
 			class="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm py-0.5 hover:text-foreground [&::-webkit-details-marker]:hidden"
 		>
@@ -185,7 +185,7 @@
 		<p class="mt-1 ml-6 text-pretty">{m.conn_agent_access_detail()}</p>
 	</details>
 
-	<ol class="mt-4 space-y-4 text-sm leading-6 sm:mt-6 sm:space-y-5 sm:text-base sm:leading-7">
+	<ol class="mt-4 space-y-4 text-sm leading-6">
 		<li>
 			{#key tool}
 				{#if showPrompt && prompt}
@@ -220,7 +220,7 @@
 						mcpUrl,
 						m.conn_agent_copy_url()
 					)}
-					<p class="mt-2 text-pretty sm:ml-10">
+					<p class="mt-2 text-pretty sm:ml-9">
 						{tool === 'claude-app' ? m.conn_agent_claude_app_desc() : m.conn_agent_other_desc()}
 						{#if tool === 'claude-app' && !__CLOUD_MODE__}
 							<span class="text-muted-foreground">{m.conn_agent_claude_app_public()}</span>
@@ -234,7 +234,7 @@
 			<p>
 				{#each approval.split('`') as part, index (index)}
 					{#if index % 2 === 1}<code
-							class="rounded bg-muted px-1 py-0.5 font-mono text-[13px] whitespace-nowrap sm:text-sm"
+							class="rounded bg-muted px-1 py-0.5 font-mono text-[13px] whitespace-nowrap"
 							>{part}</code
 						>{:else}{part}{/if}
 				{/each}
@@ -244,7 +244,7 @@
 	{#if prompt}
 		<button
 			type="button"
-			class="mt-2 ml-9 inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline sm:ml-10 sm:text-[15px]"
+			class="mt-2 ml-9 inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline"
 			onclick={() => {
 				showPrompt = !showPrompt;
 				manualCopy = false;
@@ -261,7 +261,7 @@
 	{/if}
 
 	<div
-		class="mt-4 flex flex-wrap items-start justify-between gap-x-2 gap-y-1 border-t pt-4 text-xs leading-5 text-muted-foreground min-[360px]:text-[13px] sm:mt-6 sm:pt-5 sm:text-sm"
+		class="mt-4 flex flex-wrap items-start justify-between gap-x-2 gap-y-1 border-t pt-4 text-xs leading-5 text-muted-foreground min-[360px]:text-[13px]"
 	>
 		<div role="status" aria-live="polite" class="min-w-0 [overflow-wrap:anywhere]">
 			{#if unavailable}

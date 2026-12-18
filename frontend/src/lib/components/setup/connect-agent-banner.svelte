@@ -67,7 +67,7 @@
 
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content
-		class="w-[calc(100%-1.5rem)] max-w-[40rem] gap-0 rounded-xl p-4 sm:p-8"
+		class="w-[calc(100%-1.5rem)] max-w-[46rem] gap-0 rounded-xl p-4 sm:p-6"
 		interactOutsideBehavior="close"
 	>
 		<AlertDialog.Title class="sr-only">{m.conn_agent_title()}</AlertDialog.Title>
@@ -75,7 +75,7 @@
 		<ConnectAgentPanel onConnections={(list) => (connections = list)} />
 		<AlertDialog.Cancel
 			aria-label={m.shell_close()}
-			class="absolute top-4 right-3 size-9 border-0 bg-transparent p-0 text-muted-foreground shadow-none hover:bg-muted sm:top-8 sm:right-7 dark:bg-transparent"
+			class="absolute top-4 right-3 size-9 border-0 bg-transparent p-0 text-muted-foreground shadow-none hover:bg-muted sm:top-6 sm:right-5 dark:bg-transparent"
 			><X class="size-[18px]" /></AlertDialog.Cancel
 		>
 	</AlertDialog.Content>

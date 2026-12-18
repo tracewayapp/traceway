@@ -69,7 +69,7 @@ function useAgentTool(): [AgentToolId, (id: AgentToolId) => void] {
 
 function Step({ n }: { n: 1 | 2 }) {
   return (
-    <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-cobalt text-[13px] font-medium text-white group-data-[large]/panel:sm:size-7 group-data-[large]/panel:sm:text-sm">
+    <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-cobalt text-[13px] font-medium text-white">
       {n}
     </span>
   );
@@ -78,7 +78,7 @@ function Step({ n }: { n: 1 | 2 }) {
 function withCode(text: string) {
   return text.split("`").map((part, i) =>
     i % 2 ? (
-      <code key={i} className="whitespace-nowrap rounded bg-white/[.07] px-1 py-0.5 font-mono text-[12.5px] text-fg-0 group-data-[large]/panel:sm:text-[13.5px]">
+      <code key={i} className="whitespace-nowrap rounded bg-white/[.07] px-1 py-0.5 font-mono text-[12.5px] text-fg-0">
         {part}
       </code>
     ) : (
@@ -109,7 +109,7 @@ function CopyBlock({ title, value, action, command }: { title: string; value: st
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-3 text-sm font-medium text-fg-0 group-data-[large]/panel:sm:text-base">
+        <h3 className="flex items-center gap-3 text-sm font-medium text-fg-0">
           <Step n={1} />
           {title}
         </h3>
@@ -117,7 +117,7 @@ function CopyBlock({ title, value, action, command }: { title: string; value: st
           type="button"
           onClick={copy}
           title={action}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-cobalt px-2.5 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-cobalt/85 group-data-[large]/panel:sm:px-3 group-data-[large]/panel:sm:text-sm"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-cobalt px-2.5 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-cobalt/85"
         >
           {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
           <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
@@ -125,7 +125,7 @@ function CopyBlock({ title, value, action, command }: { title: string; value: st
       </div>
       <code
         ref={block}
-        className="block select-all whitespace-pre-wrap rounded-lg border border-hair-2 bg-ink-0/70 p-3 font-mono text-[12.5px] leading-5 text-fg-0 [overflow-wrap:anywhere] sm:ml-9 group-data-[large]/panel:sm:ml-10 group-data-[large]/panel:sm:p-4 group-data-[large]/panel:sm:text-[13.5px] group-data-[large]/panel:sm:leading-6"
+        className="block select-all whitespace-pre-wrap rounded-lg border border-hair-2 bg-ink-0/70 p-3 font-mono text-[12.5px] leading-5 text-fg-0 [overflow-wrap:anywhere] sm:ml-9"
       >
         {command
           ? value.split(" ").map((word, i) => (
@@ -140,15 +140,7 @@ function CopyBlock({ title, value, action, command }: { title: string; value: st
   );
 }
 
-export function ConnectAgentPanel({
-  className = "",
-  headingLevel = "h2",
-  large = false,
-}: {
-  className?: string;
-  headingLevel?: "h2" | "span";
-  large?: boolean;
-}) {
+export function ConnectAgentPanel({ className = "", headingLevel = "h2" }: { className?: string; headingLevel?: "h2" | "span" }) {
   const [toolId, setToolId] = useAgentTool();
   const [showPrompt, setShowPrompt] = useState(false);
   const tool = AGENT_TOOLS.find((t) => t.id === toolId) ?? AGENT_TOOLS[0];
@@ -157,9 +149,9 @@ export function ConnectAgentPanel({
   const Heading = headingLevel;
 
   return (
-    <div data-large={large || undefined} className={`group/panel text-left ${className}`}>
+    <div className={`text-left ${className}`}>
       <div className={`flex flex-wrap items-center gap-2 ${headingLevel === "span" ? "pr-10" : ""}`}>
-        <Heading className="text-lg font-semibold tracking-tight text-fg-0 group-data-[large]/panel:sm:text-2xl" style={{ fontFamily: "var(--font-body)" }}>
+        <Heading className="text-lg font-semibold tracking-tight text-fg-0" style={{ fontFamily: "var(--font-body)" }}>
           Connect
         </Heading>
         <span className="relative inline-flex items-center text-fg-0">
@@ -171,7 +163,7 @@ export function ConnectAgentPanel({
               setToolId(e.target.value as AgentToolId);
               setShowPrompt(false);
             }}
-            className="h-9 cursor-pointer appearance-none rounded-md border border-hair-2 bg-ink-0/70 pr-8 pl-8 text-[15px] group-data-[large]/panel:sm:h-10 group-data-[large]/panel:sm:text-[17px] font-semibold text-fg-0 transition-colors hover:border-a2/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-a2"
+            className="h-9 cursor-pointer appearance-none rounded-md border border-hair-2 bg-ink-0/70 pr-8 pl-8 text-[15px] font-semibold text-fg-0 transition-colors hover:border-a2/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-a2"
           >
             {AGENT_TOOLS.map((t) => (
               <option key={t.id} value={t.id} className="bg-ink-1">
@@ -182,12 +174,12 @@ export function ConnectAgentPanel({
           <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-fg-2" aria-hidden />
         </span>
       </div>
-      <p className="mt-2 flex items-center gap-1.5 text-[13px] text-fg-2 group-data-[large]/panel:sm:mt-3 group-data-[large]/panel:sm:text-[15px]">
+      <p className="mt-2 flex items-center gap-1.5 text-[13px] text-fg-2">
         <ShieldCheck className="size-4 shrink-0" aria-hidden />
         Read-only. Your agent can view errors, logs, traces and metrics.
       </p>
 
-      <ol className="mt-4 space-y-4 text-sm leading-6 text-fg-1 group-data-[large]/panel:sm:mt-6 group-data-[large]/panel:sm:space-y-5 group-data-[large]/panel:sm:text-base group-data-[large]/panel:sm:leading-7">
+      <ol className="mt-4 space-y-4 text-sm leading-6 text-fg-1">
         <li>
           {promptMode ? (
             <CopyBlock title={setup.promptTitle} value={setup.prompt!} action="Copy prompt" command={false} />
@@ -206,7 +198,7 @@ export function ConnectAgentPanel({
           ) : (
             <>
               <CopyBlock {...setup.step1} />
-              {setup.step1.note ? <p className="mt-2 text-pretty sm:ml-9 group-data-[large]/panel:sm:ml-10">{setup.step1.note}</p> : null}
+              {setup.step1.note ? <p className="mt-2 text-pretty sm:ml-9">{setup.step1.note}</p> : null}
             </>
           )}
         </li>
@@ -220,14 +212,14 @@ export function ConnectAgentPanel({
         <button
           type="button"
           onClick={() => setShowPrompt((v) => !v)}
-          className="mt-2 ml-9 inline-flex min-h-8 cursor-pointer items-center gap-1.5 text-sm font-medium text-a2 group-data-[large]/panel:sm:ml-10 group-data-[large]/panel:sm:text-[15px] underline-offset-4 hover:underline"
+          className="mt-2 ml-9 inline-flex min-h-8 cursor-pointer items-center gap-1.5 text-sm font-medium text-a2 underline-offset-4 hover:underline"
         >
           {promptMode ? <ArrowLeft className="size-4" aria-hidden /> : <MessageSquareText className="size-4" aria-hidden />}
           {promptMode ? "Set up manually" : "Use a prompt instead"}
         </button>
       ) : null}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-hair-2 pt-4 text-[13px] text-fg-2 group-data-[large]/panel:sm:mt-6 group-data-[large]/panel:sm:pt-5 group-data-[large]/panel:sm:text-sm">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-hair-2 pt-4 text-[13px] text-fg-2">
         <span>
           No account yet?{" "}
           <a href={CLOUD_REGISTER_URL} className="inline-flex items-center gap-1 font-medium text-a2 underline-offset-4 hover:underline">
@@ -255,13 +247,13 @@ export function ConnectAgentDialog({ children }: { children: ReactNode }) {
         <Dialog.Overlay className="fixed inset-0 z-[150] grid place-items-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm sm:p-6">
           <Dialog.Content
             aria-describedby={undefined}
-            className="relative w-full max-w-[40rem] rounded-xl border border-hair-2 bg-ink-1 p-4 shadow-2xl outline-none sm:p-8"
+            className="relative w-full max-w-[46rem] rounded-xl border border-hair-2 bg-ink-1 p-4 shadow-2xl outline-none sm:p-6"
           >
             <Dialog.Title className="sr-only">Connect your coding agent</Dialog.Title>
-            <ConnectAgentPanel headingLevel="span" large />
+            <ConnectAgentPanel headingLevel="span" />
             <Dialog.Close
               aria-label="Close"
-              className="absolute top-4 right-3 inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-fg-2 hover:bg-white/5 hover:text-fg-0 sm:top-8 sm:right-7"
+              className="absolute top-4 right-3 inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-fg-2 hover:bg-white/5 hover:text-fg-0 sm:top-6 sm:right-5"
             >
               <X className="size-[18px]" aria-hidden />
             </Dialog.Close>

@@ -67,7 +67,7 @@
 
 <AlertDialog.Root bind:open>
 	<AlertDialog.Content
-		class="w-[calc(100%-1.5rem)] max-w-[33rem] gap-0 rounded-xl p-4 sm:p-6"
+		class="w-[calc(100%-1.5rem)] max-w-[46rem] gap-0 rounded-xl p-4 sm:p-6"
 		interactOutsideBehavior="close"
 	>
 		<AlertDialog.Title class="sr-only">{m.conn_agent_title()}</AlertDialog.Title>

@@ -247,7 +247,7 @@ export function ConnectAgentDialog({ children }: { children: ReactNode }) {
         <Dialog.Overlay className="fixed inset-0 z-[150] grid place-items-center overflow-y-auto bg-black/70 p-3 backdrop-blur-sm sm:p-6">
           <Dialog.Content
             aria-describedby={undefined}
-            className="relative w-full max-w-[33rem] rounded-xl border border-hair-2 bg-ink-1 p-4 shadow-2xl outline-none sm:p-6"
+            className="relative w-full max-w-[46rem] rounded-xl border border-hair-2 bg-ink-1 p-4 shadow-2xl outline-none sm:p-6"
           >
             <Dialog.Title className="sr-only">Connect your coding agent</Dialog.Title>
             <ConnectAgentPanel headingLevel="span" />

@@ -5,33 +5,33 @@ description: "Connect a coding agent to Traceway over MCP to investigate product
 # Connect an AI Agent
 
 import { Tabs } from "nextra/components";
+import { ConnectAgent } from "../../components/ConnectAgent";
 
-Ask your coding agent to investigate an error, explain a slow request, or check who is on call. To connect it to Traceway, start with a prompt from your dashboard.
+Ask your coding agent to investigate an error, explain a slow request, or check who is on call. Pick your tool to connect it:
 
-## Set up with a prompt
+<ConnectAgent />
 
-Open a project in Traceway and select **Connection** in the sidebar. Under **Connect your AI agent**, click **Copy prompt for AI**. You can skip the **Connect your application** steps below it.
+## Set up from the dashboard
+
+Open a project in Traceway and select **Connection** in the sidebar. Click **Connect agent** in the box at the top. The same box appears on the dashboard while a project has no data yet, and when you set up your first projects. Once an agent is connected, the box names it and offers **Connect another tool**.
 
 <picture className="agent-connection-shot" data-theme="light">
   <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" />
-  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connection page shows Copy prompt for AI above the MCP and CLI setup guide." />
+  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." />
 </picture>
 <picture className="agent-connection-shot" data-theme="dark">
   <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" />
-  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connection page shows Copy prompt for AI above the MCP and CLI setup guide." />
+  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." />
 </picture>
 
-1. Paste the prompt into Claude Code, Codex, Cursor, or another coding agent and send it.
-2. Follow the sign-in link. Check the account, organizations, and requested access before you click **Approve**.
-3. Your agent should list your Traceway projects. If it needs a fresh session, open a new chat and ask **Which Traceway projects can you see?**
+Pick your coding tool in the dialog. Your agent gets read-only access across all your organizations. You don’t need to share a password or project token.
 
-If your agent can't open links, paste the contents of the [MCP and CLI setup guide](https://tracewayapp.com/llm.txt) into the same chat. The prompt already includes your server address. You don't need to share a password or project token.
+1. Add Traceway using the command, install button or server URL shown for your tool. If you prefer to have your agent do the setup, select **Use a prompt instead** where available, then copy and send the prompt to your agent.
+2. Follow the sign-in instructions for your tool. In Claude Code, type `/mcp`, select the Traceway server and choose **Authenticate**. Check the account, organizations and requested access in your browser before clicking **Approve**.
 
-The agent first tries [MCP](https://modelcontextprotocol.io), a way for it to use Traceway's tools and [skills](#the-skills). Every Traceway instance already hosts a read-only server at `/mcp`.
+The dialog shows the connected tool automatically. Ask your agent **Which Traceway projects can you see?**
 
-If your tool needs the command-line interface (CLI), the guide offers `traceway-write` and asks before requesting [write access](/learn/agent-write-access). Choose `traceway` to keep CLI access read-only.
-
-Once connected, try an [example prompt](#example-prompts). To configure MCP yourself, follow the two steps below.
+For the CLI, write access or a self-hosted instance behind a proxy, follow the steps below and see [Agent Write Access](/learn/agent-write-access).
 
 ## Step 1: Add the server to your MCP client
 

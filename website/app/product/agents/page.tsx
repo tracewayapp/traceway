@@ -6,7 +6,7 @@ import { ArrowRight } from "lucide-react";
 
 import { AuroraBackground } from "@/components/aurora-background";
 import { AgentDebugTerminal } from "@/components/agent-debug-terminal";
-import { AgentSetupPrompt } from "@/components/agents/setup-prompt";
+import { ConnectAgentPanel } from "@/components/agents/connect-agent";
 import { TopShade } from "@/components/band-decor";
 import { ThreeWays } from "@/components/agents/three-ways";
 import { DemoVideo } from "@/components/agents/demo-video";
@@ -48,14 +48,16 @@ export default function AgentsPage() {
               <p className="hero-sub text-pretty max-sm:text-[17px]">
                 Give Claude Code, Codex or Cursor access to your errors, traces and logs in Traceway.
               </p>
-              <AgentSetupPrompt />
               <div className="hero-cta-row">
                 <Link href={CLOUD_REGISTER_URL} className="btn btn-accent">
-                  Start for free <ArrowRight className="h-4 w-4" />
+                  Get started <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link href="/benchmarks" className="btn btn-ghost">
                   See the benchmark
                 </Link>
+              </div>
+              <div className="mt-7 max-w-[520px] rounded-xl border border-hair-2 bg-ink-1/80 p-4 backdrop-blur sm:p-5">
+                <ConnectAgentPanel />
               </div>
             </div>
             <div className="min-w-0">

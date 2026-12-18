@@ -89,8 +89,8 @@ func (r *firedNotificationRepository) FindByProject(ctx context.Context, project
 	args := []interface{}{projectId.String()}
 
 	if search != "" {
-		where += " AND (LOWER(rule_name) LIKE ? OR LOWER(channel_name) LIKE ? OR LOWER(subject) LIKE ?)"
-		pattern := "%" + strings.ToLower(search) + "%"
+		where += " AND (LOWER(rule_name) LIKE ? ESCAPE '\\' OR LOWER(channel_name) LIKE ? ESCAPE '\\' OR LOWER(subject) LIKE ? ESCAPE '\\')"
+		pattern := "%" + shared.LikeEscaper.Replace(strings.ToLower(search)) + "%"
 		args = append(args, pattern, pattern, pattern)
 	}
 	if from != nil {

@@ -109,6 +109,49 @@ func (r *refreshTokenRepository) RevokeFamily(ex lit.Executor, familyId string) 
 	return err
 }
 
+// ListActiveByUser returns one row per family whose current token can still be redeemed. A
+// family's live row is its newest one, so created_at is when the client last refreshed.
+func (r *refreshTokenRepository) ListActiveByUser(ex lit.Executor, userId int, now time.Time) ([]*models.AgentConnection, error) {
+	query, args, err := lit.ParseNamedQuery(
+		db.Driver,
+		`SELECT rt.family_id, rt.client_id, COALESCE(oc.name, ''), rt.scope, rt.created_at
+			FROM refresh_tokens rt
+			LEFT JOIN oauth_clients oc ON oc.id = rt.client_id
+			WHERE rt.user_id = :user_id AND rt.revoked = :inactive AND rt.used = :inactive AND rt.expires_at > :now
+			ORDER BY rt.created_at DESC`,
+		lit.P{"user_id": userId, "inactive": false, "now": shared.FormatAuthTime(now)},
+	)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := ex.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	connections := []*models.AgentConnection{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var (
+			c         models.AgentConnection
+			createdAt string
+		)
+		if err := rows.Scan(&c.Id, &c.ClientId, &c.ClientName, &c.Scope, &createdAt); err != nil {
+			return nil, err
+		}
+		if seen[c.Id] {
+			continue
+		}
+		seen[c.Id] = true
+		if c.LastActiveAt, err = shared.ParseAuthTime(createdAt); err != nil {
+			return nil, err
+		}
+		connections = append(connections, &c)
+	}
+	return connections, rows.Err()
+}
+
 // usedRefreshTokenRetention is how long a consumed (rotated) token row is kept
 // so a genuine replay can still be detected and revoke its family. Without a
 // cap, every rotation would leave a row behind for the full 90-day expiry;

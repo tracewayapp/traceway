@@ -2,7 +2,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { Github } from "lucide-react";
 import { DiscordIcon } from "@/components/discord-icon";
-import { AGENT_SETUP_GUIDE, GITHUB_URL, DISCORD_URL } from "@/lib/links";
+import { GITHUB_URL, DISCORD_URL } from "@/lib/links";
+import { ConnectAgentDialog } from "@/components/agents/connect-agent";
 import { CookieSettingsLink } from "@/components/cookie-settings-link";
 import { Holiday } from "@/components/holiday";
 import { HolidayOnRoute } from "@/components/holiday-on-route";
@@ -44,7 +45,6 @@ const COLUMNS: Column[] = [
       { label: "MCP server", href: "/product/mcp" },
       { label: "Agent skills", href: "/product/agent-skills" },
       { label: "CLI", href: "/product/cli" },
-      { label: "llm.txt", href: AGENT_SETUP_GUIDE, external: true },
     ],
   },
   {
@@ -159,6 +159,19 @@ export function SiteFooter() {
                     </Link>
                   </li>
                 ))}
+                {col.heading === "Share & automate" ? (
+                  <li>
+                    <ConnectAgentDialog>
+                      <button
+                        type="button"
+                        className="text-[13px] inline-block py-1 transition-colors hover:text-[color:var(--fg-0)] cursor-pointer"
+                        style={{ color: "var(--fg-1)" }}
+                      >
+                        Connect your agent
+                      </button>
+                    </ConnectAgentDialog>
+                  </li>
+                ) : null}
                 {col.heading === "Legal" ? (
                   <li>
                     <CookieSettingsLink

@@ -617,6 +617,7 @@ backend/
 | GET | `/api/password-reset/:token` | None | Validate reset token |
 | POST | `/api/password-reset/:token` | None | Reset password with token |
 | GET | `/api/me/preferences` | App | The signed-in user's dashboard preferences, `{spanViewer: {layout, selfTime, breakdown, parentBox}, language: {locale}}`; defaults when nothing is stored or the stored value no longer reads |
+| GET | `/api/me/agent-connections` | App | The signed-in user's live agent sign-ins, one per refresh-token family that can still be redeemed: `{id, clientId, clientName, scope, lastActiveAt}` (`clientName` from dynamic client registration, empty for the first-party CLI and MCP clients). Dashboard sessions only (not in `agentRoutes`). The **Connect your coding agent** banner (`components/setup/connect-agent-banner.svelte`, on `/connection`, the no-data dashboard and the projects setup step) reads it once to choose between an invitation and "Connected: …"; its dialog (`connect-agent-panel.svelte`) polls it every 3s while open and turns green when a family it did not see on its first read appears |
 | PUT | `/api/me/preferences/span-viewer` | App | Save the span viewer's view settings for the user (`layout` is `tree` or `flame`, anything else is a 422) |
 | PUT | `/api/me/preferences/language` | App | Save the dashboard language for the user, `{locale}`: `''` (browser default) or a locale of `frontend/project.inlang/settings.json`, anything else is a 422 |
 

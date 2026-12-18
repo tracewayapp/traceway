@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { tick } from 'svelte';
 	import {
 		Card,
 		CardContent,
@@ -9,7 +8,6 @@
 	} from '$lib/components/ui/card';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { Bot, ExternalLink } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		projectsState,
@@ -20,9 +18,7 @@
 		supportsSymbolUpload
 	} from '$lib/state/projects.svelte';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
-	import CopyButton from '$lib/components/traceway/copy-button.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
-	import { normalizeBaseUrl } from '$lib/utils/connection-string';
 	import go from 'svelte-highlight/languages/go';
 	import javascript from 'svelte-highlight/languages/javascript';
 	import bash from 'svelte-highlight/languages/bash';
@@ -44,6 +40,7 @@
 	import { getSetupMode } from '$lib/utils/setup-storage';
 	import SetupModeTabs from '$lib/components/setup/setup-mode-tabs.svelte';
 	import AiSetupSteps from '$lib/components/setup/ai-setup-steps.svelte';
+	import ConnectAgentBanner from '$lib/components/setup/connect-agent-banner.svelte';
 	import OtelSetupSteps from '$lib/components/setup/otel-setup-steps.svelte';
 	import { legacyOtelGuide } from '$lib/utils/otel-setup';
 	import OtelExporterConfig from '$lib/components/setup/otel-exporter-config.svelte';
@@ -53,23 +50,6 @@
 	import * as m from '$lib/paraglide/messages';
 
 	let projectWithToken = $derived(projectsState.currentProject);
-	const agentGuideUrl = 'https://tracewayapp.com/llm.txt';
-	const agentPrompt = $derived.by(() => {
-		const base = normalizeBaseUrl(projectWithToken?.backendUrl) ?? window.location.origin;
-		const { origin, pathname } = new URL(base);
-		const instance = pathname === '/' ? origin : origin + pathname;
-		return m.conn_agent_prompt({ guide: agentGuideUrl, instance });
-	});
-	let showAgentPrompt = $state(false);
-	let promptField = $state<HTMLTextAreaElement>();
-
-	async function selectAgentPrompt() {
-		showAgentPrompt = true;
-		await tick();
-		promptField?.focus();
-		promptField?.select();
-	}
-
 	let setupMode = $state(getSetupMode());
 	let startVariant = $state<StartVariant>('vite');
 	const startVariants = $derived(
@@ -187,62 +167,11 @@ service:
 </script>
 
 <div class="space-y-4">
-	<PageHeader title={m.conn_page_title()} />
+	<PageHeader title={m.conn_page_title()} description={m.conn_page_desc()} />
 
-	<section
-		aria-labelledby="agent-setup-title"
-		class="@container space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-4"
-	>
-		<div
-			class="flex flex-col gap-3 @2xl:flex-row @2xl:items-center @2xl:justify-between @2xl:gap-6"
-		>
-			<div class="min-w-0">
-				<h2 id="agent-setup-title" class="flex items-center gap-2 text-lg font-semibold">
-					<Bot class="size-5 shrink-0 text-primary" aria-hidden="true" />
-					{m.conn_agent_title()}
-				</h2>
-				<p class="mt-1 max-w-prose text-sm text-muted-foreground">
-					{m.conn_agent_instructions()}
-				</p>
-			</div>
-			<div class="flex shrink-0 flex-col items-center gap-2 @2xl:w-52">
-				<CopyButton
-					text={agentPrompt}
-					label={m.conn_agent_copy_prompt()}
-					copiedLabel={m.conn_agent_prompt_copied()}
-					onCopyError={selectAgentPrompt}
-					size="default"
-					variant="default"
-					class="w-full"
-				/>
-				<a
-					href={agentGuideUrl}
-					target="_blank"
-					rel="noopener noreferrer"
-					class="inline-flex items-center gap-1 text-sm text-primary underline-offset-4 hover:underline"
-				>
-					{m.conn_agent_guide()}
-					<ExternalLink class="size-3.5" aria-hidden="true" />
-				</a>
-			</div>
-		</div>
-
-		{#if showAgentPrompt}
-			<label class="block space-y-2 text-sm">
-				<span>{m.conn_agent_copy_manually()}</span>
-				<textarea
-					bind:this={promptField}
-					class="block field-sizing-content w-full rounded-md border bg-background p-3 text-sm"
-					readonly
-					rows="4"
-					value={agentPrompt}
-				></textarea>
-			</label>
-		{/if}
-	</section>
+	<ConnectAgentBanner />
 
 	{#if projectWithToken}
-		<h2 class="pt-2 text-lg font-semibold">{m.conn_app_title()}</h2>
 		<SetupModeTabs mode={setupMode} onModeChange={(mode) => (setupMode = mode)} />
 		{#if setupMode === 'ai'}
 			<AiSetupSteps backendUrl={projectWithToken.backendUrl} token={projectWithToken.token} />

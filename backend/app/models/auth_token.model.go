@@ -44,6 +44,16 @@ type RefreshToken struct {
 	CreatedAt time.Time
 }
 
+// AgentConnection is one refresh-token family the user still holds: a coding agent, MCP
+// client or CLI that signed in and can keep refreshing its access token.
+type AgentConnection struct {
+	Id           string    `json:"id"`
+	ClientId     string    `json:"clientId"`
+	ClientName   string    `json:"clientName"`
+	Scope        string    `json:"scope"`
+	LastActiveAt time.Time `json:"lastActiveAt"`
+}
+
 type PersonalAccessToken struct {
 	Id         string     `json:"id"`
 	Prefix     string     `json:"prefix"`

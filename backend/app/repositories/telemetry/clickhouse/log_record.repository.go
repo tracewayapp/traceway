@@ -310,6 +310,10 @@ func scanChLogRecords(rows driver.Rows) ([]models.LogRecord, error) {
 	return records, nil
 }
 
+// likeEscaper keeps \, % and _ in the search text literal inside an ILIKE
+// pattern, matching the SQLite and DuckDB backends.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string, []interface{}) {
 	clauses := []string{"project_id = ?", "timestamp >= ?", "timestamp <= ?"}
 	args := []interface{}{params.ProjectId, params.FromDate, params.ToDate}
@@ -403,7 +407,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		switch params.SearchType {
 		case "service":
 			clauses = append(clauses, "service_name ILIKE ?")
-			args = append(args, "%"+params.Search+"%")
+			args = append(args, "%"+likeEscaper.Replace(params.Search)+"%")
 		case "trace":
 			clauses = append(clauses, "trace_id = ?")
 			args = append(args, params.Search)
@@ -416,7 +420,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 				args = append(args, params.Search)
 			} else {
 				clauses = append(clauses, "body ILIKE ?")
-				args = append(args, "%"+params.Search+"%")
+				args = append(args, "%"+likeEscaper.Replace(params.Search)+"%")
 			}
 		}
 	}

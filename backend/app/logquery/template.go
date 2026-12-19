@@ -162,12 +162,7 @@ func printfPrefix(s, verb string, precision int) string {
 	case "x", "X":
 		return s[:min(precision, len(s))]
 	case "s", "q", "v":
-		for at := range s {
-			if precision == 0 {
-				return s[:at]
-			}
-			precision--
-		}
+		return s[:runeOffset(s, precision)]
 	}
 	return s
 }
@@ -422,6 +417,9 @@ func titleCase(s string) string {
 }
 
 func runeOffset(s string, n int) int {
+	if n >= len(s) {
+		return len(s)
+	}
 	for i := range s {
 		if n <= 0 {
 			return i
@@ -432,27 +430,33 @@ func runeOffset(s string, n int) int {
 }
 
 func truncate(n int, s string) string {
-	if n < 0 {
-		skip := utf8.RuneCountInString(s) + n
-		if skip <= 0 {
-			return s
-		}
-		return s[runeOffset(s, skip):]
+	if n >= 0 {
+		return s[:runeOffset(s, n)]
 	}
-	return s[:runeOffset(s, n)]
+	if n <= -len(s) {
+		return s
+	}
+	start := len(s)
+	for n < 0 && start > 0 {
+		_, size := utf8.DecodeLastRuneInString(s[:start])
+		start -= size
+		n++
+	}
+	return s[start:]
 }
 
 func substr(start, end int, s string) string {
 	if start < 0 {
 		return s[:runeOffset(s, end)]
 	}
-	if end < 0 {
-		return s[runeOffset(s, start):]
-	}
-	if start > end {
+	if end >= 0 && start >= end {
 		return ""
 	}
-	return s[runeOffset(s, start):runeOffset(s, end)]
+	s = s[runeOffset(s, start):]
+	if end < 0 {
+		return s
+	}
+	return s[:runeOffset(s, end-start)]
 }
 
 func indent(n int, s string) (string, error) {

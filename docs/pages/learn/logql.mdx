@@ -141,6 +141,8 @@ Join comparisons with `and`, a comma or a space, or with `or`, and group them wi
 
 Templates support `if`, `with`, `eq`, `len` and `printf` with fixed widths and sequential arguments. Output is limited to 64 KiB. Regular expression counting and replacement accept up to 65,536 matches, fewer when there are many capture groups. Formatting helpers also check the size of their arguments and padding before they run. Loops and calls to other templates are disabled.
 
+Traceway counts Unicode code points in `trunc` and `substr`. If `.msg` is `a界🚀`, both `{{.msg | trunc -2}}` and `{{.msg | substr 1 3}}` return `界🚀`. Check offsets when porting queries from Loki 3.4.0, where these functions count bytes. The output limit and `len` on strings still count bytes.
+
 The following functions are available.
 
 - `__line__` and `__timestamp__`, the line and its time.

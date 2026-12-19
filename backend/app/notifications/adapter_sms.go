@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
+	"github.com/tracewayapp/traceway/backend/v2/app/outbox"
 )
 
 var e164Pattern = regexp.MustCompile(`^\+[1-9]\d{1,14}$`)
@@ -73,11 +74,19 @@ func (a *SmsAdapter) Send(ctx context.Context, msg Message) error {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
+	err = fmt.Errorf("twilio returned %d", resp.StatusCode)
 	if json.Unmarshal(payload, &twilioError) == nil && twilioError.Message != "" {
 		message := strings.ReplaceAll(twilioError.Message, a.PhoneNumber, MaskPhoneNumber(a.PhoneNumber))
-		return fmt.Errorf("twilio returned %d (code %d): %s", resp.StatusCode, twilioError.Code, message)
+		err = fmt.Errorf("twilio returned %d (code %d): %s", resp.StatusCode, twilioError.Code, message)
 	}
-	return fmt.Errorf("twilio returned %d", resp.StatusCode)
+	switch resp.StatusCode {
+	// Invalid credentials, an invalid or blocked recipient, or a missing
+	// account/sender fail the same way on every retry. 429 and 5xx stay
+	// retryable.
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return &outbox.PermanentError{Err: err}
+	}
+	return err
 }
 
 // MaskPhoneNumber keeps only the last 4 digits, so a number can be shown in

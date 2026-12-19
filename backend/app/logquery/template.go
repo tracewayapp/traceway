@@ -421,33 +421,38 @@ func titleCase(s string) string {
 	}, s)
 }
 
+func runeOffset(s string, n int) int {
+	for i := range s {
+		if n <= 0 {
+			return i
+		}
+		n--
+	}
+	return len(s)
+}
+
 func truncate(n int, s string) string {
 	if n < 0 {
-		if -n >= len(s) {
+		skip := utf8.RuneCountInString(s) + n
+		if skip <= 0 {
 			return s
 		}
-		return s[len(s)+n:]
+		return s[runeOffset(s, skip):]
 	}
-	if n >= len(s) {
-		return s
-	}
-	return s[:n]
+	return s[:runeOffset(s, n)]
 }
 
 func substr(start, end int, s string) string {
 	if start < 0 {
-		return s[:min(max(end, 0), len(s))]
+		return s[:runeOffset(s, end)]
 	}
-	if end < 0 || end > len(s) {
-		if start > len(s) {
-			return ""
-		}
-		return s[start:]
+	if end < 0 {
+		return s[runeOffset(s, start):]
 	}
 	if start > end {
 		return ""
 	}
-	return s[start:end]
+	return s[runeOffset(s, start):runeOffset(s, end)]
 }
 
 func indent(n int, s string) (string, error) {

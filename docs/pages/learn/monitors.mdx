@@ -358,6 +358,8 @@ When private targets are allowed (the default), HTTP probes honor the standard `
 
 For an `http://` URL with a different `Host` header, an HTTP or HTTPS proxy must allow `CONNECT` to the URL's host and port. If the proxy refuses the tunnel, the run fails. This keeps the probe from checking a different server by mistake. **Skip TLS verification** also applies to the certificate of an HTTPS proxy.
 
+**Upgrades and rollbacks.** Older backends ignore a custom `Host` and can close an incident if the default site is healthy. Before mixing versions or rolling back, pause monitors that depend on this header and let active probes finish. Resume them only when every backend supports the override. On an older version, use a URL that selects the intended site on its own.
+
 Run results follow the telemetry retention of your deployment (the SQLite/DuckDB retention worker, or a 90-day TTL on ClickHouse).
 
 ### Monitoring the monitors

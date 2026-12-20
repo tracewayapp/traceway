@@ -44,13 +44,32 @@ func TestHTTPMonitorHostValidation(t *testing.T) {
 	body["enabled"] = false
 	send(http.MethodPut, edit, 422)
 
-	// A monitor saved before Host was validated must still be pausable.
+	// Older monitors can have an invalid Host. Settings-only updates omit config.
 	if _, err := db.DB.Exec("UPDATE synthetic_checks SET config = ? WHERE id = ?", invalid, check.Id); err != nil {
 		t.Fatal(err)
 	}
+	delete(body, "config")
+	delete(body, "enabled")
+	body["intervalSeconds"] = 120
+	updated := send(http.MethodPut, edit, 200)
+	if !updated.Enabled || updated.IntervalSeconds != 120 || string(updated.Config) != invalid {
+		t.Fatal("settings update did not preserve the saved probe")
+	}
+	body["enabled"] = false
+	body["config"] = json.RawMessage(invalid)
 	if send(http.MethodPut, edit, 200).Enabled {
 		t.Fatal("monitor is still enabled")
 	}
+	delete(body, "config")
+	body["timeoutSeconds"] = 10
+	updated = send(http.MethodPut, edit, 200)
+	if updated.Enabled || updated.TimeoutSeconds != 10 || string(updated.Config) != invalid {
+		t.Fatal("settings update did not preserve the paused probe")
+	}
 	body["enabled"] = true
 	send(http.MethodPut, edit, 422)
+	body["config"] = check.Config
+	if !send(http.MethodPut, edit, 200).Enabled {
+		t.Fatal("could not resume the repaired monitor")
+	}
 }

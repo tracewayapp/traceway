@@ -96,10 +96,11 @@ func validateCheckRequest(req *checkRequest, previous *models.SyntheticCheck) st
 			return "The check configuration is not valid JSON."
 		}
 		if _, message := synthetics.HTTPProbeHost(&cfg); message != "" {
-			// Pausing resubmits the saved config, which can predate Host validation.
-			pausing := previous != nil && previous.Enabled && req.Enabled != nil && !*req.Enabled
+			// A saved probe can predate Host validation. Allow settings edits
+			// and pausing, but require a valid Host to change or resume the probe.
+			resuming := previous != nil && !previous.Enabled && req.Enabled != nil && *req.Enabled
 			var saved models.HttpCheckConfig
-			if !pausing || json.Unmarshal(previous.Config, &saved) != nil || !reflect.DeepEqual(saved, cfg) {
+			if previous == nil || resuming || json.Unmarshal(previous.Config, &saved) != nil || !reflect.DeepEqual(saved, cfg) {
 				return message
 			}
 		}

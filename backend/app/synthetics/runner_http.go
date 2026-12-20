@@ -11,9 +11,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/netguard"
+	"golang.org/x/net/idna"
 )
 
 // maxProbeBodyBytes caps how much of the response body is read for
@@ -146,11 +148,31 @@ func HTTPProbeHost(cfg *models.HttpCheckConfig) (host, message string) {
 
 	host = strings.Trim(host, " \t")
 	u, err := url.Parse("http://" + host)
+	const invalid = "The Host header must contain a hostname or IP address and an optional port."
 	// net/url accepts quotes and angle brackets that make net/http send an empty Host.
-	if err != nil || u.Hostname() == "" || u.Host != host || strings.ContainsAny(host, `<>"`) {
-		return "", "The Host header must contain a hostname or IP address and an optional port."
+	if err != nil || u.Host != host || strings.ContainsAny(u.Hostname(), `<>"]`) {
+		return "", invalid
+	}
+	name, err := asciiHTTPHostname(u.Hostname())
+	if err != nil || name == "" {
+		return "", invalid
+	}
+	if name != u.Hostname() {
+		host = name
+		if port := u.Port(); port != "" {
+			host += ":" + port
+		}
 	}
 	return host, ""
+}
+
+// Use net/http's DNS lookup rules for both Host and redirect origins.
+// Unicode case folding can equate distinct domains such as σ.example and ς.example.
+func asciiHTTPHostname(host string) (string, error) {
+	if utf8.RuneCountInString(host) == len(host) {
+		return host, nil
+	}
+	return idna.Lookup.ToASCII(host)
 }
 
 func evaluateHttpAssertions(assertions *models.HttpAssertions, statusCode int, body []byte, latencyMs float64, tlsDaysRemaining int) []string {

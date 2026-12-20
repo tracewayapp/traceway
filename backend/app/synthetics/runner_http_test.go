@@ -35,6 +35,7 @@ func TestProbeHttpSendsConfiguredHostHeader(t *testing.T) {
 		{"padded with port", `"headers":{"hOsT":" status.example.com:8443\t"}`, "status.example.com:8443"},
 		{"auth wins", `"headers":{"Host":"default.example.com"},"auth":{"type":"header","headerName":"HOST","headerValue":" status.example.com "}`, "status.example.com"},
 		{"IPv6", `"headers":{"Host":"[2001:db8::1]:8080"}`, "[2001:db8::1]:8080"},
+		{"international name", `"headers":{"Host":"BÜCHER.example:8080"}`, "xn--bcher-kva.example:8080"},
 		{"no override", `"headers":{}`, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -67,6 +68,8 @@ func TestProbeHttpRejectsInvalidHost(t *testing.T) {
 	for _, settings := range []string{
 		`"headers":{"Host":" "}`,
 		`"headers":{"Host":"not a host"}`,
+		`"headers":{"Host":"bad.example]"}`,
+		`"headers":{"Host":"\u3000"}`,
 		`"headers":{"Host":"<status.example.com>"}`,
 		`"headers":{"Host":"\"status.example.com\""}`,
 		`"headers":{"Host":"status.example.com\r\n"}`,
@@ -113,6 +116,10 @@ func TestProbeHttpRedirectOrigins(t *testing.T) {
 	}{
 		{"http://origin.example:80", "http://ORIGIN.example/next", true},
 		{"https://origin.example", "https://origin.example:443/next", true},
+		{"https://bücher.example", "https://xn--bcher-kva.example/next", true},
+		{"https://σ.example", "https://ς.example/next", false},
+		{"http://[2001:DB8::1]", "http://[2001:db8:0::1]:80/next", true},
+		{"http://[fe80::1%25eth0]", "http://[fe80::1%25ETH0]/next", false},
 		{"http://origin.example:8080", "http://origin.example/next", false},
 		{"http://origin.example:443", "https://origin.example/next", false},
 		{"http://origin.example", "http://other.example/next", false},

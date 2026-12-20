@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -19,19 +20,30 @@ type hostOverrideTransport struct {
 	host   string
 }
 
+func httpHostname(u *url.URL) string {
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.String()
+	}
+	if ascii, err := asciiHTTPHostname(host); err == nil {
+		return strings.ToLower(ascii)
+	}
+	return host
+}
+
 func httpAddress(u *url.URL) string {
-	if u.Port() != "" {
-		return u.Host
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
 	}
-	port := "80"
-	if u.Scheme == "https" {
-		port = "443"
-	}
-	return net.JoinHostPort(u.Hostname(), port)
+	return net.JoinHostPort(httpHostname(u), port)
 }
 
 func sameHTTPOrigin(a, b *url.URL) bool {
-	return a.Scheme == b.Scheme && (a.Host == b.Host || strings.EqualFold(httpAddress(a), httpAddress(b)))
+	return a.Scheme == b.Scheme && (a.Host == b.Host || httpAddress(a) == httpAddress(b))
 }
 
 func (t hostOverrideTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -70,7 +82,7 @@ func (t hostOverrideTransport) RoundTrip(req *http.Request) (*http.Response, err
 	proxyTLS := transport.TLSClientConfig
 	if proxy.Scheme == "https" && proxyTLS != nil {
 		// The CONNECT request below speaks HTTP/1.1 to the proxy.
-		proxyTLS.ServerName = proxy.Hostname()
+		proxyTLS.ServerName = httpHostname(proxy)
 		proxyTLS.NextProtos = []string{"http/1.1"}
 	}
 	transport.DialContext = func(_ context.Context, _, addr string) (net.Conn, error) {

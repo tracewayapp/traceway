@@ -356,7 +356,7 @@ SYNTHETICS_RUNNER_SECRET=               # shared runner credential; required for
 
 When private targets are allowed (the default), HTTP probes honor the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables, so monitors work on instances that can only reach the internet through an egress proxy. With `SYNTHETICS_ALLOW_PRIVATE_TARGETS=false` the proxy is deliberately ignored: the private-address guard vets the exact address being dialed, and a proxy tunnel would blind it. On Traceway Cloud, monitors can only target public addresses; the guard is always on there.
 
-For an `http://` URL with a different `Host` header, an HTTP or HTTPS proxy must allow `CONNECT` to the URL's host and port. If the proxy refuses the tunnel, the run fails. This keeps the probe from checking a different server by mistake.
+For an `http://` URL with a different `Host` header, an HTTP or HTTPS proxy must allow `CONNECT` to the URL's host and port. If the proxy refuses the tunnel, the run fails. This keeps the probe from checking a different server by mistake. **Skip TLS verification** also applies to the certificate of an HTTPS proxy.
 
 Run results follow the telemetry retention of your deployment (the SQLite/DuckDB retention worker, or a 90-day TTL on ClickHouse).
 

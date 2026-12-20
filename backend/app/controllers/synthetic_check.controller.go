@@ -95,12 +95,12 @@ func validateCheckRequest(req *checkRequest, previous *models.SyntheticCheck) st
 		if err := json.Unmarshal(req.Config, &cfg); err != nil {
 			return "The check configuration is not valid JSON."
 		}
-		if _, err := synthetics.HTTPProbeHost(&cfg); err != nil {
+		if _, message := synthetics.HTTPProbeHost(&cfg); message != "" {
 			// Pausing resubmits the saved config, which can predate Host validation.
 			pausing := previous != nil && previous.Enabled && req.Enabled != nil && !*req.Enabled
 			var saved models.HttpCheckConfig
 			if !pausing || json.Unmarshal(previous.Config, &saved) != nil || !reflect.DeepEqual(saved, cfg) {
-				return err.Error()
+				return message
 			}
 		}
 		return validateHttpCheckConfig(&cfg)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -84,15 +83,13 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 	}
 	client := &http.Client{Transport: transport}
 	if req.Header["Host"] != nil {
-		host, err := HTTPProbeHost(&cfg)
-		if err != nil {
-			outcome.ErrorMsg = err.Error()
+		host, message := HTTPProbeHost(&cfg)
+		if message != "" {
+			outcome.ErrorMsg = message
 			return outcome
 		}
 		req.Header.Del("Host")
-		if host != req.URL.Host {
-			client.Transport = hostOverrideTransport{transport, req.URL, host}
-		}
+		client.Transport = hostOverrideTransport{transport, req.URL, host}
 	}
 	if !cfg.FollowRedirects {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -129,15 +126,14 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 }
 
 // HTTPProbeHost validates the override both on save and for existing monitors.
-func HTTPProbeHost(cfg *models.HttpCheckConfig) (string, error) {
-	var host string
+func HTTPProbeHost(cfg *models.HttpCheckConfig) (host, message string) {
 	var found bool
 	for name, value := range cfg.Headers {
 		if http.CanonicalHeaderKey(name) != "Host" {
 			continue
 		}
 		if found {
-			return "", errors.New("Specify Host only once in the request headers.")
+			return "", "Specify Host only once in the request headers."
 		}
 		host, found = value, true
 	}
@@ -145,16 +141,16 @@ func HTTPProbeHost(cfg *models.HttpCheckConfig) (string, error) {
 		host, found = cfg.Auth.HeaderValue, true
 	}
 	if !found {
-		return "", nil
+		return "", ""
 	}
 
 	host = strings.Trim(host, " \t")
 	u, err := url.Parse("http://" + host)
 	// net/url accepts quotes and angle brackets that make net/http send an empty Host.
 	if err != nil || u.Hostname() == "" || u.Host != host || strings.ContainsAny(host, `<>"`) {
-		return "", errors.New("The Host header must contain a hostname or IP address and an optional port.")
+		return "", "The Host header must contain a hostname or IP address and an optional port."
 	}
-	return host, nil
+	return host, ""
 }
 
 func evaluateHttpAssertions(assertions *models.HttpAssertions, statusCode int, body []byte, latencyMs float64, tlsDaysRemaining int) []string {

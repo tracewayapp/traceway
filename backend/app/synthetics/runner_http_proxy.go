@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 type hostOverrideTransport struct {
@@ -18,8 +19,23 @@ type hostOverrideTransport struct {
 	host   string
 }
 
+func httpAddress(u *url.URL) string {
+	if u.Port() != "" {
+		return u.Host
+	}
+	port := "80"
+	if u.Scheme == "https" {
+		port = "443"
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
+func sameHTTPOrigin(a, b *url.URL) bool {
+	return a.Scheme == b.Scheme && (a.Host == b.Host || strings.EqualFold(httpAddress(a), httpAddress(b)))
+}
+
 func (t hostOverrideTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != t.origin.Scheme || req.URL.Host != t.origin.Host {
+	if req.URL.Host == t.host || !sameHTTPOrigin(req.URL, t.origin) {
 		return t.Transport.RoundTrip(req)
 	}
 	// net/http writes Host from Request.Host. Set it on this hop only so
@@ -32,7 +48,7 @@ func (t hostOverrideTransport) RoundTrip(req *http.Request) (*http.Response, err
 	proxy, err := t.Proxy(req)
 	if err != nil {
 		if req.Body != nil {
-			req.Body.Close()
+			_ = req.Body.Close()
 		}
 		return nil, err
 	}
@@ -51,31 +67,32 @@ func (t hostOverrideTransport) RoundTrip(req *http.Request) (*http.Response, err
 		auth = "Basic " + base64.StdEncoding.EncodeToString([]byte(proxy.User.Username()+":"+password))
 	}
 	transport.Proxy = nil
+	proxyTLS := transport.TLSClientConfig
+	if proxy.Scheme == "https" && proxyTLS != nil {
+		// The CONNECT request below speaks HTTP/1.1 to the proxy.
+		proxyTLS.ServerName = proxy.Hostname()
+		proxyTLS.NextProtos = []string{"http/1.1"}
+	}
 	transport.DialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
 		// The transport detaches its dial context from the probe's deadline.
-		return dialProbeTunnel(req.Context(), proxy, addr, auth)
+		return dialProbeTunnel(req.Context(), proxy, addr, auth, proxyTLS)
 	}
 	return transport.RoundTrip(req)
 }
 
-func dialProbeTunnel(ctx context.Context, proxy *url.URL, target, auth string) (net.Conn, error) {
+func dialProbeTunnel(ctx context.Context, proxy *url.URL, target, auth string, proxyTLS *tls.Config) (net.Conn, error) {
 	dial := (&net.Dialer{}).DialContext
-	defaultPort := "80"
 	if proxy.Scheme == "https" {
-		dial = (&tls.Dialer{}).DialContext
-		defaultPort = "443"
+		dial = (&tls.Dialer{Config: proxyTLS}).DialContext
 	} else if proxy.Scheme != "http" {
 		return nil, fmt.Errorf("unsupported proxy scheme %q for a custom Host header", proxy.Scheme)
 	}
-	addr := proxy.Host
-	if proxy.Port() == "" {
-		addr = net.JoinHostPort(proxy.Hostname(), defaultPort)
-	}
-	conn, err := dial(ctx, "tcp", addr)
+	conn, err := dial(ctx, "tcp", httpAddress(proxy))
 	if err != nil {
 		return nil, fmt.Errorf("dial proxy: %w", err)
 	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	closeConn := func() { _ = conn.Close() }
+	stop := context.AfterFunc(ctx, closeConn)
 	defer stop()
 
 	connect := &http.Request{Method: http.MethodConnect, URL: &url.URL{Host: target}}
@@ -83,16 +100,16 @@ func dialProbeTunnel(ctx context.Context, proxy *url.URL, target, auth string) (
 		connect.Header = http.Header{"Proxy-Authorization": {auth}}
 	}
 	if err := connect.Write(conn); err != nil {
-		conn.Close()
+		closeConn()
 		return nil, fmt.Errorf("send proxy CONNECT: %w", err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(conn, 64<<10)), connect)
 	if err != nil {
-		conn.Close()
+		closeConn()
 		return nil, fmt.Errorf("read proxy CONNECT response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		conn.Close()
+		closeConn()
 		return nil, fmt.Errorf("proxy rejected CONNECT to %s for the custom Host header (HTTP %d)", target, resp.StatusCode)
 	}
 	return conn, nil

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -102,6 +103,25 @@ func TestProbeHttpHostOnRedirects(t *testing.T) {
 	outcome := runHTTPProbe(t, server.URL, `"headers":{"Host":"status.example.com"}`)
 	if outcome.StatusCode != http.StatusNoContent {
 		t.Fatalf("did not reach the other server: %+v", outcome)
+	}
+}
+
+func TestProbeHttpRedirectOrigins(t *testing.T) {
+	for _, test := range []struct {
+		from, to string
+		same     bool
+	}{
+		{"http://origin.example:80", "http://ORIGIN.example/next", true},
+		{"https://origin.example", "https://origin.example:443/next", true},
+		{"http://origin.example:8080", "http://origin.example/next", false},
+		{"http://origin.example:443", "https://origin.example/next", false},
+		{"http://origin.example", "http://other.example/next", false},
+	} {
+		from, _ := url.Parse(test.from)
+		to, _ := url.Parse(test.to)
+		if sameHTTPOrigin(from, to) != test.same {
+			t.Errorf("%s to %s: want same origin = %v", test.from, test.to, test.same)
+		}
 	}
 }
 

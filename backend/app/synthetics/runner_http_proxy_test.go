@@ -2,7 +2,10 @@ package synthetics
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +13,13 @@ import (
 	"testing"
 	"time"
 )
+
+func closeProxyTestResource(t *testing.T, resource io.Closer) {
+	t.Helper()
+	if err := resource.Close(); err != nil {
+		t.Error(err)
+	}
+}
 
 func TestHTTPProbeProxyKeepsURLDestination(t *testing.T) {
 	const target = "origin.example:8080"
@@ -28,19 +38,27 @@ func TestHTTPProbeProxyKeepsURLDestination(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		fmt.Fprint(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		defer closeProxyTestResource(t, conn)
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := fmt.Fprint(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			t.Error(err)
+			return
+		}
 		inner, err := http.ReadRequest(buf.Reader)
 		if err != nil {
 			t.Error(err)
 			return
 		}
-		defer inner.Body.Close()
+		defer closeProxyTestResource(t, inner.Body)
 		if inner.Host != host || inner.RequestURI != "/health?ready=1" || inner.Header.Get("Authorization") != "Bearer monitor" || inner.Header.Get("Proxy-Authorization") != "" {
 			t.Errorf("incorrect request inside tunnel: %+v", inner)
 		}
-		fmt.Fprint(conn, "HTTP/1.1 204 No Content\r\n\r\n")
+		if _, err := fmt.Fprint(conn, "HTTP/1.1 204 No Content\r\n\r\n"); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer proxy.Close()
 
@@ -61,21 +79,24 @@ func TestHTTPProbeProxyKeepsURLDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer closeProxyTestResource(t, resp.Body)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Errorf("status = %d, want 204", resp.StatusCode)
 	}
 }
 
-func TestHTTPProbeProxyRefusal(t *testing.T) {
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestHTTPProbeHTTPSProxy(t *testing.T) {
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS.ServerName != "localhost" {
+			t.Errorf("proxy TLS server name = %q", r.TLS.ServerName)
+		}
 		if r.Method != http.MethodConnect || r.RequestURI != "origin.example:80" {
 			t.Errorf("proxy got %s %s", r.Method, r.RequestURI)
 		}
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer proxy.Close()
-	p, err := url.Parse(proxy.URL)
+	p, err := url.Parse(strings.Replace(proxy.URL, "127.0.0.1", "localhost", 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,10 +104,24 @@ func TestHTTPProbeProxyRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport := &http.Transport{Proxy: http.ProxyURL(p), DisableKeepAlives: true}
-	client := &http.Client{Transport: hostOverrideTransport{transport, req.URL, "status.example.com"}, Timeout: 5 * time.Second}
-	if _, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "403") {
-		t.Fatalf("got %v, want the proxy refusal", err)
+	for _, skip := range []bool{false, true} {
+		transport := &http.Transport{
+			Proxy:             http.ProxyURL(p),
+			DisableKeepAlives: true,
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: skip},
+		}
+		client := &http.Client{Transport: hostOverrideTransport{transport, req.URL, "status.example.com"}, Timeout: 5 * time.Second}
+		resp, err := client.Do(req)
+		if resp != nil {
+			closeProxyTestResource(t, resp.Body)
+		}
+		var certErr *tls.CertificateVerificationError
+		if !skip && !errors.As(err, &certErr) {
+			t.Fatalf("got %v, want the proxy certificate rejection", err)
+		}
+		if skip && (err == nil || !strings.Contains(err.Error(), "403")) {
+			t.Fatalf("got %v, want the proxy's CONNECT refusal", err)
+		}
 	}
 }
 
@@ -106,8 +141,8 @@ func TestHTTPProbeCancelsStalledTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if conn, err := dialProbeTunnel(ctx, p, "origin.example:80", ""); err == nil {
-		conn.Close()
+	if conn, err := dialProbeTunnel(ctx, p, "origin.example:80", "", nil); err == nil {
+		closeProxyTestResource(t, conn)
 		t.Fatal("canceled CONNECT succeeded")
 	}
 }

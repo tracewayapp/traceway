@@ -34,7 +34,7 @@
 		attributes?: AttributeConfig;
 		onApply: (next: FilterApply) => void;
 		disabled?: boolean;
-		// Контекст поисковой строки для скринридеров.
+		// Describe the scope of the search to screen readers.
 		noun?: string;
 		rangeLabel?: string;
 		// Chart, saved filters: page tools at the right end of the pill row.
@@ -104,8 +104,8 @@
 
 	let initialized: string | null = null;
 	let lastSelection = '';
-	// Открытая ссылка важнее браузерной памяти. После загрузки учитываем и фильтры,
-	// применённые с самой строки результата или из Saved filters.
+	// An explicit URL takes precedence over local history. After initialization, also
+	// remember filters applied from a result row or the Saved filters menu.
 	$effect(() => {
 		if (!scope || disabled) return;
 		const signature = JSON.stringify(chips);

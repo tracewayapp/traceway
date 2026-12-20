@@ -1,4 +1,4 @@
-// Подсказки по тому же срезу данных, что и таблица, до её пагинации.
+// Use the entire filtered result set for suggestions, including rows beyond the current page.
 package shared
 
 import (
@@ -31,8 +31,8 @@ const (
 
 var ErrSuggestion = errors.New("invalid suggestion target")
 
-// Имена колонок берём только из схемы. Ключи атрибутов могут содержать точки,
-// кавычки и скобки и передаются как параметры, без интерпретации как JSONPath.
+// Only schema-defined column names may appear in SQL. Bind attribute keys as literal
+// parameters so dots, quotes and brackets never become JSONPath syntax.
 func (s FilterSuggestion) Query(source SuggestionSource, dialect SuggestionDialect, from string, args []any) (string, []any, error) {
 	columns := []string{"attributes"}
 	prefixes := []string{""}

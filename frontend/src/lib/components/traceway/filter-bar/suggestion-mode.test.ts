@@ -1,4 +1,4 @@
-// Независимость источников подсказок, настройки проекта и переход с прежнего общего режима.
+// Cover independent sources, project preferences and migration from the shared setting.
 import { expect, it } from 'vitest';
 import {
 	attributesId,

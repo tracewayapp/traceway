@@ -1,4 +1,4 @@
-// Проверяем перенос запроса между чипами, текстом, URL-состоянием страницы и памятью браузера.
+// Check that queries survive round trips through chips, raw text, page state and browser storage.
 import { it, expect, afterEach } from 'vitest';
 import { keyOperatorOptions, operatorFlags } from '$lib/utils/attribute-filters';
 import { comparison } from './fields';

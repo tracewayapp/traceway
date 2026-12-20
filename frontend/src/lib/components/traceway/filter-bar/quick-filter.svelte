@@ -1,4 +1,19 @@
-<!-- Единая строка. Пока пользователь редактирует чип, применённый запрос остаётся прежним. -->
+<!--
+	QuickFilter lets people build one query from free text, built-in fields and attributes
+	without leaving the keyboard. Chips and raw text are two ways to edit that same query.
+	Keep the draft local until the user confirms a value or submits the full expression.
+	A matching suggestion alone must never turn free text into a field filter.
+
+	Order carries meaning. When editing a chip, scope suggestions to the chips on its left.
+	Changing its value or operator invalidates the filters to its right. Removing a chip
+	only relaxes the query, so keep its neighbours. Cancelling or confirming an unchanged
+	value must leave the entire applied query intact.
+
+	Pages supply the schema and suggestion sources. Convert chips to page parameters
+	through asQuery before applying them. FilterBar owns restoration and preferences.
+	Suggestion modes control lookups only, so a pasted ID still works with lookups off.
+	Changing the operator should preserve the current options and keyboard selection.
+-->
 <script lang="ts">
 	import { tick, untrack, type Snippet } from 'svelte';
 	import {
@@ -119,7 +134,7 @@
 	let options = $state<Record<string, FilterOption[]>>({});
 	const optionsOpen = $derived(opened && !raw && !disabled);
 	const reachedThreshold = $derived(canSuggest('search', remoteQuery));
-	// Справочники дашборда загружаются целиком. За одно открытие запрашиваем каждый не более раза.
+	// Dashboard option lists load in full. Fetch each at most once while the panel stays open.
 	$effect(() => {
 		if (!optionsOpen) return;
 		const requested: string[] = [];
@@ -136,7 +151,7 @@
 						if (current) options[f.key] = items;
 					})
 					.catch(() => {
-						// При сбое доступны ручной ввод и ранее загруженные варианты.
+						// Keep manual entry and previously loaded options available if a request fails.
 					});
 			}
 		});
@@ -432,7 +447,7 @@
 	}
 	function setOperator(op: FilterOperator) {
 		if (!selected || !operators?.some((o) => o.value === op)) return;
-		// Меняется только сравнение. Ключ, список значений и текущая позиция остаются теми же.
+		// Keep the field, suggestions and keyboard selection stable when only the comparison changes.
 		selected.op = selected.kind === 'field' && op === '=' ? undefined : op;
 		if (isExistenceOperator(op)) active = -1;
 		error = '';

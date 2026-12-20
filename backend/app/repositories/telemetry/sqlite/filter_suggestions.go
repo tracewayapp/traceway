@@ -1,6 +1,6 @@
 //go:build !telemetry_ch && !telemetry_duckdb
 
-// Применяем те же предикаты, что при поиске записей в SQLite.
+// Keep suggestions within the same predicates used by the SQLite row query.
 package sqlite
 
 import (

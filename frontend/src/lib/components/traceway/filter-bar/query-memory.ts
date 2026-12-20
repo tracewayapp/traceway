@@ -1,4 +1,4 @@
-// Локальная история из одного применённого запроса на пользователя, проект и экран.
+// Remember only the last applied query for each user, project and page.
 import type { Chip } from './query';
 
 export function queryKey(

@@ -1,4 +1,4 @@
-// Проверяем область видимости подсказок и совпадение с условиями поиска.
+// Suggestions must respect project boundaries and the filters applied to the table.
 package telemetry
 
 import (

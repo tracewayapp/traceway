@@ -1,4 +1,4 @@
-// Порядок чипов хранится отдельно от параметров запросов отдельных экранов.
+// Page-specific query parameters lose the order in which the user added filters. Keep that order separately.
 import * as m from '$lib/paraglide/messages';
 import { filterOperator, type FilterOperator } from '$lib/utils/attribute-filters';
 import {

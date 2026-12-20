@@ -27,7 +27,7 @@ type FieldBase = {
 	comparison?: { key: string; operators: readonly OperatorOption[] };
 	key: string;
 	label: string;
-	// Подсказка при вводе значения.
+	// Help text shown while entering a value.
 	hint?: string;
 	mono?: boolean;
 };
@@ -43,9 +43,9 @@ export type SelectField = FieldBase & {
 	inSearch?: boolean;
 	// The unset value still narrows the list (On-call shows active pages), so a pill names it.
 	narrowsByDefault?: boolean;
-	// Значения для текущего периода, например релизы и инстансы на дашборде.
+	// Options scoped to the current time range, such as dashboard releases and instances.
 	loadOptions?: () => Promise<FilterOption[]>;
-	// Разрешает разобрать значение вне текущего списка вариантов.
+	// Allow a query to specify a value missing from the current options.
 	searchable?: boolean;
 };
 
@@ -94,7 +94,7 @@ export type AttributeSuggestions = (
 export type AttributeConfig = {
 	filters: readonly AttributeFilter[];
 	operators: readonly OperatorOption[];
-	// Как интерпретируются атрибуты на этом экране.
+	// Explain how this page interprets attributes.
 	hint?: string;
 	keyPlaceholder?: string;
 	valuePlaceholder?: string;

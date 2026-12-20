@@ -9,7 +9,7 @@ import {
 } from '$lib/utils/attribute-filters';
 import type { AttributeConfig } from './fields';
 
-// Ограничения экрана при разборе атрибута из чипа или текста.
+// Apply the same page-specific attribute rules to chips and raw queries.
 export type AttributeRules = {
 	operators: readonly OperatorOption[];
 	hint?: string;

@@ -1,4 +1,4 @@
-// Операторы обычных полей. Пользовательский ввод в SQL попадает только через параметры.
+// Built-in field operators use bound parameters for all user-supplied values.
 package shared
 
 type FieldOperator string
@@ -33,7 +33,7 @@ func (op FieldOperator) Compare(equality, substring string) string {
 	return "1 = 0"
 }
 
-// SQLite и DuckDB используют именованные параметры, ClickHouse — позиционные.
+// SQLite and DuckDB use named parameters. ClickHouse uses positional parameters.
 func (op FieldOperator) LogText(column, param string) string {
 	contains := "INSTR(LOWER(" + column + "), LOWER(" + param + ")) > 0"
 	if param == "?" {

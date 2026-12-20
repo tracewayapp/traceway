@@ -1,4 +1,4 @@
-// Режимы серверных подсказок хранятся на пользователя и проект. Значения фильтров сюда не попадают.
+// Store suggestion preferences per user and project. Filter values belong in query history.
 import type { FilterField } from './fields';
 
 export type SuggestionMode = 'always' | 'search' | 'off';
@@ -11,7 +11,7 @@ export function suggestionKey(user: number | undefined, project: string | null) 
 		: null;
 }
 
-// В Logs поле serviceName имеет псевдоним service, в Spans это уже имя поля.
+// Logs aliases serviceName to service, which is the field name in Spans. Both share one preference.
 export function suggestionId(field: FilterField) {
 	return field.alias ?? field.key;
 }
@@ -38,7 +38,7 @@ export function readSuggestionModes(key: string | null): SuggestionModes {
 	try {
 		const raw = localStorage.getItem(key);
 		if (!raw || raw === 'recommended') return {};
-		// Ранее один режим применялся ко всем источникам, включая поля дашборда.
+		// Earlier versions used a single mode for all sources, including dashboard fields.
 		if (isMode(raw)) {
 			const ids = [
 				'service',
@@ -58,7 +58,7 @@ export function readSuggestionModes(key: string | null): SuggestionModes {
 			return Object.fromEntries(Object.entries(stored).filter(([, value]) => isMode(value)));
 		}
 	} catch {
-		// Браузер может запрещать localStorage.
+		// Storage may be unavailable under the browser's privacy settings.
 	}
 	return {};
 }
@@ -70,6 +70,6 @@ export function saveSuggestionModes(key: string | null, modes: SuggestionModes) 
 		if (custom.length) localStorage.setItem(key, JSON.stringify(Object.fromEntries(custom)));
 		else localStorage.removeItem(key);
 	} catch {
-		// В приватном окне выбор действует, пока открыт экран.
+		// If storage is blocked, the choice still applies while this page is open.
 	}
 }

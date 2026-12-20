@@ -1,4 +1,4 @@
-<!-- Личные настройки серверных подсказок. Одинаковые поля на разных экранах проекта используют один режим. -->
+<!-- The same field shares a suggestion preference across pages in the current project. -->
 <script lang="ts">
 	import { Info, SlidersHorizontal } from '@lucide/svelte';
 	import * as Popover from '$lib/components/ui/popover';

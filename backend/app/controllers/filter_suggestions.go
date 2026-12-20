@@ -1,4 +1,4 @@
-// Подсказки доступны через те же авторизованные запросы, что и выборки таблиц.
+// Use the same authorization checks for suggestions and table rows.
 package controllers
 
 import (

@@ -1,6 +1,6 @@
 //go:build telemetry_duckdb
 
-// Применяем те же предикаты, что при поиске записей в DuckDB.
+// Keep suggestions within the same predicates used by the DuckDB row query.
 package duckdb
 
 import (

@@ -163,7 +163,7 @@
 	let filterBar = $state<ReturnType<typeof FilterBar>>();
 	const attributeRules = $derived(storedValueRules('userId', 'u_42', m.sessions_noun()));
 
-	// В строке можно сменить оператор перед применением атрибута из таблицы.
+	// Let the user change the operator before applying an attribute picked from a table row.
 	function filterByAttribute(key: string, value: string) {
 		filterBar?.openAttribute({ key, value, ...operatorFlags('=') });
 	}

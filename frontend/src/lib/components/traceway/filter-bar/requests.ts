@@ -1,4 +1,4 @@
-// Для подсказок таблица и проект остаются теми же, меняется только проекция ответа.
+// Use the table endpoint and project scope so suggestions follow the same access rules as rows.
 import { api } from '$lib/api';
 import { projectsState } from '$lib/state/projects.svelte';
 import type { Suggestions } from './query';

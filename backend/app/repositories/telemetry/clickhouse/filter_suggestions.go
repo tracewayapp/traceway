@@ -1,6 +1,6 @@
 //go:build telemetry_ch
 
-// Применяем те же предикаты, что при поиске записей в ClickHouse.
+// Keep suggestions within the same predicates used by the ClickHouse row query.
 package clickhouse
 
 import (

@@ -45,7 +45,7 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		req.Header.Set(name, value)
+		setProbeHeader(req, name, value)
 	}
 	if cfg.Body != "" && cfg.BodyContentType != "" && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", cfg.BodyContentType)
@@ -57,7 +57,7 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 		req.Header.Set("Authorization", "Bearer "+cfg.Auth.Token)
 	case "header":
 		if cfg.Auth.HeaderName != "" {
-			req.Header.Set(cfg.Auth.HeaderName, cfg.Auth.HeaderValue)
+			setProbeHeader(req, cfg.Auth.HeaderName, cfg.Auth.HeaderValue)
 		}
 	}
 	if req.Header.Get("User-Agent") == "" {
@@ -113,6 +113,15 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 
 	outcome.Status = models.CheckResultUp
 	return outcome
+}
+
+// net/http ignores a Host entry in req.Header; only req.Host is sent.
+func setProbeHeader(req *http.Request, name, value string) {
+	if http.CanonicalHeaderKey(name) == "Host" {
+		req.Host = value
+		return
+	}
+	req.Header.Set(name, value)
 }
 
 func evaluateHttpAssertions(assertions *models.HttpAssertions, statusCode int, body []byte, latencyMs float64, tlsDaysRemaining int) []string {

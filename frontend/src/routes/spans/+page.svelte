@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { fetchSuggestions } from '$lib/components/traceway/filter-bar/requests';
+	import type { Suggestions } from '$lib/components/traceway/filter-bar/query';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { onMount, onDestroy } from 'svelte';
 	import { browser } from '$app/environment';
@@ -18,6 +20,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import {
 		FilterBar,
+		comparison,
 		type FilterApply,
 		type FilterField,
 		describeTimeRange,
@@ -133,6 +136,8 @@
 		{
 			kind: 'select',
 			key: 'service',
+			comparison: comparison('serviceOp', true),
+			remote: true,
 			label: m.spans_filter_service(),
 			options: valueOptions(services),
 			searchable: true
@@ -140,12 +145,14 @@
 		{
 			kind: 'select',
 			key: 'kind',
+			comparison: comparison('kindOp'),
 			label: m.spans_filter_kind(),
 			options: SPAN_KIND_OPTIONS
 		},
 		{
 			kind: 'select',
 			key: 'status',
+			comparison: comparison('statusOp'),
 			label: m.spans_filter_status(),
 			options: SPAN_STATUS_OPTIONS
 		},
@@ -157,10 +164,18 @@
 			maxKey: 'maxMs',
 			unit: 'ms'
 		},
-		traceIdField('traceId', m.spans_filter_trace_id_hint())
+		{
+			...traceIdField('traceId', m.spans_filter_trace_id_hint()),
+			comparison: comparison('traceIdOp'),
+			remote: true
+		}
 	]);
 	const filterValues = $derived({
 		service: filters.service,
+		serviceOp: filters.serviceOp ?? '',
+		kindOp: filters.kindOp ?? '',
+		statusOp: filters.statusOp ?? '',
+		traceIdOp: filters.traceIdOp ?? '',
 		kind: filters.kind,
 		status: filters.status,
 		minMs: filters.minMs,
@@ -168,9 +183,13 @@
 		traceId: filters.traceId
 	});
 
-	function handleFilterApply(next: FilterApply) {
-		filters = {
+	function spanFilters(next: FilterApply): SpanSearchFilters {
+		return {
 			name: next.search,
+			serviceOp: next.values.service ? next.values.serviceOp || undefined : undefined,
+			kindOp: next.values.kind ? next.values.kindOp || undefined : undefined,
+			statusOp: next.values.status ? next.values.statusOp || undefined : undefined,
+			traceIdOp: next.values.traceId ? next.values.traceIdOp || undefined : undefined,
 			service: next.values.service ?? '',
 			kind: next.values.kind ?? '',
 			status: next.values.status ?? '',
@@ -179,6 +198,20 @@
 			traceId: next.values.traceId ?? '',
 			attributes: next.attributes
 		};
+	}
+	const suggest: Suggestions = (next, target, signal) =>
+		fetchSuggestions(
+			'/spans/search',
+			{
+				fromDate: getFromDateTimeUTC(),
+				toDate: getToDateTimeUTC(),
+				...spanSearchBody(spanFilters(next))
+			},
+			target,
+			signal
+		);
+	function handleFilterApply(next: FilterApply) {
+		filters = spanFilters(next);
 		applyFilters();
 	}
 
@@ -420,6 +453,7 @@
 	</PageHeader>
 
 	<FilterBar
+		{suggest}
 		search={filters.name}
 		searchPlaceholder={m.spans_search_placeholder()}
 		fields={filterFields}

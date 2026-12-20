@@ -75,6 +75,7 @@
 		{
 			kind: 'text',
 			key: 'tags',
+			examples: [...new Set(items.flatMap((item) => item.tags))],
 			label: m.monitors_pm_filter_tags(),
 			placeholder: m.monitors_pm_filter_tags_placeholder(),
 			hint: m.monitors_pm_filter_tags_hint()
@@ -110,6 +111,7 @@
 
 <div class="space-y-4">
 	<FilterBar
+		section="post-mortems"
 		search={searchQuery}
 		searchPlaceholder={m.monitors_pm_search_placeholder()}
 		fields={filterFields}

@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
+	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry/shared"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +32,7 @@ type EndpointSearchRequest struct {
 }
 
 type EndpointInstancesRequest struct {
+	Suggest          *shared.FilterSuggestion `json:"suggest,omitempty"`
 	FromDate         time.Time                `json:"fromDate"`
 	ToDate           time.Time                `json:"toDate"`
 	OrderBy          string                   `json:"orderBy"`
@@ -173,6 +176,12 @@ func (e endpointController) FindByEndpoint(c *gin.Context) {
 		filters = append(filters, telemetry.SessionAttributeFilter{Key: f.Key, Value: f.Value, Exclude: f.Exclude, Contains: f.Contains})
 	}
 
+	if request.Suggest != nil {
+		filterSuggestions(c, request.Suggest, request.FromDate, request.ToDate, func(ctx context.Context) ([]string, error) {
+			return telemetry.EndpointRepository.Suggest(ctx, projectId, endpoint, request.FromDate, request.ToDate, request.Search, filters, *request.Suggest)
+		})
+		return
+	}
 	spanCtx, span := traceway.StartSpan(c, "loading endpoint instances")
 	endpoints, total, err := telemetry.EndpointRepository.FindByEndpoint(spanCtx, projectId, endpoint, request.FromDate, request.ToDate, request.Pagination.Page, request.Pagination.PageSize, request.OrderBy, request.SortDirection, request.Search, filters)
 	span.End()

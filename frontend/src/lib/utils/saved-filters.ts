@@ -1,4 +1,9 @@
-import { filterOperator, operatorOption, parseAttributeFilter } from './attribute-filters';
+import {
+	readFieldOperator,
+	filterOperator,
+	operatorOption,
+	parseAttributeFilter
+} from './attribute-filters';
 import { parseLogAttributeFilter } from './log-filters';
 import { spanKindLabel, spanStatusLabel } from './span-fields';
 
@@ -26,6 +31,11 @@ export const SAVED_FILTER_PARAMS: Record<SavedFilterPage, readonly string[]> = {
 		'search',
 		'searchType',
 		'minSeverity',
+		'serviceOp',
+		'scopeOp',
+		'traceIdOp',
+		'spanIdOp',
+		'bodyOp',
 		'service',
 		'traceId',
 		'spanId',
@@ -39,6 +49,10 @@ export const SAVED_FILTER_PARAMS: Record<SavedFilterPage, readonly string[]> = {
 	spans: [
 		...TIME_PARAMS,
 		'name',
+		'serviceOp',
+		'kindOp',
+		'statusOp',
+		'traceIdOp',
 		'service',
 		'kind',
 		'status',
@@ -125,15 +139,33 @@ function describeLogsFilter(params: URLSearchParams): string[] {
 	const severity = params.get('minSeverity');
 	if (severity && severityLabels[severity]) parts.push(severityLabels[severity]);
 	const service = params.get('service');
-	if (service) parts.push(`service = ${service}`);
+	if (service)
+		parts.push(
+			'service ' + (readFieldOperator(params.get('serviceOp'), true) ?? '=') + ' ' + service
+		);
 	for (const raw of params.getAll('attr')) {
 		const f = parseLogAttributeFilter(raw);
 		if (!f) continue;
 		const op = operatorOption(filterOperator(f)).pill;
 		parts.push(f.exists ? `${f.key} ${op}` : `${f.key} ${op} ${f.value}`);
 	}
-	if (params.get('traceId')) parts.push('one trace');
-	if (params.get('body')) parts.push('exact message');
+	if (params.get('scopeName'))
+		parts.push(
+			'scope ' +
+				(readFieldOperator(params.get('scopeOp'), true) ?? '=') +
+				' ' +
+				params.get('scopeName')
+		);
+	if (params.get('spanId'))
+		parts.push(
+			'span ' + (readFieldOperator(params.get('spanIdOp')) ?? '=') + ' ' + params.get('spanId')
+		);
+	if (params.get('traceId'))
+		parts.push(
+			params.get('traceIdOp') === '!=' ? 'trace != ' + params.get('traceId') : 'one trace'
+		);
+	if (params.get('body'))
+		parts.push(params.get('bodyOp') === '!=' ? 'body != ' + params.get('body') : 'exact message');
 	const chart = params.get('chart');
 	if (chart) {
 		const key = chart.replace(/^(resource|scope|log)\./, '');
@@ -147,11 +179,21 @@ function describeSpansFilter(params: URLSearchParams): string[] {
 	const name = params.get('name');
 	if (name) parts.push(`"${name}"`);
 	const service = params.get('service');
-	if (service) parts.push(`service = ${service}`);
+	if (service)
+		parts.push(
+			'service ' + (readFieldOperator(params.get('serviceOp'), true) ?? '=') + ' ' + service
+		);
 	const kind = params.get('kind');
-	if (kind) parts.push(spanKindLabel(Number(kind)) || `kind ${kind}`);
+	if (kind)
+		parts.push(
+			(params.get('kindOp') === '!=' ? '!= ' : '') + (spanKindLabel(Number(kind)) || 'kind ' + kind)
+		);
 	const status = params.get('status');
-	if (status) parts.push(`status ${spanStatusLabel(Number(status)) || status}`);
+	if (status)
+		parts.push(
+			(params.get('statusOp') === '!=' ? 'status != ' : 'status ') +
+				(spanStatusLabel(Number(status)) || status)
+		);
 	const minMs = params.get('minMs');
 	const maxMs = params.get('maxMs');
 	if (minMs && maxMs) parts.push(`${minMs}–${maxMs} ms`);
@@ -163,7 +205,8 @@ function describeSpansFilter(params: URLSearchParams): string[] {
 		const op = operatorOption(filterOperator(f)).pill;
 		parts.push(f.exists ? `${f.key} ${op}` : `${f.key} ${op} ${f.value}`);
 	}
-	if (params.get('trace')) parts.push('one trace');
+	if (params.get('trace'))
+		parts.push(params.get('traceIdOp') === '!=' ? 'trace != ' + params.get('trace') : 'one trace');
 	const chart = params.get('chart');
 	const distribution = params.get('chartView') === 'distribution';
 	if (chart === 'none') parts.push('no chart');

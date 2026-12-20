@@ -304,6 +304,7 @@
 		{
 			kind: 'text',
 			key: 'userId',
+			examples: [...new Set(conversations.map((c) => c.userId).filter(Boolean))],
 			label: m.ai_filter_user(),
 			placeholder: 'u_42',
 			hint: m.ai_filter_user_hint()

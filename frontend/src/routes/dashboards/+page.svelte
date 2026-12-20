@@ -1196,6 +1196,7 @@
 
 	{#if !loading && dashboards.length > 0}
 		<FilterBar
+			section={activeTabId}
 			showSearch={false}
 			fields={scopeFields}
 			values={scopeValues}

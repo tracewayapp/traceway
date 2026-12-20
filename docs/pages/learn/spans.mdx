@@ -71,9 +71,7 @@ The **Spans** page searches every span of the project in a time range, the last 
 | **Key exists** | Spans that carry the attribute, whatever its value |
 | **Key does not exist** | Spans without the attribute |
 
-Each filter is a pill under the search bar, with exclusions in red. Click a pill's operator to switch it in place, its key or value to edit it, or its X to remove it. A search takes up to 10 attribute filters.
-
-<img src="/spans/spans-operators.png" alt="The operator menu of a filter pill: equals, not equals, contains, not contains, key exists and key does not exist" style={{ maxWidth: '340px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+Use the [filter bar](/learn/logs#searching-logs) to add a service, status, duration or attribute. For example, enter `duration:200..500` for 200–500 ms or `duration:200..` for a lower bound. Type `service!=payments` to exclude a service. Service also accepts `~=` and `!~=` for substring comparisons. Kind, status and trace ID support `=` and `!=`. Attribute suggestions reflect the chips to the left of the one being edited. Changing its value clears later chips. The × removes only that chip. A search takes up to 10 attribute filters.
 
 ### Charting durations
 

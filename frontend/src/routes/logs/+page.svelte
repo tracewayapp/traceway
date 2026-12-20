@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { fetchSuggestions } from '$lib/components/traceway/filter-bar/requests';
+	import type { Suggestions } from '$lib/components/traceway/filter-bar/query';
 	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { onMount, onDestroy, tick } from 'svelte';
@@ -17,7 +19,9 @@
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import {
 		FilterBar,
+		comparison,
 		type FilterApply,
+		type FilterValues,
 		type FilterField,
 		describeTimeRange,
 		attributeConfig,
@@ -34,7 +38,12 @@
 	import SavedFiltersMenu from '$lib/components/traceway/saved-filters-menu.svelte';
 	import ChartPanel, { type ChartSelection } from '$lib/components/value-chart/chart-panel.svelte';
 	import { Play } from '@lucide/svelte';
-	import { filterOperator, operatorFlags, type FilterOperator } from '$lib/utils/attribute-filters';
+	import {
+		readFieldOperator,
+		filterOperator,
+		operatorFlags,
+		type FilterOperator
+	} from '$lib/utils/attribute-filters';
 	import {
 		filtersEqual,
 		formatLogAttributeFilter,
@@ -228,6 +237,16 @@
 		expandedHeight = height;
 	}
 
+	function readOperators(params: URLSearchParams) {
+		return {
+			serviceOp: (params.get('service') && readFieldOperator(params.get('serviceOp'), true)) || '',
+			scopeOp: (params.get('scopeName') && readFieldOperator(params.get('scopeOp'), true)) || '',
+			traceIdOp: (params.get('traceId') && readFieldOperator(params.get('traceIdOp'))) || '',
+			spanIdOp: (params.get('spanId') && readFieldOperator(params.get('spanIdOp'))) || '',
+			bodyOp: (params.get('body') && readFieldOperator(params.get('bodyOp'))) || ''
+		};
+	}
+
 	function parseLogsUrlParams(search?: URLSearchParams) {
 		if (!browser && !search) {
 			return {
@@ -238,6 +257,7 @@
 				searchType: 'body',
 				minSeverity: 0,
 				serviceName: '',
+				operators: readOperators(new URLSearchParams()),
 				traceId: '',
 				spanId: '',
 				scopeName: '',
@@ -260,6 +280,7 @@
 			searchType: params.get('searchType') || 'body',
 			minSeverity: Number.isFinite(minSev) ? minSev : 0,
 			serviceName: params.get('service') || '',
+			operators: readOperators(params),
 			traceId: params.get('traceId') || '',
 			spanId: params.get('spanId') || '',
 			scopeName: params.get('scopeName') || '',
@@ -282,6 +303,7 @@
 	let searchType = $state(initialUrlParams.searchType);
 	let minSeverity = $state<number>(initialUrlParams.minSeverity);
 	let serviceName = $state(initialUrlParams.serviceName);
+	let fieldOps = $state(initialUrlParams.operators);
 	let traceIdFilter = $state(initialUrlParams.traceId);
 	let spanIdFilter = $state(initialUrlParams.spanId);
 	let scopeNameFilter = $state(initialUrlParams.scopeName);
@@ -329,14 +351,23 @@
 		{
 			kind: 'text',
 			key: 'serviceName',
+			comparison: comparison('serviceOp', true),
+			alias: 'service',
+			remote: true,
 			label: m.logs_search_type_service(),
 			placeholder: m.logs_filter_service_placeholder(),
 			hint: m.logs_filter_service_hint()
 		},
-		traceIdField('traceId', m.logs_filter_trace_hint()),
+		{
+			...traceIdField('traceId', m.logs_filter_trace_hint()),
+			comparison: comparison('traceIdOp'),
+			remote: true
+		},
 		{
 			kind: 'text',
 			key: 'spanId',
+			comparison: comparison('spanIdOp'),
+			remote: true,
 			label: m.logs_filter_span_id(),
 			placeholder: m.logs_filter_span_id_placeholder(),
 			mono: true
@@ -344,6 +375,9 @@
 		{
 			kind: 'text',
 			key: 'scopeName',
+			comparison: comparison('scopeOp', true),
+			alias: 'scope',
+			remote: true,
 			label: m.logs_filter_scope(),
 			placeholder: m.logs_filter_scope_placeholder(),
 			hint: m.logs_filter_scope_hint()
@@ -351,6 +385,7 @@
 		{
 			kind: 'text',
 			key: 'body',
+			comparison: comparison('bodyOp'),
 			label: m.logs_filter_exact_message(),
 			placeholder: m.logs_filter_exact_message_placeholder(),
 			multiline: true,
@@ -359,6 +394,7 @@
 	]);
 
 	const filterValues = $derived({
+		...fieldOps,
 		searchType,
 		minSeverity: String(minSeverity),
 		serviceName,
@@ -368,10 +404,47 @@
 		body: bodyFilter
 	});
 
+	function logOperators(values: FilterValues) {
+		return {
+			serviceOp: values.serviceName.trim() ? values.serviceOp || '' : '',
+			scopeOp: values.scopeName.trim() ? values.scopeOp || '' : '',
+			traceIdOp: values.traceId.trim() ? values.traceIdOp || '' : '',
+			spanIdOp: values.spanId.trim() ? values.spanIdOp || '' : '',
+			bodyOp: values.body.trim() ? values.bodyOp || '' : ''
+		};
+	}
+
+	function logSelection(search: string, values: FilterValues, attributes: LogAttributeFilter[]) {
+		return {
+			...logOperators(values),
+			search: search.trim(),
+			searchType: values.searchType,
+			minSeverity: Number(values.minSeverity),
+			serviceName: values.serviceName.trim(),
+			traceId: values.traceId.trim(),
+			spanId: values.spanId.trim(),
+			scopeName: values.scopeName.trim(),
+			body: values.body,
+			attributeFilters: attributes
+		};
+	}
+
+	const suggest: Suggestions = (next, target, signal) =>
+		fetchSuggestions(
+			'/logs',
+			{
+				fromDate: getFromDateTimeUTC(),
+				toDate: getToDateTimeUTC(),
+				...logSelection(next.search, next.values, next.attributes.flatMap(fromFlatLogFilter))
+			},
+			target,
+			signal
+		);
 	function handleFilterApply(next: FilterApply) {
 		searchQuery = next.search;
 		searchType = next.values.searchType || 'body';
 		minSeverity = Number(next.values.minSeverity) || 0;
+		fieldOps = logOperators(next.values);
 		serviceName = next.values.serviceName ?? '';
 		traceIdFilter = next.values.traceId ?? '';
 		spanIdFilter = next.values.spanId ?? '';
@@ -473,7 +546,14 @@
 	// attribute filters.
 	type MetaFilterField = 'body' | 'traceId' | 'spanId' | 'scopeName';
 
+	const metaOps = {
+		scopeName: 'scopeOp',
+		body: 'bodyOp',
+		traceId: 'traceIdOp',
+		spanId: 'spanIdOp'
+	} as const;
 	function isMetaFilterActive(field: MetaFilterField, value: string): boolean {
+		if (fieldOps[metaOps[field]]) return false;
 		switch (field) {
 			case 'body':
 				return bodyFilter === value;
@@ -488,6 +568,7 @@
 
 	function toggleMetaFilter(field: MetaFilterField, value: string) {
 		const active = isMetaFilterActive(field, value);
+		fieldOps[metaOps[field]] = '';
 		switch (field) {
 			case 'body':
 				bodyFilter = active ? '' : value;
@@ -532,6 +613,11 @@
 			searchType: searchType !== 'body' ? searchType : null,
 			minSeverity: minSeverity > 0 ? String(minSeverity) : null,
 			service: serviceName.trim() || null,
+			serviceOp: fieldOps.serviceOp || null,
+			scopeOp: fieldOps.scopeOp || null,
+			traceIdOp: fieldOps.traceIdOp || null,
+			spanIdOp: fieldOps.spanIdOp || null,
+			bodyOp: fieldOps.bodyOp || null,
 			traceId: traceIdFilter.trim() || null,
 			spanId: spanIdFilter.trim() || null,
 			scopeName: scopeNameFilter.trim() || null,
@@ -555,17 +641,7 @@
 	}
 
 	function currentFilterBody() {
-		return {
-			search: searchQuery.trim(),
-			searchType,
-			minSeverity,
-			serviceName: serviceName.trim(),
-			traceId: traceIdFilter.trim(),
-			spanId: spanIdFilter.trim(),
-			scopeName: scopeNameFilter.trim(),
-			body: bodyFilter,
-			attributeFilters
-		};
+		return logSelection(searchQuery, filterValues, attributeFilters);
 	}
 
 	async function loadData(pushToHistory = true) {
@@ -871,6 +947,7 @@
 		searchType = urlParams.searchType;
 		minSeverity = urlParams.minSeverity;
 		serviceName = urlParams.serviceName;
+		fieldOps = urlParams.operators;
 		traceIdFilter = urlParams.traceId;
 		spanIdFilter = urlParams.spanId;
 		scopeNameFilter = urlParams.scopeName;
@@ -944,6 +1021,7 @@
 	</PageHeader>
 
 	<FilterBar
+		{suggest}
 		search={searchQuery}
 		searchPlaceholder={m.logs_search_placeholder()}
 		fields={filterFields}

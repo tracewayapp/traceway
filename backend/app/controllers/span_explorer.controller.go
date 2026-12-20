@@ -39,6 +39,10 @@ type SpanAttributeFilterRequest struct {
 
 // SpanFilterRequest is the selection the span search and its charts share.
 type SpanFilterRequest struct {
+	ServiceOp        shared.FieldOperator         `json:"serviceOp"`
+	KindOp           shared.FieldOperator         `json:"kindOp"`
+	StatusOp         shared.FieldOperator         `json:"statusOp"`
+	TraceIdOp        shared.FieldOperator         `json:"traceIdOp"`
 	FromDate         time.Time                    `json:"fromDate"`
 	ToDate           time.Time                    `json:"toDate"`
 	ServiceName      string                       `json:"serviceName"`
@@ -52,6 +56,7 @@ type SpanFilterRequest struct {
 }
 
 type SpanSearchRequest struct {
+	Suggest *shared.FilterSuggestion `json:"suggest,omitempty"`
 	SpanFilterRequest
 	OrderBy    string           `json:"orderBy"`
 	Pagination PaginationParams `json:"pagination"`
@@ -117,10 +122,20 @@ func spanAttributeKeyProblem(key string) string {
 }
 
 func (s spanExplorerController) searchParams(request SpanFilterRequest) (shared.OtelSpanSearch, string) {
-	search := shared.OtelSpanSearch{From: request.FromDate, To: request.ToDate, Service: request.ServiceName,
+	search := shared.OtelSpanSearch{
+		ServiceOp: request.ServiceOp,
+		KindOp:    request.KindOp,
+		StatusOp:  request.StatusOp,
+		TraceIdOp: request.TraceIdOp,
+		From:      request.FromDate, To: request.ToDate, Service: request.ServiceName,
 		Name: request.Name, TraceId: shared.NormalizeTraceId(request.TraceId), Kind: request.Kind, Status: request.Status,
 		MinDuration: time.Duration(request.MinDurationMs * float64(time.Millisecond)), MaxDuration: time.Duration(request.MaxDurationMs * float64(time.Millisecond))}
 	switch {
+	case !request.ServiceOp.Valid(request.ServiceName != "", true) ||
+		!request.KindOp.Valid(request.Kind != nil, false) ||
+		!request.StatusOp.Valid(request.Status != nil, false) ||
+		!request.TraceIdOp.Valid(request.TraceId != "", false):
+		return search, "Invalid span field operator."
 	case request.FromDate.IsZero() || request.ToDate.IsZero():
 		return search, "A time range is required."
 	case request.ToDate.Before(request.FromDate):
@@ -195,6 +210,12 @@ func (s spanExplorerController) Search(c *gin.Context) {
 		return
 	}
 	search.ProjectId = projectId
+	if request.Suggest != nil {
+		filterSuggestions(c, request.Suggest, request.FromDate, request.ToDate, func(ctx context.Context) ([]string, error) {
+			return telemetry.OtelSpanRepository.Suggest(ctx, search, *request.Suggest)
+		})
+		return
+	}
 	search.OrderBy, search.Page, search.PageSize = request.OrderBy, request.Pagination.Page, request.Pagination.PageSize
 	ctx, cancel := context.WithTimeout(c.Request.Context(), spanSearchTimeout)
 	defer cancel()

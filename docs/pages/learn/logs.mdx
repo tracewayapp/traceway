@@ -88,11 +88,21 @@ A few details:
 
 ## Searching Logs
 
+Click the search bar to choose a field, or type `level:` to see severity levels. Type `service:` for service names, then `log.city:` to see cities recorded by the selected service. Use the arrow keys and Enter to choose an option. Enter on plain text searches for exactly the text you typed. The text becomes one editable **Search** chip.
+
+Type `service!=payments` and press Enter to exclude just that service. `service!~=payments` excludes any service whose name contains “payments”, ignoring case. After choosing a field, use **← / →** in the empty value box to change the operator or **Alt + ← / →** with a value present. **↑ / ↓** select a suggestion. The highlighted value stays in place when you switch comparisons.
+
+Click a chip to edit it in place. Suggestions use the time range and only the chips to its left. Changing its value clears the chips to its right. The × removes just one chip. Escape cancels an edit. To remove an empty chip with Backspace, press once to select it and again to remove it.
+
+The text editor button shows the whole query. For example, `serviceName:api minSeverity:17 @log.city=Kazan text:"gateway timeout"`. Use quotes for values with spaces. The sliders button opens the full form, including multiline messages.
+
+The browser remembers the last applied filters, including the search text, separately for each account, project and page. Opening a filtered link takes priority. **Clear all** removes the remembered filters. Use [Saved filters](#saved-filters) to share a named query.
+
 The **Logs** page supports filtering and search across all three attribute layers plus the body:
 
 - **Severity threshold**: keep only records at or above a minimum level (e.g. `WARN+` hides INFO and below).
-- **Service**: exact match on `service.name`.
-- **Trace**: exact match on the hex trace ID.
+- **Service** and **Scope** support `=`, `!=`, `~=`, `!~=`.
+- **Trace ID**, **Span ID** and **Exact message** support `=` and `!=`.
 - **Body search**: full-text search over the log message. Single-token queries use a token-bloom index for speed; multi-word or punctuation-heavy queries fall back to substring matching.
 - **Attribute filters**: match on any `resource.*`, `scope.*`, or log attribute key, with equals, not equals, contains or not contains, or on whether the key is there at all.
 - **Time range**: pick from presets (24h, 7d, 30d) or a custom window, or drag across the [volume chart](#log-volume).
@@ -101,15 +111,13 @@ All filters combine. Results load newest first, and a "Load more" button at the 
 
 ### Attribute Filters
 
-Click **Add filter** to open the filter dialog. Enter a key with its layer prefix, pick the operator, and set the value. The **Not equals** operator excludes matching logs, which is useful for muting a noisy logger or a known-chatty endpoint.
+Click the sliders button (**Add filter**) to open the filter dialog. Enter a key with its layer prefix, pick the operator, and set the value. The **Not equals** operator excludes matching logs, which is useful for muting a noisy logger or a known-chatty endpoint.
 
 **Key exists** and **Key does not exist** match on the key alone and take no value: `log.retries` exists keeps the logs that carry a `retries` attribute, whatever its value, and does not exist keeps the others. Value filters that exclude (not equals, not contains) also keep logs without the key.
 
 <img src="/logs/logs-filter-dialog-negative.png" alt="Attribute filter dialog with the Not equals operator selected" style={{ maxWidth: '520px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
-Active filters show as pills under the search bar. Exclusion pills render the operator in red. Click a pill's key or value to edit it, its operator to switch to another one in place, or its X to remove it.
-
-<img src="/logs/logs-filter-pills-zoom.png" alt="Filter pills: log.Label not equals Labeler, log.NodeId equals 7, and log.retries? exists" style={{ maxWidth: '700px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
+To change an attribute operator, click the chip, pick the operator, and press Enter.
 
 ### Filtering from a Log Row
 

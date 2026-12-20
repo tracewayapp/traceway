@@ -70,6 +70,15 @@ const existenceOperators: readonly OperatorOption[] = [
 	}
 ];
 
+export const exactOperatorOptions = equalityOperators.filter(
+	(o) => o.value === '=' || o.value === '!='
+);
+
+export function readFieldOperator(raw: string | null | undefined, contains = false) {
+	const operators = contains ? equalityOperators : exactOperatorOptions;
+	return operators.find((o) => o.value !== '=' && o.value === raw)?.value;
+}
+
 // Sessions and endpoint traces match on values only.
 export const operatorOptions: readonly OperatorOption[] = equalityOperators;
 

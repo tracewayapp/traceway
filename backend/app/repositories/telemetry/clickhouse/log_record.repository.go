@@ -337,7 +337,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		args = append(args, params.MinSeverity)
 	}
 	if params.ServiceName != "" {
-		clauses = append(clauses, "service_name = ?")
+		clauses = append(clauses, params.ServiceOp.LogText("service_name", "?"))
 		args = append(args, params.ServiceName)
 	}
 	if len(params.TraceIds) > 0 {
@@ -348,19 +348,19 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 		}
 		clauses = append(clauses, "trace_id IN ("+strings.Join(placeholders, ", ")+")")
 	} else if params.TraceId != "" {
-		clauses = append(clauses, "trace_id = ?")
+		clauses = append(clauses, params.TraceIdOp.Compare("trace_id = ?", ""))
 		args = append(args, params.TraceId)
 	}
 	if params.SpanId != "" {
-		clauses = append(clauses, "span_id = ?")
+		clauses = append(clauses, params.SpanIdOp.Compare("span_id = ?", ""))
 		args = append(args, params.SpanId)
 	}
 	if params.ScopeName != "" {
-		clauses = append(clauses, "scope_name = ?")
+		clauses = append(clauses, params.ScopeOp.LogText("scope_name", "?"))
 		args = append(args, params.ScopeName)
 	}
 	if params.Body != "" {
-		clauses = append(clauses, "body = ?")
+		clauses = append(clauses, params.BodyOp.Compare("body = ?", ""))
 		args = append(args, params.Body)
 	}
 

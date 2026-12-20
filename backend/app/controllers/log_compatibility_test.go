@@ -145,3 +145,22 @@ func TestWholeTraceLogsStayInsideSelectedOrganization(t *testing.T) {
 		t.Fatalf("wholeTrace without traceId must be rejected: %d", response.Code)
 	}
 }
+
+func TestLogFieldOperatorValidation(t *testing.T) {
+	for _, request := range []LogFilterRequest{
+		{ServiceName: "api", ServiceOp: "?="},
+		{ServiceOp: "!="},
+		{SpanId: "abc", SpanIdOp: "~="},
+		{TraceId: "01020304050607080102030405060708", TraceIdOp: "!=", WholeTrace: true},
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		if _, ok := (logController{}).searchParams(c, uuid.New(), &request); ok || rec.Code != 400 {
+			t.Fatalf("accepted invalid field operator: %+v", request)
+		}
+	}
+	saved, err := canonicalSavedFilterQuery("logs", "service=payments&serviceOp=%21%3D&scopeOp=%7E%3D&scopeName=api")
+	if err != nil || !strings.Contains(saved, "serviceOp=%21%3D") || !strings.Contains(saved, "scopeOp=~%3D") {
+		t.Fatalf("saved query: %q %v", saved, err)
+	}
+}

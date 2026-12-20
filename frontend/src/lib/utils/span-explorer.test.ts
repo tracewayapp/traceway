@@ -51,6 +51,21 @@ describe('span search filters', () => {
 		expect(readSpanSearchFilters(urlOf(spanSearchUrlParams(filters)))).toEqual(filters);
 	});
 
+	it('keeps field operators in links and sends them to searches and charts', () => {
+		const filters = readSpanSearchFilters(
+			'?service=api&serviceOp=!~%3D&kind=2&kindOp=!%3D&status=0&statusOp=!%3D'
+		);
+		expect(readSpanSearchFilters(urlOf(spanSearchUrlParams(filters)))).toEqual(filters);
+		expect(spanSearchBody(filters)).toMatchObject({
+			serviceName: 'api',
+			serviceOp: '!~=',
+			kindOp: '!=',
+			status: 0,
+			statusOp: '!='
+		});
+		expect(readSpanSearchFilters('?serviceOp=!%3D').serviceOp).toBeUndefined();
+	});
+
 	it('read links made before the operators', () => {
 		expect(readSpanSearchFilters('?attr=url.path%3D%2Fcheckout').attributes).toEqual([
 			{ key: 'url.path', value: '/checkout', exclude: false, contains: false, exists: false }

@@ -67,6 +67,16 @@ describe('matchesSavedFilter', () => {
 });
 
 describe('describeSavedFilter', () => {
+	it.each(['logs', 'spans'] as const)(
+		'keeps %s service exclusions distinct from equality',
+		(page) => {
+			const query = 'service=payments&serviceOp=!%3D';
+			expect(describeSavedFilter(normalizeQuery(query, page), page)).toEqual([
+				'service != payments'
+			]);
+			expect(matchesSavedFilter('service=payments', saved(query, page))).toBe(false);
+		}
+	);
 	it('lists what the filter selects', () => {
 		expect(
 			describeSavedFilter(

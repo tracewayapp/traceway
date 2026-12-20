@@ -70,6 +70,11 @@ type LogAttributeFilter struct {
 }
 
 type LogSearchParams struct {
+	ServiceOp        FieldOperator
+	ScopeOp          FieldOperator
+	TraceIdOp        FieldOperator
+	SpanIdOp         FieldOperator
+	BodyOp           FieldOperator
 	ProjectId        uuid.UUID
 	ProjectIds       []uuid.UUID
 	FromDate         time.Time

@@ -40,7 +40,7 @@
 	let valueSuggestions = $state<string[]>([]);
 	let keySuggestions = $state<string[]>([]);
 	let suggestionStatus = $state<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
-	const remainingFilters = $derived(filters.filter((_, index) => index !== editIndex));
+	const remainingFilters = $derived(editIndex === null ? filters : filters.slice(0, editIndex));
 	let keyStatus = $state<'loading' | 'ready' | 'unavailable'>('loading');
 	const keys = $derived(config.suggest ? undefined : config.keys);
 	const matchingKeys = $derived(

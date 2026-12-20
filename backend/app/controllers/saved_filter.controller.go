@@ -26,6 +26,7 @@ var SavedFilterController = savedFilterController{}
 // dropped, so applying a filter never moves the user to another project.
 var savedFilterPageParams = map[string]map[string]bool{
 	"logs": {
+		"serviceOp": true, "scopeOp": true, "traceIdOp": true, "spanIdOp": true, "bodyOp": true,
 		"preset": true, "from": true, "to": true,
 		"search": true, "searchType": true, "minSeverity": true,
 		"service": true, "traceId": true, "spanId": true, "scopeName": true, "body": true,
@@ -33,6 +34,7 @@ var savedFilterPageParams = map[string]map[string]bool{
 		"chart": true, "chartView": true, "chartAgg": true,
 	},
 	"spans": {
+		"serviceOp": true, "kindOp": true, "statusOp": true, "traceIdOp": true,
 		"preset": true, "from": true, "to": true,
 		"name": true, "service": true, "kind": true, "status": true,
 		"minMs": true, "maxMs": true, "trace": true,

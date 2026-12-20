@@ -1,5 +1,7 @@
 import * as m from '$lib/paraglide/messages';
 import {
+	exactOperatorOptions,
+	operatorOptions,
 	operatorOption,
 	filterOperator,
 	type AttributeFilter,
@@ -19,6 +21,10 @@ export type FilterOption = {
 };
 
 type FieldBase = {
+	// Values narrowed by the preceding chips, loaded through the page’s suggestion callback.
+	remote?: boolean;
+	alias?: string;
+	comparison?: { key: string; operators: readonly OperatorOption[] };
 	key: string;
 	label: string;
 	// One line under the field in the drawer.
@@ -33,9 +39,7 @@ export type SelectField = FieldBase & {
 	emptyValue?: string;
 	// What the field reads as while unset, such as "All services".
 	anyLabel?: string;
-	// A quick dropdown in the search bar, between the box and Go, for the filters people
-	// change most (Logs level, Issues type, Endpoints method). It is also a field in the
-	// drawer, but never a pill: the dropdown already shows its value.
+	// Compatibility hint for the original quick-select controls.
 	inSearch?: boolean;
 	// The unset value still narrows the list (On-call shows active pages), so a pill names it.
 	narrowsByDefault?: boolean;
@@ -64,6 +68,7 @@ export type RangeField = FieldBase & {
 
 export type TextField = FieldBase & {
 	kind: 'text';
+	examples?: readonly string[];
 	placeholder?: string;
 	// For values that hold newlines (a whole log message), which a one-line input drops.
 	multiline?: boolean;
@@ -74,6 +79,16 @@ export type TextField = FieldBase & {
 export type FilterField = SelectField | RangeField | TextField;
 
 export type FilterValues = Record<string, string>;
+
+export function comparison(key: string, contains = false) {
+	return { key, operators: contains ? operatorOptions : exactOperatorOptions };
+}
+
+export function fieldOperator(field: FilterField, values: FilterValues) {
+	const config = field.comparison;
+	if (!config) return undefined;
+	return config.operators.find((o) => o.value === values[config.key] && o.value !== '=')?.value;
+}
 
 export type AttributeSuggestions = (
 	filters: readonly AttributeFilter[],
@@ -182,6 +197,7 @@ export function isSearchField(field: FilterField): boolean {
 }
 
 export function clearedField(field: FilterField, values: FilterValues): FilterValues {
+	if (field.comparison) values = { ...values, [field.comparison.key]: '' };
 	if (field.kind === 'range') return { ...values, [field.minKey]: '', [field.maxKey]: '' };
 	if (field.kind === 'select') return { ...values, [field.key]: empty(field) };
 	return { ...values, [field.key]: '' };
@@ -192,6 +208,7 @@ export function clearedValues(fields: readonly FilterField[], values: FilterValu
 }
 
 function fieldKeys(field: FilterField): string[] {
+	if (field.comparison) return [field.key, field.comparison.key];
 	return field.kind === 'range' ? [field.minKey, field.maxKey] : [field.key];
 }
 

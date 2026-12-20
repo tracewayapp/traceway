@@ -20,6 +20,10 @@ type OtelAttributeFilter struct {
 
 // OtelSpanSearch is one page of the span explorer. From and To are required: a search is always bounded by time.
 type OtelSpanSearch struct {
+	ServiceOp                FieldOperator
+	KindOp                   FieldOperator
+	StatusOp                 FieldOperator
+	TraceIdOp                FieldOperator
 	ProjectId                uuid.UUID
 	From, To                 time.Time
 	Service, Name, TraceId   string
@@ -65,19 +69,19 @@ func otelSearchPredicate(search OtelSpanSearch, dialect OtelSearchDialect) (stri
 	}
 	if search.TraceId != "" {
 		condition, value := dialect.Trace(search.ProjectId, search.TraceId)
-		add(condition, value)
+		add(search.TraceIdOp.Compare(condition, ""), value)
 	}
 	if search.Service != "" {
-		add("service_name = ?", search.Service)
+		add(search.ServiceOp.Compare("service_name = ?", dialect.Contains("service_name")), search.Service)
 	}
 	if search.Name != "" {
 		add(dialect.NameLike, search.Name)
 	}
 	if search.Kind != nil {
-		add("span_kind = ?", *search.Kind)
+		add(search.KindOp.Compare("span_kind = ?", ""), *search.Kind)
 	}
 	if search.Status != nil {
-		add("status_code = ?", *search.Status)
+		add(search.StatusOp.Compare("status_code = ?", ""), *search.Status)
 	}
 	if search.MinDuration > 0 {
 		add("duration >= ?", int64(search.MinDuration))
@@ -115,7 +119,7 @@ func otelSearchSource(search OtelSpanSearch, dialect OtelSearchDialect) (string,
 }
 
 func otelSearchScope(search OtelSpanSearch, dialect OtelSearchDialect) (string, []any) {
-	return otelSearchPredicate(OtelSpanSearch{ProjectId: search.ProjectId, From: search.From, To: search.To, TraceId: search.TraceId}, dialect)
+	return otelSearchPredicate(OtelSpanSearch{ProjectId: search.ProjectId, From: search.From, To: search.To, TraceId: search.TraceId, TraceIdOp: search.TraceIdOp}, dialect)
 }
 
 // OtelChartSource is what a span chart reads, as a FROM clause: the spans Search would match. An attribute chart

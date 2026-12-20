@@ -1,9 +1,13 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
-	import { Plus, X } from '@lucide/svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import QuickFilter from './quick-filter.svelte';
+	import { getCurrentUserFromToken } from '$lib/state/auth.svelte';
+	import { projectsState } from '$lib/state/projects.svelte';
+	import { asQuery, ordered, type Chip, type Suggestions } from './query';
+	import { canRestore, queryKey, readChips, rememberChips } from './query-memory';
+	import { Plus } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import * as Select from '$lib/components/ui/select';
+
 	import * as Sheet from '$lib/components/ui/sheet';
 	import {
 		attributeFiltersEqual,
@@ -15,28 +19,20 @@
 	import FieldInput from './field-input.svelte';
 	import {
 		activeCount,
-		anyLabelOf,
-		clearedField,
 		clearedValues,
 		fieldError,
-		fieldValueLabel,
-		isFieldSet,
-		isSearchField,
-		namedDefault,
-		optionPill,
-		pillOperator,
-		pillValue,
 		valuesEqual,
 		type AttributeConfig,
 		type FilterApply,
 		type FilterField,
 		type FilterOption,
-		type FilterValues,
-		type SelectField
+		type FilterValues
 	} from './fields';
 	import * as m from '$lib/paraglide/messages';
 
 	type Props = {
+		suggest?: Suggestions;
+		section?: string;
 		// The applied search text. Go (or Enter) runs what is typed.
 		search?: string;
 		searchPlaceholder?: string;
@@ -62,6 +58,8 @@
 	};
 
 	let {
+		section = '',
+		suggest,
 		search = '',
 		searchPlaceholder = m.shell_search_placeholder(),
 		showSearch = true,
@@ -77,23 +75,72 @@
 	}: Props = $props();
 
 	const uid = $props.id();
-	const searchFields = $derived(fields.filter(isSearchField) as SelectField[]);
-	const pillFields = $derived(fields.filter((f) => !isSearchField(f)));
 	const hasFilters = $derived(fields.length > 0 || !!attributes);
 	const appliedAttrs = $derived(attributes?.filters ?? []);
-	// Quick dropdowns are hidden on phones, so a value set in one shows as a pill there instead.
-	const appliedFields = $derived(fields.filter((f) => isFieldSet(f, values)));
-	const defaultFields = $derived(
-		pillFields.filter((f) => !isFieldSet(f, values) && namedDefault(f))
+	const schema = $derived({ fields, attributes, showSearch });
+	const applied = $derived({ search, values, attributes: [...appliedAttrs] });
+	let order = $state.raw<Chip[]>([]);
+	const chips = $derived(ordered(applied, fields, order));
+	let restored = $state(false);
+	const scope = $derived(
+		typeof window === 'undefined'
+			? null
+			: queryKey(
+					new URL(window.location.href),
+					getCurrentUserFromToken()?.userId,
+					projectsState.currentProjectId,
+					section
+				)
 	);
-	const pillCount = $derived(
-		appliedFields.filter((f) => !isSearchField(f)).length + appliedAttrs.length
-	);
-
-	let draftSearch = $derived(search);
+	let initialized: string | null = null;
+	let lastSelection = '';
+	// Открытая ссылка важнее браузерной памяти. После загрузки учитываем и фильтры,
+	// применённые с самой строки результата или из Saved filters.
+	$effect(() => {
+		if (!scope || disabled) return;
+		const signature = JSON.stringify(chips);
+		if (initialized === scope) {
+			if (signature !== lastSelection) {
+				lastSelection = signature;
+				rememberChips(scope, chips);
+			}
+			return;
+		}
+		initialized = scope;
+		restored = false;
+		const stored = readChips(scope);
+		order = stored;
+		lastSelection = JSON.stringify(ordered(applied, fields, stored));
+		if (!stored.length || chips.length || !canRestore(new URL(window.location.href))) return;
+		const result = asQuery(stored, schema);
+		if (typeof result === 'string') {
+			rememberChips(scope, []);
+			return;
+		}
+		restored = true;
+		untrack(() => onApply(result));
+	});
 	let draftValues = $derived<FilterValues>({ ...values });
 	let draftAttrs = $derived<AttributeFilter[]>([...appliedAttrs]);
 
+	const editorConfig = $derived.by(() => {
+		if (!attributes || !suggest) return attributes;
+		const load = suggest;
+		return {
+			...attributes,
+			suggest: (
+				prefix: readonly AttributeFilter[],
+				key: string,
+				query: string,
+				signal: AbortSignal
+			) =>
+				load(
+					{ search, values: draftValues, attributes: [...prefix] },
+					{ key, search: query },
+					signal
+				)
+		};
+	});
 	const invalid = $derived(fields.some((f) => fieldError(f, draftValues)));
 	const changedFields = $derived(
 		new Set(fields.filter((f) => !valuesEqual([f], draftValues, values)).map((f) => f.key))
@@ -139,30 +186,18 @@
 		}
 	}
 
-	function searchValues(): FilterValues {
-		return Object.fromEntries(searchFields.map((f) => [f.key, draftValues[f.key] ?? '']));
-	}
-
-	// Every search goes through here.
-	function run(next: FilterApply): boolean {
+	function run(next: FilterApply, nextOrder = ordered(next, fields, chips)) {
 		if (disabled) return false;
+		order = nextOrder;
+		restored = false;
+
 		onApply(next);
 		return true;
 	}
-
-	// Go runs the search box with the filters already applied; drawer edits only run from Apply.
-	function go() {
-		run({
-			search: draftSearch.trim(),
-			values: { ...values, ...searchValues() },
-			attributes: [...appliedAttrs]
-		});
-	}
-
 	function apply() {
 		if (invalid) return;
 		const ran = run({
-			search: draftSearch.trim(),
+			search,
 			values: { ...draftValues },
 			attributes: [...draftAttrs]
 		});
@@ -170,7 +205,7 @@
 	}
 
 	function resetDrawer() {
-		draftValues = { ...values, ...searchValues() };
+		draftValues = { ...values };
 		draftAttrs = [...appliedAttrs];
 		attrEditor = false;
 		editIndex = null;
@@ -178,16 +213,13 @@
 		focusKey = null;
 	}
 
-	function openDrawer(target: { field?: string; attr?: number; seed?: AttributeFilter } = {}) {
+	function openDrawer(target: { seed?: AttributeFilter } = {}) {
 		resetDrawer();
-		focusKey = target.field ?? null;
-		if (target.attr !== undefined) {
-			editIndex = target.attr;
-		} else if (target.seed) {
+		if (target.seed) {
 			editIndex = stageSeed(target.seed);
 		}
 		// With attributes as the only filters, Add filter goes straight to a new one.
-		if (target.attr !== undefined || target.seed || (!target.field && fields.length === 0)) {
+		if (target.seed || fields.length === 0) {
 			attrEditor = true;
 			focusKey = 'attributes';
 		}
@@ -215,7 +247,7 @@
 		openDrawer({ seed });
 	}
 
-	// Opened from a pill: put the cursor in that field instead of on the close button.
+	// A seeded attribute opens with focus in its editor.
 	function focusTarget(e: Event) {
 		if (!focusKey) return;
 		const box = document.getElementById(`${uid}-${focusKey}`);
@@ -225,23 +257,6 @@
 			el.focus({ preventScroll: true });
 			box.scrollIntoView({ block: 'nearest' });
 		}
-	}
-
-	function removeField(field: FilterField) {
-		run({ search, values: clearedField(field, values), attributes: [...appliedAttrs] });
-	}
-
-	function removeAttr(index: number) {
-		run({
-			search,
-			values: { ...values },
-			attributes: appliedAttrs.filter((_, i) => i !== index)
-		});
-	}
-
-	// Clears what the pills show; the quick dropdowns belong to the search, which it keeps.
-	function clearFilters() {
-		run({ search, values: clearedValues(pillFields, values), attributes: [] });
 	}
 
 	function clearDrafts() {
@@ -272,156 +287,24 @@
 	function isApplied(f: AttributeFilter) {
 		return appliedAttrs.some((a) => attributeFiltersEqual(a, f));
 	}
-
-	function selectedOption(field: SelectField) {
-		return field.options.find((o) => o.value === draftValues[field.key]);
-	}
-
-	function searchFieldLabel(field: SelectField) {
-		return isFieldSet(field, draftValues) ? fieldValueLabel(field, draftValues) : anyLabelOf(field);
-	}
 </script>
 
-{#if showSearch}
-	<div class="flex flex-wrap items-center gap-2">
-		<div class="flex w-full min-w-0 items-center sm:w-auto">
-			<Input
-				placeholder={searchPlaceholder}
-				aria-label={searchPlaceholder}
-				class="h-9 min-w-0 flex-1 rounded-r-none border-r-0 shadow-none focus-visible:border-r focus-visible:border-ring focus-visible:ring-0 sm:w-[250px] sm:flex-none lg:w-[320px]"
-				value={draftSearch}
-				oninput={(e) => (draftSearch = e.currentTarget.value)}
-				onkeydown={(e) => {
-					if (e.key === 'Enter') go();
-				}}
-			/>
-			{#each searchFields as field (field.key)}
-				<Select.Root
-					type="single"
-					value={draftValues[field.key] ?? field.emptyValue ?? ''}
-					onValueChange={(v) => (draftValues = { ...draftValues, [field.key]: v ?? '' })}
-				>
-					<Select.Trigger
-						class="hidden h-9 min-w-[110px] shrink-0 rounded-none border-r-0 shadow-none sm:flex"
-						aria-label={field.label}
-					>
-						<span class="truncate {selectedOption(field)?.class ?? ''}"
-							>{searchFieldLabel(field)}</span
-						>
-					</Select.Trigger>
-					<Select.Content>
-						<Select.Item value={field.emptyValue ?? ''} label={anyLabelOf(field)}>
-							{anyLabelOf(field)}
-						</Select.Item>
-						{#each field.options.filter((o) => o.value !== (field.emptyValue ?? '')) as option (option.value)}
-							<Select.Item value={option.value} label={option.label}>
-								<span class={option.class ?? ''}>{option.label}</span>
-							</Select.Item>
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			{/each}
-			<Button
-				variant="outline"
-				class="h-9 shrink-0 rounded-l-none shadow-none"
-				onclick={go}
-				{disabled}
-			>
-				{m.shell_filter_go()}
-			</Button>
-		</div>
-		{#if !hasFilters && actions}
-			<div class="ml-auto flex items-center gap-2">{@render actions()}</div>
-		{/if}
-	</div>
-{/if}
-
-{#if hasFilters}
-	<div class="flex flex-wrap items-center gap-2">
-		<button
-			type="button"
-			class="inline-flex h-6 items-center gap-1 rounded-full border border-dashed border-muted-foreground/60 px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
-			data-filter-add
-			onclick={() => openDrawer()}
-		>
-			<Plus class="h-3 w-3" />
-			{m.shell_filter_add()}
-		</button>
-		{#each defaultFields as field (field.key)}
-			<button
-				type="button"
-				class="inline-flex h-6 items-center gap-1 rounded-full bg-muted px-2 text-xs hover:text-primary"
-				title={m.shell_filter_default_title()}
-				aria-label={m.shell_filter_edit_aria({
-					filter: `${field.label} = ${namedDefault(field)}`
-				})}
-				data-filter-pill
-				onclick={() => openDrawer({ field: field.key })}
-			>
-				<span class="text-muted-foreground">{field.label}</span>
-				<span class="text-muted-foreground">=</span>
-				<span>{namedDefault(field)}</span>
-			</button>
-		{/each}
-		{#each appliedFields as field (field.key)}
-			{@const op = pillOperator(field, values)}
-			{@const own = optionPill(field, values)}
-			<span
-				class="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-muted px-2 text-xs {isSearchField(
-					field
-				)
-					? 'sm:hidden'
-					: ''}"
-			>
-				<button
-					type="button"
-					class="inline-flex h-6 min-w-0 items-center gap-1 hover:text-primary"
-					title={m.shell_filter_edit()}
-					aria-label={m.shell_filter_edit_aria({
-						filter: own ? own : `${field.label} ${op || '='} ${pillValue(field, values)}`
-					})}
-					data-filter-pill
-					onclick={() => openDrawer({ field: field.key })}
-				>
-					{#if own}
-						<span class="truncate">{own}</span>
-					{:else}
-						<span class="text-muted-foreground">{field.label}</span>
-						{#if op}<span class="text-muted-foreground">{op}</span>{/if}
-						<span class="truncate {field.mono ? 'font-mono' : ''}">{pillValue(field, values)}</span>
-					{/if}
-				</button>
-				<button
-					type="button"
-					aria-label={m.shell_filter_remove_field_aria({ label: field.label })}
-					class="-mr-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-					{disabled}
-					onclick={() => removeField(field)}
-				>
-					<X class="h-3 w-3" />
-				</button>
-			</span>
-		{/each}
-		{#each appliedAttrs as f, i (i)}
-			<AttributeChip
-				filter={f}
-				onEdit={() => openDrawer({ attr: i })}
-				onRemove={() => removeAttr(i)}
-				removeDisabled={disabled}
-			/>
-		{/each}
-		{#if pillCount > 1}
-			<button
-				type="button"
-				class="h-6 px-1 text-xs text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-				{disabled}
-				onclick={clearFilters}>{m.shell_clear_all()}</button
-			>
-		{/if}
-		{#if actions}<div class="ml-auto flex items-center gap-2">{@render actions()}</div>{/if}
-	</div>
-{/if}
-
+{#key scope}
+	<QuickFilter
+		{chips}
+		{applied}
+		{schema}
+		placeholder={searchPlaceholder}
+		{disabled}
+		{actions}
+		{suggest}
+		{restored}
+		options={loadedOptions}
+		loadOptions={loadFieldOptions}
+		{openDrawer}
+		{run}
+	/>
+{/key}
 {@render children?.()}
 
 {#if hasFilters}
@@ -506,7 +389,7 @@
 								<!-- A fresh editor per filter, so an error shown for one does not stay on the next. -->
 								{#key editIndex}
 									<AttributeEditor
-										config={attributes}
+										config={editorConfig ?? attributes}
 										filters={draftAttrs}
 										{editIndex}
 										seed={attrSeed}

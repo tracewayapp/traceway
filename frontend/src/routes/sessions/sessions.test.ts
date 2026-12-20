@@ -2,7 +2,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 
 const { post, get, goto } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), goto: vi.fn() }));
-vi.mock('$lib/api', () => ({ api: { post, get } }));
+const suggestions = vi.hoisted(() => vi.fn());
+vi.mock('$lib/api', () => ({
+	api: {
+		post: (path: string, body: { suggest?: unknown }, options: unknown) =>
+			body.suggest ? suggestions(path, body, options) : post(path, body, options),
+		get
+	}
+}));
 vi.mock('$lib/state/projects.svelte', () => ({ projectsState: { currentProjectId: 'project-1' } }));
 vi.mock('$lib/state/timezone.svelte', () => ({ getTimezone: () => 'UTC' }));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -29,6 +36,7 @@ beforeEach(() => {
 			{ triggerId: 'journey', name: 'User journey', sequence: 'click(#open)', revision: 'v1' }
 		]
 	});
+	suggestions.mockReset().mockResolvedValue({ suggestions: ['email', 'userId'] });
 	post.mockResolvedValue({
 		data: [
 			{
@@ -68,7 +76,13 @@ it('loads old attribute links, edits a pill in the drawer, and combines text sea
 			{ projectId: 'project-1' }
 		)
 	);
-	await fireEvent.click(pill);
+	expect(pill).toBeTruthy();
+	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+	await fireEvent.click(
+		within(await screen.findByRole('dialog')).getByRole('button', {
+			name: 'Edit filter userId = u_42'
+		})
+	);
 	const drawer = await screen.findByRole('dialog');
 	const value = within(drawer).getByDisplayValue('u_42');
 	await fireEvent.input(value, { target: { value: 'u_43' } });
@@ -121,6 +135,14 @@ it('opens the drawer with a row attribute filled in, without navigating', async 
 	expect(within(drawer).getByDisplayValue('email')).toBeTruthy();
 	expect(within(drawer).getByDisplayValue('alice@example.com')).toBeTruthy();
 	expect(post.mock.calls.length).toBe(calls);
+	expect(suggestions).toHaveBeenCalledWith(
+		'/sessions',
+		expect.objectContaining({
+			attributeFilters: [expect.objectContaining({ key: 'userId', value: 'u_42' })],
+			suggest: expect.objectContaining({ key: '' })
+		}),
+		expect.objectContaining({ projectId: 'project-1' })
+	);
 	await fireEvent.click(within(drawer).getByRole('button', { name: 'Apply 1 change' }));
 	await waitFor(() =>
 		expect(post.mock.lastCall?.[1].attributeFilters).toEqual([

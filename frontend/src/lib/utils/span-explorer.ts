@@ -2,6 +2,7 @@ import * as m from '$lib/paraglide/messages';
 import type { Span } from '$lib/types/spans';
 import {
 	formatAttributeFilter,
+	readFieldOperator,
 	keyOperatorOptions,
 	parseAttributeFilter,
 	type AttributeFilter
@@ -25,6 +26,10 @@ export const MAX_SPAN_ATTRIBUTE_FILTERS = 10;
 export type SpanAttributeFilter = { key: string; value: string };
 
 export type SpanSearchFilters = {
+	serviceOp?: string;
+	kindOp?: string;
+	statusOp?: string;
+	traceIdOp?: string;
 	name: string;
 	service: string;
 	kind: string;
@@ -60,6 +65,10 @@ export function readSpanSearchFilters(search: string): SpanSearchFilters {
 		.filter(usableFilter)
 		.slice(0, MAX_SPAN_ATTRIBUTE_FILTERS);
 	return {
+		serviceOp: params.get('service') ? readFieldOperator(params.get('serviceOp'), true) : undefined,
+		kindOp: params.get('kind') ? readFieldOperator(params.get('kindOp')) : undefined,
+		statusOp: params.get('status') ? readFieldOperator(params.get('statusOp')) : undefined,
+		traceIdOp: params.get('trace') ? readFieldOperator(params.get('traceIdOp')) : undefined,
 		name: params.get('name') ?? '',
 		service: params.get('service') ?? '',
 		kind: params.get('kind') ?? '',
@@ -71,10 +80,20 @@ export function readSpanSearchFilters(search: string): SpanSearchFilters {
 	};
 }
 
+function spanOperators(filters: SpanSearchFilters) {
+	return {
+		serviceOp: filters.service ? filters.serviceOp : undefined,
+		kindOp: filters.kind ? filters.kindOp : undefined,
+		statusOp: filters.status ? filters.statusOp : undefined,
+		traceIdOp: filters.traceId ? filters.traceIdOp : undefined
+	};
+}
+
 export function spanSearchUrlParams(
 	filters: SpanSearchFilters
 ): Record<string, string | string[] | undefined> {
 	return {
+		...spanOperators(filters),
 		name: filters.name || undefined,
 		service: filters.service || undefined,
 		kind: filters.kind || undefined,
@@ -97,6 +116,7 @@ function durationNumber(text: string): number | undefined {
 
 export function spanSearchBody(filters: SpanSearchFilters) {
 	return {
+		...spanOperators(filters),
 		name: filters.name.trim(),
 		serviceName: filters.service,
 		traceId: filters.traceId.trim(),

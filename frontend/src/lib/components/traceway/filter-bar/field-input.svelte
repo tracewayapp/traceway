@@ -9,6 +9,7 @@
 		anyLabelOf,
 		clearedField,
 		fieldError,
+		fieldOperator,
 		fieldValueLabel,
 		isFieldSet,
 		labelInSentence,
@@ -110,6 +111,23 @@
 				<span class="sr-only">{m.shell_filter_changed_sr()}</span>
 			{/if}
 		</span>
+		{#if field.comparison}
+			{@const config = field.comparison}
+			<select
+				class="ml-auto rounded border bg-background px-1 py-0.5 text-xs"
+				aria-label={field.label + ' ' + m.shell_filter_operator_aria()}
+				value={fieldOperator(field, values) ?? '='}
+				onchange={(e) =>
+					onChange({
+						...values,
+						[config.key]: e.currentTarget.value === '=' ? '' : e.currentTarget.value
+					})}
+			>
+				{#each config.operators as op (op.value)}
+					<option value={op.value}>{op.symbol} {op.label}</option>
+				{/each}
+			</select>
+		{/if}
 		{#if set}
 			<button
 				type="button"

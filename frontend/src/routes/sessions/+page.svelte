@@ -163,7 +163,7 @@
 	let filterBar = $state<ReturnType<typeof FilterBar>>();
 	const attributeRules = $derived(storedValueRules('userId', 'u_42', m.sessions_noun()));
 
-	// Clicking an attribute in a row opens the drawer with that filter filled in.
+	// В строке можно сменить оператор перед применением атрибута из таблицы.
 	function filterByAttribute(key: string, value: string) {
 		filterBar?.openAttribute({ key, value, ...operatorFlags('=') });
 	}

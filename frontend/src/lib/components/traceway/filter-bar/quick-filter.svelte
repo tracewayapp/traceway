@@ -1,10 +1,9 @@
 <!-- Единая строка. Пока пользователь редактирует чип, применённый запрос остаётся прежним. -->
 <script lang="ts">
-	import { tick, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import {
 		Search,
 		X,
-		SlidersHorizontal,
 		ChevronRight,
 		Tag,
 		TextCursorInput,
@@ -13,6 +12,14 @@
 		History
 	} from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
+	import SuggestionSettings from './suggestion-settings.svelte';
+	import {
+		canSuggest,
+		attributesId,
+		suggestionId,
+		modeFor,
+		type SuggestionModes
+	} from './suggestion-mode';
 	import {
 		type FilterApply,
 		type FilterOption,
@@ -38,6 +45,8 @@
 		unquote
 	} from './query';
 	import {
+		filterOperator,
+		type AttributeFilter,
 		isExistenceOperator,
 		operatorOption,
 		type FilterOperator
@@ -50,11 +59,11 @@
 		applied: FilterApply;
 		placeholder: string;
 		disabled: boolean;
-		options: Record<string, FilterOption[]>;
-		loadOptions: () => void;
-		openDrawer: () => void;
+		description: string;
+		onModesChange?: (mode: SuggestionModes) => void;
 		run: (next: FilterApply, order: Chip[]) => boolean;
 		suggest?: Suggestions;
+		suggestionModes: SuggestionModes;
 		actions?: Snippet;
 		restored: boolean;
 	};
@@ -64,17 +73,17 @@
 		applied,
 		placeholder,
 		disabled,
-		options,
-		loadOptions,
-		openDrawer,
+		description,
+		onModesChange,
 		run,
 		suggest,
+		suggestionModes,
 		actions,
 		restored
 	}: Props = $props();
 	const uid = $props.id();
 	let root: HTMLDivElement;
-	let input = $state<HTMLInputElement>();
+	let input = $state<HTMLInputElement | HTMLTextAreaElement>();
 	let raw = $state(false);
 	let quiet = false;
 	let opened = $state(false);
@@ -94,6 +103,47 @@
 	const field = $derived(
 		selected?.kind === 'field' ? fields.find((f) => f.key === selected?.key) : undefined
 	);
+	const multiline = $derived(field?.kind === 'text' && field.multiline);
+	const remoteQuery = $derived(editing !== null && draft === chips[editing]?.value ? '' : draft);
+	const remoteSource = $derived(
+		field?.remote || (field?.kind === 'select' && field.loadOptions)
+			? suggestionId(field)
+			: attrs && (suggest || attrs.suggest) && (!selected || selected.kind === 'attr')
+				? attributesId
+				: null
+	);
+	const remoteMode = $derived(remoteSource ? modeFor(suggestionModes, remoteSource) : null);
+	const remoteBlocked = $derived(remoteMode !== null && !canSuggest(remoteMode, remoteQuery));
+	const needsMore = $derived(remoteBlocked && remoteMode === 'search');
+
+	let options = $state<Record<string, FilterOption[]>>({});
+	const optionsOpen = $derived(opened && !raw && !disabled);
+	const reachedThreshold = $derived(canSuggest('search', remoteQuery));
+	// Справочники дашборда загружаются целиком. За одно открытие запрашиваем каждый не более раза.
+	$effect(() => {
+		if (!optionsOpen) return;
+		const requested: string[] = [];
+		let current = true;
+		$effect(() => {
+			for (const f of fields) {
+				if (f.kind !== 'select' || !f.loadOptions || requested.includes(f.key)) continue;
+				const mode = modeFor(suggestionModes, suggestionId(f));
+				if (mode === 'off' || (mode === 'search' && !reachedThreshold)) continue;
+				requested.push(f.key);
+				const load = f.loadOptions;
+				untrack(load)
+					.then((items) => {
+						if (current) options[f.key] = items;
+					})
+					.catch(() => {
+						// При сбое доступны ручной ввод и ранее загруженные варианты.
+					});
+			}
+		});
+		return () => {
+			current = false;
+		};
+	});
 	const operators = $derived(
 		selected?.kind === 'attr' ? attrs?.operators : field?.comparison?.operators
 	);
@@ -146,7 +196,12 @@
 				if (chips.some((c) => same(c, t))) continue;
 				if (!q || [f.label, f.key, f.alias ?? ''].some((v) => normalize(v).includes(q)))
 					result.push({ target: t, name: f.label, info: f.key !== f.label ? f.key : undefined });
-				if (q && f.kind === 'select' && !f.remote)
+				if (
+					q &&
+					f.kind === 'select' &&
+					!f.remote &&
+					(!f.loadOptions || canSuggest(modeFor(suggestionModes, suggestionId(f)), remoteQuery))
+				)
 					result.push(...optionChoices(t, options[f.key] ?? f.options, q).slice(0, 6));
 			}
 			if (attrs) {
@@ -162,8 +217,8 @@
 					value: draft.trim(),
 					label: draft.trim()
 				});
-		} else if (!exists) {
-			if (field?.kind === 'select' && !field.remote) {
+		} else if (!exists && !multiline) {
+			if (field?.kind === 'select' && !field.remote && (!field.loadOptions || !remoteBlocked)) {
 				result.push(...optionChoices(selected, options[field.key] ?? field.options, q));
 			} else {
 				const values = field?.kind === 'text' && field.examples ? field.examples : remote;
@@ -184,7 +239,7 @@
 		const target = selected;
 		const attr = attrs;
 		const lookup = suggest;
-		const query = editing !== null && draft === chips[editing]?.value ? '' : draft;
+		const query = remoteQuery;
 		const fieldKey = field?.remote ? field.key : undefined;
 		const key = target?.kind === 'attr' ? target.key : '';
 		remote = [];
@@ -193,6 +248,7 @@
 		active = -1;
 		if (
 			!opened ||
+			remoteBlocked ||
 			raw ||
 			armed ||
 			disabled ||
@@ -246,7 +302,6 @@
 	}
 	function begin() {
 		if (quiet) return;
-		if (!opened && !raw) loadOptions();
 		opened = true;
 	}
 	function choose(t: Target, index: number | null = null, value = '') {
@@ -258,6 +313,14 @@
 		error = '';
 		begin();
 		void focus(index !== null);
+	}
+	export function openAttribute(seed: AttributeFilter) {
+		if (!attrs) return;
+		raw = false;
+		const target = { kind: 'attr' as const, key: seed.key, op: filterOperator(seed) };
+		const index = chips.findIndex((c) => sameChip(c, { ...target, value: seed.value }));
+		choose(target, index < 0 ? null : index, seed.value);
+		void tick().then(() => input?.scrollIntoView?.({ block: 'nearest' }));
 	}
 	function edit(c: Chip, index: number) {
 		raw = false;
@@ -291,13 +354,18 @@
 			const f = fields.find((f) => f.key === t.key);
 			if (f?.kind === 'select') {
 				const option = lookup(options[t.key] ?? f.options, value);
-				if (!option && !f.remote && !(editing !== null && value === chips[editing]?.value)) {
+				if (
+					!option &&
+					!f.remote &&
+					!f.loadOptions &&
+					!(editing !== null && value === chips[editing]?.value)
+				) {
 					error = m.shell_filter_invalid();
 					return;
 				}
 				v = option?.value ?? value;
 			}
-			if (!v && (f?.kind !== 'select' || f.remote)) {
+			if (!v && (f?.kind !== 'select' || f.remote || f.loadOptions)) {
 				error = m.shell_filter_attr_error_empty_value();
 				return;
 			}
@@ -417,6 +485,11 @@
 	}
 	function keydown(e: KeyboardEvent) {
 		if (e.isComposing) return;
+		if (
+			multiline &&
+			((e.key === 'Enter' && e.shiftKey) || e.key === 'ArrowUp' || e.key === 'ArrowDown')
+		)
+			return;
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			reset();
@@ -477,6 +550,7 @@
 		}
 	}
 	function outside(e: Event) {
+		if (e.target instanceof Element && e.target.closest('[data-suggestion-settings]')) return;
 		if (root && !root.contains(e.target as Node)) {
 			opened = false;
 			active = -1;
@@ -500,6 +574,7 @@
 		aria-autocomplete="list"
 		aria-activedescendant={showPanel && active >= 0 ? uid + '-' + active : undefined}
 		aria-label={selected ? label(selected) : placeholder}
+		aria-describedby="{uid}-description"
 		placeholder={armed
 			? ''
 			: selected
@@ -534,7 +609,27 @@
 		{#if armed && editing !== null && chips[editing]}<span class="truncate"
 				>{shown(chips[editing])}</span
 			>{/if}
-		{@render editor()}
+		{#if multiline}
+			<textarea
+				bind:this={input}
+				value={draft}
+				oninput={(e) => change(e.currentTarget.value)}
+				onkeydown={keydown}
+				onfocus={begin}
+				onclick={begin}
+				aria-label={label(t)}
+				aria-describedby="{uid}-description"
+				placeholder={armed ? '' : m.shell_filter_attr_value_placeholder()}
+				rows={Math.min(4, draft.split('\n').length)}
+				wrap="off"
+				spellcheck="false"
+				autocomplete="off"
+				class="in-chip min-w-0 resize-none bg-transparent outline-none placeholder:text-muted-foreground"
+				style:width={armed ? '1px' : 'min(36ch, 50vw)'}
+			></textarea>
+		{:else}
+			{@render editor()}
+		{/if}
 		<button
 			type="button"
 			aria-label={m.shell_cancel()}
@@ -547,6 +642,7 @@
 {/snippet}
 <div class="flex flex-wrap items-center gap-2">
 	<div bind:this={root} class="relative min-w-0 flex-[1_1_22rem]">
+		<span class="sr-only" id="{uid}-description">{description}</span>
 		<div
 			class="bar flex flex-wrap items-center gap-1 rounded-lg border bg-background px-2 py-1 shadow-xs focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15"
 		>
@@ -624,17 +720,18 @@
 						onclick={toggleRaw}
 						>{#if raw}<ListFilter size={15} />{:else}<TextCursorInput size={15} />{/if}</button
 					>
-					<button
-						type="button"
-						data-filter-add
-						class="tool"
-						title={m.shell_filter_add()}
-						aria-label={m.shell_filter_add()}
-						onclick={() => {
-							reset();
-							openDrawer();
-						}}><SlidersHorizontal size={15} /></button
-					>
+					{#if onModesChange}
+						<SuggestionSettings
+							modes={suggestionModes}
+							{fields}
+							hasAttributes={!!(attrs && (suggest || attrs.suggest))}
+							onChange={onModesChange}
+							onOpen={() => {
+								opened = false;
+								active = -1;
+							}}
+						/>
+					{/if}
 				{/if}
 				<button
 					type="button"
@@ -720,6 +817,12 @@
 						type="button"
 						onclick={submit}>{m.shell_apply()} ↵</button
 					>
+				{:else if multiline}
+					<p class="px-2.5 py-2 text-xs text-muted-foreground">{m.shell_filter_multiline_hint()}</p>
+				{:else if needsMore}
+					<p class="px-2.5 py-2 text-xs text-muted-foreground">
+						{m.shell_filter_suggestion_prompt()}
+					</p>
 				{:else if loading || failed || field?.kind === 'range' || !choices.length}
 					<div class="px-2.5 py-2 text-xs text-muted-foreground">
 						{loading
@@ -729,7 +832,9 @@
 								: field?.kind === 'range'
 									? m.shell_filter_range_hint()
 									: ((field?.kind === 'text' ? field.placeholder : undefined) ??
-										attrs?.keyPlaceholder ??
+										(selected?.kind === 'attr'
+											? (attrs?.valuePlaceholder ?? m.shell_filter_attr_value_placeholder())
+											: attrs?.keyPlaceholder) ??
 										m.shell_filter_pick())}
 					</div>
 				{/if}

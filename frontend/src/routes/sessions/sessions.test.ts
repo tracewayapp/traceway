@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 const { post, get, goto } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), goto: vi.fn() }));
 const suggestions = vi.hoisted(() => vi.fn());
@@ -62,7 +62,7 @@ afterEach(async () => {
 	}
 });
 
-it('loads old attribute links, edits a pill in the drawer, and combines text search', async () => {
+it('loads old attribute links, edits a pill inline, and combines text search', async () => {
 	render(SessionsPage);
 	const pill = await screen.findByRole('button', { name: 'Edit filter userId = u_42' });
 	await waitFor(() =>
@@ -77,25 +77,12 @@ it('loads old attribute links, edits a pill in the drawer, and combines text sea
 		)
 	);
 	expect(pill).toBeTruthy();
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	await fireEvent.click(
-		within(await screen.findByRole('dialog')).getByRole('button', {
-			name: 'Edit filter userId = u_42'
-		})
-	);
-	const drawer = await screen.findByRole('dialog');
-	const value = within(drawer).getByDisplayValue('u_42');
+	await fireEvent.click(pill);
+	const value = screen.getByRole('combobox', { name: 'userId' });
 	await fireEvent.input(value, { target: { value: 'u_43' } });
-	await fireEvent.keyDown(within(drawer).getByRole('button', { name: 'Operator' }), {
-		key: 'ArrowDown'
-	});
-	await fireEvent.pointerUp(await screen.findByRole('option', { name: '~ Contains' }), {
-		pointerType: 'mouse'
-	});
-	await fireEvent.click(within(drawer).getByRole('button', { name: 'Update filter' }));
-	// Edits wait in the drawer until Apply.
+	await fireEvent.click(screen.getByRole('button', { name: 'Contains' }));
 	expect(post.mock.lastCall?.[1].attributeFilters[0]).toMatchObject({ value: 'u_42' });
-	await fireEvent.click(within(drawer).getByRole('button', { name: /^Apply/ }));
+	await fireEvent.keyDown(value, { key: 'Enter' });
 	await waitFor(() =>
 		expect(post.mock.lastCall?.[1].attributeFilters[0]).toMatchObject({
 			value: 'u_43',
@@ -122,7 +109,7 @@ it('loads old attribute links, edits a pill in the drawer, and combines text sea
 	);
 });
 
-it('opens the drawer with a row attribute filled in, without navigating', async () => {
+it('opens an inline chip filled from a row, without navigating', async () => {
 	render(SessionsPage);
 	const attribute = await screen.findByRole('button', {
 		name: 'Filter by email=alice@example.com'
@@ -131,19 +118,21 @@ it('opens the drawer with a row attribute filled in, without navigating', async 
 	const calls = post.mock.calls.length;
 	await fireEvent.click(attribute);
 	expect(goto).not.toHaveBeenCalled();
-	const drawer = await screen.findByRole('dialog');
-	expect(within(drawer).getByDisplayValue('email')).toBeTruthy();
-	expect(within(drawer).getByDisplayValue('alice@example.com')).toBeTruthy();
+	const input = await screen.findByRole('combobox', { name: 'email' });
+	expect(screen.getByDisplayValue('alice@example.com')).toBe(input);
+	expect(screen.queryByRole('dialog')).toBeNull();
 	expect(post.mock.calls.length).toBe(calls);
-	expect(suggestions).toHaveBeenCalledWith(
-		'/sessions',
-		expect.objectContaining({
-			attributeFilters: [expect.objectContaining({ key: 'userId', value: 'u_42' })],
-			suggest: expect.objectContaining({ key: '' })
-		}),
-		expect.objectContaining({ projectId: 'project-1' })
+	await waitFor(() =>
+		expect(suggestions).toHaveBeenCalledWith(
+			'/sessions',
+			expect.objectContaining({
+				attributeFilters: [expect.objectContaining({ key: 'userId', value: 'u_42' })],
+				suggest: expect.objectContaining({ key: 'email', search: 'alice@example.com' })
+			}),
+			expect.objectContaining({ projectId: 'project-1' })
+		)
 	);
-	await fireEvent.click(within(drawer).getByRole('button', { name: 'Apply 1 change' }));
+	await fireEvent.keyDown(input, { key: 'Enter' });
 	await waitFor(() =>
 		expect(post.mock.lastCall?.[1].attributeFilters).toEqual([
 			{ key: 'userId', value: 'u_42', exclude: false, contains: false, exists: false },
@@ -152,7 +141,7 @@ it('opens the drawer with a row attribute filled in, without navigating', async 
 	);
 });
 
-it('round-trips the recording trigger through the URL, a pill and the drawer', async () => {
+it('round-trips the recording trigger through the URL, a pill and the suggestion list', async () => {
 	window.history.replaceState({}, '', '/sessions?preset=24h&triggerId=journey');
 	render(SessionsPage);
 	await waitFor(() => expect(post.mock.lastCall?.[1].triggerId).toBe('journey'));
@@ -161,15 +150,9 @@ it('round-trips the recording trigger through the URL, a pill and the drawer', a
 	await waitFor(() => expect(post.mock.lastCall?.[1].triggerId).toBe(''));
 	expect(new URLSearchParams(window.location.search).has('triggerId')).toBe(false);
 
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	const drawer = await screen.findByRole('dialog');
-	await fireEvent.keyDown(within(drawer).getByRole('button', { name: 'Recording trigger' }), {
-		key: 'ArrowDown'
-	});
-	await fireEvent.pointerUp(await screen.findByRole('option', { name: 'User journey' }), {
-		pointerType: 'mouse'
-	});
-	await fireEvent.click(within(drawer).getByRole('button', { name: /^Apply/ }));
+	await fireEvent.click(screen.getByRole('combobox'));
+	await fireEvent.click(screen.getByRole('option', { name: /^Recording trigger/ }));
+	await fireEvent.click(screen.getByRole('option', { name: /User journey/ }));
 	await waitFor(() => expect(post.mock.lastCall?.[1].triggerId).toBe('journey'));
 	expect(new URLSearchParams(window.location.search).get('triggerId')).toBe('journey');
 });

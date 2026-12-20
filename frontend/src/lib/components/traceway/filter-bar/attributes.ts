@@ -9,8 +9,7 @@ import {
 } from '$lib/utils/attribute-filters';
 import type { AttributeConfig } from './fields';
 
-// How a page's attribute filters are checked before they are staged. Each page differs
-// only in these rules; the editor, the pills and the drawer are the same everywhere.
+// Ограничения экрана при разборе атрибута из чипа или текста.
 export type AttributeRules = {
 	operators: readonly OperatorOption[];
 	hint?: string;

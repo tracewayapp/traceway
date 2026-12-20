@@ -27,7 +27,7 @@ type FieldBase = {
 	comparison?: { key: string; operators: readonly OperatorOption[] };
 	key: string;
 	label: string;
-	// One line under the field in the drawer.
+	// Подсказка при вводе значения.
 	hint?: string;
 	mono?: boolean;
 };
@@ -43,18 +43,12 @@ export type SelectField = FieldBase & {
 	inSearch?: boolean;
 	// The unset value still narrows the list (On-call shows active pages), so a pill names it.
 	narrowsByDefault?: boolean;
-	// Options that depend on the data (dashboard releases, instances seen in the range) are
-	// fetched each time the drawer opens; `options` is what shows until they arrive.
+	// Значения для текущего периода, например релизы и инстансы на дашборде.
 	loadOptions?: () => Promise<FilterOption[]>;
-	// A long list gets a search box. Lists over SEARCHABLE_AFTER options get one anyway.
+	// Разрешает разобрать значение вне текущего списка вариантов.
 	searchable?: boolean;
 };
 
-export const SEARCHABLE_AFTER = 10;
-
-// Options named by their own value (services, models, instances). A value applied from a
-// link that the data no longer lists stays pickable without being added here: the drawer
-// keeps the current value in its list.
 export function valueOptions(values: readonly string[]): FilterOption[] {
 	return values.map((value) => ({ value, label: value }));
 }
@@ -100,7 +94,7 @@ export type AttributeSuggestions = (
 export type AttributeConfig = {
 	filters: readonly AttributeFilter[];
 	operators: readonly OperatorOption[];
-	// What the filters match, under the drawer's Attributes heading.
+	// Как интерпретируются атрибуты на этом экране.
 	hint?: string;
 	keyPlaceholder?: string;
 	valuePlaceholder?: string;

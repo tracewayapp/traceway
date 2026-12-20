@@ -83,7 +83,7 @@ it('shows a pill per applied filter, a default pill, and keeps the search bar wi
 	expect(screen.getByRole('button', { name: 'Edit filter Status = Active' })).toBeTruthy();
 	expect(screen.queryByRole('button', { name: /Remove Status/ })).toBeNull();
 	expect(screen.queryByRole('button', { name: /Trace ID/ })).toBeNull();
-	expect(screen.getByRole('button', { name: 'Add filter' })).toBeTruthy();
+	expect(screen.queryByRole('button', { name: 'Suggestion settings' })).toBeNull();
 	expect(screen.getByRole('button', { name: 'Go' })).toBeTruthy();
 	expect(screen.getByRole('button', { name: 'Clear all' })).toBeTruthy();
 });
@@ -118,104 +118,65 @@ it('removes only the selected chip and clears search together with all filters',
 	});
 });
 
-it('opens advanced filters and applies only on Apply', async () => {
+it('applies multiple conditions in one text submission and rejects a bad trace ID', async () => {
 	const { onApply } = setup();
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	const drawer = await screen.findByRole('dialog');
-	expect(within(drawer).getByText('Applied to spans in the last 1h')).toBeTruthy();
-
-	await fireEvent.input(within(drawer).getByRole('textbox', { name: 'Trace ID' }), {
-		target: { value: traceId }
-	});
+	await fireEvent.click(screen.getByRole('button', { name: 'Edit query as text' }));
+	const input = screen.getByRole('combobox');
+	expect(input.getAttribute('aria-describedby')).toBe(
+		screen.getByText('Applied to spans in the last 1h').id
+	);
+	await fireEvent.input(input, { target: { value: 'trace:123' } });
+	await fireEvent.keyDown(input, { key: 'Enter' });
+	expect(screen.getByRole('alert').textContent).toMatch(/32 hexadecimal/);
 	expect(onApply).not.toHaveBeenCalled();
-	await fireEvent.click(within(drawer).getByRole('button', { name: /^Apply/ }));
-	expect(onApply).toHaveBeenLastCalledWith({
+	await fireEvent.input(input, {
+		target: { value: 'kind:Server trace:' + traceId + ' @http.route=/a text:checkout' }
+	});
+	await fireEvent.keyDown(input, { key: 'Enter' });
+	expect(onApply).toHaveBeenCalledTimes(1);
+	expect(onApply).toHaveBeenCalledWith({
 		search: 'checkout',
 		values: { kind: '2', trace: traceId, status: 'active' },
 		attributes: [route]
 	});
-	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
-it('shows a bad trace ID once and keeps Apply from running', async () => {
-	const { onApply } = setup();
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	const drawer = await screen.findByRole('dialog');
-	await fireEvent.input(within(drawer).getByRole('textbox', { name: 'Trace ID' }), {
-		target: { value: '123' }
-	});
-	expect(within(drawer).getAllByText('A trace ID is 32 hexadecimal characters.')).toHaveLength(1);
-	await fireEvent.click(within(drawer).getByRole('button', { name: /^Apply/ }));
-	expect(onApply).not.toHaveBeenCalled();
-	expect(screen.getByRole('dialog')).toBeTruthy();
-});
-
-it('drops drawer edits when the drawer closes without Apply', async () => {
-	const { onApply } = setup();
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	let drawer = await screen.findByRole('dialog');
-	await fireEvent.input(within(drawer).getByRole('textbox', { name: 'Trace ID' }), {
-		target: { value: 'abc' }
-	});
-	await fireEvent.keyDown(drawer, { key: 'Escape' });
-	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	drawer = await screen.findByRole('dialog');
-	expect(
-		(within(drawer).getByRole('textbox', { name: 'Trace ID' }) as HTMLInputElement).value
-	).toBe('');
-	expect(onApply).not.toHaveBeenCalled();
-});
-
-it('edits an attribute pill in the drawer, and opens a new one filled in from outside', async () => {
+it('stages an attribute from results in the bar and lets Escape discard the edit', async () => {
 	const { onApply, component } = setup();
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	await fireEvent.click(
-		within(await screen.findByRole('dialog')).getByRole('button', {
-			name: 'Edit filter http.route = /a'
-		})
-	);
-	let drawer = await screen.findByRole('dialog');
-	await fireEvent.input(within(drawer).getByDisplayValue('/a'), { target: { value: '/b' } });
-	await fireEvent.click(within(drawer).getByRole('button', { name: 'Update filter' }));
-	await fireEvent.click(within(drawer).getByRole('button', { name: /^Apply/ }));
-	expect(onApply.mock.lastCall?.[0].attributes).toEqual([{ ...route, value: '/b' }]);
-	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-
-	(component as unknown as { openAttribute: (f: typeof route) => void }).openAttribute({
-		key: 'user.id',
-		value: 'u_1',
-		...operatorFlags('=')
-	});
-	drawer = await screen.findByRole('dialog');
-	expect(within(drawer).getByDisplayValue('user.id')).toBeTruthy();
-	expect(within(drawer).getByDisplayValue('u_1')).toBeTruthy();
-	// Staged already: Apply alone runs it.
-	await fireEvent.click(within(drawer).getByRole('button', { name: 'Apply 1 change' }));
-	expect(onApply.mock.lastCall?.[0].attributes).toEqual([
-		route,
-		{ key: 'user.id', value: 'u_1', ...operatorFlags('=') }
-	]);
+	component.openAttribute({ key: 'user.id', value: 'u_1', ...operatorFlags('=') });
+	const input = await screen.findByRole('combobox', { name: 'user.id' });
+	expect((input as HTMLInputElement).value).toBe('u_1');
+	expect(screen.queryByRole('dialog')).toBeNull();
+	await fireEvent.keyDown(input, { key: 'Escape' });
+	expect(screen.queryByDisplayValue('u_1')).toBeNull();
+	expect(onApply).not.toHaveBeenCalled();
+	component.openAttribute(route);
+	await fireEvent.keyDown(await screen.findByDisplayValue('/a'), { key: 'Enter' });
+	expect(onApply).not.toHaveBeenCalled();
 });
 
-it('asks fields with loaded options again each time the drawer opens', async () => {
+it('refreshes dynamic options on reopen and permits manual input with suggestions off', async () => {
 	const loadOptions = vi.fn().mockResolvedValue([{ value: 'web-1', label: 'web-1' }]);
-	setup({
+	const { onApply } = setup({
 		fields: [{ kind: 'select', key: 'server', label: 'Instance', options: [], loadOptions }],
 		values: { server: '' },
-		attributes: undefined
+		attributes: undefined,
+		search: ''
 	});
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	await screen.findByRole('dialog');
-	expect(loadOptions).toHaveBeenCalledTimes(1);
-	await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	await screen.findByRole('dialog');
+	const input = screen.getByRole('combobox');
+	await fireEvent.click(input);
+	await waitFor(() => expect(loadOptions).toHaveBeenCalledTimes(1));
+	await fireEvent.keyDown(input, { key: 'Escape' });
+	await fireEvent.click(input);
+	await waitFor(() => expect(loadOptions).toHaveBeenCalledTimes(2));
+	await changeMode('Instance', 'Off');
+	await fireEvent.input(input, { target: { value: 'server:web-2' } });
+	await fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+	expect(onApply.mock.lastCall?.[0].values).toEqual({ server: 'web-2' });
 	expect(loadOptions).toHaveBeenCalledTimes(2);
 });
 
-it('edits a quick field inline by ID and keeps the advanced controls available', async () => {
+it('edits a quick field inline by ID', async () => {
 	const { onApply } = setup({
 		fields: [level, fields[0]],
 		values: { level: '13', kind: '' },
@@ -228,10 +189,7 @@ it('edits a quick field inline by ID and keeps the advanced controls available',
 	expect(onApply).not.toHaveBeenCalled();
 	await fireEvent.click(screen.getByRole('option', { name: /ERROR/ }));
 	expect(onApply.mock.lastCall?.[0].values).toEqual({ level: '17', kind: '' });
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	const drawer = await screen.findByRole('dialog');
-	expect(within(drawer).getByRole('button', { name: /^Level/ })).toBeTruthy();
-	expect(within(drawer).getByRole('button', { name: 'Kind' })).toBeTruthy();
+	expect(screen.queryByRole('button', { name: 'Add filter' })).toBeNull();
 });
 
 it('clears the quick fields as well', async () => {
@@ -256,19 +214,14 @@ it('drops an editor error when another attribute is picked for editing', async (
 			requireValue: true
 		})
 	});
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	await fireEvent.click(
-		within(await screen.findByRole('dialog')).getByRole('button', {
-			name: 'Edit filter http.route = /a'
-		})
-	);
-	const drawer = await screen.findByRole('dialog');
-	await fireEvent.input(within(drawer).getByDisplayValue('/a'), { target: { value: '' } });
-	await fireEvent.click(within(drawer).getByRole('button', { name: 'Update filter' }));
-	expect(within(drawer).getByRole('alert').textContent).toMatch(/value/);
-	await fireEvent.click(within(drawer).getByRole('button', { name: 'Edit filter user.id = u_1' }));
-	expect(within(drawer).getByDisplayValue('u_1')).toBeTruthy();
-	expect(within(drawer).queryByRole('alert')).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Edit filter http.route = /a' }));
+	const input = screen.getByRole('combobox');
+	await fireEvent.input(input, { target: { value: '' } });
+	await fireEvent.keyDown(input, { key: 'Enter' });
+	expect(screen.getByRole('alert').textContent).toMatch(/value/);
+	await fireEvent.click(screen.getByRole('button', { name: 'Edit filter user.id = u_1' }));
+	expect(screen.getByDisplayValue('u_1')).toBeTruthy();
+	expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('runs no search while a request is out, then runs again once it answered', async () => {
@@ -279,24 +232,9 @@ it('runs no search while a request is out, then runs again once it answered', as
 	}
 	await fireEvent.keyDown(screen.getByPlaceholderText('Search spans...'), { key: 'Enter' });
 
-	await fireEvent.click(button('Add filter'));
-	const drawer = await screen.findByRole('dialog');
-	expect(
-		(within(drawer).getByRole('button', { name: /^Apply/ }) as HTMLButtonElement).disabled
-	).toBe(true);
-	await fireEvent.keyDown(within(drawer).getByRole('textbox', { name: 'Trace ID' }), {
-		key: 'Enter'
-	});
-	// Removing a filter inside the drawer only edits the draft, so it stays available.
-	expect(
-		(within(drawer).getByRole('button', { name: 'Remove filter http.route' }) as HTMLButtonElement)
-			.disabled
-	).toBe(false);
 	expect(onApply).not.toHaveBeenCalled();
-	expect(screen.getByRole('dialog')).toBeTruthy();
-
 	await rerender({ disabled: false });
-	await fireEvent.click(within(drawer).getByRole('button', { name: /^Apply/ }));
+	await fireEvent.click(button('Go'));
 	expect(onApply).toHaveBeenCalledTimes(1);
 });
 
@@ -358,7 +296,7 @@ it('refreshes suggestions with the new search chip after the page finishes loadi
 });
 
 it('queries only the portion before an edited attribute and cancels superseded hints', async () => {
-	const user = { key: 'user.id', value: '16', ...operatorFlags('=') };
+	const user = { key: 'user.level', value: '16', ...operatorFlags('=') };
 	const later = { key: 'city', value: 'Kazan', ...operatorFlags('=') };
 	const suggest = vi.fn().mockResolvedValue(['17']);
 	const { onApply } = setup({
@@ -366,12 +304,12 @@ it('queries only the portion before an edited attribute and cancels superseded h
 		attributes: attributeConfig([route, user, later], { operators: keyOperatorOptions }),
 		suggest
 	});
-	await fireEvent.click(screen.getByRole('button', { name: 'Edit filter user.id = 16' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Edit filter user.level = 16' }));
 	await waitFor(() => expect(suggest).toHaveBeenCalled());
 	const [prefix, target, signal] = suggest.mock.calls[0];
 	expect(prefix.attributes).toEqual([route]);
 	expect(prefix.values.kind).toBe('2');
-	expect(target.key).toBe('user.id');
+	expect(target.key).toBe('user.level');
 	await fireEvent.input(screen.getByRole('combobox'), { target: { value: '1' } });
 	expect(signal.aborted).toBe(true);
 	await fireEvent.click(await screen.findByRole('option', { name: /17/ }));
@@ -528,20 +466,16 @@ it.each(['=', '!=', '~=', '!~='])(
 	}
 );
 
-it('applies and clears the comparison in the advanced form', async () => {
+it('applies and clears the comparison from the chip', async () => {
 	const { onApply } = setup({
 		search: '',
 		fields: [service],
 		values: { serviceName: 'api', serviceOp: '!=' }
 	});
-	await fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
-	const drawer = within(await screen.findByRole('dialog'));
-	const select = drawer.getByLabelText('Service Operator') as HTMLSelectElement;
-	expect(select.value).toBe('!=');
-	await fireEvent.change(select, { target: { value: '!~=' } });
-	await fireEvent.click(drawer.getByRole('button', { name: /^Apply 1/ }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Edit filter Service != api' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Not contains' }));
+	await fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
 	expect(onApply.mock.lastCall?.[0].values).toEqual({ serviceName: 'api', serviceOp: '!~=' });
-	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	await fireEvent.click(screen.getByRole('button', { name: 'Remove Service filter' }));
 	expect(onApply.mock.lastCall?.[0].values).toEqual({ serviceName: '', serviceOp: '' });
 });
@@ -553,4 +487,167 @@ it('does not turn unsupported field operators into text searches', async () => {
 	await fireEvent.keyDown(box, { key: 'Enter' });
 	expect(screen.getByRole('alert')).toBeTruthy();
 	expect(onApply).not.toHaveBeenCalled();
+});
+
+async function changeMode(source: string, name: string) {
+	await fireEvent.click(screen.getByRole('button', { name: 'Suggestion settings' }));
+	const menu = await screen.findByRole('dialog');
+	expect(within(menu).queryByRole('button', { name: /Apply/ })).toBeNull();
+	const group = within(menu).getByRole('radiogroup', { name: source });
+	const option = within(group).getByRole('radio', { name });
+	await fireEvent.click(option);
+	expect((option as HTMLInputElement).checked).toBe(true);
+	await fireEvent.keyDown(option, { key: 'Escape' });
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+}
+
+it('keeps ID lookups opt-in and permits a manual ID in Off mode', async () => {
+	const suggest = vi.fn().mockResolvedValue([traceId]);
+	const { onApply } = setup({
+		suggest,
+		fields: [{ ...traceIdField('traceId', ''), remote: true }],
+		attributes: undefined,
+		values: {},
+		search: ''
+	});
+	await fireEvent.input(screen.getByRole('combobox'), { target: { value: 'traceId:' } });
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(suggest).not.toHaveBeenCalled();
+	await changeMode('Trace ID', 'Always');
+	await fireEvent.click(screen.getByRole('combobox'));
+	await screen.findByRole('option', { name: new RegExp(traceId) });
+	expect(suggest.mock.lastCall?.[1].field).toBe('traceId');
+	await changeMode('Trace ID', 'Off');
+	expect(suggest.mock.lastCall?.[2].aborted).toBe(true);
+	const input = screen.getByRole('combobox');
+	await fireEvent.input(input, { target: { value: traceId } });
+	await fireEvent.keyDown(input, { key: 'Enter' });
+	expect(onApply.mock.lastCall?.[0].values.traceId).toBe(traceId);
+	await new Promise((resolve) => setTimeout(resolve, 210));
+	expect(suggest).toHaveBeenCalledTimes(1);
+});
+
+it('waits for three characters, aborts on backspace, and preserves local choices and the active chip', async () => {
+	const suggest = vi.fn().mockResolvedValue(['Berlin']);
+	const { onApply } = setup({ suggest, fields: [service, level], values: {}, search: '' });
+	await changeMode('Service', 'After 3 characters');
+	await fireEvent.click(screen.getByRole('combobox'));
+	expect(screen.getByRole('option', { name: /^Level/ })).toBeTruthy();
+	await fireEvent.input(screen.getByRole('combobox'), { target: { value: 'service:Be' } });
+	const input = screen.getByRole('combobox');
+	expect(screen.getByText(/Type at least 3/)).toBeTruthy();
+	await new Promise((resolve) => setTimeout(resolve, 190));
+	expect(suggest).not.toHaveBeenCalled();
+	await fireEvent.input(input, { target: { value: 'Ber' } });
+	await screen.findByRole('option', { name: /Berlin/ });
+	await fireEvent.input(input, { target: { value: 'Be' } });
+	expect(suggest.mock.lastCall?.[2].aborted).toBe(true);
+	expect(screen.queryByRole('option', { name: /Berlin/ })).toBeNull();
+	await changeMode('Service', 'Always');
+	expect(screen.getByDisplayValue('Be')).toBeTruthy();
+	expect(onApply).not.toHaveBeenCalled();
+});
+
+it('keeps newlines in an exact log message when entering and editing the chip', async () => {
+	const { onApply, rerender } = setup({
+		fields: [{ kind: 'text', key: 'body', label: 'Exact message', multiline: true }],
+		values: {},
+		search: '',
+		attributes: undefined
+	});
+	await fireEvent.input(screen.getByRole('combobox'), { target: { value: 'body:' } });
+	const input = screen.getByRole('textbox', { name: 'Exact message' });
+	await fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+	expect(onApply).not.toHaveBeenCalled();
+	const body = 'error\nstack frame';
+	await fireEvent.input(input, { target: { value: body } });
+	await fireEvent.keyDown(input, { key: 'Enter' });
+	expect(onApply.mock.lastCall?.[0].values.body).toBe(body);
+	await rerender({ values: { body } });
+	await fireEvent.click(screen.getByRole('button', { name: /Edit filter Exact message/ }));
+	expect(
+		(screen.getByRole('textbox', { name: 'Exact message' }) as HTMLTextAreaElement).value
+	).toBe(body);
+});
+
+it('keeps individual settings independent and resets them without updating the filters', async () => {
+	const suggest = vi.fn().mockResolvedValue(['Berlin']);
+	const { onApply } = setup({
+		suggest,
+		search: '',
+		values: {},
+		fields: [
+			service,
+			{ kind: 'text', key: 'scopeName', alias: 'scope', label: 'Scope', remote: true },
+			{ ...traceIdField('traceId', ''), remote: true },
+			{ kind: 'text', key: 'spanId', label: 'Span ID', remote: true },
+			level
+		]
+	});
+	await fireEvent.click(screen.getByRole('button', { name: 'Suggestion settings' }));
+	const menu = within(await screen.findByRole('dialog'));
+	expect(menu.getAllByRole('radiogroup')).toHaveLength(5);
+	const option = (source: string, name: string) =>
+		within(menu.getByRole('radiogroup', { name: source })).getByRole('radio', {
+			name
+		}) as HTMLInputElement;
+	expect(option('Trace ID', 'Off').checked).toBe(true);
+	expect(option('Span ID', 'Off').checked).toBe(true);
+	await fireEvent.click(option('Service', 'Off'));
+	await fireEvent.click(option('Custom attributes', 'After 3 characters'));
+	await fireEvent.click(option('Trace ID', 'Always'));
+	expect(option('Service', 'Off').checked).toBe(true);
+	expect(option('Scope', 'Always').checked).toBe(true);
+	expect(option('Custom attributes', 'After 3 characters').checked).toBe(true);
+	expect(option('Span ID', 'Off').checked).toBe(true);
+	await fireEvent.click(menu.getByRole('button', { name: 'Reset to defaults' }));
+	expect(option('Service', 'Always').checked).toBe(true);
+	expect(option('Trace ID', 'Off').checked).toBe(true);
+	expect(option('Custom attributes', 'Always').checked).toBe(true);
+	expect(onApply).not.toHaveBeenCalled();
+	expect(suggest).not.toHaveBeenCalled();
+});
+
+it('applies the same preference to all attribute keys and values, including custom IDs', async () => {
+	const suggest = vi.fn().mockResolvedValue(['abc']);
+	setup({ fields: [service], search: '', values: {}, suggest });
+	await changeMode('Custom attributes', 'After 3 characters');
+	const input = () => screen.getByRole('combobox');
+	await fireEvent.click(input());
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(suggest).not.toHaveBeenCalled();
+	await fireEvent.input(input(), { target: { value: 'log.trace_id:ab' } });
+	expect(screen.getByText(/Type at least 3/)).toBeTruthy();
+	await fireEvent.input(input(), { target: { value: 'abc' } });
+	await waitFor(() =>
+		expect(suggest.mock.lastCall?.[1]).toMatchObject({ key: 'log.trace_id', search: 'abc' })
+	);
+	await fireEvent.keyDown(input(), { key: 'Escape' });
+	await fireEvent.input(input(), { target: { value: 'service:' } });
+	await waitFor(() =>
+		expect(suggest.mock.lastCall?.[1]).toMatchObject({ field: 'serviceName', search: '' })
+	);
+});
+
+it('loads dashboard lists independently and fetches each list once per edit', async () => {
+	const country = vi.fn().mockResolvedValue([]);
+	const os = vi.fn().mockResolvedValue([]);
+	setup({
+		fields: [
+			{ kind: 'select', key: 'country', label: 'Country', options: [], loadOptions: country },
+			{ kind: 'select', key: 'os', label: 'OS', options: [], loadOptions: os }
+		],
+		attributes: undefined,
+		values: {},
+		search: ''
+	});
+	await changeMode('OS', 'After 3 characters');
+	const input = screen.getByRole('combobox');
+	await fireEvent.click(input);
+	expect(country).toHaveBeenCalledTimes(1);
+	expect(os).not.toHaveBeenCalled();
+	await fireEvent.input(input, { target: { value: 'win' } });
+	await fireEvent.input(input, { target: { value: 'wind' } });
+	expect(country).toHaveBeenCalledTimes(1);
+	expect(os).toHaveBeenCalledTimes(1);
 });

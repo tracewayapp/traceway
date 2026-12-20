@@ -115,6 +115,8 @@ Sends one request and judges the answer.
 | **Body** | A request body and its `Content-Type`, for `POST`, `PUT`, `PATCH` and `DELETE` |
 | **Expected results** | What counts as healthy, see below |
 
+To check one site behind a load balancer, enter the load balancer URL, for example `http://192.0.2.10:8080/health`, and set the `Host` header to the site's hostname, such as `shop.example.com`. The URL still determines the connection address, port and TLS server name. With TLS verification enabled, the certificate must cover the hostname or IP address in the URL. A redirect to a different origin uses that destination's own host.
+
 Everything under **Expected results** is optional, and a probe is up only when every expectation you set holds:
 
 - **Status codes**: a list such as `200, 204`. Left empty, any code below 400 passes.
@@ -353,6 +355,10 @@ SYNTHETICS_RUNNER_SECRET=               # shared runner credential; required for
 ```
 
 When private targets are allowed (the default), HTTP probes honor the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables, so monitors work on instances that can only reach the internet through an egress proxy. With `SYNTHETICS_ALLOW_PRIVATE_TARGETS=false` the proxy is deliberately ignored: the private-address guard vets the exact address being dialed, and a proxy tunnel would blind it. On Traceway Cloud, monitors can only target public addresses; the guard is always on there.
+
+For an `http://` URL with a different `Host` header, an HTTP or HTTPS proxy must allow `CONNECT` to the URL's host and port. If the proxy refuses the tunnel, the run fails. This keeps the probe from checking a different server by mistake. **Skip TLS verification** also applies to the certificate of an HTTPS proxy.
+
+**Upgrades and rollbacks.** Older backends ignore a custom `Host` and can close an incident if the default site is healthy. Before mixing versions or rolling back, pause monitors that depend on this header and let active probes finish. Resume them only when every backend supports the override. On an older version, use a URL that selects the intended site on its own.
 
 Run results follow the telemetry retention of your deployment (the SQLite/DuckDB retention worker, or a 90-day TTL on ClickHouse).
 

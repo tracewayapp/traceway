@@ -56,6 +56,44 @@ it('runs the monitor at the new route even if the old detail arrives last', asyn
 	expect(screen.queryByText('Old monitor')).toBeNull();
 });
 
+it.each([false, true])(
+	'sends the HTTP probe only when edited (Host changed: %s)',
+	async (editHost) => {
+		const check = {
+			id: 1,
+			name: 'Storefront',
+			checkType: 'http',
+			enabled: true,
+			currentStatus: 'down',
+			config: { url: 'http://192.0.2.10/', headers: { Host: 'bad host' } },
+			intervalSeconds: 60,
+			timeoutSeconds: 5,
+			failureThreshold: 1
+		};
+		get.mockResolvedValue({ check, incidents: [] });
+		post.mockResolvedValue({ series: [], data: [], pagination: { total: 0, totalPages: 0 } });
+		render(MonitorPage, { data: { checkId: '1', preset: null, from: null, to: null } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+		await fireEvent.input(await screen.findByLabelText('Timeout (seconds)'), {
+			target: { value: '12' }
+		});
+		if (editHost) {
+			await fireEvent.input(screen.getByDisplayValue('bad host'), {
+				target: { value: 'shop.example' }
+			});
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Update Monitor' }));
+		await waitFor(() => expect(put).toHaveBeenCalledOnce());
+		const payload = put.mock.calls[0][1];
+		expect(payload.timeoutSeconds).toBe(12);
+		if (editHost) {
+			expect(payload.config.headers.Host).toBe('shop.example');
+		} else {
+			expect(payload.config).toBeUndefined();
+		}
+	}
+);
+
 it('keeps the draft on conflict and sends the revision from the last successful save', async () => {
 	const revision = '2026-11-30T10:00:00.123456789Z';
 	const next = '2026-11-30T10:00:03.987654321Z';

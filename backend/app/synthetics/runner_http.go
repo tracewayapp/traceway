@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -45,7 +47,7 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		setProbeHeader(req, name, value)
+		req.Header.Set(name, value)
 	}
 	if cfg.Body != "" && cfg.BodyContentType != "" && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", cfg.BodyContentType)
@@ -57,7 +59,7 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 		req.Header.Set("Authorization", "Bearer "+cfg.Auth.Token)
 	case "header":
 		if cfg.Auth.HeaderName != "" {
-			setProbeHeader(req, cfg.Auth.HeaderName, cfg.Auth.HeaderValue)
+			req.Header.Set(cfg.Auth.HeaderName, cfg.Auth.HeaderValue)
 		}
 	}
 	if req.Header.Get("User-Agent") == "" {
@@ -81,6 +83,17 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 		transport.DialContext = netguard.GuardedDialContext(EffectiveTimeout(check))
 	}
 	client := &http.Client{Transport: transport}
+	if req.Header["Host"] != nil {
+		host, err := HTTPProbeHost(&cfg)
+		if err != nil {
+			outcome.ErrorMsg = err.Error()
+			return outcome
+		}
+		req.Header.Del("Host")
+		if host != req.URL.Host {
+			client.Transport = hostOverrideTransport{transport, req.URL, host}
+		}
+	}
 	if !cfg.FollowRedirects {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -115,13 +128,33 @@ func probeHttp(ctx context.Context, check *models.SyntheticCheck) Outcome {
 	return outcome
 }
 
-// net/http ignores a Host entry in req.Header; only req.Host is sent.
-func setProbeHeader(req *http.Request, name, value string) {
-	if http.CanonicalHeaderKey(name) == "Host" {
-		req.Host = value
-		return
+// HTTPProbeHost validates the override both on save and for existing monitors.
+func HTTPProbeHost(cfg *models.HttpCheckConfig) (string, error) {
+	var host string
+	var found bool
+	for name, value := range cfg.Headers {
+		if http.CanonicalHeaderKey(name) != "Host" {
+			continue
+		}
+		if found {
+			return "", errors.New("Specify Host only once in the request headers.")
+		}
+		host, found = value, true
 	}
-	req.Header.Set(name, value)
+	if cfg.Auth.Type == "header" && http.CanonicalHeaderKey(cfg.Auth.HeaderName) == "Host" {
+		host, found = cfg.Auth.HeaderValue, true
+	}
+	if !found {
+		return "", nil
+	}
+
+	host = strings.Trim(host, " \t")
+	u, err := url.Parse("http://" + host)
+	// net/url accepts quotes and angle brackets that make net/http send an empty Host.
+	if err != nil || u.Hostname() == "" || u.Host != host || strings.ContainsAny(host, `<>"`) {
+		return "", errors.New("The Host header must contain a hostname or IP address and an optional port.")
+	}
+	return host, nil
 }
 
 func evaluateHttpAssertions(assertions *models.HttpAssertions, statusCode int, body []byte, latencyMs float64, tlsDaysRemaining int) []string {

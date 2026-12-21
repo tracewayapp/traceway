@@ -1265,7 +1265,9 @@ fn oldest_for_run(
     if retention <= 0 {
         return oldest;
     }
-    let kept = now - chrono::Duration::days(retention);
+    let Some(kept) = now.checked_sub_days(chrono::Days::new(retention as u64)) else {
+        return oldest;
+    };
     Some(oldest.map_or(kept, |o| o.max(kept)))
 }
 
@@ -1375,6 +1377,7 @@ mod tests {
             oldest_for_run(oldest, 30, now),
             parse_time("2024-05-01T12:00:00Z")
         );
+        assert_eq!(oldest_for_run(oldest, i64::MAX, now), oldest);
     }
 
     #[test]

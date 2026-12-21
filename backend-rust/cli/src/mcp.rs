@@ -1178,7 +1178,20 @@ pub(super) fn stdio(write: bool, args: &Args) -> Result<()> {
         server
     } else {
         let profile = Session::load(write, args.profile.as_deref())?;
-        profile.require()?;
+        if let Some(e) = profile
+            .broken()
+            .map(str::to_owned)
+            .or_else(|| profile.require_profile().err().map(|e| e.message))
+        {
+            let bin = if write { "traceway-write" } else { "traceway" };
+            return Err(fail(
+                4,
+                "not_authenticated",
+                format!(
+                    "{bin} mcp: not logged in ({e}): run '{bin} login --url https://<instance>' in a terminal, then reconnect this MCP server"
+                ),
+            ));
+        }
         Server {
             base: profile.url().to_string(),
             project: project(&profile, args).unwrap_or_default(),

@@ -363,6 +363,15 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
     }
     let mut session = Session::load(WRITE, args.profile.as_deref())?;
     match &args.cmd {
+        Cmd::Projects {
+            action: Choose::Use { .. },
+        } => session.readable(true)?,
+        Cmd::Login(_) | Cmd::Logout | Cmd::Profiles { .. } | Cmd::Projects { .. } => {
+            session.readable(false)?
+        }
+        _ => session.loaded()?,
+    }
+    match &args.cmd {
         Cmd::Version => unreachable!(),
         Cmd::Traces {
             action: ShowCmd::Show { id, recorded_at },
@@ -383,6 +392,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         Cmd::Projects {
             action: Choose::List,
         } => {
+            session.require()?;
             let mut rows = session.request("projects", &[], None)?;
             for row in rows
                 .as_array_mut()
@@ -707,6 +717,12 @@ fn read_only(action: &'static str) -> clap::Command {
         )
 }
 fn quit(e: Failure, output: Option<&str>) -> ! {
+    if e.kind == "silent" {
+        if std::env::var("TRACEWAY_DEBUG").as_deref() == Ok("1") {
+            eprintln!("debug: {}", e.message)
+        }
+        std::process::exit(e.code)
+    }
     if output.map_or_else(|| io::stdout().is_terminal(), |mode| mode == "table") {
         eprintln!("Error: {}", e.message);
         if !e.hint.is_empty() {

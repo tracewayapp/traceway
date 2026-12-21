@@ -14,31 +14,242 @@ pub struct Session {
     config_path: PathBuf,
     state_path: PathBuf,
     client: Client,
+    broken: Option<String>,
+    state_broken: Option<String>,
 }
-fn load(path: &Path) -> Result {
+/// One of Go's on-disk files: the struct json.Unmarshal reads it into and the fields of its
+/// profile struct (true marks the int64 one).
+struct Kind {
+    root: &'static str,
+    profile: &'static str,
+    fields: &'static [(&'static str, bool)],
+}
+const CONFIG: Kind = Kind {
+    root: "config.legacyConfig",
+    profile: "config.legacyProfile",
+    fields: &[
+        ("url", false),
+        ("username", false),
+        ("jwt", false),
+        ("current_project_id", false),
+    ],
+};
+const STATE: Kind = Kind {
+    root: "state.State",
+    profile: "state.ProfileState",
+    fields: &[
+        ("jwt", false),
+        ("refresh_token", false),
+        ("token_expires_at", true),
+        ("credential_kind", false),
+        ("current_project_id", false),
+    ],
+};
+/// json.Unmarshal of a syntactically valid file into Go's struct: names match without case,
+/// null is the zero value, and the first value of the wrong type is the error.
+struct Decode<'a> {
+    b: &'a [u8],
+    i: usize,
+    kind: &'a Kind,
+    error: Option<String>,
+}
+impl Decode<'_> {
+    fn peek(&mut self) -> u8 {
+        while matches!(self.b.get(self.i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.i += 1
+        }
+        self.b.get(self.i).copied().unwrap_or(b'n')
+    }
+    fn skip(&mut self) -> String {
+        self.peek();
+        let start = self.i;
+        let mut depth = 0usize;
+        while let Some(&c) = self.b.get(self.i) {
+            match c {
+                b'"' => {
+                    self.string();
+                    if depth == 0 {
+                        break;
+                    }
+                    continue;
+                }
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' if depth > 0 => depth -= 1,
+                b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => break,
+                _ => {}
+            }
+            self.i += 1;
+            if depth == 0 && matches!(c, b'}' | b']') {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&self.b[start.min(self.i)..self.i]).into_owned()
+    }
+    fn string(&mut self) -> String {
+        self.peek();
+        let start = self.i;
+        self.i += 1;
+        while let Some(&c) = self.b.get(self.i) {
+            self.i += 1;
+            match c {
+                b'\\' => self.i += 1,
+                b'"' => break,
+                _ => {}
+            }
+        }
+        let raw = String::from_utf8_lossy(&self.b[start..self.i.min(self.b.len())]);
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+    fn wrong(&mut self, path: &str, ty: &str) {
+        let what = match self.peek() {
+            b'"' => "string",
+            b'{' => "object",
+            b'[' => "array",
+            b't' | b'f' => "bool",
+            _ => "number",
+        };
+        self.fail(what, path, ty);
+        self.skip();
+    }
+    fn fail(&mut self, what: &str, path: &str, ty: &str) {
+        let root = self.kind.root.split('.').nth(1).unwrap_or_default();
+        self.error.get_or_insert_with(|| {
+            format!("json: cannot unmarshal {what} into Go struct field {root}.{path} of type {ty}")
+        });
+    }
+    fn members(&mut self, mut each: impl FnMut(&mut Self, String)) {
+        self.peek();
+        self.i += 1;
+        loop {
+            match self.peek() {
+                b'}' => {
+                    self.i += 1;
+                    return;
+                }
+                b',' => self.i += 1,
+                _ => {
+                    let key = self.string();
+                    self.peek();
+                    self.i += 1;
+                    each(self, key)
+                }
+            }
+        }
+    }
+    fn profile(&mut self, path: &str) -> Value {
+        let mut out = json!({});
+        match self.peek() {
+            b'{' => self.members(|d, key| {
+                let Some(&(field, int)) = d
+                    .kind
+                    .fields
+                    .iter()
+                    .find(|(f, _)| f.eq_ignore_ascii_case(&key))
+                else {
+                    d.skip();
+                    return;
+                };
+                let path = format!("{path}.{key}");
+                match (d.peek(), int) {
+                    (b'n', _) => {
+                        d.skip();
+                    }
+                    (b'"', false) => out[field] = json!(d.string()),
+                    (b'-' | b'0'..=b'9', true) => {
+                        let raw = d.skip();
+                        match raw.parse::<i64>() {
+                            Ok(n) => out[field] = json!(n),
+                            Err(_) => d.fail(&format!("number {raw}"), &path, "int64"),
+                        }
+                    }
+                    (_, int) => d.wrong(&path, if int { "int64" } else { "string" }),
+                }
+            }),
+            b'n' => {
+                self.skip();
+            }
+            _ => self.wrong(path, self.kind.profile),
+        }
+        out
+    }
+    fn file(&mut self) -> Value {
+        let mut out = json!({"profiles":{}});
+        match self.peek() {
+            b'{' => self.members(|d, key| {
+                match ["current_profile", "profiles"]
+                    .into_iter()
+                    .find(|f| f.eq_ignore_ascii_case(&key))
+                {
+                    Some("current_profile") => match d.peek() {
+                        b'"' => out["current_profile"] = json!(d.string()),
+                        b'n' => {
+                            d.skip();
+                        }
+                        _ => d.wrong(&key, "string"),
+                    },
+                    Some(_) => match d.peek() {
+                        b'{' => d.members(|d, name| {
+                            out["profiles"][&name] = d.profile(&format!("{key}.{name}"))
+                        }),
+                        b'n' => {
+                            d.skip();
+                        }
+                        _ => d.wrong(&key, &format!("map[string]{}", d.kind.profile)),
+                    },
+                    None => {
+                        d.skip();
+                    }
+                }
+            }),
+            b'n' => {}
+            c => {
+                let what = match c {
+                    b'"' => "string",
+                    b'[' => "array",
+                    b't' | b'f' => "bool",
+                    _ => "number",
+                };
+                self.error = Some(format!(
+                    "json: cannot unmarshal {what} into Go value of type {}",
+                    self.kind.root
+                ))
+            }
+        }
+        out
+    }
+}
+fn load(path: &Path, what: &str) -> std::result::Result<Value, String> {
     match fs::read(path) {
         Ok(bytes) => {
-            let v: Value = serde_json::from_slice(&bytes).map_err(io_error)?;
-            if !v["profiles"].is_object() {
-                return Err(io_error("invalid profile file"));
+            let failed = |e| format!("parsing {what} {}: {e}", path.display());
+            if let Some(e) = gojson::unmarshal_syntax(&bytes) {
+                return Err(failed(e));
             }
-            Ok(v)
+            let mut d = Decode {
+                b: &bytes,
+                i: 0,
+                kind: if what == "state" { &STATE } else { &CONFIG },
+                error: None,
+            };
+            let v = d.file();
+            d.error.map_or(Ok(v), |e| Err(failed(e)))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(json!({"profiles":{}})),
-        Err(e) => Err(io_error(e)),
+        Err(e) => Err(format!("reading {what}: {e}")),
     }
 }
 fn save(path: &Path, data: &Value) -> Result<()> {
-    let dir = path.parent().unwrap();
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let failed = |e: std::io::Error| fail(2, "silent", format!("saving {}: {e}", path.display()));
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .map_err(io_error)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io_error)?;
-    serde_json::to_writer_pretty(&mut tmp, data).map_err(io_error)?;
-    tmp.as_file().sync_all().map_err(io_error)?;
-    tmp.persist(path).map_err(io_error)?;
+        .map_err(failed)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(failed)?;
+    serde_json::to_writer_pretty(&mut tmp, data).map_err(|e| failed(e.into()))?;
+    tmp.as_file().sync_all().map_err(failed)?;
+    tmp.persist(path).map_err(|e| failed(e.error))?;
     Ok(())
 }
 fn send(
@@ -69,6 +280,32 @@ pub(super) fn send_method(
     method: &str,
 ) -> Result {
     let endpoint = format!("{}/api/{path}", url.trim_end_matches('/'));
+    let scheme = match url::Url::parse(&endpoint) {
+        Ok(u) => u.scheme().to_owned(),
+        Err(url::ParseError::RelativeUrlWithoutBase) => String::new(),
+        Err(_) => "http".into(),
+    };
+    if !matches!(scheme.as_str(), "http" | "https") {
+        let mut shown = endpoint.clone();
+        if !query.is_empty() {
+            shown.push('?');
+            shown += &url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(query)
+                .finish();
+        }
+        let op = format!("{}{}", &method[..1], method[1..].to_lowercase());
+        let mut f = bare(
+            3,
+            "connection_failed",
+            format!(
+                "{op} {}: unsupported protocol scheme {}",
+                quote(&shown),
+                quote(&scheme)
+            ),
+        );
+        f.hint = "check that the Traceway URL is reachable and the network is up".into();
+        return Err(f);
+    }
     let mut req = client
         .request(
             method.parse().map_err(|_| usage("Invalid HTTP method"))?,
@@ -194,8 +431,18 @@ impl Session {
         };
         let config_path = path("XDG_CONFIG_HOME", ".config", "config.json");
         let state_path = path("XDG_STATE_HOME", ".local/state", "state.json");
-        let config = load(&config_path)?;
-        let state = load(&state_path)?;
+        let (config, state) = (load(&config_path, "config"), load(&state_path, "state"));
+        let broken = match (&config, &state) {
+            (Err(e), _) => Some(format!("loading config: {e}")),
+            (_, Err(e)) => Some(format!("loading state: {e}")),
+            _ => None,
+        };
+        let state_broken = state.as_ref().err().cloned();
+        let empty = || json!({"profiles":{}});
+        let (config, state) = (
+            config.unwrap_or_else(|_| empty()),
+            state.unwrap_or_else(|_| empty()),
+        );
         let name = profile
             .or(state["current_profile"].as_str())
             .filter(|s| !s.is_empty())
@@ -213,7 +460,30 @@ impl Session {
             config_path,
             state_path,
             client,
+            broken,
+            state_broken,
         })
+    }
+    /// Go's commands that read the files themselves return the decoding error as a plain error,
+    /// which its main turns into exit 2 with nothing printed unless TRACEWAY_DEBUG=1.
+    pub fn readable(&self, state_only: bool) -> Result<()> {
+        let e = if state_only {
+            self.state_broken.clone()
+        } else {
+            self.broken
+                .as_deref()
+                .map(|e| e.split_once(": ").map_or(e, |(_, e)| e).to_owned())
+        };
+        e.map_or(Ok(()), |e| Err(fail(2, "silent", e)))
+    }
+    /// loadSession's error for an unreadable file, which its commands render as internal.
+    pub fn loaded(&self) -> Result<()> {
+        self.broken
+            .clone()
+            .map_or(Ok(()), |e| Err(bare(1, "internal", e)))
+    }
+    pub fn broken(&self) -> Option<&str> {
+        self.broken.as_deref()
     }
     pub fn state(&self) -> &Value {
         &self.state["profiles"][&self.name]
@@ -223,13 +493,35 @@ impl Session {
             .as_str()
             .unwrap_or_default()
     }
-    pub fn require_profile(&self) -> Result<()> {
-        self.require()
-            .map_err(|_| auth_error(format!("session: no profile configured: {:?}", self.name)))
+    fn jwt(&self) -> &str {
+        self.state()["jwt"].as_str().unwrap_or_default()
     }
+    /// loadSession's checks: a configured profile with a stored token, whatever its URL.
+    pub fn require_profile(&self) -> Result<()> {
+        if self.config["profiles"].get(&self.name).is_none() {
+            return Err(auth_error(format!(
+                "session: no profile configured: {:?}",
+                self.name
+            )));
+        }
+        if self.jwt().is_empty() {
+            return Err(auth_error(format!(
+                "session: profile has no stored token: {:?}",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+    /// The checks of the commands that read the profile themselves (projects list).
     pub fn require(&self) -> Result<()> {
-        if self.url().is_empty() || self.state()["jwt"].as_str().unwrap_or_default().is_empty() {
+        if self.url().is_empty() {
             return Err(auth_error(format!("profile {:?} not found", self.name)));
+        }
+        if self.jwt().is_empty() {
+            return Err(auth_error(format!(
+                "profile {:?} has no JWT; please login first",
+                self.name
+            )));
         }
         Ok(())
     }
@@ -412,7 +704,7 @@ impl Session {
         query: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result {
-        self.require()?;
+        self.require_profile()?;
         let call = |s: &Self| {
             send_method(
                 &s.client,
@@ -450,7 +742,7 @@ impl Session {
         if tokens["access_token"].as_str().is_none_or(str::is_empty) {
             return Err(classify(401, "", false));
         }
-        let mut latest = load(&self.state_path)?;
+        let mut latest = load(&self.state_path, "state").map_err(|e| bare(1, "internal", e))?;
         let p = &mut latest["profiles"][&self.name];
         if p["refresh_token"] == refresh {
             p["jwt"] = tokens["access_token"].clone();
@@ -460,7 +752,7 @@ impl Session {
             save(&self.state_path, &latest)?;
         }
         self.state = latest;
-        self.require()?;
+        self.require_profile()?;
         call(self)
     }
 }

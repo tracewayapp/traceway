@@ -180,6 +180,26 @@ class Errors(unittest.TestCase):
                 self.same(write, "slos", "list", *output)
                 self.same(write, "status-pages", "list", "--organization", "1", *output)
 
+    def test_unreadable_profile_files(self):
+        for write in EDITIONS:
+            folder = "traceway-write" if write else "traceway"
+            for kind, base in [("state", ".local/state"), ("config", ".config")]:
+                path = os.path.join(self.home, base, folder, kind + ".json")
+                with open(path) as f:
+                    good = f.read()
+                for bad in ['{"profiles":{"default":"x"}}', '{"profiles":{"default":null}}', '{}', '{"profiles":{"default":5}}', '{"profiles":5}', "[",
+                            '{"profiles":{"default":{"jwt":5}}}', '{"profiles":{"default":{"URL":[]}}}',
+                            '{"Profiles":{"default":{"token_expires_at":1.5}}}', '{"current_profile":3}']:
+                    with open(path, "w") as f:
+                        f.write(bad)
+                    for output in [[], ["--output", "table"]]:
+                        self.same(write, "projects", "use", "abc", *output, project=False)
+                        self.same(write, "projects", "list", *output, project=False)
+                        self.same(write, "slos", "list", *output)
+                    self.same(write, "mcp", project=False)
+                with open(path, "w") as f:
+                    f.write(good)
+
     def test_arguments(self):
         org = ["--organization", str(self.org)]
         team = self.file(dict(name="Support"))

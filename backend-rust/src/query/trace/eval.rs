@@ -15,6 +15,20 @@ pub struct Selected {
     pub spans: Vec<Bound>,
 }
 
+impl Selected {
+    /// Every span of a trace, which is what a pipeline starts from.
+    pub fn all(t: &Trace) -> Selected {
+        Selected {
+            spans: (0..t.spans.len())
+                .map(|span| Bound {
+                    span,
+                    ..Bound::default()
+                })
+                .collect(),
+        }
+    }
+}
+
 /// What an expression is evaluated on: a span, and the event and the link in
 /// scope when the expression reads them.
 #[derive(Clone, Copy)]

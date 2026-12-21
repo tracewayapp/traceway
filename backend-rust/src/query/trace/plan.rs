@@ -95,11 +95,11 @@ impl Predicate {
 #[derive(Clone, Debug)]
 pub struct Select {
     pub project_id: uuid::Uuid,
-    pub after: chrono::DateTime<chrono::Utc>,
-    pub until: chrono::DateTime<chrono::Utc>,
+    pub after: DateTime<Utc>,
+    pub until: DateTime<Utc>,
     pub filter: Predicate,
     pub whole_traces: bool,
-    pub margin: Duration,
+    pub margin: TimeDelta,
 }
 
 impl Query {

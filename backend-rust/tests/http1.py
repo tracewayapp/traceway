@@ -13,14 +13,17 @@ from server import fresh
 BAD = b"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n400 Bad Request"
 
 
-def exchange(port, data, idle=0.4, total=5.0):
-    """Sends `data` and returns what came back before the server went quiet, and whether it closed."""
+def exchange(port, data, idle=0.4, total=5.0, half=False):
+    """Sends `data` and returns what came back before the server went quiet, and whether it closed.
+    `half` ends the upload after `data`."""
     s = socket.create_connection(("127.0.0.1", port))
     s.settimeout(idle)
 
     def send():
         try:
             s.sendall(data)
+            if half:
+                s.shutdown(socket.SHUT_WR)
         except OSError:
             pass
     threading.Thread(target=send, daemon=True).start()
@@ -241,6 +244,44 @@ class Http1(unittest.TestCase):
         raw, closed = self.send(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
         self.assertIn(b"\r\nDate: X\r\nConnection: close\r\n\r\n<!doctype", raw)
         self.assertTrue(closed)
+
+    def test_cut_bodies(self):
+        """A body that breaks off: what each kind of handler made of the error Go's body reader
+        returned, and whether the reply says the connection closes: it does unless the handler
+        read a short Content-Length body to its early end."""
+        browser = self.c.call("POST", "projects", {"name": "Web", "framework": "react"}, scoped=True, status=201)["token"]
+        bad, short = b"Transfer-Encoding: chunked\r\n\r\nzz\r\n", b"Content-Length: 50\r\n\r\n"
+        def post(path, token, tail, kind=b"application/json"):
+            return (b"POST /api/" + path + b"?projectId=" + self.c.project.encode() + b" HTTP/1.1\r\nHost: x\r\n"
+                    b"Authorization: Bearer " + token.encode() + b"\r\nContent-Type: " + kind + b"\r\n" + tail)
+        app, ingest = self.c.token, self.c.ingest
+        for data, status, body, close in [
+            (post(b"logs", app, bad), b"400", b'{"error":"invalid byte in chunk length"}', True),
+            (post(b"logs", app, b"Transfer-Encoding: chunked\r\n\r\n5\r\n{\"a\""), b"400", b'{"error":"unexpected EOF"}', True),
+            (post(b"logs", app, short + b'{"a":1}'), b"400", None, True),
+            (post(b"logs", app, short + b'{"a":'), b"400", b'{"error":"unexpected EOF"}', False),
+            (post(b"dashboards", app, short + b'{"a":1}'), b"400", b'{"error":"Could not read request body"}', False),
+            (post(b"distributed-traces/" + b"1" * 32, app, bad), b"400", b'{"error":"Invalid distributed trace request"}', True),
+            (post(b"projects/source-map-token", app, bad), b"200", None, True),
+            (post(b"otel/v1/traces", ingest, bad), b"400", b'{"error":"invalid byte in chunk length"}', True),
+            (post(b"otel/v1/traces", ingest, short + b"{}"), b"400", b'{"error":"Could not read request body"}', False),
+            (post(b"otel/v1/traces", ingest, b"Content-Encoding: gzip\r\n" + bad), b"400",
+             b'{"error":"failed to create gzip reader: invalid byte in chunk length"}', True),
+            (post(b"report", ingest, b"Content-Encoding: gzip\r\n" + bad), b"400", b'{"error":"Invalid gzip"}', True),
+            (post(b"report", ingest, b"Content-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n12\r\n" + gzip.compress(b"{}" * 40)[:18]
+                  + b"\r\nzz\r\n"), b"400", b'{"error":"invalid byte in chunk length"}', True),
+            (post(b"profiles/ingest", ingest, bad), b"400", b'{"error":"failed to read request body"}', True),
+            (post(b"otel/v1/opamp", browser, bad, b"application/x-protobuf"), b"400", b"\x12\x13\x08\x01\x12\x0funreadable body", True),
+        ]:
+            with self.subTest(data=data[data.index(b" ") + 1:data.index(b"?")]):
+                raw, closed = self.send(data, idle=1, half=True)
+                line, headers, got = head_of(raw)
+                self.assertEqual(line, b"HTTP/1.1 " + status + {b"200": b" OK", b"400": b" Bad Request"}[status])
+                self.assertTrue(closed)
+                self.assertEqual((b"Connection", b"close") in headers, close)
+                self.assertIn((b"Content-Length", str(len(got)).encode()), headers)
+                if body is not None:
+                    self.assertEqual(got, body)
 
     def test_rejections(self):
         """What the server answers by itself before any handler runs."""

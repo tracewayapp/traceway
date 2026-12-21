@@ -821,16 +821,37 @@ fn body_error(text: impl Into<String>) -> axum::Error {
 
 const TIMEOUT: &str = "i/o timeout";
 
+/// The handler stopped reading a short Content-Length body before its early end, which the
+/// connection then finds while discarding the rest.
+pub fn stop_before_short_end() {
+    let _ = CURRENT.try_with(|conn| {
+        let mut rd = conn.rd.lock().unwrap();
+        if matches!(rd.body.framing, Framing::Length(n) if n > 0) && rd.body.saw_eof {
+            rd.body.saw_eof = false;
+            rd.body.error = Some("unexpected EOF".into());
+        }
+    });
+}
+
 /// Whether a request body read failed on the connection's read deadline.
 pub fn timed_out(e: &axum::Error) -> bool {
+    cause(e).is_some_and(|e| e.kind() == io::ErrorKind::TimedOut)
+}
+
+/// The text of the error Go's body reader returned, as a handler that echoes it shows it.
+pub fn reason(e: &axum::Error) -> String {
+    cause(e).map_or_else(|| e.to_string(), |e| e.to_string())
+}
+
+fn cause(e: &axum::Error) -> Option<&io::Error> {
     let mut cause = std::error::Error::source(e);
     while let Some(e) = cause {
         if let Some(e) = e.downcast_ref::<io::Error>() {
-            return e.kind() == io::ErrorKind::TimedOut;
+            return Some(e);
         }
         cause = e.source();
     }
-    false
+    None
 }
 
 impl http_body::Body for ReqBody {
@@ -896,6 +917,10 @@ fn poll_body(rd: &mut Rd, cx: &mut Context<'_>, max: usize) -> Poll<Result<Optio
     let result = ready!(poll_framed(rd, cx, max));
     match &result {
         Ok(None) => rd.body.saw_eof = true,
+        // body.readLocked marks a short Content-Length body as at EOF: later reads return EOF.
+        Err(e) if matches!(rd.body.framing, Framing::Length(_)) && e == "unexpected EOF" => {
+            rd.body.saw_eof = true
+        }
         Err(e) => rd.body.error = Some(e.clone()),
         Ok(Some(_)) => {}
     }

@@ -164,7 +164,15 @@ fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> 
     serde_json::from_value(value)
 }
 fn parse<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
-    decode(data).map_err(|_| invalid())
+    decode(data).map_err(|_| {
+        if matches!(
+            gobind::syntax(data).as_deref(),
+            Some("EOF" | "unexpected EOF")
+        ) {
+            gobind::cut();
+        }
+        invalid()
+    })
 }
 fn stamp(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Nanos, true)
@@ -911,8 +919,49 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     }
     // Go parses a query API's form itself, and a GET has no form body to read.
     let protocol = query::route(path).map(|(_, log, _)| log);
+    let mut cut = None;
     if method != "GET" || protocol.is_none() {
-        call.body = match body::read(body, path, max, ingest).await {
+        let read = body::read_cut(body, path, max, ingest)
+            .await
+            .and_then(|(data, reason)| {
+                let Some(reason) = reason else {
+                    return Ok(data);
+                };
+                // UseSetupAuth answers before Transactional reads the body.
+                let setup = path == "setup/plan";
+                let header = if ingest && call.gzip {
+                    match profiles::gunzip(&data, 0) {
+                        Err((true, e)) if e == "EOF" || e == "unexpected EOF" => {
+                            Some(reason.clone())
+                        }
+                        Err((true, e)) => Some(e),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                Err(
+                    if routes::buffered(method, route) && !setup || prefetch.is_some() {
+                        err(400, "Could not read request body")
+                    } else if let Some(e) = header {
+                        if path.starts_with("otel/") {
+                            err(400, &format!("failed to create gzip reader: {e}"))
+                        } else {
+                            err(400, "Invalid gzip")
+                        }
+                    } else if path == "profiles/ingest" {
+                        err(400, "failed to read request body")
+                    } else if ingest {
+                        err(400, &reason)
+                    } else if protocol.is_some() {
+                        invalid()
+                    } else {
+                        cut = Some(reason);
+                        return Ok(data);
+                    },
+                )
+            });
+        call.body = match read {
             Ok(bytes) => bytes,
             Err(e) => {
                 if call.audit {
@@ -923,9 +972,6 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
                 }
                 if e.0 == 413 && protocol.is_some() {
                     return Err(err(413, "the request body is too large"));
-                }
-                if e.0 == 400 && routes::buffered(method, route) {
-                    return Err(err(400, "Could not read request body"));
                 }
                 return Err(e);
             }
@@ -942,9 +988,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
-    tokio::task::spawn_blocking(move || {
+    let unread = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = unread.clone();
+    let answer = tokio::task::spawn_blocking(move || {
         let _permit = (permit, prefetch);
-        let result = call.run(&app);
+        let short = cut.is_some();
+        let (result, reached) = gobind::with_cut(cut, || call.run(&app));
+        stopped.store(short && !reached, std::sync::atomic::Ordering::Relaxed);
         call.record(
             &app,
             result
@@ -964,7 +1014,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         Ok(response)
     })
     .await
-    .map_err(internal)?
+    .map_err(internal)?;
+    if unread.load(std::sync::atomic::Ordering::Relaxed) {
+        http1::stop_before_short_end();
+    }
+    answer
 }
 
 fn error_response(protocol: Option<bool>, mut e: Error) -> Response {

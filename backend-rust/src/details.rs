@@ -444,7 +444,7 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
     if !spans::valid_trace(&trace) {
         return Err(err(400, "Invalid traceId"));
     }
-    let at = if c.body.iter().all(u8::is_ascii_whitespace) {
+    let at = if c.body.iter().all(u8::is_ascii_whitespace) && gobind::cut().is_none() {
         None
     } else {
         gobind::bind(&c.body, "", &[("recordedAt", Go::Time)])

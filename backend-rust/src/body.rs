@@ -8,8 +8,21 @@ pub fn too_large() -> Error {
 }
 
 pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Vec<u8>> {
+    match read_cut(body, path, max, ingest).await? {
+        (data, None) => Ok(data),
+        _ => Err(invalid()),
+    }
+}
+
+/// The body, or what arrived of it and the error Go's body reader returned after it.
+pub async fn read_cut(
+    body: Body,
+    path: &str,
+    max: usize,
+    ingest: bool,
+) -> Result<(Vec<u8>, Option<String>)> {
     let (idle, total) = if path == "otel/v1/opamp" {
-        (15, 15)
+        (5, 15)
     } else if ingest && path.starts_with("otel/") {
         (20, 120)
     } else if ingest {
@@ -37,13 +50,14 @@ pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Ve
         .await
         .map_err(|_| slow())?
     {
-        let data = frame.map_err(|e| {
-            if http1::timed_out(&e) {
-                slow()
-            } else {
-                invalid()
+        let data = match frame {
+            Ok(data) => data,
+            Err(e) if http1::timed_out(&e) => return Err(slow()),
+            Err(e) => {
+                http1::set_read_deadline(None);
+                return Ok((buffer, Some(http1::reason(&e))));
             }
-        })?;
+        };
         if data.is_empty() {
             continue;
         }
@@ -74,5 +88,5 @@ pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Ve
         }
     }
     http1::set_read_deadline(None);
-    Ok(buffer)
+    Ok((buffer, None))
 }

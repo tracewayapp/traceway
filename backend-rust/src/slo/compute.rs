@@ -486,7 +486,7 @@ fn update(app: &App, obj: &Value, timeout: Duration) -> Result<Pass> {
         return Err(err(504, &format!("SLO {id} timed out after {timeout:?}")));
     }
     // Never republish buckets from a definition edited during the read.
-    let _publish = app.slo_publish.lock().map_err(internal)?;
+    let _publish = app.slo_publish.guard();
     #[cfg(feature = "pgch")]
     if !shards::owns(app, id)? {
         return Ok(pass);
@@ -584,11 +584,12 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
     std::thread::scope(|scope| {
         for _ in 0..bounded("SLO_COMPUTE_WORKERS", 4, 64) {
             scope.spawn(|| {
-                while let Some(obj) = queue.lock().ok().and_then(|mut q| q.next()) {
+                while let Some(obj) = queue.guard().next() {
                     let began = Instant::now();
                     let outcome = update(app, &obj, timeout);
                     let took = millis(began);
-                    if let Ok(mut t) = tick.lock() {
+                    {
+                        let mut t = tick.guard();
                         match &outcome {
                             Ok(pass) => {
                                 for (sum, ms) in t.pass.ms.iter_mut().zip(pass.ms) {
@@ -636,7 +637,7 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
         false
     });
     let tick = tick.into_inner().map_err(internal)?;
-    *app.health.slo_tick.lock().map_err(internal)? = Some(json!({"at":now(),
+    *app.health.slo_tick.guard() = Some(json!({"at":now(),
         "durationMs":whole(millis(started)),"computeMs":whole(tick.pass.ms[0]),"storeMs":whole(tick.pass.ms[1]),
         "snapshotMs":whole(tick.pass.ms[2]),"slos":computed,"errors":tick.errors,"timeouts":tick.timeouts,
         "fullSnapshots":tick.full,"buckets":tick.pass.buckets,"slowest":tick.slowest.map(|s| s.1)}));

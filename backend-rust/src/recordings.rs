@@ -63,7 +63,7 @@ impl Queue {
             self.counters.dropped.fetch_add(1, Relaxed);
         }
         if full
-            && let Ok(mut last) = self.last_drop.lock()
+            && let mut last = self.last_drop.guard()
             && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
         {
             *last = Some(Instant::now());

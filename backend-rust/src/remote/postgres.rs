@@ -62,6 +62,11 @@ impl Store {
             ))
         }
     }
+    pub fn rollback(&self) {
+        if self.conn.transaction_status() != libpq::transaction::Status::Idle {
+            let _ = self.command("ROLLBACK");
+        }
+    }
     pub fn command(&self, sql: &str) -> Result<()> {
         Self::check(self.conn.exec(sql)).map(|_| ())
     }

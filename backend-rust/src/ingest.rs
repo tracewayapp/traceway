@@ -272,8 +272,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     } else if *client {
         let batch = decode(data, c)?;
         app.client_metrics
-            .lock()
-            .map_err(internal)?
+            .guard()
             .ingest(id, c.ip, &c.country, batch);
     } else {
         metrics(app, id, decode(data, c)?).map_err(retry)?
@@ -487,7 +486,7 @@ impl Writers {
     }
     fn acquire(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
         let i = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.writers.len();
-        self.writers[i].lock().map_err(internal)
+        Ok(crate::locks::connection(&self.writers[i]))
     }
 }
 
@@ -655,7 +654,7 @@ const TAGS: &[&str] = &[
 fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()> {
     let mut main = app.db()?;
     use metrics::histogram::{Batch, Histogram, Sample};
-    let mut cache = app.histograms.lock().map_err(internal)?;
+    let mut cache = app.histograms.guard();
     let mut histograms = Batch::default();
     let registry = main.transaction()?;
     let register = |name: &str, kind: &str, unit: &str| {

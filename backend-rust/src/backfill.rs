@@ -99,10 +99,7 @@ fn lock(_: &Connection, _: i64) -> rusqlite::Result<()> {
 }
 
 pub fn run(app: &Arc<App>) -> anyhow::Result<()> {
-    let mut db = app
-        .main
-        .lock()
-        .map_err(|_| anyhow::anyhow!("database unavailable"))?;
+    let mut db = crate::locks::connection(&app.main);
     widget_groups(&mut db).map_err(|e| anyhow::anyhow!("dashboards backfill failed: {e}"))?;
     for (name, upgrade) in [
         (

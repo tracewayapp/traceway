@@ -153,7 +153,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         } else {
             Some(1)
         });
-        let tick = app.health.slo_tick.lock().map_err(internal)?.clone();
+        let tick = app.health.slo_tick.guard().clone();
         data["slo"]["lastTickAt"] = json!(
             tick.as_ref()
                 .and_then(|t| date(field(t, "at")).ok())
@@ -161,7 +161,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         );
         data["slo"]["lastTick"] = tick.unwrap_or(Value::Null);
     }
-    data["clientMetrics"] = app.client_metrics.lock().map_err(internal)?.health();
+    data["clientMetrics"] = app.client_metrics.guard().health();
     Ok((status, Json(data)))
 }
 pub fn home(app: &App, p: &str) -> Result {

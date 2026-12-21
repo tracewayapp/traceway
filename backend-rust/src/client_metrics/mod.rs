@@ -435,13 +435,9 @@ pub fn observe(
         {
             fields.insert("url.path".into(), path.into());
         }
-        app.client_metrics.lock().map_err(internal)?.add(
-            &src,
-            name,
-            ts,
-            fields,
-            Measurement::Event(v),
-        );
+        app.client_metrics
+            .guard()
+            .add(&src, name, ts, fields, Measurement::Event(v));
         Ok(())
     };
     match event {
@@ -521,15 +517,15 @@ fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
 }
 
 pub fn flush(app: &App) -> Result<()> {
-    let _flushing = app.client_flush.lock().map_err(internal)?;
+    let _flushing = app.client_flush.guard();
     let start = Instant::now();
-    let cells = std::mem::take(&mut app.client_metrics.lock().map_err(internal)?.cells);
+    let cells = std::mem::take(&mut app.client_metrics.guard().cells);
     if cells.is_empty() {
         return Ok(());
     }
     let n = cells.len();
     let result = store(app, cells);
-    let mut state = app.client_metrics.lock().map_err(internal)?;
+    let mut state = app.client_metrics.guard();
     state.flushes += 1;
     state.flush_ms = start.elapsed().as_millis();
     state.flush_rows = n;

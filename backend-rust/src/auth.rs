@@ -462,7 +462,7 @@ pub fn grant(app: &App, c: &Call) -> Result {
     if !revoked && live == 0 {
         return Err(bad());
     }
-    let mut cache = app.rotations.lock().map_err(internal)?;
+    let mut cache = app.rotations.guard();
     cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(30));
     // The conditional update is what keeps two replicas from rotating the same token.
     let replay = revoked

@@ -112,10 +112,9 @@ static IMPACT: std::sync::LazyLock<std::sync::Mutex<HashMap<i64, BTreeSet<String
 
 pub(crate) fn clear(app: &App, id: i64) -> Result<()> {
     app.issue_cooldowns
-        .lock()
-        .map_err(internal)?
+        .guard()
         .retain(|(rule, _), _| *rule != id);
-    IMPACT.lock().map_err(internal)?.remove(&id);
+    IMPACT.guard().remove(&id);
     Ok(())
 }
 
@@ -153,7 +152,7 @@ fn seed(app: &App) -> Result<()> {
     }
     let mut stmt = db.prepare("SELECT id,cooldown_minutes FROM notification_rules")?;
     let mut rows = stmt.query([])?;
-    let mut cooldowns = app.issue_cooldowns.lock().map_err(internal)?;
+    let mut cooldowns = app.issue_cooldowns.guard();
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
         let minutes: i64 = r.get(1)?;
@@ -297,7 +296,7 @@ impl Rule {
         };
         let key = (self.id, token.to_owned());
         let cooling = |app: &App| -> Result<bool> {
-            let mut cooldowns = app.issue_cooldowns.lock().map_err(internal)?;
+            let mut cooldowns = app.issue_cooldowns.guard();
             cooldowns.retain(|_, until| *until > Instant::now());
             Ok(cooldowns.contains_key(&key))
         };
@@ -309,10 +308,7 @@ impl Rule {
                 (self.cooldown.max(0) as u64).saturating_mul(60),
             ));
             if let Some(until) = until {
-                app.issue_cooldowns
-                    .lock()
-                    .map_err(internal)?
-                    .insert(key.clone(), until);
+                app.issue_cooldowns.guard().insert(key.clone(), until);
             }
             Ok(())
         };
@@ -495,7 +491,7 @@ pub fn start(app: &Arc<App>) {
                     }
                     for rule in rules {
                         let cooling = || -> Result<bool> {
-                            let mut cooldowns = app.issue_cooldowns.lock().map_err(internal)?;
+                            let mut cooldowns = app.issue_cooldowns.guard();
                             cooldowns.retain(|_, until| *until > Instant::now());
                             Ok(cooldowns.contains_key(&(rule.id, RULE.to_owned())))
                         };

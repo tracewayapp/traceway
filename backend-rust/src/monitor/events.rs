@@ -43,7 +43,7 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
     if rules.is_empty() {
         return Ok(());
     }
-    let mut cooldowns = app.issue_cooldowns.lock().map_err(internal)?;
+    let mut cooldowns = app.issue_cooldowns.guard();
     cooldowns.retain(|_, until| *until > Instant::now());
     for (hash, batch) in counts {
         let store = app.store()?;

@@ -98,17 +98,15 @@ impl MapCache {
     }
 }
 pub fn invalidate(file: &Path) {
-    if let Ok(mut cache) = MAPS.lock() {
-        cache.remove(file)
-    }
+    MAPS.guard().remove(file)
 }
 fn load_map(file: PathBuf) -> Option<Arc<sourcemap::DecodedMap>> {
-    if let Some(map) = MAPS.lock().ok()?.get(&file) {
+    if let Some(map) = MAPS.guard().get(&file) {
         return Some(map);
     }
     let bytes = storage::read(&file).ok()?;
     let map = Arc::new(sourcemap::decode_slice(&bytes).ok()?);
-    MAPS.lock().ok()?.insert(file, map.clone(), bytes.len());
+    MAPS.guard().insert(file, map.clone(), bytes.len());
     Some(map)
 }
 
@@ -176,7 +174,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         return Ok(reject_unread(err(401, "")));
     }
     let lookup = app.clone();
-    let project = match tokio::task::spawn_blocking(move || -> Result<String> {
+    let project = match crate::blocking(move || -> Result<String> {
         lookup
             .db()?
             .query_row(
@@ -187,8 +185,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             .optional()?
             .ok_or(err(401, ""))
     })
-    .await
-    .map_err(internal)?
+    .await?
     {
         Ok(project) => project,
         Err(error) => return Ok(reject_unread(error)),
@@ -262,7 +259,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         accepted
     };
-    tokio::task::spawn_blocking(move || {
+    crate::blocking(move || {
         let _permit=permit;
         let mut uploaded = 0;
         for (file, bytes) in files {
@@ -300,8 +297,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         Ok(Json(json!({"uploaded":uploaded})).into_response())
     })
-    .await
-    .map_err(internal)?
+    .await?
 }
 
 pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {

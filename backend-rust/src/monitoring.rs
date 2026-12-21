@@ -23,15 +23,10 @@ pub fn metric_tags(name: &str, value: f64, tags: &[(&str, &str)]) {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     tags.sort();
-    if let Ok(mut gauges) = GAUGES.lock() {
-        gauges.insert((name.into(), tags), value);
-    }
+    crate::locks::Lock::guard(&GAUGES).insert((name.into(), tags), value);
 }
 fn take_gauges() -> Vec<Value> {
-    let gauges = GAUGES
-        .lock()
-        .map(|mut g| std::mem::take(&mut *g))
-        .unwrap_or_default();
+    let gauges = std::mem::take(&mut *crate::locks::Lock::guard(&GAUGES));
     let mut grouped = BTreeMap::<String, Vec<Value>>::new();
     let at = nanos().to_string();
     for ((name, tags), value) in gauges {
@@ -100,19 +95,16 @@ pub static TELEMETRY_POOL: Pool = Pool {
 };
 impl Pool {
     // Each database is one connection behind a mutex; a contended lock is a pool wait.
-    pub fn lock<'a, T>(&self, m: &'a Mutex<T>) -> Result<MutexGuard<'a, T>> {
-        match m.try_lock() {
-            Ok(g) => Ok(g),
-            Err(TryLockError::WouldBlock) => {
-                let started = Instant::now();
-                let g = m.lock().map_err(internal)?;
-                self.waits.fetch_add(1, Ordering::Relaxed);
-                self.wait_ns
-                    .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                Ok(g)
-            }
-            Err(TryLockError::Poisoned(e)) => Err(internal(e)),
+    pub fn lock<'a, T: crate::locks::Reset>(&self, m: &'a Mutex<T>) -> Result<MutexGuard<'a, T>> {
+        if let Err(TryLockError::WouldBlock) = m.try_lock() {
+            let started = Instant::now();
+            let g = crate::locks::connection(m);
+            self.waits.fetch_add(1, Ordering::Relaxed);
+            self.wait_ns
+                .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            return Ok(g);
         }
+        Ok(crate::locks::connection(m))
     }
     pub fn stats<T>(&self, m: &Mutex<T>) -> (u64, u64, u64) {
         (

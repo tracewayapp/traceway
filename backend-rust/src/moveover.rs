@@ -1193,7 +1193,7 @@ pub fn run(app: &App, oldest: Option<DateTime<Utc>>, workers: usize, page: usize
                         return;
                     }
                     let current = {
-                        let Ok(mut next) = days.lock() else { return };
+                        let mut next = days.guard();
                         if *next < first {
                             return;
                         }
@@ -1203,9 +1203,7 @@ pub fn run(app: &App, oldest: Option<DateTime<Utc>>, workers: usize, page: usize
                     };
                     if let Err(e) = move_day(current) {
                         stop.store(true, Ordering::Relaxed);
-                        if let Ok(mut slot) = failure.lock() {
-                            slot.get_or_insert(e);
-                        }
+                        failure.guard().get_or_insert(e);
                         return;
                     }
                 }

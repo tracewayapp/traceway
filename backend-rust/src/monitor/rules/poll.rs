@@ -434,7 +434,7 @@ static IMPACT_CACHE: std::sync::LazyLock<std::sync::Mutex<ImpactCache>> =
 // The three impact levels of a project share one 24 hour read for 30 seconds.
 fn impacts(app: &App, project: &str, minimum: usize, now: DateTime<Utc>) -> Result<Impacts> {
     let key = (project.to_owned(), minimum);
-    if let Some((at, cached)) = IMPACT_CACHE.lock().map_err(internal)?.get(&key)
+    if let Some((at, cached)) = IMPACT_CACHE.guard().get(&key)
         && at.elapsed() < Duration::from_secs(30)
     {
         return Ok(cached.clone());
@@ -443,7 +443,7 @@ fn impacts(app: &App, project: &str, minimum: usize, now: DateTime<Utc>) -> Resu
         .into_iter()
         .filter(|(_, n, score, _)| *n >= minimum && *score >= 0.25)
         .collect::<Impacts>();
-    let mut cache = IMPACT_CACHE.lock().map_err(internal)?;
+    let mut cache = IMPACT_CACHE.guard();
     cache.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
     cache.insert(key, (Instant::now(), fresh.clone()));
     Ok(fresh)
@@ -463,7 +463,7 @@ fn impact(app: &App, r: &Rule, now: DateTime<Utc>) -> Result<()> {
         .filter(|(_, _, score, _)| *score >= cutoff)
         .collect::<Vec<_>>();
     let names = current.iter().map(|(name, ..)| name.clone()).collect();
-    let Some(previous) = IMPACT.lock().map_err(internal)?.insert(r.id, names) else {
+    let Some(previous) = IMPACT.guard().insert(r.id, names) else {
         return Ok(());
     };
     for (name, _, score, reason) in current {

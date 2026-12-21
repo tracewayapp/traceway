@@ -22,6 +22,7 @@ mod gobind;
 mod groups;
 mod ingest;
 mod issues;
+mod locks;
 mod logs;
 mod mcp;
 mod members;
@@ -62,6 +63,7 @@ use axum::{
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use go_json::Json;
+use locks::Lock;
 #[cfg(feature = "pgch")]
 use remote::Connection;
 #[cfg(not(feature = "pgch"))]
@@ -269,7 +271,7 @@ impl App {
         self.limit_key(format!("{ip} {path}"), max, 60)
     }
     fn limit_key(&self, key: String, max: u32, seconds: u64) -> Result<()> {
-        let mut limits = self.limiter.lock().map_err(internal)?;
+        let mut limits = self.limiter.guard();
         let now = Instant::now();
         limits.retain(|_, (end, _)| *end > now);
         let (end, n) = limits
@@ -832,10 +834,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let ingest_project = if ingest || poll {
         let app = app.clone();
         let credential = token.clone();
-        match tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
-            .await
-            .map_err(internal)?
-        {
+        match crate::blocking(move || ingest::authorize(&app, &credential)).await? {
             Ok(project) => Some(project),
             Err(error) => return Ok(reject_unread(error)),
         }
@@ -928,7 +927,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     };
     if let Some(policy) = auth::policy(&call) {
         let app = app.clone();
-        call = match tokio::task::spawn_blocking(move || {
+        call = match crate::blocking(move || {
             let authorized = auth::guard(&app, &mut call, policy).and_then(|_| {
                 if let Some((max, seconds)) = routes::user_limit(&call.method, route) {
                     app.limit_key(
@@ -945,8 +944,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             }
             Ok(call)
         })
-        .await
-        .map_err(internal)?
+        .await?
         {
             Ok(c) => c,
             Err(e) => {
@@ -966,9 +964,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             Err(e) => {
                 if call.audit {
                     let status = e.0;
-                    tokio::task::spawn_blocking(move || call.record(&app, status))
-                        .await
-                        .map_err(internal)?;
+                    crate::blocking(move || call.record(&app, status)).await?;
                 }
                 if e.0 == 413 && protocol.is_some() {
                     return Err(err(413, "the request body is too large"));
@@ -988,7 +984,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
-    let result = tokio::task::spawn_blocking(move || {
+    let result = crate::blocking(move || {
         let _permit = (permit, prefetch);
         let result = call.run(&app);
         call.record(
@@ -1009,14 +1005,33 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         Ok(response)
     })
-    .await
-    .map_err(internal)?;
+    .await?;
     match unread {
         Some(body) => {
             let response = result.unwrap_or_else(|e| error_response(protocol, e));
             Ok(drain_or_close(body, response).await)
         }
         None => result,
+    }
+}
+
+/// Blocking work whose panic unwinds into the awaiting request, so `recovered` answers it.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(value) => Ok(value),
+        Err(e) => match e.try_into_panic() {
+            Ok(payload) => std::panic::resume_unwind(payload),
+            Err(e) => Err(internal(e)),
+        },
+    }
+}
+
+/// gin.Recovery: a panicking handler answers 500 with no body and the connection keeps serving.
+async fn recovered(future: impl std::future::Future<Output = Response>) -> Response {
+    use futures_util::FutureExt;
+    match std::panic::AssertUnwindSafe(future).catch_unwind().await {
+        Ok(response) => response.map(|body| axum::body::Body::new(body::Recovered(body))),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -1087,9 +1102,12 @@ async fn handle(
     .any(|prefix| req.uri().path().starts_with(prefix));
     let span = app.reporter.as_ref().and_then(|r| r.request(&req));
     let client = app.proxies.client(peer.ip().to_canonical(), req.headers());
-    let mut res = process(app.clone(), client, req)
-        .await
-        .unwrap_or_else(|e| error_response(protocol, e));
+    let mut res = recovered(async {
+        process(app.clone(), client, req)
+            .await
+            .unwrap_or_else(|e| error_response(protocol, e))
+    })
+    .await;
     if let (Some(s), Some(r)) = (span, &app.reporter) {
         r.record(s, &res);
     }
@@ -1469,5 +1487,77 @@ mod overload_tests {
                 size > 2 * 1024 * 1024
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use axum::body::Body;
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn route(req: Request) -> Response {
+        recovered(async move {
+            let result: Result<Response> = match req.uri().path() {
+                "/async" => panic!("async handler failed"),
+                "/blocking" => {
+                    blocking(|| -> Result<Response> { panic!("blocking handler failed") })
+                        .await
+                        .and_then(|r| r)
+                }
+                "/stream" => Ok(
+                    Body::from_stream(futures_util::stream::iter([0, 1]).map(|i| {
+                        assert_eq!(i, 0, "stream failed");
+                        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b"first"))
+                    }))
+                    .into_response(),
+                ),
+                _ => Ok("OK".into_response()),
+            };
+            result.unwrap_or_else(|e| error_response(Some(false), e))
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_panicking_handler_answers_500_and_the_connection_keeps_serving() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(route)).await });
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut answers = String::new();
+        for (path, end) in [
+            ("/async", "\r\n\r\n"),
+            ("/blocking", "\r\n\r\n"),
+            ("/stream", "0\r\n\r\n"),
+            ("/ok", "OK"),
+        ] {
+            stream
+                .write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut answer = Vec::new();
+            while !answer.ends_with(end.as_bytes()) {
+                let mut buf = vec![0; 4096];
+                let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(n > 0, "connection closed after {path}");
+                answer.extend_from_slice(&buf[..n]);
+            }
+            answers.push_str(&String::from_utf8_lossy(&answer));
+            answers.push('|');
+        }
+        let parts: Vec<_> = answers.split('|').collect();
+        for part in &parts[..2] {
+            assert!(part.starts_with("HTTP/1.1 500"), "{part}");
+            assert!(part.contains("content-length: 0"), "{part}");
+            assert!(!part.contains("connection: close"), "{part}");
+        }
+        assert!(parts[2].starts_with("HTTP/1.1 200") && parts[2].contains("first"));
+        assert!(parts[2].ends_with("0\r\n\r\n"), "{}", parts[2]);
+        assert!(parts[3].starts_with("HTTP/1.1 200") && parts[3].ends_with("OK"));
     }
 }

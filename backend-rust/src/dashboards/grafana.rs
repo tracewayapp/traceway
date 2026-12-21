@@ -701,17 +701,23 @@ pub(super) fn convert(
     let mut def = Definition::default();
     let mut panels = vec![];
     flatten(&root["panels"], &mut panels);
+    if panels.is_empty() {
+        warnings
+            .push("No panels found. Export the dashboard in Grafana’s Classic JSON format.".into());
+    }
     for panel in panels {
         if let Some(w) = convert_panel(panel, &vars, &mut warnings)? {
             def.widgets.push(w);
         }
     }
+    let refused = |message: &str| error_body(422, json!({"error": message, "warnings": warnings}));
     if def.widgets.is_empty() {
-        return Err(validation(
+        return Err(refused(
             "No panels could be converted from this Grafana dashboard.",
         ));
     }
-    def.clean(true)?;
+    def.clean(true)
+        .map_err(|e| if e.0 == 422 { refused(&e.1) } else { e })?;
     let mut name = field(root, "title")
         .trim()
         .chars()

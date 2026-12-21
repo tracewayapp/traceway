@@ -94,6 +94,10 @@ fn invalid() -> Error {
 fn validation(msg: &str) -> Error {
     err(422, msg)
 }
+/// An error answered with a whole JSON body instead of `{"error": ...}`.
+fn error_body(status: u16, body: Value) -> Error {
+    Error(status, format!("\0{body}"), None)
+}
 fn internal(e: impl std::fmt::Display) -> Error {
     eprintln!("request failed: {e}");
     err(500, "")
@@ -126,6 +130,9 @@ impl IntoResponse for Error {
         let status = StatusCode::from_u16(self.0).unwrap();
         if self.1.is_empty() {
             status.into_response()
+        } else if let Some(body) = self.1.strip_prefix('\0') {
+            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            (status, Json(body)).into_response()
         } else {
             let mut response = (status, Json(json!({"error":self.1}))).into_response();
             if self.0 == 403 && self.1 == auth::SCOPE_REQUIRED {

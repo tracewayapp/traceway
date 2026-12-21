@@ -382,8 +382,15 @@ class Grafana(Base):
                                        "title": "Root", "panels": [panel]})["dashboard"]["name"], "Root")
         for bad in [{"kind": 1, "panels": [panel]}, {"spec": "x", "panels": [panel]}]:
             self.assertEqual(self.grafana(bad, 422)["error"], "The file is not a valid Grafana dashboard export.")
-        self.assertEqual(self.grafana({"kind": "Dashboard", "spec": {}}, 422)["error"],
-                         "No panels could be converted from this Grafana dashboard.")
+        self.assertEqual(self.grafana({"kind": "Dashboard", "spec": {}}, 422), {
+            "error": "No panels could be converted from this Grafana dashboard.",
+            "warnings": ["No panels found. Export the dashboard in Grafana’s Classic JSON format."]})
+        search = {"title": "S", "panels": [{"type": "table", "title": "Slow", "datasource": {"type": "tempo"},
+                                            "targets": [{"queryType": "traceql", "query": "{ duration > 1s }"}]}]}
+        self.assertEqual(self.grafana(search, 422), {
+            "error": "No panels could be converted from this Grafana dashboard.",
+            "warnings": ['Skipped a Tempo query of panel "Slow": it searches traces, and a widget charts TraceQL metrics queries only.',
+                         'Skipped panel "Slow": no convertible queries.']})
 
 
 TRACES = 40

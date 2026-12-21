@@ -226,12 +226,22 @@ fn unfit(cfg: &Value, fields: &[(&str, Go)], owner: &str) -> Option<String> {
             format!("json: cannot unmarshal {json}{n} into {what}{field}{sep}{at} of type {ty}")
         };
         let item = |items: Vec<(String, &Value)>, ty: &str| {
-            let fits = |v: &Value| v.is_null() || if ty == "int" { v.is_i64() } else { v.is_string() };
+            let fits = |v: &Value| {
+                v.is_null()
+                    || if ty == "int" {
+                        v.is_i64()
+                    } else {
+                        v.is_string()
+                    }
+            };
             let bad = items.iter().find(|(_, v)| !fits(v));
             bad.map(|(at, v)| refuse(v, ty, at))
         };
         fn listed(a: &[Value]) -> Vec<(String, &Value)> {
-            a.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect()
+            a.iter()
+                .enumerate()
+                .map(|(i, v)| (i.to_string(), v))
+                .collect()
         }
         match (kind, &cfg[key]) {
             (_, Value::Null)
@@ -581,7 +591,12 @@ fn edit(
             tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,notification_config(cfg),severity,cooldown,now(),id,project])?;
         }
     }
-    let result = one(&tx, base, project, at.unwrap_or_else(|| tx.last_insert_rowid()))?;
+    let result = one(
+        &tx,
+        base,
+        project,
+        at.unwrap_or_else(|| tx.last_insert_rowid()),
+    )?;
     tx.commit()?;
     drop(db);
     if reset {

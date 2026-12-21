@@ -72,10 +72,13 @@ pub(super) fn webhook(config: &Value, msg: &Value) -> std::result::Result<(), St
                 );
             }
         }
-        let response = request
-            .body(bytes.clone())
-            .send()
-            .map_err(|e| format!("webhook request failed: {}", e.without_url()))?;
+        let response = request.body(bytes.clone()).send().map_err(|e| {
+            let cause = e
+                .url()
+                .and_then(|url| super::failure::cause(&e, url))
+                .unwrap_or_else(|| e.without_url().to_string());
+            format!("webhook request failed: {cause}")
+        })?;
         let status = response.status().as_u16();
         if status >= 400 {
             return Err(format!("webhook returned status {status}"));

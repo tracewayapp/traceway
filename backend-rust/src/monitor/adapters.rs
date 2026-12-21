@@ -305,9 +305,28 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
         .map_err(|e| e.to_string())?;
     let request = request(&client, kind, cfg, msg)
         .map_err(|_| Failure(format!("invalid {kind} request"), true))?;
-    let response = client
-        .execute(request)
-        .map_err(|e| format!("{kind} request failed: {}", e.without_url()))?;
+    let (method, url) = (request.method().clone(), request.url().clone());
+    let response = client.execute(request).map_err(|e| {
+        let label = match kind {
+            "slack" => "Slack",
+            "github" => "GitHub",
+            "sms" => "twilio",
+            "telegram" => "Telegram",
+            "pushover" => "Pushover",
+            other => other,
+        };
+        // Slack and Telegram drop the *url.Error, whose URL holds the credential.
+        let text = match kind {
+            "slack" | "telegram" => super::failure::cause(&e, &url),
+            _ => None,
+        };
+        let text = text.unwrap_or_else(|| {
+            let op = method.as_str();
+            let op = format!("{}{}", &op[..1], op[1..].to_ascii_lowercase());
+            super::failure::describe(e, &op, &url)
+        });
+        format!("{label} request failed: {text}")
+    })?;
     let status = response.status().as_u16();
     let mut bytes = Vec::new();
     response

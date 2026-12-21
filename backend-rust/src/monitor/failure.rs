@@ -191,7 +191,15 @@ fn certificate(text: &str, host: &str, port: u16) -> String {
 }
 
 pub fn describe(e: Error, op: &str, url: &Url) -> String {
-    let links = chain(&e);
+    match cause(&e, url) {
+        Some(cause) => format!("{op} {:?}: {cause}", url.as_str()),
+        None => e.without_url().to_string(),
+    }
+}
+
+/// What a *url.Error wraps: the transport's error without the method and URL.
+pub fn cause(e: &Error, url: &Url) -> Option<String> {
+    let links = chain(e);
     let texts: Vec<String> = links.iter().map(|e| e.to_string()).collect();
     let has = |text: &str| texts.iter().any(|t| t == text);
     let io = links
@@ -225,9 +233,9 @@ pub fn describe(e: Error, op: &str, url: &Url) -> String {
     } else if texts.iter().any(|t| t.starts_with("invalid HTTP")) {
         "net/http: HTTP/1.x transport connection broken: malformed HTTP response".to_owned()
     } else {
-        return e.without_url().to_string();
+        return None;
     };
-    format!("{op} {:?}: {cause}", url.as_str())
+    Some(cause)
 }
 
 /// A failed read of the response body, after Go's "failed to read response body: ".

@@ -251,6 +251,23 @@ class Egress(unittest.TestCase):
                                   "x.sub.test": False, "star.test": True, "y.star.test": False, "port.test": True,
                                   "port.test:81": False, "upper.test": False, "other.test:9": True})
 
+    def test_delivery_errors(self):
+        """A failed delivery names Go's transport error, without the URL that holds the credential."""
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            closed = s.getsockname()[1]
+        self.start()
+        failed = "Test notification failed: "
+        self.assertEqual(self.notify("webhook", dict(url="http://nowhere.test/w"), 422),
+                         {"error": failed+"webhook request failed: dial tcp: lookup nowhere.test: no such host"})
+        self.assertEqual(self.notify("webhook", dict(url=f"http://127.0.0.1:{closed}/w?token=secret"), 422),
+                         {"error": failed+f"webhook request failed: dial tcp 127.0.0.1:{closed}: connect: "
+                                          "connection refused"})
+        url = f"http://127.0.0.1:{closed}/services/T/B/x"
+        self.assertEqual(self.notify("slack", dict(webhookUrl=url), 422),
+                         {"error": failed+f"Slack request failed: dial tcp 127.0.0.1:{closed}: connect: "
+                                          "connection refused"})
+
     def test_host_of_the_url(self):
         site = self.target()
         proxy = self.proxy(Forward)

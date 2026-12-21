@@ -75,6 +75,55 @@ impl<'de> Deserialize<'de> for Doc {
     }
 }
 impl Doc {
+    /// The body's first value with every number as written, which serde only keeps as an f64.
+    fn read(body: &[u8]) -> serde_json::Result<Doc> {
+        let parse = |b: &[u8]| Doc::deserialize(&mut serde_json::Deserializer::from_slice(b));
+        let mut doc = parse(body).or_else(|e| finite(body).map_or(Err(e), |b| parse(&b)))?;
+        let mut scan = Scan {
+            b: body,
+            i: 0,
+            numbers: vec![],
+        };
+        if let Ok(first) = scan.token()
+            && scan.value(first).is_ok()
+        {
+            let text = |(a, b): (usize, usize)| String::from_utf8_lossy(&body[a..b]).into_owned();
+            doc.literal(&mut scan.numbers.into_iter().map(text));
+        }
+        Ok(doc)
+    }
+    fn literal(&mut self, next: &mut dyn Iterator<Item = String>) {
+        match self {
+            Doc::Number(n) => {
+                if let Some(text) = next.next() {
+                    *n = text
+                }
+            }
+            Doc::List(items) => items.iter_mut().for_each(|v| v.literal(next)),
+            Doc::Object(items) => items.iter_mut().for_each(|(_, v)| v.literal(next)),
+            _ => {}
+        }
+    }
+    fn encode(&self) -> String {
+        match self {
+            Doc::Null => "null".into(),
+            Doc::Flag(b) => b.to_string(),
+            Doc::Number(n) => n.clone(),
+            Doc::Text(s) => json!(s).to_string(),
+            Doc::List(items) => format!(
+                "[{}]",
+                items.iter().map(Doc::encode).collect::<Vec<_>>().join(",")
+            ),
+            Doc::Object(items) => format!(
+                "{{{}}}",
+                items
+                    .iter()
+                    .map(|(k, v)| format!("{}:{}", json!(k), v.encode()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        }
+    }
     fn kind(&self, literal: bool) -> String {
         match self {
             Doc::Number(n) if literal => format!("number {n}"),
@@ -126,7 +175,14 @@ impl Go {
         Ok(match (self, v) {
             (Go::Text, Doc::Text(s)) => json!(s),
             (Go::Flag, Doc::Flag(b)) => json!(b),
-            (Go::Float, Doc::Number(n)) => json!(n.parse::<f64>().map_err(|_| unfit())?),
+            (Go::Float, Doc::Number(n)) => {
+                json!(
+                    n.parse::<f64>()
+                        .ok()
+                        .filter(|f| f.is_finite())
+                        .ok_or_else(unfit)?
+                )
+            }
             (Go::Int, Doc::Number(n)) => json!(n.parse::<i64>().map_err(|_| unfit())?),
             (Go::Int32, Doc::Number(n)) => json!(n.parse::<i32>().map_err(|_| unfit())?),
             (Go::Byte, Doc::Number(n)) => json!(n.parse::<u8>().map_err(|_| unfit())?),
@@ -361,6 +417,7 @@ fn quote_sequence(b: &[u8]) -> String {
 struct Scan<'a> {
     b: &'a [u8],
     i: usize,
+    numbers: Vec<(usize, usize)>,
 }
 /// `Err(None)` is the end of the body inside a value.
 type Scanned = std::result::Result<(), Option<String>>;
@@ -476,6 +533,12 @@ impl Scan<'_> {
         }
     }
     fn number(&mut self, c: u8) -> Scanned {
+        let start = self.i - 1;
+        self.number_end(c)?;
+        self.numbers.push((start, self.i));
+        Ok(())
+    }
+    fn number_end(&mut self, c: u8) -> Scanned {
         let digit = |s: &mut Self| -> Scanned {
             if s.next()?.is_ascii_digit() {
                 s.digits();
@@ -524,7 +587,11 @@ pub fn syntax(body: &[u8]) -> Option<String> {
     if body.iter().all(u8::is_ascii_whitespace) {
         return Some("EOF".into());
     }
-    let mut scan = Scan { b: body, i: 0 };
+    let mut scan = Scan {
+        b: body,
+        i: 0,
+        numbers: vec![],
+    };
     let first = scan.token().ok()?;
     match scan.value(first) {
         Ok(()) => None,
@@ -576,23 +643,57 @@ pub fn readable(body: &[u8]) -> Option<Vec<u8>> {
 pub fn bind(body: &[u8], name: &str, fields: Fields) -> Result {
     bind_as(body, name, name, &format!("controllers.{name}"), fields)
 }
-pub fn bind_as(body: &[u8], name: &str, path: &str, top: &str, fields: Fields) -> Result {
-    let mut source = serde_json::Deserializer::from_slice(body);
-    let doc = Doc::deserialize(&mut source)
-        .map_err(|_| syntax(body).map_or_else(invalid, |message| err(400, &message)))?;
-    let mut out = match &doc {
-        Doc::Null => json!({}),
-        Doc::Object(items) => object(items, fields, path, None).map_err(|e| err(400, &e))?,
-        other => {
-            return Err(err(
-                400,
-                &format!(
-                    "json: cannot unmarshal {} into Go value of type {top}",
-                    other.kind(false)
-                ),
-            ));
-        }
+fn decode(doc: &Doc, path: &str, top: &str, fields: Fields) -> Checked {
+    match doc {
+        Doc::Null => Ok(json!({})),
+        Doc::Object(items) => object(items, fields, path, None),
+        other => Err(format!(
+            "json: cannot unmarshal {} into Go value of type {top}",
+            other.kind(false)
+        )),
+    }
+}
+/// The body with every number past the f64 range written as 0.5. serde refuses such a number;
+/// Go reads it and refuses it only in a typed field, as integer and string fields refuse 0.5.
+pub fn finite(body: &[u8]) -> Option<Vec<u8>> {
+    let mut scan = Scan {
+        b: body,
+        i: 0,
+        numbers: vec![],
     };
+    let first = scan.token().ok()?;
+    scan.value(first).ok()?;
+    let (mut out, mut at) = (vec![], 0);
+    for (a, b) in scan.numbers {
+        let text = std::str::from_utf8(&body[a..b]).ok()?;
+        if text.parse::<f64>().is_ok_and(f64::is_infinite) {
+            out.extend_from_slice(&body[at..a]);
+            out.extend_from_slice(b"0.5");
+            at = b;
+        }
+    }
+    (at > 0).then(|| [&out[..], &body[at..]].concat())
+}
+/// The JSON a `json.RawMessage` field named `key` takes from the body, as written.
+pub fn member(body: &[u8], key: &str) -> Option<String> {
+    match Doc::read(body).ok()? {
+        Doc::Object(items) => items
+            .iter()
+            .rev()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.encode()),
+        _ => None,
+    }
+}
+/// What `json.Unmarshal` leaves in a struct of `fields`, or the error it answers.
+pub fn unmarshal(raw: &[u8], path: &str, top: &str, fields: Fields) -> Checked {
+    let doc = Doc::read(raw).map_err(|e| e.to_string())?;
+    decode(&doc, path, top, fields)
+}
+pub fn bind_as(body: &[u8], name: &str, path: &str, top: &str, fields: Fields) -> Result {
+    let doc = Doc::read(body)
+        .map_err(|_| syntax(body).map_or_else(invalid, |message| err(400, &message)))?;
+    let mut out = decode(&doc, path, top, fields).map_err(|e| err(400, &e))?;
     for (key, kind) in fields {
         if matches!(kind, Go::Time) && out.get(key).is_none() {
             out[*key] = json!("0001-01-01T00:00:00Z")

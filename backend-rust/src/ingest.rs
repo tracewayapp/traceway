@@ -38,9 +38,67 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
                     },
                 )
             } else {
-                invalid()
+                shape::<T>(data, hex_ids)
             }
         })
+}
+// Go names what its decoder stopped at. serde gives the place, the token is read back from the text.
+pub fn shape<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Error {
+    let Err(e) = serde_json::from_slice::<T>(data) else {
+        return invalid();
+    };
+    let message = e.to_string();
+    if !e.is_data() || !message.starts_with("invalid type: ") {
+        return invalid();
+    }
+    if hex_ids {
+        let kind = [
+            ("integer", "number"),
+            ("floating point", "number"),
+            ("string", "string"),
+            ("boolean", "bool"),
+            ("map", "object"),
+        ]
+        .iter()
+        .find(|(k, _)| message[14..].starts_with(k));
+        return match kind {
+            Some((_, kind)) if message.contains("expected a sequence") => err(
+                400,
+                &format!(
+                    "failed to decode OTLP JSON: json: cannot unmarshal {kind} into Go value of type []jsontext.Value"
+                ),
+            ),
+            _ => invalid(),
+        };
+    }
+    let line = data
+        .split(|b| *b == b'\n')
+        .nth(e.line().saturating_sub(1))
+        .unwrap_or_default();
+    let end = e.column().min(line.len());
+    let mut start = line[..end]
+        .iter()
+        .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')))
+        .map_or(0, |i| i + 1);
+    if start == end && end > 0 && matches!(line[end - 1], b'{' | b'[') {
+        start -= 1
+    }
+    if start == end {
+        return invalid();
+    }
+    err(
+        400,
+        &format!(
+            "failed to unmarshal JSON: proto: syntax error (line {}:{}): unexpected token {}",
+            e.line(),
+            start + 1,
+            String::from_utf8_lossy(&line[start..end])
+        ),
+    )
+}
+// Go writes the OTLP answer itself, so the content type carries no charset.
+pub fn accepted() -> Response {
+    ([("content-type", "application/json")], "{}").into_response()
 }
 // protojson reads an enum from its name too, and drops a name it does not know.
 fn enum_numbers(v: &mut Value) {
@@ -215,7 +273,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     if c.protobuf {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());
     }
-    Ok(Json(json!({})).into_response())
+    Ok(accepted())
 }
 
 pub fn text(v: &AnyValue) -> String {

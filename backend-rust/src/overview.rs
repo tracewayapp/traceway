@@ -133,9 +133,9 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
             }
         }
         data["slo"]["freshness"]["stale"] = json!(stale);
-        data["slo"]["freshness"]["maxStalenessSec"] = json!(max_staleness);
+        data["slo"]["freshness"]["maxStalenessSec"] = slo::compute::whole(max_staleness);
         let started = app.health.slo_started.load(Ordering::Relaxed);
-        data["slo"]["runningForSec"] = json!(if started > 0 {
+        data["slo"]["runningForSec"] = slo::compute::whole(if started > 0 {
             (Utc::now().timestamp_millis() - started) as f64 / 1000.
         } else {
             0.
@@ -153,13 +153,13 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         } else {
             Some(1)
         });
-        data["slo"]["lastTick"] = app
-            .health
-            .slo_tick
-            .lock()
-            .map_err(internal)?
-            .clone()
-            .unwrap_or(Value::Null);
+        let tick = app.health.slo_tick.lock().map_err(internal)?.clone();
+        data["slo"]["lastTickAt"] = json!(
+            tick.as_ref()
+                .and_then(|t| date(field(t, "at")).ok())
+                .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        );
+        data["slo"]["lastTick"] = tick.unwrap_or(Value::Null);
     }
     data["clientMetrics"] = app.client_metrics.lock().map_err(internal)?.health();
     Ok((status, Json(data)))

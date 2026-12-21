@@ -377,7 +377,32 @@ pub fn clear(app: &App, p: &str, id: i64) -> Result<()> {
     )?;
     Ok(())
 }
-fn update(app: &App, obj: &Value, timeout: Duration) -> Result<()> {
+#[derive(Default)]
+struct Pass {
+    ms: [f64; 3],
+    buckets: usize,
+    full: bool,
+}
+#[derive(Default)]
+struct Tick {
+    pass: Pass,
+    errors: u64,
+    timeouts: u64,
+    full: u64,
+    slowest: Option<(f64, Value)>,
+}
+fn millis(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1000.
+}
+// Go writes a float without a fraction as an integer.
+pub fn whole(n: f64) -> Value {
+    if n.fract() == 0. && n.abs() < 1e15 {
+        json!(n as i64)
+    } else {
+        json!(n)
+    }
+}
+fn update(app: &App, obj: &Value, timeout: Duration) -> Result<Pass> {
     let started = Instant::now();
     let p = text(obj, "projectId");
     let id = num(obj, "id");
@@ -401,6 +426,11 @@ fn update(app: &App, obj: &Value, timeout: Duration) -> Result<()> {
             .unwrap_or(from),
     };
     let fresh = window.compute(app)?;
+    let mut pass = Pass {
+        ms: [millis(started), 0., 0.],
+        buckets: fresh.len(),
+        full: false,
+    };
     // A timed-out SLO keeps its old snapshot and resumes from last_bucket_at next tick.
     if started.elapsed() > timeout {
         return Err(err(504, &format!("SLO {id} timed out after {timeout:?}")));
@@ -409,16 +439,19 @@ fn update(app: &App, obj: &Value, timeout: Duration) -> Result<()> {
     let _publish = app.slo_publish.lock().map_err(internal)?;
     #[cfg(feature = "pgch")]
     if !shards::owns(app, id)? {
-        return Ok(());
+        return Ok(pass);
     }
     if !app
         .db()?
         .prepare("SELECT 1 FROM slos WHERE id=? AND revision=? AND enabled=true")?
         .exists(params![id, revision])?
     {
-        return Ok(());
+        return Ok(pass);
     }
+    let phase = Instant::now();
     let mut points = stored(app, p, id, from, start, step)?;
+    pass.ms[2] = millis(phase);
+    let phase = Instant::now();
     if !fresh.is_empty() {
         let mut db = app.store()?;
         let tx = db.transaction()?;
@@ -451,6 +484,8 @@ fn update(app: &App, obj: &Value, timeout: Duration) -> Result<()> {
         }
         tx.commit()?;
     }
+    pass.ms[1] = millis(phase);
+    let phase = Instant::now();
     points.extend(fresh);
     let (good, total) = sum(&points, from);
     let target = obj["targetPercent"].as_f64().ok_or_else(invalid)? / 100.;
@@ -466,7 +501,9 @@ fn update(app: &App, obj: &Value, timeout: Duration) -> Result<()> {
         Some(_) => "ok",
     };
     app.db()?.execute("UPDATE slos SET status=?,current_sli=?,budget_remaining=?,burn_rate_1h=?,burn_rate_6h=?,computed_at=?,history_from=?,last_bucket_at=? WHERE id=? AND revision=? AND enabled=true",params![status,sli.map(|s|100.*s),budget,burn(3600),burn(21600),now(),stamp(instant(from)),stamp(instant(to)),id,revision])?;
-    Ok(())
+    pass.ms[2] += millis(phase);
+    pass.full = true;
+    Ok(pass)
 }
 fn refresh(app: &App, _interval: u64) -> Result<bool> {
     #[cfg(feature = "pgch")]
@@ -493,11 +530,36 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
     let computed = objectives.len();
     let timeout = Duration::from_secs(bounded("SLO_COMPUTE_TIMEOUT_SECONDS", 30, 3600));
     let queue = Mutex::new(objectives.into_iter());
+    let tick = Mutex::new(Tick::default());
     std::thread::scope(|scope| {
         for _ in 0..bounded("SLO_COMPUTE_WORKERS", 4, 64) {
             scope.spawn(|| {
                 while let Some(obj) = queue.lock().ok().and_then(|mut q| q.next()) {
-                    let counter = if let Err(e) = update(app, &obj, timeout) {
+                    let began = Instant::now();
+                    let outcome = update(app, &obj, timeout);
+                    let took = millis(began);
+                    if let Ok(mut t) = tick.lock() {
+                        match &outcome {
+                            Ok(pass) => {
+                                for (sum, ms) in t.pass.ms.iter_mut().zip(pass.ms) {
+                                    *sum += ms
+                                }
+                                t.pass.buckets += pass.buckets;
+                                t.full += pass.full as u64;
+                            }
+                            Err(e) => {
+                                t.errors += 1;
+                                t.timeouts += (e.0 == 504) as u64;
+                            }
+                        }
+                        if t.slowest.as_ref().is_none_or(|s| took > s.0) {
+                            t.slowest = Some((
+                                took,
+                                json!({"id":obj["id"],"projectId":obj["projectId"],"kind":obj["sliKind"],"durationMs":whole(took)}),
+                            ));
+                        }
+                    }
+                    let counter = if let Err(e) = outcome {
                         eprintln!("SLO {} failed: {e:?}", obj["id"]);
                         if e.0 == 504 {
                             app.health
@@ -523,8 +585,11 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
         eprintln!("failed to prune slo buckets: {e:?}");
         false
     });
+    let tick = tick.into_inner().map_err(internal)?;
     *app.health.slo_tick.lock().map_err(internal)? = Some(json!({"at":now(),
-        "durationMs":started.elapsed().as_secs_f64()*1000.,"slos":computed}));
+        "durationMs":whole(millis(started)),"computeMs":whole(tick.pass.ms[0]),"storeMs":whole(tick.pass.ms[1]),
+        "snapshotMs":whole(tick.pass.ms[2]),"slos":computed,"errors":tick.errors,"timeouts":tick.timeouts,
+        "fullSnapshots":tick.full,"buckets":tick.pass.buckets,"slowest":tick.slowest.map(|s| s.1)}));
     Ok(computed > 0 || pruned)
 }
 // ClickHouse expires slo_buckets with a table TTL; the embedded stores are pruned once a day, as Go does.

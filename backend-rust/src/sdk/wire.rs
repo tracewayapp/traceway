@@ -191,7 +191,13 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
             "OpAMP over HTTP needs Content-Type: application/x-protobuf; WebSocket is not supported",
         ));
     }
-    check(&*app.db()?, p)?;
+    check(&*app.db()?, p).map_err(|e| match e.0 {
+        403 => err(
+            403,
+            "OpAMP is only available for browser, Flutter, iOS, Android and React Native projects",
+        ),
+        _ => e,
+    })?;
     let mut bytes = vec![];
     let raw = if c.gzip {
         if flate2::read::MultiGzDecoder::new(c.body.as_slice())

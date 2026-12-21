@@ -103,27 +103,91 @@ pub fn insert_project(
     dashboards::populate(db, org, user, &id, name, framework)?;
     Ok(id)
 }
+// Go answers these routes with its binder's own sentence.
+fn bind(body: &[u8], name: &str, fields: &[(&str, &str, &str, bool)]) -> Result {
+    let req: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) if body.iter().all(u8::is_ascii_whitespace) => return Err(err(400, "EOF")),
+        Err(e) if e.is_eof() => return Err(err(400, "unexpected EOF")),
+        Err(_) => return Err(invalid()),
+    };
+    let kind = |v: &Value| match v {
+        Value::Bool(_) => "bool".to_string(),
+        Value::Number(n) if n.is_i64() => "number".into(),
+        Value::Number(n) => format!("number {n}"),
+        Value::String(_) => "string".into(),
+        Value::Array(_) => "array".into(),
+        _ => "object".into(),
+    };
+    if !req.is_object() && !req.is_null() {
+        return Err(err(
+            400,
+            &format!(
+                "json: cannot unmarshal {} into Go value of type controllers.{name}",
+                kind(&req).split(' ').next().unwrap_or_default()
+            ),
+        ));
+    }
+    for (key, _, ty, _) in fields {
+        let wrong = match (*ty, &req[*key]) {
+            (_, Value::Null) | ("string", Value::String(_)) | ("bool", Value::Bool(_)) => None,
+            ("int", Value::Number(n)) if n.is_i64() => None,
+            ("[]string", Value::Array(items)) => items
+                .iter()
+                .find(|v| !v.is_string() && !v.is_null())
+                .map(|v| (v, "string")),
+            (ty, v) => Some((v, ty)),
+        };
+        if let Some((v, ty)) = wrong {
+            let kind = kind(v);
+            let kind = if ty == "int" {
+                &kind
+            } else {
+                kind.split(' ').next().unwrap_or_default()
+            };
+            return Err(err(
+                400,
+                &format!(
+                    "json: cannot unmarshal {kind} into Go struct field {name}.{key} of type {ty}"
+                ),
+            ));
+        }
+    }
+    let missing: Vec<String> = fields
+        .iter()
+        .filter(|f| f.3 && plan::field(&req, f.0).is_empty())
+        .map(|f| {
+            format!(
+                "Key: '{name}.{0}' Error:Field validation for '{0}' failed on the 'required' tag",
+                f.1
+            )
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(req)
+    } else {
+        Err(err(400, &missing.join("\n")))
+    }
+}
 pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Create {
-        #[serde(default)]
-        name: String,
-        framework: String,
-        organization_id: Option<i64>,
-    }
-    let req: Create = parse(&c.body)?;
-    if req.framework.is_empty() {
-        return Err(invalid());
-    }
-    validate_name(&req.name)?;
-    let org = req.organization_id.unwrap_or(org);
+    let req = bind(
+        &c.body,
+        "CreateProjectRequest",
+        &[
+            ("name", "Name", "string", false),
+            ("framework", "Framework", "string", true),
+            ("organizationId", "OrganizationId", "int", false),
+        ],
+    )?;
+    let (name, framework) = (plan::field(&req, "name"), plan::field(&req, "framework"));
+    validate_name(name)?;
+    let org = req["organizationId"].as_i64().unwrap_or(org);
     let mut db = app.db()?;
     let tx = db.transaction()?;
     if !tx.prepare_cached("SELECT 1 FROM organization_users WHERE user_id=? AND organization_id=? AND role!='readonly'")?.exists([user,org])?{
         return Err(err(403,"You don't have permission to create projects in this organization"))
     }
-    let id = insert_project(&tx, org, &req.name, &req.framework, user, 422)?;
+    let id = insert_project(&tx, org, name, framework, user, 422)?;
     let mut row = projects(&tx, user, &app.url)?
         .into_iter()
         .find(|r| r["id"] == id)
@@ -321,11 +385,39 @@ pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
     if p.readonly {
         return Err(err(403, "Access denied"));
     }
-    let req: Value = parse(&c.body)?;
+    let list = "[]string";
+    let req = if c.method == "DELETE" {
+        bind(
+            &c.body,
+            "DeleteProjectRequest",
+            &[("name", "Name", "string", true)],
+        )?
+    } else {
+        bind(
+            &c.body,
+            "UpdateProjectRequest",
+            &[
+                ("name", "Name", "string", true),
+                ("framework", "Framework", "string", true),
+                (
+                    "dropHealthyHealthchecks",
+                    "DropHealthyHealthchecks",
+                    "bool",
+                    false,
+                ),
+                ("healthcheckPaths", "HealthcheckPaths", list, false),
+                (
+                    "profileLabelAllowlist",
+                    "ProfileLabelAllowlist",
+                    list,
+                    false,
+                ),
+                ("aiFlaggedTerms", "AiFlaggedTerms", list, false),
+                ("aiFlaggedLanguages", "AiFlaggedLanguages", list, false),
+            ],
+        )?
+    };
     let name = plan::field(&req, "name");
-    if name.is_empty() {
-        return Err(invalid());
-    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     if c.method == "DELETE" {

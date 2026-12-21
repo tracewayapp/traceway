@@ -1,10 +1,47 @@
 use super::*;
 use plan::field;
 fn writable(db: &Connection, user: i64, org: i64) -> Result<()> {
-    if !db.prepare("SELECT 1 FROM organization_users WHERE user_id=? AND organization_id=? AND role<>'readonly'")?.exists([user,org])?{
-        return Err(err(403,"Access denied"))
+    let role = db
+        .query_row(
+            "SELECT role FROM organization_users WHERE user_id=? AND organization_id=?",
+            [user, org],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    match role.as_deref() {
+        None | Some("") => Err(err(404, "Organization not found")),
+        Some("readonly") => Err(err(403, "You have read-only access to this organization")),
+        _ => Ok(()),
     }
-    Ok(())
+}
+// Go binds into typed structs first: a value of another JSON type is a 400 before any validation.
+fn typed(input: &Value, plan: bool) -> Result<()> {
+    let text = |v: &Value, keys: &[&str]| {
+        (v.is_null() || v.is_object()) && keys.iter().all(|k| v[k].is_null() || v[k].is_string())
+    };
+    let keys: &[&str] = if plan {
+        &[
+            "name",
+            "framework",
+            "envFile",
+            "envVar",
+            "envFormat",
+            "urlEnvVar",
+            "uploadTokenEnvFile",
+            "uploadTokenEnvVar",
+        ]
+    } else {
+        &["name", "framework"]
+    };
+    let ok = (input.is_null() || input.is_object())
+        && match &input["projects"] {
+            Value::Null => plan,
+            Value::Array(items) => items.iter().all(|p| {
+                text(p, keys) && (!plan || text(&p["deployment"], &["platform", "instructions"]))
+            }),
+            _ => false,
+        };
+    if ok { Ok(()) } else { Err(invalid()) }
 }
 fn canonical(data: &Value) -> Result {
     let payload = plan::validate(data, std::path::Path::new("")).map_err(|s| validation(&s))?;
@@ -73,7 +110,9 @@ pub fn session(app: &App, c: &Call) -> Result {
         );
     }
     if c.method == "PUT" {
-        let data = canonical(&parse(&c.body)?)?;
+        let input = parse(&c.body)?;
+        typed(&input, true)?;
+        let data = canonical(&input)?;
         tx.execute(
             "DELETE FROM setup_plans WHERE user_id=? AND organization_id=?",
             [user, org],
@@ -107,12 +146,20 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
     let tx = db.transaction()?;
     let input = if c.body.is_empty() {
         Value::Null
+    } else if c.path.starts_with("setup/drafts") {
+        serde_json::from_slice(&c.body).unwrap_or(Value::Null)
     } else {
         parse(&c.body)?
     };
     let v = match c.path.as_str() {
         "projects/batch" | "setup-tokens" => {
-            let org = input["organizationId"].as_i64().ok_or_else(invalid)?;
+            let org = input["organizationId"]
+                .as_i64()
+                .filter(|n| *n != 0 && input.is_object())
+                .ok_or_else(invalid)?;
+            if c.path == "projects/batch" {
+                typed(&input, false)?;
+            }
             writable(&tx, user, org)?;
             if c.path == "projects/batch" {
                 let ids = create(&tx, org, user, &canonical(&input)?)?;
@@ -132,7 +179,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
         "setup/drafts" => {
             let org = get(&c.query, "organizationId")
                 .parse::<i64>()
-                .map_err(|_| invalid())?;
+                .map_err(|_| err(400, "organizationId is required"))?;
             writable(&tx, user, org)?;
             let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_,Value>(2)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":app.url}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
             let Some((mut draft, reason, result)) = row else {

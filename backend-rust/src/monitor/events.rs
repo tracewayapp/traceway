@@ -65,7 +65,7 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
             continue;
         }
         let (id,trace,span,stack,recorded,version,server,attributes)=store.query_row("SELECT id,trace_id,span_id,stack_trace,recorded_at,app_version,server_name,attributes FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT 1",telemetry::params![project,hash],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,Value>(7)?)))?;
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_, crate::go_json::Column>(7).map(|c| c.0)?)))?;
         drop(store);
         let recorded = display_date(recorded);
         let owner = issues::owner(

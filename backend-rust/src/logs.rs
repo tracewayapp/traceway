@@ -87,7 +87,7 @@ const CHART: gobind::Fields = filter![
 fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
     let attrs = |name: &str| -> telemetry::Result<Value> {
-        let v: Value = r.get(name)?;
+        let v: Value = r.get::<_, crate::go_json::Column>(name)?.0;
         // clickhouse-go scans an empty Map into an empty Go map, never nil.
         Ok(if v == json!({}) && !cfg!(feature = "pgch") {
             Value::Null

@@ -408,7 +408,7 @@ impl Server {
                 reply_error(&id.to_string(), code, &message, data)
             }
         };
-        serde_json::from_str(&line).ok()
+        crate::gojson::value(line.as_bytes()).ok()
     }
     /// One message of the stdio stream, checked and answered the way the Go SDK's stdio
     /// transport and server session do. An `Err` ends the session.

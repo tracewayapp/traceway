@@ -38,6 +38,7 @@ fn quote_sequence(b: &[u8]) -> String {
 struct Scan<'a> {
     b: &'a [u8],
     i: usize,
+    depth: usize,
 }
 type Scanned = std::result::Result<(), Option<String>>;
 impl Scan<'_> {
@@ -70,6 +71,18 @@ impl Scan<'_> {
         }
     }
     fn value(&mut self, c: u8) -> Scanned {
+        if matches!(c, b'{' | b'[') {
+            if self.depth == MAX_DEPTH {
+                return self.bad("exceeded max depth");
+            }
+            self.depth += 1;
+            let nested = self.nested(c);
+            self.depth -= 1;
+            return nested;
+        }
+        self.nested(c)
+    }
+    fn nested(&mut self, c: u8) -> Scanned {
         match c {
             b'{' => {
                 let mut c = self.token()?;
@@ -193,10 +206,48 @@ impl Scan<'_> {
     }
 }
 
+/// Go's decoder nests values up to 10000 deep, where serde_json stops at 128.
+const MAX_DEPTH: usize = 10000;
+
+/// One JSON document as deep as Go's `json.Unmarshal` reads, with its max-depth refusal.
+pub fn value(data: &[u8]) -> std::result::Result<Value, String> {
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for &b in data {
+        match b {
+            _ if quoted && escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b'[' | b'{' if !quoted => {
+                depth += 1;
+                if depth > MAX_DEPTH {
+                    return Err("exceeded max depth".into());
+                }
+            }
+            b']' | b'}' if !quoted => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let mut de = serde_json::Deserializer::from_slice(data);
+    de.disable_recursion_limit();
+    let mut values = de.into_iter::<Value>();
+    let value = values.next().ok_or("EOF")?.map_err(|e| e.to_string())?;
+    if !data[values.byte_offset()..]
+        .iter()
+        .all(u8::is_ascii_whitespace)
+    {
+        return Err("trailing characters".into());
+    }
+    Ok(value)
+}
+
 /// What Go's `readJSONFile` reports for a request file: one JSON document, decoded or refused
 /// with the decoder's own words.
 pub fn document(data: &[u8]) -> std::result::Result<Value, String> {
-    let mut scan = Scan { b: data, i: 0 };
+    let mut scan = Scan {
+        b: data,
+        i: 0,
+        depth: 0,
+    };
     let first = scan.token().map_err(|_| "EOF".to_string())?;
     match scan.value(first) {
         Ok(()) => {}
@@ -206,13 +257,17 @@ pub fn document(data: &[u8]) -> std::result::Result<Value, String> {
     if !data[scan.i..].iter().all(u8::is_ascii_whitespace) {
         return Err("expected exactly one JSON document".into());
     }
-    serde_json::from_slice(data).map_err(|e| e.to_string())
+    value(data)
 }
 
 /// The length of the first JSON value in `data`, which starts at the value, as Go's stream
 /// decoder frames it. `Err(None)` when more input is needed.
 pub fn frame(data: &[u8]) -> std::result::Result<usize, Option<String>> {
-    let mut scan = Scan { b: data, i: 0 };
+    let mut scan = Scan {
+        b: data,
+        i: 0,
+        depth: 0,
+    };
     let first = scan.token()?;
     scan.value(first)?;
     Ok(scan.i)
@@ -220,7 +275,11 @@ pub fn frame(data: &[u8]) -> std::result::Result<usize, Option<String>> {
 
 /// The syntax error json.Unmarshal reports for `data`, if any.
 pub fn unmarshal_syntax(data: &[u8]) -> Option<String> {
-    let mut scan = Scan { b: data, i: 0 };
+    let mut scan = Scan {
+        b: data,
+        i: 0,
+        depth: 0,
+    };
     let eof = || Some("unexpected end of JSON input".to_string());
     let Ok(first) = scan.token() else {
         return eof();

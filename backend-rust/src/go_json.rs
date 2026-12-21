@@ -333,6 +333,33 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for NoSeq<V> {
     }
 }
 
+/// A JSON column read as deep as Go's `json.Unmarshal` reads; the database crates' own `Value`
+/// readers stop at serde's 128 levels.
+pub struct Column(pub Value);
+impl rusqlite::types::FromSql for Column {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        use rusqlite::types::{FromSqlError, ValueRef};
+        match value {
+            ValueRef::Text(b) | ValueRef::Blob(b) => {
+                from_slice(b).map(Column).map_err(FromSqlError::other)
+            }
+            other => <Value as rusqlite::types::FromSql>::column_result(other).map(Column),
+        }
+    }
+}
+#[cfg(feature = "duckdb")]
+impl duckdb::types::FromSql for Column {
+    fn column_result(value: duckdb::types::ValueRef<'_>) -> duckdb::types::FromSqlResult<Self> {
+        use duckdb::types::{FromSqlError, ValueRef};
+        match value {
+            ValueRef::Text(b) | ValueRef::Blob(b) => from_slice(b)
+                .map(Column)
+                .map_err(|e| FromSqlError::Other(Box::new(e))),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::encode;

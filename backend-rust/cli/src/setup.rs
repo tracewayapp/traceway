@@ -235,7 +235,7 @@ impl Action {
         } = self;
         let file = std::path::absolute(filename).map_err(io_error)?;
         let dir = file.parent().ok_or_else(|| usage("Missing plan file"))?;
-        let source: Value = serde_json::from_slice(&fs::read(&file).map_err(usage_file)?)
+        let source = gojson::value(&fs::read(&file).map_err(usage_file)?)
             .map_err(|_| usage("Invalid setup plan"))?;
         let body = plan::validate(&source, dir).map_err(usage)?;
         let token = if *token_stdin {

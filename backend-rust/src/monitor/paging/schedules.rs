@@ -3,7 +3,7 @@ use chrono::Duration;
 fn schedule(r: &Row) -> rusqlite::Result<Value> {
     Ok(
         json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"teamId":r.get::<_,i64>("team_id")?,
-        "name":r.get::<_,String>("name")?,"description":r.get::<_,String>("description")?,"timezone":r.get::<_,String>("timezone")?,"definition":r.get::<_,Value>("definition")?,
+        "name":r.get::<_,String>("name")?,"description":r.get::<_,String>("description")?,"timezone":r.get::<_,String>("timezone")?,"definition":r.get::<_, crate::go_json::Column>("definition").map(|c| c.0)?,
         "createdBy":r.get::<_,Option<i64>>("created_by")?,"createdAt":display_date(r.get("created_at")?),"updatedAt":display_date(r.get("updated_at")?)}),
     )
 }

@@ -283,7 +283,7 @@ pub(super) fn query(
     let mut truncated = false;
     while let Some(row) = rows.next()? {
         timed_out(deadline)?;
-        let tags: Value = row.get(1)?;
+        let tags: Value = row.get::<_, crate::go_json::Column>(1)?.0;
         if item
             .tag_filters
             .iter()

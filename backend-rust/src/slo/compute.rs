@@ -236,7 +236,7 @@ impl Window<'_> {
         ])?;
         let mut merged = BTreeMap::<i64, metrics::histogram::Histogram>::new();
         while let Some(row) = rows.next()? {
-            let tags: Value = row.get(1)?;
+            let tags: Value = row.get::<_, crate::go_json::Column>(1)?.0;
             let at: i64 = row.get(0)?;
             let h = metrics::histogram::Histogram {
                 count: row.get(2)?,

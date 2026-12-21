@@ -52,7 +52,7 @@ fn trigger_ids(app: &App, p: &str, id: i64) -> Result<Vec<String>> {
         .query_row(
             "SELECT settings FROM sdk_config_rules WHERE project_id=? AND id=?",
             params![p, id],
-            |row| row.get::<_, Value>(0),
+            |row| row.get::<_, crate::go_json::Column>(0).map(|c| c.0),
         )
         .optional()?
         .ok_or(validation("The rule to filter by no longer exists"))?;

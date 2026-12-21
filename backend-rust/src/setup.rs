@@ -181,7 +181,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                 .parse::<i64>()
                 .map_err(|_| err(400, "organizationId is required"))?;
             writable(&tx, user, org)?;
-            let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_,Value>(2)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":app.url}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
+            let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":app.url}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
             let Some((mut draft, reason, result)) = row else {
                 return Ok(json!({"draft":null}));
             };
@@ -211,7 +211,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                         Ok((
                             r.get::<_, i64>(0)?,
                             r.get::<_, String>(1)?,
-                            r.get::<_, Value>(2)?,
+                            r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,
                         ))
                     },
                 )

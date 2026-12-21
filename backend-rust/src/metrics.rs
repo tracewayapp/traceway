@@ -346,7 +346,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         let mut stmt = db.prepare("SELECT name,groupUniqArrayArray(mapKeys(tags)) FROM metric_points WHERE project_id=? AND recorded_at>=? AND recorded_at<=? GROUP BY name")?;
         let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
         while let Some(row) = rows.next()? {
-            let keys: Value = row.get(1)?;
+            let keys: Value = row.get::<_, crate::go_json::Column>(1)?.0;
             let keys = keys.as_array().into_iter().flatten();
             names.insert(
                 row.get(0)?,
@@ -368,7 +368,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
         while let Some(row) = rows.next()? {
             let metric: String = row.get(0)?;
-            let fields: Value = row.get(1)?;
+            let fields: Value = row.get::<_, crate::go_json::Column>(1)?.0;
             if tags || instances {
                 if (instances || name == metric)
                     && let Some(v) = fields[key].as_str()
@@ -523,7 +523,7 @@ pub fn exemplars(app: &App, c: &Call, id: &str) -> Result {
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut items = vec![];
     while let Some(row) = rows.next()? {
-        let mut item = json!({"name":req.name,"recordedAt":display_date(row.get(0)?),"dims":row.get::<_,Value>(1)?,"value":row.get::<_,f64>(2)?,"sessionId":row.get::<_,String>(3)?});
+        let mut item = json!({"name":req.name,"recordedAt":display_date(row.get(0)?),"dims":row.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,"value":row.get::<_,f64>(2)?,"sessionId":row.get::<_,String>(3)?});
         let target: String = row.get(4)?;
         if !target.is_empty() {
             item["target"] = json!(target)

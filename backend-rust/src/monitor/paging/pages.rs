@@ -20,7 +20,7 @@ pub(super) fn page(r: &Row) -> rusqlite::Result<Value> {
     let kind = s("rule_type")?;
     let key = s("dedup_key")?;
     Ok(
-        json!({"id":n("id")?,"organizationId":n("organization_id")?,"projectId":s("project_id")?,"policyId":num("policy_id")?,"policySnapshot":r.get::<_,Value>("policy_snapshot")?,
+        json!({"id":n("id")?,"organizationId":n("organization_id")?,"projectId":s("project_id")?,"policyId":num("policy_id")?,"policySnapshot":r.get::<_, crate::go_json::Column>("policy_snapshot").map(|c| c.0)?,
         "ruleId":num("rule_id")?,"ruleName":s("rule_name")?,"ruleType":kind,"subject":s("subject")?,"body":s("body")?,"url":s("url")?,"severity":s("severity")?,"urgency":s("urgency")?,"status":s("status")?,
         "eventCount":n("event_count")?,"lastEventAt":time("last_event_at")?,"escalationLevel":n("escalation_level")?,"repeatIteration":n("repeat_iteration")?,"nextEscalationAt":time("next_escalation_at")?,"lastEscalatedAt":time("last_escalated_at")?,
         "acknowledgedBy":num("acknowledged_by")?,"acknowledgedAt":time("acknowledged_at")?,"acknowledgedVia":s("acknowledged_via")?,"resolvedBy":num("resolved_by")?,"resolvedAt":time("resolved_at")?,"createdAt":time("created_at")?,"updatedAt":time("updated_at")?,"issueHash":hash(&key,&kind)}),

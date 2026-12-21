@@ -271,7 +271,7 @@ fn row(r: &Row) -> rusqlite::Result<Value> {
     let time = |k: &str| r.get::<_, Option<String>>(k).map(|d| d.map(display_date));
     Ok(
         json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"description":s("description")?,
- "sliKind":s("sli_kind").map(|k|if k==STORED_QUERY_KIND{"metric".into()}else{k})?,"sliConfig":r.get::<_,Value>("sli_config")?,"targetPercent":f("target_percent")?,"windowDays":n("window_days")?,
+ "sliKind":s("sli_kind").map(|k|if k==STORED_QUERY_KIND{"metric".into()}else{k})?,"sliConfig":r.get::<_, crate::go_json::Column>("sli_config").map(|c| c.0)?,"targetPercent":f("target_percent")?,"windowDays":n("window_days")?,
  "bucketMinutes":n("bucket_minutes")?,"enabled":r.get::<_,bool>("enabled")?,"status":s("status")?,
  "currentSli":f("current_sli")?,"budgetRemaining":f("budget_remaining")?,"burnRate1h":f("burn_rate_1h")?,"burnRate6h":f("burn_rate_6h")?,
  "computedAt":time("computed_at")?,"historyFrom":time("history_from")?,"lastBucketAt":time("last_bucket_at")?,"sliSince":time("sli_since")?,

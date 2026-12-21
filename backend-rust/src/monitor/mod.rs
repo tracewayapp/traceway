@@ -104,7 +104,7 @@ fn row(r: &Row, base: &str) -> rusqlite::Result<Value> {
     let date = |k: &str| r.get::<_, Option<String>>(k).map(|d| d.map(display_date));
     let n = |k: &str| r.get::<_, i64>(k);
     let mut value = json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,
-        "enabled":r.get::<_,bool>("enabled")?,"config":r.get::<_,Value>("config")?,
+        "enabled":r.get::<_,bool>("enabled")?,"config":r.get::<_, crate::go_json::Column>("config").map(|c| c.0)?,
         "createdAt":date("created_at")?,"updatedAt":date("updated_at")?});
     let additional = match base {
         CHECKS => json!({"checkType":s("check_type")?,"currentStatus":s("current_status")?,

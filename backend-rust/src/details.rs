@@ -142,7 +142,7 @@ impl Search {
 }
 fn run(r: &telemetry::Row, task: bool, detail: bool) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
-    let mut attrs: Value = r.get("attributes")?;
+    let mut attrs: Value = r.get::<_, crate::go_json::Column>("attributes")?.0;
     if attrs == json!({}) {
         attrs = Value::Null
     }
@@ -438,7 +438,7 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
         if r.get::<_, bool>(3)? {
             value["id"] = json!(r.get::<_, String>(5)?);
             crate::go_json::order(&mut value, &["id"]);
-            let fields: Value = r.get(6)?;
+            let fields: Value = r.get::<_, crate::go_json::Column>(6)?.0;
             if fields.as_object().is_some_and(|o| !o.is_empty()) {
                 value["attributes"] = fields
             }

@@ -35,7 +35,7 @@ fn page(r: &Row) -> rusqlite::Result<Value> {
     Ok(
         json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"name":s("name")?,
  "slug":s("slug")?,"isPublic":r.get::<_,bool>("is_public")?,"description":s("description")?,
- "checkIds":r.get::<_,Value>("check_ids")?,"customDomain":s("custom_domain")?,"logoKey":s("logo_key")?,
+ "checkIds":r.get::<_, crate::go_json::Column>("check_ids").map(|c| c.0)?,"customDomain":s("custom_domain")?,"logoKey":s("logo_key")?,
  "createdAt":display_date(s("created_at")?),"updatedAt":display_date(s("updated_at")?)}),
     )
 }

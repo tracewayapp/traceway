@@ -201,7 +201,7 @@ pub fn drain(app: &App) -> Result<bool> {
         AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2)) ORDER BY next_attempt_at,id LIMIT 1)
         AND ((status='pending' AND next_attempt_at<=?1) OR (status='sending' AND claimed_at<?2))
         RETURNING id,adapter_config,message,attempts,coalesce(project_id,'00000000-0000-0000-0000-000000000000'),coalesce(rule_id,0),channel_name,adapter_type,page_notification_id",
-        params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?,r.get::<_,Value>(2)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?,r.get::<_,Option<i64>>(8)?))).optional()?;
+        params![claimed,cutoff],|r|Ok((r.get::<_,i64>(0)?,r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,r.get::<_,usize>(3)?,r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?,r.get::<_,Option<i64>>(8)?))).optional()?;
     let Some((id, cfg, msg, attempt, project, rule, channel, adapter, notification)) = entry else {
         return Ok(false);
     };

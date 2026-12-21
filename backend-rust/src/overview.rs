@@ -623,7 +623,7 @@ fn servers(
     ])?;
     let mut hosts = BTreeMap::<String, Host>::new();
     while let Some(row) = rows.next()? {
-        let tags: Value = row.get(2)?;
+        let tags: Value = row.get::<_, crate::go_json::Column>(2)?.0;
         let server = field(&tags, "server_name");
         if server.is_empty() {
             continue;

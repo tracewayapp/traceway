@@ -93,7 +93,7 @@ fn claim(app: &App, owner: &str, limit: i64) -> Result<Vec<Value>> {
     let tx = db.transaction()?;
     let at = now();
     let candidates=tx.prepare("SELECT r.id,c.id,c.timeout_seconds,c.config FROM check_runs r JOIN synthetic_checks c ON c.id=r.check_id AND c.project_id=r.project_id WHERE r.status='queued' AND c.enabled=true AND r.expires_at>? AND r.check_type='browser' ORDER BY r.scheduled_for,r.id LIMIT ?")?
-        .query_map(params![at,limit],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Value>(3)?)))?
+        .query_map(params![at,limit],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_, crate::go_json::Column>(3).map(|c| c.0)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut jobs = vec![];
     for (run, id, timeout, cfg) in candidates {

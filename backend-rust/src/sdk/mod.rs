@@ -39,7 +39,7 @@ fn check(db: &Connection, p: &str) -> Result<()> {
 fn rules(db: &Connection, p: &str) -> Result<Vec<Value>> {
     Ok(db.prepare("SELECT id,name,position,enabled,conditions,settings,created_by,created_at,updated_at FROM sdk_config_rules WHERE project_id=? ORDER BY position,id")?.query_map([p],|r|Ok(json!({
         "id":r.get::<_,i64>(0)?,"projectId":p,"name":r.get::<_,String>(1)?,"position":r.get::<_,i64>(2)?,"enabled":r.get::<_,bool>(3)?,
-        "conditions":r.get::<_,Value>(4)?,"settings":r.get::<_,Value>(5)?,"createdBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"updatedAt":display_date(r.get(8)?)
+        "conditions":r.get::<_, crate::go_json::Column>(4).map(|c| c.0)?,"settings":r.get::<_, crate::go_json::Column>(5).map(|c| c.0)?,"createdBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"updatedAt":display_date(r.get(8)?)
     })))?.collect::<rusqlite::Result<_>>()?)
 }
 fn captures(db: &Connection, p: &str) -> Result<Vec<Value>> {
@@ -51,7 +51,7 @@ fn captures(db: &Connection, p: &str) -> Result<Vec<Value>> {
         let delivered=stamp(8)?;let applied=stamp(9)?;let received=stamp(10)?;
         let active=cancelled.is_none()&&date(&expires).is_ok_and(|t|t>Utc::now());
         let status=if cancelled.is_some(){"Cancelled"}else if !active{if received.is_some(){"Completed"}else{"Expired · no data received"}}else if received.is_some(){"Collecting"}else if applied.is_some(){"Applied · awaiting data"}else if delivered.is_some(){"Delivered · awaiting acknowledgement"}else{"Waiting for client"};
-        Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?,"projectId":p,"conditions":r.get::<_,Value>(2)?,"actions":r.get::<_,Value>(3)?,"expiresAt":expires,"cancelledAt":cancelled,"createdBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"active":active,"status":status,"deliveredAt":delivered,"appliedAt":applied,"receivedAt":received}))
+        Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?,"projectId":p,"conditions":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"actions":r.get::<_, crate::go_json::Column>(3).map(|c| c.0)?,"expiresAt":expires,"cancelledAt":cancelled,"createdBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"active":active,"status":status,"deliveredAt":delivered,"appliedAt":applied,"receivedAt":received}))
     })?.collect::<rusqlite::Result<_>>()?)
 }
 fn evaluate(db: &Connection, p: &str, attrs: &Query, uid: &Uuid) -> Result {

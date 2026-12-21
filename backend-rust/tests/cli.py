@@ -42,7 +42,11 @@ class Cli(unittest.TestCase):
         name = "traceway-write" if write else "traceway"
         path = self.home / "state" / name / "state.json"
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        profile = json.loads(path.read_text())["profiles"]["default"]
+        state = json.loads(path.read_text())
+        self.assertEqual(list(state), ["current_profile", "profiles"])
+        profile = state["profiles"]["default"]
+        order = ["jwt", "refresh_token", "token_expires_at", "credential_kind", "current_project_id"]
+        self.assertEqual(list(profile), [k for k in order if k in profile])
         self.assertTrue(profile["refresh_token"].startswith("twr_"))
         return profile
 

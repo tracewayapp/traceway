@@ -79,7 +79,13 @@ impl Eval<'_> {
             f64::NAN
         })
     }
-    pub(super) fn group(&mut self, a: &parser::AggregateExpr, t: i64) -> Result<Vector> {
+    pub(super) fn group(
+        &mut self,
+        a: &parser::AggregateExpr,
+        mut values: Vector,
+        hists: &hist::Values,
+        t: i64,
+    ) -> Result<Vector> {
         let op = a.op.to_string();
         let param = a.param.as_deref();
         let field = if op == "count_values" {
@@ -96,14 +102,13 @@ impl Eval<'_> {
         } else {
             0.
         };
+        if matches!(op.as_str(), "count" | "group") {
+            values.extend(hists.keys().map(|m| (m.clone(), 0.)))
+        }
         let mut groups = BTreeMap::<Labels, Vector>::new();
-        for (m, x) in self.eval(&a.expr, t)? {
+        for (m, x) in values {
             let mut labels = m.clone();
-            labels.retain(|k, _| match &a.modifier {
-                None => false,
-                Some(LabelModifier::Include(keys)) => keys.labels.contains(k),
-                Some(LabelModifier::Exclude(keys)) => k != "__name__" && !keys.labels.contains(k),
-            });
+            grouped(&mut labels, a);
             if let Some(field) = field {
                 labels.insert(field.into(), number(x));
             }
@@ -140,18 +145,12 @@ impl Eval<'_> {
                 _ => calendar(op, t as f64 / 1000.)?,
             });
         }
-        let mut arg = &*args[0];
-        while let Expr::Paren(p) = arg {
-            arg = &p.expr
-        }
-        let mut range = if op == "quantile_over_time" {
-            &*args[1]
+        let arg = bare(&args[0]);
+        let range = if op == "quantile_over_time" {
+            bare(&args[1])
         } else {
             arg
         };
-        while let Expr::Paren(p) = range {
-            range = &p.expr
-        }
         if matches!(
             range,
             Expr::MatrixSelector(_) | Expr::Subquery(_) | Expr::Extension(_)
@@ -161,7 +160,17 @@ impl Eval<'_> {
                 "predict_linear" => self.scalar(&args[1], t)?,
                 _ => 0.,
             };
-            let (series, end, width) = self.matrix(range, t)?;
+            let (mut series, end, width) = self.matrix(range, t)?;
+            if matches!(
+                op,
+                "absent_over_time" | "present_over_time" | "count_over_time"
+            ) && let Expr::MatrixSelector(r) = range
+            {
+                for (labels, points) in self.hist_select(&r.vs, t, width, false)? {
+                    let points = points.into_iter().map(|(at, _)| (at, 0.));
+                    series.entry(labels).or_default().extend(points)
+                }
+            }
             if op == "absent_over_time" {
                 return Ok(if series.is_empty() {
                     absent(range)
@@ -205,6 +214,14 @@ impl Eval<'_> {
         {
             return self.instant(v, t, true);
         }
+        if op == "absent" {
+            let (floats, hists) = self.both(arg, t)?;
+            return Ok(if floats.is_empty() && hists.is_empty() {
+                absent(arg)
+            } else {
+                vec![]
+            });
+        }
         let mut input = self.eval(arg, t)?;
         match op {
             "scalar" => {
@@ -212,13 +229,6 @@ impl Eval<'_> {
                     input[0].1
                 } else {
                     f64::NAN
-                });
-            }
-            "absent" => {
-                return Ok(if input.is_empty() {
-                    absent(arg)
-                } else {
-                    vec![]
                 });
             }
             "sort" | "sort_desc" => {
@@ -234,14 +244,12 @@ impl Eval<'_> {
                     .map(|a| string(a))
                     .collect::<Result<Vec<_>>>()?;
                 let re = if op == "label_replace" {
-                    Some(
-                        regex::Regex::new(&format!("(?s)^(?:{})$", fields[1])).map_err(|_| {
-                            validation(&format!(
-                                "invalid regular expression in label_replace(): {}",
-                                fields[1]
-                            ))
-                        })?,
-                    )
+                    Some(go_regex::matcher(fields[1]).map_err(|_| {
+                        validation(&format!(
+                            "invalid regular expression in label_replace(): {}",
+                            fields[1]
+                        ))
+                    })?)
                 } else {
                     None
                 };

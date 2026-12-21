@@ -1,5 +1,7 @@
 use super::*;
 use regex::Regex;
+use std::cell::RefCell;
+use std::hash::BuildHasher;
 use std::sync::LazyLock;
 
 pub fn catalog(name: &str) -> Option<(&'static str, f64)> {
@@ -49,6 +51,23 @@ pub fn catalog(name: &str) -> Option<(&'static str, f64)> {
         | "browser.web_vital.attribution"
         | "browser.user"
         | "browser.user.affected" => ("count", 0.),
+        _ => return None,
+    })
+}
+
+/// Whether the catalog lists the metric as a distribution.
+pub fn distribution(name: &str) -> bool {
+    catalog(name).is_some_and(|(_, max)| max > 0.)
+}
+
+/// The value up to which a rated metric is good.
+pub fn good(name: &str) -> Option<f64> {
+    Some(match name {
+        "browser.web_vital.lcp" => 2500.,
+        "browser.web_vital.fcp" => 1800.,
+        "browser.web_vital.ttfb" => 800.,
+        "browser.web_vital.inp" | "browser.view.inp" | "browser.long_task.blocking_time" => 200.,
+        "browser.web_vital.cls" | "browser.view.cls" => 0.1,
         _ => return None,
     })
 }
@@ -146,14 +165,64 @@ fn allowed(name: &str, key: &str) -> Option<&'static str> {
 pub(super) struct Guard {
     day: i64,
     values: HashMap<String, HashSet<String>>,
-    series: HashMap<String, HashSet<Fields>>,
+    series: HashMap<String, HashSet<u64>>,
     globals: HashSet<String>,
     custom: HashMap<String, HashSet<String>>,
+    pending: Vec<Entry>,
 }
-fn admit(set: &mut HashSet<String>, value: &str, cap: usize) -> bool {
-    set.contains(value) || set.len() < cap && set.insert(value.into())
+/// What a guard admitted, as replicas share it and a restart reads it back: the day, or 0 for a
+/// registration that outlives it, the scope and the value.
+pub(super) type Entry = (i64, String, String);
+fn admit(set: &mut HashSet<String>, value: &str, cap: usize, fresh: impl FnOnce(String)) -> bool {
+    if !set.contains(value) {
+        if set.len() >= cap {
+            return false;
+        }
+        set.insert(value.into());
+        fresh(value.into())
+    }
+    true
+}
+fn hash(dims: &Fields) -> u64 {
+    std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(dims)
 }
 impl Guard {
+    fn roll(&mut self, day: i64) {
+        if self.day != day {
+            self.day = day;
+            self.series.clear();
+            self.values.clear();
+        }
+    }
+    pub fn take_pending(&mut self) -> Vec<Entry> {
+        std::mem::take(&mut self.pending)
+    }
+    /// Adds what another replica, or this one before a restart, admitted. It is kept past its cap
+    /// too: refusing it here would split one series in two.
+    pub fn merge(&mut self, day: i64, scope: &str, value: String) {
+        self.roll(day);
+        match scope.split_once(':') {
+            None if scope == "metric" => {
+                self.custom.entry(value).or_default();
+            }
+            None if scope == "global_key" => {
+                self.globals.insert(value);
+            }
+            Some(("metric_key", name)) => {
+                self.custom.entry(name.into()).or_default().insert(value);
+            }
+            Some(("dim", scope)) => {
+                self.values.entry(scope.into()).or_default().insert(value);
+            }
+            _ => {}
+        }
+    }
+    /// Counts the stored series of a metric, whoever wrote them.
+    pub fn count(&mut self, day: i64, name: String, stored: &[Fields]) {
+        self.roll(day);
+        let series = self.series.entry(name).or_default();
+        series.extend(stored.iter().map(hash))
+    }
     pub fn resolve(
         &mut self,
         name: &str,
@@ -166,11 +235,8 @@ impl Guard {
             LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_.]{0,62}$").unwrap());
         static GLOBAL: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^custom\.[a-z][a-z0-9_]{0,31}$").unwrap());
-        if self.day != day {
-            self.day = day;
-            self.series.clear();
-            self.values.clear();
-        }
+        self.roll(day);
+        let fresh = RefCell::new(vec![]);
         let custom = catalog(name).is_none();
         if custom && !self.custom.contains_key(name) {
             if self.custom.len() >= 50
@@ -182,6 +248,7 @@ impl Guard {
                 return None;
             }
             self.custom.insert(name.into(), HashSet::new());
+            fresh.borrow_mut().push((0, "metric".into(), name.into()));
         }
         let mut out = Fields::new();
         let mut set = |k: &str, v: &str, cap: usize, custom: bool| {
@@ -189,7 +256,7 @@ impl Guard {
                 return;
             }
             let scope = if custom {
-                format!("{name}:{k}")
+                format!("{name}/{k}")
             } else {
                 k.to_owned()
             };
@@ -199,14 +266,21 @@ impl Guard {
                 && if let Some(list) = allowed(name, k) {
                     list.split_whitespace().any(|s| s == value)
                 } else {
-                    admit(self.values.entry(scope).or_default(), &value, cap)
+                    let note = format!("dim:{scope}");
+                    admit(self.values.entry(scope).or_default(), &value, cap, |v| {
+                        fresh.borrow_mut().push((day, note, v))
+                    })
                 };
             out.insert(k.into(), if accepted { value } else { "other".into() });
         };
         for (k, v) in res {
             if let Some(cap) = resource_cap(k) {
                 set(k, v, cap, false)
-            } else if GLOBAL.is_match(k) && admit(&mut self.globals, k, 2) {
+            } else if GLOBAL.is_match(k)
+                && admit(&mut self.globals, k, 2, |k| {
+                    fresh.borrow_mut().push((0, "global_key".into(), k))
+                })
+            {
                 set(k, v, 50, false)
             }
         }
@@ -219,7 +293,14 @@ impl Guard {
                 continue;
             }
             if custom {
-                if k.len() <= 64 && admit(self.custom.get_mut(name)?, k, 2) {
+                let keys = self.custom.get_mut(name)?;
+                if k.len() <= 64
+                    && admit(keys, k, 2, |k| {
+                        fresh
+                            .borrow_mut()
+                            .push((0, format!("metric_key:{name}"), k))
+                    })
+                {
                     set(k, v, 50, true)
                 }
                 continue;
@@ -242,29 +323,33 @@ impl Guard {
         if !country.is_empty() {
             out.insert("country".into(), country.into());
         }
+        // Bounds what waits while the main DB is down.
+        if self.pending.len() < 4096 {
+            self.pending.append(&mut fresh.into_inner())
+        }
         // Over the budget a new series loses its widest dimensions first; folded series get room of their own,
         // up to twice the budget per metric.
         let series = self.series.entry(name.to_owned()).or_default();
         let used = series.len();
-        if !series.contains(&out) && used >= SERIES_BUDGET {
+        if !series.contains(&hash(&out)) && used >= SERIES_BUDGET {
             for k in ["target", "script", "url.path", "screen", "host"] {
                 match out.get_mut(k) {
                     Some(v) if v != "other" => *v = "other".into(),
                     _ => continue,
                 }
-                if series.contains(&out) {
+                if series.contains(&hash(&out)) {
                     break;
                 }
             }
-            if !series.contains(&out) && used >= 2 * SERIES_BUDGET {
+            if !series.contains(&hash(&out)) && used >= 2 * SERIES_BUDGET {
                 return None;
             }
         }
-        series.insert(out.clone());
+        series.insert(hash(&out));
         Some(out)
     }
 }
-const SERIES_BUDGET: usize = 5000;
+pub(super) const SERIES_BUDGET: usize = 5000;
 
 #[cfg(test)]
 mod tests {
@@ -295,6 +380,60 @@ mod tests {
             .resolve("browser.long_task.duration", &res, &Fields::new(), "", 1)
             .unwrap();
         assert!(other.is_empty());
+    }
+
+    #[test]
+    fn caps_survive_a_restart_and_reach_other_replicas() {
+        let none = Fields::new();
+        let release =
+            |v: usize| -> Fields { [("service.version".into(), format!("1.{v}"))].into() };
+        let mut first = Guard::default();
+        for i in 0..50 {
+            let tag = [("shelf".to_string(), i.to_string())].into();
+            let name = format!("cart.size.{i}");
+            assert!(first.resolve(&name, &release(i), &tag, "", 1).is_some());
+        }
+        let mut second = Guard::default();
+        for (day, scope, value) in first.take_pending() {
+            assert_eq!(day == 1, scope.starts_with("dim:"), "{scope}");
+            second.merge(1, &scope, value)
+        }
+        assert!(first.take_pending().is_empty());
+        assert!(
+            second
+                .resolve("cart.size.50", &none, &none, "", 1)
+                .is_none()
+        );
+        assert!(
+            second
+                .resolve("cart.size.49", &none, &none, "", 1)
+                .is_some()
+        );
+        let version = |guard: &mut Guard, v, day| {
+            let dims = guard
+                .resolve("app.crash", &release(v), &none, "", day)
+                .unwrap();
+            dims["service.version"].clone()
+        };
+        assert_eq!(version(&mut second, 7, 1), "1.7");
+        assert_eq!(version(&mut second, 50, 1), "other");
+        assert_eq!(version(&mut second, 50, 2), "1.50");
+
+        let stored: Vec<Fields> = (0..2 * SERIES_BUDGET)
+            .map(|i| [("url.path".into(), format!("/p{i}"))].into())
+            .collect();
+        second.count(2, "browser.page_view".into(), &stored);
+        let page = [("url.path".to_string(), "/new".to_string())].into();
+        assert!(
+            second
+                .resolve("browser.page_view", &none, &page, "", 2)
+                .is_none()
+        );
+        assert!(
+            second
+                .resolve("browser.page_view", &none, &stored[3], "", 2)
+                .is_some()
+        );
     }
 
     #[test]

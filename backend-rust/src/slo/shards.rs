@@ -25,6 +25,7 @@ pub fn claim(app: &App, interval: u64) -> Result<std::collections::BTreeSet<i64>
             |r| r.get::<_, i64>(0),
         )?
         .max(1);
+    INSTANCES.store(n, Ordering::Relaxed);
     let target = (SHARDS + n - 1) / n;
     tx.execute("DELETE FROM slo_shard_leases WHERE owner=? AND shard IN (SELECT shard FROM slo_shard_leases WHERE owner=? ORDER BY shard OFFSET ?)",params![owner,owner,target])?;
     let mut owned=tx.prepare("UPDATE slo_shard_leases SET expires_at=now()+make_interval(secs => ?) WHERE owner=? RETURNING shard")?

@@ -1,9 +1,8 @@
 use super::lex::*;
 use super::tables::{ACT, CHK, DEF, EXCA, PACT, PGO, R1, R2, TOK1, TOK2};
-use crate::query::loki::go_regex_error;
+use crate::query::go_regex;
 use crate::query::params::{float, quote, underscores_ok};
-use promql_parser::label::Matcher;
-use promql_parser::parser::token::{T_EQL, T_EQL_REGEX, T_NEQ, T_NEQ_REGEX};
+use promql_parser::label::{MatchOp, Matcher};
 
 const LAST: i32 = 1439;
 const FLAG: i32 = -1000;
@@ -807,22 +806,19 @@ impl<'a> Parser<'a> {
 
     fn label_matcher(&mut self, label: &Item, op: &Item, value: &Item) -> Option<Matcher> {
         let value = String::from_utf8_lossy(&unquote(&value.val)).into_owned();
-        let id = match op.typ {
-            EQL => T_EQL,
-            NEQ => T_NEQ,
-            EQL_REGEX => T_EQL_REGEX,
-            _ => T_NEQ_REGEX,
+        let kind = match op.typ {
+            EQL => MatchOp::Equal,
+            NEQ => MatchOp::NotEqual,
+            _ => match go_regex::matcher(&value) {
+                Ok(re) if op.typ == EQL_REGEX => MatchOp::Re(re),
+                Ok(re) => MatchOp::NotRe(re),
+                Err(e) => {
+                    self.err(label.pos, e);
+                    return None;
+                }
+            },
         };
-        match Matcher::new_matcher(id, label.val.clone(), value.clone()) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                let reason = regex::Regex::new(&value)
-                    .err()
-                    .map_or(e, |e| go_regex_error(&value, &e.to_string()));
-                self.err(label.pos, format!("error parsing regexp: {reason}"));
-                None
-            }
-        }
+        Some(Matcher::new(kind, &label.val, &value))
     }
 
     // addOffset and addOffsetExpr.
@@ -1283,13 +1279,7 @@ impl<'a> Parser<'a> {
                 let (op, value) = (d[1].item.clone(), d[2].item.clone());
                 v.matcher = self.label_matcher(&v.item, &op, &value)
             }
-            114 => {
-                v.matcher = Some(Matcher::new(
-                    promql_parser::label::MatchOp::Equal,
-                    "__name__",
-                    &v.item.val,
-                ))
-            }
+            114 => v.matcher = Some(Matcher::new(MatchOp::Equal, "__name__", &v.item.val)),
             115 | 116 => {
                 self.unexpected("label matching", "string");
                 v.matcher = None
@@ -1734,11 +1724,8 @@ fn selector(name: String, matchers: Vec<Matcher>, range: Range) -> Box<Selector>
 
 fn assemble(mut s: Box<Selector>) -> Box<Selector> {
     if !s.name.is_empty() {
-        s.matchers.push(Matcher::new(
-            promql_parser::label::MatchOp::Equal,
-            "__name__",
-            &s.name,
-        ))
+        s.matchers
+            .push(Matcher::new(MatchOp::Equal, "__name__", &s.name))
     }
     s
 }

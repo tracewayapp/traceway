@@ -21,6 +21,12 @@ class Echo(StreamRequestHandler):
             self.wfile.write(b"NG\n")
 
 
+class Health(Endpoint):
+    def do_GET(self):
+        super().do_GET()
+        self.wfile.write(b'{"status":"ok"}')
+
+
 class Probes(unittest.TestCase):
     def start(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -81,6 +87,12 @@ class Probes(unittest.TestCase):
         self.assertEqual(result["status"],"down")
         self.assertEqual(result["tlsDaysRemaining"],9)
         self.assertEqual(result["errorMessage"],"TLS certificate expires in 9 days (minimum 11)")
+
+        url=f"http://127.0.0.1:{self.target(HTTPServer,Health,False)}/"
+        for pattern,status in [('{"status":"ok"}',"up"),('{"status":"[a[b]"',"down")]:
+            with self.subTest(pattern=pattern):
+                result=self.run_probe("http",dict(url=url,assertions=dict(bodyRegex=pattern)))
+                self.assertEqual(result["status"],status,result)
 
     def test_tcp(self):
         self.start()

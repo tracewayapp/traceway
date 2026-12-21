@@ -53,6 +53,36 @@ class Histograms(unittest.TestCase):
                 row,=prom(expr)
                 self.assertEqual(row["metric"],dict(route="pay"))
                 self.assertAlmostEqual(float(row["value"][1]),expected)
+        shape=lambda rows:[(row["histogram"][1]["count"],row["histogram"][1]["sum"],len(row["histogram"][1]["buckets"])) for row in rows]
+        for expr,expected in [
+            ("latency + latency",("80","240",3)),
+            ("latency - latency * 0.5",("20","60",3)),
+            ("2 * latency",("80","240",3)),
+            ("latency / 2",("20","60",3)),
+            ("-latency",("-40","-120",3)),
+            ("latency == latency",("40","120",3)),
+            ("sum(latency) by (route) / 40",("1","3",3)),
+        ]:
+            with self.subTest(expr=expr):
+                self.assertEqual(shape(prom(expr)),[expected])
+        for expr in ["latency + 1","1 / latency","latency > latency","latency != latency","latency * on(route) group_left() latency",
+                     "max(latency)","absent(latency)","absent_over_time(latency[6m])"]:
+            with self.subTest(expr=expr):
+                self.assertEqual(prom(expr),[])
+        for expr,expected in [
+            ("histogram_quantile(0.9, sum by(route)(rate(latency[6m])) * 2)",5.010657754496512),
+            ("histogram_quantile(0.9, rate(latency[6m]) + rate(latency[6m]))",5.010657754496512),
+            ("histogram_count(rate((latency[6m])))",1/9),
+            ("latency == bool latency",1),
+            ("count(latency)",1),
+            ("absent(nope)",1),
+            ("count_over_time(latency[6m])",4),
+            ("present_over_time(latency[6m])",1),
+        ]:
+            with self.subTest(expr=expr):
+                row,=prom(expr)
+                self.assertAlmostEqual(float(row["value"][1]),expected)
+        self.assertEqual(prom("(latency[6m])"),[series])
         body={"from":iso(at),"to":iso(at+300),"wholeRange":True,
               "queries":[dict(type="promql",query="histogram_count(latency)")]}
         chart=c.call("POST","metrics/query",body,scoped=True)["results"][0]["series"]

@@ -1022,7 +1022,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         host: header("host").into(),
         base: origin::issuer(&app.url, &parts.headers),
         country: if ingest {
-            client_metrics::country(header)
+            client_metrics::country(header, ip)
         } else {
             String::new()
         },

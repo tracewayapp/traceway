@@ -1,4 +1,5 @@
 use super::*;
+use metrics::histogram::Histogram;
 use parser::{BinaryExpr, VectorMatchCardinality as Card, value::ValueType};
 
 fn signature(labels: &Labels, matching: Option<&LabelModifier>) -> Labels {
@@ -30,7 +31,62 @@ fn text(labels: &Labels) -> String {
     format!("{{{}}}", pairs.collect::<Vec<_>>().join(", "))
 }
 
-pub(super) fn combine(b: &BinaryExpr, mut lhs: Vector, mut rhs: Vector) -> Result<Vector> {
+#[derive(Clone)]
+pub(super) enum Cell {
+    Float(f64),
+    Hist(Box<Histogram>),
+}
+/// The value of an operation, and whether its comparison holds. Operators that a pair of types lacks
+/// drop the pair, as Prometheus does.
+fn apply(op: &str, l: &Cell, r: &Cell) -> Result<(Cell, bool)> {
+    let scaled = |h: &Histogram, k: f64| {
+        let mut h = Box::new(h.clone());
+        h.scale(k);
+        Ok((Cell::Hist(h), true))
+    };
+    let (l, r) = match (l, r) {
+        (Cell::Float(l), Cell::Float(r)) => (*l, *r),
+        (Cell::Hist(h), Cell::Float(k)) | (Cell::Float(k), Cell::Hist(h)) if op == "*" => {
+            return scaled(h, *k);
+        }
+        (Cell::Hist(h), Cell::Float(k)) if op == "/" => return scaled(h, 1. / k),
+        (Cell::Hist(a), Cell::Hist(b)) if matches!(op, "+" | "-") => {
+            let (mut a, mut b) = (a.clone(), b.clone());
+            if op == "-" {
+                b.scale(-1.)
+            }
+            a.merge(*b);
+            return Ok((Cell::Hist(a), true));
+        }
+        (Cell::Hist(a), Cell::Hist(b)) if matches!(op, "==" | "!=") => {
+            let same =
+                (a.count, a.total, a.zero) == (b.count, b.total, b.zero) && a.buckets == b.buckets;
+            return Ok((Cell::Hist(a.clone()), same == (op == "==")));
+        }
+        _ => return Ok((Cell::Float(0.), false)),
+    };
+    let compared = |pass| Ok((Cell::Float(l), pass));
+    let value = match op {
+        "==" => return compared(l == r),
+        "!=" => return compared(l != r),
+        ">" => return compared(l > r),
+        "<" => return compared(l < r),
+        ">=" => return compared(l >= r),
+        "<=" => return compared(l <= r),
+        "+" => l + r,
+        "-" => l - r,
+        "*" => l * r,
+        "/" => l / r,
+        "%" => l % r,
+        "^" => l.powf(r),
+        "atan2" => l.atan2(r),
+        _ => return Err(validation("unsupported binary operator")),
+    };
+    Ok((Cell::Float(value), true))
+}
+
+pub(super) type Cells = Vec<(Labels, Cell)>;
+pub(super) fn combine(b: &BinaryExpr, mut lhs: Cells, mut rhs: Cells) -> Result<Cells> {
     let op = b.op.to_string();
     let op = op.as_str();
     let modifier = b.modifier.as_ref();
@@ -56,10 +112,14 @@ pub(super) fn combine(b: &BinaryExpr, mut lhs: Vector, mut rhs: Vector) -> Resul
         }
         return Ok(lhs);
     }
+    if lhs.is_empty() || rhs.is_empty() {
+        return Ok(vec![]);
+    }
     if flip {
         std::mem::swap(&mut lhs, &mut rhs)
     }
-    let mut index: BTreeMap<Labels, (Labels, f64)> = BTreeMap::new();
+    let comparison = matches!(op, "==" | "!=" | ">" | "<" | ">=" | "<=");
+    let mut index: BTreeMap<Labels, (Labels, Cell)> = BTreeMap::new();
     for (m, x) in rhs {
         let key = signature(&m, matching);
         if let Some((other, _)) = index.get(&key) {
@@ -90,44 +150,14 @@ pub(super) fn combine(b: &BinaryExpr, mut lhs: Vector, mut rhs: Vector) -> Resul
         let Some((other, y)) = index.get(&key) else {
             continue;
         };
-        if !scalar && matches!(card, Card::OneToOne) && !matched.insert(key.clone()) {
-            return Err(validation(
-                "multiple matches for labels: many-to-one matching must be explicit",
-            ));
+        let (l, r) = if flip { (y, &x) } else { (&x, y) };
+        let (mut value, keep) = apply(op, l, r)?;
+        if boolean {
+            value = Cell::Float(u8::from(keep) as f64)
+        } else if comparison && left_scalar {
+            value = x
         }
-        let (l, r) = if flip { (*y, x) } else { (x, *y) };
-        let compare = match op {
-            "==" => Some(l == r),
-            "!=" => Some(l != r),
-            ">" => Some(l > r),
-            "<" => Some(l < r),
-            ">=" => Some(l >= r),
-            "<=" => Some(l <= r),
-            _ => None,
-        };
-        let v = if let Some(pass) = compare {
-            if boolean {
-                u8::from(pass) as f64
-            } else if !pass {
-                continue;
-            } else if left_scalar {
-                x
-            } else {
-                l
-            }
-        } else {
-            match op {
-                "+" => l + r,
-                "-" => l - r,
-                "*" => l * r,
-                "/" => l / r,
-                "%" => l % r,
-                "^" => l.powf(r),
-                "atan2" => l.atan2(r),
-                _ => return Err(validation("unsupported binary operator")),
-            }
-        };
-        if compare.is_none() || boolean {
+        if !comparison || boolean {
             m.remove("__name__");
         }
         if !scalar {
@@ -149,7 +179,20 @@ pub(super) fn combine(b: &BinaryExpr, mut lhs: Vector, mut rhs: Vector) -> Resul
                 }
             }
         }
-        output.push((m, v))
+        if !scalar {
+            let one = matches!(card, Card::OneToOne);
+            let group = if one { Labels::new() } else { m.clone() };
+            if !matched.insert((key, group)) {
+                return Err(validation(if one {
+                    "multiple matches for labels: many-to-one matching must be explicit (group_left/group_right)"
+                } else {
+                    "multiple matches for labels: grouping labels must ensure unique matches"
+                }));
+            }
+        }
+        if keep || boolean {
+            output.push((m, value))
+        }
     }
     Ok(output)
 }

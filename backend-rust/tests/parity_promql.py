@@ -37,6 +37,9 @@ class Parity(unittest.TestCase):
                           [(1, 1), (2, 5), (3, 3), (61, 2), (62, 8), (63, 4)]]),
             gauge("many", [point(AT, i, i=str(i)) for i in range(201)]),
             counter("resets", [point(MINUTE + 1, 10), point(MINUTE + 61, 20), point(MINUTE + 121, 2)]),
+            gauge("rooms", [point(AT, 1, room="A", x="1"), point(AT, 2, room="A", x="2")]),
+            gauge("one", [point(AT, 5, room="A", owner="z")]),
+            counter("reqs", [point(AT - 240 + i * 60, i * 10, room="A") for i in range(5)]),
             gauge("hosted", [point(AT, 1, **{"host.name": "h1"}), point(AT, 2, **{"host.name": "h2"})]),
         ]
         metrics += [gauge(f"filler.{i}", [point(AT, i, room="A")]) for i in range(200)]
@@ -44,7 +47,7 @@ class Parity(unittest.TestCase):
         c.call("POST", "otel/v1/metrics", body, token=c.ingest)
         cls.api = f"prometheus/{c.project}/api/v1/"
         for _ in range(100):
-            if len(c.call("GET", cls.api + "metadata")["data"]) >= 207:
+            if len(c.call("GET", cls.api + "metadata")["data"]) >= 210:
                 break
             time.sleep(.1)
 
@@ -63,7 +66,7 @@ class Parity(unittest.TestCase):
     def test_selector_limits(self):
         reply = self.prom("query", 422, query='{room="A"}', time=AT + 2)
         self.assertEqual(reply["errorType"], "execution")
-        self.assertIn("matches 207 metrics; select at most 200", reply["error"])
+        self.assertIn("matches 210 metrics; select at most 200", reply["error"])
         rows = self.prom("query", query="temp", time=AT + 2)["data"]["result"]
         self.assertEqual([r["value"][1] for r in rows], ["2"])
 
@@ -95,6 +98,38 @@ class Parity(unittest.TestCase):
         series = self.widget("count_over_time(vector(1)[$__range:100ms])", end=AT, start=AT - 90.5,
                              whole=True)["results"][0]["series"]
         self.assertEqual(series["__all__"][0]["value"], 905)
+
+    def test_grouped_matches_must_stay_unique(self):
+        def rows(query, status=200):
+            reply = self.prom("query", status, query=query, time=AT + 2)
+            return reply["error"] if status != 200 else sorted(r["value"][1] for r in reply["data"]["result"])
+        self.assertEqual(rows("rooms * on(room) group_left(owner) one"), ["10", "5"])
+        two = '{__name__=~"temp|reqs", room="A"}'
+        self.assertEqual(rows(f"{two} > on(room) group_left() one"), ["40"])
+        for query in [f"{two} * on(room) group_left() one", f"one * on(room) group_right() {two}",
+                      "rooms * on(room) group_left(x) one"]:
+            with self.subTest(query=query):
+                self.assertIn("grouping labels must ensure unique matches", rows(query, 422))
+
+    def test_modifiers(self):
+        [(_, whole)] = self.values("max_over_time((reqs @ start())[2m:1m])", AT - 120, AT, 60)
+        self.assertEqual(whole, [10, 10, 10])
+        [(_, whole)] = self.values("max_over_time((reqs @ end())[2m:1m])", AT - 120, AT, 60)
+        self.assertEqual(whole, [30, 30, 30])
+        for query, want in [(f"rate(reqs[2m] @ {AT} smoothed)", 1 / 6), (f"increase(reqs[2m] smoothed @ {AT})", 20),
+                            ("increase(reqs[2m] @ end() offset 1m smoothed)", 20), ("increase(reqs[2m]offset 1m anchored)", 20)]:
+            with self.subTest(query=query):
+                [row] = self.prom("query", query=query, time=AT)["data"]["result"]
+                self.assertAlmostEqual(float(row["value"][1]), want)
+
+    def test_widgets_need_numbers(self):
+        for query, problem in [("(temp[5m])", "a range vector"), ("((temp[5m:1m]))", "a range vector"), ('("x")', "a string")]:
+            with self.subTest(query=query):
+                self.assertIn(f"PromQL: the query returns {problem}; a widget needs a number per series", self.widget(query, 422)["error"])
+                body = dict(name="Bad", widgets=[dict(title="t", widgetType="line_chart", config=dict(sources=[dict(type="promql", query=query)]))])
+                board = self.c.call("POST", "dashboards", dict(name=query), scoped=True, status=201)["id"]
+                reply = self.c.call("POST", f"dashboards/{board}/widgets", body["widgets"][0], scoped=True, status=422)
+                self.assertIn(problem, reply["error"])
 
     def test_label_naming(self):
         self.assertEqual(self.prom("label/host_name/values", **{"match[]": "hosted"})["data"], ["h1", "h2"])

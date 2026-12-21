@@ -151,7 +151,7 @@ impl Template {
     }
     pub fn try_output(&self, line: &mut Line) -> Result<Option<String>> {
         match self.render(line) {
-            Err(e) if e.0 == 422 => {
+            Err(e) if e.0 == 422 || e.1 == invalid().1 => {
                 line.set_err("TemplateFormatErr", &e.1);
                 Ok(None)
             }
@@ -265,6 +265,9 @@ fn printf(fmt: &str, values: &[String]) -> Result<String> {
     append(&mut out, &fmt[end..])?;
     Ok(out)
 }
+fn regex(s: &str) -> Result<Regex> {
+    go_regex::compile(s).map_err(|e| validation(&e))
+}
 fn call(line: &Line, op: &str, values: &[String]) -> Result<String> {
     let get = |i: usize| values.get(i).map(String::as_str).unwrap_or_default();
     let (a, b, c) = (get(0), get(1), get(2));
@@ -376,13 +379,9 @@ fn call(line: &Line, op: &str, values: &[String]) -> Result<String> {
             append(&mut out, &s[last..])?;
             out
         }
-        "count" => Regex::new(a)
-            .map_err(|_| invalid())?
-            .find_iter(b)
-            .count()
-            .to_string(),
+        "count" => regex(a)?.find_iter(b).count().to_string(),
         "regexReplaceAll" | "regexReplaceAllLiteral" => {
-            let re = Regex::new(a).map_err(|_| invalid())?;
+            let re = regex(a)?;
             let mut last = 0;
             for cap in re.captures_iter(b) {
                 let hit = cap.get(0).unwrap();
@@ -413,9 +412,16 @@ fn call(line: &Line, op: &str, values: &[String]) -> Result<String> {
                 .into_owned()
         }
         "b64enc" => STANDARD.encode(a),
-        "b64dec" => {
-            String::from_utf8_lossy(&STANDARD.decode(a).map_err(|_| invalid())?).into_owned()
-        }
+        "b64dec" => match STANDARD.decode(a) {
+            Ok(v) => String::from_utf8_lossy(&v).into_owned(),
+            Err(e) => {
+                let at = match e {
+                    base64::DecodeError::InvalidByte(at, _) => at,
+                    _ => a.len() / 4 * 4,
+                };
+                format!("illegal base64 data at input byte {at}")
+            }
+        },
         "int" => i.to_string(),
         "float64" => number(x),
         "add" => i.wrapping_add(j).to_string(),
@@ -462,6 +468,9 @@ fn call(line: &Line, op: &str, values: &[String]) -> Result<String> {
                 .map(|t| t.to_rfc3339())
                 .unwrap_or("0001-01-01T00:00:00Z".into())
         }
+        "unixToTime" if a.parse::<i64>().is_err() => {
+            return Err(validation(&format!("unixToTime: {a:?} is not a number")));
+        }
         "unixToTime" => match a.len() {
             10 => DateTime::from_timestamp(i, 0),
             13 => DateTime::from_timestamp_millis(i),
@@ -469,7 +478,7 @@ fn call(line: &Line, op: &str, values: &[String]) -> Result<String> {
             19 => Some(DateTime::from_timestamp_nanos(i)),
             _ => None,
         }
-        .ok_or_else(invalid)?
+        .ok_or_else(|| validation(&format!("unixToTime: {a:?} is not a timestamp in seconds, milliseconds, microseconds or nanoseconds")))?
         .to_rfc3339(),
         _ => return Err(err(400, &format!("invalid template function {op}"))),
     })

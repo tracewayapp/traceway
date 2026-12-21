@@ -103,7 +103,7 @@ pub fn validate(kind: &str, cfg: &Value, check_host: bool) -> Result<()> {
             ));
         }
         let a = &cfg["assertions"];
-        if regex::Regex::new(text(a, "bodyRegex")).is_err() {
+        if crate::query::go_regex::compile(text(a, "bodyRegex")).is_err() {
             return Err(validation(
                 "The body regex is not a valid regular expression.",
             ));
@@ -461,7 +461,9 @@ fn probe(
         failures.push(format!("body does not contain {contains:?}"))
     }
     let pattern = text(a, "bodyRegex");
-    if !pattern.is_empty() && !regex::Regex::new(pattern).is_ok_and(|r| r.is_match(&body)) {
+    if !pattern.is_empty()
+        && !crate::query::go_regex::compile(pattern).is_ok_and(|r| r.is_match(&body))
+    {
         failures.push(format!("body does not match regex {pattern:?}"))
     }
     let elapsed = *latency;

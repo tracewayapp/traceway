@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod binary;
 mod engine;
+pub(crate) mod go_regex;
 mod loki;
 mod modifiers;
 pub(crate) mod params;
@@ -121,19 +122,19 @@ fn execute(
     Series,
     engine::hist::Histograms,
     parser::value::ValueType,
-    Option<String>,
+    Vec<String>,
 )> {
     if log {
         let (data, scalar) =
             loki::evaluate(db, id, q, window, filters, true, &mut Default::default())?;
-        return Ok((data, engine::hist::Histograms::new(), scalar, None));
+        return Ok((data, engine::hist::Histograms::new(), scalar, vec![]));
     }
     window.check()?;
     let expression = parse_expr(q)?;
     let scalar = expression.value_type();
-    let (data, hist, note) =
+    let (data, hist, notes) =
         engine::evaluate(db, id, &expression, None, window, filters, registry)?;
-    Ok((data, hist, scalar, note))
+    Ok((data, hist, scalar, notes))
 }
 
 const TIMED_OUT: &str = "the query timed out after 30s; shorten the range or add label matchers";
@@ -493,11 +494,10 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
     engine::NON_COUNTERS.with_borrow_mut(Vec::clear);
     let span = crate::monitoring::span("promql query");
     crate::monitoring::attr("query", &format!("EVAL {expr}"));
-    let (data, hist, note) =
+    let (data, hist, mut warnings) =
         engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)?;
     drop(span);
     let infos = non_counter_infos(query, &expr.to_string(), engine::NON_COUNTERS.take());
-    let mut warnings: Vec<String> = note.into_iter().collect();
     if instant
         && kind == ValueType::Scalar
         && let Some(&(_, v)) = data.values().flatten().next()
@@ -619,8 +619,9 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         step,
     };
     if !log {
-        parse_dashboard(query, step, to - from)
+        let expr = parse_dashboard(query, step, to - from)
             .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
+        charted(&expr)?;
     }
     let text = if log {
         let interval = if instant { to - from } else { step };
@@ -637,7 +638,7 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     if let Some(statement) = statement {
         crate::monitoring::attr("query", &format!("EVAL {statement}"));
     }
-    let (data, hist, ty, _) =
+    let (data, hist, _, _) =
         execute(db, id, &text, log, &w, filters, registry).map_err(|e| match e.0 {
             400 if log => validation(&format!("LogQL: {}", e.1)),
             400 | 422 if !log && !e.1.starts_with("PromQL: ") => {
@@ -648,11 +649,6 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     if !hist.is_empty() {
         return Err(validation(
             "the query returns native histograms; reduce them to numbers, for example with histogram_quantile(0.95, sum(rate(metric[$__rate_interval])))",
-        ));
-    }
-    if ty == parser::value::ValueType::Matrix {
-        return Err(validation(
-            "the query returns a matrix; a widget needs a number per series",
         ));
     }
     let name = match (hidden, log) {
@@ -919,13 +915,18 @@ fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
 
 pub fn validate_widget(query: &str) -> Result<()> {
     let expr = parse_dashboard(query, 60000, 3600000)?;
-    if matches!(
-        expr,
-        Expr::StringLiteral(_) | Expr::MatrixSelector(_) | Expr::Subquery(_)
-    ) {
-        return Err(validation("Expected an instant vector or scalar"));
-    }
-    Ok(())
+    charted(&expr)
+}
+fn charted(expr: &Expr) -> Result<()> {
+    use parser::value::ValueType;
+    let problem = match expr.value_type() {
+        ValueType::Matrix => {
+            "a range vector; a widget needs a number per series, for example rate(metric[5m]) instead of metric[5m]"
+        }
+        ValueType::String => "a string; a widget needs a number per series",
+        _ => return Ok(()),
+    };
+    Err(validation(&format!("PromQL: the query returns {problem}")))
 }
 
 fn parse_log(query: &str, step: i64, range: i64) -> Result<loki::MetricQuery> {

@@ -49,7 +49,9 @@ for test in traceql.Engine.test_{filters,long_predicate,metrics,missing_buckets_
             traces.Traces.test_order queries.Queries.test_{loki_drilldown,promql_infos} log_templates.Templates.test_characters \
             contract.Contract.test_query_errors details.Details.test_lists_and_series \
             parity_dash.Dashboards.test_{copy,embed_ignores_saved_filters_of_query_sources,grafana_mixed_sources_and_variables,logql_sources,populate_defaults_without_template,widget_update_keeps_config} \
-            parity_dash.Objectives.test_{counters_must_stay_distinct,query_problems,validation,worker_scores_query_slices}; do
+            parity_dash.Objectives.test_{counters_must_stay_distinct,query_problems,validation,worker_scores_query_slices} \
+            parity_metrics.{Hourly,Objectives} parity_notify.Notify.test_impact_reads_the_slowest_request parity_metrics.Population.test_{caps_survive_a_restart,country_and_page} \
+            parity_metrics.Rules.test_{distribution_thresholds,a_release_regression_is_reported_once}; do
     case_test "$test"
 done
 python3 tests/storage.py load --clients 16 --batch 256 --requests 64 --audit --require-all

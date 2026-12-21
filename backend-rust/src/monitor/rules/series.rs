@@ -253,6 +253,13 @@ pub(super) fn evaluate(
             }
         }
     }
+    let mut history = history.into_inner();
+    // A page that cannot open undoes the whole transition, so the next poll tries it again.
+    if let Some(i) = history.iter().position(|h| h.status == "failed") {
+        drop(tx);
+        drop(db);
+        return history.swap_remove(i).record(app, &rule.project);
+    }
     tx.commit()?;
     drop(db);
     super::super::wake();
@@ -262,7 +269,7 @@ pub(super) fn evaluate(
             cooldowns.insert((rule.id, key.clone()), until);
         }
     }
-    for item in history.into_inner() {
+    for item in history {
         item.record(app, &rule.project)?;
     }
     Ok(())

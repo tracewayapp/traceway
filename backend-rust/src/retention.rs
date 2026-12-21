@@ -344,21 +344,20 @@ fn compact(app: &App) -> Result<bool> {
     drop(stmt);
     let filter =
         format!("project_id=? AND name=? AND grain_seconds=60 AND {epoch}>=? AND {epoch}<?");
-    let mut cells = HashMap::<String, (Histogram, f64)>::new();
+    let mut cells = HashMap::<String, Histogram>::new();
     {
-        let mut stmt=tx.prepare(&format!("SELECT dims,cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares FROM metric_histograms WHERE {filter}"))?;
+        let mut stmt=tx.prepare(&format!("SELECT dims,cnt,total,min_val,max_val,zero_cnt,buckets,CASE WHEN weight_squares>0 THEN weight_squares ELSE cnt*1000 END FROM metric_histograms WHERE {filter}"))?;
         let mut cursor = stmt.query(telemetry::params![project, name, from, from + 3600])?;
         while let Some(row) = cursor.next()? {
-            let (h, squares) = cells.entry(row.get(0)?).or_default();
-            h.merge(Histogram {
+            cells.entry(row.get(0)?).or_default().merge(Histogram {
                 count: row.get(1)?,
                 total: row.get(2)?,
                 min: row.get(3)?,
                 max: row.get(4)?,
                 zero: row.get(5)?,
                 buckets: crate::go_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
+                squares: row.get(7)?,
             });
-            *squares += row.get::<_, f64>(7)?;
         }
     }
     let at = stamp(DateTime::from_timestamp(from, 0).ok_or_else(invalid)?);
@@ -366,8 +365,8 @@ fn compact(app: &App) -> Result<bool> {
         &format!("DELETE FROM metric_histograms WHERE {filter}"),
         telemetry::params![project, name, from, from + 3600],
     )?;
-    for (dims, (h, squares)) in cells {
-        tx.execute("INSERT INTO metric_histograms(project_id,name,recorded_at,dims,cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares,grain_seconds) VALUES(?,?,?,?,?,?,?,?,?,?,?,3600)",telemetry::params![project,name,at,dims,h.count,h.total,h.min,h.max,h.zero,json!(h.buckets).to_string(),squares])?;
+    for (dims, h) in cells {
+        tx.execute("INSERT INTO metric_histograms(project_id,name,recorded_at,dims,cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares,grain_seconds) VALUES(?,?,?,?,?,?,?,?,?,?,?,3600)",telemetry::params![project,name,at,dims,h.count,h.total,h.min,h.max,h.zero,json!(h.buckets).to_string(),h.squares])?;
     }
     tx.commit()?;
     Ok(true)

@@ -53,6 +53,7 @@ dotenvy = "0.15"
 tower = { version = "0.5", features = ["util"] }
 ruzstd = "0.8"
 matchit = "0.8.4"
+maxminddb = "0.34"
 
 [workspace]
 members = ["cli"]

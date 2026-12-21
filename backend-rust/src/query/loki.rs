@@ -12,9 +12,9 @@ pub(super) use api::go_duration;
 use plan::{Field, Kind, LEVELS, UNKNOWN_SERVICE};
 use regex::Regex;
 use std::time::Instant;
-pub(super) use syntax::go_regex_error;
 
 type Apply = Box<dyn FnMut(&mut Vec<Line>) -> Result<()>>;
+type Test = Box<dyn Fn(&str) -> bool>;
 
 const MS: i64 = 1_000_000;
 /// Loki's default max_query_length, in nanoseconds.
@@ -386,16 +386,22 @@ fn compile_stage(s: &str, metric: bool) -> Result<(Apply, Kind)> {
         });
         return Ok((apply, Kind::Decolorize));
     }
-    if let Some(raw) = s
-        .strip_prefix("regexp ")
-        .or_else(|| s.strip_prefix("pattern "))
-    {
+    if let Some(raw) = s.strip_prefix("pattern ") {
+        let pattern = stages::Pattern::new(&stages::literal(raw.trim())?)?;
+        let apply: Apply = Box::new(move |rows: &mut Vec<Line>| {
+            for line in rows {
+                let body = line.body.clone();
+                for (name, value) in pattern.capture(&body) {
+                    line.set_parsed(name, value.into())
+                }
+            }
+            Ok(())
+        });
+        return Ok((apply, Kind::Parser { unpack: false }));
+    }
+    if let Some(raw) = s.strip_prefix("regexp ") {
         let expr = stages::literal(raw.trim())?;
-        let re = if s.starts_with("pattern ") {
-            stages::pattern(&expr, false)?
-        } else {
-            Regex::new(&expr).map_err(|_| err(400, "invalid regexp"))?
-        };
+        let re = go_regex::compile(&expr).map_err(|e| err(400, &e))?;
         let names: Vec<String> = re.capture_names().flatten().map(String::from).collect();
         if names.is_empty() {
             return Err(err(400, "regexp requires a named capture"));
@@ -475,24 +481,27 @@ fn compile(s: &str, metric: bool) -> Result<Pipeline> {
                 rest = more.trim_start()[cap[0].len()..].trim_start()
             }
             let include = op.starts_with('|');
-            let patterns = tests
+            let found = tests
                 .iter()
-                .map(|needle| match op.as_bytes()[1] {
-                    b'>' => stages::pattern(needle, true).map(Some),
-                    b'~' => Regex::new(needle)
-                        .map(Some)
-                        .map_err(|e| err(400, &e.to_string())),
-                    _ => Ok(None),
+                .map(|needle| -> Result<Test> {
+                    Ok(match op.as_bytes()[1] {
+                        b'>' => {
+                            let pattern = stages::Pattern::new(needle)?;
+                            Box::new(move |s| pattern.matches(s))
+                        }
+                        b'~' => {
+                            let re = go_regex::compile(needle).map_err(|e| err(400, &e))?;
+                            Box::new(move |s| re.is_match(s))
+                        }
+                        _ => {
+                            let needle = needle.clone();
+                            Box::new(move |s| s.contains(&needle))
+                        }
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let needles = tests.clone();
             p.stages.push(Box::new(move |rows: &mut Vec<Line>| {
-                rows.retain(|l| {
-                    patterns.iter().zip(&needles).any(|(r, n)| match r {
-                        Some(r) => r.is_match(&l.body),
-                        None => l.body.contains(n.as_str()),
-                    }) == include
-                });
+                rows.retain(|l| found.iter().any(|f| f(&l.body)) == include);
                 Ok(())
             }));
             p.kinds.push(Kind::Line(op, tests));
@@ -776,7 +785,7 @@ impl Agg {
         if f == "quantile_over_time" && !(0. ..=1.).contains(&self.param) {
             return Err(err(400, "the quantile must be between 0 and 1"));
         }
-        if self.range * MS > MAX_RANGE - self.offset.abs() * MS {
+        if (self.range as i128 + self.offset.abs() as i128) * MS as i128 > MAX_RANGE as i128 {
             return Err(err(
                 400,
                 &format!(
@@ -1249,8 +1258,17 @@ impl Evaluator<'_> {
 
     fn eval(&mut self, idx: usize, agg: &mut Agg, out: &mut Series) -> Result<()> {
         let (range, offset) = (agg.range * MS, agg.offset * MS);
-        let after = self.times[0] * MS - offset - range;
-        let until = self.times[self.times.len() - 1] * MS - offset;
+        let before = |t: i64, back: i64| {
+            let at = t.checked_mul(MS).and_then(|t| t.checked_sub(back));
+            at.ok_or_else(|| {
+                err(
+                    400,
+                    "the log window is outside the nanosecond timestamp range",
+                )
+            })
+        };
+        let after = before(self.times[0], offset + range)?;
+        let until = before(self.times[self.times.len() - 1], offset)?;
         let mut p = plan::plan(&agg.selector.matchers.matchers, &agg.pipeline.kinds);
         for (key, value) in self.filters {
             if key == "server_name" && !value.is_empty() && value != UNKNOWN_SERVICE {
@@ -1544,9 +1562,10 @@ fn evaluate_metric(
         stats,
         points: 0,
         label_bytes: 0,
-        deadline: Instant::now() + TIMEOUT,
+        deadline: Instant::now() + w.timeout,
         count_in_sql,
     };
+    let deadline = ev.deadline;
     let mut series = Series::new();
     for (idx, agg) in mq.aggs.iter_mut().enumerate() {
         ev.eval(idx, agg, &mut series)?;
@@ -1555,6 +1574,7 @@ fn evaluate_metric(
         lookback: 1,
         start: if w.instant { w.end } else { w.start },
         step: if w.instant { 1 } else { w.step },
+        timeout: deadline.saturating_duration_since(Instant::now()),
         ..w.clone()
     };
     let ty = mq.expr.value_type();
@@ -1704,6 +1724,7 @@ impl Metadata<'_> {
                     if detect {
                         detect_fields(&mut line);
                     }
+                    line.body = String::new();
                     charge(&mut budget, "", &line.labels)?;
                     out.push(line);
                     kept += 1;

@@ -28,6 +28,7 @@ python3 tests/agent_connections.py
 python3 tests/members.py
 python3 tests/documents.py
 python3 tests/details.py
+python3 tests/lists.py
 python3 tests/sdk.py
 python3 tests/progress.py
 python3 tests/expressions.py

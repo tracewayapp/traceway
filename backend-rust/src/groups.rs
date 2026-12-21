@@ -1,6 +1,5 @@
 use super::*;
 use gobind::Go;
-use std::collections::BTreeMap;
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -72,36 +71,268 @@ pub const SEARCH: gobind::Fields = &[
     ("rootFilter", Go::Text),
     ("methodFilter", Go::Text),
 ];
-#[derive(Default)]
+/// `column` contains the bound text whatever its case, as Go asks each store.
+pub fn contains(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        format!("positionCaseInsensitive({column},?)>0")
+    } else {
+        format!("instr(lower({column}),lower(?))>0")
+    }
+}
+pub fn tally(test: &str) -> String {
+    format!("CAST(sum(CASE WHEN {test} THEN 1 ELSE 0 END) AS BIGINT)")
+}
+/// SQLite has no quantile function: it selects 0 here and `runs` reads the durations.
+pub fn quantile(column: &str, q: f64) -> String {
+    if cfg!(feature = "pgch") {
+        format!("quantile({q})({column})")
+    } else if cfg!(feature = "duckdb") {
+        format!("quantile_cont({column},{q})")
+    } else {
+        "0".into()
+    }
+}
+pub const QUANTILES: bool = cfg!(any(feature = "duckdb", feature = "pgch"));
+pub fn percentile(sorted: &[i64], q: f64) -> f64 {
+    let Some(last) = sorted.len().checked_sub(1) else {
+        return 0.;
+    };
+    let pos = last as f64 * q;
+    let (low, high) = (
+        sorted[pos.floor() as usize] as f64,
+        sorted[pos.ceil() as usize] as f64,
+    );
+    low * (1. - pos.fract()) + high * pos.fract()
+}
+/// Reads (number, name, duration) rows sorted by all three, holding one group's durations at a time.
+pub fn runs(
+    db: &telemetry::Connection,
+    sql: &str,
+    args: &[String],
+    mut each: impl FnMut(i64, String, &[i64]),
+) -> Result<()> {
+    let mut stmt = db.prepare(&format!("{sql} ORDER BY 1,2,3"))?;
+    let mut rows = stmt.query(telemetry::params_from_iter(args.iter()))?;
+    let mut group = None;
+    let mut durations = vec![];
+    while let Some(r) = rows.next()? {
+        let key = (r.get(0)?, r.get::<_, String>(1)?);
+        if group.as_ref() != Some(&key)
+            && let Some((n, name)) = group.replace(key)
+        {
+            each(n, name, &durations);
+            durations.clear();
+        }
+        durations.push(r.get(2)?);
+    }
+    if let Some((n, name)) = group {
+        each(n, name, &durations)
+    }
+    Ok(())
+}
+/// The runs of a list: `e` is the table, whose name column is `column`.
+pub struct Scope {
+    pub from: String,
+    pub args: Vec<String>,
+}
+impl Scope {
+    pub fn new(table: &str, id: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Self {
+        Scope {
+            from: format!("FROM {table} e WHERE e.project_id=? AND e.recorded_at BETWEEN ? AND ?"),
+            args: vec![id.into(), stamp(from), stamp(to)],
+        }
+    }
+    pub fn and(&mut self, test: &str, args: impl IntoIterator<Item = String>) {
+        self.from += " AND ";
+        self.from += test;
+        self.args.extend(args);
+    }
+    pub fn filter(&mut self, column: &str, search: &str, root: &str, method: &str) {
+        if !search.is_empty() {
+            self.and(&contains(column), [search.into()])
+        }
+        match root {
+            "root" => self.and("e.is_root=1", []),
+            "non_root" => self.and("e.is_root=0", []),
+            _ => {}
+        }
+        if !method.is_empty() {
+            let prefix = format!("{} ", method.to_uppercase());
+            let test = format!("upper(substr({column},1,{}))=?", prefix.len());
+            self.and(&test, [prefix])
+        }
+    }
+    pub fn count(&self, db: &telemetry::Connection, what: &str) -> telemetry::Result<usize> {
+        db.prepare(&format!("SELECT {what} {}", self.from))?
+            .query_row(telemetry::params_from_iter(self.args.iter()), |r| r.get(0))
+    }
+}
 struct Stats {
+    name: String,
+    count: i64,
+    p50: f64,
+    p95: f64,
+    p99: f64,
+    avg: f64,
     last: String,
     root: bool,
     child: bool,
     stream: bool,
     offset: i64,
-    durations: Vec<i64>,
-    server_errors: u64,
-    client_errors: u64,
-    satisfied: u64,
-    tolerating: u64,
+    satisfied: i64,
+    tolerating: i64,
+    client_errors: i64,
+    server_errors: i64,
 }
+// The score `Stats::impact` computes, for ClickHouse to order and page by.
+const IMPACT: &str = "greatest(if(stream=1,0,1-(satisfied+tolerating*0.5)/total),multiIf(rate>0.33,0.75,rate>0.2,0.5,rate>0.1,0.25,0),\
+if(stream=1,0,multiIf(p99-slow*1e6>8e9,0.75,p99-slow*1e6>6e9,0.5,p99-slow*1e6>3e9,0.25,0)),\
+if(name!='UNMATCHED' AND total>10,multiIf(client/total>0.5,0.75,client/total>0.25,0.5,0),0),\
+multiIf((rate>0.1 AND bad>=500) OR (rate>0.05 AND bad>=2000) OR (rate>0.01 AND bad>=10000),0.75,\
+(rate>0.1 AND bad>=50) OR (rate>0.05 AND bad>=500) OR (rate>0.01 AND bad>=2000),0.5,\
+(rate>0.05 AND bad>=50) OR (rate>0.01 AND bad>=500),0.25,0))";
 impl Stats {
-    fn percentile(&self, q: f64) -> i64 {
-        if self.stream {
-            return 0;
+    /// Every group of `scope`, or on ClickHouse the page `tail` (ORDER BY and LIMIT) asks for.
+    fn read(
+        db: &telemetry::Connection,
+        task: bool,
+        scope: &Scope,
+        tail: &str,
+        quantile_of: fn(&[i64], f64) -> f64,
+    ) -> Result<Vec<Self>> {
+        let (name, status, slow) = if task {
+            ("e.task_name", "0", "0")
+        } else {
+            ("e.endpoint", "e.status_code", "coalesce(s.offset_ms,0)")
+        };
+        let good = format!("750000000+{slow}*1000000");
+        let fair = format!("1500000000+{slow}*1000000");
+        let [p50, p95, p99] = [0.5, 0.95, 0.99].map(|q| quantile("e.duration", q));
+        let (from, groups, stream) = match (task, cfg!(feature = "pgch")) {
+            (true, _) => (scope.from.clone(), "e.task_name", "0"),
+            (_, true) => (
+                scope.from.replacen(" e WHERE", " e LEFT JOIN (SELECT * FROM slow_endpoints FINAL) s ON e.project_id=s.project_id AND e.endpoint=s.endpoint WHERE", 1),
+                "e.endpoint,s.offset_ms,e.is_stream",
+                "e.is_stream",
+            ),
+            _ => (
+                scope.from.replacen(" e WHERE", " e LEFT JOIN slow_endpoints s ON e.project_id=s.project_id AND e.endpoint=s.endpoint WHERE", 1),
+                "e.endpoint,s.offset_ms",
+                "max(e.is_stream)",
+            ),
+        };
+        let impact = if tail.contains("impact") {
+            format!(
+                ",if(stream=1,server,total-satisfied-tolerating) AS bad,bad/total AS rate,{IMPACT} AS impact"
+            )
+        } else {
+            String::new()
+        };
+        let sql = format!(
+            "SELECT {name} AS name,count(*) AS total,{p50} AS p50,{p95} AS p95,{p99} AS p99,avg(e.duration) AS mean,\
+max(e.recorded_at) AS seen,max(e.is_root),max(CASE WHEN e.is_root=0 THEN 1 ELSE 0 END),{stream} AS stream,{slow} AS slow,\
+{} AS satisfied,{} AS tolerating,{} AS client,{} AS server{impact} {from} GROUP BY {groups} {tail}",
+            tally(&format!("e.duration<={good} AND {status}<500")),
+            tally(&format!(
+                "e.duration>{good} AND e.duration<={fair} AND {status}<500"
+            )),
+            tally(&format!("{status}>=400 AND {status}<500")),
+            tally(&format!("{status}>=500")),
+        );
+        let mut groups = db
+            .prepare(&sql)?
+            .query_map(telemetry::params_from_iter(scope.args.iter()), |r| {
+                let latency = |i| r.get::<_, Option<f64>>(i).map(Option::unwrap_or_default);
+                Ok(Stats {
+                    name: r.get(0)?,
+                    count: r.get(1)?,
+                    p50: latency(2)?,
+                    p95: latency(3)?,
+                    p99: latency(4)?,
+                    avg: latency(5)?,
+                    last: r.get(6)?,
+                    root: r.get(7)?,
+                    child: r.get(8)?,
+                    stream: r.get(9)?,
+                    offset: r.get::<_, i64>(10)? * 1_000_000,
+                    satisfied: r.get(11)?,
+                    tolerating: r.get(12)?,
+                    client_errors: r.get(13)?,
+                    server_errors: r.get(14)?,
+                })
+            })?
+            .collect::<telemetry::Result<Vec<_>>>()?;
+        if !QUANTILES {
+            let mut latencies = HashMap::new();
+            let sql = format!("SELECT 0,{name},e.duration {}", scope.from);
+            runs(db, &sql, &scope.args, |_, name, sorted| {
+                latencies.insert(name, [0.5, 0.95, 0.99].map(|q| quantile_of(sorted, q)));
+            })?;
+            for g in &mut groups {
+                [g.p50, g.p95, g.p99] = latencies.remove(&g.name).unwrap_or_default();
+            }
         }
-        let pos = (self.durations.len() - 1) as f64 * q;
-        let low = self.durations[pos.floor() as usize];
-        let high = self.durations[pos.ceil() as usize];
-        (low as f64 + (high - low) as f64 * pos.fract()) as i64
+        for g in groups.iter_mut().filter(|g| g.stream) {
+            (g.p50, g.p95, g.p99, g.avg) = (0., 0., 0., 0.);
+        }
+        Ok(groups)
     }
-    fn impact(&self, name: &str, p99: i64) -> (f64, String) {
-        let n = self.durations.len() as u64;
-        let total = n as f64;
+    fn page(
+        db: &telemetry::Connection,
+        task: bool,
+        scope: &Scope,
+        order: &str,
+        ascending: bool,
+        offset: usize,
+        size: usize,
+    ) -> Result<(Vec<Self>, usize)> {
+        let sql = match order {
+            "count" => "total",
+            "last_seen" => "seen",
+            "p50_duration" => "p50",
+            "p95_duration" => "p95",
+            "p99_duration" => "p99",
+            "avg_duration" => "mean",
+            _ if task => "total*(p95-p50)",
+            _ => "impact",
+        };
+        if cfg!(feature = "pgch") {
+            let direction = if ascending { "ASC" } else { "DESC" };
+            let tail = format!("ORDER BY {sql} {direction} LIMIT {size} OFFSET {offset}");
+            let rows = Self::read(db, task, scope, &tail, percentile)?;
+            return Ok((rows, 0));
+        }
+        let groups = Self::read(db, task, scope, "", percentile)?;
+        let key = |g: &Self| match sql {
+            "total" => g.count as f64,
+            "seen" => {
+                date(&display_date(g.last.clone())).map_or(0., |t| t.timestamp_micros() as f64)
+            }
+            "p50" => g.p50,
+            "p95" => g.p95,
+            "p99" => g.p99,
+            "mean" => g.avg,
+            "impact" => g.impact().0,
+            _ => g.count as f64 * (g.p95 - g.p50),
+        };
+        let mut ranked = groups.into_iter().map(|g| (key(&g), g)).collect::<Vec<_>>();
+        ranked.sort_by(|(a, _), (b, _)| {
+            if ascending {
+                a.total_cmp(b)
+            } else {
+                b.total_cmp(a)
+            }
+        });
+        let count = ranked.len();
+        let page = ranked.into_iter().skip(offset).take(size).map(|(_, g)| g);
+        Ok((page.collect(), count))
+    }
+    fn impact(&self) -> (f64, String) {
+        let total = self.count as f64;
         let bad = if self.stream {
             self.server_errors
         } else {
-            n - self.satisfied - self.tolerating
+            self.count - self.satisfied - self.tolerating
         };
         let rate = bad as f64 / total;
         let client = self.client_errors as f64 / total;
@@ -119,7 +350,7 @@ impl Stats {
         } else {
             0.0
         };
-        let client_score: f64 = if name == "UNMATCHED" || n <= 10 {
+        let client_score: f64 = if self.name == "UNMATCHED" || self.count <= 10 {
             0.0
         } else if client > 0.5 {
             0.75
@@ -128,7 +359,7 @@ impl Stats {
         } else {
             0.0
         };
-        let latency = (p99 - self.offset) as f64 / 1e9;
+        let latency = (self.p99 - self.offset as f64) / 1e9;
         let slow: f64 = if latency > 8.0 {
             0.75
         } else if latency > 6.0 {
@@ -158,6 +389,7 @@ impl Stats {
             .max(client_score)
             .max(slow)
             .max(volume);
+        let bad = commas(bad);
         let reason = if score < 0.25 {
             if self.stream {
                 "Streaming endpoint is healthy".into()
@@ -165,7 +397,7 @@ impl Stats {
                 "Endpoint is healthy".into()
             }
         } else if slow == score {
-            let secs = p99 as f64 / 1e9;
+            let secs = self.p99 / 1e9;
             if secs >= 10.0 {
                 format!("P99 latency is {secs:.0}s")
             } else {
@@ -201,25 +433,32 @@ impl Stats {
         };
         (score, reason)
     }
-    fn result(mut self, name: String, task: bool) -> Value {
-        self.durations.sort_unstable();
-        let count = self.durations.len();
-        let avg = if self.stream {
-            0
-        } else {
-            (self.durations.iter().map(|&v| v as f64).sum::<f64>() / count as f64) as i64
-        };
+    fn result(self, task: bool) -> Value {
+        let [p50, p95, p99, avg] = [self.p50, self.p95, self.p99, self.avg].map(|v| v as i64);
         let last = display_date(self.last.clone());
-        let (p50, p95) = (self.percentile(0.5), self.percentile(0.95));
         if task {
-            return json!({"taskName":name,"count":count,"p50Duration":p50,"p95Duration":p95,"avgDuration":avg,
+            return json!({"taskName":self.name,"count":self.count,"p50Duration":p50,"p95Duration":p95,"avgDuration":avg,
                 "lastSeen":last,"hasRoot":self.root,"hasNonRoot":self.child});
         }
-        let p99 = self.percentile(0.99);
-        let (impact, reason) = self.impact(&name, p99);
-        json!({"endpoint":name,"count":count,"p50Duration":p50,"p95Duration":p95,"p99Duration":p99,"avgDuration":avg,
+        let (impact, reason) = self.impact();
+        json!({"endpoint":self.name,"count":self.count,"p50Duration":p50,"p95Duration":p95,"p99Duration":p99,"avgDuration":avg,
             "lastSeen":last,"impact":impact,"impactReason":reason,"isStream":self.stream,"hasRoot":self.root,"hasNonRoot":self.child})
     }
+}
+/// Go's formatCount.
+fn commas(n: i64) -> String {
+    if n >= 1_000_000 {
+        return format!("{:.1}M", n as f64 / 1e6);
+    }
+    if n >= 1000 {
+        return format!("{},{:03}", n / 1000, n % 1000);
+    }
+    n.to_string()
+}
+fn requests(project: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Scope {
+    let mut scope = Scope::new("endpoints_v2", project, from, to);
+    scope.and("e.is_stream=0", []);
+    scope
 }
 // Impact of every non-streaming endpoint, as the impact score alert rules read it.
 pub(crate) fn impacts(
@@ -228,156 +467,90 @@ pub(crate) fn impacts(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Result<Vec<(String, usize, f64, String)>> {
-    let mut groups = BTreeMap::<String, Stats>::new();
-    let db = app.store()?;
-    let mut stmt = db.prepare("SELECT e.endpoint,e.duration,e.status_code,coalesce(s.offset_ms,0) FROM endpoints_v2 e LEFT JOIN slow_endpoints s ON e.project_id=s.project_id AND e.endpoint=s.endpoint WHERE e.project_id=? AND e.recorded_at BETWEEN ? AND ? AND e.is_stream=false")?;
-    let mut rows = stmt.query(telemetry::params![project, stamp(from), stamp(to)])?;
-    while let Some(r) = rows.next()? {
-        let g = groups.entry(r.get(0)?).or_default();
-        let duration: i64 = r.get(1)?;
-        let status: i64 = r.get(2)?;
-        g.offset = r.get::<_, i64>(3)? * 1_000_000;
-        g.client_errors += u64::from((400..500).contains(&status));
-        if status < 500 {
-            if duration <= 750_000_000 + g.offset {
-                g.satisfied += 1
-            } else if duration <= 1_500_000_000 + g.offset {
-                g.tolerating += 1
-            }
-        }
-        g.durations.push(duration);
-    }
-    Ok(groups
+    let scope = requests(project, from, to);
+    let nearest = |sorted: &[i64], q: f64| sorted[((sorted.len() - 1) as f64 * q) as usize] as f64;
+    Ok(Stats::read(&*app.store()?, false, &scope, "", nearest)?
         .into_iter()
-        .map(|(name, mut g)| {
-            g.durations.sort_unstable();
-            let p99 = g.durations[((g.durations.len() - 1) as f64 * 0.99) as usize];
-            let (impact, reason) = g.impact(&name, p99);
-            (name, g.durations.len(), impact, reason)
+        .map(|g| {
+            let (impact, reason) = g.impact();
+            (g.name, g.count as usize, impact, reason)
         })
         .collect())
 }
-pub fn list(app: &App, c: &Call, id: &str) -> Result {
-    grouped(app, c.path.starts_with("tasks"), &c.body, id, true)
+/// Go's FindWorstEndpoints: the ten non-streaming endpoints with the highest impact.
+pub fn worst(app: &App, project: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Result {
+    let scope = requests(project, from, to);
+    let (groups, _) = Stats::page(&*app.store()?, false, &scope, "impact", false, 0, 10)?;
+    let rows = groups.into_iter().map(|g| {
+        Stats {
+            root: false,
+            child: false,
+            ..g
+        }
+        .result(false)
+    });
+    let rows = rows.collect::<Vec<_>>();
+    Ok(if rows.is_empty() {
+        Value::Null
+    } else {
+        json!(rows)
+    })
 }
-pub fn grouped(app: &App, task: bool, body: &[u8], id: &str, traced: bool) -> Result {
+pub fn list(app: &App, c: &Call, id: &str) -> Result {
+    let task = c.path.starts_with("tasks");
     let (name, fields) = if task {
         ("TaskSearchRequest", &SEARCH[..7])
     } else {
         ("EndpointSearchRequest", SEARCH)
     };
-    let mut q: RequestBody = gobind::read(body, name, fields)?;
+    let mut q: RequestBody = gobind::read(&c.body, name, fields)?;
     if !task {
         q.method_filter = details::method(&q.method_filter)?
     }
     let offset = q.pagination.offset()?;
-
-    let source = if task {
-        "SELECT task_name,duration,recorded_at,is_root,0,0,0 FROM tasks_v2 e"
+    let (table, column) = if task {
+        ("tasks_v2", "e.task_name")
     } else {
-        "SELECT e.endpoint,e.duration,e.recorded_at,e.is_root,e.status_code,e.is_stream,coalesce(s.offset_ms,0) FROM endpoints_v2 e LEFT JOIN slow_endpoints s ON e.project_id=s.project_id AND e.endpoint=s.endpoint"
+        ("endpoints_v2", "e.endpoint")
     };
-    let mut groups = BTreeMap::<String, Stats>::new();
-    let db = app.store()?;
-    let _failing = traced.then(|| {
-        monitoring::error_context(if task {
-            "error loading stats by name"
-        } else {
-            "error loading stats"
-        })
-    });
-    let loading = traced.then(|| {
-        monitoring::span(if task {
-            "loading grouped tasks"
-        } else {
-            "loading grouped endpoints"
-        })
-    });
-    let mut stmt = db.prepare(&format!(
-        "{source} WHERE e.project_id=? AND e.recorded_at BETWEEN ? AND ? ORDER BY e.recorded_at"
-    ))?;
-    let mut rows = stmt.query(telemetry::params![
-        id,
-        stamp(date(&q.from_date)?),
-        stamp(date(&q.to_date)?)
-    ])?;
-    let search = q.search.to_lowercase();
-    while let Some(r) = rows.next()? {
-        let name: String = r.get(0)?;
-        if !name.to_lowercase().contains(&search)
-            || (!task
-                && !q.method_filter.is_empty()
-                && !name
-                    .to_ascii_uppercase()
-                    .starts_with(&format!("{} ", q.method_filter.to_ascii_uppercase())))
-        {
-            continue;
-        }
-        let root: bool = r.get(3)?;
-        if (q.root_filter == "root" && !root) || (q.root_filter == "non_root" && root) {
-            continue;
-        }
-        let g = groups.entry(name).or_default();
-        let duration: i64 = r.get(1)?;
-        g.last = r.get(2)?;
-        g.root |= root;
-        g.child |= !root;
-        g.stream |= r.get::<_, bool>(5)?;
-        g.offset = r.get::<_, i64>(6)? * 1_000_000;
-        let status: i64 = r.get(4)?;
-        g.server_errors += u64::from(status >= 500);
-        g.client_errors += u64::from((400..500).contains(&status));
-        if status < 500 {
-            if duration <= 750_000_000 + g.offset {
-                g.satisfied += 1
-            } else if duration <= 1_500_000_000 + g.offset {
-                g.tolerating += 1
-            }
-        }
-        g.durations.push(duration);
-    }
-    drop(rows);
-    drop(stmt);
-    drop(loading);
-    let mut data = groups
-        .into_iter()
-        .map(|(name, g)| g.result(name, task))
-        .collect::<Vec<_>>();
-    let key = match q.order_by.as_str() {
-        "count" => "count",
-        "p95" => "p95Duration",
-        "p50" => "p50Duration",
-        "lastSeen" => "lastSeen",
-        _ if task => "count",
+    let mut scope = Scope::new(table, id, date(&q.from_date)?, date(&q.to_date)?);
+    scope.filter(column, &q.search, &q.root_filter, &q.method_filter);
+    let order = match q.order_by.as_str() {
+        known @ ("count" | "last_seen" | "p50_duration" | "p95_duration" | "impact") => known,
+        "p99_duration" if !task => "p99_duration",
+        "avg_duration" if !task || cfg!(feature = "pgch") => "avg_duration",
+        // Only ClickHouse falls back to the impact of a task.
+        _ if task && !cfg!(feature = "pgch") => "count",
         _ => "impact",
     };
-    data.sort_by(|a, b| {
-        let order = if key == "lastSeen" {
-            a[key].as_str().cmp(&b[key].as_str())
-        } else {
-            a[key]
-                .as_f64()
-                .partial_cmp(&b[key].as_f64())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        };
-        if q.sort_direction == "asc" {
-            order
-        } else {
-            order.reverse()
-        }
+    let db = app.store()?;
+    let _failing = monitoring::error_context(if task {
+        "error loading stats by name"
+    } else {
+        "error loading stats"
     });
-    let count = data.len();
-    // Go returns a nil slice (JSON null) where its repository appended nothing: no groups at all, and for
-    // tasks also a page past the end (SQL-paged orders) or past the length (orders sorted in Go).
-    let sorted_in_go = matches!(
-        q.order_by.as_str(),
-        "p50_duration" | "p95_duration" | "impact"
-    );
-    let null = count == 0 || (task && (offset > count || (offset == count && !sorted_in_go)));
-    let items = data
+    let loading = monitoring::span(if task {
+        "loading grouped tasks"
+    } else {
+        "loading grouped endpoints"
+    });
+    let size = q.pagination.page_size;
+    let ascending = q.sort_direction == "asc";
+    let (groups, mut count) = Stats::page(&db, task, &scope, order, ascending, offset, size)?;
+    if cfg!(feature = "pgch") {
+        count = scope.count(&db, &format!("uniq({column})"))?
+    }
+    drop(loading);
+    // Go returns a nil slice (JSON null) where its repository appended nothing: no groups at all, any empty
+    // page on ClickHouse, and for tasks also a page past the end (SQL-paged orders) or past the length
+    // (orders sorted in Go).
+    let sorted_in_go = matches!(order, "p50_duration" | "p95_duration" | "impact");
+    let null = count == 0
+        || (cfg!(feature = "pgch") && groups.is_empty())
+        || (task && (offset > count || (offset == count && !sorted_in_go)));
+    let items = groups
         .into_iter()
-        .skip(offset)
-        .take(q.pagination.page_size)
+        .map(|g| g.result(task))
         .collect::<Vec<_>>();
     let items = if null { Value::Null } else { json!(items) };
     Ok(json!({"data":items,"pagination":q.pagination.response(count)}))
@@ -386,6 +559,12 @@ pub fn grouped(app: &App, task: bool, body: &[u8], id: &str, traced: bool) -> Re
 #[cfg(test)]
 mod page_tests {
     use super::*;
+
+    #[test]
+    fn counts_read_as_in_go() {
+        let read = [7, 999, 1_000, 45_067, 999_999, 1_250_000].map(commas);
+        assert_eq!(read, ["7", "999", "1,000", "45,067", "999,999", "1.2M"]);
+    }
 
     #[test]
     fn query_pages_read_like_gos_atoi() {

@@ -253,14 +253,9 @@ pub fn home(app: &App, p: &str) -> Result {
     }
     drop(failing);
     let _failing = monitoring::error_context("error loading worst endpoints");
-    let mut endpoints = monitoring::spanned("loading worst endpoints", &[], || {
-        groups::grouped(app, false, body.as_bytes(), p, false)
-    })?["data"]
-        .take();
-    for item in endpoints.as_array_mut().into_iter().flatten() {
-        item["hasRoot"] = json!(false);
-        item["hasNonRoot"] = json!(false)
-    }
+    let endpoints = monitoring::spanned("loading worst endpoints", &[], || {
+        groups::worst(app, p, from, to)
+    })?;
     let mut has_data = recent.as_array().is_some_and(|r| !r.is_empty()) || !endpoints.is_null();
     if !has_data {
         let _checking = monitoring::span("checking project data");

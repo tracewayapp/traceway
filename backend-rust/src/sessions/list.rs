@@ -1,16 +1,8 @@
 use super::*;
+use details::Filter;
 use gobind::Go;
 use plan::field;
 use telemetry::params_from_iter;
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Filter {
-    key: String,
-    value: String,
-    exclude: bool,
-    contains: bool,
-}
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -31,18 +23,7 @@ const SEARCH: gobind::Fields = &[
     ("orderBy", Go::Text),
     ("sortDirection", Go::Text),
     ("search", Go::Text),
-    (
-        "attributeFilters",
-        Go::Rows(
-            "SessionAttributeFilter",
-            &[
-                ("key", Go::Text),
-                ("value", Go::Text),
-                ("exclude", Go::Flag),
-                ("contains", Go::Flag),
-            ],
-        ),
-    ),
+    ("attributeFilters", details::FILTERS),
     ("pagination", gobind::PAGE),
 ];
 
@@ -73,17 +54,17 @@ fn marks(n: usize) -> String {
 fn filter(q: &List, p: &str, args: &mut Vec<String>) -> String {
     let search = q.search.trim();
     let mut clause = String::new();
-    let value = if cfg!(feature = "duckdb") {
-        "json_extract_string(attr.value,'$')"
-    } else {
-        "attr.value"
-    };
     if !search.is_empty() {
-        if cfg!(feature = "pgch") {
-            clause.push_str(" AND (positionCaseInsensitiveUTF8(toString(id),?)>0 OR positionCaseInsensitiveUTF8(client_ip,?)>0 OR arrayExists(v -> positionCaseInsensitiveUTF8(v,?)>0,mapValues(attributes)))")
+        let values = details::any_value("sessions.attributes");
+        clause = if cfg!(feature = "pgch") {
+            format!(
+                " AND (positionCaseInsensitiveUTF8(toString(id),?)>0 OR positionCaseInsensitiveUTF8(client_ip,?)>0 OR {values})"
+            )
         } else {
-            clause.push_str(&format!(" AND (instr(lower(sessions.id),lower(?))>0 OR instr(lower(client_ip),lower(?))>0 OR EXISTS (SELECT 1 FROM json_each(sessions.attributes) AS attr WHERE instr(lower({value}),lower(?))>0))"))
-        }
+            format!(
+                " AND (instr(lower(sessions.id),lower(?))>0 OR instr(lower(client_ip),lower(?))>0 OR {values})"
+            )
+        };
         args.extend(vec![search.to_string(); 3])
     }
     for f in &q.attribute_filters {
@@ -97,25 +78,9 @@ fn filter(q: &List, p: &str, args: &mut Vec<String>) -> String {
             args.extend(triggers.into_iter().map(String::from));
             continue;
         }
-        clause.push_str(if f.exclude { " AND NOT " } else { " AND " });
-        args.push(f.key.clone());
-        if cfg!(feature = "pgch") {
-            clause.push_str("(mapContains(attributes,?) AND ");
-            clause.push_str(if f.contains {
-                "positionCaseInsensitiveUTF8(attributes[?],?)>0)"
-            } else {
-                "attributes[?]=?)"
-            });
-            args.push(f.key.clone());
-        } else {
-            clause.push_str("EXISTS (SELECT 1 FROM json_each(sessions.attributes) AS attr WHERE attr.key=? AND ");
-            if f.contains {
-                clause.push_str(&format!("instr(lower({value}),lower(?))>0)"))
-            } else {
-                clause.push_str(&format!("{value}=?)"))
-            }
-        }
-        args.push(f.value.clone());
+        let (test, values) = f.test("sessions.attributes");
+        clause.push_str(&format!(" AND {test}"));
+        args.extend(values);
     }
     clause
 }

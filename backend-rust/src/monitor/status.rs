@@ -553,13 +553,29 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let monitored = tx
+            .prepare("SELECT DISTINCT c.project_id FROM synthetic_checks c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=?")?
+            .query_map([org], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
         tx.commit()?;
         drop(db);
         let mut checks = vec![];
         let mut partial = false;
         let input = json!({"fromDate":Utc::now()-chrono::Duration::days(30)});
         for (p, name) in projects {
-            let mut data = aggregate_range(app, &input, &p, 0).or_else(|_| {
+            // Go reads the results of the projects that have monitors only.
+            if !monitored.contains(&p) {
+                continue;
+            }
+            let aggregated =
+                monitoring::spanned(&format!("org overview monitors: project {p}"), &[], || {
+                    aggregate_range(app, &input, &p, 0)
+                });
+            let mut data = aggregated.or_else(|e| {
+                monitoring::capture_error(
+                    &format!("failed to aggregate check results for project {p}"),
+                    &e.1,
+                );
                 partial = true;
                 list(&*app.db()?, CHECKS, &p)
             })?;

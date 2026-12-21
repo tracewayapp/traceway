@@ -1,0 +1,200 @@
+{
+ "GET /api/dashboard": [
+  "loading avg response time []",
+  "loading cpu usage []",
+  "loading error rate []",
+  "loading exceptions trend []",
+  "loading gc cycles []",
+  "loading gc pause []",
+  "loading go routines []",
+  "loading heap objects []",
+  "loading memory usage []",
+  "loading requests trend []",
+  "loading total memory []"
+ ],
+ "GET /api/dashboard/overview": [
+  "loading recent issues []",
+  "loading worst endpoints []"
+ ],
+ "GET /api/has-organizations": [],
+ "GET /api/loki/:projectId/loki/api/v1/query_range": [
+  "logql log query []",
+  "logql metric query ['query=EVAL sum(__logql_0__)']"
+ ],
+ "GET /api/metrics/application": [
+  "loading gc cycles []",
+  "loading gc pause []",
+  "loading go routines []",
+  "loading heap objects []"
+ ],
+ "GET /api/metrics/discover": [
+  "discover metrics []"
+ ],
+ "GET /api/metrics/discover/instances": [
+  "discover instances []"
+ ],
+ "GET /api/metrics/discover/org": [
+  "discover metrics: project <id> []"
+ ],
+ "GET /api/metrics/discover/tags": [
+  "discover tag values: temp.room []"
+ ],
+ "GET /api/metrics/server": [
+  "loading cpu usage []",
+  "loading memory usage []",
+  "loading total memory []"
+ ],
+ "GET /api/metrics/stats": [
+  "loading avg response time []",
+  "loading error rate []",
+  "loading exceptions trend []",
+  "loading requests trend []"
+ ],
+ "GET /api/organizations/:organizationId/overview/monitors": [],
+ "GET /api/organizations/:organizationId/overview/servers": [
+  "org overview servers: project <id> []"
+ ],
+ "GET /api/projects": [],
+ "GET /api/prometheus/:projectId/api/v1/query": [
+  "promql query ['query=EVAL sum(temp)']"
+ ],
+ "GET /api/sessions/:sessionId/recording": [
+  "loading session []",
+  "loading session segments []",
+  "reading session segments []"
+ ],
+ "POST /api/endpoints": [
+  "loading endpoints []"
+ ],
+ "POST /api/endpoints/:endpointId": [
+  "loading endpoint []",
+  "loading exceptions []",
+  "loading spans []"
+ ],
+ "POST /api/endpoints/chart": [
+  "loading stacked chart []"
+ ],
+ "POST /api/endpoints/endpoint": [
+  "loading endpoint instances []",
+  "loading endpoint stats []"
+ ],
+ "POST /api/endpoints/grouped": [
+  "loading grouped endpoints []"
+ ],
+ "POST /api/exception-stack-traces": [
+  "loading grouped exceptions []",
+  "loading hourly trends []"
+ ],
+ "POST /api/exception-stack-traces/:hash": [
+  "loading exception by hash []"
+ ],
+ "POST /api/exception-stack-traces/by-id/:exceptionId": [
+  "loading exception by id []"
+ ],
+ "POST /api/logs": [
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter']",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.count []",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.decode_rows []",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.fetch []"
+ ],
+ "POST /api/logs/attribute-distribution": [
+  "charting log attribute distribution ['logs.attribute_filter_count', 'logs.range_seconds']"
+ ],
+ "POST /api/logs/attribute-series": [
+  "charting log attribute ['logs.attribute_filter_count', 'logs.chart_step_seconds', 'logs.range_seconds']"
+ ],
+ "POST /api/logs/histogram": [
+  "loading log histogram ['logs.attribute_filter_count', 'logs.histogram_step_seconds', 'logs.range_seconds']"
+ ],
+ "POST /api/logs@duckdb": [
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter']",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.decode_rows []",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.fetch_and_count []"
+ ],
+ "POST /api/logs@pgch": [
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter']",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.count []",
+  "loading logs ['logs.attribute_filter_count', 'logs.body_search', 'logs.page', 'logs.page_size', 'logs.range_seconds', 'logs.trace_filter'] / logs.fetch []"
+ ],
+ "POST /api/metrics/query": [
+  "query logql ['query=EVAL sum(__logql_0__)']",
+  "query metric: temp agg=avg group=room filters=1 []",
+  "query promql ['query=EVAL sum(temp)']"
+ ],
+ "POST /api/organizations/:organizationId/overview/issues": [
+  "org overview issue trends: project <id> []",
+  "org overview issues: project <id> []"
+ ],
+ "POST /api/otel/v1/logs": [
+  "admission.wait ['admission.capacity=32']",
+  "ingest.read_body []"
+ ],
+ "POST /api/otel/v1/metrics": [
+  "admission.wait ['admission.capacity=32']",
+  "ingest.read_body []"
+ ],
+ "POST /api/projects/source-map-token": [],
+ "POST /api/register": [],
+ "POST /api/report": [
+  "admission.wait ['admission.capacity=32']",
+  "ingest.read_body []",
+  "report.convert_frames []",
+  "report.insert.endpoints []",
+  "report.insert.exceptions []",
+  "report.insert.metric_points []",
+  "report.insert.spans []",
+  "report.insert.tasks []",
+  "report.parse_body []",
+  "report.parse_body [] / report.decode_json ['report.body_bytes']",
+  "report.parse_body [] / report.read_body []",
+  "report.resolve_stack_traces []",
+  "report.upsert.sessions []"
+ ],
+ "POST /api/sessions": [
+  "loading sessions []"
+ ],
+ "POST /api/sessions/:sessionId": [
+  "loading session []",
+  "loading session exceptions []"
+ ],
+ "POST /api/sourcemaps/upload": [
+  "admission.wait ['admission.capacity=4']",
+  "reading source map upload []",
+  "storing source map upload ['upload.file_count=3', 'upload.store_concurrency=8']",
+  "storing source map upload ['upload.file_count=3', 'upload.store_concurrency=8'] / sourcemap.extract_debug_id []",
+  "storing source map upload ['upload.file_count=3', 'upload.store_concurrency=8'] / sourcemap.invalidate_cache []",
+  "storing source map upload ['upload.file_count=3', 'upload.store_concurrency=8'] / sourcemap.read_file ['upload.bytes']",
+  "storing source map upload ['upload.file_count=3', 'upload.store_concurrency=8'] / sourcemap.write_debug_id_alias ['upload.bytes']",
+  "storing source map upload ['upload.file_count=3', 'upload.store_concurrency=8'] / sourcemap.write_file ['upload.bytes']"
+ ],
+ "POST /api/spans/distribution": [
+  "charting span distribution ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
+ ],
+ "POST /api/spans/search": [
+  "searching spans ['spans.attribute_filter_count', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.order_by', 'spans.page', 'spans.page_size', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.total', 'spans.trace_filter']"
+ ],
+ "POST /api/spans/series": [
+  "charting spans ['spans.attribute_filter_count', 'spans.chart_attribute', 'spans.chart_step_seconds', 'spans.duration_filter', 'spans.kind_filter', 'spans.name_filter', 'spans.range_seconds', 'spans.service_filter', 'spans.status_filter', 'spans.trace_filter']"
+ ],
+ "POST /api/stats": [
+  "loading cpu usage []",
+  "loading exceptions stats []",
+  "loading ram usage []",
+  "loading requests stats []"
+ ],
+ "POST /api/tasks": [
+  "loading tasks []"
+ ],
+ "POST /api/tasks/:taskId": [
+  "loading exceptions []",
+  "loading spans []",
+  "loading task []"
+ ],
+ "POST /api/tasks/grouped": [
+  "loading grouped tasks []"
+ ],
+ "POST /api/tasks/task": [
+  "loading task instances []",
+  "loading task stats []"
+ ]
+}

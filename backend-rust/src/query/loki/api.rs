@@ -224,7 +224,9 @@ fn query_range(app: &App, form: &Form, project: &str) -> Result {
             forward,
             interval,
         };
-        let entries = run_logs(&db, project, &request, &mut stats)?;
+        let entries = crate::monitoring::spanned("logql log query", &[], || {
+            run_logs(&db, project, &request, &mut stats)
+        })?;
         let returned = entries.len();
         let mut data = json!({"resultType":"streams","result":streams(entries, form.categorize),
             "stats":stats.summary(started, returned)});
@@ -288,6 +290,10 @@ fn metric(
         end,
         step: if instant { 1 } else { step / MS },
     };
+    let _span = crate::monitoring::span("logql metric query");
+    if let Ok(m) = parse_metric(query, false) {
+        crate::monitoring::attr("query", &format!("EVAL {}", m.promql()));
+    }
     let (data, ty) = evaluate(db, project, query, &w, &Query::new(), false, stats)?;
     let returned = if ty == parser::value::ValueType::Scalar {
         0

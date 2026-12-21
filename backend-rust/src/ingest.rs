@@ -161,21 +161,24 @@ pub fn authorize(app: &App, token: &str) -> Result<(String, bool, bool)> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
-    let id = app
+    let (id, org): ((String, bool, bool), Option<i64>) = app
         .db()?
         .query_row(
-            "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android') FROM projects WHERE token=?",
+            "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id FROM projects WHERE token=?",
             [token],
-            |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
+            |r| Ok(((r.get(0)?, r.get(1)?,r.get(2)?), r.get(3)?)),
         )
         .optional()?
         .ok_or(err(401, ""))?;
+    monitoring::request_attr("project_id", &id.0);
+    if let Some(org) = org {
+        monitoring::request_attr("organization_id", &org.to_string());
+    }
     Ok(id)
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
     let (id, enabled, client) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
     let _ingesting = monitoring::ingesting();
-    monitoring::request_attr("project_id", id);
     let limit = if *client && c.path.ends_with("/metrics") {
         65536
     } else if matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest") {
@@ -204,13 +207,16 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     if c.body.len() > limit {
         return oversized();
     }
+    let native = matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest");
+    let parse = (c.path == "report").then(|| monitoring::span("report.parse_body"));
+    let reading = (c.path == "report").then(|| monitoring::span("report.read_body"));
+    let gunzip = Instant::now();
     let mut expanded = Vec::new();
     let data = if c.gzip {
         flate2::read::MultiGzDecoder::new(&c.body[..])
             .take(limit as u64 + 1)
             .read_to_end(&mut expanded)
             .map_err(|e| {
-                let native = matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest");
                 if c.body.len() < 10 || !c.body.starts_with(&[0x1f, 0x8b, 8]) {
                     if native {
                         return err(400, "Invalid gzip");
@@ -233,12 +239,20 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         if expanded.len() > limit {
             return oversized();
         }
+        if native {
+            monitoring::request_attr("ingest.body.decoded_bytes", &expanded.len().to_string());
+            monitoring::request_attr(
+                "ingest.body.gunzip_ms",
+                &gunzip.elapsed().as_millis().to_string(),
+            );
+        }
         &expanded
     } else {
         &c.body
     };
+    drop(reading);
     if matches!(c.path.as_str(), "report" | "recordings") {
-        return native::ingest(app, c.ip, id, data, c.path == "recordings", *enabled);
+        return native::ingest(app, c.ip, id, data, c.path == "recordings", *enabled, parse);
     }
     if matches!(
         c.path.as_str(),
@@ -301,10 +315,19 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         return Ok(plain(outcome.response(c.protobuf), c.protobuf));
     } else if *client {
         let batch = decode(data, c)?;
-        app.client_metrics
-            .lock()
-            .map_err(internal)?
-            .ingest(id, c.ip, &c.country, batch);
+        let mut pipeline = app.client_metrics.lock().map_err(internal)?;
+        let before = pipeline.observed;
+        pipeline.ingest(id, c.ip, &c.country, batch);
+        let accepted = pipeline.observed - before;
+        drop(pipeline);
+        monitoring::ingest_batch(
+            "metrics",
+            "metric_histograms",
+            started.elapsed(),
+            Duration::ZERO,
+            accepted as usize,
+            data.len(),
+        );
     } else {
         let batch: ExportMetricsServiceRequest = decode(data, c)?;
         let rows = metric_points(&batch);

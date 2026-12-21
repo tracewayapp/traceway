@@ -452,6 +452,7 @@ fn refusal(data: &[u8]) -> Error {
     }
     invalid()
 }
+/// `parse` is Go's report.parse_body span, open since the body was read; it ends once decoded.
 pub fn ingest(
     app: &App,
     ip: IpAddr,
@@ -459,6 +460,7 @@ pub fn ingest(
     data: &[u8],
     recordings: bool,
     symbols_enabled: bool,
+    parse: Option<monitoring::SpanGuard>,
 ) -> Result<Response> {
     let mut ids = None;
     let input: Report = if recordings {
@@ -481,8 +483,13 @@ pub fn ingest(
             ..Default::default()
         }
     } else {
-        payload(data)?
+        monitoring::spanned(
+            "report.decode_json",
+            &[("report.body_bytes", &data.len().to_string())],
+            || payload(data),
+        )?
     };
+    drop(parse);
     let frames = input.collection_frames.unwrap_or_default();
     let failing: HashSet<_> = frames
         .iter()
@@ -537,6 +544,20 @@ pub fn ingest(
     };
     let mut clips = HashMap::new();
     let mut names = BTreeSet::new();
+    // Go converts every frame, then writes; here rows are written as frames convert, so the
+    // conversion span covers the writes and the batch's store time is the commit.
+    let converting = (!recordings)
+        .then(|| monitoring::start_span("report.convert_frames"))
+        .flatten();
+    let started = Instant::now();
+    let begun = monitoring::now();
+    let mut rows = 0;
+    // Time spent writing spans, endpoints, tasks, sessions, exceptions and metric points.
+    let mut writes = [(Duration::ZERO, false); 6];
+    let mut timed = |kind: usize, t: Instant| {
+        writes[kind].0 += t.elapsed();
+        writes[kind].1 = true;
+    };
     for frame in frames {
         for run in frame.traces.into_iter().flatten().flatten() {
             let trace = id(&run.id).unwrap_or_else(Uuid::new_v4);
@@ -553,26 +574,39 @@ pub fn ingest(
                 );
                 continue;
             }
+            rows += 2 + run.spans.as_ref().map_or(0, |s| s.iter().flatten().count());
+            let (t, task) = (Instant::now(), run.is_task);
             batch.run(run, trace)?;
+            timed(if task { 2 } else { 1 }, t);
         }
         for session in frame.sessions.into_iter().flatten() {
+            let t = Instant::now();
             batch.session(session, client)?;
+            timed(3, t);
         }
+        let resolving = (!recordings).then(|| monitoring::span("report.resolve_stack_traces"));
         for e in frame.stack_traces.into_iter().flatten() {
+            rows += 1;
             let clip = e.session_recording_id.clone();
+            let t = Instant::now();
             let key = batch.exception(e)?;
+            timed(4, t);
             if let Some(clip) = clip {
                 clips.insert(clip, key);
             }
         }
+        drop(resolving);
         for m in frame.metrics.into_iter().flatten() {
             let mut tags = m.tags.unwrap_or_default();
             if !batch.server.is_empty() {
                 tags.insert("server_name".into(), batch.server.to_owned());
             }
+            let t = Instant::now();
             tx.prepare_cached("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)")?
                 .execute(telemetry::params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
+            timed(5, t);
             names.insert(m.name);
+            rows += 1;
         }
         for segment in frame.session_recordings.into_iter().flatten().flatten() {
             let key = if recordings {
@@ -588,7 +622,42 @@ pub fn ingest(
             )?;
         }
     }
+    // Go writes each kind after converting every frame: the conversion span ends where the
+    // write time starts, and each kind's writes follow in Go's order.
+    let written: Duration = writes.iter().map(|w| w.0).sum();
+    let mut at = begun + started.elapsed().saturating_sub(written).as_nanos() as u64;
+    if let Some(span) = converting {
+        span.end_at(at);
+        for (i, name) in [
+            "report.insert.spans",
+            "report.insert.endpoints",
+            "report.insert.tasks",
+            "report.upsert.sessions",
+            "report.insert.exceptions",
+            "report.insert.metric_points",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if writes[i].1 || i == 0 || i == 4 {
+                let end = at + writes[i].0.as_nanos() as u64;
+                monitoring::record_span(name, at, end);
+                at = end;
+            }
+        }
+    }
+    let converted = started.elapsed();
     tx.commit()?;
+    if !recordings {
+        monitoring::ingest_batch(
+            "native",
+            "report",
+            converted,
+            started.elapsed() - converted,
+            rows,
+            data.len(),
+        );
+    }
     drop(db);
     register(app, project, names);
     events.publish(app, project);

@@ -207,6 +207,7 @@ pub fn read(app: &App, c: &Call, p: &str, table: &str) -> Result {
         });
     }
     let db = app.store()?;
+    let _loading = monitoring::span("loading sessions");
     let mut args = vec![p.to_string(), stamp(from), stamp(to)];
     let sql = format!(
         "FROM {table} WHERE project_id=? AND started_at BETWEEN ? AND ?{}",

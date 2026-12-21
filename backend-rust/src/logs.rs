@@ -141,6 +141,10 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
             return Err(err(400, "invalid traceId"));
         }
     }
+    let range = format!("{:.0}", (to - from).num_milliseconds() as f64 / 1000.);
+    let filters = q.attribute_filters.len().to_string();
+    let body_search = !q.search.is_empty() && matches!(q.search_type.as_str(), "" | "body");
+    let trace_filter = !q.trace_id.is_empty();
     let selector = q.min_severity > 0
         || !q.attribute_filters.is_empty()
         || [
@@ -247,23 +251,78 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     let db = app.store()?;
     if chart {
         let source = format!("log_records WHERE {sql}");
-        return charts::query(&db, c, &req, &source, args, from, to);
-    }
-    if histogram {
-        return distribution(
-            &db,
-            &sql,
-            &args,
-            from.timestamp(),
-            to.timestamp(),
-            q.max_buckets,
+        if c.path.ends_with("series") {
+            let step = interval(
+                from.timestamp(),
+                to.timestamp(),
+                req["maxBuckets"].as_i64().unwrap_or_default(),
+            );
+            return monitoring::spanned(
+                "charting log attribute",
+                &[
+                    ("logs.range_seconds", &range),
+                    ("logs.chart_step_seconds", &step.to_string()),
+                    ("logs.attribute_filter_count", &filters),
+                ],
+                || charts::query(&db, c, &req, &source, args, from, to),
+            );
+        }
+        return monitoring::spanned(
+            "charting log attribute distribution",
+            &[
+                ("logs.range_seconds", &range),
+                ("logs.attribute_filter_count", &filters),
+            ],
+            || charts::query(&db, c, &req, &source, args, from, to),
         );
     }
-    let count: i64 = db.query_row(
-        &format!("SELECT count(*) FROM log_records WHERE {sql}"),
-        params_from_iter(&args),
-        |r| r.get(0),
-    )?;
+    if histogram {
+        let step = interval(from.timestamp(), to.timestamp(), q.max_buckets);
+        return monitoring::spanned(
+            "loading log histogram",
+            &[
+                ("logs.range_seconds", &range),
+                ("logs.histogram_step_seconds", &step.to_string()),
+                ("logs.attribute_filter_count", &filters),
+            ],
+            || {
+                distribution(
+                    &db,
+                    &sql,
+                    &args,
+                    from.timestamp(),
+                    to.timestamp(),
+                    q.max_buckets,
+                )
+            },
+        );
+    }
+    let _loading = monitoring::span("loading logs");
+    for (key, value) in [
+        ("logs.range_seconds", range),
+        ("logs.trace_filter", trace_filter.to_string()),
+        ("logs.body_search", body_search.to_string()),
+        ("logs.attribute_filter_count", filters),
+        ("logs.page", page.to_string()),
+        ("logs.page_size", page_size.to_string()),
+    ] {
+        monitoring::attr(key, &value);
+    }
+    // Go's repositories name their reads per store: SQLite and ClickHouse count, then fetch; DuckDB
+    // reads both in one windowed query.
+    let (count_span, fetch_span) = if cfg!(feature = "duckdb") {
+        ("", "")
+    } else {
+        ("logs.count", "logs.fetch")
+    };
+    let both = cfg!(feature = "duckdb").then(|| monitoring::span("logs.fetch_and_count"));
+    let count: i64 = monitoring::spanned(count_span, &[], || {
+        db.query_row(
+            &format!("SELECT count(*) FROM log_records WHERE {sql}"),
+            params_from_iter(&args),
+            |r| r.get(0),
+        )
+    })?;
     let order = match q.order_by.as_str() {
         "severity_number" | "service_name" => &q.order_by,
         _ => "timestamp",
@@ -277,18 +336,23 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     let rows: Vec<Value> = if count == 0 {
         vec![]
     } else {
-        db.prepare_cached(&format!(
-            "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {dir},id LIMIT ? OFFSET ?"
-        ))?
-        .query_map(
-            params_from_iter(
-                args.into_iter()
-                    .chain([page_size.to_string(), offset.to_string()]),
-            ),
-            log_row,
-        )?
-        .collect::<telemetry::Result<_>>()?
+        monitoring::spanned(fetch_span, &[], || {
+            db.prepare_cached(&format!(
+                "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {dir},id LIMIT ? OFFSET ?"
+            ))?
+            .query_map(
+                params_from_iter(
+                    args.into_iter()
+                        .chain([page_size.to_string(), offset.to_string()]),
+                ),
+                log_row,
+            )?
+            .collect::<telemetry::Result<_>>()
+        })?
     };
+    drop(both);
+    let _decode = ((count > 0 || cfg!(feature = "duckdb")) && !cfg!(feature = "pgch"))
+        .then(|| monitoring::span("logs.decode_rows"));
     // SQLite returns nothing when nothing matched, ClickHouse an empty page as nil, DuckDB always a list.
     let data = if rows.is_empty()
         && (cfg!(feature = "pgch") || (count == 0 && !cfg!(feature = "duckdb")))

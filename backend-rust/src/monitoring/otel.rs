@@ -665,7 +665,7 @@ impl Ctx {
             });
         }
     }
-    fn end_at(&self, end: u64) {
+    pub fn end_at(&self, end: u64) {
         let Some(mut span) = self.0.span.lock().ok().and_then(|mut s| s.take()) else {
             return;
         };
@@ -751,6 +751,48 @@ pub fn start_span(name: &str) -> Option<Ctx> {
 impl Ctx {
     pub fn set_str(&self, key: &str, value: &str) {
         self.set(string(key, value))
+    }
+}
+/// An INTERNAL child of the current span (Go's traceway.StartSpan), current until dropped.
+pub struct SpanGuard(Option<(Ctx, Entered)>);
+pub fn span(name: &str) -> SpanGuard {
+    SpanGuard(start_span(name).map(|ctx| {
+        let entered = enter(ctx.clone());
+        (ctx, entered)
+    }))
+}
+impl Drop for SpanGuard {
+    fn drop(&mut self) {
+        if let Some((ctx, entered)) = self.0.take() {
+            drop(entered);
+            ctx.end();
+        }
+    }
+}
+/// Runs `f` inside a child span with these attributes, as Go's StartSpan / SetAttribute / End.
+/// An empty name runs `f` without a span.
+pub fn spanned<T>(name: &str, attrs: &[(&str, &str)], f: impl FnOnce() -> T) -> T {
+    if name.is_empty() {
+        return f();
+    }
+    let guard = span(name);
+    for (k, v) in attrs {
+        attr(k, v);
+    }
+    let out = f();
+    drop(guard);
+    out
+}
+/// Go's traceway.SetAttribute on the current span.
+pub fn attr(key: &str, value: &str) {
+    if let Some(ctx) = current() {
+        ctx.set(string(key, value))
+    }
+}
+/// A finished INTERNAL child of the current span with these times (ns).
+pub fn record_span(name: &str, start: u64, end: u64) {
+    if let Some(parent) = current() {
+        finished(&parent, name, INTERNAL, start, end, Vec::new(), None);
     }
 }
 /// SetAttribute on the request's own span, as Go's handlers do with their *gin.Context.

@@ -46,7 +46,7 @@ pub struct Pipeline {
     limits: HashMap<(String, IpAddr), f64>,
     minute: i64,
     requests: u64,
-    observed: u64,
+    pub(crate) observed: u64,
     duplicates: u64,
     folded: u64,
     flushes: u64,

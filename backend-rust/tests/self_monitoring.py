@@ -206,6 +206,103 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertTrue([n for n in runtime if any(x[1] == "By" for x in shapes[n])], runtime)
 
 
+def drive(c):
+    """Every dashboard, query and ingest request whose Go handler opens child spans."""
+    from urllib.parse import urlencode
+    from native import frame, ROOT, SESSION
+    from server import AT, PAGE, WINDOW, iso, metrics
+    c.register()
+    c.call("POST", "report", frame(), token=c.ingest)
+    c.call("POST", "otel/v1/logs", logs(3), token=c.ingest)
+    c.call("POST", "otel/v1/metrics", metrics(), token=c.ingest)
+    post = lambda p, **o: c.call("POST", p, dict(WINDOW, **PAGE, **o), scoped=True)
+    chart = {"scope": "log", "key": "ms"}
+    post("logs"), post("logs/histogram"), post("logs/attribute-series", attribute=chart)
+    post("logs/attribute-distribution", attribute=chart)
+    post("spans/search"), post("spans/series"), post("spans/distribution")
+    post("endpoints"), post("endpoints/grouped"), post("endpoints/endpoint?endpoint=GET%20%2Forders")
+    post("endpoints/chart", metricType="p95", intervalMinutes=1), post("endpoints/" + ROOT, recordedAt=iso(AT))
+    task = post("tasks")["data"][0]
+    post("tasks/grouped"), post("tasks/task?task=cleanup"), post("tasks/" + task["id"], recordedAt=task["recordedAt"])
+    key = post("exception-stack-traces")["data"][0]["exceptionHash"]
+    occurrence = post("exception-stack-traces/" + key)["occurrences"][0]
+    post("exception-stack-traces/by-id/" + occurrence["id"], recordedAt=occurrence["recordedAt"])
+    post("sessions"), post("sessions/" + SESSION, startedAt=iso(AT))
+    c.call("GET", "sessions/" + SESSION + "/recording?startedAt=" + iso(AT), scoped=True)
+    for path in ["dashboard", "dashboard/overview", "metrics/application", "metrics/stats", "metrics/server"]:
+        c.call("GET", path, scoped=True)
+    c.call("POST", "stats", {}, scoped=True)
+    since = f"from={iso(AT - 60)}&to={iso(AT + 180)}"
+    c.call("GET", f"metrics/discover?{since}", scoped=True)
+    c.call("GET", f"metrics/discover/instances?{since}", scoped=True)
+    c.call("GET", "metrics/discover/tags?name=temp&key=room", scoped=True)
+    c.call("POST", "metrics/query", {"from": iso(AT - 60), "to": iso(AT + 180), "intervalMinutes": 1, "queries": [
+        {"id": "a", "name": "temp", "aggregation": "avg", "groupBy": "room", "tagFilters": {"room": "A"}},
+        {"id": "b", "type": "promql", "query": "sum(temp)"},
+        {"id": "c", "type": "logql", "query": 'sum(count_over_time({service_name="orders"}[1m]))'}]}, scoped=True)
+    org = c.call("GET", "projects")[0]["organizationId"]
+    c.call("GET", f"metrics/discover/org?organizationId={org}")
+    c.call("GET", f"organizations/{org}/overview/servers")
+    c.call("POST", f"organizations/{org}/overview/issues", dict(WINDOW, **PAGE))
+    c.call("GET", f"organizations/{org}/overview/monitors")
+    window = {"start": str((AT - 60) * 10**9), "end": str((AT + 180) * 10**9)}
+    c.call("GET", f"loki/{c.project}/loki/api/v1/query_range?" + urlencode(dict(window, query='{service_name="orders"}')))
+    c.call("GET", f"loki/{c.project}/loki/api/v1/query_range?" + urlencode(
+        dict(window, step="60", query='sum(count_over_time({service_name="orders"}[1m]))')))
+    c.call("GET", f"prometheus/{c.project}/api/v1/query?" + urlencode({"query": "sum(temp)", "time": str(AT)}))
+    token = c.call("POST", "projects/source-map-token", scoped=True)["sourceMapToken"]
+    files = [("a.js", "x//# debugId=0b2a0f84-35c4-4f61-9a8b-9bd56b1ad3d3"), ("a.js.map", "{}"), ("x.txt", "y")]
+    body = "".join(f'--b\r\nContent-Disposition: form-data; name="files"; filename="{k}"\r\n\r\n{v}\r\n'
+                   for k, v in files) + "--b--\r\n"
+    c.call("POST", "sourcemaps/upload", body.encode(), token=token,
+           headers={"Content-Type": "multipart/form-data; boundary=b"})
+
+
+SHOWN = {"query", "upload.file_count", "upload.store_concurrency", "admission.capacity", "dashboard.found"}
+
+
+def child_spans(spans):
+    """Per request route: every internal span under it as a path of names, with its attribute keys
+    (and the values that do not vary between runs)."""
+    found = {}
+    for root in [s for s in spans if s.get("kind") == 2]:
+        def walk(parent, path):
+            for child in [s for s in spans if s.get("parentSpanId") == parent and s.get("kind") == 1]:
+                keys = sorted(f"{k}={v}" if k in SHOWN else k for k, v in child["attrs"].items())
+                name = re.sub(r"project [0-9a-f-]{36}", "project <id>", child["name"])
+                here = path + [f"{name} {keys}"]
+                found.setdefault(root["name"], set()).add(" / ".join(here))
+                walk(child["spanId"], here)
+        found.setdefault(root["name"], set())
+        walk(root["spanId"], [])
+    return found
+
+
+EXPECTED_CHILDREN = json.loads((Path(__file__).parent / "self_monitoring_spans.json").read_text())
+
+
+class ChildSpans(unittest.TestCase):
+    """Go's traceway.StartSpan spans of the handlers: names, attributes and nesting."""
+
+    def test_handlers(self):
+        sink = Sink()
+        with fresh(MONITORING_TRACEWAY_URL=f"tok-123@127.0.0.1:{sink.port}") as c:
+            drive(c)
+            time.sleep(1)
+        sink.close()
+        spans = [dict(sp, attrs=attrs(sp.get("attributes"))) for _, _, sp in sink.spans]
+        found = {k: sorted(v) for k, v in child_spans(spans).items()}
+        if os.getenv("DUMP_EXPECTED"):
+            Path(os.environ["DUMP_EXPECTED"]).write_text(json.dumps(found, indent=1, sort_keys=True) + "\n")
+        store = "pgch" if json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres" else \
+            "duckdb" if os.getenv("TEST_TELEMETRY") == "duckdb" else ""
+        for route, expected in EXPECTED_CHILDREN.items():
+            if "@" in route:
+                continue
+            expected = EXPECTED_CHILDREN.get(f"{route}@{store}", expected)
+            self.assertEqual(found.get(route), expected, route)
+
+
 class Stores(unittest.TestCase):
     """Statement spans come from whichever stores the server was built for."""
 

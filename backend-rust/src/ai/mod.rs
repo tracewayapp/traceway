@@ -57,7 +57,7 @@ fn one(app: &App, p: &str, c: &Call) -> Result {
     ))?;
     let mut rows = stmt.query(telemetry::params![p, id])?;
     let call = row(rows.next()?.ok_or(err(404, "AI trace not found"))?)?;
-    let graph = details::detail(&db, call.clone(), false)?;
+    let graph = details::detail(&db, call.clone(), false, false)?;
     drop(rows);
     drop(stmt);
     drop(db);

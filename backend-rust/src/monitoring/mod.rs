@@ -13,8 +13,9 @@ pub mod duck;
 mod otel;
 pub mod sql;
 pub use otel::{
-    Ctx, blocking, capture, capture_ctx, capture_error, count, enabled, fatal, flush, log,
-    log_local, max, record_error, request_attr, scoped, start_span, stop, task,
+    Ctx, SpanGuard, attr, blocking, capture, capture_ctx, capture_error, count, enabled, fatal,
+    flush, log, log_local, max, now, record_error, record_span, request_attr, scoped, span,
+    spanned, start_span, stop, task,
 };
 #[cfg(feature = "pgch")]
 pub use otel::{Task, log_fields};
@@ -272,7 +273,8 @@ impl http_body::Body for Counted {
     fn poll_frame(
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<std::result::Result<http_body::Frame<Self::Data>, Self::Error>>> {
+    ) -> std::task::Poll<Option<std::result::Result<http_body::Frame<Self::Data>, Self::Error>>>
+    {
         let this = self.get_mut();
         let polled = std::pin::Pin::new(&mut this.inner).poll_frame(cx);
         match &polled {

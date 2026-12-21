@@ -250,6 +250,11 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         let sql = format!(
             "SELECT * FROM {table} WHERE project_id=? AND id=? {bounds} ORDER BY recorded_at DESC LIMIT 1"
         );
+        let loading = monitoring::span(if task {
+            "loading task"
+        } else {
+            "loading endpoint"
+        });
         let mut stmt = db.prepare(&sql)?;
         let mut rows = stmt.query(telemetry::params![p, id])?;
         let row = run(
@@ -264,7 +269,10 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
             task,
             true,
         )?;
-        return detail(&db, row, task);
+        drop(rows);
+        drop(stmt);
+        drop(loading);
+        return detail(&db, row, task, true);
     }
     let field = if task { "taskName" } else { "endpoint" };
     let name = gobind::unescape(get(&c.query, key));
@@ -283,6 +291,13 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         q.method_filter = method(&q.method_filter)?
     }
     let (from, to) = q.times()?;
+    let loading = monitoring::span(match (tail, task) {
+        ("", true) => "loading tasks",
+        ("", false) => "loading endpoints",
+        ("chart", _) => "loading stacked chart",
+        (_, true) => "loading task instances",
+        _ => "loading endpoint instances",
+    });
     let mut stmt=db.prepare(&format!("SELECT * FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at DESC"))?;
     let mut rows = stmt.query(telemetry::params![p, stamp(from), stamp(to)])?;
     let mut data = vec![];
@@ -330,11 +345,25 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         }
         data.push(item);
     }
+    drop(rows);
+    drop(stmt);
     if tail == "chart" {
-        return chart(data, &q);
+        let result = chart(data, &q);
+        drop(loading);
+        return result;
     }
-    let summary =
-        (tail == key).then(|| stats(&every, task, (to - from).num_milliseconds() as f64 / 60000.));
+    drop(loading);
+    let summary = (tail == key).then(|| {
+        monitoring::spanned(
+            if task {
+                "loading task stats"
+            } else {
+                "loading endpoint stats"
+            },
+            &[],
+            || stats(&every, task, (to - from).num_milliseconds() as f64 / 60000.),
+        )
+    });
     let order = if tail.is_empty() {
         q.sort_direction = "desc".into();
         match q.order_by.as_str() {
@@ -384,13 +413,18 @@ pub(crate) fn bounds(c: &Call) -> Result<String> {
     }
     Ok(String::new())
 }
-pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Result {
+/// `traced` adds Go's loading spans of the endpoint and task detail pages.
+pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool, traced: bool) -> Result {
+    let name = |n: &'static str| if traced { n } else { "" };
     let text = |k: &str| row[k].as_str().unwrap_or_default();
     let at = date(text("recordedAt"))?;
     let from = stamp(at - chrono::Duration::hours(24));
     let to = stamp(at + chrono::Duration::hours(24));
     let (id, trace, root) = (text("projectId"), text("traceId"), text("spanId"));
-    let mut result = graph::Graphs::new(db).read(id, trace, root, at)?;
+    let mut result = monitoring::spanned(name("loading spans"), &[], || {
+        graph::Graphs::new(db).read(id, trace, root, at)
+    })?;
+    let loading = traced.then(|| monitoring::span("loading exceptions"));
     let spans = result["spans"].as_array().unwrap();
     let mut subtree = HashSet::from([root]);
     subtree.extend(spans.iter().filter_map(|s| s["spanId"].as_str()));
@@ -415,6 +449,9 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
             exception = Some(value)
         }
     }
+    drop(rows);
+    drop(stmt);
+    drop(loading);
     result["hasSpans"] = json!(!spans.is_empty());
     result["messages"] = json!(messages);
     if let Some(e) = exception {

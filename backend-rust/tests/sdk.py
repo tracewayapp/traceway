@@ -61,6 +61,10 @@ class Sdk(unittest.TestCase):
         self.assertEqual(list(result["settings"]),["schemaVersion","signals","captures"])
         self.assertEqual(list(result["settings"]["signals"]),["network","console"])
         self.assertEqual(list(result["settings"]["captures"][0]),["id","until","lookbackSeconds","signals","replay"])
+        trigger=dict(id="t",steps=[dict(match=dict(key="signal",op="eq",value="console"))],actions=[dict(type="emit",eventName="e",attributes=dict(z="1",a="2",m="3"))])
+        stored=f("POST","rules",dict(name="Emit",settings=dict(triggers=[trigger])),201)
+        self.assertEqual(list(stored["settings"]["triggers"][0]["actions"][0]["attributes"]),["a","m","z"])
+        self.assertEqual(f("POST","preview",dict(attributes={}))["configHash"],"ef629e56b2eea491b2fd192aed7d23532225eccda4c7f06bf95018e9319d3101")
 
     def test_documents(self):
         def refused(message,**doc):

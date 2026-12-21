@@ -6,6 +6,8 @@ mod binary;
 mod engine;
 mod loki;
 mod modifiers;
+mod params;
+mod promql;
 #[allow(dead_code, unused_imports)]
 mod trace;
 pub use loki::validate_widget as validate_logql_widget;
@@ -24,42 +26,6 @@ pub fn route(path: &str) -> Option<(&str, bool, &str)> {
         (id, true, endpoint)
     };
     (!id.contains('/')).then_some((id, log, endpoint))
-}
-
-fn duration(s: &str) -> Result<i64> {
-    let ms = if let Ok(seconds) = s.parse::<f64>() {
-        seconds * 1000.0
-    } else {
-        promql_parser::util::parse_duration(s)
-            .map_err(|e| err(400, &e))?
-            .as_millis() as f64
-    };
-    if !(1.0..=63158400000.).contains(&ms) {
-        return Err(err(400, "invalid duration"));
-    }
-    Ok(ms as i64)
-}
-
-fn time(q: &Query, k: &str, default: i64, log: bool) -> Result<i64> {
-    let Some(s) = q.get(k) else {
-        return Ok(default);
-    };
-    if log {
-        return if s.is_empty() {
-            Ok(default)
-        } else {
-            Ok(loki::nanos(s)?.div_euclid(1_000_000))
-        };
-    }
-    if let Ok(n) = s.parse::<f64>() {
-        let ms = n * 1000.;
-        if !ms.is_finite() || ms.abs() > 9e12 {
-            return Err(err(400, "invalid time"));
-        }
-        Ok(ms.round() as i64)
-    } else {
-        Ok(date(s)?.timestamp_millis())
-    }
 }
 
 fn timestamp(ms: i64) -> Result<String> {
@@ -173,288 +139,339 @@ fn execute(
     Ok((data, hist, scalar, note))
 }
 
+const TIMED_OUT: &str = "the query timed out after 30s; shorten the range or add label matchers";
+const MAX_RANGE: i64 = 731 * 86_400_000;
+const TRUNCATED: &str = "results truncated due to limit";
+
+fn answer(data: Value, warnings: Vec<String>) -> Result {
+    let mut reply = json!({"status":"success","data":data});
+    if !warnings.is_empty() {
+        reply["warnings"] = json!(warnings);
+    }
+    Ok(reply)
+}
+
+fn parameter(name: &str, e: impl std::fmt::Display) -> Error {
+    err(400, &format!("invalid parameter \"{name}\": {e}"))
+}
+
+fn moment(form: &params::Form, name: &str, fallback: Option<i64>) -> Result<i64> {
+    match (form.get(name), fallback) {
+        ("", Some(fallback)) => Ok(fallback),
+        ("", None) => Err(parameter(name, "missing")),
+        (raw, _) => params::timestamp(raw).map_err(|e| parameter(name, e)),
+    }
+}
+
+fn limit(form: &params::Form) -> Result<usize> {
+    params::limit(form.get("limit")).ok_or_else(|| err(400, "limit must be a non-negative number"))
+}
+
+// A duration option of a query: lookback_delta may be zero, timeout may not.
+fn option(form: &params::Form, name: &str, least: i64) -> Result<Option<i64>> {
+    match form.get(name) {
+        "" => Ok(None),
+        raw => match params::duration(raw) {
+            Ok(d) if d >= least => Ok(Some(d)),
+            Ok(_) => Err(parameter(name, "must be positive")),
+            Err(e) => Err(parameter(name, e)),
+        },
+    }
+}
+
+fn expression(query: &str) -> Result<Expr> {
+    if query.len() > 16384 {
+        return Err(err(
+            400,
+            &format!(
+                "the query is {} bytes long; a query may be at most 16384",
+                query.len()
+            ),
+        ));
+    }
+    promql::expression(query).map_err(|e| err(400, &e))?;
+    parse_expr(query)
+}
+
 pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Result {
     if log {
         return loki::api(app, c, project, endpoint);
     }
-    let mut q = c.query.clone();
-    let mut selectors = c.selectors.clone();
-    if c.form {
-        for (k, v) in url::form_urlencoded::parse(&c.body).into_owned() {
-            if k == "match[]" {
-                selectors.push(v.clone())
-            }
-            q.insert(k, v);
-        }
-    }
-    let limit = match get(&q, "limit") {
-        "" => 0,
-        raw if !log => raw
-            .parse::<usize>()
-            .map_err(|_| err(400, "limit must be a non-negative number"))?,
-        _ => 0,
-    };
-    let instant = endpoint == "query";
-    let now = Utc::now().timestamp_millis();
-    let end = if instant {
-        time(&q, "time", now, log)?
-    } else {
-        time(&q, "end", now, log)?
-    };
-    let start = if instant {
-        end
-    } else if log && !q.contains_key("start") {
-        let range = match q.get("since") {
-            Some(raw) => duration(raw)?,
-            None if endpoint == "query_range" => 3600000,
-            None => 6 * 3600000,
-        };
-        end - range
-    } else {
-        time(&q, "start", end - 63158400000, log)?
-    };
-    let query = get(&q, "query");
-    if query.len() > 16384 {
-        return Err(err(400, "query too long"));
-    }
-    let success = |mut v: Value| {
-        let mut reply = json!({"status":"success"});
-        let rows = if v.is_array() {
-            v.as_array_mut()
-        } else if matches!(v["resultType"].as_str(), Some("matrix" | "vector")) {
-            v.get_mut("result").and_then(Value::as_array_mut)
-        } else {
-            None
-        };
-        if let Some(rows) = rows
-            && limit > 0
-            && rows.len() > limit
-        {
-            rows.truncate(limit);
-            reply["warnings"] = json!(["results truncated due to limit"]);
-        }
-        reply["data"] = v;
-        Ok(reply)
-    };
     if c.method == "POST"
         && !matches!(
             endpoint,
-            "query_range"
-                | "query"
-                | "series"
-                | "labels"
-                | "format_query"
-                | "query_exemplars"
-                | "label"
-                | "index/stats"
+            "query_range" | "query" | "series" | "labels" | "format_query" | "query_exemplars"
         )
     {
         return Err(err(404, ""));
     }
+    let asked = endpoint
+        .strip_prefix("label/")
+        .and_then(|e| e.strip_suffix("/values"));
     match endpoint {
         "status/buildinfo" => {
-            let value = json!({"branch":"","buildDate":"","buildUser":"","goVersion":"","revision":"traceway","version":if log{"3.4.0"}else{"3.16.0"}});
-            if log {
-                return Ok(value);
-            }
-            return success(value);
-        }
-        "query_exemplars" if !log => return success(json!([])),
-        "format_query" if !log => {
-            let expr = parse_expr(query)?;
-            if query.contains("anchored") || query.contains("smoothed") {
-                return success(json!(query.trim()));
-            }
-            return success(json!(expr.to_string()));
-        }
-        "metadata" if !log => {
-            let mut metadata=app.db()?.prepare_cached("SELECT name,metric_type,COALESCE(unit,''),COALESCE(description,'') FROM metric_registry WHERE project_id=?")?.query_map([project],|r|{
-                let ty:String=r.get(1)?;
-                let ty=match ty.as_str(){"histogram"|"gauge"|"counter"=>ty.as_str(),_=>"unknown"};
-                Ok((r.get::<_,String>(0)?,json!([{"type":ty,"unit":r.get::<_,String>(2)?,"help":r.get::<_,String>(3)?}])))
-            })?.collect::<rusqlite::Result<BTreeMap<_,_>>>()?;
-            let name = get(&q, "metric");
-            if !name.is_empty() {
-                let found = metadata.remove(name).or_else(|| {
-                    metadata
-                        .iter()
-                        .find(|(k, _)| escaped(k) == name)
-                        .map(|(_, v)| v.clone())
-                });
-                metadata.clear();
-                if let Some(v) = found {
-                    metadata.insert(name.to_owned(), v);
-                }
-            } else if limit > 0 {
-                metadata = metadata.into_iter().take(limit).collect()
-            }
-            return success(json!(metadata));
-        }
-        "detected_labels" if log => return Ok(json!({"detectedLabels":[]})),
-        "patterns" if log => return success(json!([])),
-        "index/volume" | "index/volume_range" if log => {
-            return success(
-                json!({"resultType":if endpoint.ends_with("_range"){"matrix"}else{"vector"},"result":[],"stats":{"summary":{"bytesProcessedPerSecond":0,"linesProcessedPerSecond":0,"totalBytesProcessed":0,"totalLinesProcessed":0,"execTime":0,"totalEntriesReturned":0}}}),
+            return answer(
+                json!({"branch":"","buildDate":"","buildUser":"","goVersion":"","revision":"traceway","version":"3.16.0"}),
+                vec![],
             );
         }
-        "detected_fields" | "index/stats" if log => {}
-        "query" | "query_range" => {}
-        "series" | "labels" | "label" if endpoint != "label" || log => {}
-        x if x.starts_with("label/") && x.ends_with("/values") => {}
+        "query_exemplars" => return answer(json!([]), vec![]),
+        "format_query" | "metadata" | "query" | "query_range" | "series" | "labels" => {}
+        _ if asked.is_some() => {}
         _ => return Err(err(404, "")),
     }
-    let registry = if !log && matches!(endpoint, "query" | "query_range") {
-        metrics::registry(app, project)?
-    } else {
-        Registry::new()
+    let form = params::Form::read(c).map_err(|e| err(400, &format!("invalid parameters: {e}")))?;
+    let result = match endpoint {
+        "format_query" => format_query(form.get("query")),
+        "metadata" => metadata(app, project, &form),
+        "query" | "query_range" => run(app, project, &form, endpoint == "query"),
+        _ => series(app, project, &form, endpoint, asked),
     };
-    let db = app.store()?;
-    if !matches!(endpoint, "query" | "query_range") {
-        if end < start {
-            return Err(err(400, "end timestamp must not be before start time"));
-        }
-        let start = start.max(end.saturating_sub(63158400000));
-        if !log && selectors.len() > 100 {
+    result.map_err(|e| match e.0 {
+        503 => err(503, TIMED_OUT),
+        500 if e.1.is_empty() => err(500, "the metrics could not be read"),
+        _ => e,
+    })
+}
+
+fn format_query(query: &str) -> Result {
+    let expr = expression(query).map_err(|e| match e.0 {
+        400 => parameter("query", e.1),
+        _ => e,
+    })?;
+    let text = if query.contains("anchored") || query.contains("smoothed") {
+        query.trim().to_owned()
+    } else {
+        expr.to_string()
+    };
+    answer(json!(text), vec![])
+}
+
+fn metadata(app: &App, project: &str, form: &params::Form) -> Result {
+    let limit = limit(form)?;
+    let mut metadata = app.db()?.prepare_cached("SELECT name,metric_type,COALESCE(unit,''),COALESCE(description,'') FROM metric_registry WHERE project_id=?")?.query_map([project],|r|{
+        let ty:String=r.get(1)?;
+        let ty=match ty.as_str(){"histogram"|"gauge"|"counter"=>ty.as_str(),_=>"unknown"};
+        Ok((r.get::<_,String>(0)?,json!([{"type":ty,"unit":r.get::<_,String>(2)?,"help":r.get::<_,String>(3)?}])))
+    })?.collect::<rusqlite::Result<BTreeMap<_,_>>>()?;
+    let name = form.get("metric");
+    if !name.is_empty() {
+        let found = metadata.remove(name).or_else(|| {
+            let other = metadata.iter().find(|(k, _)| escaped(k) == name);
+            other.map(|(_, v)| v.clone())
+        });
+        metadata = found.map(|v| (name.to_owned(), v)).into_iter().collect();
+    } else if limit > 0 {
+        metadata = metadata.into_iter().take(limit).collect();
+    }
+    answer(json!(metadata), vec![])
+}
+
+fn series(
+    app: &App,
+    project: &str,
+    form: &params::Form,
+    endpoint: &str,
+    asked: Option<&str>,
+) -> Result {
+    let end = moment(form, "end", Some(Utc::now().timestamp_millis()))?;
+    let start = moment(form, "start", Some(end.saturating_sub(86_400_000)))?;
+    if end < start {
+        return Err(err(400, "end timestamp must not be before start time"));
+    }
+    let start = start.max(end.saturating_sub(MAX_RANGE));
+    let selectors = form.all("match[]");
+    if selectors.len() > 100 {
+        return Err(err(
+            400,
+            &format!(
+                "{} match[] selectors were sent; send at most 100",
+                selectors.len()
+            ),
+        ));
+    }
+    let mut sets = vec![];
+    for s in &selectors {
+        if s.len() > 16384 {
             return Err(err(
                 400,
                 &format!(
-                    "{} match[] selectors were sent; send at most 100",
-                    selectors.len()
+                    "the selector is {} bytes long; a selector may be at most 16384",
+                    s.len()
                 ),
             ));
         }
-        if endpoint == "series" && !log && selectors.is_empty() {
-            return Err(err(400, "no match[] parameter provided"));
+        sets.push(promql::selector_matchers(s).map_err(|e| err(400, &e))?);
+    }
+    if endpoint == "series" && sets.is_empty() {
+        return Err(err(400, "no match[] parameter provided"));
+    }
+    let limit = limit(form)?;
+    let mut names = engine::store::Names::default();
+    for ms in &sets {
+        names.add(ms);
+    }
+    names.labels.extend(asked.map(String::from));
+    if sets.is_empty() {
+        sets.push(engine::store::matchers(&selector(r#"{__name__=~".+"}"#)?));
+    }
+    let db = app.store()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let store =
+        engine::store::Store::new(&db, project, start, end, 0, &Registry::new(), names, true)?;
+    let mut series = BTreeSet::new();
+    let mut warnings = BTreeSet::new();
+    let mut cut = false;
+    for ms in &sets {
+        let found = store.select(ms, "")?;
+        if Instant::now() > deadline {
+            return Err(err(503, TIMED_OUT));
         }
-        let asked = endpoint
-            .strip_prefix("label/")
-            .and_then(|e| e.strip_suffix("/values"));
-        let mut sets = selectors
-            .iter()
-            .map(|s| Ok(engine::store::matchers(&selector(s)?)))
-            .collect::<Result<Vec<_>>>()?;
-        let mut names = engine::store::Names::default();
-        for ms in &sets {
-            names.add(ms);
+        warnings.extend(found.warnings.iter().cloned());
+        series.extend(found.floats.iter().map(|s| s.0.clone()));
+        series.extend(found.hists.iter().map(|s| s.0.clone()));
+        while series.len() > engine::store::MAX_METADATA_SERIES {
+            series.pop_last();
+            cut = true;
         }
-        names.labels.extend(asked.map(String::from));
-        if sets.is_empty() {
-            sets.push(engine::store::matchers(&selector(r#"{__name__=~".+"}"#)?));
+    }
+    if cut {
+        warnings.insert(format!(
+            "PromQL warning: more than {0} series match; the answer covers the first {0}",
+            engine::store::MAX_METADATA_SERIES
+        ));
+    }
+    let mut rows: Vec<Value> = match (endpoint, asked) {
+        ("series", _) => series.iter().map(|s| json!(s)).collect(),
+        (_, Some(name)) => {
+            let values = series
+                .iter()
+                .filter_map(|s| s.get(name).filter(|v| !v.is_empty()));
+            values
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|v| json!(v))
+                .collect()
         }
-        let store =
-            engine::store::Store::new(&db, project, start, end, 0, &Registry::new(), names, true)?;
-        let mut series = BTreeSet::new();
-        let mut warnings = BTreeSet::new();
-        let mut cut = false;
-        for ms in &sets {
-            let found = store.select(ms, "")?;
-            warnings.extend(found.warnings.iter().cloned());
-            series.extend(found.floats.iter().map(|s| s.0.clone()));
-            series.extend(found.hists.iter().map(|s| s.0.clone()));
-            while series.len() > engine::store::MAX_METADATA_SERIES {
-                series.pop_last();
-                cut = true;
-            }
+        _ => {
+            let keys = series.iter().flat_map(|s| s.keys());
+            keys.collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|v| json!(v))
+                .collect()
         }
-        if cut {
-            warnings.insert(format!(
-                "PromQL warning: more than {0} series match; the answer covers the first {0}",
-                engine::store::MAX_METADATA_SERIES
+    };
+    let mut warnings: Vec<String> = warnings.into_iter().collect();
+    if limit > 0 && rows.len() > limit {
+        rows.truncate(limit);
+        warnings.push(TRUNCATED.into());
+    }
+    answer(json!(rows), warnings)
+}
+
+fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
+    let (start, end, step) = if instant {
+        let at = moment(form, "time", Some(Utc::now().timestamp_millis()))?;
+        (at, at, 1)
+    } else {
+        let start = moment(form, "start", None)?;
+        let end = moment(form, "end", None)?;
+        if end < start {
+            return Err(err(400, "end timestamp must not be before start time"));
+        }
+        if end.saturating_sub(start) > MAX_RANGE {
+            return Err(err(400, "the time range must be at most 731 days"));
+        }
+        let step = params::duration(form.get("step")).map_err(|e| parameter("step", e))?;
+        if step <= 0 {
+            return Err(err(
+                400,
+                "zero or negative query resolution step widths are not accepted. Try a positive integer",
             ));
         }
-        let data = match (endpoint, asked) {
-            ("series", _) => json!(series),
-            (_, Some(name)) => json!(
-                series
-                    .iter()
-                    .filter_map(|s| s.get(name).filter(|v| !v.is_empty()))
-                    .collect::<BTreeSet<_>>()
-            ),
-            _ => json!(
-                series
-                    .iter()
-                    .flat_map(|s| s.keys())
-                    .collect::<BTreeSet<_>>()
-            ),
-        };
-        let mut reply = success(data)?;
-        if !warnings.is_empty() {
-            let list = reply["warnings"].as_array().cloned().unwrap_or_default();
-            reply["warnings"] = json!(
-                warnings
-                    .into_iter()
-                    .map(Value::from)
-                    .chain(list)
-                    .collect::<Vec<_>>()
-            );
+        if step < 1_000_000 {
+            return Err(err(400, "the query resolution step must be at least 1ms"));
         }
-        return Ok(reply);
+        if (end - start) as i128 * 1_000_000 / step as i128 > 11000 {
+            return Err(err(
+                400,
+                "exceeded maximum resolution of 11000 points per timeseries. Try decreasing the query resolution (?step=XX)",
+            ));
+        }
+        (start, end, step / 1_000_000)
+    };
+    let query = form.get("query");
+    if query.trim().is_empty() {
+        return Err(parameter("query", "empty query"));
     }
-    let step = if instant {
-        1
-    } else if let Some(s) = q.get("step") {
-        duration(s)?
-    } else if log {
-        ((end - start) / 250).max(1000)
-    } else {
-        return Err(err(400, "step is required"));
+    let limit = limit(form)?;
+    let lookback = match option(form, "lookback_delta", 0)? {
+        None | Some(0) => 300_000,
+        Some(d) => (d / 1_000_000).max(1),
     };
-    let lookback = match get(&q, "lookback_delta") {
-        "" | "0" | "0s" => 300000,
-        raw => duration(raw)?,
-    };
-    let timeout = match get(&q, "timeout") {
-        "" => Duration::from_secs(30),
-        raw => Duration::from_millis(duration(raw)?.min(30000) as u64),
-    };
+    let timeout = option(form, "timeout", 1)?.map_or(30_000_000_000, |d| d.min(30_000_000_000));
+    let deadline = Instant::now() + Duration::from_nanos(timeout as u64);
+    let registry = metrics::registry(app, project)?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(err(503, TIMED_OUT));
+    }
+    let expr = expression(query)?;
+    let kind = expr.value_type();
+    use parser::value::ValueType;
+    if let Expr::StringLiteral(s) = &expr
+        && instant
+    {
+        return answer(
+            json!({"resultType":"string","result":[seconds(end),s.val]}),
+            vec![],
+        );
+    }
+    if !instant && matches!(kind, ValueType::Matrix | ValueType::String) {
+        let name = if kind == ValueType::Matrix {
+            "range vector"
+        } else {
+            "string"
+        };
+        return Err(err(
+            400,
+            &format!(
+                "invalid expression type \"{name}\" for range query, must be Scalar or instant Vector"
+            ),
+        ));
+    }
     let w = Window {
         instant,
         start,
         end,
         step,
         lookback,
-        timeout,
+        timeout: left,
     };
-    if !log {
-        let expr = parse_expr(query)?;
-        if let Expr::StringLiteral(s) = &expr
-            && instant
-        {
-            return success(json!({"resultType":"string","result":[seconds(end),s.val]}));
-        }
-        if !instant
-            && matches!(
-                expr.value_type(),
-                parser::value::ValueType::Matrix | parser::value::ValueType::String
-            )
-        {
-            return Err(err(400, "invalid expression type for range query"));
-        }
-    }
-    let (data, hist, scalar, note) =
-        execute(&db, project, query, log, &w, &Query::new(), &registry)?;
-    let success = |v: Value| -> Result {
-        let mut reply = success(v)?;
-        if let Some(message) = note {
-            if let Some(warnings) = reply["warnings"].as_array_mut() {
-                warnings.push(json!(message))
-            } else {
-                reply["warnings"] = json!([message]);
-            }
-        }
-        Ok(reply)
-    };
+    let db = app.store()?;
+    let (data, hist, note) =
+        engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)?;
+    let mut warnings: Vec<String> = note.into_iter().collect();
     if instant
-        && scalar == parser::value::ValueType::Scalar
+        && kind == ValueType::Scalar
         && let Some(&(_, v)) = data.values().flatten().next()
     {
-        return success(json!({"resultType":"scalar","result":sample(end,v)}));
+        return answer(
+            json!({"resultType":"scalar","result":sample(end,v)}),
+            warnings,
+        );
     }
-    let instant = instant && scalar != parser::value::ValueType::Matrix;
-    let mut result: Vec<_>=data.into_iter().map(|(labels,values)|{
-        if instant{json!({"metric":labels,"value":sample(end,values[0].1)})}
-        else {json!({"metric":labels,"values":values.into_iter().map(|(t,v)|sample(t,v)).collect::<Vec<_>>()})}
-    }).collect();
+    let instant = instant && kind != ValueType::Matrix;
+    let mut result: Vec<_> = data
+        .into_iter()
+        .map(|(labels, values)| {
+            if instant {
+                json!({"metric":labels,"value":sample(end,values[0].1)})
+            } else {
+                json!({"metric":labels,"values":values.into_iter().map(|(t,v)|sample(t,v)).collect::<Vec<_>>()})
+            }
+        })
+        .collect();
     for (m, values) in hist {
         if instant {
             result.push(json!({"metric":m,"histogram":engine::hist::sample(end,&values[0].1)}));
@@ -462,7 +479,14 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
             result.push(json!({"metric":m,"histograms":values.iter().map(|(t,h)|engine::hist::sample(*t,h)).collect::<Vec<_>>()}));
         }
     }
-    success(json!({"resultType":if instant{"vector"}else{"matrix"},"result":result}))
+    if limit > 0 && result.len() > limit {
+        result.truncate(limit);
+        warnings.push(TRUNCATED.into());
+    }
+    answer(
+        json!({"resultType":if instant{"vector"}else{"matrix"},"result":result}),
+        warnings,
+    )
 }
 
 pub struct Widget<'a> {

@@ -1,7 +1,9 @@
+mod actions;
 mod api;
 mod parse;
 mod plan;
 mod stages;
+mod syntax;
 mod template;
 mod windows;
 use super::*;
@@ -10,6 +12,7 @@ pub(super) use api::go_duration;
 use plan::{Field, Kind, LEVELS, UNKNOWN_SERVICE};
 use regex::Regex;
 use std::time::Instant;
+pub(super) use syntax::go_regex_error;
 
 type Apply = Box<dyn FnMut(&mut Vec<Line>) -> Result<()>>;
 
@@ -1723,7 +1726,12 @@ impl Metadata<'_> {
             group_by: &[Field::Service],
             input_limit: MAX_LINES + 1,
         };
-        let rows = plan::count(db, self.id, &q)?.ok_or_else(|| {
+        let deadline = Instant::now() + TIMEOUT;
+        let rows = plan::count(db, self.id, &q);
+        if Instant::now() > deadline {
+            return Err(err(504, TIMED_OUT));
+        }
+        let rows = rows?.ok_or_else(|| {
             err(
                 400,
                 "index stats exceed the group size budget; narrow the selector",

@@ -13,6 +13,23 @@ fn signature(labels: &Labels, matching: Option<&LabelModifier>) -> Labels {
         .collect()
 }
 
+fn text(labels: &Labels) -> String {
+    let legacy = |k: &str| {
+        !k.is_empty()
+            && !k.starts_with(|c: char| c.is_ascii_digit())
+            && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    };
+    let pairs = labels.iter().map(|(k, v)| {
+        let value = params::quote(v.as_bytes());
+        if legacy(k) {
+            format!("{k}={value}")
+        } else {
+            format!("{}={value}", params::quote(k.as_bytes()))
+        }
+    });
+    format!("{{{}}}", pairs.collect::<Vec<_>>().join(", "))
+}
+
 pub(super) fn combine(b: &BinaryExpr, mut lhs: Vector, mut rhs: Vector) -> Result<Vector> {
     let op = b.op.to_string();
     let op = op.as_str();
@@ -42,11 +59,25 @@ pub(super) fn combine(b: &BinaryExpr, mut lhs: Vector, mut rhs: Vector) -> Resul
     if flip {
         std::mem::swap(&mut lhs, &mut rhs)
     }
-    let mut index = BTreeMap::new();
+    let mut index: BTreeMap<Labels, (Labels, f64)> = BTreeMap::new();
     for (m, x) in rhs {
-        if index.insert(signature(&m, matching), (m, x)).is_some() {
-            return Err(validation("many-to-many matching not allowed"));
+        let key = signature(&m, matching);
+        if let Some((other, _)) = index.get(&key) {
+            let side = if matches!(card, Card::OneToMany(_)) {
+                "left"
+            } else {
+                "right"
+            };
+            let (mut first, mut second) = (text(&m), text(other));
+            if first > second {
+                std::mem::swap(&mut first, &mut second);
+            }
+            return Err(validation(&format!(
+                "found duplicate series for the match group {} on the {side} hand-side of the operation: [{first}, {second}];many-to-many matching not allowed: matching labels must be unique on one side",
+                text(&key)
+            )));
         }
+        index.insert(key, (m, x));
     }
     let mut matched = BTreeSet::new();
     let mut output = vec![];

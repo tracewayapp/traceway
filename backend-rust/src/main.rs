@@ -292,8 +292,8 @@ struct Call {
     method: String,
     path: String,
     query: Query,
+    raw: String,
     tags: Vec<String>,
-    selectors: Vec<String>,
     visitor_filters: Vec<String>,
     timeframes: usize,
     token: String,
@@ -892,10 +892,6 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .filter(|(k, _)| k == "filter")
             .map(|(_, v)| v.into_owned())
             .collect(),
-        selectors: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
-            .filter(|(k, _)| k == "match[]")
-            .map(|(_, v)| v.into_owned())
-            .collect(),
         tags: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .filter(|(k, _)| k == "tag")
             .map(|(_, v)| v.into_owned())
@@ -903,6 +899,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         query: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
             .into_owned()
             .collect(),
+        raw: parts.uri.query().unwrap_or("").into(),
         token,
         body: Vec::new(),
         gzip: if matches!(path, "report" | "recordings" | "profiles/ingest") {
@@ -951,18 +948,28 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             }
         };
     }
-    call.body = match body::read(body, path, max, ingest).await {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            if call.audit {
-                let status = e.0;
-                tokio::task::spawn_blocking(move || call.record(&app, status))
-                    .await
-                    .map_err(internal)?;
+    // Go parses a query API's form itself, and a GET has no form body to read.
+    let protocol = query::route(path).map(|(_, log, _)| log);
+    let mut unread = None;
+    if method == "GET" && protocol.is_some() {
+        unread = Some(body);
+    } else {
+        call.body = match body::read(body, path, max, ingest).await {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                if call.audit {
+                    let status = e.0;
+                    tokio::task::spawn_blocking(move || call.record(&app, status))
+                        .await
+                        .map_err(internal)?;
+                }
+                if e.0 == 413 && protocol.is_some() {
+                    return Err(err(413, "the request body is too large"));
+                }
+                return Err(e);
             }
-            return Err(e);
-        }
-    };
+        };
+    }
     if prefetch.is_some() {
         permit = Some(app.gate.acquire().await?);
     }
@@ -974,7 +981,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
-    tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let _permit = (permit, prefetch);
         let result = call.run(&app);
         call.record(
@@ -996,7 +1003,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         Ok(response)
     })
     .await
-    .map_err(internal)?
+    .map_err(internal)?;
+    match unread {
+        Some(body) => {
+            let response = result.unwrap_or_else(|e| error_response(protocol, e));
+            Ok(drain_or_close(body, response).await)
+        }
+        None => result,
+    }
 }
 
 fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
@@ -1010,7 +1024,7 @@ fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
     match protocol {
         Some(false) => {
             let kind = match e.0 {
-                400 => "bad_data",
+                400 | 413 => "bad_data",
                 401 => "unauthorized",
                 403 => "forbidden",
                 422 => "execution",
@@ -1101,7 +1115,8 @@ async fn handle(
             );
         }
     }
-    if (status == 429 || status == 503) && !h.contains_key("retry-after") {
+    let timeout = status == 503 && protocol == Some(false);
+    if (status == 429 || status == 503) && !timeout && !h.contains_key("retry-after") {
         h.insert(
             "retry-after",
             (if status == 503 && (upload || ingest && !poll) {

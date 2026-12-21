@@ -51,8 +51,12 @@ class Proxy(StreamRequestHandler):
             head += byte
         line, *fields = head.decode().split("\r\n")
         headers = {k.lower(): v.strip() for k, _, v in (f.partition(":") for f in fields if f)}
-        self.server.log.append((line, headers.get("proxy-authorization")))
         method, target, _ = line.split(" ")
+        if method != "CONNECT" and not target.startswith("http://"):
+            # Local port scanners probe new listeners with origin-form requests; a proxy refuses them.
+            self.wfile.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+            return
+        self.server.log.append((line, headers.get("proxy-authorization")))
         if method == "CONNECT":
             if self.server.reject:
                 self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")

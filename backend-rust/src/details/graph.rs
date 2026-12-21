@@ -277,7 +277,7 @@ mod tests {
             }
         };
         drop(limit);
-        assert!(limited(&Error::from(error)));
+        assert!(limited(&error));
         assert!(!limited(&"no such table: spans_v2"));
     }
 }

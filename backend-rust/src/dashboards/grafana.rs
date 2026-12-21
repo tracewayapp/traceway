@@ -657,7 +657,7 @@ fn convert_panel(
         8.. => "md",
         _ => "sm",
     };
-    let mut config = json!({"sources":sources,"colSpan":span,"size":size});
+    let mut config = json!({"colSpan":span,"size":size,"sources":crate::go_json::sorted_all(json!(sources))});
     let u = unit(field(&panel["fieldConfig"]["defaults"], "unit"));
     if !u.is_empty() {
         config["unit"] = json!(u)

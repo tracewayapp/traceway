@@ -215,6 +215,8 @@ def drive(c):
     c.call("POST", "report", frame(), token=c.ingest)
     c.call("POST", "otel/v1/logs", logs(3), token=c.ingest)
     c.call("POST", "otel/v1/metrics", metrics(), token=c.ingest)
+    from traces import batch
+    c.call("POST", "otel/v1/traces", batch(), token=c.ingest)
     post = lambda p, **o: c.call("POST", p, dict(WINDOW, **PAGE, **o), scoped=True)
     chart = {"scope": "log", "key": "ms"}
     post("logs"), post("logs/histogram"), post("logs/attribute-series", attribute=chart)
@@ -273,7 +275,8 @@ def child_spans(spans):
                 here = path + [f"{name} {keys}"]
                 found.setdefault(root["name"], set()).add(" / ".join(here))
                 walk(child["spanId"], here)
-        found.setdefault(root["name"], set())
+        found.setdefault(root["name"], set()).add("@ " + " ".join(sorted(
+            k for k in root["attrs"] if k not in REQUEST_KEYS | {"user_agent.original", "http.response.body.size"})))
         walk(root["spanId"], [])
     return found
 

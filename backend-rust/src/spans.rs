@@ -242,6 +242,7 @@ pub fn export(
     symbols_enabled: bool,
     client: bool,
 ) -> Result<Response> {
+    let started = Instant::now();
     let mut captures = sdk::progress::Captures::default();
     let project = Uuid::parse_str(id).map_err(internal)?;
     let removed = healthchecks(app, id, &batch, client)?;
@@ -406,6 +407,14 @@ pub fn export(
     }
     tx.commit()?;
     drop(db);
+    // Go writes each table on its own and notes when each was stored; here one transaction
+    // stores them together.
+    let stored = format!("{:.1}", started.elapsed().as_secs_f64() * 1000.);
+    for table in ["spans", "endpoints", "tasks", "exceptions", "ai_traces"] {
+        if table != "ai_traces" || !ai_calls.is_empty() {
+            monitoring::request_attr(&format!("ingest.traces.{table}.store_ms"), &stored);
+        }
+    }
     captures.commit(app, id);
     issue_events.publish(app, id);
     if let Err(e) = monitor::rules::ai(app, id, ai_calls) {

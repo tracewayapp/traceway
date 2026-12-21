@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { fetchSuggestions } from '$lib/components/traceway/filter-bar/requests';
-	import type { Suggestions } from '$lib/components/traceway/filter-bar/query';
+	import { ordered, type Chip, type Suggestions } from '$lib/components/traceway/filter-bar/query';
+	import {
+		readFilterOrder,
+		resolveFilterOrder
+	} from '$lib/components/traceway/filter-bar/saved-chips';
 	import * as m from '$lib/paraglide/messages';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { onMount, onDestroy, tick } from 'svelte';
@@ -35,24 +39,18 @@
 	} from '$lib/components/trace-logs/log-volume-chart.svelte';
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
-	import SavedFiltersMenu from '$lib/components/traceway/saved-filters-menu.svelte';
 	import ChartPanel, { type ChartSelection } from '$lib/components/value-chart/chart-panel.svelte';
 	import { Play } from '@lucide/svelte';
-	import {
-		readFieldOperator,
-		filterOperator,
-		operatorFlags,
-		type FilterOperator
-	} from '$lib/utils/attribute-filters';
+	import { filterOperator, operatorFlags, type FilterOperator } from '$lib/utils/attribute-filters';
 	import {
 		filtersEqual,
 		formatLogAttributeFilter,
 		formatLogAttributeTarget,
 		fromFlatLogFilter,
 		LOG_ATTRIBUTE_RULES,
-		parseLogAttributeFilter,
+		readLogSearchFilters,
+		logFilterState,
 		sameFilterTarget,
-		toFlatLogFilter,
 		type LogAttributeFilter,
 		type LogAttributeTarget
 	} from '$lib/utils/log-filters';
@@ -237,55 +235,12 @@
 		expandedHeight = height;
 	}
 
-	function readOperators(params: URLSearchParams) {
-		return {
-			serviceOp: (params.get('service') && readFieldOperator(params.get('serviceOp'), true)) || '',
-			scopeOp: (params.get('scopeName') && readFieldOperator(params.get('scopeOp'), true)) || '',
-			traceIdOp: (params.get('traceId') && readFieldOperator(params.get('traceIdOp'))) || '',
-			spanIdOp: (params.get('spanId') && readFieldOperator(params.get('spanIdOp'))) || '',
-			bodyOp: (params.get('body') && readFieldOperator(params.get('bodyOp'))) || ''
-		};
-	}
-
 	function parseLogsUrlParams(search?: URLSearchParams) {
-		if (!browser && !search) {
-			return {
-				preset: '24h',
-				from: null,
-				to: null,
-				search: '',
-				searchType: 'body',
-				minSeverity: 0,
-				serviceName: '',
-				operators: readOperators(new URLSearchParams()),
-				traceId: '',
-				spanId: '',
-				scopeName: '',
-				body: '',
-				attributeFilters: [] as LogAttributeFilter[],
-				chart: null as LogAttributeChart | null
-			};
-		}
-		const params = search ?? new URLSearchParams(window.location.search);
-		const timeParams = parseTimeRangeFromUrl(timezone, '24h', params);
-		const minSev = Number(params.get('minSeverity') || '0');
-		const attrs: LogAttributeFilter[] = [];
-		for (const raw of params.getAll('attr')) {
-			const parsed = parseLogAttributeFilter(raw);
-			if (parsed) attrs.push(parsed);
-		}
+		const params = search ?? new URLSearchParams(browser ? window.location.search : '');
 		return {
-			...timeParams,
-			search: params.get('search') || '',
-			searchType: params.get('searchType') || 'body',
-			minSeverity: Number.isFinite(minSev) ? minSev : 0,
-			serviceName: params.get('service') || '',
-			operators: readOperators(params),
-			traceId: params.get('traceId') || '',
-			spanId: params.get('spanId') || '',
-			scopeName: params.get('scopeName') || '',
-			body: params.get('body') || '',
-			attributeFilters: attrs,
+			...parseTimeRangeFromUrl(timezone, '24h', params),
+			...readLogSearchFilters(params),
+			filterOrder: params.get('filterOrder'),
 			chart: parseChartParams(params)
 		};
 	}
@@ -338,7 +293,7 @@
 			anyLabel: m.logs_search_type_message(),
 			emptyValue: 'body',
 			options: searchTypeOptions,
-			inSearch: true
+			hideFromSuggestions: true
 		},
 		{
 			kind: 'select',
@@ -393,16 +348,23 @@
 		}
 	]);
 
-	const filterValues = $derived({
-		...fieldOps,
-		searchType,
-		minSeverity: String(minSeverity),
-		serviceName,
-		traceId: traceIdFilter,
-		spanId: spanIdFilter,
-		scopeName: scopeNameFilter,
-		body: bodyFilter
-	});
+	const filterState = $derived(
+		logFilterState({
+			search: searchQuery,
+			operators: fieldOps,
+			searchType,
+			minSeverity,
+			serviceName,
+			traceId: traceIdFilter,
+			spanId: spanIdFilter,
+			scopeName: scopeNameFilter,
+			body: bodyFilter,
+			attributeFilters
+		})
+	);
+	const filterValues = $derived(filterState.values);
+	const defaultChips = $derived(ordered(filterState, filterFields));
+	let order = $state.raw<Chip[]>([]);
 
 	function logOperators(values: FilterValues) {
 		return {
@@ -628,7 +590,9 @@
 	}
 
 	function updateLogsUrl(pushToHistory = true) {
-		const params = logsUrlParams();
+		const { chips, filterOrder } = resolveFilterOrder(defaultChips, order);
+		order = chips;
+		const params = { ...logsUrlParams(), filterOrder };
 		appliedQuery = toQueryString(params);
 		updateUrl(params, { pushToHistory });
 	}
@@ -953,6 +917,7 @@
 		scopeNameFilter = urlParams.scopeName;
 		bodyFilter = urlParams.body;
 		attributeFilters = urlParams.attributeFilters;
+		order = readFilterOrder(defaultChips, urlParams.filterOrder);
 		chart = urlParams.chart;
 		if (!urlParams.preset && live) stopLive();
 	}
@@ -963,6 +928,7 @@
 	}
 
 	onMount(() => {
+		order = readFilterOrder(defaultChips, initialUrlParams.filterOrder);
 		window.addEventListener('popstate', handlePopState);
 		window.addEventListener('resize', updateMaxHeight);
 		loadData(false);
@@ -1021,27 +987,19 @@
 	</PageHeader>
 
 	<FilterBar
+		bind:order
+		saved={{ page: 'logs', currentQuery: appliedQuery, onApply: applySavedFilter }}
 		{suggest}
 		search={searchQuery}
 		searchPlaceholder={m.logs_search_placeholder()}
 		fields={filterFields}
 		values={filterValues}
-		attributes={attributeConfig(attributeFilters.map(toFlatLogFilter), LOG_ATTRIBUTE_RULES)}
+		attributes={attributeConfig(filterState.attributes, LOG_ATTRIBUTE_RULES)}
 		onApply={handleFilterApply}
 		disabled={loading}
 		noun={m.logs_noun()}
 		rangeLabel={timeRangeLabel}
 	>
-		{#snippet actions()}
-			<SavedFiltersMenu
-				page="logs"
-				currentQuery={appliedQuery}
-				{timeRangeLabel}
-				onApply={applySavedFilter}
-				disabled={loading}
-			/>
-		{/snippet}
-
 		<TableContainer>
 			<!-- An empty search draws no chart: a flat strip of empty buckets says nothing. -->
 			<div bind:this={volumeEl}>

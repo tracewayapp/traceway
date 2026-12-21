@@ -7,6 +7,7 @@ import {
 	parseAttributeFilter,
 	type AttributeFilter
 } from './attribute-filters';
+import type { FilterApply } from '$lib/components/traceway/filter-bar/fields';
 import type { AttributeRules } from '$lib/components/traceway/filter-bar/attributes';
 import { addStickyParamsToHref } from './navigation';
 import { SPAN_STATUS_ERROR } from './span-fields';
@@ -57,8 +58,8 @@ export function spanTraceHref(
 	);
 }
 
-export function readSpanSearchFilters(search: string): SpanSearchFilters {
-	const params = new URLSearchParams(search);
+export function readSpanSearchFilters(search: string | URLSearchParams): SpanSearchFilters {
+	const params = typeof search === 'string' ? new URLSearchParams(search) : search;
 	const attributes = params
 		.getAll('attr')
 		.map(parseAttributeFilter)
@@ -77,6 +78,25 @@ export function readSpanSearchFilters(search: string): SpanSearchFilters {
 		maxMs: params.get('maxMs') ?? '',
 		traceId: params.get('trace') ?? '',
 		attributes
+	};
+}
+
+export function spanFilterState(filters: SpanSearchFilters): FilterApply {
+	return {
+		search: filters.name,
+		attributes: filters.attributes,
+		values: {
+			service: filters.service,
+			serviceOp: filters.serviceOp ?? '',
+			kindOp: filters.kindOp ?? '',
+			statusOp: filters.statusOp ?? '',
+			traceIdOp: filters.traceIdOp ?? '',
+			kind: filters.kind,
+			status: filters.status,
+			minMs: filters.minMs,
+			maxMs: filters.maxMs,
+			traceId: filters.traceId
+		}
 	};
 }
 

@@ -393,6 +393,7 @@
 	<AiNavTabs active="conversations" />
 
 	<FilterBar
+		saved="ai-conversations"
 		search={searchQuery}
 		searchPlaceholder={m.ai_conversations_search_placeholder()}
 		fields={filterFields}

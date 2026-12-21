@@ -266,6 +266,7 @@
 	<AiNavTabs active="users" />
 
 	<FilterBar
+		saved="ai-users"
 		search={searchQuery}
 		searchPlaceholder={m.ai_users_search_placeholder()}
 		onApply={handleFilterApply}

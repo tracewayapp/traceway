@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { fetchSuggestions } from '$lib/components/traceway/filter-bar/requests';
-	import type { Suggestions } from '$lib/components/traceway/filter-bar/query';
+	import { ordered, type Chip, type Suggestions } from '$lib/components/traceway/filter-bar/query';
+	import {
+		readFilterOrder,
+		resolveFilterOrder
+	} from '$lib/components/traceway/filter-bar/saved-chips';
 	import { getErrorMessage, getErrorStatus } from '$lib/utils/errors';
 	import { onMount, onDestroy } from 'svelte';
 	import { browser } from '$app/environment';
@@ -37,7 +41,6 @@
 	import PageHeader from '$lib/components/traceway/page-header.svelte';
 	import TableContainer from '$lib/components/traceway/table-container.svelte';
 	import FormField from '$lib/components/traceway/form-field.svelte';
-	import SavedFiltersMenu from '$lib/components/traceway/saved-filters-menu.svelte';
 	import ChartPanel, { type ChartSelection } from '$lib/components/value-chart/chart-panel.svelte';
 	import { Check, ChartLine, ChevronDown, CircleAlert, Plus, Timer } from '@lucide/svelte';
 	import { CalendarDate } from '@internationalized/date';
@@ -72,6 +75,7 @@
 		SPAN_ATTRIBUTE_RULES,
 		readSpanChart,
 		readSpanSearchFilters,
+		spanFilterState,
 		spanChartBody,
 		spanChartDefaults,
 		spanChartLabel,
@@ -170,18 +174,9 @@
 			remote: true
 		}
 	]);
-	const filterValues = $derived({
-		service: filters.service,
-		serviceOp: filters.serviceOp ?? '',
-		kindOp: filters.kindOp ?? '',
-		statusOp: filters.statusOp ?? '',
-		traceIdOp: filters.traceIdOp ?? '',
-		kind: filters.kind,
-		status: filters.status,
-		minMs: filters.minMs,
-		maxMs: filters.maxMs,
-		traceId: filters.traceId
-	});
+	const filterState = $derived(spanFilterState(filters));
+	const defaultChips = $derived(ordered(filterState, filterFields));
+	let order = $state.raw<Chip[]>([]);
 
 	function spanFilters(next: FilterApply): SpanSearchFilters {
 		return {
@@ -239,7 +234,14 @@
 		const range: Record<string, string | string[] | undefined> = selectedPreset
 			? { preset: selectedPreset }
 			: { from: getFromDateTimeUTC(), to: getToDateTimeUTC() };
-		const params = { ...range, ...spanSearchUrlParams(filters), ...spanChartUrlParams(chart) };
+		const { chips, filterOrder } = resolveFilterOrder(defaultChips, order);
+		order = chips;
+		const params = {
+			...range,
+			...spanSearchUrlParams(filters),
+			...spanChartUrlParams(chart),
+			filterOrder
+		};
 		appliedQuery = toQueryString(params);
 		updateUrl(params, { pushToHistory });
 	}
@@ -252,7 +254,8 @@
 		fromTime = dateToTimeString(range.from, timezone);
 		toDate = dateToCalendarDate(range.to, timezone);
 		toTime = dateToTimeString(range.to, timezone);
-		filters = readSpanSearchFilters(params.toString());
+		filters = readSpanSearchFilters(params);
+		order = readFilterOrder(defaultChips, params.get('filterOrder'));
 		chart = readSpanChart(params);
 		page = 1;
 	}
@@ -427,6 +430,10 @@
 	}
 
 	onMount(() => {
+		order = readFilterOrder(
+			defaultChips,
+			new URLSearchParams(window.location.search).get('filterOrder')
+		);
 		window.addEventListener('popstate', handlePopState);
 		loadData(false);
 	});
@@ -453,11 +460,18 @@
 	</PageHeader>
 
 	<FilterBar
+		bind:order
+		saved={{
+			page: 'spans',
+			currentQuery: appliedQuery,
+			namePlaceholder: m.spans_saved_filter_placeholder(),
+			onApply: applySavedFilter
+		}}
 		{suggest}
 		search={filters.name}
 		searchPlaceholder={m.spans_search_placeholder()}
 		fields={filterFields}
-		values={filterValues}
+		values={filterState.values}
 		attributes={attributeConfig(filters.attributes, SPAN_ATTRIBUTE_RULES)}
 		onApply={handleFilterApply}
 		disabled={loading}
@@ -476,14 +490,6 @@
 					{m.spans_chart_button()}
 				</Button>
 			{/if}
-			<SavedFiltersMenu
-				page="spans"
-				currentQuery={appliedQuery}
-				{timeRangeLabel}
-				namePlaceholder={m.spans_saved_filter_placeholder()}
-				onApply={applySavedFilter}
-				disabled={loading}
-			/>
 		{/snippet}
 
 		<!-- An empty search draws no chart: a flat line over empty buckets says nothing. -->

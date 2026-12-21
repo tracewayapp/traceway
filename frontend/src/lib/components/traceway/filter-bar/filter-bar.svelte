@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
+	import SavedFiltersMenu from '../saved-filters-menu.svelte';
+	import type { ChipFilterPage, ExplorerPage, SavedFilter } from '$lib/utils/saved-filters';
+	import { savedChipQuery, restoreSavedChips } from './saved-chips';
 	import QuickFilter from './quick-filter.svelte';
 	import { getCurrentUserFromToken } from '$lib/state/auth.svelte';
 	import { projectsState } from '$lib/state/projects.svelte';
@@ -23,6 +26,17 @@
 	type Props = {
 		suggest?: Suggestions;
 		section?: string;
+		// Explorer pages also keep the order in their shareable URL.
+		order?: Chip[];
+		// Logs and Spans also store a chart and optional time range in their existing URL format.
+		saved?:
+			| ChipFilterPage
+			| {
+					page: ExplorerPage;
+					currentQuery: string;
+					namePlaceholder?: string;
+					onApply: (filter: SavedFilter) => void;
+			  };
 		// The applied search text. Go (or Enter) runs what is typed.
 		search?: string;
 		searchPlaceholder?: string;
@@ -45,6 +59,8 @@
 
 	let {
 		section = '',
+		order = $bindable<Chip[]>([]),
+		saved,
 		suggest,
 		search = '',
 		searchPlaceholder = m.shell_search_placeholder(),
@@ -56,7 +72,7 @@
 		disabled = false,
 		noun = m.shell_filter_default_noun(),
 		rangeLabel,
-		actions,
+		actions: pageActions,
 		children
 	}: Props = $props();
 
@@ -71,7 +87,6 @@
 	const appliedAttrs = $derived(attributes?.filters ?? []);
 	const schema = $derived({ fields, attributes, showSearch });
 	const applied = $derived({ search, values, attributes: [...appliedAttrs] });
-	let order = $state.raw<Chip[]>([]);
 	const chips = $derived(ordered(applied, fields, order));
 	let restored = $state(false);
 	const scope = $derived(
@@ -118,6 +133,11 @@
 		}
 		initialized = scope;
 		restored = false;
+		// A link or saved explorer query owns its order, including the default order.
+		if (saved && typeof saved !== 'string' && chips.length) {
+			lastSelection = signature;
+			return;
+		}
 		const stored = readChips(scope);
 		order = stored;
 		lastSelection = JSON.stringify(ordered(applied, fields, stored));
@@ -142,6 +162,18 @@
 		onApply(next);
 		return true;
 	}
+	function applySaved(filter: SavedFilter) {
+		if (!saved || disabled) return;
+		if (typeof saved === 'string') {
+			const next = restoreSavedChips(filter.query, schema);
+			if (typeof next === 'string') return next;
+			run(next.result, next.chips);
+		} else {
+			restored = false;
+			saved.onApply(filter);
+		}
+		quickFilter?.reset();
+	}
 	function syncPreference(event: StorageEvent) {
 		if (preferenceKey && (event.key === preferenceKey || event.key === null))
 			suggestionModes = readSuggestionModes(preferenceKey);
@@ -159,12 +191,26 @@
 		{schema}
 		placeholder={searchPlaceholder}
 		{disabled}
-		{actions}
 		{suggest}
 		{suggestionModes}
 		{restored}
 		onModesChange={hasRemote ? changeSuggestionModes : undefined}
 		{run}
-	/>
+	>
+		{#snippet actions()}
+			{@render pageActions?.()}
+			{#if saved && projectsState.currentProjectId}
+				<SavedFiltersMenu
+					page={typeof saved === 'string' ? saved : saved.page}
+					currentQuery={typeof saved === 'string' ? savedChipQuery(chips) : saved.currentQuery}
+					namePlaceholder={typeof saved === 'string' ? undefined : saved.namePlaceholder}
+					timeRangeLabel={typeof saved === 'string' ? undefined : rangeLabel}
+					{fields}
+					onApply={applySaved}
+					{disabled}
+				/>
+			{/if}
+		{/snippet}
+	</QuickFilter>
 {/key}
 {@render children?.()}

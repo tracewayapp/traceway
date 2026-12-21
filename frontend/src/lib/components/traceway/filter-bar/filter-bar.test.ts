@@ -176,6 +176,31 @@ it('refreshes dynamic options on reopen and permits manual input with suggestion
 	expect(loadOptions).toHaveBeenCalledTimes(2);
 });
 
+it('omits a hidden field and its values from suggestions but keeps restored chips editable', async () => {
+	const { onApply, rerender } = setup({
+		fields: [{ ...level, hideFromSuggestions: true }, fields[0]],
+		values: { level: '0', kind: '' },
+		attributes: undefined,
+		search: ''
+	});
+	const input = screen.getByRole('combobox');
+	await fireEvent.click(input);
+	expect(screen.getByRole('option', { name: /^Kind/ })).toBeTruthy();
+	for (const value of ['', 'level', 'WARN', '13']) {
+		await fireEvent.input(input, { target: { value } });
+		expect(screen.queryByRole('option', { name: /^Level/ })).toBeNull();
+	}
+	await fireEvent.keyDown(input, { key: 'Escape' });
+	await rerender({ search: 'payments', values: { level: '13', kind: '' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+	expect(onApply.mock.lastCall?.[0].values.level).toBe('13');
+	await fireEvent.click(screen.getByRole('button', { name: 'Edit filter Level = WARN+' }));
+	expect(screen.getByRole('option', { name: /ERROR/ })).toBeTruthy();
+	await fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+	await fireEvent.click(screen.getByRole('button', { name: 'Remove Level filter' }));
+	expect(onApply.mock.lastCall?.[0]).toMatchObject({ search: 'payments', values: { level: '0' } });
+});
+
 it('edits a quick field inline by ID', async () => {
 	const { onApply } = setup({
 		fields: [level, fields[0]],

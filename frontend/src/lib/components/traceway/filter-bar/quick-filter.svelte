@@ -35,19 +35,15 @@
 		modeFor,
 		type SuggestionModes
 	} from './suggestion-mode';
-	import {
-		type FilterApply,
-		type FilterOption,
-		fieldValueLabel,
-		isFieldSet,
-		namedDefault
-	} from './fields';
+	import { type FilterApply, type FilterOption, isFieldSet, namedDefault } from './fields';
 	import {
 		type Target,
 		type Chip,
 		type Schema,
 		type Suggestions,
 		asQuery,
+		chipLabel,
+		chipValue,
 		lookup,
 		normalize,
 		textTarget,
@@ -167,18 +163,8 @@
 		fields.filter((f) => !isFieldSet(f, applied.values) && namedDefault(f))
 	);
 	const hasSearch = $derived(chips.some((c) => c.kind === 'text'));
-	const label = (t: Target) =>
-		t.kind === 'text'
-			? m.shell_filter_text()
-			: t.kind === 'attr'
-				? t.key
-				: (fields.find((f) => f.key === t.key)?.label ?? t.key);
-	function shown(c: Chip) {
-		const f = fields.find((f) => f.key === c.key);
-		if (c.kind !== 'field' || !f) return c.value || '""';
-		if (f.kind === 'select') return lookup(options[f.key] ?? f.options, c.value)?.label ?? c.value;
-		return fieldValueLabel(f, applied.values);
-	}
+	const label = (target: Target) => chipLabel(target, fields);
+	const shown = (chip: Chip) => chipValue(chip, fields, options);
 	function name(c: Chip) {
 		return (
 			label(c) +
@@ -208,7 +194,7 @@
 		if (!selected) {
 			for (const f of fields) {
 				const t: Target = { kind: 'field', key: f.key };
-				if (chips.some((c) => same(c, t))) continue;
+				if (f.hideFromSuggestions || chips.some((c) => same(c, t))) continue;
 				if (!q || [f.label, f.key, f.alias ?? ''].some((v) => normalize(v).includes(q)))
 					result.push({ target: t, name: f.label, info: f.key !== f.label ? f.key : undefined });
 				if (
@@ -298,7 +284,7 @@
 		};
 	});
 
-	function reset(keepOpen = false) {
+	export function reset(keepOpen = false) {
 		draft = '';
 		selected = null;
 		editing = null;

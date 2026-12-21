@@ -667,6 +667,7 @@
 		{/if}
 	{:else if activeTab === 'history'}
 		<FilterBar
+			saved="notification-history"
 			search={searchQuery}
 			searchPlaceholder={m.notif_history_search_placeholder()}
 			onApply={handleHistoryFilterApply}

@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import { comparison, type FilterField } from '$lib/components/traceway/filter-bar/fields';
+import { SPAN_KIND_OPTIONS, SPAN_STATUS_OPTIONS } from './span-fields';
 import {
+	chipFilterPages,
 	describeSavedFilter,
 	hasTimeRange,
-	matchesSavedFilter,
+	savedFilterMatcher,
+	type SavedFilterPage,
 	normalizeQuery,
+	paramsToApply,
 	type SavedFilter
 } from './saved-filters';
 
-const saved = (query: string, page = 'logs'): SavedFilter => ({
+const saved = (query: string, page: SavedFilterPage = 'logs'): SavedFilter => ({
 	id: 1,
 	projectId: 'p',
+	ownerId: null,
 	page,
 	name: 'n',
 	query,
@@ -39,7 +45,27 @@ describe('normalizeQuery', () => {
 	});
 });
 
-describe('matchesSavedFilter', () => {
+it.each(['service', 'trace'])(
+	'restores legacy log searchType=%s alongside the service filter',
+	(searchType) => {
+		const query = normalizeQuery(`search=abc&searchType=${searchType}&service=api`, 'logs');
+		const params = paramsToApply(saved(query), { preset: '24h', from: '', to: '' });
+		expect(Object.fromEntries(params)).toMatchObject({ search: 'abc', searchType, service: 'api' });
+	}
+);
+
+const matchesSavedFilter = (current: string, filter: SavedFilter) =>
+	savedFilterMatcher(filter.page, [filter])(current) === filter;
+
+describe('savedFilterMatcher', () => {
+	it('prefers the chosen entry when personal and shared queries are the same', () => {
+		const shared = saved('service=shop');
+		const personal = { ...shared, ownerId: 1, id: 2 };
+		const match = savedFilterMatcher('logs', [shared, personal]);
+		expect(match('service=shop', 2)).toBe(personal);
+		expect(match('service=shop', 1)).toBe(shared);
+		expect(match('service=other', 1)).toBeNull();
+	});
 	it('matches a filter saved without a time range in any range', () => {
 		const filter = saved('attr=log.NodeId%3D7');
 		expect(matchesSavedFilter('preset=24h&attr=log.NodeId%3D7', filter)).toBe(true);
@@ -67,51 +93,127 @@ describe('matchesSavedFilter', () => {
 });
 
 describe('describeSavedFilter', () => {
+	const logs: FilterField[] = [
+		{
+			kind: 'select',
+			key: 'searchType',
+			label: 'Search in',
+			emptyValue: 'body',
+			hideFromSuggestions: true,
+			options: [
+				{ value: 'service', label: 'Service' },
+				{ value: 'trace', label: 'Trace ID' }
+			]
+		},
+		{
+			kind: 'select',
+			key: 'minSeverity',
+			label: 'Level',
+			emptyValue: '0',
+			options: [{ value: '17', label: 'ERROR+' }]
+		},
+		{
+			kind: 'text',
+			key: 'serviceName',
+			label: 'Service',
+			comparison: comparison('serviceOp', true)
+		}
+	];
+	const spans: FilterField[] = [
+		{ kind: 'text', key: 'service', label: 'Service', comparison: comparison('serviceOp', true) },
+		{ kind: 'select', key: 'kind', label: 'Kind', options: SPAN_KIND_OPTIONS },
+		{ kind: 'select', key: 'status', label: 'Status', options: SPAN_STATUS_OPTIONS },
+		{
+			kind: 'range',
+			key: 'duration',
+			minKey: 'minMs',
+			maxKey: 'maxMs',
+			unit: 'ms',
+			label: 'Duration'
+		}
+	];
 	it.each(['logs', 'spans'] as const)(
 		'keeps %s service exclusions distinct from equality',
 		(page) => {
 			const query = 'service=payments&serviceOp=!%3D';
-			expect(describeSavedFilter(normalizeQuery(query, page), page)).toEqual([
-				'service != payments'
-			]);
+			expect(
+				describeSavedFilter(normalizeQuery(query, page), page, page === 'logs' ? logs : spans)
+			).toEqual(['Service != payments']);
 			expect(matchesSavedFilter('service=payments', saved(query, page))).toBe(false);
 		}
 	);
-	it('lists what the filter selects', () => {
-		expect(
-			describeSavedFilter(
-				'search=timeout&minSeverity=17&attr=log.NodeId%3D7&attr=log.Retry%3F%3D&chart=log.TimerSend&chartView=distribution&preset=24h',
-				'logs'
-			)
-		).toEqual([
-			'"timeout"',
-			'ERROR+',
-			'NodeId = 7',
-			'Retry exists',
-			'TimerSend distribution',
-			'last 24h'
+	it('distinguishes message, service and trace searches while keeping independent constraints', () => {
+		expect(describeSavedFilter('search=pay', 'logs', logs)).toEqual(['Search: pay']);
+		expect(describeSavedFilter('search=pay&searchType=service&service=api', 'logs', logs)).toEqual([
+			'Search in Service: pay',
+			'Service: api'
 		]);
+		expect(describeSavedFilter('search=abc&searchType=trace', 'logs', logs)).toEqual([
+			'Search in Trace ID: abc'
+		]);
+		expect(describeSavedFilter('searchType=service', 'logs', logs)).toEqual(['Search in: Service']);
 	});
-
-	it('lists what a spans filter selects', () => {
-		expect(
-			describeSavedFilter(
-				'name=SELECT&service=checkout-api&kind=3&status=2&minMs=40&attr=db.system%3Dpostgresql&attr=cache.hit!%3F%3D&chart=attr.db.rows&chartView=distribution&preset=60m',
-				'spans'
-			)
-		).toEqual([
-			'"SELECT"',
-			'service = checkout-api',
-			'Client',
-			'status Error',
-			'≥ 40 ms',
-			'db.system = postgresql',
-			'cache.hit not exists',
-			'db.rows distribution',
-			'last 1h'
+	it('keeps the saved order and the full attribute scope, chart and time range', () => {
+		const query =
+			'search=timeout&minSeverity=17&attr=log.NodeId%3D7&attr=resource.Retry%3F%3D&chart=log.TimerSend&chartView=distribution&preset=24h&filterOrder=text,attr0,minSeverity,attr1';
+		const canonical = normalizeQuery(query, 'logs');
+		expect(describeSavedFilter(canonical, 'logs', logs)).toEqual([
+			'Search: timeout',
+			'log.NodeId: 7',
+			'Level: ERROR+',
+			'resource.Retry exists',
+			'Distribution: log.TimerSend',
+			'last 24 hours'
 		]);
-		expect(describeSavedFilter('chartView=distribution', 'spans')).toEqual([
-			'duration distribution'
+		expect(matchesSavedFilter(query, saved(canonical))).toBe(true);
+		expect(matchesSavedFilter(query.split('&filterOrder')[0], saved(canonical))).toBe(false);
+	});
+	it('uses span chip labels, range units and operators for old and new queries', () => {
+		const query =
+			'name=SELECT&service=checkout-api&kind=3&status=2&minMs=40&attr=db.system%3Dpostgresql&attr=cache.hit!%3F%3D&chart=attr.db.rows&chartView=distribution&preset=60m';
+		expect(describeSavedFilter(query, 'spans', spans)).toEqual([
+			'Service: checkout-api',
+			'Kind: Client',
+			'Status: Error',
+			'Duration: ≥ 40 ms',
+			'db.system: postgresql',
+			'cache.hit not exists',
+			'Search: SELECT',
+			'Distribution: db.rows',
+			'last 60 minutes'
+		]);
+		expect(describeSavedFilter('status=0&kind=3&filterOrder=status,kind', 'spans', spans)).toEqual([
+			'Status: Unset',
+			'Kind: Client'
+		]);
+		expect(describeSavedFilter('chartView=distribution', 'spans', spans)).toEqual([
+			'Distribution: Duration'
 		]);
 	});
 });
+
+it.each(chipFilterPages)(
+	'keeps only ordered chips on %s and recognizes server JSON escapes',
+	(page) => {
+		const params = new URLSearchParams({
+			projectId: 'p1',
+			preset: '24h',
+			from: 'x',
+			dashboardId: 'd',
+			page: '2'
+		});
+		params.append('chip', JSON.stringify({ kind: 'attr', key: 'x', value: 'A&B', op: '!=' }));
+		params.append('chip', JSON.stringify({ kind: 'text', key: 'text', value: 'other' }));
+		const query = normalizeQuery(params, page);
+		const expected = new URLSearchParams(query);
+		expect([...expected.keys()]).toEqual(['chip', 'chip']);
+		expect(expected.getAll('chip')).toEqual(params.getAll('chip'));
+		expect(matchesSavedFilter(query, saved(query.replace('%26', '%5Cu0026'), page))).toBe(true);
+		expect(
+			matchesSavedFilter(
+				query,
+				saved(new URLSearchParams([...expected.entries()].reverse()).toString(), page)
+			)
+		).toBe(false);
+	}
+);

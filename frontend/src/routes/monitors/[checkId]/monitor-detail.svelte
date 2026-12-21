@@ -614,6 +614,7 @@
 				<!-- The filter narrows this card only, so it lives in the card's header. -->
 				<div class="flex min-w-0 flex-wrap items-center gap-2">
 					<FilterBar
+						saved="monitor-results"
 						showSearch={false}
 						fields={resultFilterFields}
 						values={resultFilterValues}

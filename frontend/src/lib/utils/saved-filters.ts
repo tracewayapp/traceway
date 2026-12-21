@@ -1,18 +1,45 @@
+import * as m from '$lib/paraglide/messages';
+import type { FilterField } from '$lib/components/traceway/filter-bar/fields';
+import { chipValue, ordered } from '$lib/components/traceway/filter-bar/query';
 import {
-	readFieldOperator,
-	filterOperator,
-	operatorOption,
-	parseAttributeFilter
-} from './attribute-filters';
-import { parseLogAttributeFilter } from './log-filters';
-import { spanKindLabel, spanStatusLabel } from './span-fields';
+	describeChip,
+	describeChips,
+	readFilterOrder
+} from '$lib/components/traceway/filter-bar/saved-chips';
+import { describeTimeRange } from '$lib/components/traceway/filter-bar/presets';
+import { logFilterState, readLogSearchFilters } from './log-filters';
+import { spanFilterState, readSpanSearchFilters } from './span-explorer';
 
-export type SavedFilterPage = 'logs' | 'spans';
+export const chipFilterPages = [
+	'ai-traces',
+	'ai-conversations',
+	'ai-users',
+	'dashboards',
+	'endpoints',
+	'endpoint-traces',
+	'issues',
+	'monitors',
+	'monitor-results',
+	'post-mortems',
+	'notification-history',
+	'on-call-pages',
+	'profiles',
+	'profile-labels',
+	'sessions',
+	'slos',
+	'tasks',
+	'visitor-paths'
+] as const;
+
+export type ChipFilterPage = (typeof chipFilterPages)[number];
+export type ExplorerPage = 'logs' | 'spans';
+export type SavedFilterPage = ExplorerPage | ChipFilterPage;
 
 export type SavedFilter = {
 	id: number;
 	projectId: string;
-	page: string;
+	ownerId: number | null;
+	page: SavedFilterPage;
 	name: string;
 	query: string;
 	createdBy: number | null;
@@ -25,9 +52,10 @@ export const TIME_PARAMS = ['preset', 'from', 'to'] as const;
 
 // The URL params of each page a saved filter keeps; the backend keeps the same
 // lists (savedFilterPageParams in saved_filter.controller.go).
-export const SAVED_FILTER_PARAMS: Record<SavedFilterPage, readonly string[]> = {
+export const SAVED_FILTER_PARAMS: Record<ExplorerPage, readonly string[]> = {
 	logs: [
 		...TIME_PARAMS,
+		'filterOrder',
 		'search',
 		'searchType',
 		'minSeverity',
@@ -48,6 +76,7 @@ export const SAVED_FILTER_PARAMS: Record<SavedFilterPage, readonly string[]> = {
 	],
 	spans: [
 		...TIME_PARAMS,
+		'filterOrder',
 		'name',
 		'serviceOp',
 		'kindOp',
@@ -80,139 +109,96 @@ export function normalizeQuery(
 ): string {
 	const params = typeof query === 'string' ? new URLSearchParams(query) : query;
 	const out = new URLSearchParams();
-	const keys = [...SAVED_FILTER_PARAMS[page]]
+	const allowed = page === 'logs' || page === 'spans' ? SAVED_FILTER_PARAMS[page] : ['chip'];
+	const keys = [...allowed]
 		.filter((k) => withTime || !(TIME_PARAMS as readonly string[]).includes(k))
 		.sort();
 	for (const key of keys) {
 		for (const value of params.getAll(key)) {
-			if (value !== '') out.append(key, value);
+			if (value === '') continue;
+			if (key === 'chip') {
+				// Go escapes HTML characters in JSON, browsers do not.
+				try {
+					out.append(key, JSON.stringify(JSON.parse(value)));
+				} catch {
+					out.append(key, value);
+				}
+			} else out.append(key, value);
 		}
 	}
 	return out.toString();
 }
 
-// A saved filter without a time range matches whatever range is selected.
-export function matchesSavedFilter(current: string, saved: SavedFilter): boolean {
-	const withTime = hasTimeRange(saved.query);
-	const page = saved.page as SavedFilterPage;
-	return normalizeQuery(current, page, withTime) === normalizeQuery(saved.query, page, withTime);
+// Normalize the saved list once per refresh. For identical queries prefer
+// the last explicit selection, even across personal and shared groups.
+export function savedFilterMatcher(page: SavedFilterPage, filters: readonly SavedFilter[]) {
+	const indexed = filters.map((filter) => ({
+		filter,
+		query: normalizeQuery(filter.query, page),
+		withTime: hasTimeRange(filter.query)
+	}));
+	const hasTimed = indexed.some((entry) => entry.withTime);
+	return (current: string, selectedId?: number | null) => {
+		if (!indexed.length) return null;
+		const plain = normalizeQuery(current, page, false);
+		const timed = hasTimed ? normalizeQuery(current, page) : plain;
+		let first: SavedFilter | null = null;
+		for (const { filter, query, withTime } of indexed) {
+			if (query !== (withTime ? timed : plain)) continue;
+			if (filter.id === selectedId) return filter;
+			first ??= filter;
+		}
+		return first;
+	};
 }
 
-const severityLabels: Record<string, string> = {
-	'1': 'TRACE+',
-	'5': 'DEBUG+',
-	'9': 'INFO+',
-	'13': 'WARN+',
-	'17': 'ERROR+',
-	'21': 'FATAL'
-};
-
-export const presetLabels: Record<string, string> = {
-	'5m': 'last 5m',
-	'30m': 'last 30m',
-	'60m': 'last 1h',
-	'3h': 'last 3h',
-	'6h': 'last 6h',
-	'12h': 'last 12h',
-	'24h': 'last 24h',
-	'3d': 'last 3d',
-	'7d': 'last 7d',
-	'1M': 'last 30d',
-	'3M': 'last 90d'
-};
-
-// Short parts for the saved filters menu: what the filter selects, in the
-// order its page shows it.
-export function describeSavedFilter(query: string, page: SavedFilterPage): string[] {
+// Preview the saved snapshot using the page's own parser and chip labels.
+export function describeSavedFilter(
+	query: string,
+	page: SavedFilterPage,
+	fields: readonly FilterField[]
+): string[] {
+	if (page !== 'logs' && page !== 'spans') return describeChips(query, fields);
 	const params = new URLSearchParams(query);
-	const parts = page === 'spans' ? describeSpansFilter(params) : describeLogsFilter(params);
-	const preset = params.get('preset');
-	if (preset) parts.push(presetLabels[preset] ?? preset);
-	else if (params.get('from') && params.get('to')) parts.push('fixed range');
-	return parts;
-}
-
-function describeLogsFilter(params: URLSearchParams): string[] {
+	const state =
+		page === 'logs'
+			? logFilterState(readLogSearchFilters(params))
+			: spanFilterState(readSpanSearchFilters(params));
+	const chips = readFilterOrder(ordered(state, fields), params.get('filterOrder'));
+	const scope =
+		page === 'logs' && state.search
+			? chips.find((c) => c.kind === 'field' && c.key === 'searchType')
+			: undefined;
 	const parts: string[] = [];
-	const search = params.get('search');
-	if (search) parts.push(`"${search}"`);
-	const severity = params.get('minSeverity');
-	if (severity && severityLabels[severity]) parts.push(severityLabels[severity]);
-	const service = params.get('service');
-	if (service)
-		parts.push(
-			'service ' + (readFieldOperator(params.get('serviceOp'), true) ?? '=') + ' ' + service
-		);
-	for (const raw of params.getAll('attr')) {
-		const f = parseLogAttributeFilter(raw);
-		if (!f) continue;
-		const op = operatorOption(filterOperator(f)).pill;
-		parts.push(f.exists ? `${f.key} ${op}` : `${f.key} ${op} ${f.value}`);
+	for (const chip of chips) {
+		if (scope && chip === scope) {
+			parts.push(
+				m.shell_saved_filters_search_in({ field: chipValue(scope, fields), value: state.search })
+			);
+		} else if (!scope || chip.kind !== 'text') {
+			parts.push(describeChip(chip, fields));
+		}
 	}
-	if (params.get('scopeName'))
-		parts.push(
-			'scope ' +
-				(readFieldOperator(params.get('scopeOp'), true) ?? '=') +
-				' ' +
-				params.get('scopeName')
-		);
-	if (params.get('spanId'))
-		parts.push(
-			'span ' + (readFieldOperator(params.get('spanIdOp')) ?? '=') + ' ' + params.get('spanId')
-		);
-	if (params.get('traceId'))
-		parts.push(
-			params.get('traceIdOp') === '!=' ? 'trace != ' + params.get('traceId') : 'one trace'
-		);
-	if (params.get('body'))
-		parts.push(params.get('bodyOp') === '!=' ? 'body != ' + params.get('body') : 'exact message');
-	const chart = params.get('chart');
-	if (chart) {
-		const key = chart.replace(/^(resource|scope|log)\./, '');
-		parts.push(params.get('chartView') === 'distribution' ? `${key} distribution` : `${key} chart`);
-	}
-	return parts;
-}
 
-function describeSpansFilter(params: URLSearchParams): string[] {
-	const parts: string[] = [];
-	const name = params.get('name');
-	if (name) parts.push(`"${name}"`);
-	const service = params.get('service');
-	if (service)
-		parts.push(
-			'service ' + (readFieldOperator(params.get('serviceOp'), true) ?? '=') + ' ' + service
-		);
-	const kind = params.get('kind');
-	if (kind)
-		parts.push(
-			(params.get('kindOp') === '!=' ? '!= ' : '') + (spanKindLabel(Number(kind)) || 'kind ' + kind)
-		);
-	const status = params.get('status');
-	if (status)
-		parts.push(
-			(params.get('statusOp') === '!=' ? 'status != ' : 'status ') +
-				(spanStatusLabel(Number(status)) || status)
-		);
-	const minMs = params.get('minMs');
-	const maxMs = params.get('maxMs');
-	if (minMs && maxMs) parts.push(`${minMs}–${maxMs} ms`);
-	else if (minMs) parts.push(`≥ ${minMs} ms`);
-	else if (maxMs) parts.push(`≤ ${maxMs} ms`);
-	for (const raw of params.getAll('attr')) {
-		const f = parseAttributeFilter(raw);
-		if (!f) continue;
-		const op = operatorOption(filterOperator(f)).pill;
-		parts.push(f.exists ? `${f.key} ${op}` : `${f.key} ${op} ${f.value}`);
-	}
-	if (params.get('trace'))
-		parts.push(params.get('traceIdOp') === '!=' ? 'trace != ' + params.get('trace') : 'one trace');
 	const chart = params.get('chart');
 	const distribution = params.get('chartView') === 'distribution';
-	if (chart === 'none') parts.push('no chart');
-	else if (chart?.startsWith('attr.')) {
-		parts.push(`${chart.slice(5)} ${distribution ? 'distribution' : 'chart'}`);
-	} else if (distribution) parts.push('duration distribution');
+	if (page === 'spans' && chart === 'none') parts.push(m.shell_saved_filters_no_chart());
+	else if (chart || (page === 'spans' && (distribution || params.has('chartAgg')))) {
+		const key =
+			page === 'logs' && chart
+				? chart
+				: chart?.startsWith('attr.')
+					? chart.slice(5)
+					: m.spans_col_duration();
+		parts.push(
+			distribution
+				? m.shell_saved_filters_distribution({ key })
+				: m.shell_saved_filters_chart({ key })
+		);
+	}
+	const preset = params.get('preset');
+	if (preset) parts.push(describeTimeRange(preset));
+	else if (params.get('from') && params.get('to')) parts.push(m.shell_saved_filters_fixed_range());
 	return parts;
 }
 

@@ -111,6 +111,7 @@
 
 <div class="space-y-4">
 	<FilterBar
+		saved="post-mortems"
 		section="post-mortems"
 		search={searchQuery}
 		searchPlaceholder={m.monitors_pm_search_placeholder()}

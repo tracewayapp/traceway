@@ -415,6 +415,7 @@
 	</PageHeader>
 
 	<FilterBar
+		saved="sessions"
 		{suggest}
 		search={searchQuery}
 		searchPlaceholder={m.sessions_search_placeholder()}

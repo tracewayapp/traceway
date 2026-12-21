@@ -1,0 +1,1 @@
+ALTER TABLE saved_filters ADD COLUMN owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE;

@@ -4,8 +4,10 @@ import {
 	formatAttributeFilter,
 	keyOperatorOptions,
 	parseAttributeFilter,
+	readFieldOperator,
 	type AttributeFilter
 } from './attribute-filters';
+import type { FilterApply } from '$lib/components/traceway/filter-bar/fields';
 import type { AttributeRules } from '$lib/components/traceway/filter-bar/attributes';
 
 export type LogAttributeScope = 'resource' | 'scope' | 'log';
@@ -107,6 +109,46 @@ export function toFlatLogFilter(f: LogAttributeFilter): AttributeFilter {
 export function fromFlatLogFilter(f: AttributeFilter): LogAttributeFilter[] {
 	const target = parseLogAttributeTarget(f.key);
 	return target ? [{ ...f, ...target }] : [];
+}
+
+function readOperators(params: URLSearchParams) {
+	return {
+		serviceOp: (params.get('service') && readFieldOperator(params.get('serviceOp'), true)) || '',
+		scopeOp: (params.get('scopeName') && readFieldOperator(params.get('scopeOp'), true)) || '',
+		traceIdOp: (params.get('traceId') && readFieldOperator(params.get('traceIdOp'))) || '',
+		spanIdOp: (params.get('spanId') && readFieldOperator(params.get('spanIdOp'))) || '',
+		bodyOp: (params.get('body') && readFieldOperator(params.get('bodyOp'))) || ''
+	};
+}
+
+export function readLogSearchFilters(params: URLSearchParams) {
+	const minSev = Number(params.get('minSeverity') || '0');
+	const attrs: LogAttributeFilter[] = [];
+	for (const raw of params.getAll('attr')) {
+		const parsed = parseLogAttributeFilter(raw);
+		if (parsed) attrs.push(parsed);
+	}
+	return {
+		search: params.get('search') || '',
+		searchType: params.get('searchType') || 'body',
+		minSeverity: Number.isFinite(minSev) ? minSev : 0,
+		serviceName: params.get('service') || '',
+		operators: readOperators(params),
+		traceId: params.get('traceId') || '',
+		spanId: params.get('spanId') || '',
+		scopeName: params.get('scopeName') || '',
+		body: params.get('body') || '',
+		attributeFilters: attrs
+	};
+}
+
+export function logFilterState(filters: ReturnType<typeof readLogSearchFilters>): FilterApply {
+	const { search, operators, attributeFilters, minSeverity, ...values } = filters;
+	return {
+		search,
+		values: { ...values, ...operators, minSeverity: String(minSeverity) },
+		attributes: attributeFilters.map(toFlatLogFilter)
+	};
 }
 
 export const LOG_ATTRIBUTE_RULES: AttributeRules = {

@@ -3,6 +3,13 @@ import { it, expect, afterEach } from 'vitest';
 import { keyOperatorOptions, operatorFlags } from '$lib/utils/attribute-filters';
 import { comparison } from './fields';
 import { attributeConfig } from './attributes';
+import {
+	describeChips,
+	resolveFilterOrder,
+	readFilterOrder,
+	restoreSavedChips,
+	savedChipQuery
+} from './saved-chips';
 import { asQuery, rawQuery, parseRaw, ordered, type Chip, type Schema } from './query';
 import { canRestore, queryKey, readChips, rememberChips } from './query-memory';
 const schema: Schema = {
@@ -90,4 +97,63 @@ it('round trips a field exclusion alongside an attribute with the same name', ()
 	expect(ordered(applied, config.fields, chips)).toEqual(chips);
 	expect(typeof parseRaw('service?=', config)).toBe('string');
 	expect(typeof parseRaw('duration!=1', config)).toBe('string');
+});
+
+it('saves the applied order, IDs, empty values and operators independently of the page URL', () => {
+	const chips: Chip[] = [
+		{ kind: 'attr', key: 'event.name', op: '!=', value: 'page_view' },
+		{ kind: 'text', key: 'text', value: '"A&B" <paid> + Москва' },
+		{ kind: 'attr', key: 'empty', op: '=', value: '' },
+		{ kind: 'field', key: 'status', value: '16' }
+	];
+	const query = savedChipQuery(chips);
+	const restored = restoreSavedChips(query, schema);
+	if (typeof restored === 'string') throw Error(restored);
+	expect(restored.chips).toEqual(chips);
+	expect(restored.result.values.status).toBe('16');
+	expect(describeChips(query, schema.fields)).toEqual([
+		'event.name != page_view',
+		'Search: "A&B" <paid> + Москва',
+		'empty: ""',
+		'Status: In progress'
+	]);
+	expect(savedChipQuery([])).toBe('');
+});
+
+it('keeps interleaved explorer chips including repeated attributes without duplicating values in the URL', () => {
+	const defaults: Chip[] = [
+		{ kind: 'field', key: 'status', value: '16' },
+		{ kind: 'attr', key: 'city', op: '!=', value: 'Kazan' },
+		{ kind: 'attr', key: 'city', op: '!=', value: 'Moscow' },
+		{ kind: 'text', key: 'text', value: 'payment' }
+	];
+	const original = [defaults[1], defaults[3], defaults[0], defaults[2]];
+	const { filterOrder: param } = resolveFilterOrder(defaults, structuredClone(original));
+	expect(param).toBe('attr0,text,status,attr1');
+	expect(readFilterOrder(defaults, param)).toEqual(original);
+	expect(resolveFilterOrder(defaults, defaults).filterOrder).toBeNull();
+	const afterRemoval = resolveFilterOrder(defaults.slice(1), original);
+	expect(afterRemoval.filterOrder).toBe('attr0,text,attr1');
+	expect(readFilterOrder(defaults.slice(1), afterRemoval.filterOrder)).toEqual([
+		defaults[1],
+		defaults[3],
+		defaults[2]
+	]);
+	for (const bad of [null, '', 'status', 'text,attr0,status,text', 'attr0,attr1,status,other'])
+		expect(readFilterOrder(defaults, bad)).toEqual(defaults);
+});
+
+it('rejects stale, corrupt or ambiguous saved chips before replacing a live search', () => {
+	for (const query of [
+		'chip={',
+		'chip=null',
+		'chip={}&projectId=other',
+		savedChipQuery([{ kind: 'field', key: 'removed', value: '16' }]),
+		savedChipQuery([{ kind: 'field', key: 'status', value: 'In progress' }]),
+		savedChipQuery([
+			{ kind: 'field', key: 'status', value: '16' },
+			{ kind: 'field', key: 'duration', value: '2..1' }
+		])
+	])
+		expect(typeof restoreSavedChips(query, schema)).toBe('string');
 });

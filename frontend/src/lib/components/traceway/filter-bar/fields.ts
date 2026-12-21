@@ -24,6 +24,8 @@ type FieldBase = {
 	// Values narrowed by the preceding chips, loaded through the page’s suggestion callback.
 	remote?: boolean;
 	alias?: string;
+	// Keep existing chips editable without suggesting the field or its values for new chips.
+	hideFromSuggestions?: boolean;
 	comparison?: { key: string; operators: readonly OperatorOption[] };
 	key: string;
 	label: string;

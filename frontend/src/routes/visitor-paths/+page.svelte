@@ -286,6 +286,7 @@
 	</PageHeader>
 
 	<FilterBar
+		saved="visitor-paths"
 		showSearch={false}
 		attributes={filterConfig}
 		noun={m.sessions_noun()}

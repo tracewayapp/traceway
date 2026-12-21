@@ -583,6 +583,7 @@
 		{/if}
 
 		<FilterBar
+			saved="endpoint-traces"
 			{suggest}
 			search={searchQuery}
 			searchPlaceholder={m.endpoints_search_attributes_placeholder()}

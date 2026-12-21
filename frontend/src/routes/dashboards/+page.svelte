@@ -1196,6 +1196,7 @@
 
 	{#if !loading && dashboards.length > 0}
 		<FilterBar
+			saved="dashboards"
 			section={activeTabId}
 			showSearch={false}
 			fields={scopeFields}

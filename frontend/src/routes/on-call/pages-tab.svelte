@@ -223,6 +223,7 @@
 
 <div class="space-y-4">
 	<FilterBar
+		saved="on-call-pages"
 		showSearch={false}
 		fields={[
 			{

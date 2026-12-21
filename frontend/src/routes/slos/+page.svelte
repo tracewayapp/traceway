@@ -226,6 +226,7 @@
 	</InfoCallout>
 
 	<FilterBar
+		saved="slos"
 		search={searchQuery}
 		searchPlaceholder={m.slos_search_placeholder()}
 		fields={filterFields}

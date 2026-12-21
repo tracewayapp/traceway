@@ -88,13 +88,15 @@ A few details:
 
 ## Searching Logs
 
-Click the search bar to choose a field, or type `level:` to see severity levels. Type `service:` for service names, then `log.city:` to see cities recorded by the selected service. Use the arrow keys and Enter to choose an option. Enter on plain text searches for exactly the text you typed. The text becomes one editable **Search** chip.
+Click the search bar to choose a field, or type `level:` to see severity levels. Type `service:` for service names, then `log.city:` to see cities recorded by the selected service. Use the arrow keys and Enter to choose an option. Press Enter on plain text to search log messages. The text becomes one editable **Search** chip.
+
+Older links and saved filters can include a **Search in** chip that directs the text search to the service name or trace ID. Remove that chip to search log messages again.
 
 Type `service!=payments` and press Enter to exclude just that service. `service!~=payments` excludes any service whose name contains “payments”, ignoring case. After choosing a field, use **← / →** in the empty value box to change the operator or **Alt + ← / →** with a value present. **↑ / ↓** select a suggestion. The highlighted value stays in place when you switch comparisons.
 
 Click a chip to edit it in place. Suggestions use the time range and only the chips to its left. Changing its value clears the chips to its right. The × removes just one chip. Escape cancels an edit. To remove an empty chip with Backspace, press once to select it and again to remove it.
 
-The text editor button shows the whole query. For example, `serviceName:api minSeverity:17 @log.city=Kazan text:"gateway timeout"`. Use quotes for values with spaces. The sliders button opens the full form, including multiline messages.
+The text editor button shows the whole query. For example, `serviceName:api minSeverity:17 @log.city=Kazan text:"gateway timeout"`. Use quotes for values with spaces. The sliders button opens suggestion settings.
 
 The browser remembers the last applied filters, including the search text, separately for each account, project and page. Opening a filtered link takes priority. **Clear all** removes the remembered filters. Use [Saved filters](#saved-filters) to share a named query.
 
@@ -148,15 +150,21 @@ When an attribute holds a number, its menu also offers **Chart values**. A chart
 
 ## Saved Filters
 
-**Saved filters**, at the right of the filter pills, keeps the filters you use often. **Save current filters** stores the search, the severity, the service and attribute filters and an open chart under a name. Tick **Include the time range** to store the range too; without it, a saved filter applies to whatever range is selected when you open it.
+Open **Saved filters** next to the search bar and choose **Save current filters**. Give the applied query a name and choose who can use it. Draft text stays out of the saved filter.
+
+- **Personal** is the default. Only you can see, edit or delete the filter. It follows your account across devices, even if you have read-only access to the project.
+- **Shared** makes the filter available to everyone in the project. Anyone with project write access can create, edit or delete shared filters. Filters saved before personal filters were introduced stay shared.
+
+The line under each name shows the saved conditions in chip order. Hover over a shortened line to see the full query. Older log searches also show whether they search a service name or trace ID.
+
+On Logs and [Spans](/learn/spans#saved-filters), links and saved filters keep the chip order and chart. Select **Include the time range** to restore the period too. Other project filter bars, including Sessions and Visitor Paths, restore the search conditions in order and keep the current time range.
 
 <img src="/logs/logs-saved-filters.png" alt="The saved filters menu, with two filters and what each one selects" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} />
 
-- Saved filters belong to the project and are shared with everyone who can open it. Members with read-only access can apply them but not save, change or delete them.
-- Click a saved filter to apply it. While the page shows exactly what a saved filter selects, the button carries its name.
-- The pencil renames a saved filter or replaces what it selects with the current filters. The bin deletes it for everyone.
-- Names are unique within a project, ignoring case, and a project holds at most 100 saved filters.
-- The [span explorer](/learn/spans#span-explorer) has the same attribute operators, charts and saved filters for spans.
+- Select a saved filter to run it. The button shows its name while the query matches.
+- Use the pencil to rename a filter. Select **Replace its filters with the current ones** to update its conditions. Editing the chips alone leaves the saved filter unchanged.
+- To share a personal filter, apply it and save a new **Shared** copy. Deleting a shared filter removes it for the whole project.
+- Each project page has its own lists. Each user can save up to 100 personal filters per page. The project can have up to 100 shared filters per page. Names are unique within each list, ignoring case.
 
 ## Live Tail
 

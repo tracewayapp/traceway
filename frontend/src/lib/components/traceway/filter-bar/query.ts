@@ -4,6 +4,7 @@ import { filterOperator, type FilterOperator } from '$lib/utils/attribute-filter
 import {
 	clearedValues,
 	fieldError,
+	fieldValueLabel,
 	fieldOperator,
 	isFieldSet,
 	type AttributeConfig,
@@ -49,6 +50,28 @@ export function lookup(options: readonly FilterOption[], value: string) {
 		)
 	);
 }
+export function chipLabel(t: Target, fields: readonly FilterField[]) {
+	if (t.kind === 'text') return m.shell_filter_text();
+	if (t.kind === 'attr') return t.key;
+	return fields.find((f) => f.key === t.key)?.label ?? t.key;
+}
+
+export function chipValue(
+	chip: Chip,
+	fields: readonly FilterField[],
+	options: Record<string, FilterOption[]> = {}
+) {
+	const field = chip.kind === 'field' ? fields.find((f) => f.key === chip.key) : undefined;
+	if (!field) return chip.value || '""';
+	if (field.kind === 'select')
+		return lookup(options[field.key] ?? field.options, chip.value)?.label ?? chip.value;
+	if (field.kind === 'range') {
+		const [min, max] = chip.value.split('..');
+		return fieldValueLabel(field, { [field.minKey]: min, [field.maxKey]: max });
+	}
+	return chip.value.trim();
+}
+
 export function ordered(
 	state: FilterApply,
 	fields: readonly FilterField[],
@@ -67,6 +90,12 @@ export function ordered(
 	for (const a of state.attributes)
 		all.push({ kind: 'attr', key: a.key, value: a.value, op: filterOperator(a) });
 	if (state.search) all.push({ ...textTarget, value: state.search });
+	return inPreviousOrder(all, previous);
+}
+
+export function inPreviousOrder(chips: Chip[], previous: readonly Chip[]) {
+	if (!previous.length) return chips;
+	const all = [...chips];
 	const result: Chip[] = [];
 	for (const old of previous) {
 		const i = all.findIndex((c) => (c.kind === 'attr' ? sameChip(c, old) : same(c, old)));

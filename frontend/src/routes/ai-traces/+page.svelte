@@ -292,6 +292,7 @@
 	<AiNavTabs active="traces" />
 
 	<FilterBar
+		saved="ai-traces"
 		search={searchQuery}
 		searchPlaceholder={m.ai_traces_search_placeholder()}
 		fields={filterFields}

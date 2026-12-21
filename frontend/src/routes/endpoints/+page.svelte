@@ -475,6 +475,7 @@
 	</PageHeader>
 
 	<FilterBar
+		saved="endpoints"
 		search={searchQuery}
 		searchPlaceholder={m.endpoints_search_placeholder()}
 		fields={filterFields}

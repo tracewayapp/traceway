@@ -33,7 +33,7 @@ for test in client_logs.Quotas.test_log_budget gates.Gates.test_{clients,ingest,
             issues.Issues.test_grouping native.Native.test_ingest symbols.Symbols.test_{debug_id_and_rotation,replay} \
             monitors.Monitors.test_{list_order,incident,issue_notifications} queries.Queries.test_{promql,promql_operators} tokens.Tokens.test_write_scope device.Device.test_{approval,pkce} \
             mobile.Mobile.test_{android,otel,grouping} dwarf.Dwarf.test_{ios,fat,dart,flutter} channels.Channels.test_{validation,delivery,ack_link} probes.Probes.test_{https,tcp,restricted} runner.Runner.test_{disabled,remote} queries.Queries.test_{logql,logql_pipelines} \
-            search_literals.Literals.test_{history,pages,logs}; do
+            search_literals.Literals.test_{history,pages,logs} ch_monitor.Reporter.test_disks; do
     case_test "$test"
 done
 python3 tests/storage.py load --clients 16 --batch 256 --requests 64 --audit --require-all

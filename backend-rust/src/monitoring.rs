@@ -492,6 +492,8 @@ struct Baselines {
     client: Option<Value>,
     cpu: Option<(Duration, Instant)>,
     slo_tick: Option<String>,
+    #[cfg(feature = "pgch")]
+    replicas: BTreeMap<String, ([u64; 4], Instant)>,
 }
 
 // The operational gauges Go's monitoring reporters capture, on the same
@@ -506,11 +508,190 @@ pub fn start(app: &Arc<App>) {
         let mut b = Baselines::default();
         for tick in 0u64.. {
             let Some(app) = weak.upgrade() else { break };
+            #[cfg(feature = "pgch")]
+            if tick.is_multiple_of(6) {
+                clickhouse(&app, &mut b.replicas);
+            }
             report(&app, &mut b, tick);
             drop(app);
             std::thread::sleep(Duration::from_secs(10));
         }
     });
+}
+
+#[cfg(feature = "pgch")]
+const CLICKHOUSE_TABLES: [&str; 14] = [
+    "traces",
+    "log_records",
+    "metric_points",
+    "metric_histograms",
+    "spans_v2",
+    "exceptions_v2",
+    "endpoints_v2",
+    "tasks_v2",
+    "ai_traces_v2",
+    "spans",
+    "exception_stack_traces",
+    "endpoints",
+    "tasks",
+    "ai_traces",
+];
+
+#[cfg(feature = "pgch")]
+fn reportable_disk(name: &str, total: u64) -> bool {
+    total != 0 && total != u64::MAX && !name.starts_with("__tmp_internal_")
+}
+
+// system.events is local to the replica that answers, so a delta is only
+// taken against the same replica's previous reading.
+#[cfg(feature = "pgch")]
+fn replica_delta(
+    replicas: &mut BTreeMap<String, ([u64; 4], Instant)>,
+    host: &str,
+    current: [u64; 4],
+    now: Instant,
+) -> Option<[u64; 4]> {
+    replicas.retain(|_, (_, read)| now.duration_since(*read) <= Duration::from_secs(3600));
+    let (previous, _) = replicas.insert(host.into(), (current, now))?;
+    Some(std::array::from_fn(|i| {
+        current[i].checked_sub(previous[i]).unwrap_or(current[i])
+    }))
+}
+
+// Go's ClickHouse reporter, once a minute. Every column is read as text:
+// a UInt64 does not survive the JSON number the HTTP interface returns.
+#[cfg(feature = "pgch")]
+fn clickhouse(app: &App, replicas: &mut BTreeMap<String, ([u64; 4], Instant)>) {
+    let Ok(Ok(db)) = app.store().map(|db| db.try_clone()) else {
+        return;
+    };
+    let read = |sql: &str, args: &[&str]| -> Vec<Vec<String>> {
+        db.prepare(sql)
+            .and_then(|mut q| {
+                q.query_map(telemetry::params_from_iter(args), |r| {
+                    Ok((0..)
+                        .map_while(|i| r.get::<_, String>(i).ok())
+                        .collect::<Vec<_>>())
+                })?
+                .collect()
+            })
+            .unwrap_or_default()
+    };
+    let number = |row: &[String], i: usize| row.get(i).and_then(|v| v.parse::<f64>().ok());
+    for table in CLICKHOUSE_TABLES {
+        let rows = read(
+            "SELECT toString(count()), toString(sum(rows)) FROM system.parts WHERE database = currentDatabase() AND table = ? AND active",
+            &[table],
+        );
+        if let Some((Some(parts), Some(count))) = rows.first().map(|r| (number(r, 0), number(r, 1)))
+        {
+            metric_tags("traceway.ch.parts.active", parts, &[("table", table)]);
+            metric_tags("traceway.ch.parts.rows", count, &[("table", table)]);
+        }
+    }
+    for row in read(
+        "SELECT table, toString(max(parts)) FROM (SELECT table, partition, count() AS parts FROM system.parts WHERE database = currentDatabase() AND active GROUP BY table, partition) GROUP BY table",
+        &[],
+    ) {
+        if let Some(parts) = number(&row, 1) {
+            metric_tags(
+                "traceway.ch.parts.max_per_partition",
+                parts,
+                &[("table", &row[0])],
+            );
+        }
+    }
+    if let Some(merges) = read(
+        "SELECT toString(count()) FROM system.merges WHERE database = currentDatabase()",
+        &[],
+    )
+    .first()
+    .and_then(|r| number(r, 0))
+    {
+        metric("traceway.ch.merges.running", merges);
+    }
+    let mut kinds = BTreeMap::from([("insert".to_string(), [0.; 3]), ("read".into(), [0.; 3])]);
+    for row in read(
+        r"SELECT if(match(query, '(?i)^\\s*insert'), 'insert', 'read') AS kind, toString(count()), toString(max(elapsed)), toString(sum(memory_usage)) FROM system.processes WHERE current_database = currentDatabase() AND query_id != queryID() GROUP BY kind",
+        &[],
+    ) {
+        if let (Some(count), Some(longest), Some(memory)) =
+            (number(&row, 1), number(&row, 2), number(&row, 3))
+        {
+            kinds.insert(row[0].clone(), [count, longest, memory]);
+        }
+    }
+    for (kind, [count, longest, memory]) in &kinds {
+        let tags = [("kind", kind.as_str())];
+        metric_tags("traceway.ch.queries.running", *count, &tags);
+        metric_tags("traceway.ch.queries.longest_sec", *longest, &tags);
+        metric_tags("traceway.ch.queries.memory_bytes", *memory, &tags);
+    }
+    if let Some(row) = read(
+        "SELECT hostName() AS host, toString(sumIf(value, event = 'InsertedRows')), toString(sumIf(value, event = 'FailedInsertQuery')), toString(sumIf(value, event = 'DelayedInserts')), toString(sumIf(value, event = 'RejectedInserts')) FROM system.events GROUP BY host",
+        &[],
+    )
+    .first()
+        && let Ok(current) = row[1..]
+            .iter()
+            .map(|v| v.parse::<u64>())
+            .collect::<std::result::Result<Vec<_>, _>>()
+        && let Ok(current) = <[u64; 4]>::try_from(current)
+        && let Some(delta) = replica_delta(replicas, &row[0], current, Instant::now())
+    {
+        for (name, value) in [
+            "traceway.ch.inserted_rows.delta",
+            "traceway.ch.failed_inserts.delta",
+            "traceway.ch.delayed_inserts.delta",
+            "traceway.ch.rejected_inserts.delta",
+        ]
+        .into_iter()
+        .zip(delta)
+        {
+            metric(name, value as f64);
+        }
+    }
+    for row in read(
+        "SELECT hostName(), name, toString(free_space), toString(total_space) FROM system.disks",
+        &[],
+    ) {
+        let (Some(Ok(free)), Some(Ok(total))) = (
+            row.get(2).map(|v| v.parse::<u64>()),
+            row.get(3).map(|v| v.parse::<u64>()),
+        ) else {
+            continue;
+        };
+        if !reportable_disk(&row[1], total) {
+            continue;
+        }
+        let tags = [("disk", row[1].as_str()), ("replica", row[0].as_str())];
+        metric_tags("traceway.ch.disk.free_bytes", free as f64, &tags);
+        metric_tags("traceway.ch.disk.total_bytes", total as f64, &tags);
+        metric_tags(
+            "traceway.ch.disk.used_pcnt",
+            total.wrapping_sub(free) as f64 / total as f64 * 100.,
+            &tags,
+        );
+    }
+    if let Some(tracking) = read(
+        "SELECT toString(sum(value)) FROM system.metrics WHERE metric = 'MemoryTracking'",
+        &[],
+    )
+    .first()
+    .and_then(|r| number(r, 0))
+    {
+        metric("traceway.ch.memory.tracking_bytes", tracking);
+    }
+    if let Some(available) = read(
+        "SELECT toString(sum(value)) FROM system.asynchronous_metrics WHERE metric = 'OSMemoryAvailable'",
+        &[],
+    )
+    .first()
+    .and_then(|r| number(r, 0))
+        && available > 0.
+    {
+        metric("traceway.ch.memory.os_available_bytes", available);
+    }
 }
 
 fn emit_delta(b: &mut Baselines, name: &'static str, current: u64) {
@@ -778,5 +959,44 @@ mod tests {
         assert!(ms >= 20);
         drop(pool.lock(&*m).unwrap());
         assert_eq!(pool.stats(&*m).1, 1);
+    }
+    #[cfg(feature = "pgch")]
+    #[test]
+    fn disks_without_a_capacity_are_not_reported() {
+        assert!(reportable_disk("default", 1 << 30));
+        assert!(!reportable_disk("default", 0));
+        assert!(!reportable_disk("s3", u64::MAX));
+        assert!(!reportable_disk(
+            "__tmp_internal_324081342946782869538999598488311137423",
+            1
+        ));
+    }
+    #[cfg(feature = "pgch")]
+    #[test]
+    fn insert_counters_are_compared_per_replica() {
+        let mut replicas = BTreeMap::new();
+        let start = Instant::now();
+        assert_eq!(
+            replica_delta(&mut replicas, "a", [10, 1, 0, 0], start),
+            None
+        );
+        assert_eq!(
+            replica_delta(&mut replicas, "b", [500, 0, 0, 0], start),
+            None
+        );
+        assert_eq!(
+            replica_delta(&mut replicas, "a", [25, 1, 2, 0], start),
+            Some([15, 0, 2, 0])
+        );
+        assert_eq!(
+            replica_delta(&mut replicas, "a", [5, 1, 2, 0], start),
+            Some([5, 0, 0, 0])
+        );
+        let later = start + Duration::from_secs(3601);
+        assert_eq!(
+            replica_delta(&mut replicas, "b", [700, 0, 0, 0], later),
+            None
+        );
+        assert_eq!(replicas.len(), 1);
     }
 }

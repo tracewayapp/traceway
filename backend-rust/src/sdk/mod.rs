@@ -86,27 +86,75 @@ fn evaluate(db: &Connection, p: &str, attrs: &Query, uid: &Uuid) -> Result {
         json!({"settings":settings,"matchedRules":matched,"matchedCaptures":ids,"configHash":hash,"heartbeatIntervalSeconds":if ids.is_empty(){heartbeat()}else{60}}),
     )
 }
-fn create_capture(db: &Connection, p: &str, user: i64, req: &Value) -> Result {
-    let target = &req["target"];
-    let key = match text(target, "kind") {
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Target {
+    kind: Option<String>,
+    key: Option<String>,
+    value: Option<String>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct CaptureRequest {
+    target: Option<Target>,
+    duration_minutes: Option<i64>,
+    lookback_seconds: Option<f64>,
+    replay: Option<bool>,
+    label: Option<String>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct RuleRequest {
+    expected_updated_at: Option<String>,
+    name: Option<String>,
+    enabled: Option<bool>,
+    conditions: Value,
+    settings: Value,
+}
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct PreviewRequest {
+    attributes: Option<HashMap<String, Option<String>>>,
+    instance_uid: Option<String>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ReorderRequest {
+    ids: Option<Vec<i64>>,
+}
+// Go's binder leaves a field at its zero value for null and refuses a value of another type.
+fn bind<T: serde::de::DeserializeOwned + Default>(body: &[u8]) -> Result<T> {
+    match parse::<Value>(body)? {
+        Value::Null => Ok(T::default()),
+        v if v.is_object() => serde_json::from_value(v).map_err(|_| invalid()),
+        _ => Err(invalid()),
+    }
+}
+fn create_capture(db: &Connection, p: &str, user: i64, body: &[u8]) -> Result {
+    let req: CaptureRequest = bind(body)?;
+    let target = req.target.unwrap_or_default();
+    let key = match target.kind.as_deref().unwrap_or_default() {
         "instance" => "service.instance.id",
         "user" => "user.id",
         "session" => "session.id",
-        "attribute" => text(target, "key"),
+        "attribute" => target.key.as_deref().unwrap_or_default(),
         _ => "",
     };
-    let value = text(target, "value").trim();
+    let value = target.value.as_deref().unwrap_or_default().trim();
     if key.is_empty() || value.is_empty() || key.len() > 128 || value.len() > 256 {
-        return Err(validation("target needs a kind and a value"));
+        return Err(validation(
+            "target needs a kind (instance, user, session or attribute with a key) and a value",
+        ));
     }
-    let minutes = req["durationMinutes"]
-        .as_i64()
+    let minutes = req
+        .duration_minutes
         .filter(|n| (1..=1440).contains(n))
         .ok_or_else(|| validation("durationMinutes must be between 1 and 1440"))?;
-    let lookback = req["lookbackSeconds"].as_f64().unwrap_or(600.);
+    let lookback = req.lookback_seconds.unwrap_or(600.);
     if !(0.0..=86400.).contains(&lookback) {
         return Err(validation("lookbackSeconds must be between 0 and 86400"));
     }
+    db.execute("UPDATE projects SET name=name WHERE id=?", [p])?;
     if captures(db, p)?
         .iter()
         .filter(|r| r["active"] == true)
@@ -116,9 +164,15 @@ fn create_capture(db: &Connection, p: &str, user: i64, req: &Value) -> Result {
         return Err(validation("a project can have at most 20 active captures"));
     }
     let conditions = json!({"all":[{"key":key,"op":"eq","value":value}]});
-    let actions = json!({"lookbackSeconds":lookback,"signals":["*"],"replay":req["replay"]!=false});
+    let lookback = if lookback.fract() == 0. {
+        json!(lookback as i64)
+    } else {
+        json!(lookback)
+    };
+    let actions =
+        json!({"lookbackSeconds":lookback,"signals":["*"],"replay":req.replay != Some(false)});
     let id = Uuid::now_v7().to_string();
-    let label = match text(req, "label").trim() {
+    let label = match req.label.as_deref().unwrap_or_default().trim() {
         "" => format!("{key} = {value}"),
         s => s.into(),
     };
@@ -133,25 +187,29 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
     check(db, p)?;
     let method = c.method.as_str();
     let parts = c.path.split('/').skip(1).collect::<Vec<_>>();
-    let v: Value = if matches!(method, "POST" | "PUT") {
-        parse(&c.body)?
-    } else {
-        Value::Null
-    };
-    if method != "GET" && c.path != "sdk-config/preview" {
-        db.execute("UPDATE projects SET name=name WHERE id=?", [p])?;
-    }
-    match (method, parts.as_slice()) {
+    let lock = || db.execute("UPDATE projects SET name=name WHERE id=?", [p]);
+    let missing = || err(404, "Rule not found");
+    let id = match (method, parts.as_slice()) {
         ("POST", ["preview"]) => {
-            let attrs = if v["attributes"].is_null() {
-                Query::new()
-            } else {
-                serde_json::from_value(v["attributes"].clone()).map_err(|_| invalid())?
-            };
-            let uid = match text(&v, "instanceUid") {
+            let req: PreviewRequest = bind(&c.body)?;
+            let instance = req.instance_uid.unwrap_or_default();
+            let uid = match instance.as_str() {
                 "" => Uuid::nil(),
-                s => Uuid::parse_str(s).map_err(|_| validation("Invalid instanceUid"))?,
+                s => Uuid::parse_str(s).map_err(|_| validation("instanceUid must be a UUID"))?,
             };
+            let mut attrs: Query = req
+                .attributes
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(k, v)| (k, v.unwrap_or_default()))
+                .collect();
+            if !instance.is_empty()
+                && attrs
+                    .get("service.instance.id")
+                    .is_none_or(|v| v.is_empty())
+            {
+                attrs.insert("service.instance.id".into(), instance);
+            }
             return evaluate(db, p, &attrs, &uid);
         }
         ("GET", ["rules"]) => {
@@ -160,22 +218,26 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
         ("GET", ["captures"]) => {
             return Ok(json!({"data":captures(db,p)?,"heartbeatIntervalSeconds":heartbeat()}));
         }
-        ("POST", ["captures"]) => return create_capture(db, p, user.id, &v),
+        ("POST", ["captures"]) => return create_capture(db, p, user.id, &c.body),
         ("DELETE", ["captures", id]) => {
-            let id = Uuid::parse_str(id).map_err(|_| invalid())?.to_string();
-            if db.execute("UPDATE sdk_captures SET cancelled_at=? WHERE project_id=? AND id=? AND cancelled_at IS NULL",params![now(),p,id])?==0{return Err(err(404,"Capture not found"))}
+            let id = Uuid::parse_str(id)
+                .map_err(|_| err(400, "Invalid capture id"))?
+                .to_string();
+            db.execute("UPDATE sdk_captures SET cancelled_at=? WHERE project_id=? AND id=? AND cancelled_at IS NULL",params![now(),p,id])?;
             return Ok(json!({}));
         }
-        _ => {}
-    }
-    let missing = || err(404, "Rule not found");
-    let list = rules(db, p)?;
-    let current = match (method, parts.as_slice()) {
         ("PUT", ["rules", "reorder"]) => {
-            let ids: Vec<i64> = serde_json::from_value(v["ids"].clone()).map_err(|_| invalid())?;
-            if ids.len() != list.len() || !list.iter().all(|r| ids.iter().any(|id| r["id"] == *id))
+            let ids = bind::<ReorderRequest>(&c.body)?.ids.unwrap_or_default();
+            lock()?;
+            let list = rules(db, p)?;
+            let known = |id: &i64| list.iter().any(|r| r["id"] == *id);
+            if ids.len() != list.len()
+                || !ids.iter().all(known)
+                || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
             {
-                return Err(validation("List every rule once."));
+                return Err(validation(
+                    "ids must list every rule of the project exactly once",
+                ));
             }
             for (position, id) in ids.into_iter().enumerate() {
                 db.execute(
@@ -185,66 +247,74 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
             }
             return Ok(json!({}));
         }
-        ("POST", ["rules"]) => {
-            if list.len() >= 50 {
-                return Err(validation("A project can have at most 50 rules"));
-            }
-            None
-        }
-        ("DELETE" | "PUT", ["rules", id]) => {
-            let id = id.parse::<i64>().map_err(|_| invalid())?;
-            let old = list.iter().find(|r| r["id"] == id).ok_or_else(missing)?;
-            if method == "DELETE" {
-                db.execute(
-                    "DELETE FROM sdk_config_rules WHERE project_id=? AND id=?",
-                    params![p, id],
-                )?;
-                return Ok(json!({}));
-            }
-            let expected = text(&v, "expectedUpdatedAt");
-            if expected.is_empty() && user.kind != "session" {
-                return Err(validation(
-                    "expectedUpdatedAt is required for agent updates; use updatedAt from the rule list",
-                ));
-            }
-            if !expected.is_empty()
-                && date(expected)
-                    .map_err(|_| validation("expectedUpdatedAt must be an RFC3339 timestamp"))?
-                    != date(text(old, "updatedAt"))?
+        ("DELETE", ["rules", id]) => {
+            let id = rule_id(id)?;
+            lock()?;
+            if db.execute(
+                "DELETE FROM sdk_config_rules WHERE project_id=? AND id=?",
+                params![p, id],
+            )? == 0
             {
-                return Err(err(409, "The rule changed since you read it"));
+                return Err(missing());
             }
-            Some((id, old))
+            return Ok(json!({}));
         }
+        ("PUT", ["rules", id]) => Some(rule_id(id)?),
+        ("POST", ["rules"]) => None,
         _ => return Err(missing()),
     };
-    let name = text(&v, "name").trim();
-    if name.is_empty() || name.len() > 100 {
+    let req: RuleRequest = bind(&c.body)?;
+    let name = req.name.as_deref().unwrap_or_default();
+    if name.trim().is_empty() || name.len() > 100 {
         return Err(validation(
             "name is required and must be at most 100 characters",
         ));
     }
-    let settings = policy::settings(v["settings"].clone())?.to_string();
-    let conditions = policy::conditions(v["conditions"].clone())?.to_string();
+    let name = name.trim();
+    let conditions = policy::conditions(req.conditions)?.to_string();
+    let settings = policy::settings(req.settings)?.to_string();
+    lock()?;
+    let list = rules(db, p)?;
     let time = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-    let enabled = v["enabled"]
-        .as_bool()
-        .unwrap_or_else(|| current.is_none_or(|(_, old)| old["enabled"] == true));
-    let id = if let Some((id, _)) = current {
+    let id = if let Some(id) = id {
+        let old = list.iter().find(|r| r["id"] == id).ok_or_else(missing)?;
+        let expected = req.expected_updated_at.as_deref().unwrap_or_default();
+        if expected.is_empty() && user.kind != "session" {
+            return Err(validation(
+                "expectedUpdatedAt is required for agent updates; use updatedAt from the rule list",
+            ));
+        }
+        if !expected.is_empty()
+            && date(expected)
+                .map_err(|_| validation("expectedUpdatedAt must be an RFC3339 timestamp"))?
+                != date(text(old, "updatedAt"))?
+        {
+            return Err(err(
+                409,
+                "Rule changed since it was read; list rules again and reapply the change",
+            ));
+        }
+        let enabled = req.enabled.unwrap_or(old["enabled"] == true);
         db.execute("UPDATE sdk_config_rules SET name=?,enabled=?,conditions=?,settings=?,updated_at=? WHERE id=? AND project_id=?",params![name,enabled,conditions,settings,time,id,p])?;
         id
     } else {
+        if list.len() >= 50 {
+            return Err(validation("a project can have at most 50 rules"));
+        }
         let pos = list
             .last()
             .and_then(|r| r["position"].as_i64())
             .unwrap_or(-1)
             + 1;
-        db.query_row("INSERT INTO sdk_config_rules(project_id,name,position,enabled,conditions,settings,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![p,name,pos,enabled,conditions,settings,user.id,time,time],|r|r.get(0))?
+        db.query_row("INSERT INTO sdk_config_rules(project_id,name,position,enabled,conditions,settings,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![p,name,pos,req.enabled.unwrap_or(true),conditions,settings,user.id,time,time],|r|r.get(0))?
     };
     rules(db, p)?
         .into_iter()
         .find(|r| r["id"] == id)
         .ok_or_else(missing)
+}
+fn rule_id(id: &str) -> Result<i64> {
+    id.parse().map_err(|_| err(400, "Invalid rule id"))
 }
 pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result {
     let write = c.method != "GET" && c.path != "sdk-config/preview";

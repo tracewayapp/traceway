@@ -113,7 +113,7 @@ impl MetricStore {
     }
 }
 
-pub(super) fn validate_range(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<(), Error> {
+pub fn validate_range(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<(), Error> {
     if end < start {
         return Err(bad_data("the end must not be before the start"));
     }
@@ -260,14 +260,13 @@ impl<'a> Metrics<'a> {
         if let Some(cmp) = &mut self.cmp {
             return cmp.observe(ctx, m, &mut self.store, t, b, k);
         }
-        let mut labels: Vec<Label> = m
-            .by
-            .iter()
-            .map(|a| Label {
-                key: a.text.clone(),
-                value: a.value(t, b),
-            })
-            .collect();
+        let mut labels: Vec<Label> =
+            m.by.iter()
+                .map(|a| Label {
+                    key: a.text.clone(),
+                    value: a.value(t, b),
+                })
+                .collect();
         if m.func == "rate" || m.func == "count_over_time" {
             return self.add(&labels, k, 0.0, false);
         }
@@ -384,7 +383,9 @@ impl<'a> Metrics<'a> {
                         emit(
                             q_labels,
                             &acc.cells,
-                            &|c: &Cell| (!c.values.is_empty()).then(|| sorted_quantile(&c.values, q)),
+                            &|c: &Cell| {
+                                (!c.values.is_empty()).then(|| sorted_quantile(&c.values, q))
+                            },
                             false,
                         );
                     }

@@ -1,7 +1,7 @@
 use super::*;
 
 const MAX_COMPARE_ATTRIBUTES: usize = 100;
-const MAX_COMPARE_VALUES: usize = 100;
+pub(super) const MAX_COMPARE_VALUES: usize = 100;
 pub(super) const COMPARE_TYPE_LABEL: &str = "__meta_type";
 
 /// Counts, per time step, the spans of the selection and of the baseline that
@@ -91,7 +91,10 @@ impl Comparison {
     ) -> Result<(), Error> {
         let s = &t.spans[b.span];
         let mut side = "baseline";
-        if m.selection.as_ref().is_some_and(|f| f.matches(ctx, t, &mut b)) {
+        if m.selection
+            .as_ref()
+            .is_some_and(|f| f.matches(ctx, t, &mut b))
+        {
             let start = s.start() as i64;
             if !m.has_window || start > m.selection_start && start <= m.selection_end {
                 side = "selection";

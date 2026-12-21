@@ -117,11 +117,17 @@ impl Attribute {
 #[derive(Clone, Debug)]
 pub enum Expr {
     Binary(Box<Binary>),
-    Unary { op: String, e: Box<Expr> },
+    Unary {
+        op: String,
+        e: Box<Expr>,
+    },
     Static(Value),
     Attr(Attribute),
     /// A spanset aggregate; count() has no operand.
-    Aggregate { func: String, e: Option<Box<Expr>> },
+    Aggregate {
+        func: String,
+        e: Option<Box<Expr>>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -133,7 +139,7 @@ pub struct Binary {
 }
 
 impl Binary {
-    pub(super) fn new(op: &str, l: Expr, r: Expr) -> Expr {
+    pub(super) fn expr(op: &str, l: Expr, r: Expr) -> Expr {
         Expr::Binary(Box::new(Binary {
             op: op.into(),
             l,

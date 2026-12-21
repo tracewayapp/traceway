@@ -51,7 +51,7 @@ impl Span {
         })
     }
 
-    fn in_scope(&self, filters: &HashMap<String, String>) -> bool {
+    pub(super) fn in_scope(&self, filters: &HashMap<String, String>) -> bool {
         filters.iter().all(|(name, want)| {
             let (name, scopes): (&str, &[&[KeyValue]]) = if name == "server_name" {
                 ("service.name", &[&self.resource])

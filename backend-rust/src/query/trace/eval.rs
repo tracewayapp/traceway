@@ -239,7 +239,7 @@ impl Filter {
 }
 
 impl Pipeline {
-    pub(super) fn eval(&self, ctx: &Ctx, t: &Trace, input: Vec<Selected>) -> Vec<Selected> {
+    pub fn eval(&self, ctx: &Ctx, t: &Trace, input: Vec<Selected>) -> Vec<Selected> {
         let mut sets = input;
         for stage in &self.stages {
             if sets.is_empty() || ctx.done() {

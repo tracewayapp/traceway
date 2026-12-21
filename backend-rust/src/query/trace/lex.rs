@@ -199,7 +199,7 @@ fn starts_decimal(s: &str) -> bool {
     }
 }
 
-fn lex_number(s: &str) -> Res<(Token, usize)> {
+pub(super) fn lex_number(s: &str) -> Res<(Token, usize)> {
     let b = s.as_bytes();
     let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
     let mut n = b

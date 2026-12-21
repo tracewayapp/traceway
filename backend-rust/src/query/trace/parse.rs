@@ -294,7 +294,7 @@ impl Parser {
         while self.peek().is("&&") || self.peek().is("||") {
             let op = self.next().text;
             let r = self.comparison()?;
-            l = Binary::new(&op, l, r);
+            l = Binary::expr(&op, l, r);
         }
         Ok(l)
     }
@@ -347,7 +347,7 @@ impl Parser {
         while self.peek().is("+") || self.peek().is("-") {
             let op = self.next().text;
             let r = self.multiplicative()?;
-            l = Binary::new(&op, l, r);
+            l = Binary::expr(&op, l, r);
         }
         Ok(l)
     }
@@ -357,7 +357,7 @@ impl Parser {
         while self.peek().is("*") || self.peek().is("/") || self.peek().is("%") {
             let op = self.next().text;
             let r = self.power()?;
-            l = Binary::new(&op, l, r);
+            l = Binary::expr(&op, l, r);
         }
         Ok(l)
     }
@@ -369,7 +369,7 @@ impl Parser {
         }
         self.next();
         let r = self.power()?;
-        Ok(Binary::new("^", l, r))
+        Ok(Binary::expr("^", l, r))
     }
 
     fn unary(&mut self) -> Res<Expr> {
@@ -450,7 +450,7 @@ impl Parser {
         while self.peek().is("+") || self.peek().is("-") {
             let op = self.next().text;
             let r = self.scalar_product()?;
-            l = Binary::new(&op, l, r);
+            l = Binary::expr(&op, l, r);
         }
         Ok(l)
     }
@@ -460,7 +460,7 @@ impl Parser {
         while self.peek().is("*") || self.peek().is("/") {
             let op = self.next().text;
             let r = self.scalar_term()?;
-            l = Binary::new(&op, l, r);
+            l = Binary::expr(&op, l, r);
         }
         Ok(l)
     }
@@ -617,7 +617,10 @@ impl Parser {
             let attrs = self.attribute_list()?;
             for (i, a) in attrs.iter().enumerate() {
                 if a.event() || a.link() {
-                    return Err(error(&t, "metrics cannot group by event or link attributes"));
+                    return Err(error(
+                        &t,
+                        "metrics cannot group by event or link attributes",
+                    ));
                 }
                 if attrs[..i].iter().any(|seen| seen.text == a.text) {
                     return Err(error(
@@ -751,7 +754,11 @@ fn go_regex_error(pattern: &str, message: &str) -> String {
         .iter()
         .find(|line| line.trim_start().starts_with('^') && line.trim().chars().all(|c| c == '^'))
         .and_then(|line| {
-            let start = line.chars().take_while(|c| *c == ' ').count().checked_sub(4)?;
+            let start = line
+                .chars()
+                .take_while(|c| *c == ' ')
+                .count()
+                .checked_sub(4)?;
             let chars: Vec<char> = pattern.chars().collect();
             let end = (start + line.trim().len()).min(chars.len());
             Some((

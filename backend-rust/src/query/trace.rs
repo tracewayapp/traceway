@@ -11,12 +11,15 @@ mod plan;
 mod spans;
 mod value;
 
+#[cfg(test)]
+mod tests;
+
+use crate::query::loki::go_duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use compare::*;
 use eval::*;
 use lex::*;
 use metrics::*;
-use crate::query::loki::go_duration;
 use opentelemetry_proto::tonic::common::v1::{
     AnyValue, InstrumentationScope, KeyValue, any_value::Value as Field,
 };
@@ -32,7 +35,7 @@ use std::time::{Duration, Instant};
 
 pub use ast::*;
 pub use eval::{Bound, Selected};
-pub use metrics::{Label, Metrics, MetricsRequest, MetricsResult, Sample, Series};
+pub use metrics::{Label, Metrics, MetricsRequest, MetricsResult, Sample, Series, validate_range};
 pub use parse::parse;
 pub use plan::*;
 pub use spans::{Span, SpanRow, Trace, TraceBuilder};

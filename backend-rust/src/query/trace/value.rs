@@ -5,6 +5,7 @@ use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Valu
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+#[allow(clippy::enum_variant_names)]
 pub enum Kind {
     #[default]
     Nil,

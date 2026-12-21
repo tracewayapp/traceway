@@ -17,6 +17,7 @@ mod documents;
 mod filters;
 mod fingerprint;
 mod frontend;
+mod go_json;
 mod groups;
 mod ingest;
 mod issues;
@@ -53,12 +54,13 @@ mod telemetry;
 mod tokens;
 
 use axum::{
-    Json, Router,
+    Router,
     extract::{ConnectInfo, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
+use go_json::Json;
 #[cfg(feature = "pgch")]
 use remote::Connection;
 #[cfg(not(feature = "pgch"))]

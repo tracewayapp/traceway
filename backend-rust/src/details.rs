@@ -1,7 +1,7 @@
 use super::*;
 pub mod graph;
 use gobind::Go;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 pub const FILTERS: Go = Go::Rows(
     "SessionAttributeFilter",
@@ -82,10 +82,49 @@ pub struct Search {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Filter {
-    key: String,
-    value: String,
-    exclude: bool,
-    contains: bool,
+    pub key: String,
+    pub value: String,
+    pub exclude: bool,
+    pub contains: bool,
+}
+/// Go's search of the values of `map`, a JSON column or a ClickHouse Map; binds the text once.
+pub fn any_value(map: &str) -> String {
+    if cfg!(feature = "pgch") {
+        format!("arrayExists(v -> positionCaseInsensitiveUTF8(v,?)>0,mapValues({map}))")
+    } else {
+        format!(
+            "EXISTS (SELECT 1 FROM json_each({map}) AS attr WHERE instr(lower({VALUE}),lower(?))>0)"
+        )
+    }
+}
+const VALUE: &str = if cfg!(feature = "duckdb") {
+    "json_extract_string(attr.value,'$')"
+} else {
+    "attr.value"
+};
+impl Filter {
+    pub fn test(&self, map: &str) -> (String, Vec<String>) {
+        let not = if self.exclude { "NOT " } else { "" };
+        let (key, value) = (self.key.clone(), self.value.clone());
+        if cfg!(feature = "pgch") {
+            let value_test = if self.contains {
+                format!("positionCaseInsensitiveUTF8({map}[?],?)>0")
+            } else {
+                format!("{map}[?]=?")
+            };
+            let test = format!("{not}(mapContains({map},?) AND {value_test})");
+            return (test, vec![key.clone(), key, value]);
+        }
+        let value_test = if self.contains {
+            format!("instr(lower({VALUE}),lower(?))>0")
+        } else {
+            format!("{VALUE}=?")
+        };
+        let test = format!(
+            "{not}EXISTS (SELECT 1 FROM json_each({map}) AS attr WHERE attr.key=? AND {value_test})"
+        );
+        (test, vec![key, value])
+    }
 }
 impl Search {
     pub fn times(&self) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
@@ -94,27 +133,33 @@ impl Search {
             self.to_date.ok_or_else(invalid)?,
         ))
     }
-    pub fn matching(&self, row: &Value, keys: &[&str]) -> bool {
-        let term = self.search.to_lowercase();
-        let found = |v: &Value| v.as_str().is_some_and(|s| s.to_lowercase().contains(&term));
-        let attr = &row["attributes"];
-        if !term.is_empty()
-            && !keys.iter().any(|k| found(&row[k]))
-            && !attr.as_object().is_some_and(|a| a.values().any(found))
-        {
-            return false;
-        }
-        self.attribute_filters.iter().all(|f| {
-            f.key.is_empty()
-                || f.exclude
-                    != attr[&f.key].as_str().is_some_and(|v| {
-                        if f.contains {
-                            v.to_lowercase().contains(&f.value.to_lowercase())
-                        } else {
-                            v == f.value
-                        }
-                    })
-        })
+    /// The page of `scope` this asks for and the total, read as Go's list repositories do.
+    pub fn page(
+        &self,
+        db: &telemetry::Connection,
+        scope: &groups::Scope,
+        orders: &[&str],
+        read: impl Fn(&telemetry::Row) -> telemetry::Result<Value>,
+    ) -> Result {
+        let offset = self.pagination.offset()?;
+        let total = scope.count(db, "count(*)")?;
+        let order = orders
+            .iter()
+            .find(|o| **o == self.order_by)
+            .unwrap_or(&"recorded_at");
+        let direction = if self.sort_direction == "asc" {
+            "ASC"
+        } else {
+            "DESC"
+        };
+        let rows = db
+            .prepare(&format!(
+                "SELECT e.* {} ORDER BY e.{order} {direction} LIMIT {} OFFSET {offset}",
+                scope.from, self.pagination.page_size
+            ))?
+            .query_map(telemetry::params_from_iter(scope.args.iter()), |r| read(r))?
+            .collect::<telemetry::Result<Vec<_>>>()?;
+        Ok(json!({"data":go_list(rows),"pagination":self.pagination.response(total)}))
     }
     pub fn paginate(&self, mut data: Vec<Value>, order: &str) -> Result {
         let offset = self.pagination.offset()?;
@@ -178,92 +223,117 @@ fn run(r: &telemetry::Row, task: bool, detail: bool) -> telemetry::Result<Value>
     row["isRoot"] = json!(detail && r.get::<_, bool>("is_root")?);
     Ok(row)
 }
-fn percentile(sorted: &[i64], q: f64) -> f64 {
-    if sorted.is_empty() {
-        return 0.;
-    }
-    let index = q * (sorted.len() - 1) as f64;
-    let low = sorted[index.floor() as usize] as f64;
-    let high = sorted[index.ceil() as usize] as f64;
-    (low + (high - low) * index.fract()) / 1e6
-}
 /// Go's GetEndpointStats and GetTaskStats: every run of the name in the range, whatever the
 /// list's filters; an endpoint that streams reports no durations or Apdex.
-fn stats(rows: &[Value], task: bool, minutes: f64) -> Value {
-    let mut durations = vec![];
-    let mut errors = 0;
-    let mut satisfied = 0.;
-    let mut stream = false;
-    for row in rows {
-        let ns = row["duration"].as_i64().unwrap_or_default();
-        stream |= row["isStream"] == true;
-        durations.push(ns);
-        if row["statusCode"].as_i64().unwrap_or_default() >= 500 {
-            errors += 1
-        } else if ns <= 500_000_000 {
-            satisfied += 1.
-        } else if ns <= 2_000_000_000 {
-            satisfied += 0.5
-        }
-    }
-    durations.sort_unstable();
-    let n = rows.len().max(1) as f64;
-    let quiet = stream && !task;
-    let measure = |v: f64| if quiet { 0. } else { v };
-    let mut out = json!({"count":rows.len(),"avgDuration":measure(durations.iter().map(|n|*n as f64).sum::<f64>()/n/1e6),"medianDuration":measure(percentile(&durations,0.5)),"p95Duration":measure(percentile(&durations,0.95)),"p99Duration":measure(percentile(&durations,0.99)),"throughput":rows.len() as f64/minutes.max(1.)});
-    if !task {
-        out["apdex"] = json!(measure(satisfied / n));
-        out["errorRate"] = json!(errors as f64 * 100. / n);
-        out["isStream"] = json!(stream);
-        crate::go_json::order(
-            &mut out,
-            &[
-                "count",
-                "avgDuration",
-                "medianDuration",
-                "p95Duration",
-                "p99Duration",
-                "apdex",
-                "errorRate",
-                "throughput",
-            ],
-        );
-    }
-    out
-}
-fn chart(rows: Vec<Value>, q: &Search) -> Result {
-    let mut buckets = BTreeMap::<(i64, String), Vec<i64>>::new();
-    let step = if q.interval_minutes <= 0 {
-        300
+fn stats(db: &telemetry::Connection, scope: &groups::Scope, task: bool, minutes: f64) -> Result {
+    let (status, stream) = if task {
+        ("0", "0")
     } else {
-        q.interval_minutes.checked_mul(60).ok_or_else(invalid)?
+        ("e.status_code", "max(e.is_stream)")
     };
-    let mut totals = BTreeMap::<String, f64>::new();
-    for row in rows {
-        let name = row["endpoint"].as_str().unwrap_or_default().to_owned();
-        let t = date(row["recordedAt"].as_str().ok_or_else(invalid)?)?
-            .timestamp()
-            .div_euclid(step)
-            .checked_mul(step)
-            .ok_or_else(invalid)?;
-        let d = row["duration"].as_i64().unwrap_or_default();
-        *totals.entry(name.clone()).or_default() += d as f64;
-        buckets.entry((t, name)).or_default().push(d)
+    let [p50, p95, p99] = [0.5, 0.95, 0.99].map(|q| groups::quantile("e.duration", q));
+    let sql = format!(
+        "SELECT count(*),avg(e.duration),{p50},{p95},{p99},{stream},{},{},{} {}",
+        groups::tally(&format!("{status}>=500")),
+        groups::tally(&format!("e.duration<=500000000 AND {status}<500")),
+        groups::tally(&format!(
+            "e.duration>500000000 AND e.duration<=2000000000 AND {status}<500"
+        )),
+        scope.from
+    );
+    let args = telemetry::params_from_iter(scope.args.iter());
+    let mut v = db.prepare(&sql)?.query_row(args, |r| {
+        (0..9)
+            .map(|i| r.get::<_, Option<f64>>(i).map(Option::unwrap_or_default))
+            .collect::<telemetry::Result<Vec<_>>>()
+    })?;
+    if !groups::QUANTILES {
+        let sql = format!("SELECT 0,'',e.duration {}", scope.from);
+        groups::runs(db, &sql, &scope.args, |_, _, sorted| {
+            for (i, q) in [(2, 0.5), (3, 0.95), (4, 0.99)] {
+                v[i] = groups::percentile(sorted, q)
+            }
+        })?;
     }
-    let mut names = totals.keys().collect::<Vec<_>>();
-    names.sort_by(|a, b| totals[*b].total_cmp(&totals[*a]));
-    let mut series = vec![];
-    for ((t, name), mut durations) in buckets {
-        durations.sort_unstable();
-        let value = match q.metric_type.as_str() {
-            "p50" => percentile(&durations, 0.5),
-            "p95" => percentile(&durations, 0.95),
-            "p99" => percentile(&durations, 0.99),
-            _ => durations.iter().map(|n| *n as f64).sum::<f64>() / 1e6,
+    let (count, stream) = (v[0], v[5] != 0.);
+    let n = count.max(1.);
+    let measure = |v: f64| if stream { 0. } else { v };
+    let ms = |i: usize| measure(v[i] / 1e6);
+    let mut out = json!({"count":count as i64,"avgDuration":ms(1),"medianDuration":ms(2),"p95Duration":ms(3),"p99Duration":ms(4)});
+    if !task {
+        out["apdex"] = json!(measure((v[7] + v[8] * 0.5) / n));
+        out["errorRate"] = json!(v[6] * 100. / n);
+    }
+    out["throughput"] = json!(count / minutes.max(1.));
+    if !task {
+        out["isStream"] = json!(stream)
+    }
+    Ok(out)
+}
+/// Go's GetEndpointStackedChart: the five endpoints highest in the metric and the rest as "Other".
+fn chart(db: &telemetry::Connection, mut scope: groups::Scope, q: &Search) -> Result {
+    scope.and("e.is_stream=0", []);
+    let step = match q.interval_minutes {
+        ..1 => 300,
+        n => n.checked_mul(60).ok_or_else(invalid)?,
+    };
+    let quantile = match q.metric_type.as_str() {
+        "p50" => Some(0.5),
+        "p95" => Some(0.95),
+        "p99" => Some(0.99),
+        _ => None,
+    };
+    let measured = |bucket: &str, name: &str, before: &[String], tail: &str| {
+        let args = [before, &scope.args].concat();
+        let mut points = vec![];
+        if let Some(q) = quantile
+            && !groups::QUANTILES
+        {
+            let sql = format!("SELECT {bucket},{name},e.duration {}", scope.from);
+            groups::runs(db, &sql, &args, |at, name, sorted| {
+                points.push((at, name, groups::percentile(sorted, q) / 1e6))
+            })?;
+            return Ok::<_, Error>(points);
+        }
+        let metric = match quantile {
+            Some(q) => groups::quantile("e.duration", q),
+            None if cfg!(feature = "pgch") => "count(*)*quantile(0.5)(e.duration)".into(),
+            None => "count(*)*avg(e.duration)".into(),
         };
-        series
-            .push(json!({"timestamp":DateTime::from_timestamp(t,0),"endpoint":name,"value":value}))
+        let sql = format!(
+            "SELECT {bucket} AS b,{name} AS c,{metric}/1000000.0 AS v {} GROUP BY b,c {tail}",
+            scope.from
+        );
+        let mut stmt = db.prepare(&sql)?;
+        let mut rows = stmt.query(telemetry::params_from_iter(args.iter()))?;
+        while let Some(r) = rows.next()? {
+            points.push((r.get(0)?, r.get(1)?, r.get(2)?))
+        }
+        Ok(points)
+    };
+    let mut top = measured("0", "e.endpoint", &[], "ORDER BY v DESC LIMIT 5")?;
+    if top.is_empty() {
+        return Ok(json!({"endpoints":[],"series":[]}));
     }
+    top.sort_by(|a, b| b.2.total_cmp(&a.2));
+    top.truncate(5);
+    let mut names = top.into_iter().map(|(_, name, _)| name).collect::<Vec<_>>();
+    let category = format!(
+        "CASE {}ELSE 'Other' END",
+        "WHEN e.endpoint=? THEN ? ".repeat(names.len())
+    );
+    let before = names
+        .iter()
+        .flat_map(|n| [n.clone(), n.clone()])
+        .collect::<Vec<_>>();
+    let points = measured(&telemetry::bucket(step), &category, &before, "ORDER BY b,c")?;
+    if !names.iter().any(|n| n == "Other") && points.iter().any(|(_, name, _)| name == "Other") {
+        names.push("Other".into())
+    }
+    let series = points
+        .into_iter()
+        .map(|(t, name, value)| json!({"timestamp":DateTime::from_timestamp(t,0),"endpoint":name,"value":value}))
+        .collect::<Vec<_>>();
     Ok(json!({"endpoints":names,"series":series}))
 }
 pub fn handle(app: &App, c: &Call, p: &str) -> Result {
@@ -310,7 +380,6 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         drop(failing);
         return detail(&db, row, task, true);
     }
-    let field = if task { "taskName" } else { "endpoint" };
     let name = gobind::unescape(get(&c.query, key));
     if tail == key && name.is_empty() {
         return Err(err(400, &format!("{key} is required")));
@@ -341,90 +410,56 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         (_, true) => "loading task instances",
         _ => "loading endpoint instances",
     });
-    let mut stmt=db.prepare(&format!("SELECT * FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at DESC"))?;
-    let mut rows = stmt.query(telemetry::params![p, stamp(from), stamp(to)])?;
-    let mut data = vec![];
-    let mut every = vec![];
-    while let Some(r) = rows.next()? {
-        let mut item = run(r, task, true)?;
-        if tail == key && item[field] == name.as_str() {
-            every.push(item.clone());
-        }
-        // FindAll pages every run in the range: no search, filter or root choice applies.
-        let listing = tail.is_empty();
-        let root = item["isRoot"] == true;
-        if !listing
-            && ((tail == key && item[field] != name.as_str())
-                || (q.root_filter == "root" && !root)
-                || (q.root_filter == "non_root" && root)
-                || (!q.method_filter.is_empty()
-                    && !item[field]
-                        .as_str()
-                        .unwrap_or_default()
-                        .starts_with(&format!("{} ", q.method_filter.to_uppercase()))))
-        {
-            continue;
-        }
-        if !listing
-            && !q.matching(
-                &item,
-                if tail == key {
-                    &[]
-                } else {
-                    std::slice::from_ref(&field)
-                },
-            )
-        {
-            continue;
-        }
-        if tail == "chart" && item["isStream"] == true {
-            continue;
-        }
-        if !cfg!(feature = "pgch") {
-            item["isRoot"] = json!(false);
-            if !task {
-                item["isStream"] = json!(false)
-            }
-        }
-        data.push(item);
-    }
-    drop(rows);
-    drop(stmt);
+    let mut scope = groups::Scope::new(table, p, from, to);
+    let column = if task { "e.task_name" } else { "e.endpoint" };
     if tail == "chart" {
-        let result = chart(data, &q);
-        drop(loading);
-        return result;
+        scope.filter(column, &q.search, &q.root_filter, &q.method_filter);
+        return chart(&db, scope, &q);
     }
-    drop(loading);
-    let summary = (tail == key).then(|| {
-        monitoring::spanned(
-            if task {
-                "loading task stats"
-            } else {
-                "loading endpoint stats"
-            },
-            &[],
-            || stats(&every, task, (to - from).num_milliseconds() as f64 / 60000.),
-        )
-    });
-    let order = if tail.is_empty() {
-        q.sort_direction = "desc".into();
-        match q.order_by.as_str() {
-            "status_code" if !task => "statusCode",
-            "body_size" if !task => "bodySize",
-            "duration" => "duration",
-            _ => "recordedAt",
+    let summary = if tail == key {
+        scope.and(&format!("{column}=?"), [name]);
+        let all = groups::Scope {
+            from: scope.from.clone(),
+            args: scope.args.clone(),
+        };
+        let map = if cfg!(feature = "pgch") {
+            "JSONExtract(e.attributes,'Map(String, String)')"
+        } else {
+            "e.attributes"
+        };
+        let search = q.search.trim();
+        if !search.is_empty() {
+            scope.and(&any_value(map), [search.into()])
         }
+        for (test, args) in q
+            .attribute_filters
+            .iter()
+            .filter(|f| !f.key.is_empty())
+            .map(|f| f.test(map))
+        {
+            scope.and(&test, args)
+        }
+        Some(all)
     } else {
-        match q.order_by.as_str() {
-            "statusCode" if !task => "statusCode",
-            "duration" => "duration",
-            _ => "recordedAt",
-        }
+        // FindAll lists every run in the range, newest or largest first, whatever else is asked.
+        q.sort_direction.clear();
+        None
     };
-    let mut result = q.paginate(data, order)?;
-    if let Some(summary) = summary {
-        result["stats"] = summary;
+    let orders: &[&str] = if task {
+        &["duration"]
+    } else {
+        &["duration", "status_code", "body_size"]
+    };
+    let mut result = q.page(&db, &scope, orders, |r| run(r, task, false))?;
+    drop(loading);
+    if let Some(all) = summary {
+        let name = if task {
+            "loading task stats"
+        } else {
+            "loading endpoint stats"
+        };
+        let minutes = (to - from).num_milliseconds() as f64 / 60000.;
+        result["stats"] = monitoring::spanned(name, &[], || stats(&db, &all, task, minutes))?;
         crate::go_json::order(&mut result, &["data", "stats"]);
     }
     Ok(result)
@@ -640,18 +675,8 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
         // A service between promoted spans may have no promoted entities of its own.
         let from = stamp(first - chrono::Duration::hours(24));
         let to = stamp(first + chrono::Duration::hours(24));
-        let sql = spans::winning(scope);
-        let mut stmt = db.prepare(&format!(
-            "SELECT span_id,parent_span_id FROM {sql} ORDER BY recorded_at,span_id LIMIT 20000"
-        ))?;
         for (project, _) in &projects {
-            let mut rows = stmt.query(telemetry::params![project, trace, from, to])?;
-            while let Some(r) = rows.next()? {
-                let parent: String = r.get(1)?;
-                if !parent.is_empty() {
-                    parents.insert(r.get(0)?, parent);
-                }
-            }
+            parents.extend(graph::parents(&db, [project, &trace, &from, &to])?);
         }
     }
     let ids = nodes

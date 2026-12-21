@@ -23,32 +23,76 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
     if let Some(message) = refused_shape(raw, hex_ids) {
         return Err(err(400, &message));
     }
-    crate::go_json::from_slice(data)
-        .or_else(|e| {
-            if e.is_eof() {
-                return Err(e);
+    let snake = snake_keys(data);
+    let loose = || {
+        // protojson skips a number past the f64 range in a field it does not know.
+        let finite = crate::gobind::finite(data);
+        crate::go_json::from_slice(finite.as_deref().unwrap_or(data)).map(|mut doc: Value| {
+            if snake {
+                camel_keys(&mut doc)
             }
-            // protojson skips a number past the f64 range in a field it does not know.
-            let finite = crate::gobind::finite(data);
-            let mut doc: Value =
-                crate::go_json::from_slice(finite.as_deref().unwrap_or(data)).map_err(|_| e)?;
             enum_numbers(&mut doc);
             serde_json::from_value(doc)
         })
-        .map_err(|e| {
+    };
+    let read = if snake {
+        loose().and_then(|read| read)
+    } else {
+        crate::go_json::from_slice(data).or_else(|e| {
             if e.is_eof() {
-                err(
-                    400,
-                    if hex_ids {
-                        "failed to decode OTLP JSON: unexpected end of JSON input"
-                    } else {
-                        "failed to unmarshal JSON: proto: unexpected EOF"
-                    },
-                )
-            } else {
-                shape::<T>(data, hex_ids)
+                return Err(e);
             }
+            loose().unwrap_or(Err(e))
         })
+    };
+    read.map_err(|e| {
+        if e.is_eof() {
+            err(
+                400,
+                if hex_ids {
+                    "failed to decode OTLP JSON: unexpected end of JSON input"
+                } else {
+                    "failed to unmarshal JSON: proto: unexpected EOF"
+                },
+            )
+        } else {
+            shape::<T>(data, hex_ids)
+        }
+    })
+}
+/// protojson takes a field by its JSON name or by its name in the .proto file, such as `resource_spans`.
+fn snake_keys(data: &[u8]) -> bool {
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    let mut rest = data;
+    while let Some(i) = rest.iter().position(|b| *b == b'_') {
+        rest = &rest[i..];
+        rest = &rest[rest.iter().take_while(|b| word(b)).count()..];
+        if let Some(after) = rest.strip_prefix(b"\"")
+            && after.trim_ascii_start().starts_with(b":")
+        {
+            return true;
+        }
+    }
+    false
+}
+fn camel_keys(v: &mut Value) {
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(camel_keys),
+        Value::Object(map) => {
+            for (key, mut value) in std::mem::take(map) {
+                camel_keys(&mut value);
+                let mut words = key.split('_');
+                let mut name = words.next().unwrap_or_default().to_owned();
+                for word in words {
+                    let (first, tail) = word.split_at_checked(1).unwrap_or((word, ""));
+                    name += &first.to_ascii_uppercase();
+                    name += tail
+                }
+                map.insert(name, value);
+            }
+        }
+        _ => {}
+    }
 }
 /// What Go answers for a body that is JSON but no OTLP object: the traces and logs paths read it
 /// into a map first, and protojson refuses invalid UTF-8 and unpaired surrogates in any string.

@@ -12,6 +12,7 @@ import tempfile
 import time
 import sys
 import re
+import urllib.request
 
 import branch_log  # noqa: F401
 
@@ -44,6 +45,15 @@ def logs(n):
     return dict(resourceLogs=[dict(resource=dict(attributes=[
         dict(key="service.name", value=dict(stringValue="orders"))]),
         scopeLogs=[dict(scope=dict(name="checkout"), logRecords=rows)])])
+
+
+def clickhouse(sql):
+    """Runs a statement on the case's own ClickHouse."""
+    settings = json.loads(os.environ["TEST_DATABASES"])
+    request = urllib.request.Request(settings["CLICKHOUSE_HTTP_URL"] + "/?database=" + settings["CLICKHOUSE_DATABASE"],
+        sql.encode(), {"X-ClickHouse-User": settings["CLICKHOUSE_USERNAME"], "X-ClickHouse-Key": settings["CLICKHOUSE_PASSWORD"]})
+    with urllib.request.urlopen(request) as answer:
+        return answer.read().decode()
 
 
 class Client:

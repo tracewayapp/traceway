@@ -774,8 +774,16 @@ fn attach(app: &App, p: &str, item: &Value, response: &mut Value) {
     if let Some(session) = item.get("sessionId") {
         response["sessionId"] = session.clone()
     }
-    if let Ok(Some(entity)) = owner(app, p, item) {
-        response["relatedEntity"] = entity
+    match owner(app, p, item) {
+        Ok(Some(entity)) => response["relatedEntity"] = entity,
+        Ok(None) => {}
+        Err(e) => monitoring::capture_error(
+            &format!(
+                "failed to find the related entity of exception {}",
+                item["id"].as_str().unwrap_or_default()
+            ),
+            &e.1,
+        ),
     }
     if let Some(id) = item["id"].as_str()
         && let Ok(Some(clip)) = sessions::clip(app, p, id)
@@ -796,38 +804,25 @@ pub(crate) fn owner(app: &App, p: &str, item: &Value) -> Result<Option<Value>> {
     let lookback = chrono::Duration::hours(24);
     let from = stamp(at.checked_sub_signed(lookback).ok_or_else(invalid)?);
     let to = stamp(at.checked_add_signed(lookback).ok_or_else(invalid)?);
-    let window =
-        "WHERE project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at";
     let mut owners = HashMap::new();
+    // The last of several on one span owns it, so an endpoint comes before a task and an AI trace.
     for (kind, table, name, status) in [
-        ("endpoint", "endpoints_v2", "endpoint", "status_code"),
-        ("task", "tasks_v2", "task_name", "0"),
         ("ai_trace", "ai_traces_v2", "trace_name", "0"),
+        ("task", "tasks_v2", "task_name", "0"),
+        ("endpoint", "endpoints_v2", "endpoint", "status_code"),
     ] {
-        let mut stmt = db.prepare(&format!(
-            "SELECT span_id,id,{name},duration,recorded_at,{status} FROM {table} {window}"
-        ))?;
+        let mut stmt = db.prepare(&format!("SELECT span_id,id,{name},duration,recorded_at,{status} FROM {table}
+            WHERE project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ? ORDER BY {table}.recorded_at"))?;
         let mut rows = stmt.query(telemetry::params![p, trace, from, to])?;
         while let Some(r) = rows.next()? {
-            let key: String = r.get(0)?;
             let info = json!({"traceType":kind,"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"statusCode":r.get::<_,i64>(5)?,"duration":r.get::<_,i64>(3)?,"recordedAt":display_date(r.get(4)?),"traceId":trace});
-            if key == span {
-                return Ok(Some(info));
-            }
-            owners.entry(key).or_insert(info);
+            owners.insert(r.get::<_, String>(0)?, info);
         }
     }
-    if owners.is_empty() {
-        return Ok(None);
+    if owners.is_empty() || owners.contains_key(span) {
+        return Ok(owners.remove(span));
     }
-    let mut stmt = db.prepare(&format!(
-        "SELECT span_id,parent_span_id FROM spans_v2 {window}"
-    ))?;
-    let mut parents = stmt
-        .query_map(telemetry::params![p, trace, from, to], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<telemetry::Result<HashMap<_, _>>>()?;
+    let mut parents = details::graph::parents(&db, [p, trace, &from, &to])?;
     let mut current = span.to_owned();
     for _ in 0..10_000 {
         let Some(next) = parents.remove(&current) else {

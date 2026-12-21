@@ -81,37 +81,46 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
             "readPoolInUse":in_use,"readPoolWaitCount":waits,"readPoolWaitMs":wait_ms});
     }
     if let Ok(db) = app.read() {
-        let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).ok();
-        data["outbox"] = json!({"pending":count("SELECT count(*) FROM notification_outbox WHERE status='pending'"),"sending":count("SELECT count(*) FROM notification_outbox WHERE status='sending'"),"failedRows":count("SELECT count(*) FROM notification_outbox WHERE status='failed'")});
-        let due = db
-            .query_row(
-                "SELECT MIN(next_attempt_at) FROM notification_outbox WHERE status='pending'",
-                [],
-                |r| r.get::<_, Option<String>>(0),
+        let number = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0));
+        let age = |sql: &str| -> rusqlite::Result<i64> {
+            let first = db.query_row(sql, [], |r| r.get::<_, Option<String>>(0))?;
+            let first = first.and_then(|s| date(&display_date(s)).ok());
+            Ok(first.map_or(0, |t| (Utc::now() - t).num_seconds().max(0)))
+        };
+        let total = |n: &AtomicU64| n.load(Ordering::Relaxed);
+        let outbox = || -> rusqlite::Result<Value> {
+            rusqlite::Result::Ok(
+                json!({"pending":number("SELECT count(*) FROM notification_outbox WHERE status='pending'")?,
+                "sending":number("SELECT count(*) FROM notification_outbox WHERE status='sending'")?,
+                "oldestPendingAgeSec":age("SELECT MIN(next_attempt_at) FROM notification_outbox WHERE status='pending'")?,
+                "failedRows":number("SELECT count(*) FROM notification_outbox WHERE status='failed'")?,
+                "sentTotal":total(&app.health.sent),"terminalFailuresTotal":total(&app.health.terminal)}),
             )
-            .ok()
-            .flatten()
-            .and_then(|s| date(&display_date(s)).ok());
-        data["outbox"]["oldestPendingAgeSec"] =
-            json!(due.map_or(0, |t| (Utc::now() - t).num_seconds().max(0)));
-        data["outbox"]["sentTotal"] = json!(app.health.sent.load(Ordering::Relaxed));
-        data["outbox"]["terminalFailuresTotal"] =
-            json!(app.health.terminal.load(Ordering::Relaxed));
-        let online = db.query_row(
-            "SELECT count(*) FROM synthetic_runners WHERE last_seen_at>=?",
-            [stamp(Utc::now() - chrono::Duration::minutes(2))],
-            |r| r.get::<_, i64>(0),
-        )?;
-        let scheduled = db.query_row(
-            "SELECT MIN(scheduled_for) FROM check_runs WHERE status='queued'",
-            [],
-            |r| r.get::<_, Option<String>>(0),
-        )?;
-        let age = scheduled
-            .and_then(|s| date(&display_date(s)).ok())
-            .map_or(0, |t| (Utc::now() - t).num_seconds().max(0));
-        data["synthetics"] = json!({"runnersOnline":online,"oldestQueuedAgeSec":age,
-            "executedTotal":app.health.executed.load(Ordering::Relaxed),"missedTotal":app.health.missed.load(Ordering::Relaxed),"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_|"off".into()),"queuedRuns":count("SELECT count(*) FROM check_runs WHERE status='queued'"),"claimedRuns":count("SELECT count(*) FROM check_runs WHERE status='claimed'"),"checksDown":count("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")});
+        };
+        let synthetics = || -> rusqlite::Result<Value> {
+            let seen = stamp(Utc::now() - chrono::Duration::minutes(2));
+            let online = "SELECT count(*) FROM synthetic_runners WHERE last_seen_at>=?";
+            rusqlite::Result::Ok(
+                json!({"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_| "off".into()),
+                "queuedRuns":number("SELECT count(*) FROM check_runs WHERE status='queued'")?,
+                "claimedRuns":number("SELECT count(*) FROM check_runs WHERE status='claimed'")?,
+                "oldestQueuedAgeSec":age("SELECT MIN(scheduled_for) FROM check_runs WHERE status='queued'")?,
+                "checksDown":number("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")?,
+                "runnersOnline":db.query_row(online, [seen], |r| r.get::<_, i64>(0))?,
+                "executedTotal":total(&app.health.executed),"missedTotal":total(&app.health.missed)}),
+            )
+        };
+        // Best effort, as in Go: a section that cannot be read is left out of the answer.
+        for (name, section) in [("outbox", outbox()), ("synthetics", synthetics())] {
+            match section {
+                Ok(section) => data[name] = section,
+                Err(e) => monitoring::capture_error(
+                    &format!("failed to load {name} health"),
+                    &e.to_string(),
+                ),
+            }
+        }
+        let count = |sql: &str| number(sql).ok();
         data["slo"] = json!({"freshness":{"enabled":count("SELECT count(*) FROM slos WHERE enabled=true"),"backfillPending":count("SELECT count(*) FROM slos WHERE enabled=true AND history_from IS NULL")}});
         let now = Utc::now();
         let (mut stale, mut max_staleness) = (0, 0f64);
@@ -253,14 +262,9 @@ pub fn home(app: &App, p: &str) -> Result {
     }
     drop(failing);
     let _failing = monitoring::error_context("error loading worst endpoints");
-    let mut endpoints = monitoring::spanned("loading worst endpoints", &[], || {
-        groups::grouped(app, false, body.as_bytes(), p, false)
-    })?["data"]
-        .take();
-    for item in endpoints.as_array_mut().into_iter().flatten() {
-        item["hasRoot"] = json!(false);
-        item["hasNonRoot"] = json!(false)
-    }
+    let endpoints = monitoring::spanned("loading worst endpoints", &[], || {
+        groups::worst(app, p, from, to)
+    })?;
     let mut has_data = recent.as_array().is_some_and(|r| !r.is_empty()) || !endpoints.is_null();
     if !has_data {
         let _checking = monitoring::span("checking project data");
@@ -622,7 +626,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         if members::role(&db, org, user)?.is_none() {
             return Err(err(403, "Access denied"));
         }
-        db.prepare("SELECT p.id,p.name,(SELECT d.id FROM dashboards d JOIN project_dashboards a ON d.id=a.dashboard_id WHERE a.project_id=p.id ORDER BY CASE WHEN d.template_key='traceway-otel-agent' THEN 0 ELSE 1 END,a.position LIMIT 1) FROM projects p WHERE p.organization_id=? ORDER BY p.name")?.query_map([org],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?
+        db.prepare("SELECT p.id,p.name,(SELECT d.id FROM dashboards d JOIN project_dashboards a ON d.id=a.dashboard_id WHERE a.project_id=p.id AND d.template_key='traceway-otel-agent' ORDER BY a.position,d.id LIMIT 1) FROM projects p WHERE p.organization_id=? ORDER BY p.name")?.query_map([org],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?
     };
     let mut partial = false;
     let mut data = vec![];
@@ -644,6 +648,9 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                 }
             }
         }
+        data.sort_by_cached_key(|s: &Value| {
+            std::cmp::Reverse(date(field(s, "lastReportedAt")).ok())
+        });
         return Ok(json!({"partial":partial,"refreshedAt":now,"servers":data}));
     }
     use monitor::paging::{instant, string, zero};
@@ -654,9 +661,17 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     let from = instant(&input, "fromDate")?.unwrap_or_else(zero);
     let to = instant(&input, "toDate")?.unwrap_or_else(zero);
     let mut req = json!({"fromDate":stamp(from),"toDate":stamp(to)});
-    for key in ["orderBy", "search", "searchType"] {
+    for key in ["search", "searchType"] {
         req[key] = json!(string(&input, key)?);
     }
+    let order = string(&input, "orderBy")?;
+    let (key, order) = match order.trim_end_matches("_asc") {
+        "first_seen" => ("firstSeen", order),
+        "last_seen" => ("lastSeen", order),
+        "count" => ("count", order),
+        _ => ("lastSeen", "last_seen"),
+    };
+    req["orderBy"] = json!(order);
     let page: groups::Page =
         serde_json::from_value(input["pagination"].clone()).map_err(|_| invalid())?;
     let offset = page.offset()?;
@@ -694,24 +709,12 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             }
         }
     }
-    let order = field(&req, "orderBy");
-    data.sort_by(|a, b| {
-        let key = match order.trim_end_matches("_asc") {
-            "first_seen" => "firstSeen",
-            "last_seen" => "lastSeen",
-            _ => "count",
-        };
-        let cmp = if key == "count" {
-            a[key].as_u64().cmp(&b[key].as_u64())
-        } else {
-            field(a, key).cmp(field(b, key))
-        };
-        let cmp = if order.ends_with("_asc") {
-            cmp
-        } else {
-            cmp.reverse()
-        };
-        cmp.then_with(|| field(a, "exceptionHash").cmp(field(b, "exceptionHash")))
+    data.sort_by_cached_key(|v| {
+        let seen = date(field(v, key)).map_or(0, |t| t.timestamp_micros());
+        let rank = v[key].as_i64().unwrap_or(seen);
+        let rank = if order.ends_with("_asc") { rank } else { -rank };
+        let tie = ["exceptionHash", "projectId"].map(|k| field(v, k).to_owned());
+        (rank, tie)
     });
     let mut data: Vec<Value> = data.into_iter().skip(offset).take(page.page_size).collect();
     // Go reads the trends of the page's issues only, a project at a time.
@@ -772,11 +775,34 @@ const HOST_FIELDS: [(&str, &str); 9] = [
     ("k8sClusterName", "k8s.cluster.name"),
     ("k8sNodeName", "k8s.node.name"),
 ];
+/// The latest report of a CPU metric: what lists a server, dates it and describes its host.
+type Report = Option<(String, Value)>;
 #[derive(Default)]
 struct Host {
-    last: i64,
-    meta: Query,
-    points: BTreeMap<String, Points>,
+    otel: Report,
+    sdk: Report,
+    points: BTreeMap<&'static str, Points>,
+    // The last value of each minute of `system.network.io`, a counter per direction and device.
+    network: BTreeMap<(String, String), BTreeMap<i64, f64>>,
+}
+impl Host {
+    fn last(&self, key: &str) -> Option<f64> {
+        let (_, value) = self.points.get(key)?.last_key_value()?;
+        Some(value.get())
+    }
+    fn rate(&self, direction: &str) -> Option<f64> {
+        let devices = self.network.iter().filter(|((d, _), _)| d == direction);
+        let rates = devices.filter_map(|(_, minutes)| {
+            let mut latest = minutes.iter().rev();
+            let ((b, x), (a, y)) = (latest.next()?, latest.next()?);
+            Some((x - y).max(0.) / (60 * (b - a)) as f64)
+        });
+        rates.reduce(|a, b| a + b)
+    }
+}
+/// A fraction, or what some collectors already send as a percentage.
+fn percent(v: f64) -> f64 {
+    (if v <= 1. { v * 100. } else { v }).clamp(0., 100.)
 }
 fn servers(
     app: &App,
@@ -786,7 +812,7 @@ fn servers(
     now: DateTime<Utc>,
 ) -> Result<Vec<Value>> {
     let db = app.store()?;
-    let mut stmt=db.prepare(&format!("SELECT {},name,tags,value FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND name IN ('cpu.used_pcnt','mem.total','mem.used','system.cpu.utilization','system.memory.utilization','system.filesystem.utilization','system.network.io') ORDER BY recorded_at",telemetry::epoch("recorded_at")))?;
+    let mut stmt=db.prepare(&format!("SELECT {},name,tags,value,recorded_at FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND name IN ('cpu.used_pcnt','mem.total','mem.used','system.cpu.utilization','system.memory.utilization','system.filesystem.utilization','system.network.io') ORDER BY metric_points.recorded_at",telemetry::epoch("recorded_at")))?;
     let mut rows = stmt.query(bind![
         p,
         stamp(now - chrono::Duration::minutes(30)),
@@ -800,69 +826,81 @@ fn servers(
             continue;
         }
         let t = row.get::<_, i64>(0)?;
-        let mut v = row.get::<_, f64>(3)?;
-        let key = row.get::<_, String>(1)?;
-        let key = match key.as_str() {
-            "system.cpu.utilization" if tags["state"] == "idle" => {
-                v = (1. - v) * 100.;
+        let v = row.get::<_, f64>(3)?;
+        let host = hosts.entry(server.into()).or_default();
+        let key = match row.get::<_, String>(1)?.as_str() {
+            "system.cpu.utilization" => {
+                let idle = tags["state"] == "idle";
+                host.otel = Some((display_date(row.get(4)?), tags));
+                if !idle {
+                    continue;
+                }
+                "idle"
+            }
+            "cpu.used_pcnt" => {
+                host.sdk = Some((display_date(row.get(4)?), tags));
                 "cpu"
             }
-            "system.memory.utilization" if tags["state"] == "used" => {
-                v *= 100.;
-                "memory"
+            "system.memory.utilization" if tags["state"] == "used" => "memory",
+            "system.filesystem.utilization" if tags["mode"] == "rw" => "rw",
+            "system.filesystem.utilization" => "fs",
+            // The current minute is not over: its last value is not known yet.
+            "system.network.io" if t / 60 < now.timestamp() / 60 => {
+                let series = ["direction", "device"].map(|k| field(&tags, k).to_owned());
+                let minutes = host.network.entry(series.into()).or_default();
+                minutes.insert(t / 60, v);
+                continue;
             }
-            "system.filesystem.utilization" => {
-                v *= 100.;
-                if tags["mode"] == "rw" { "rw" } else { "fs" }
-            }
-            "system.network.io" => {
-                if tags["direction"] == "receive" {
-                    "rx"
-                } else {
-                    "tx"
-                }
-            }
-            "cpu.used_pcnt" | "mem.total" | "mem.used" => &key,
+            "mem.total" => "mem.total",
+            "mem.used" => "mem.used",
             _ => continue,
         };
-        let host = hosts.entry(server.into()).or_default();
-        host.last = t;
-        for (field_name, label) in HOST_FIELDS {
-            if !field(&tags, label).is_empty() || !host.meta.contains_key(field_name) {
-                host.meta
-                    .insert(field_name.into(), field(&tags, label).into());
-            }
-        }
-        let points = host.points.entry(key.into()).or_default();
-        let slot = if matches!(key, "rx" | "tx") {
-            t
-        } else {
-            t.div_euclid(60) * 60
-        };
-        let avg = points.entry(slot).or_default();
+        let points = host.points.entry(key).or_default();
+        let avg = points.entry(t.div_euclid(120) * 120).or_default();
         if matches!(key, "rw" | "fs") {
-            avg.0 = avg.0.max(v);
-            avg.1 = 1
+            *avg = Average(if avg.1 == 0 { v } else { avg.0.max(v) }, 1)
         } else {
             avg.add(v, 1)
         }
     }
     let mut result = vec![];
     for (server, h) in hosts {
-        let last = |k: &str| h.points.get(k)?.last_key_value().map(|(_, x)| x.get());
-        let rate = |k: &str| {
-            let mut items = h.points.get(k)?.iter().rev();
-            let (b, x) = items.next()?;
-            let (a, y) = items.next()?;
-            Some((x.0 - y.0).max(0.) / (b - a) as f64)
+        let otel = h.otel.is_some();
+        let Some((mut seen, tags)) = h.otel.clone().or_else(|| h.sdk.clone()) else {
+            continue;
         };
-        let otel = last("cpu").is_some() || last("memory").is_some();
-        let cpu = if otel { "cpu" } else { "cpu.used_pcnt" };
-        let mem = last("memory")
-            .or_else(|| Some(100. * last("mem.used")? / last("mem.total").filter(|n| *n > 0.)?));
-        let mut item = json!({"serverName":server,"projectId":p,"projectName":name,"cpuPct":last(cpu),"memoryPct":mem,"diskPct":last("rw").or_else(||last("fs")),"networkRxBps":rate("rx"),"networkTxBps":rate("tx"),"lastReportedAt":time(h.last),"trend":h.points.get(cpu).map(trend).unwrap_or_default(),"telemetrySource":if otel{"otel"}else{"sdk"},"dashboardId":dashboard});
-        for (k, _) in HOST_FIELDS {
-            item[k] = json!(h.meta.get(k).map_or("", String::as_str))
+        let mut item = json!({"serverName":server,"projectId":p,"projectName":name,"cpuPct":null,"memoryPct":null,"diskPct":null,
+            "networkRxBps":null,"networkTxBps":null,"lastReportedAt":null,"trend":[],"telemetrySource":if otel{"otel"}else{"sdk"},"dashboardId":dashboard});
+        if otel {
+            let mut idle = h.points.get("idle").cloned().unwrap_or_default();
+            for v in idle.values_mut() {
+                *v = Average(100. - percent(v.get()), 1)
+            }
+            item["cpuPct"] = json!(idle.last_key_value().map(|(_, v)| v.get()));
+            item["trend"] = json!(trend(&idle));
+            item["memoryPct"] = json!(h.last("memory").map(percent));
+            item["diskPct"] = json!(h.last("rw").or_else(|| h.last("fs")).map(percent));
+            item["networkRxBps"] = json!(h.rate("receive"));
+            item["networkTxBps"] = json!(h.rate("transmit"));
+        }
+        if let Some((at, _)) = &h.sdk {
+            if date(at)? > date(&seen)? {
+                seen = at.clone()
+            }
+            if item["cpuPct"].is_null() {
+                item["trend"] = json!(h.points.get("cpu").map(trend));
+                item["cpuPct"] = json!(h.last("cpu").map(|v| v.clamp(0., 100.)));
+            }
+            let total = h.last("mem.total").filter(|n| *n > 0.);
+            if item["memoryPct"].is_null()
+                && let Some((used, total)) = h.last("mem.used").zip(total)
+            {
+                item["memoryPct"] = json!((used / total * 100.).clamp(0., 100.))
+            }
+        }
+        item["lastReportedAt"] = json!(seen);
+        for (k, label) in HOST_FIELDS {
+            item[k] = json!(field(&tags, label))
         }
         result.push(item)
     }

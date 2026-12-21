@@ -2,12 +2,15 @@ import gzip
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import tempfile
 import unittest
 import uuid
 
+from profiles import otlp
 from server import AT, PAGE, REGISTRATION, TRACE, WINDOW, fresh, iso, logs, metrics, serve
+from traces import batch
 
 
 class Contract(unittest.TestCase):
@@ -81,6 +84,12 @@ class Contract(unittest.TestCase):
         self.call("DELETE", path, scoped=True)
         self.call("DELETE", path, scoped=True, status=404)
         self.assertEqual(self.call("GET", "saved-filters?page=logs", scoped=True), {"data": []})
+        # Names are compared under Unicode simple case folding, where a final sigma is a sigma.
+        create("ΟΔΟΣ", "search=a", 201)
+        create("οδος", "search=a")
+        create("οδοσ", "search=a")
+        create("Straße", "search=a", 201)
+        create("STRASSE", "search=a", 201)
 
     def test_otlp(self):
         self.c.register()
@@ -100,6 +109,28 @@ class Contract(unittest.TestCase):
         row, = self.c.query()["data"]
         self.assertEqual(row["logAttributes"], {"region": "South", "ms": "0", "event.name": "purchase"})
         self.assertEqual((row["traceId"], row["timestamp"], row["severityText"]), (TRACE, iso(AT), "WARNING"))
+
+    def test_field_names(self):
+        """protojson takes a field by its JSON name or by its name in the .proto file."""
+        def snake(value):
+            if isinstance(value, list):
+                return [snake(v) for v in value]
+            if not isinstance(value, dict):
+                return value
+            return {re.sub("[A-Z]", lambda m: "_"+m[0].lower(), k): snake(v) for k, v in value.items()}
+        self.c.register()
+        for signal, body in [("v1/logs", logs(2)), ("v1/traces", batch()), ("v1/metrics", metrics()), ("v1development/profiles", otlp())]:
+            self.assertNotEqual(snake(body), body)
+            self.call("POST", "otel/"+signal, snake(body), token=self.c.ingest)
+        rows = self.c.query()["data"]
+        self.assertEqual([(r["body"], r["traceId"], r["logAttributes"]) for r in rows],
+                         [("Order 1", TRACE, dict(region="South", ms="1")), ("Order 0", TRACE, dict(region="South", ms="0"))])
+        trace = self.call("GET", f"spans/traces/{TRACE}?at={iso(AT)}", scoped=True)
+        self.assertEqual([s["name"] for s in trace["spans"]], ["request", "SELECT", "nested", "job"])
+        names = self.call("GET", f"metrics/discover?from={iso(AT-60)}&to={iso(AT+180)}", scoped=True)["metrics"]
+        self.assertEqual([m["name"] for m in names], ["temp"])
+        profile, = self.call("POST", "profiles/grouped", {**WINDOW, **PAGE}, scoped=True)["data"]
+        self.assertEqual((profile["serviceName"], profile["type"], profile["totalValue"]), ("shop", "goroutines", 8))
 
     def test_log_query(self):
         self.c.register()

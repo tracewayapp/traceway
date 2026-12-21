@@ -340,6 +340,18 @@ impl Store {
         self.batches.take();
         self.partitions.take();
     }
+    /// Writes one table's rows ahead of the others, which a failure then leaves unwritten.
+    pub fn flush_table(&self, table: &str) -> Result<()> {
+        let insert = format!("INSERT INTO {table}(");
+        let mut batches = self.batches.borrow_mut();
+        let rows = batches
+            .iter_mut()
+            .flat_map(|b| b.extract_if(.., |sql, _| sql.starts_with(&insert)));
+        let rows = rows.collect::<Vec<_>>();
+        drop(batches);
+        rows.into_iter()
+            .try_for_each(|(sql, rows)| self.send(&sql, rows).map(drop))
+    }
     pub fn flush(&self) -> Result<()> {
         self.partitions.take();
         let mut batches = self.batches.take().unwrap_or_default().into_iter();

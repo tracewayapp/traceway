@@ -69,22 +69,22 @@ impl Matcher {
     fn scan(&self, input: &str, output: &str) -> String {
         let mut found = BTreeSet::new();
         for value in [input, output] {
+            if found.len() >= 20 {
+                break;
+            }
             let tokens = words(&value[..value.floor_char_boundary(value.len().min(256 * 1024))]);
             for (i, key) in tokens.iter().enumerate() {
+                if found.len() >= 20 {
+                    break;
+                }
                 if let Some(phrases) = self.0.get(key) {
                     for phrase in phrases {
                         if phrase.split(' ').zip(&tokens[i..]).all(|(a, b)| a == b)
                             && phrase.split(' ').count() <= tokens.len() - i
                         {
                             found.insert(phrase.as_str());
-                            if found.len() == 20 {
-                                break;
-                            }
                         }
                     }
-                }
-                if found.len() >= 20 {
-                    break;
                 }
             }
         }
@@ -421,20 +421,40 @@ const STANDARD: &[&str] = &[
     "span.output",
     "user.id",
 ];
+/// The prompt and completion of a call and the object they go to.
+pub type Payload = (String, String);
+/// Go's upload goroutine: the rows are stored already, so a slow or failing store costs nobody else.
+pub fn upload(payloads: Vec<Payload>) {
+    if payloads.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for (key, content) in payloads {
+            if let Err(e) = storage::write(&key, content.as_bytes()) {
+                monitoring::capture(format!(
+                    "failed to write AI trace conversation (key={key}): {e:#}"
+                ))
+            }
+        }
+    });
+}
 impl CallData<'_> {
-    pub fn store(&self, db: &telemetry::Connection, s: &Span, fields: &Fields) -> Result {
+    pub fn store(
+        &self,
+        db: &telemetry::Connection,
+        s: &Span,
+        fields: &Fields,
+        payloads: &mut Vec<Payload>,
+    ) -> Result {
         let a = Attributes::new(&s.attributes);
         let input = a.side("input", "gen_ai.prompt");
         let output = a.side("output", "gen_ai.completion");
         let key = format!("ai-traces/{}/{}.json", self.project, self.uuid);
         if !input.is_empty() || !output.is_empty() {
-            storage::write(
-                &key,
-                json!({"input":input,"output":output})
-                    .to_string()
-                    .as_bytes(),
-            )
-            .map_err(internal)?;
+            payloads.push((
+                key.clone(),
+                json!({"input":input,"output":output}).to_string(),
+            ));
         }
         let (tool_count, names) = tool_calls(&output, &a);
         let terms = self.matcher.scan(&input, &output);

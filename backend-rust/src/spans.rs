@@ -236,6 +236,34 @@ fn valid_ids(s: &Span) -> bool {
         && matches!(s.parent_span_id.len(), 0 | 8)
 }
 
+fn span_time(start: u64) -> Option<String> {
+    (start != 0 && start <= 4_294_967_295_000_000_000).then(|| otel_time(start))
+}
+/// The daily partition a span lands in: a span without a usable time is stored under the current one.
+fn day(s: &Span) -> u64 {
+    let start = span_time(s.start_time_unix_nano).map(|_| s.start_time_unix_nano / 1_000_000_000);
+    start.unwrap_or_else(|| Utc::now().timestamp() as u64) / 86_400
+}
+const DAYS_PER_INSERT: usize = 100;
+const INSERTS: usize = 8;
+/// ClickHouse takes 100 daily partitions in one insert, so an export over more days is written as several,
+/// each day in one of them (Go's partitionedInserts). Days past the last insert are refused.
+fn inserts(batch: &ExportTraceServiceRequest) -> HashMap<u64, usize> {
+    if !cfg!(feature = "pgch") {
+        return HashMap::new();
+    }
+    let scopes = batch.resource_spans.iter().flat_map(|r| &r.scope_spans);
+    let days = scopes
+        .flat_map(|g| &g.spans)
+        .filter(|s| valid_ids(s))
+        .map(day)
+        .collect::<std::collections::BTreeSet<_>>();
+    let days = days.into_iter().enumerate();
+    days.map(|(i, day)| (day, i / DAYS_PER_INSERT))
+        .filter(|(_, insert)| *insert > 0)
+        .collect()
+}
+
 pub fn export(
     app: &App,
     id: &str,
@@ -261,154 +289,172 @@ pub fn export(
         None
     };
     let mut ai_calls = vec![];
+    let mut payloads = vec![];
+    let inserts = inserts(&batch);
     let issue_events = monitor::Events::default();
     let mut db = app.store()?;
-    let tx = db.transaction()?;
     let mut rejected = 0;
+    let mut refused = 0;
     let ingested = now();
-    for resource in &batch.resource_spans {
-        let res = resource.resource.clone().unwrap_or_default();
-        let data = attrs(&res.attributes);
-        let service = string_attr(&res.attributes, "service.name");
-        let mut version = string_attr(&res.attributes, "service.version");
-        if version.is_empty()
-            && let Some((_, v)) =
-                string_attr(&res.attributes, "cloudflare.script_version.id").rsplit_once('-')
-        {
-            version = v;
-        }
-        let frontend = string_attr(&res.attributes, "traceway.sdk.name") == "@tracewayapp/frontend";
-        let index: Index = resource
-            .scope_spans
-            .iter()
-            .flat_map(|group| &group.spans)
-            .filter(|s| valid_ids(s))
-            .map(|s| ((s.trace_id.as_slice(), s.span_id.as_slice()), s))
-            .collect();
-        for group in &resource.scope_spans {
-            let scope = group.scope.clone().unwrap_or_default();
-            for s in &group.spans {
-                if !valid_ids(s) {
-                    rejected += 1;
-                    continue;
-                }
-                if removed.contains(&(s.trace_id.clone(), s.span_id.clone())) {
-                    continue;
-                }
-                let trace = otel_id(&s.trace_id, 16);
-                let span = otel_id(&s.span_id, 8);
-                let parent = otel_id(&s.parent_span_id, 8);
-                let root = parent.is_empty();
-                let start = s.start_time_unix_nano;
-                let end = s.end_time_unix_nano;
-                let at = if start == 0 || start > 4_294_967_295_000_000_000 {
-                    app.health
-                        .span_fallback
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    ingested.clone()
-                } else {
-                    otel_time(start)
-                };
-                let duration = end.saturating_sub(start).min(i64::MAX as u64) as i64;
-                let mut fields = attrs(&s.attributes);
-                captures.observe(&fields);
-                fields.remove("exception.stacktrace");
-                let payload = ResourceSpans {
-                    resource: resource.resource.clone(),
-                    schema_url: resource.schema_url.clone(),
-                    scope_spans: vec![ScopeSpans {
-                        scope: group.scope.clone(),
-                        schema_url: group.schema_url.clone(),
-                        spans: vec![s.clone()],
-                    }],
-                }
-                .encode_to_vec();
-                let status = s.status.clone().unwrap_or_default();
-                let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
-                let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
-                tx.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp"))?.execute(telemetry::params![
+    for insert in 0..=inserts.values().copied().max().unwrap_or(0) {
+        let tx = db.transaction()?;
+        for resource in &batch.resource_spans {
+            let res = resource.resource.clone().unwrap_or_default();
+            let data = attrs(&res.attributes);
+            let service = string_attr(&res.attributes, "service.name");
+            let mut version = string_attr(&res.attributes, "service.version");
+            if version.is_empty()
+                && let Some((_, v)) =
+                    string_attr(&res.attributes, "cloudflare.script_version.id").rsplit_once('-')
+            {
+                version = v;
+            }
+            let frontend =
+                string_attr(&res.attributes, "traceway.sdk.name") == "@tracewayapp/frontend";
+            let index: Index = resource
+                .scope_spans
+                .iter()
+                .flat_map(|group| &group.spans)
+                .filter(|s| valid_ids(s))
+                .map(|s| ((s.trace_id.as_slice(), s.span_id.as_slice()), s))
+                .collect();
+            for group in &resource.scope_spans {
+                let scope = group.scope.clone().unwrap_or_default();
+                for s in &group.spans {
+                    if !valid_ids(s) {
+                        rejected += i64::from(insert == 0);
+                        continue;
+                    }
+                    let day = s.start_time_unix_nano / 86_400_000_000_000;
+                    if inserts.get(&day).copied().unwrap_or(0) != insert {
+                        continue;
+                    }
+                    if removed.contains(&(s.trace_id.clone(), s.span_id.clone())) {
+                        continue;
+                    }
+                    if insert >= INSERTS {
+                        refused += 1;
+                        continue;
+                    }
+                    let trace = otel_id(&s.trace_id, 16);
+                    let span = otel_id(&s.span_id, 8);
+                    let parent = otel_id(&s.parent_span_id, 8);
+                    let root = parent.is_empty();
+                    let start = s.start_time_unix_nano;
+                    let end = s.end_time_unix_nano;
+                    let at = span_time(start).unwrap_or_else(|| {
+                        app.health
+                            .span_fallback
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        ingested.clone()
+                    });
+                    let duration = end.saturating_sub(start).min(i64::MAX as u64) as i64;
+                    let mut fields = attrs(&s.attributes);
+                    captures.observe(&fields);
+                    fields.remove("exception.stacktrace");
+                    let payload = ResourceSpans {
+                        resource: resource.resource.clone(),
+                        schema_url: resource.schema_url.clone(),
+                        scope_spans: vec![ScopeSpans {
+                            scope: group.scope.clone(),
+                            schema_url: group.schema_url.clone(),
+                            spans: vec![s.clone()],
+                        }],
+                    }
+                    .encode_to_vec();
+                    let status = s.status.clone().unwrap_or_default();
+                    let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
+                    let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
+                    tx.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp"))?.execute(telemetry::params![
                     id,trace,span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(ingest::stored_attrs(&s.attributes)),
                     json!({"attributes":data}),json!({"attributes":attrs(&scope.attributes),"name":scope.name,"version":scope.version}),json!(events),json!(links),payload])?;
-                let class = if client
-                    || frontend
-                    || string_attr(&s.attributes, "traceway.collection.source") == "diagnostic"
-                {
-                    Kind::None
-                } else {
-                    classify(s, &index)
-                };
-                if class == Kind::None && !carries_exception(s) {
-                    continue;
-                }
-                let occurrence = Uuid::new_v5(
-                    &project,
-                    &[s.trace_id.as_slice(), s.span_id.as_slice()].concat(),
-                )
-                .to_string();
-                let mut client_ip = string_attr(&s.attributes, "client.address");
-                if client_ip.is_empty() {
-                    client_ip = string_attr(&s.attributes, "net.peer.ip");
-                }
-                let kind = match class {
-                    Kind::Endpoint => {
-                        let Endpoint { name, code } = endpoint(s);
-                        let size = int_attr(&s.attributes, "http.response.body.size")
-                            .or_else(|| int_attr(&s.attributes, "http.response_content_length"))
-                            .unwrap_or_default() as i32;
-                        let stream = streaming(&s.attributes, code);
-                        tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    let class = if client
+                        || frontend
+                        || string_attr(&s.attributes, "traceway.collection.source") == "diagnostic"
+                    {
+                        Kind::None
+                    } else {
+                        classify(s, &index)
+                    };
+                    if class == Kind::None && !carries_exception(s) {
+                        continue;
+                    }
+                    let occurrence = Uuid::new_v5(
+                        &project,
+                        &[s.trace_id.as_slice(), s.span_id.as_slice()].concat(),
+                    )
+                    .to_string();
+                    let mut client_ip = string_attr(&s.attributes, "client.address");
+                    if client_ip.is_empty() {
+                        client_ip = string_attr(&s.attributes, "net.peer.ip");
+                    }
+                    let kind = match class {
+                        Kind::Endpoint => {
+                            let Endpoint { name, code } = endpoint(s);
+                            let size = int_attr(&s.attributes, "http.response.body.size")
+                                .or_else(|| int_attr(&s.attributes, "http.response_content_length"))
+                                .unwrap_or_default() as i32;
+                            let stream = streaming(&s.attributes, code);
+                            tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             telemetry::params![occurrence,id,trace,span,parent,name,duration,at,code,size,client_ip,json!(fields),version,service,stream,root])?;
-                        "endpoint"
-                    }
-                    Kind::Task => {
-                        tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client_ip,json!(fields),version,service,root])?;
-                        "task"
-                    }
-                    Kind::Ai => {
-                        if let Some(matcher) = &matcher {
-                            ai_calls.push(
-                                ai::ingest::CallData {
-                                    project: id,
-                                    uuid: &occurrence,
-                                    trace: &trace,
-                                    span: &span,
-                                    parent: &parent,
-                                    at: &at,
-                                    duration,
-                                    status: status.code,
-                                    resource: &res.attributes,
-                                    service,
-                                    version,
-                                    matcher,
-                                }
-                                .store(&tx, s, &fields)?,
-                            );
+                            "endpoint"
                         }
-                        "ai_trace"
+                        Kind::Task => {
+                            tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client_ip,json!(fields),version,service,root])?;
+                            "task"
+                        }
+                        Kind::Ai => {
+                            if let Some(matcher) = &matcher {
+                                ai_calls.push(
+                                    ai::ingest::CallData {
+                                        project: id,
+                                        uuid: &occurrence,
+                                        trace: &trace,
+                                        span: &span,
+                                        parent: &parent,
+                                        at: &at,
+                                        duration,
+                                        status: status.code,
+                                        resource: &res.attributes,
+                                        service,
+                                        version,
+                                        matcher,
+                                    }
+                                    .store(
+                                        &tx,
+                                        s,
+                                        &fields,
+                                        &mut payloads,
+                                    )?,
+                                );
+                            }
+                            "ai_trace"
+                        }
+                        Kind::None => "",
+                    };
+                    issues::Source {
+                        symbols_enabled,
+                        client,
+                        events: &issue_events,
+                        scope: &scope.name,
+                        debug_ids: symbols::ids(&s.attributes)
+                            .or_else(|| symbols::ids(&res.attributes)),
+                        project: id,
+                        trace: &trace,
+                        span: &span,
+                        resource: &data,
+                        resource_raw: &res.attributes,
+                        version,
                     }
-                    Kind::None => "",
-                };
-                issues::Source {
-                    symbols_enabled,
-                    client,
-                    events: &issue_events,
-                    scope: &scope.name,
-                    debug_ids: symbols::ids(&s.attributes)
-                        .or_else(|| symbols::ids(&res.attributes)),
-                    project: id,
-                    trace: &trace,
-                    span: &span,
-                    resource: &data,
-                    resource_raw: &res.attributes,
-                    version,
+                    .span_events(&tx, s, kind, &fields)?;
                 }
-                .span_events(&tx, s, kind, &fields)?;
             }
         }
+        tx.commit()?;
     }
-    tx.commit()?;
     drop(db);
+    ai::ingest::upload(payloads);
     // Go writes each table on its own and notes when each was stored; here one transaction
     // stores them together.
     let stored = format!("{:.1}", started.elapsed().as_secs_f64() * 1000.);
@@ -422,7 +468,21 @@ pub fn export(
     if let Err(e) = monitor::rules::ai(app, id, ai_calls) {
         monitoring::capture_error("AI notification failed", &e.1)
     }
-    let message = format!("{rejected} spans need valid non-zero trace and span IDs");
+    let mut reasons = vec![];
+    if rejected > 0 {
+        reasons.push(format!(
+            "{rejected} spans need valid non-zero trace and span IDs"
+        ))
+    }
+    if refused > 0 {
+        let limit = DAYS_PER_INSERT * INSERTS;
+        monitoring::capture(format!(
+            "otel span insert: rejected {refused} spans, one request spans more than {limit} daily partitions"
+        ));
+        reasons.push(format!("{refused} spans could not be stored"))
+    }
+    let message = reasons.join("; ");
+    let rejected = rejected + refused;
     if protobuf {
         let reply = ExportTraceServiceResponse {
             partial_success: (rejected > 0).then_some(ExportTracePartialSuccess {
@@ -761,14 +821,16 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     }
     let (from, to) = window(c).map_err(|_| bad())?;
     if let Some(span) = span {
-        let (_, fields) = details::graph::attributes(
+        let read = details::graph::attributes(
             &*app.store()?,
             [&p.id, &trace, &from, &to],
             std::iter::once(span.as_str()),
             32 << 20,
-        )?
-        .remove(&span)
-        .ok_or(err(404, "Span not found"))?;
+        );
+        let fields = match read {
+            Err(e) if details::graph::limited(&e) => String::new(),
+            read => read?.remove(&span).ok_or(err(404, "Span not found"))?.1,
+        };
         if fields.is_empty() {
             return Ok(json!({"attributes":{},"attributesOmitted":true}));
         }
@@ -782,7 +844,6 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut spans = Vec::new();
     let db = app.store()?;
     let loading = monitoring::span("loading trace spans");
     let _failing = monitoring::error_context("error loading trace spans");
@@ -805,23 +866,27 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         )
     };
     let mut stmt = db.prepare(&format!("SELECT {},{preview} FROM {sql}
-        ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT 20001",details::graph::COLUMNS))?;
+        ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT 20001{}",details::graph::COLUMNS,details::graph::LIMITS))?;
     let mut args = projects
         .iter()
         .map(|(id, _)| id.as_str())
         .collect::<Vec<_>>();
     args.extend([trace.as_str(), &from, &to]);
-    let mut rows = stmt.query(params_from_iter(args))?;
-    while let Some(row) = rows.next()? {
-        spans.push(topology(row, true)?)
-    }
-    drop(rows);
+    let read = stmt
+        .query_map(params_from_iter(args), |row| topology(row, true))
+        .and_then(|rows| rows.collect());
+    let (mut spans, too_large): (Vec<Value>, _) = match read {
+        Err(e) if details::graph::limited(&e) => (vec![], true),
+        read => (read?, false),
+    };
     drop(stmt);
     drop(loading);
-    if spans.is_empty() {
+    if spans.is_empty() && !too_large {
         return Err(err(404, "Trace not found"));
     }
-    let status = if spans.len() > 20000 {
+    let status = if too_large {
+        json!({"state":"unavailable","reasons":["read_limit"]})
+    } else if spans.len() > 20000 {
         spans.truncate(20000);
         json!({"state":"partial","reasons":["row_limit","most_important"]})
     } else {

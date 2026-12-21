@@ -1,5 +1,8 @@
+from contextlib import closing
+import sqlite3
+import time
 import unittest
-from server import fresh, WINDOW, PAGE, AT, iso
+from server import fresh, CLICKHOUSE, WINDOW, PAGE, AT, iso
 from native import frame
 
 
@@ -76,6 +79,64 @@ class Overview(unittest.TestCase):
         self.assertEqual(keys(c.call("GET",root+"overview/monitors")["checks"][0]),check_keys+",projectName,aggregates")
         self.assertEqual(keys(c.call("POST","synthetics/overview",{},scoped=True)["checks"][0]),check_keys+",aggregates")
         self.assertEqual(keys(c.call("POST",root+"overview/incidents",PAGE)),"data,pagination")
+
+
+def gauge(name, points):
+    """Points of (time, value, tags)."""
+    return dict(name=name, gauge=dict(dataPoints=[dict(timeUnixNano=str(t*10**9),asDouble=v,
+        attributes=[dict(key=k,value=dict(stringValue=x)) for k,x in tags.items()]) for t,v,tags in points]))
+
+
+class Organization(unittest.TestCase):
+    def setUp(self):
+        self.c = self.enterContext(fresh(HEALTH_DEEP_TOKEN="test-operator-key"))
+        self.root = f'organizations/{self.c.register()["organizations"][0]["id"]}/overview/'
+
+    def test_servers(self):
+        """Servers come most recent report first, and a rate adds up those of each network device."""
+        now = int(time.time())//60*60
+        times = [now-60*i-7 for i in (4,3,2)]
+        idle = lambda t: gauge("system.cpu.utilization",[(t,.75,dict(state="idle")),(t,.2,dict(state="user"))])
+        # The second device counts from far above the first and was replaced once: its counter fell.
+        network = gauge("system.network.io",
+            [(t,6000.*i,dict(direction="receive",device="eth0")) for i,t in enumerate(times)] +
+            [(t+1,9e9+600*i,dict(direction="receive",device="eth1")) for i,t in enumerate(times)] +
+            [(t,v,dict(direction="transmit",device="eth0")) for t,v in zip(times,(9000.,9600.,0.))] +
+            [(t+1,1200.*i,dict(direction="transmit",device="eth1")) for i,t in enumerate(times)])
+        disks = gauge("system.filesystem.utilization",[(times[2],1.,dict(mode="ro")),(times[2],.4,dict(mode="rw"))])
+        hosts = [("quiet",[idle(times[0])]),("busy",[idle(times[2]),network,disks]),
+                 ("memory only",[gauge("system.memory.utilization",[(times[2],.5,dict(state="used"))])]),
+                 ("agent",[gauge("cpu.used_pcnt",[(times[1],150.,{})])])]
+        self.c.call("POST","otel/v1/metrics",dict(resourceMetrics=[dict(scopeMetrics=[dict(metrics=metrics)],
+            resource=dict(attributes=[dict(key="service.name",value=dict(stringValue=name))])) for name,metrics in hosts]),
+            token=self.c.ingest)
+        servers = self.c.call("GET",self.root+"servers")["servers"]
+        self.assertEqual([s["serverName"] for s in servers],["busy","agent","quiet"])
+        busy, agent, _ = servers
+        self.assertEqual([busy[k] for k in ("cpuPct","diskPct","networkRxBps","networkTxBps")],[25,40,110,20])
+        self.assertEqual((agent["cpuPct"],agent["telemetrySource"]),(100,"sdk"))
+
+    def test_issues(self):
+        """Without an order, or with one the list does not know, the issue seen last comes first."""
+        def stacks(name,*times):
+            return [dict(stackTrace=f"{name}: failed",recordedAt=iso(t),attributes={}) for t in times]
+        self.c.call("POST","report",dict(collectionFrames=[dict(stackTraces=stacks("Old",AT,AT+1,AT+2)+
+            stacks("Whole",AT+20)+stacks("Half",AT+20.5))]),token=self.c.ingest)
+        def names(**options):
+            rows = self.c.call("POST",self.root+"issues",dict(WINDOW,**{**PAGE,**options}))["data"]
+            return [r["stackTrace"].split(":")[0] for r in rows]
+        latest = ["Half","Whole","Old"]
+        self.assertEqual([names(),names(orderBy="impact"),names(orderBy="last_seen")],[latest]*3)
+        self.assertEqual(names(orderBy="last_seen_asc"),latest[::-1])
+        self.assertEqual(names(orderBy="count")[0],"Old")
+
+    @unittest.skipIf(CLICKHOUSE, "opens the main database file")
+    def test_health_without_a_section(self):
+        with closing(sqlite3.connect(self.c.directory/"traceway.db")) as db:
+            db.execute("ALTER TABLE synthetic_runners RENAME TO gone")
+        health = self.c.call("GET","health/deep",token="test-operator-key")
+        self.assertNotIn("synthetics",health)
+        self.assertEqual((health["outbox"]["pending"],health["slo"]["freshness"]["enabled"]),(0,0))
 
 
 if __name__ == "__main__":

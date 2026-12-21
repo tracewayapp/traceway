@@ -133,6 +133,21 @@ class Documents(unittest.TestCase):
         f("POST", d+"/import", dict(data=dict(dashboards=[doc,dict(doc,name="")])), 422)
         self.assertEqual(f("POST", d+"/import", good, 201)["created"], 1)
 
+    def test_names(self):
+        """Two dashboards of an organization cannot differ by case alone, in any alphabet."""
+        f = self.call
+        first = f("POST", "dashboards", dict(name="Équipe"), 201)
+        f("POST", "dashboards", dict(name="équipe"), 422)
+        other = f("POST", "dashboards", dict(name="Équipes"), 201)
+        f("PUT", f"dashboards/{other['id']}", dict(name="ÉQUIPE"), 422)
+        doc = dict(schemaVersion=1, name="éQUIPE", description="new", widgets=[])
+        result = f("POST", "dashboards/import", dict(data=doc, mode="upsert"), 201)
+        self.assertEqual((result["created"], result["updated"], result["dashboards"][0]["id"]), (0, 1, first["id"]))
+        self.assertEqual((result["dashboards"][0]["name"], result["dashboards"][0]["description"]), ("Équipe", "new"))
+        result = f("POST", "dashboards/import", dict(data=doc, mode="create"), 201)
+        self.assertEqual(result["dashboards"][0]["name"], "éQUIPE (imported)")
+        self.assertEqual(f("PUT", f"dashboards/{first['id']}", dict(name="ÉQUIPE"))["name"], "ÉQUIPE")
+
 
 if __name__ == "__main__":
     unittest.main()

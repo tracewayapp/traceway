@@ -99,6 +99,11 @@ impl Batch {
         Ok(())
     }
 }
+/// Whether the original upload of a pprof profile is kept beside its rows.
+pub fn archives() -> bool {
+    env::var("PROFILE_ARCHIVE_RAW")
+        .is_ok_and(|v| moveover::parse_bool(v.trim()).unwrap_or_default())
+}
 fn project(app: &App, p: &str) -> Result<(String, BTreeSet<String>)> {
     let (name, extra) = app.known.profiles.or_last(p, || {
         Ok(app.read()?.query_row(
@@ -140,20 +145,13 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
         otlp::decode(data, c.protobuf, &keys)?
     };
     let mut key = String::new();
-    if native
-        && !batches[0].series.is_empty()
-        && env::var("PROFILE_ARCHIVE_RAW")
-            .is_ok_and(|v| matches!(v.trim().to_lowercase().as_str(), "true" | "1" | "t"))
-    {
+    if native && !batches[0].series.is_empty() && archives() {
         key = format!(
             "profiles/{}/{}/{}.pprof",
             Uuid::parse_str(p).map_err(internal)?,
             Utc::now().format("%Y%m%d"),
             Uuid::new_v4()
         );
-        if let Err(e) = storage::write(&key, data) {
-            monitoring::capture(format!("failed to write profile archive (key={key}): {e}"));
-        }
     }
     let samples: usize = batches
         .iter()
@@ -171,6 +169,14 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
         b.persist(&tx, p, &key)?
     }
     tx.commit()?;
+    if !key.is_empty() {
+        let raw = data.to_vec();
+        std::thread::spawn(move || {
+            if let Err(e) = storage::write(&key, &raw) {
+                monitoring::capture(format!("failed to write profile archive (key={key}): {e}"));
+            }
+        });
+    }
     let (signal, table) = if native {
         ("native", "profiles")
     } else {

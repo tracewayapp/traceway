@@ -875,14 +875,13 @@ impl Mover<'_> {
         mut from: DateTime<Utc>,
         mut to: DateTime<Utc>,
     ) -> Outcome<Vec<SpanRow>> {
-        let mut traces = vec![];
+        let mut traces = HashSet::new();
         for s in &spans {
             from = from.min(s.start);
             to = to.max(s.start);
-            if !traces.contains(&s.trace) {
-                traces.push(s.trace.clone());
-            }
+            traces.insert(s.trace.clone());
         }
+        let traces = Vec::from_iter(traces);
         let mut moved = HashSet::new();
         for chunk in traces.chunks(CHUNK) {
             let sql = format!(
@@ -977,6 +976,9 @@ impl Mover<'_> {
         for span in &spans {
             insert_span(&tx, span)?;
         }
+        // An entity that is stored vouches for its span when a resumed day skips it.
+        #[cfg(feature = "pgch")]
+        tx.flush_table("spans_v2")?;
         for entity in &entities {
             insert_entity(&tx, table, entity)?;
         }
@@ -1042,6 +1044,7 @@ impl Mover<'_> {
             } else {
                 let mut offset = 0;
                 loop {
+                    anyhow::ensure!(!stop.load(Ordering::Relaxed), "move-over cancelled");
                     let (n, more) = self.slice(table, cursor, to, Some(offset), resumed)?;
                     moved += n;
                     total += n as i64;
@@ -1222,7 +1225,7 @@ pub fn run(app: &App, oldest: Option<DateTime<Utc>>, workers: usize, page: usize
     Ok(())
 }
 
-fn parse_bool(s: &str) -> Option<bool> {
+pub fn parse_bool(s: &str) -> Option<bool> {
     match s.trim() {
         "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
         "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),

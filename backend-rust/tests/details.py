@@ -1,7 +1,7 @@
 import time
 import unittest
 from native import frame, ROOT, HEX, CHILD, LEAF, SESSION
-from server import AT, CLICKHOUSE, EMPTY, PAGE, SQLITE_TELEMETRY, WINDOW, fresh, iso, logs, TRACE
+from server import AT, CLICKHOUSE, EMPTY, PAGE, SQLITE_TELEMETRY, WINDOW, clickhouse, fresh, iso, logs, TRACE
 from traces import batch
 
 
@@ -87,6 +87,36 @@ class Details(unittest.TestCase):
         self.assertIn("OrphanError",nodes["exception"]["exception"]["stackTrace"])
         self.assertEqual(nodes["exception"]["spans"],[])
         self.assertNotIn("messages",nodes["task"])
+
+    def test_owner_of_a_retried_span(self):
+        """An exporter's retry can store a span twice: the longer copy names the parent everywhere."""
+        data = batch()
+        items = data["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        root, sql, child, *_ = items
+        child["attributes"] = [dict(key=k,value=dict(stringValue=v)) for k,v in [("http.request.method","GET"),("http.route","/other")]]
+        sql["events"] = [dict(name="exception",timeUnixNano=sql["startTimeUnixNano"],
+            attributes=[dict(key="exception.stacktrace",value=dict(stringValue="DatabaseError: failed"))])]
+        later = int(sql["startTimeUnixNano"])+5*10**6
+        items[:] = [root,child,sql,dict(sql,parentSpanId=child["spanId"],events=[],startTimeUnixNano=str(later),endTimeUnixNano=str(later+10**6))]
+        self.c.call("POST","otel/v1/traces",data,token=self.c.ingest)
+        issue = next(i for i in self.post("exception-stack-traces")["data"] if "DatabaseError" in i["stackTrace"])
+        related = self.post("exception-stack-traces/"+issue["exceptionHash"])["relatedEntity"]
+        self.assertEqual((related["name"],related["traceType"]),("GET /items","endpoint"))
+
+    @unittest.skipUnless(CLICKHOUSE, "the embedded stores read any trace")
+    def test_trace_past_the_read_limit(self):
+        self.c.call("POST","otel/v1/traces",batch(),token=self.c.ingest)
+        clickhouse(f"""INSERT INTO spans_v2 (project_id,trace_id,span_id,parent_span_id,name,duration,recorded_at,start_time_unix_nano)
+            SELECT toUUID('{self.c.project}'),'{TRACE}',leftPad(lower(hex(number+100)),16,'0'),'{1:016x}','many',1,
+            toDateTime64({AT},9),{AT}*1000000000 FROM numbers(1100000)""")
+        status = dict(state="unavailable",reasons=["read_limit"])
+        nodes = self.post("distributed-traces/"+TRACE,recordedAt=iso(AT))["nodes"]
+        self.assertEqual([(n["spanGraphStatus"],n["spans"]) for n in nodes],[(status,[])]*len(nodes))
+        run, = [r for r in self.post("endpoints")["data"] if r["endpoint"]=="GET /items" and r["duration"]==80*10**6]
+        detail = self.post("endpoints/"+run["id"],recordedAt=iso(AT))
+        self.assertEqual((detail["spanGraphStatus"],detail["hasSpans"]),(status,False))
+        whole = self.c.call("GET",f"spans/traces/{TRACE}?at={iso(AT)}",scoped=True)
+        self.assertEqual((whole["spanGraphStatus"],whole["spans"]),(status,[]))
 
     def test_attribute_limit(self):
         data = batch()

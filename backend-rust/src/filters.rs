@@ -61,6 +61,11 @@ fn row(r: &Row) -> rusqlite::Result<Value> {
         "createdAt":display_date(r.get("created_at")?),"updatedAt":display_date(r.get("updated_at")?)}),
     )
 }
+/// Matches the names equal to `name` under Unicode simple case folding, as Go's strings.EqualFold.
+pub fn folded(name: &str) -> regex::Regex {
+    let pattern = format!(r"\A(?i:{})\z", regex::escape(name));
+    regex::Regex::new(&pattern).expect("an escaped name")
+}
 pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {
     let mut db = app.db()?;
     let tx = db.transaction()?;
@@ -130,13 +135,10 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {
     if name.chars().count() > 100 {
         return Err(validation("Name must be at most 100 characters"));
     }
-    let canonical = query(
-        target,
-        req.query
-            .as_deref()
-            .or(old["query"].as_str())
-            .unwrap_or_default(),
-    )?;
+    let canonical = match &req.query {
+        None if !create => old["query"].as_str().unwrap_or_default().to_owned(),
+        text => query(target, text.as_deref().unwrap_or_default())?,
+    };
     let others = tx
         .prepare("SELECT name FROM saved_filters WHERE project_id=? AND page=? AND id<>?")?
         .query_map(params![p.id, target, id], |r| r.get::<_, String>(0))?
@@ -146,10 +148,8 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {
             "A project can have at most 100 saved filters per page",
         ));
     }
-    if others
-        .iter()
-        .any(|n| n.to_lowercase() == name.to_lowercase())
-    {
+    let same = folded(name);
+    if req.name.is_some() && others.iter().any(|n| same.is_match(n)) {
         return Err(validation("A saved filter with this name already exists"));
     }
     if create {

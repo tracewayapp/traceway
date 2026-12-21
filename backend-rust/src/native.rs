@@ -404,17 +404,36 @@ pub fn probe(endpoint: &str, custom: &[String]) -> bool {
             }
         })
 }
-fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8]) -> Result<T> {
+fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8], go_type: &str) -> Result<T> {
+    // serde reads a struct from an array as well; Go refuses one.
+    if data.trim_ascii_start().starts_with(b"[") {
+        return Err(refusal(data, go_type));
+    }
     crate::go_json::reader(data)
         .and_then(|mut decoder| Option::<T>::deserialize(&mut decoder))
         .map(Option::unwrap_or_default)
-        .map_err(|_| refusal(data))
+        .map_err(|_| refusal(data, go_type))
 }
 /// Go's answer for a report that does not decode: the decoder's syntax error, a timestamp's
 /// parse error, then `CollectionFrame.Validate`.
-fn refusal(data: &[u8]) -> Error {
+fn refusal(data: &[u8], go_type: &str) -> Error {
     if let Some(message) = gobind::syntax(data) {
         return err(400, &message);
+    }
+    let kind = match data.trim_ascii_start().first() {
+        Some(b'[') => "array",
+        Some(b'"') => "string",
+        Some(b't' | b'f') => "bool",
+        Some(b'-' | b'0'..=b'9') => "number",
+        _ => "",
+    };
+    if !kind.is_empty() {
+        return err(
+            400,
+            &format!(
+                "json: cannot unmarshal {kind} into Go value of type clientcontrollers.{go_type}"
+            ),
+        );
     }
     let Ok(v) = decode::<Value>(data) else {
         return invalid();
@@ -465,7 +484,7 @@ pub fn ingest(
         let Recordings {
             segments,
             debug_ids,
-        } = payload(data)?;
+        } = payload(data, "RecordingsRequest")?;
         ids = debug_ids;
         if !(1..=100).contains(&segments.len()) {
             return Err(err(
@@ -481,7 +500,7 @@ pub fn ingest(
             ..Default::default()
         }
     } else {
-        payload(data)?
+        payload(data, "ReportRequest")?
     };
     let frames = input.collection_frames.unwrap_or_default();
     let failing: HashSet<_> = frames

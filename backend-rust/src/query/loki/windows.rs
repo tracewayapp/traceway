@@ -215,14 +215,25 @@ mod tests {
     fn signed_zeros_and_nans_have_their_own_ranks() {
         for values in [[0., -0.], [f64::NAN, -f64::NAN]] {
             let samples: Vec<(i64, f64)> = values.iter().map(|v| (1_000_000_000, *v)).collect();
-            evaluate("quantile_over_time", 0.5, 60_000_000_000, 0, &[1000], &samples);
+            evaluate(
+                "quantile_over_time",
+                0.5,
+                60_000_000_000,
+                0,
+                &[1000],
+                &samples,
+            );
         }
     }
 
     #[test]
     fn values_and_durations_read_like_go() {
         use super::super::{blank_comments, parse::go_float, parse_duration};
-        for (text, read) in [("1.5", Some(1.5)), ("-0", Some(-0.)), ("+Inf", Some(f64::INFINITY))] {
+        for (text, read) in [
+            ("1.5", Some(1.5)),
+            ("-0", Some(-0.)),
+            ("+Inf", Some(f64::INFINITY)),
+        ] {
             assert_eq!(go_float(text), read);
         }
         for text in ["-NaN", "+nan", "1e400", "-1e309", "1_0"] {

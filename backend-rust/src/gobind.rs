@@ -78,7 +78,13 @@ impl Doc {
     /// The body's first value with every number as written, which serde only keeps as an f64.
     fn read(body: &[u8]) -> serde_json::Result<Doc> {
         let parse = |b: &[u8]| Doc::deserialize(&mut crate::go_json::reader(b)?);
-        let mut doc = parse(body).or_else(|e| finite(body).map_or(Err(e), |b| parse(&b)))?;
+        let mut doc = parse(body).or_else(|e| {
+            let readable = readable(body);
+            match finite(readable.as_deref().unwrap_or(body)).or(readable) {
+                Some(b) => parse(&b),
+                None => Err(e),
+            }
+        })?;
         let mut scan = Scan {
             b: body,
             i: 0,
@@ -256,7 +262,7 @@ pub fn time(s: &str) -> Checked<DateTime<Utc>> {
         format!(
             "parsing time {} as \"2006-01-02T15:04:05Z07:00\": cannot parse {} as {}",
             quote(s),
-            quote(&s[at..]),
+            quote(&String::from_utf8_lossy(&b[at..])),
             quote(part)
         )
     };
@@ -685,6 +691,52 @@ pub fn finite(body: &[u8]) -> Option<Vec<u8>> {
         if text.parse::<f64>().is_ok_and(f64::is_infinite) {
             out.extend_from_slice(&body[at..a]);
             out.extend_from_slice(b"0.5");
+            at = b;
+        }
+    }
+    (at > 0).then(|| [&out[..], &body[at..]].concat())
+}
+/// The text of the first JSON token of a valid body, as protojson quotes it in its errors.
+pub fn first_token(body: &[u8]) -> String {
+    let body = body.trim_ascii_start();
+    let end = match body.first() {
+        Some(b'"') => {
+            let mut scan = Scan {
+                b: body,
+                i: 1,
+                numbers: vec![],
+                depth: 0,
+            };
+            let _ = scan.string();
+            scan.i
+        }
+        Some(b'[' | b'{') => 1,
+        _ => body
+            .iter()
+            .position(|c| !c.is_ascii_alphanumeric() && !matches!(c, b'-' | b'+' | b'.'))
+            .unwrap_or(body.len()),
+    };
+    String::from_utf8_lossy(&body[..end]).into_owned()
+}
+/// The body with every `-0` written as `0`: serde reads `-0` as a float, which no integer field
+/// takes, where Go reads it into an integer as 0. `None` when there is none.
+pub fn signless_zeros(body: &[u8]) -> Option<Vec<u8>> {
+    if !body.windows(2).any(|w| w == b"-0") {
+        return None;
+    }
+    let mut scan = Scan {
+        b: body,
+        i: 0,
+        numbers: vec![],
+        depth: 0,
+    };
+    let first = scan.token().ok()?;
+    scan.value(first).ok()?;
+    let (mut out, mut at) = (vec![], 0);
+    for (a, b) in scan.numbers {
+        if &body[a..b] == b"-0" {
+            out.extend_from_slice(&body[at..a]);
+            out.push(b'0');
             at = b;
         }
     }

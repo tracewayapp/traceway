@@ -153,16 +153,26 @@ impl IntoResponse for Error {
     }
 }
 /// Like gin's binder, reads the first JSON value and ignores whatever follows it, takes the last
-/// of repeated keys, and reads invalid UTF-8 and unpaired surrogates as U+FFFD.
+/// of repeated keys, reads invalid UTF-8 and unpaired surrogates as U+FFFD, and reads a number past
+/// the f64 range, which only a typed field refuses (as 0.5, which such a field refuses too).
 fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+    let zeros = gobind::signless_zeros(data);
+    let data = zeros.as_deref().unwrap_or(data);
     let first = |data: &[u8]| {
         go_json::reader(data)?
             .into_iter::<Value>()
             .next()
             .unwrap_or_else(|| crate::go_json::from_slice(data))
     };
-    let value = first(data).or_else(|e| gobind::readable(data).map_or(Err(e), |b| first(&b)))?;
-    serde_json::from_value(value)
+    let value = first(data).or_else(|e| {
+        let readable = gobind::readable(data);
+        let body = readable.as_deref().unwrap_or(data);
+        match gobind::finite(body).or(readable) {
+            Some(b) => first(&b),
+            None => Err(e),
+        }
+    })?;
+    go_json::from_value(value)
 }
 fn parse<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
     decode(data).map_err(|_| invalid())
@@ -738,11 +748,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     if req.method() == "OPTIONS" {
         return Err(err(404, "Not found"));
     }
-    let Some(route) = routes::pattern(req.method().as_str(), &path[4..]) else {
+    // gin routes Go's URL.Path, the request path with its escapes decoded.
+    let decoded = unescape_path(path).unwrap_or_default();
+    let Some(route) = routes::pattern(req.method().as_str(), &decoded[4..]) else {
         return routes::redirect_or_missing(&req);
     };
     let (parts, body) = req.into_parts();
-    let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
+    let path = decoded.strip_prefix("/api/").ok_or(err(404, ""))?;
     let ingest = matches!(
         path,
         "report"
@@ -956,7 +968,10 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     // Go parses a query API's form itself, and a GET has no form body to read.
     let protocol = query::route(path).map(|(_, log, _)| log);
     let mut unread = None;
-    if method == "GET" && protocol.is_some() {
+    // OpAMP refuses the content type and the project before it reads the body.
+    let refused_poll =
+        poll && !(call.protobuf && call.ingest_project.as_ref().is_some_and(|p| p.2));
+    if method == "GET" && protocol.is_some() || refused_poll {
         unread = Some(body);
     } else {
         call.body = match body::read(body, path, max, ingest).await {
@@ -1015,6 +1030,27 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     }
 }
 
+/// Go's `url.PathUnescape`, with invalid UTF-8 read as U+FFFD; `None` for a malformed escape.
+fn unescape_path(path: &str) -> Option<String> {
+    let b = path.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(
+                u8::from_str_radix(hex, 16)
+                    .ok()
+                    .filter(|_| !hex.starts_with('+'))?,
+            );
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
 /// Blocking work whose panic unwinds into the awaiting request, so `recovered` answers it.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     match tokio::task::spawn_blocking(f).await {
@@ -1069,6 +1105,18 @@ async fn handle(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    if unescape_path(req.uri().path()).is_none() {
+        // net/http refuses a request target that does not parse before any handler runs.
+        return (
+            StatusCode::BAD_REQUEST,
+            [
+                ("content-type", "text/plain; charset=utf-8"),
+                ("connection", "close"),
+            ],
+            "400 Bad Request",
+        )
+            .into_response();
+    }
     let req = req.map(body::relayed);
     let protocol = req
         .uri()
@@ -1508,6 +1556,18 @@ mod overload_tests {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn paths_unescape_like_go() {
+        assert_eq!(
+            unescape_path("/api/a%2Fb%20c").as_deref(),
+            Some("/api/a/b c")
+        );
+        assert_eq!(unescape_path("/api/%ff").as_deref(), Some("/api/\u{fffd}"));
+        for bad in ["/api/%zz", "/api/%4", "/api/%", "/api/%+1"] {
+            assert_eq!(unescape_path(bad), None, "{bad}");
+        }
+    }
     use axum::body::Body;
     use futures_util::StreamExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

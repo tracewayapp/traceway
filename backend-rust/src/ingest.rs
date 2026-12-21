@@ -18,6 +18,9 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
             ),
         ));
     }
+    if let Some(message) = refused_shape(raw, hex_ids) {
+        return Err(err(400, &message));
+    }
     crate::go_json::from_slice(data)
         .or_else(|e| {
             if e.is_eof() {
@@ -41,6 +44,73 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
                 shape::<T>(data, hex_ids)
             }
         })
+}
+/// What Go answers for a body that is JSON but no OTLP object: the traces and logs paths read it
+/// into a map first, and protojson refuses invalid UTF-8 and unpaired surrogates in any string.
+fn refused_shape(raw: &[u8], hex_ids: bool) -> Option<String> {
+    if crate::gobind::syntax(raw).is_some() {
+        return None;
+    }
+    let kind = match raw.first()? {
+        b'{' => None,
+        b'[' => Some("array"),
+        b'"' => Some("string"),
+        b't' | b'f' => Some("bool"),
+        _ => Some("number"),
+    };
+    if let Some(kind) = kind {
+        if hex_ids {
+            return Some(format!(
+                "failed to decode OTLP JSON: json: cannot unmarshal {kind} into Go value of type map[string]jsontext.Value"
+            ));
+        }
+        let token = crate::gobind::first_token(raw);
+        return Some(format!(
+            "failed to unmarshal JSON: proto: syntax error (line 1:1): unexpected token {token}"
+        ));
+    }
+    let (mut i, mut line, mut column) = (0, 1, 0);
+    while i < raw.len() {
+        if raw[i] == b'\n' {
+            (line, column) = (line + 1, i + 1);
+        }
+        if raw[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        let mut text = vec![];
+        while i < raw.len() && raw[i] != b'"' {
+            if raw[i] != b'\\' {
+                text.push(raw[i]);
+                i += 1;
+                continue;
+            }
+            let hex = |at: usize| {
+                raw.get(at..at + 6)
+                    .filter(|e| e.starts_with(b"\\u"))
+                    .and_then(|e| std::str::from_utf8(&e[2..]).ok())
+                    .and_then(|h| u16::from_str_radix(h, 16).ok())
+            };
+            match hex(i) {
+                Some(0xd800..=0xdbff) if matches!(hex(i + 6), Some(0xdc00..=0xdfff)) => i += 12,
+                Some(0xd800..=0xdfff) => {
+                    return Some("failed to unmarshal JSON: proto: unexpected EOF".into());
+                }
+                Some(_) => i += 6,
+                None => i += 2,
+            }
+        }
+        if std::str::from_utf8(&text).is_err() {
+            return Some(format!(
+                "failed to unmarshal JSON: proto: syntax error (line {line}:{}): invalid UTF-8 in string",
+                start - column + 1
+            ));
+        }
+        i += 1;
+    }
+    None
 }
 // Go names what its decoder stopped at. serde gives the place, the token is read back from the text.
 pub fn shape<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Error {

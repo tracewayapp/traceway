@@ -410,7 +410,8 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             entry["projectIds"].as_array_mut().unwrap().push(json!(id));
             // Go reads the stores here, not the registry: only a distribution has a type.
             if m["metricType"] == "histogram" {
-                entry["metricType"] = json!("histogram")
+                entry["metricType"] = json!("histogram");
+                crate::go_json::order(entry, &["name", "tagKeys", "metricType"]);
             }
         }
     }
@@ -439,7 +440,7 @@ pub fn update(app: &App, c: &Call, project: &account::Project) -> Result {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let row=tx.query_row("UPDATE metric_registry SET metric_type=CASE WHEN metric_type='histogram' OR ?='' THEN metric_type ELSE ? END,unit=coalesce(nullif(?,''),unit),description=? WHERE project_id=? AND name=? RETURNING id,metric_type,unit,created_at",params![u.metric_type,u.metric_type,u.unit,u.description,project.id,u.name],|r|Ok(json!({
-        "id":r.get::<_,i64>(0)?,"projectId":project.id,"name":u.name,"metricType":r.get::<_,String>(1)?,"unit":r.get::<_,Option<String>>(2)?.unwrap_or_default(),"createdAt":display_date(r.get(3)?),"description":u.description
+        "id":r.get::<_,i64>(0)?,"projectId":project.id,"name":u.name,"metricType":r.get::<_,String>(1)?,"unit":r.get::<_,Option<String>>(2)?.unwrap_or_default(),"description":u.description,"createdAt":display_date(r.get(3)?)
     }))).optional()?.ok_or(err(404,"metric not found in registry"))?;
     tx.commit()?;
     Ok(row)

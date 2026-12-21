@@ -60,6 +60,25 @@ pub fn sorted(mut value: serde_json::Value) -> serde_json::Value {
     value
 }
 
+/// Sorts every object's keys, as Go writes a decoded `map[string]any`.
+pub fn sorted_all(mut value: serde_json::Value) -> serde_json::Value {
+    match &mut value {
+        serde_json::Value::Object(map) => {
+            map.sort_keys();
+            for item in map.values_mut() {
+                *item = sorted_all(std::mem::take(item))
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                *item = sorted_all(std::mem::take(item))
+            }
+        }
+        _ => {}
+    }
+    value
+}
+
 struct GoFormatter;
 
 fn float(text: String, exponent: String) -> String {
@@ -146,6 +165,10 @@ mod tests {
         assert_eq!(
             text(super::sorted(json!({"z":1,"a":{"y":1,"b":2}}))),
             r#"{"a":{"y":1,"b":2},"z":1}"#
+        );
+        assert_eq!(
+            text(super::sorted_all(json!({"z":[{"y":1,"b":2}],"a":{"y":1,"b":2}}))),
+            r#"{"a":{"b":2,"y":1},"z":[{"b":2,"y":1}]}"#
         );
     }
 

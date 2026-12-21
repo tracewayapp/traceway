@@ -94,9 +94,10 @@ fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
         json!({"id":s("id")?,"projectId":s("project_id")?,"timestamp":display_date(s("timestamp")?),
         "traceId":s("trace_id")?,"spanId":s("span_id")?,"traceFlags":r.get::<_,u8>("trace_flags")?,
         "severityText":s("severity_text")?,"severityNumber":r.get::<_,u8>("severity_number")?,
-        "serviceName":s("service_name")?,"body":s("body")?,"scopeName":s("scope_name")?,"scopeVersion":s("scope_version")?,
-        "resourceSchemaUrl":s("resource_schema_url")?,"scopeSchemaUrl":s("scope_schema_url")?,
-        "logAttributes":attrs("log_attributes")?,"scopeAttributes":attrs("scope_attributes")?,"resourceAttributes":attrs("resource_attributes")?}),
+        "serviceName":s("service_name")?,"body":s("body")?,
+        "resourceSchemaUrl":s("resource_schema_url")?,"resourceAttributes":attrs("resource_attributes")?,
+        "scopeSchemaUrl":s("scope_schema_url")?,"scopeName":s("scope_name")?,"scopeVersion":s("scope_version")?,
+        "scopeAttributes":attrs("scope_attributes")?,"logAttributes":attrs("log_attributes")?}),
     )
 }
 pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
@@ -327,7 +328,7 @@ fn distribution(
             total += 1;
         }
     }
-    Ok(json!({"total":total,"intervalSeconds":step,"buckets":buckets}))
+    Ok(json!({"intervalSeconds":step,"total":total,"buckets":buckets}))
 }
 
 pub fn interval(from: i64, to: i64, max: i64) -> i64 {

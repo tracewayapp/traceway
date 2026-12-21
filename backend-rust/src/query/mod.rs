@@ -6,6 +6,8 @@ mod binary;
 mod engine;
 mod loki;
 mod modifiers;
+#[allow(dead_code, unused_imports)]
+mod trace;
 pub use loki::validate_widget as validate_logql_widget;
 
 type Registry = BTreeMap<String, (String, String)>;

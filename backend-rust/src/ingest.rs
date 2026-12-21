@@ -249,7 +249,7 @@ pub fn go_float(v: f64) -> String {
         exp.abs()
     )
 }
-fn go_json_float(v: f64) -> String {
+pub fn go_json_float(v: f64) -> String {
     let abs = v.abs();
     if abs != 0.0 && !(1e-6..1e21).contains(&abs) {
         let sci = format!("{v:e}");

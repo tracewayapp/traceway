@@ -216,12 +216,28 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         }
     }
     if !q.search.is_empty() && !(q.search_type == "trace" && !q.trace_id.is_empty()) {
+        let token = q.search.bytes().all(|b| b.is_ascii_alphanumeric());
+        let mut search = q.search;
+        let mut like = |column: &str| {
+            if cfg!(feature = "pgch") {
+                search = telemetry::like_pattern(&search);
+                format!(" AND {column} ILIKE ?")
+            } else {
+                format!(" AND instr(lower({column}),lower(?))>0")
+            }
+        };
         match q.search_type.as_str() {
             "trace" => sql += " AND trace_id=?",
-            "service" => sql += " AND instr(lower(service_name),lower(?))>0",
-            _ => sql += " AND instr(lower(body),lower(?))>0",
+            "service" => sql += &like("service_name"),
+            _ => {
+                sql += &if cfg!(feature = "pgch") && token {
+                    " AND hasToken(body, ?)".into()
+                } else {
+                    like("body")
+                };
+            }
         }
-        args.push(q.search);
+        args.push(search);
     }
     let db = app.store()?;
     if chart {

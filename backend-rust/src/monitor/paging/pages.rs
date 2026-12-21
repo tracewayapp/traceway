@@ -151,8 +151,8 @@ fn list(db: &Connection, org: i64, project: Option<&account::Project>, body: &Bo
         let search = search.to_lowercase();
         if !search.is_empty() {
             add(
-                "lower(p.subject || ' ' || p.rule_name) LIKE ?",
-                format!("%{search}%"),
+                "(lower(p.subject) LIKE ?2 ESCAPE '\\' OR lower(p.rule_name) LIKE ?2 ESCAPE '\\')",
+                telemetry::like_pattern(&search),
             )
         }
         for (at, cond) in [(from, "p.created_at>=?"), (to, "p.created_at<=?")] {

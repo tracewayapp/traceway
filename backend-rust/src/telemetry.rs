@@ -5,7 +5,7 @@ pub use duckdb::{Connection, Result, Row, ToSql, params, params_from_iter};
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub use rusqlite::{Connection, Result, Row, ToSql, params, params_from_iter};
 #[cfg(feature = "pgch")]
-pub use rusqlite::{Result, params};
+pub use rusqlite::{Result, ToSql, params};
 
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub fn open(path: &str) -> anyhow::Result<Connection> {
@@ -58,6 +58,14 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
         tx.commit()?;
     }
     Ok(db)
+}
+
+pub fn like_pattern(text: &str) -> String {
+    let text = text
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{text}%")
 }
 
 pub fn json_string(column: &str) -> String {

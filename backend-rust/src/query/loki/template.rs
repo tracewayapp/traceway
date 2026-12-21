@@ -314,23 +314,21 @@ fn call(line: &Line, op: &str, values: &[String]) -> Result<String> {
         "ge" => (a >= b).to_string(),
         "not" => matches!(a, "" | "false" | "0").to_string(),
         "default" => if b.is_empty() { a } else { b }.into(),
+        "trunc" if i >= 0 => b.chars().take(i as usize).collect(),
         "trunc" => {
-            let n = (i.unsigned_abs() as usize).min(b.len());
-            String::from_utf8_lossy(if i < 0 {
-                &b.as_bytes()[b.len() - n..]
-            } else {
-                &b.as_bytes()[..n]
-            })
-            .into_owned()
+            let n = i.unsigned_abs() as usize;
+            let start = b.char_indices().rev().nth(n - 1).map_or(0, |v| v.0);
+            b[start..].into()
         }
+        "substr" if i < 0 => c.chars().take(j.max(0) as usize).collect(),
+        "substr" if j >= 0 && i >= j => String::new(),
         "substr" => {
-            let start = (i.max(0) as usize).min(c.len());
-            let end = if j < 0 && i >= 0 {
-                c.len()
+            let rest = c.chars().skip(i as usize);
+            if j < 0 {
+                rest.collect()
             } else {
-                (j.max(0) as usize).clamp(start, c.len())
-            };
-            String::from_utf8_lossy(&c.as_bytes()[start..end]).into_owned()
+                rest.take((j - i) as usize).collect()
+            }
         }
         "alignLeft" | "alignRight" => {
             let n = i.clamp(0, 1000) as usize;

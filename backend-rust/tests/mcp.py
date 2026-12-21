@@ -51,7 +51,9 @@ class Mcp(unittest.TestCase):
             rpc=Stdio(os.environ["WRITE_CLI" if write else "CLI"],url,self.c.token,self.c.project)
             self.addCleanup(rpc.close)
             f=rpc.call
-            self.assertIn(url,f("initialize",**init())["instructions"])
+            hello=f("initialize",**init())
+            self.assertIn(url,hello["instructions"])
+            self.assertEqual(hello["serverInfo"],dict(name="traceway",title="Traceway",version="dev"))
             f("notifications/initialized")
             tools={t["name"] for t in f("tools/list")["tools"]}
             self.assertEqual(len(tools),100 if write else 46)
@@ -95,8 +97,9 @@ class Mcp(unittest.TestCase):
             return res.getheader("Mcp-Session-Id"),json.loads(raw)["result"]
         send("initialize",init(),token="bad",status=401)
         send("initialize",init(),path="/mcp/write",status=403)
-        sid,_=send("initialize",init())
+        sid,hello=send("initialize",init())
         self.assertTrue(sid)
+        self.assertEqual(hello["serverInfo"],dict(name="traceway",title="Traceway",version="0.0.1"))
         self.assertEqual(len(send("tools/list",{},sid)[1]["tools"]),46)
         result=send("tools/call",dict(name="list_projects",arguments={}),sid)[1]
         self.assertEqual(result["structuredContent"]["projects"][0]["name"],"Orders")
@@ -105,6 +108,26 @@ class Mcp(unittest.TestCase):
         res.read()
         self.assertIn(res.status,[200,204])
         send("tools/list",{},sid,status=404)
+
+
+    def test_challenge(self):
+        base=f"http://127.0.0.1:{self.c.conn.port}/.well-known/oauth-protected-resource"
+        write=', scope="traceway:write"'
+        for path,credential,status,text,challenge in [
+                ("/mcp/write","Bearer "+self.c.token,403,"insufficient scope",f'error="insufficient_scope", resource_metadata="{base}/mcp/write"'+write),
+                ("/mcp","Bearer bad",401,"invalid token",f'error="invalid_token", resource_metadata="{base}/mcp"'),
+                ("/mcp/write","bearer  bad",401,"invalid token",f'error="invalid_token", resource_metadata="{base}/mcp/write"'+write),
+                ("/mcp",None,401,"no bearer token",f'resource_metadata="{base}/mcp"'),
+                ("/mcp/write",self.c.token,401,"no bearer token",f'resource_metadata="{base}/mcp/write"'+write),
+                ("/mcp","Bearer a b",401,"no bearer token",f'resource_metadata="{base}/mcp"')]:
+            with self.subTest(path=path,credential=credential):
+                headers={"Accept":"application/json, text/event-stream","Content-Type":"application/json"}
+                if credential:
+                    headers["Authorization"]=credential
+                self.c.conn.request("POST",path,json.dumps(dict(jsonrpc="2.0",method="initialize",id=1,params=init())),headers)
+                res=self.c.conn.getresponse()
+                self.assertEqual((res.status,res.read().decode(),res.getheader("Content-Type"),res.getheader("WWW-Authenticate")),
+                                 (status,text+"\n","text/plain; charset=utf-8","Bearer "+challenge))
 
 
 if __name__=="__main__":

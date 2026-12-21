@@ -228,11 +228,11 @@ fn object(items: &[(String, Doc)], fields: Fields, path: &str, old: Option<Value
         };
         if matches!(v, Doc::Null) {
             if matches!(kind, Go::Dict | Go::Texts | Go::Rows(..)) {
-                out.remove(*name);
+                out.shift_remove(*name);
             }
             continue;
         }
-        let old = out.remove(*name);
+        let old = out.get(*name).cloned();
         out.insert(
             name.to_string(),
             kind.fit(v, &format!("{path}.{key}"), true, old)?,

@@ -280,7 +280,7 @@ fn resolve(row: &mut Value, segments: &[Segment]) -> Result<Time> {
     {
         row["endedAt"] = json!(end)
     } else {
-        row.as_object_mut().unwrap().remove("endedAt");
+        row.as_object_mut().unwrap().shift_remove("endedAt");
     }
     Ok(if past { end } else { limit })
 }

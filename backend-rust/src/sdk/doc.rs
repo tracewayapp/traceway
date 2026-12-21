@@ -465,7 +465,7 @@ impl Decoder {
             };
             if matches!(item, J::Null) {
                 if pointer || matches!(kind, K::Any | K::List(_) | K::Map(_)) {
-                    out.as_object_mut().unwrap().remove(name);
+                    out.as_object_mut().unwrap().shift_remove(name);
                 }
                 continue;
             }

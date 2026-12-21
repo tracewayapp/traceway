@@ -245,7 +245,7 @@ pub fn home(app: &App, p: &str) -> Result {
     let mut recent =
         issues::list(app, "exception-stack-traces", body.as_bytes(), p, false)?["data"].take();
     for item in recent.as_array_mut().into_iter().flatten() {
-        item.as_object_mut().unwrap().remove("hourlyTrend");
+        item.as_object_mut().unwrap().shift_remove("hourlyTrend");
     }
     let mut endpoints = groups::grouped(app, false, body.as_bytes(), p)?["data"].take();
     for item in endpoints.as_array_mut().into_iter().flatten() {

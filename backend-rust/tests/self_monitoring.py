@@ -238,6 +238,12 @@ def drive(c):
     c.call("GET", "sessions/" + SESSION + "/recording?startedAt=" + iso(AT), scoped=True)
     for path in ["dashboard", "dashboard/overview", "metrics/application", "metrics/stats", "metrics/server"]:
         c.call("GET", path, scoped=True)
+    # Go's ClickHouse store averages an empty rollup to NaN, which its JSON encoder refuses (500),
+    # so both days of the comparison get a sample.
+    usage = frame()
+    usage["collectionFrames"][0]["metrics"] = [dict(name=n, value=1, recordedAt=iso(t))
+                                               for n in ["cpu.used_pcnt", "mem.used"] for t in [AT, AT - 30 * 3600]]
+    c.call("POST", "report", usage, token=c.ingest)
     c.call("POST", "stats", {}, scoped=True)
     since = f"from={iso(AT - 60)}&to={iso(AT + 180)}"
     c.call("GET", f"metrics/discover?{since}", scoped=True)

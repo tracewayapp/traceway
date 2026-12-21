@@ -95,7 +95,7 @@ What is sent matches the Go server. Exports are gzipped OTLP/HTTP protobuf poste
 
 `traceway-runner` reports in the same way when `TRACEWAY_RUNNER_MONITORING` is set, under the runner's name. Each claimed run is a `browser_run` task with `check_id`, `run_id` and `status`. Start and report failures become exceptions, process metrics are reported, and buffered data is flushed on SIGTERM.
 
-Exception messages use Go's wording. Driver errors read as Go's drivers write them, for example `SQL logic error: no such table: x (1)`, `pq: relation "x" does not exist` and `code: 60, message: ...`. On the read and ingest paths, the handler's context comes first, for example `failed to list saved filters: ...` and `error loading logs: ...`. Frames carry files and lines because the release build includes line tables, which the link compresses: the server is 81 MB, against 67 MB without them and 116 MB uncompressed.
+Exception messages use Go's wording. Driver errors read as Go's drivers write them, for example `SQL logic error: no such table: x (1)`, `pq: relation "x" does not exist` and `code: 60, message: ...`. On the read and ingest paths, the handler's context comes first, for example `failed to list saved filters: ...` and `error loading logs: ...`. Frames carry files and lines because the release build includes line tables. The link compresses them (`--compress-debug-sections=zlib` in `build.rs`), which brings the server from about 116 MB to about 83 MB, against about 67 MB without line tables. Split debuginfo would remove them from the binary, and the frames would lose their files and lines.
 
 Remaining differences are as follows.
 - Frames name Rust functions by their last path segment, with closures written `{closure}`.

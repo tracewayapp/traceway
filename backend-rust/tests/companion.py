@@ -133,6 +133,7 @@ class Companion(unittest.TestCase):
                 self.assertEqual(answer["ip"], "203.0.113.9")
                 self.assertEqual(answer["headers"]["Cookie"], ["tw_ref=abc; other=1"])
                 self.assertEqual(answer["headers"]["X-Custom"], ["kept"])
+                answer_headers = answer["headers"]
                 self.assertEqual(headers.get_all("Set-Cookie"), ["a=1", "b=2"])
                 self.assertEqual((headers["X-Example"], headers["Content-Type"]), ("one", "application/json; charset=utf-8"))
                 self.assertEqual(headers.get_all("X-Frame-Options"), ["DENY"])
@@ -142,6 +143,10 @@ class Companion(unittest.TestCase):
             self.assertEqual((status, json.loads(answer)["body"]), (418, "one two three"))
             status, headers, answer = raw(c, "HEAD", "/api/example/echo/")
             self.assertEqual((status, answer, headers["X-Example"]), (418, b"", "one"))
+            self.assertNotIn("X-Traceway-Server", answer_headers)
+            status, _, answer = raw(c, "GET", "/api/example/core", headers={
+                "Authorization": "Bearer " + c.token, "X-Traceway-Server": "127.0.0.1:1"})
+            self.assertEqual((status, [p["id"] for p in json.loads(answer)]), (200, [c.project]))
             status, headers, answer = raw(c, "GET", "/api/example/redirect")
             self.assertEqual((status, headers["Location"]), (302, "https://example.com/next?a=b"))
             status, _, answer = raw(c, "GET", "/api/example/large")

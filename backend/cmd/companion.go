@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/cache"
@@ -79,7 +80,7 @@ func companionRouter(selfMonitoringToken string) (*gin.Engine, error) {
 	})
 	companion.Register(router)
 
-	router.Use(gin.Logger(), middleware.SecurityHeaders)
+	router.Use(gin.Logger(), middleware.SecurityHeaders, serverAddress)
 	if selfMonitoringToken != "" {
 		router.Use(middleware.SelfMonitoring(selfMonitoringToken)...)
 	}
@@ -91,4 +92,16 @@ func companionRouter(selfMonitoringToken string) (*gin.Engine, error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Not found"})
 	})
 	return router, nil
+}
+
+// serverAddress makes http.LocalAddrContextKey name the listener of the server in front, as it does
+// inside Run: extensions call the core's own API and MCP mount there. The server sets the header on
+// every request it forwards.
+func serverAddress(c *gin.Context) {
+	if addr, err := netip.ParseAddrPort(c.GetHeader("X-Traceway-Server")); err == nil {
+		ctx := context.WithValue(c.Request.Context(), http.LocalAddrContextKey, net.TCPAddrFromAddrPort(addr))
+		c.Request = c.Request.WithContext(ctx)
+	}
+	c.Request.Header.Del("X-Traceway-Server")
+	c.Next()
 }

@@ -188,7 +188,7 @@ impl Companion {
     }
 
     /// Answers a client's request with the companion's response, both streamed.
-    pub async fn forward(&self, ip: IpAddr, req: Request) -> Result<Response> {
+    pub async fn forward(&self, local: &str, ip: IpAddr, req: Request) -> Result<Response> {
         let (parts, body) = req.into_parts();
         let missing = || err(404, "Not found");
         let target = parts
@@ -218,6 +218,8 @@ impl Companion {
             headers.remove(name);
         }
         headers.insert("x-forwarded-for", ip.to_string().parse().map_err(internal)?);
+        let local = local.strip_prefix("http://").unwrap_or(local);
+        headers.insert("x-traceway-server", local.parse().map_err(internal)?);
         let mut request = self.http.request(parts.method, url).headers(headers);
         if has_body {
             // The companion guards the body's progress. This only keeps the client's connection

@@ -55,7 +55,13 @@ impl Admission {
         )
     }
     pub fn from_env() -> Self {
-        let capacity = Self::capacity("INGEST_MAX_CONCURRENT", 4, 4);
+        // Go's middleware.IngestSlotsPerCPU, which an embedding application sets in its code.
+        let per_cpu = env::var("INGEST_SLOTS_PER_CPU")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|n| (1..=1024).contains(n))
+            .unwrap_or(4);
+        let capacity = Self::capacity("INGEST_MAX_CONCURRENT", per_cpu, 4);
         let seconds = env::var("INGEST_ADMISSION_WAIT_SECONDS")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())

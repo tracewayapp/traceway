@@ -115,9 +115,19 @@ env_upper="$(tr '[:lower:]' '[:upper:]' <<<"$env_target")"
 export PATH="$tools/bin:$PATH" CARGO_ZIGBUILD_ZIG_PATH="$cache/bin/zig"
 export "${env_upper}_OPENSSL_DIR=$libraries" "${env_upper}_OPENSSL_STATIC=1"
 export "PQ_LIB_STATIC_$env_upper=1" PQ_LIB_DIR="$libraries/lib"
-export "BINDGEN_EXTRA_CLANG_ARGS_$env_target=-I$libraries/include"
+# Without it libpq-sys reads libpq's header from /usr/include, and with it the machine's libc.
+printf '#!/bin/sh\n[ "$1" = --includedir ] && echo %q\n' "$libraries/include" >"$cache/bin/$arch-pg_config"
+chmod +x "$cache/bin/$arch-pg_config"
+export "PG_CONFIG_$env_upper=$cache/bin/$arch-pg_config"
+# bindgen would read the headers of the machine it runs on.
+zig_lib="$("$tools/bin/python3" -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "lib"))')"
+headers="-nostdinc -isystem $zig_lib/include"
+for folder in "$arch-linux-musl" generic-musl "${arch/x86_64/x86}-linux-any" any-linux-any; do
+    headers+=" -isystem $zig_lib/libc/include/$folder"
+done
 cd "$here/.."
-cargo zigbuild --release --locked -p traceway-rust --bin traceway-rust --features pgch --target "$target"
+# The dashes keep cargo-zigbuild from setting its own, which bindgen would read first.
+env "BINDGEN_EXTRA_CLANG_ARGS_$target=$headers" cargo zigbuild --release --locked -p traceway-rust --bin traceway-rust --features pgch --target "$target"
 built="${CARGO_TARGET_DIR:-target}/$target/release/traceway-rust"
 if command -v file >/dev/null; then
     file "$built" | grep -Eq 'statically linked|static-pie linked' || fail "$built is not static"

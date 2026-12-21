@@ -1,6 +1,6 @@
 # Traceway in Rust
 
-This worktree contains an experimental Rust implementation of the standalone server, Playwright runner and both CLI editions. The Go backend and CLI at `f11723ebc` remain the behavioral references. All Rust code lives under `backend-rust/`. The server uses Axum with a choice of three storage configurations. The CLIs use Clap and reqwest. The binaries run independently of Go.
+This worktree contains an experimental Rust implementation of the standalone server, Playwright runner and both CLI editions. The Go backend and CLI at `dfb7d4a21` remain the behavioral references. All Rust code lives under `backend-rust/`. The server uses Axum with a choice of three storage configurations. The CLIs use Clap and reqwest. The binaries run independently of Go.
 
 Start with [the behavior and edge-case catalog](BEHAVIOR.md) and [the measurements](BENCHMARKS.md), including [mixed traffic, large-batch ingest and overload](LOAD.md). Run `./check.sh --require-coverage --missing` to detect regressions in the route and command inventories.
 
@@ -8,15 +8,14 @@ Start with [the behavior and edge-case catalog](BEHAVIOR.md) and [the measuremen
 
 [The endpoint checklist](ENDPOINTS.md) covers the API, preflights, OAuth discovery, MCP, static routes and fallback. [The middleware audit](MIDDLEWARE.md) describes the checks and open questions. [Load measurements](LOAD.md) include 503 counts and database readback. A route check covers the listed cases. See [remaining gaps](#what-the-tests-cover) before replacing any deployment.
 
-Run `./audit.sh` with the Go and Rust toolchains and test dependencies installed. This builds disposable SQLite servers with query tracing, runs the shared suites, compares ingestion and query results, and regenerates the endpoint checklist. It needs the local Git object `c0f5c3392` for Go Loki. The probes only record route templates, statuses and schema table names. Release builds exclude the probes. Set `SYNTHETICS_PLAYWRIGHT_DIR` as described below to include the optional browser cases.
+Run `./audit.sh` with the Go and Rust toolchains and test dependencies installed. This builds disposable SQLite servers with query tracing, runs the shared suites, compares ingestion and query results, and regenerates the endpoint checklist. The probes only record route templates, statuses and schema table names. Release builds exclude the probes. Set `SYNTHETICS_PLAYWRIGHT_DIR` as described below to include the optional browser cases.
 
 Run `python3 tests/loc.py` to count physical source lines, including comments and blanks. Both backend counts include the runner. Rust includes the build script. Neither includes the CLI, generated build outputs, SQL migrations, bundled assets or Python tests. Rust test lines count trailing test modules. The black-box suite is in [tests](tests/).
 
 | Backend source | Implementation | Language-native tests | Standalone tools | Total |
 |---|---:|---:|---:|---:|
-| Go rewrite base `f11723ebc` | 106,821 | 59,062 | 806 | 166,689 |
-| Go checkout `c0f5c3392` | 112,730 | 60,911 | 806 | 174,447 |
-| Rust | 29,786 | 191 | 0 | 29,977 |
+| Go reference `dfb7d4a21` | 117,046 | 63,338 | 806 | 181,190 |
+| Rust | 56,408 | 3,085 | 0 | 59,493 |
 
 ## Build and run locally
 
@@ -93,7 +92,7 @@ The default is local storage under `./storage`. Set `STORAGE_TYPE=s3` with `S3_B
 
 The final counts measure successful direct HTTP calls against literal registrations in `backend/app/controllers/routes.go`, excluding preflights. They exclude root handlers, calls made internally by the CLIs, background jobs and code paths within handlers. The inventory compares visible leaf commands in both help trees, excluding help and completion. A separate CLI test requires a successful workflow for every one of those commands. Neither measure establishes full compatibility. Use `--missing` to print the remaining names or `--report` to regenerate the [coverage inventory](PARITY.md). The optional `--require-coverage` flag fails the run while either inventory has gaps. It does not check all the semantics of a route or command. Keep the Go implementation available for comparison when adding coverage.
 
-The chosen base commit has no LogQL. The extended audit uses the Go implementation at `c0f5c3392` for its 18 additional routes. The query comparison checks 148 instant, range and log-stream results. It compares unordered aggregate vectors by label set because Go iterates a map. Across 50 identical probes of one two-series query, Go placed info first 37 times and error first 13 times. Log stream order, values and timestamps remain significant. To run the standalone LogQL cases against a reference server, use the following commands.
+The Go reference serves the Loki API, so the audit compares those routes directly. The query comparison checks 148 instant, range and log-stream results. It compares unordered aggregate vectors by label set because Go iterates a map. Across 50 identical probes of one two-series query, Go placed info first 37 times and error first 13 times. Log stream order, values and timestamps remain significant. To run the standalone LogQL cases against a reference server, use the following commands.
 
 ```sh
 export SERVER=/absolute/path/to/logql-server

@@ -1,6 +1,6 @@
 # Behavior and edge cases
 
-Reference commit `f11723ebc`, default Go build. Most tests start with empty files and a fresh signing secret. The startup tests also exercise configured services, bootstrap files and existing data. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
+Reference commit `dfb7d4a21`, default Go build. Most tests start with empty files and a fresh signing secret. The startup tests also exercise configured services, bootstrap files and existing data. All data is synthetic. The test runner accepts SERVER and an optional RESTART path for cross-language storage checks.
 
 ## Observed boundaries
 

@@ -1,6 +1,6 @@
 # Middleware audit
 
-This review covers all 26 production files in [Go middleware](../backend/app/middleware), the global setup in [run.go](../backend/cmd/run.go), the controller prefetch functions and the Loki additions at `c0f5c3392`. [The route checklist](ENDPOINTS.md) lists the inherited and direct guards of each handler in Go order. Rust applies the checks in [request dispatch](src/main.rs), [routes](src/routes.rs), [authentication](src/auth.rs) and individual handlers.
+This review covers all 26 production files in [Go middleware](../backend/app/middleware) at `dfb7d4a21`, the global setup in [run.go](../backend/cmd/run.go), the controller prefetch functions and the Loki and Prometheus API groups. [The route checklist](ENDPOINTS.md) lists the inherited and direct guards of each handler in Go order. Rust applies the checks in [request dispatch](src/main.rs), [routes](src/routes.rs), [authentication](src/auth.rs) and individual handlers.
 
 A checked line identifies a behavior exercised against both binaries. Open lines describe known differences or missing verification. A successful request alone cannot establish that its guard rejected the wrong credentials.
 

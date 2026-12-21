@@ -2,6 +2,7 @@
 from collections import defaultdict
 from pathlib import Path
 import re
+import subprocess
 import sys
 from route_catalog import ROOT, entries
 
@@ -166,7 +167,11 @@ def generate(directory, output=RUST/"ENDPOINTS.md"):
             lines.append("  <br>SQL · "+" · ".join(info))
     pending = set(pending)
     title = f"# Endpoint audit\n\n{len(routes)-len(pending)} of {len(routes)} entries checked. "
-    intro = """The inventory includes 290 API handlers at f11723ebc, 18 additional Loki handlers at c0f5c3392, 13 API preflights, 32 origin routes and the fallback. See [middleware](MIDDLEWARE.md) for the global and per-route checks.
+    kinds = [r.split()[0] == "OPTIONS" and "preflight" or r.split()[1].startswith("/api/") and "api"
+             or r.startswith("* ") and "fallback" or "origin" for r, *_ in routes]
+    go = subprocess.run(["git", "log", "-1", "--format=%h", "--", "backend", "cli"], cwd=ROOT,
+                        capture_output=True, text=True).stdout.strip()
+    intro = f"""The inventory includes {kinds.count("api")} API handlers of the Go source at `{go}`, {kinds.count("preflight")} API preflights, {kinds.count("origin")} origin routes and the fallback. See [middleware](MIDDLEWARE.md) for the global and per-route checks.
 
 A check means both servers passed a common test with the same expected status. API handlers also need an entry in the Rust router, the Go app-auth classification and matching successful runtime dispatch traces. The links show the Go handler name, the principal Rust module and up to three shared test drivers. A test may exercise a route while setting up another operation. The checks cover those scenarios only. They do not prove every branch, response field, transaction or query equivalent.
 

@@ -137,7 +137,7 @@ impl Search {
             .skip(offset)
             .take(self.pagination.page_size)
             .collect::<Vec<_>>();
-        Ok(json!({"data":rows,"pagination":pagination}))
+        Ok(json!({"data":go_list(rows),"pagination":pagination}))
     }
 }
 fn run(r: &telemetry::Row, task: bool, detail: bool) -> telemetry::Result<Value> {
@@ -292,26 +292,31 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         if tail == key && item[field] == name.as_str() {
             every.push(item.clone());
         }
+        // FindAll pages every run in the range: no search, filter or root choice applies.
+        let listing = tail.is_empty();
         let root = item["isRoot"] == true;
-        if (tail == key && item[field] != name.as_str())
-            || (q.root_filter == "root" && !root)
-            || (q.root_filter == "non_root" && root)
-            || (!q.method_filter.is_empty()
-                && !item[field]
-                    .as_str()
-                    .unwrap_or_default()
-                    .starts_with(&format!("{} ", q.method_filter.to_uppercase())))
+        if !listing
+            && ((tail == key && item[field] != name.as_str())
+                || (q.root_filter == "root" && !root)
+                || (q.root_filter == "non_root" && root)
+                || (!q.method_filter.is_empty()
+                    && !item[field]
+                        .as_str()
+                        .unwrap_or_default()
+                        .starts_with(&format!("{} ", q.method_filter.to_uppercase()))))
         {
             continue;
         }
-        if !q.matching(
-            &item,
-            if tail == key {
-                &[]
-            } else {
-                std::slice::from_ref(&field)
-            },
-        ) {
+        if !listing
+            && !q.matching(
+                &item,
+                if tail == key {
+                    &[]
+                } else {
+                    std::slice::from_ref(&field)
+                },
+            )
+        {
             continue;
         }
         if tail == "chart" && item["isStream"] == true {
@@ -330,10 +335,20 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     }
     let summary =
         (tail == key).then(|| stats(&every, task, (to - from).num_milliseconds() as f64 / 60000.));
-    let order = match q.order_by.as_str() {
-        "statusCode" if !task => "statusCode",
-        "duration" => "duration",
-        _ => "recordedAt",
+    let order = if tail.is_empty() {
+        q.sort_direction = "desc".into();
+        match q.order_by.as_str() {
+            "status_code" if !task => "statusCode",
+            "body_size" if !task => "bodySize",
+            "duration" => "duration",
+            _ => "recordedAt",
+        }
+    } else {
+        match q.order_by.as_str() {
+            "statusCode" if !task => "statusCode",
+            "duration" => "duration",
+            _ => "recordedAt",
+        }
     };
     let mut result = q.paginate(data, order)?;
     if let Some(summary) = summary {

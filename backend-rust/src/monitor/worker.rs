@@ -1,4 +1,5 @@
 use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use openssl::{
     asn1::Asn1Time,
     ssl::{SslConnector, SslMethod},
@@ -278,68 +279,71 @@ fn probe(
     let method = if method.is_empty() { "GET" } else { &method };
     let host = host::probe_host(cfg).map_err(str::to_owned)?;
     let follow = cfg["followRedirects"] == true;
-    // With a Host override the probe follows redirects itself, hop by hop.
-    let mut builder = Client::builder()
+    // The probe follows redirects itself, hop by hop, with Go's rules.
+    let mut builder = egress::trusted(Client::builder())
         .tls_info(true)
+        .http1_title_case_headers()
         .no_proxy()
         .timeout(timeout)
-        .redirect(if follow && host.is_none() {
-            Policy::limited(10)
-        } else {
-            Policy::none()
-        })
+        .redirect(Policy::none())
         .danger_accept_invalid_certs(cfg["skipTlsVerify"] == true);
     if network::restricted() {
         builder = builder.dns_resolver(Arc::new(network::PublicDns));
-        if follow && host.is_none() {
-            builder = builder.redirect(network::redirects())
-        }
     } else {
-        // Honor HTTP(S)_PROXY like Go's transport, so probes work where egress needs a proxy.
-        builder = builder.proxy(reqwest::Proxy::custom(|url| {
-            host::env_proxy(url).filter(|p| matches!(p.scheme(), "http" | "https"))
-        }));
-    }
-    if let Some(path) = env::var_os("SSL_CERT_FILE")
-        && let Ok(pem) = std::fs::read(path)
-        && let Ok(certs) = reqwest::Certificate::from_pem_bundle(&pem)
-    {
-        for cert in certs {
-            builder = builder.add_root_certificate(cert)
-        }
+        // Honor the proxy environment like Go's transport, so probes work where egress needs a proxy.
+        builder = builder.proxy(egress::proxy());
     }
     let client = builder.build().map_err(|e| e.to_string())?;
     let mut req = client.request(
         method.parse().map_err(|_| "invalid method")?,
         text(cfg, "url").trim(),
     );
+    // Header.Set semantics: a later value replaces an earlier one under the same name.
     let overridden = |name: &str| host.is_some() && name.eq_ignore_ascii_case("host");
-    if let Some(headers) = cfg["headers"].as_object() {
-        for (k, v) in headers {
-            if !overridden(k) {
-                req = req.header(k, v.as_str().unwrap_or_default());
+    let mut headers = reqwest::header::HeaderMap::new();
+    let mut set = |name: &str, value: &str| set_header(&mut headers, name, value);
+    if let Some(fields) = cfg["headers"].as_object() {
+        for (k, v) in fields {
+            if !k.trim().is_empty() && !overridden(k) {
+                set(k, v.as_str().unwrap_or_default())?;
             }
         }
     }
     let auth = &cfg["auth"];
-    req = match text(auth, "type") {
-        "basic" => req.basic_auth(text(auth, "username"), Some(text(auth, "password"))),
-        "bearer" => req.bearer_auth(text(auth, "token")),
-        "header" if !overridden(text(auth, "headerName")) => {
-            req.header(text(auth, "headerName"), text(auth, "headerValue"))
+    match text(auth, "type") {
+        "basic" => {
+            let user = format!("{}:{}", text(auth, "username"), text(auth, "password"));
+            set("Authorization", &format!("Basic {}", STANDARD.encode(user)))?
         }
-        _ => req,
-    };
-    if let Some(body) = cfg["body"].as_str() {
+        "bearer" => set("Authorization", &format!("Bearer {}", text(auth, "token")))?,
+        "header"
+            if !text(auth, "headerName").is_empty() && !overridden(text(auth, "headerName")) =>
+        {
+            set(text(auth, "headerName"), text(auth, "headerValue"))?
+        }
+        _ => (),
+    }
+    let body = text(cfg, "body");
+    let content_type = text(cfg, "bodyContentType");
+    let empty =
+        |headers: &reqwest::header::HeaderMap, name| headers.get(name).is_none_or(|v| v.is_empty());
+    if !body.is_empty() && !content_type.is_empty() && empty(&headers, "content-type") {
+        set_header(&mut headers, "Content-Type", content_type)?;
+    }
+    if empty(&headers, "user-agent") {
+        set_header(&mut headers, "User-Agent", "Traceway-Synthetics/1.0")?;
+    }
+    set_header(&mut headers, "X-Traceway-Synthetics", "1")?;
+    // DisableKeepAlives: one connection per probe, closed after the response.
+    set_header(&mut headers, "Connection", "close")?;
+    req = req.headers(headers);
+    if !body.is_empty() {
         req = req.body(body.to_owned());
-        if let Some(ct) = cfg["bodyContentType"].as_str() {
-            req = req.header("Content-Type", ct)
-        }
     }
     if host.is_none()
         && !network::restricted()
         && let Ok(target) = url::Url::parse(text(cfg, "url").trim())
-        && let Some(proxy) = host::env_proxy(&target)
+        && let Some(proxy) = crate::egress::env_proxy(&target)
         && !proxy.has_host()
         && !matches!(proxy.scheme(), "http" | "https" | "socks5" | "socks5h")
     {
@@ -353,17 +357,21 @@ fn probe(
         ));
     }
     let sent = Instant::now();
-    let response = match &host {
-        None => req.send().map_err(|e| e.without_url().to_string()),
-        Some(host) => req
-            .build()
-            .map_err(|e| e.without_url().to_string())
-            .and_then(|base| {
-                let skip = cfg["skipTlsVerify"] == true;
-                host::send(&client, base, host, follow, skip, start + timeout)
-            }),
-    }
-    .inspect_err(|_| *latency = millis(sent))?;
+    let response = req
+        .build()
+        .map_err(|e| e.without_url().to_string())
+        .and_then(|base| {
+            let skip = cfg["skipTlsVerify"] == true;
+            host::send(
+                &client,
+                base,
+                host.as_deref(),
+                follow,
+                skip,
+                start + timeout,
+            )
+        })
+        .inspect_err(|_| *latency = millis(sent))?;
     *code = response.status().as_u16();
     if let Some(der) = response
         .extensions()
@@ -391,7 +399,10 @@ fn probe(
                     .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
             })
         {
-            return Err(format!("failed to read response body: {error}"));
+            return Err(format!(
+                "failed to read response body: {}",
+                super::failure::body(error.as_ref())
+            ));
         }
     }
     let body = String::from_utf8_lossy(&bytes);
@@ -429,6 +440,19 @@ fn probe(
         Err(failures.join("; "))
     }
 }
+fn set_header(
+    headers: &mut reqwest::header::HeaderMap,
+    name: &str,
+    value: &str,
+) -> std::result::Result<(), String> {
+    let key = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+        .map_err(|_| format!("net/http: invalid header field name {name:?}"))?;
+    let value = reqwest::header::HeaderValue::from_str(value)
+        .map_err(|_| format!("net/http: invalid header field value for {name:?}"))?;
+    headers.insert(key, value);
+    Ok(())
+}
+
 fn tcp(
     cfg: &Value,
     timeout: Duration,

@@ -641,7 +641,7 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         }
         data.push(item);
     }
-    Ok(json!({"data":data,"pagination":q.pagination.response(total)}))
+    Ok(json!({"data":go_list(data),"pagination":q.pagination.response(total)}))
 }
 
 pub fn archive(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) -> Result {

@@ -22,6 +22,11 @@ fn stats(x: &mut [f64]) -> Value {
         if lo + 1 >= n || frac == 0. {
             return finite(x[lo]);
         }
+        if cfg!(any(feature = "pgch", feature = "duckdb")) {
+            // ClickHouse's quantile and DuckDB's quantile_cont weigh both neighbours instead of
+            // stepping from the lower one.
+            return finite(x[lo] * ((lo + 1) as f64 - h) + x[lo + 1] * frac);
+        }
         finite(x[lo] + frac * (x[lo + 1] - x[lo]))
     };
     json!({"sum":sum,"min":x.first().copied().unwrap_or_default(),"max":x.last().copied().unwrap_or_default(),"avg":sum/n.max(1)as f64,"p50":percentile(0.5),"p95":percentile(0.95),"p99":percentile(0.99)})

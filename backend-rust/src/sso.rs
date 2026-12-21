@@ -9,11 +9,7 @@ pub fn password_enabled() -> bool {
     setting("DISABLE_PASSWORD_LOGIN") != "true"
 }
 fn client() -> anyhow::Result<Client> {
-    Ok(Client::builder()
-        .user_agent("Traceway")
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()?)
+    Ok(egress::builder().timeout(Duration::from_secs(10)).build()?)
 }
 pub struct Provider {
     name: &'static str,

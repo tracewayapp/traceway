@@ -358,13 +358,8 @@ fn conditions_sql(conditions: &[Condition], args: &mut Vec<String>) -> String {
 
 /// Time bounds as the store compares them: each driver keeps its own precision.
 fn bound(ns: i64) -> Result<String> {
-    let scale = if cfg!(feature = "pgch") {
-        1_000_000_000
-    } else if cfg!(feature = "duckdb") {
-        1000
-    } else {
-        1
-    };
+    // fromUnixTimestamp64Nano keeps every nanosecond; DuckDB's TIMESTAMP holds microseconds.
+    let scale = if cfg!(feature = "duckdb") { 1000 } else { 1 };
     Ok(stamp(DateTime::from_timestamp_nanos(
         ns.div_euclid(scale) * scale,
     )))

@@ -148,7 +148,8 @@ impl Store {
             );
         }
         let db = Self {
-            client: Client::builder()
+            // clickhouse-go speaks the native protocol straight to the server, never through a proxy.
+            client: traceway_rust::egress::trusted(Client::builder().no_proxy())
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             url,

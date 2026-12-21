@@ -282,7 +282,7 @@ fn verify_captcha(secret: &str, token: &str, ip: IpAddr) -> Result<()> {
         return Err(err(400, "captcha verification required"));
     }
     let failed = || err(400, "captcha verification failed");
-    let client = reqwest::blocking::Client::builder()
+    let client = egress::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(internal)?;

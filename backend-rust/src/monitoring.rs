@@ -352,10 +352,7 @@ fn export(
     accepted: Arc<AtomicU64>,
     dropped: Arc<AtomicU64>,
 ) -> anyhow::Result<()> {
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(3))
-        .build()?;
+    let client = egress::builder().timeout(Duration::from_secs(3)).build()?;
     let send = |kind: &str, payload: Value| {
         let result = client
             .post(format!("{base}/{kind}"))

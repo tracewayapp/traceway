@@ -100,12 +100,12 @@ class Templates(unittest.TestCase):
         duck=(c.directory/"traceway_telemetry.duckdb").exists()
         ch="CLICKHOUSE_HTTP_URL" in os.environ.get("TEST_DATABASES","")
         for a,b,sqlite,duckdb,clickhouse in [
-            (0,2000000000,"01234","01234","0123"),
-            (0,1000000000,"012","012","0"),
+            (0,2000000000,"01234","01234","01234"),
+            (0,1000000000,"012","012","012"),
             (100,1000000100,"123","234","123"),
             (0,0,"","",""), (0,100,"0","01","0"),
-            (500000000,1000000000,"2","2",""),
-            (0,1500000000,"01234","01234","0123")]:
+            (500000000,1000000000,"2","2","2"),
+            (0,1500000000,"01234","01234","01234")]:
             with self.subTest(start=a,end=b):
                 params=urlencode(dict(start=start+a,end=start+b,query='{service_name="orders"}'))
                 groups=c.call("GET",f"loki/{c.project}/loki/api/v1/query_range?"+params)["data"]["result"]

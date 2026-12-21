@@ -34,9 +34,8 @@ pub(super) fn webhook(config: &Value, msg: &Value) -> std::result::Result<(), St
         "ruleName":msg["RuleName"],"ruleType":msg["RuleType"],"url":msg["URL"],
         "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Secs,true)});
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-    let client = reqwest::blocking::Client::builder()
+    let client = egress::builder()
         .timeout(Duration::from_secs(30))
-        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;

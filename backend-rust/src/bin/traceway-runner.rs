@@ -1,5 +1,4 @@
 use anyhow::{Result, ensure};
-use reqwest::blocking::Client;
 use serde_json::{Value, json};
 use std::{env, thread, time::Duration};
 use traceway_rust::browser::Harness;
@@ -22,9 +21,7 @@ fn main() -> Result<()> {
         .filter(|n| (1..=16).contains(n))
         .unwrap_or(2);
     let harness = Harness::load(".")?;
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    let client = traceway_rust::egress::builder().build()?;
     let post = |path: &str| {
         client
             .post(format!("{}/api/runners/{path}", url.trim_end_matches('/')))

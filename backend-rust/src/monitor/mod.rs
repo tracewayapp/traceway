@@ -47,22 +47,21 @@ const CHECKS: &str = "synthetics/checks";
 const RULES: &str = "notification-rules";
 const CHANNELS: &str = "notification-channels";
 
-pub fn route(c: &Call) -> Option<(&str, i64, &str, bool)> {
+pub fn route(c: &Call) -> Option<(&str, Option<&str>, &str, bool)> {
     let path = c.path.as_str();
     let method = c.method.as_str();
     if matches!(
         (method, path),
         ("GET", "synthetics/open-count") | ("POST", "notification-history" | "synthetics/overview")
     ) {
-        return Some((path, 0, "", false));
+        return Some((path, None, "", false));
     }
     for base in [CHECKS, RULES, CHANNELS] {
         if path == base && matches!(method, "POST" | "GET") {
-            return Some((base, 0, "", method == "POST"));
+            return Some((base, None, "", method == "POST"));
         }
         if let Some(tail) = path.strip_prefix(base).and_then(|s| s.strip_prefix('/')) {
             let (n, action) = tail.split_once('/').unwrap_or((tail, ""));
-            let id = n.parse::<i64>().ok().filter(|x| *x > 0).unwrap_or(-1);
             let write = match (method, base, action) {
                 ("GET", CHECKS, "") | ("POST", CHECKS, "results" | "series") => false,
                 ("PUT" | "DELETE", _, "")
@@ -71,10 +70,22 @@ pub fn route(c: &Call) -> Option<(&str, i64, &str, bool)> {
                 | ("POST", RULES, "toggle" | "snooze") => true,
                 _ => return None,
             };
-            return Some((base, id, action, write));
+            return Some((base, Some(n), action, write));
         }
     }
     None
+}
+
+// Go reads a check id as a positive number and a channel or rule id as any number.
+fn row_id(base: &str, n: Option<&str>) -> Result<Option<i64>> {
+    let Some(n) = n else { return Ok(None) };
+    let id = n.parse().ok().filter(|id| base != CHECKS || *id > 0);
+    let reason = match base {
+        CHECKS => "Invalid check id",
+        CHANNELS => "Invalid channel id",
+        _ => "Invalid rule id",
+    };
+    id.map(Some).ok_or_else(|| err(400, reason))
 }
 
 fn table(base: &str) -> &'static str {
@@ -112,14 +123,19 @@ fn row(r: &Row, base: &str) -> rusqlite::Result<Value> {
         .extend(additional.as_object().unwrap().clone());
     Ok(value)
 }
+fn find(db: &Connection, base: &str, project: &str, id: i64) -> Result<Option<Value>> {
+    let sql = format!("SELECT * FROM {} WHERE project_id=? AND id=?", table(base));
+    Ok(db
+        .query_row(&sql, params![project, id], |r| row(r, base))
+        .optional()?)
+}
 fn one(db: &Connection, base: &str, project: &str, id: i64) -> Result {
-    db.query_row(
-        &format!("SELECT * FROM {} WHERE project_id=? AND id=?", table(base)),
-        params![project, id],
-        |r| row(r, base),
-    )
-    .optional()?
-    .ok_or(err(404, "Not found"))
+    let reason = match base {
+        CHECKS => "Check not found",
+        CHANNELS => "channel not found",
+        _ => "rule not found",
+    };
+    find(db, base, project, id)?.ok_or(err(404, reason))
 }
 pub(crate) fn list(db: &Connection, base: &str, project: &str) -> Result {
     let sql = match base {
@@ -167,6 +183,105 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 fn number(v: &Value, key: &str) -> i64 {
     v[key].as_i64().unwrap_or_default()
+}
+
+// The JSON a Go struct field decodes from: json.Unmarshal refuses any other type but null.
+#[derive(Clone, Copy)]
+enum Go {
+    Text,
+    Int,
+    Float,
+    Flag,
+    Texts,
+    Ints,
+    Dict,
+    Nested(&'static [(&'static str, Go)]),
+}
+fn json_kind(v: &Value) -> &'static str {
+    match v {
+        Value::Array(_) => "array",
+        Value::String(_) => "string",
+        Value::Bool(_) => "bool",
+        Value::Object(_) => "object",
+        _ => "number",
+    }
+}
+// What json.Unmarshal says about the first field of `cfg` that does not fit its Go type.
+fn unfit(cfg: &Value, fields: &[(&str, Go)], owner: &str) -> Option<String> {
+    fields.iter().find_map(|&(key, kind)| {
+        let field = format!("{owner}.{key}");
+        let refuse = |v: &Value, ty: &str, at: &str| {
+            let json = json_kind(v);
+            let n = if ty == "int" && v.is_number() {
+                format!(" {v}")
+            } else {
+                String::new()
+            };
+            // Go leaves "Go struct field" out when the path ends in an array index.
+            let (what, sep) = match at {
+                "" => ("Go struct field ", ""),
+                at if at.bytes().all(|b| b.is_ascii_digit()) => ("", "."),
+                _ => ("Go struct field ", "."),
+            };
+            format!("json: cannot unmarshal {json}{n} into {what}{field}{sep}{at} of type {ty}")
+        };
+        let item = |items: Vec<(String, &Value)>, ty: &str| {
+            let fits = |v: &Value| v.is_null() || if ty == "int" { v.is_i64() } else { v.is_string() };
+            let bad = items.iter().find(|(_, v)| !fits(v));
+            bad.map(|(at, v)| refuse(v, ty, at))
+        };
+        fn listed(a: &[Value]) -> Vec<(String, &Value)> {
+            a.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect()
+        }
+        match (kind, &cfg[key]) {
+            (_, Value::Null)
+            | (Go::Text, Value::String(_))
+            | (Go::Flag, Value::Bool(_))
+            | (Go::Float, Value::Number(_)) => None,
+            (Go::Int, v) if v.is_i64() => None,
+            (Go::Texts, Value::Array(a)) => item(listed(a), "string"),
+            (Go::Ints, Value::Array(a)) => item(listed(a), "int"),
+            (Go::Dict, Value::Object(o)) => {
+                item(o.iter().map(|(k, v)| (k.clone(), v)).collect(), "string")
+            }
+            (Go::Nested(inner), v @ Value::Object(_)) => unfit(v, inner, &field),
+            (kind, v) => Some(refuse(
+                v,
+                match kind {
+                    Go::Text => "string",
+                    Go::Int => "int",
+                    Go::Float => "float64",
+                    Go::Flag => "bool",
+                    Go::Texts => "[]string",
+                    Go::Ints => "[]int",
+                    Go::Dict => "map[string]string",
+                    Go::Nested(_) => "struct",
+                },
+                "",
+            )),
+        }
+    })
+}
+// Gin answers 400 for a body that is not an object of these fields in their Go types.
+fn bind(data: &[u8], fields: &[(&str, Go)]) -> Result<Value> {
+    let input = match parse(data)? {
+        Value::Null => json!({}),
+        input => input,
+    };
+    if !input.is_object() || unfit(&input, fields, "").is_some() {
+        return Err(invalid());
+    }
+    Ok(input)
+}
+fn named(input: &Value) -> Result<&str> {
+    let name = text(input, "name").trim();
+    if name.is_empty() {
+        return Err(validation("Name is required."));
+    }
+    if name.len() > 200 {
+        return Err(validation("Name must be 200 characters or fewer."));
+    }
+    Ok(name)
 }
 
 fn save_check(
@@ -258,25 +373,31 @@ fn resolve_rule(db: &Connection, old: &Value) -> Result<()> {
     Ok(())
 }
 
-fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
+fn edit(
+    app: &App,
+    c: &Call,
+    project: &str,
+    user: &auth::Identity,
+    (base, at, action): (&str, Option<i64>, &str),
+) -> Result {
     let uid = user.id;
-    let (base, id, action, _) = route(c).ok_or_else(invalid)?;
+    let id = at.unwrap_or(0);
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut reset = false;
     #[cfg(feature = "pgch")]
-    if base == RULES && id > 0 {
+    if base == RULES && at.is_some() {
         tx.prepare(
             "SELECT id FROM notification_rules WHERE project_id=? AND id=? FOR NO KEY UPDATE",
         )?
         .exists(params![project, id])?;
     }
-    let old = if id > 0 {
-        one(&tx, base, project, id)?
-    } else {
-        Value::Null
-    };
     if c.method == "DELETE" {
+        let old = match find(&tx, base, project, id)? {
+            None if base != CHECKS => return Ok(json!({"deleted":true})),
+            Some(old) => old,
+            None => one(&tx, base, project, id)?,
+        };
         if base == RULES {
             resolve_rule(&tx, &old)?;
             reset = true;
@@ -304,6 +425,7 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
         return Ok(json!({"deleted":true}));
     }
     if action == "run" {
+        let old = one(&tx, base, project, id)?;
         if old["checkType"] == "browser" {
             runner::require_browser()?;
         }
@@ -312,6 +434,7 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
         return Ok(json!({"queued":true}));
     }
     if action == "test" {
+        let old = one(&tx, base, project, id)?;
         if old["channelType"] == "escalation" {
             paging::test_page(&tx, project, &old)?;
             tx.commit()?;
@@ -322,25 +445,15 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
         drop(db);
         return delivery::test(&old);
     }
-    let input: Value = parse(&c.body)?;
-    if base == CHECKS
-        && user.kind != "session"
-        && (if id == 0 {
-            input["checkType"] == "browser"
-        } else {
-            old["checkType"] == "browser" && input.get("config").is_some()
-        })
-    {
-        return Err(err(
-            403,
-            "Browser probes run Playwright code on a runner. A person must write the test by hand, test it manually and review it before saving the probe in the dashboard.",
-        ));
-    }
-    if !input.is_object() {
-        return Err(invalid());
-    }
+    let stored = |tx: &Connection| at.map_or(Ok(Value::Null), |id| one(tx, base, project, id));
     if action == "toggle" {
-        let enabled = input["enabled"].as_bool().ok_or_else(invalid)?;
+        let old = stored(&tx)?;
+        let input = if c.body.trim_ascii().is_empty() {
+            Value::Null
+        } else {
+            bind(&c.body, &[("enabled", Go::Flag)])?
+        };
+        let enabled = input["enabled"].as_bool().unwrap_or(old["enabled"] != true);
         if !enabled {
             resolve_rule(&tx, &old)?;
             reset = true;
@@ -350,6 +463,8 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
             params![enabled, now(), id],
         )?;
     } else if action == "snooze" {
+        let input = bind(&c.body, &[("durationMinutes", Go::Int)])?;
+        stored(&tx)?;
         let mins = number(&input, "durationMinutes");
         let until = if mins <= 0 {
             None
@@ -364,70 +479,109 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
             "UPDATE notification_rules SET snoozed_until=?,updated_at=? WHERE id=?",
             params![until, now(), id],
         )?;
-    } else {
-        let name = text(&input, "name").trim();
-        if name.is_empty() {
-            return Err(validation("Name is required."));
+    } else if base == CHECKS {
+        let input = bind(
+            &c.body,
+            &[
+                ("name", Go::Text),
+                ("checkType", Go::Text),
+                ("enabled", Go::Flag),
+                ("intervalSeconds", Go::Int),
+                ("timeoutSeconds", Go::Int),
+                ("failureThreshold", Go::Int),
+            ],
+        )?;
+        let old = stored(&tx)?;
+        if user.kind != "session"
+            && (if at.is_none() {
+                input["checkType"] == "browser"
+            } else {
+                old["checkType"] == "browser" && input.get("config").is_some()
+            })
+        {
+            return Err(err(
+                403,
+                "Browser probes run Playwright code on a runner. A person must write the test by hand, test it manually and review it before saving the probe in the dashboard.",
+            ));
         }
-        if name.len() > 200 {
-            return Err(validation("Name must be 200 characters or fewer."));
-        }
+        save_check(&tx, id, project, &input, &old, named(&input)?)?;
+    } else if base == CHANNELS {
+        let input = bind(
+            &c.body,
+            &[
+                ("name", Go::Text),
+                ("enabled", Go::Flag),
+                ("channelType", Go::Text),
+            ],
+        )?;
+        let name = named(&input)?;
+        let kind = text(&input, "channelType");
         let cfg = &input["config"];
-        match base {
-            CHECKS => save_check(&tx, id, project, &input, &old, name)?,
-            CHANNELS => {
-                let kind = text(&input, "channelType");
-                adapters::validate(kind, cfg)?;
-                if kind=="escalation" && !tx.prepare("SELECT 1 FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?")?.exists(params![project,number(cfg,"policyId")])?{
-                    return Err(validation("Escalation policy not found"))
-                }
-                if id == 0 {
-                    tx.execute("INSERT INTO notification_channels(project_id,name,channel_type,config,enabled,created_by,created_at,updated_at) VALUES(?,?,?,?,true,?,?6,?6)",params![project,name,kind,notification_config(cfg),uid,now()])?;
-                } else {
-                    let enabled = input["enabled"]
-                        .as_bool()
-                        .or(old["enabled"].as_bool())
-                        .unwrap_or(true);
-                    tx.execute("UPDATE notification_channels SET name=?,channel_type=?,config=?,enabled=?,updated_at=? WHERE id=?",params![name,kind,notification_config(cfg),enabled,now(),id])?;
-                }
+        if kind == "escalation" {
+            let policy = number(cfg, "policyId");
+            if policy == 0 {
+                return Err(validation("An escalation policy is required."));
             }
-            RULES => {
-                let kind = text(&input, "ruleType");
-                rules::validate(&tx, project, kind, cfg)?;
-                let channel = number(&input, "channelId");
-                let target = one(&tx, CHANNELS, project, channel)
-                    .map_err(|_| validation("Channel not found"))?;
-                adapters::validate(text(&target, "channelType"), &target["config"])?;
-                let severity = text(&input, "severity");
-                if !matches!(severity, "" | "info" | "critical" | "warning") {
-                    return Err(validation(
-                        "Severity must be critical, warning, info, or empty for auto.",
-                    ));
-                }
-                let cooldown = number(&input, "cooldownMinutes");
-                let cooldown = if cooldown <= 0 { 15 } else { cooldown };
-                if id == 0 {
-                    tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9)",params![project,name,channel,kind,notification_config(cfg),severity,cooldown,uid,now()])?;
-                } else {
-                    if old["ruleType"] != kind
-                        || old["channelId"] != channel
-                        || old["config"] != *cfg
-                    {
-                        resolve_rule(&tx, &old)?;
-                        reset = true;
-                    }
-                    tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,notification_config(cfg),severity,cooldown,now(),id,project])?;
-                }
+            if !tx.prepare("SELECT 1 FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?")?.exists(params![project,policy])?{
+                return Err(validation("Escalation policy not found in this project's organization."))
             }
-            _ => return Err(invalid()),
+        } else {
+            adapters::decode(kind, input.get("config"))?;
+            adapters::validate(kind, cfg)?;
+        }
+        if at.is_none() {
+            let enabled = input["enabled"].as_bool().unwrap_or(true);
+            tx.execute("INSERT INTO notification_channels(project_id,name,channel_type,config,enabled,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?7,?7)",params![project,name,kind,notification_config(cfg),enabled,uid,now()])?;
+        } else {
+            let old = stored(&tx)?;
+            let enabled = input["enabled"]
+                .as_bool()
+                .or(old["enabled"].as_bool())
+                .unwrap_or(true);
+            tx.execute("UPDATE notification_channels SET name=?,channel_type=?,config=?,enabled=?,updated_at=? WHERE id=?",params![name,kind,notification_config(cfg),enabled,now(),id])?;
+        }
+    } else {
+        let input = bind(
+            &c.body,
+            &[
+                ("channelId", Go::Int),
+                ("name", Go::Text),
+                ("ruleType", Go::Text),
+                ("cooldownMinutes", Go::Int),
+                ("severity", Go::Text),
+            ],
+        )?;
+        let name = named(&input)?;
+        let kind = text(&input, "ruleType");
+        if !rules::known(kind) {
+            return Err(validation("Invalid rule type."));
+        }
+        let severity = text(&input, "severity");
+        if !matches!(severity, "" | "info" | "critical" | "warning") {
+            return Err(validation(
+                "Severity must be critical, warning, info, or empty for auto.",
+            ));
+        }
+        let old = stored(&tx)?;
+        let channel = number(&input, "channelId");
+        if find(&tx, CHANNELS, project, channel)?.is_none() {
+            return Err(validation("Channel not found in this project."));
+        }
+        rules::validate(&tx, project, kind, input.get("config"))?;
+        let cfg = &input["config"];
+        let cooldown = number(&input, "cooldownMinutes");
+        let cooldown = if cooldown <= 0 { 15 } else { cooldown };
+        if at.is_none() {
+            tx.execute("INSERT INTO notification_rules(project_id,name,channel_id,rule_type,config,severity,cooldown_minutes,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?9,?9)",params![project,name,channel,kind,notification_config(cfg),severity,cooldown,uid,now()])?;
+        } else {
+            if old["ruleType"] != kind || old["channelId"] != channel || old["config"] != *cfg {
+                resolve_rule(&tx, &old)?;
+                reset = true;
+            }
+            tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,notification_config(cfg),severity,cooldown,now(),id,project])?;
         }
     }
-    let result = one(
-        &tx,
-        base,
-        project,
-        if id == 0 { tx.last_insert_rowid() } else { id },
-    )?;
+    let result = one(&tx, base, project, at.unwrap_or_else(|| tx.last_insert_rowid()))?;
     tx.commit()?;
     drop(db);
     if reset {
@@ -437,15 +591,14 @@ fn edit(app: &App, c: &Call, project: &str, user: &auth::Identity) -> Result {
 }
 
 pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) -> Result {
-    let (base, id, action, write) = route(c).ok_or_else(invalid)?;
+    let (base, n, action, write) = route(c).ok_or_else(invalid)?;
     if write && p.readonly {
         return Err(err(403, "Access denied"));
     }
-    if id < 0 {
-        return Err(invalid());
-    }
+    let at = row_id(base, n)?;
+    let id = at.unwrap_or(0);
     if write {
-        return edit(app, c, &p.id, user);
+        return edit(app, c, &p.id, user, (base, at, action));
     }
     if base == "synthetics/overview" || action == "series" {
         return aggregates(app, c, &p.id, id);
@@ -458,7 +611,7 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
         "synthetics/open-count" => Ok(
             json!({"count":db.query_row("SELECT count(*) FROM synthetic_checks WHERE project_id=? AND enabled=true AND current_status='down'",[&p.id],|r|r.get::<_,i64>(0))?}),
         ),
-        CHECKS if id > 0 => get_check(&db, &p.id, id),
+        CHECKS if at.is_some() => get_check(&db, &p.id, id),
         _ => list(&db, base, &p.id),
     }
 }

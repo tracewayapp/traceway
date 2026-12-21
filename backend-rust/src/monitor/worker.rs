@@ -9,7 +9,56 @@ use reqwest::redirect::Policy;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 
+const HTTP: &[(&str, Go)] = &[
+    ("url", Go::Text),
+    ("method", Go::Text),
+    ("headers", Go::Dict),
+    (
+        "auth",
+        Go::Nested(&[
+            ("type", Go::Text),
+            ("username", Go::Text),
+            ("password", Go::Text),
+            ("token", Go::Text),
+            ("headerName", Go::Text),
+            ("headerValue", Go::Text),
+        ]),
+    ),
+    ("body", Go::Text),
+    ("bodyContentType", Go::Text),
+    ("followRedirects", Go::Flag),
+    ("skipTlsVerify", Go::Flag),
+    (
+        "assertions",
+        Go::Nested(&[
+            ("statusCodes", Go::Ints),
+            ("bodyContains", Go::Text),
+            ("bodyRegex", Go::Text),
+            ("maxResponseTimeMs", Go::Int),
+            ("tlsMinDaysRemaining", Go::Int),
+        ]),
+    ),
+];
+const TCP: &[(&str, Go)] = &[
+    ("host", Go::Text),
+    ("port", Go::Int),
+    ("useTls", Go::Flag),
+    ("sendPayload", Go::Text),
+    ("expectContains", Go::Text),
+    ("tlsMinDaysRemaining", Go::Int),
+];
+const BROWSER: &[(&str, Go)] = &[("script", Go::Text), ("env", Go::Dict)];
+
 pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
+    let fields = match kind {
+        "http" => HTTP,
+        "tcp" => TCP,
+        "browser" => BROWSER,
+        _ => return Err(validation("Check type must be one of: http, tcp, browser.")),
+    };
+    if !(cfg.is_null() || cfg.is_object()) || unfit(cfg, fields, "").is_some() {
+        return Err(validation("The check configuration is not valid JSON."));
+    }
     if kind == "tcp" {
         if text(cfg, "host").trim().is_empty() {
             return Err(validation("Host is required."));
@@ -58,7 +107,7 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
         if network::restricted() {
             network::validate(&parsed)?
         }
-    } else if kind == "browser" {
+    } else {
         let script = text(cfg, "script");
         if script.trim().is_empty() {
             return Err(validation("A Playwright test script is required."));
@@ -66,15 +115,6 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
         if script.len() > 100 * 1024 {
             return Err(validation("The test script must be 100KB or smaller."));
         }
-        if let Some(fields) = cfg.get("env").filter(|v| !v.is_null())
-            && !fields
-                .as_object()
-                .is_some_and(|o| o.values().all(Value::is_string))
-        {
-            return Err(validation("The check configuration is not valid JSON."));
-        }
-    } else {
-        return Err(validation("Check type must be one of: http, tcp, browser."));
     }
     Ok(())
 }

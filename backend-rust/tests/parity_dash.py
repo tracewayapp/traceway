@@ -177,7 +177,7 @@ class Dashboards(unittest.TestCase):
         for text in ['Fixed service_name="$svc" at the saved selection',
                      'Fixed env=~"$env"', 'Dropped zone="$zone"',
                      'Skipped a Loki query of panel "Logs only"',
-                     'only Prometheus and Loki queries can be converted',
+                     'only Prometheus, Loki and Tempo queries can be converted',
                      'Unwrapped a query of panel "Odd" into a metric source']:
             self.assertIn(text, warnings)
         widgets = self.call("GET", f"dashboards/{imported['dashboard']['id']}")["widgets"]

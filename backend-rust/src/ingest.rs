@@ -409,6 +409,35 @@ pub fn attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
     }
     out
 }
+/// Go's StringAttributes, the span_attributes column: scalars as text, arrays and
+/// key/value lists as JSON, bytes as base64.
+pub fn stored_attrs(kvs: &[KeyValue]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for kv in kvs {
+        if kv.key == "exception.stacktrace" {
+            continue;
+        }
+        let value = match kv.value.as_ref().and_then(|v| v.value.as_ref()) {
+            Some(v @ (Field::ArrayValue(_) | Field::KvlistValue(_))) => text(&AnyValue {
+                value: Some(v.clone()),
+            }),
+            Some(Field::BytesValue(b)) => {
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)
+            }
+            Some(Field::DoubleValue(x)) if x.is_nan() => "NaN".into(),
+            Some(Field::DoubleValue(x)) if x.is_infinite() => {
+                if *x > 0.0 { "+Inf" } else { "-Inf" }.into()
+            }
+            _ => match attrs(std::slice::from_ref(kv)).pop_first() {
+                Some((_, v)) => v,
+                None => continue,
+            },
+        };
+        out.insert(kv.key.clone(), value);
+    }
+    out.remove("traceway.debug_ids");
+    out
+}
 pub fn string_attr<'a>(kvs: &'a [KeyValue], key: &str) -> &'a str {
     kvs.iter()
         .find_map(|kv| match kv.value.as_ref()?.value.as_ref()? {

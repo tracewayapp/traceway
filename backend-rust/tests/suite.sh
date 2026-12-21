@@ -78,6 +78,7 @@ python3 tests/distributions.py
 python3 tests/prom_histogram.py
 python3 tests/prom_metadata.py
 python3 tests/parity_promql.py
+python3 tests/traceql.py
 python3 tests/parity_loki.py
 for client in "$reference" "$release"; do
     echo "Testing both CLI editions in $client"

@@ -54,6 +54,14 @@ for test in traceql.Engine.test_{filters,long_predicate,metrics,missing_buckets_
             parity_metrics.Rules.test_{distribution_thresholds,a_release_regression_is_reported_once}; do
     case_test "$test"
 done
+# An application built on the Go backend, next to this server and then on its own.
+if [[ -n ${COMPANION:-} ]]; then
+    application="$(realpath "$COMPANION")"
+    for test in $(sed -n 's/^ *def \(test_[a-z_]*\).*/\1/p' tests/companion.py); do
+        COMPANION="$application" case_test "companion.Companion.$test"
+        COMPANION= SERVER="$application" case_test "companion.Companion.$test"
+    done
+fi
 python3 tests/storage.py load --clients 16 --batch 256 --requests 64 --audit --require-all
 if [[ -n ${PEER:-} ]]; then
     python3 tests/prom_compare.py --pgch "$PEER" "$SERVER"

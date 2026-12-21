@@ -127,7 +127,12 @@ jobs:
 
       - name: Test
         if: matrix.storage != 'sqlite'
-        run: SERVER="$RUNNER_TEMP/rust-server" PEER="$RUNNER_TEMP/go-server" tests/${{ matrix.storage }}.sh
+        run: |
+          if [ "${{ matrix.storage }}" = pgch ]; then
+            (cd ../backend && go build -tags "${{ matrix.tags }}" -o "$RUNNER_TEMP/companion" ./app/companion/example)
+            export COMPANION="$RUNNER_TEMP/companion"
+          fi
+          SERVER="$RUNNER_TEMP/rust-server" PEER="$RUNNER_TEMP/go-server" tests/${{ matrix.storage }}.sh
 
   # What release-rust-experimental.yml publishes, built and used without publishing it.
   image:

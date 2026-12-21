@@ -1,106 +1,51 @@
+//! Self-monitoring (`MONITORING_TRACEWAY_URL`): what Go's traceway package, its middleware and
+//! its monitoring reporters export. `otel` holds the spans, exceptions, logs and metrics,
+//! `sql` the statement spans, and this module the reporters.
 use super::*;
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::{
-    MutexGuard, OnceLock, TryLockError,
-    atomic::{AtomicU64, Ordering},
-    mpsc::{self, Receiver, SyncSender},
+    MutexGuard, TryLockError,
+    atomic::{AtomicI64, AtomicU64, Ordering},
 };
 
-static SINK: OnceLock<SyncSender<Event>> = OnceLock::new();
-type Series = (String, Vec<(String, String)>);
-static GAUGES: Mutex<BTreeMap<Series, f64>> = Mutex::new(BTreeMap::new());
+mod otel;
+pub mod sql;
+pub use otel::{
+    Ctx, Task, attr, blocking, capture, capture_ctx, count, current, enabled, fatal, flush, log,
+    log_fields, log_local, max, message, record_error, request_attr, scoped, span, stop, task,
+    within,
+};
 
 pub fn metric(name: &str, value: f64) {
     metric_tags(name, value, &[])
 }
 pub fn metric_tags(name: &str, value: f64, tags: &[(&str, &str)]) {
-    if SINK.get().is_none() || !value.is_finite() {
-        return;
+    if value.is_finite() {
+        otel::gauge(name, value, tags)
     }
-    let mut tags: Vec<_> = tags
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-    tags.sort();
-    if let Ok(mut gauges) = GAUGES.lock() {
-        gauges.insert((name.into(), tags), value);
-    }
-}
-fn take_gauges() -> Vec<Value> {
-    let gauges = GAUGES
-        .lock()
-        .map(|mut g| std::mem::take(&mut *g))
-        .unwrap_or_default();
-    let mut grouped = BTreeMap::<String, Vec<Value>>::new();
-    let at = nanos().to_string();
-    for ((name, tags), value) in gauges {
-        grouped
-            .entry(name)
-            .or_default()
-            .push(json!({"timeUnixNano":at,"asDouble":value,
-            "attributes":tags.iter().map(|(k,v)|attribute(k,v)).collect::<Vec<_>>()}));
-    }
-    grouped
-        .into_iter()
-        .map(|(name, points)| json!({"name":name,"gauge":{"dataPoints":points}}))
-        .collect()
-}
-
-#[derive(Default)]
-pub struct Task {
-    idle: Cell<bool>,
-    failure: RefCell<Option<String>>,
-}
-impl Task {
-    pub fn skip(&self) {
-        self.idle.set(true)
-    }
-    pub fn fail(&self, e: impl std::fmt::Debug) {
-        self.failure.replace(Some(format!("{e:?}")));
-    }
-    // Marks the task from a worker tick's outcome: Ok(false) found nothing to do.
-    pub fn outcome<E: std::fmt::Debug>(&self, result: &std::result::Result<bool, E>) {
-        match result {
-            Ok(false) => self.skip(),
-            Err(e) => self.fail(e),
-            Ok(true) => {}
-        }
-    }
-}
-// A background tick reported like Go's traceway.RunTask: a CONSUMER root span,
-// dropped when the tick was skipped and did not fail.
-pub fn task<T>(name: &'static str, f: impl FnOnce(&Task) -> T) -> T {
-    let task = Task::default();
-    let Some(sink) = SINK.get() else {
-        return f(&task);
-    };
-    let start = nanos();
-    let out = f(&task);
-    let failure = task.failure.take();
-    if task.idle.get() && failure.is_none() {
-        return out;
-    }
-    let _ = sink.try_send(Event::Task(name, start, nanos(), failure));
-    out
 }
 
 #[derive(Default)]
 pub struct Pool {
+    name: &'static str,
     waits: AtomicU64,
     wait_ns: AtomicU64,
 }
 pub static MAIN_POOL: Pool = Pool {
+    name: "main",
     waits: AtomicU64::new(0),
     wait_ns: AtomicU64::new(0),
 };
 pub static TELEMETRY_POOL: Pool = Pool {
+    name: "telemetry",
     waits: AtomicU64::new(0),
     wait_ns: AtomicU64::new(0),
 };
 impl Pool {
     // Each database is one connection behind a mutex; a contended lock is a pool wait.
     pub fn lock<'a, T>(&self, m: &'a Mutex<T>) -> Result<MutexGuard<'a, T>> {
+        #[cfg(not(feature = "pgch"))]
+        sql::namespace(self.name);
         match m.try_lock() {
             Ok(g) => Ok(g),
             Err(TryLockError::WouldBlock) => {
@@ -123,103 +68,100 @@ impl Pool {
     }
 }
 
-pub struct Reporter {
-    auth: String,
-    tx: SyncSender<Event>,
-    received: Arc<AtomicU64>,
-    accepted: Arc<AtomicU64>,
-    pub dropped: Arc<AtomicU64>,
-}
-enum Event {
-    Request(RequestSpan, u16, bool),
-    Task(&'static str, i64, i64, Option<String>),
-    Stop(std::sync::mpsc::Sender<()>),
-    Flush(std::sync::mpsc::Sender<()>),
-}
-pub struct RequestSpan {
-    name: String,
-    method: String,
-    trace: String,
-    parent: String,
-    start: i64,
-    end: i64,
-}
-fn nanos() -> i64 {
-    Utc::now().timestamp_nanos_opt().unwrap_or_default()
-}
-fn attribute(key: &str, value: &str) -> Value {
-    json!({"key":key,"value":{"stringValue":value}})
-}
-fn parse(raw: &str) -> Option<(String, String)> {
-    let (token, base) = raw.trim().split_once('@')?;
-    let token = token.trim();
-    if token.is_empty() {
-        return None;
+// Go's traceway.ParseConnectionString: `<project token>@<instance URL>`, read the way every
+// Traceway SDK reads it, plus the /api/otel suffix the backend's own strings were documented with.
+fn parse(raw: &str) -> std::result::Result<(String, String), String> {
+    let s = raw.trim();
+    let Some((token, url)) = s.split_once('@').filter(|(t, _)| !t.trim().is_empty()) else {
+        return Err(
+            "self-monitoring connection string must look like <project token>@<instance URL>"
+                .into(),
+        );
+    };
+    let invalid = || {
+        format!(
+            "self-monitoring connection string has an invalid instance URL {}",
+            sdk::doc::go_quote(url)
+        )
+    };
+    let mut s = url.trim().to_owned();
+    if s.is_empty() {
+        return Err(invalid());
     }
-    let mut base = base
-        .trim()
-        .split(['?', '#'])
-        .next()?
-        .trim_end_matches('/')
-        .to_owned();
-    if !base.contains("://") {
-        let local = base.starts_with("[::1]")
-            || matches!(
-                base.split([':', '/']).next()?,
-                "127.0.0.1" | "localhost" | "0.0.0.0"
-            );
-        base = format!("{}://{base}", if local { "http" } else { "https" });
+    let has_scheme = s.find("://").is_some_and(|i| {
+        let scheme = &s[..i];
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    if !has_scheme {
+        let host = s.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = if host.starts_with('[') {
+            host.find(']').map_or(host, |end| &host[..=end])
+        } else {
+            host.rfind(':').map_or(host, |i| &host[..i])
+        };
+        let plain = matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "10.0.2.2" | "[::1]"
+        );
+        s = format!("{}://{s}", if plain { "http" } else { "https" });
     }
-    let url = url::Url::parse(&base).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.has_host()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
+    if let Some(i) = s.find(['?', '#']) {
+        s.truncate(i);
     }
+    match url::Url::parse(&s) {
+        Ok(u)
+            if matches!(u.scheme(), "http" | "https")
+                && u.host_str().is_some_and(|h| !h.is_empty()) => {}
+        _ => return Err(invalid()),
+    }
+    let scheme_end = s.find("://").unwrap_or_default() + 3;
+    let (host, tail) = s[scheme_end..]
+        .split_once('/')
+        .unwrap_or((&s[scheme_end..], ""));
+    let authority = format!("{}{host}", &s[..scheme_end]);
+    let mut path = format!("/{tail}");
+    path.truncate(path.trim_end_matches('/').len());
     for suffix in ["/api/report", "/api/otel", "/api"] {
-        if url.path().ends_with(suffix) {
-            base.truncate(base.len() - suffix.len());
+        if let Some(rest) = path.strip_suffix(suffix) {
+            path = rest.to_owned();
             break;
         }
     }
-    Some((
-        format!("Bearer {token}"),
-        format!("{}/api/otel/v1", base.trim_end_matches('/')),
+    Ok((
+        token.trim().to_owned(),
+        format!("{authority}{}", path.trim_end_matches('/')),
     ))
 }
 
+pub struct Reporter {
+    auth: String,
+}
 impl Reporter {
     pub fn start() -> Option<Self> {
-        let raw = env::var("MONITORING_TRACEWAY_URL").ok()?;
-        let Some((auth, base)) = parse(&raw) else {
-            if !raw.is_empty() {
-                eprintln!("WARNING: invalid self-monitoring connection string")
+        let raw = env::var("MONITORING_TRACEWAY_URL")
+            .ok()
+            .filter(|s| !s.is_empty())?;
+        let (token, base) = match parse(&raw) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                log(&format!("WARNING: self-monitoring is off: {e}"));
+                return None;
             }
-            return None;
         };
-        let (tx, rx) = mpsc::sync_channel(2048);
-        let received = Arc::new(AtomicU64::default());
-        let dropped = Arc::new(AtomicU64::default());
-        let accepted = Arc::new(AtomicU64::default());
-        let _ = SINK.set(tx.clone());
-        let reporter = Self {
-            auth: auth.clone(),
-            received: received.clone(),
-            accepted: accepted.clone(),
-            dropped: dropped.clone(),
-            tx,
-        };
-        std::thread::spawn(move || {
-            if let Err(e) = export(base, auth, rx, received, accepted, dropped) {
-                eprintln!("self-monitoring exporter stopped: {e}")
-            }
-        });
-        Some(reporter)
+        let auth = format!("Bearer {token}");
+        let service = otel::start(format!("{base}/api/otel/v1"), auth.clone());
+        otel::install_panic_hook();
+        runtime::observe();
+        log(&format!(
+            "Self-monitoring enabled (service name: {service})"
+        ));
+        Some(Self { auth })
     }
 
-    pub fn request(&self, req: &Request) -> Option<RequestSpan> {
+    pub fn request(&self, req: &Request, peer: SocketAddr, client: IpAddr) -> Option<Ctx> {
         let path = req.uri().path();
         let method = req.method().as_str();
         if req
@@ -227,11 +169,11 @@ impl Reporter {
             .get("authorization")
             .is_some_and(|v| v == self.auth.as_str())
             || matches!(path, "/api/otel/v1/opamp" | "/api/runners/poll")
-            || (method == "GET" && path.starts_with("/mcp"))
+            || (method == "GET" && (path == "/mcp" || path.starts_with("/mcp/")))
         {
             return None;
         }
-        let name = if path.starts_with("/api/") {
+        let route = if path.starts_with("/api/") {
             format!("/api{}", routes::pattern(method, &path[4..])?)
         } else if matches!(path, "/health" | "/version" | "/mcp" | "/mcp/write")
             || routes::cors(path).is_some()
@@ -240,223 +182,179 @@ impl Reporter {
         } else {
             return None;
         };
-        let incoming = req
-            .headers()
-            .get("traceparent")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| {
-                let mut fields = s.split('-');
-                let valid = |id: &str, n: usize| {
-                    id.len() == n
-                        && id.bytes().all(|b| b.is_ascii_hexdigit())
-                        && id.bytes().any(|b| b != b'0')
-                };
-                let (version, trace, span, flags) = (
-                    fields.next()?,
-                    fields.next()?,
-                    fields.next()?,
-                    fields.next()?,
-                );
-                (version == "00"
-                    && valid(trace, 32)
-                    && valid(span, 16)
-                    && flags.len() == 2
-                    && u8::from_str_radix(flags, 16).is_ok()
-                    && fields.next().is_none())
-                .then(|| (trace.to_ascii_lowercase(), span.to_ascii_lowercase()))
-            });
-        let (trace, parent) =
-            incoming.unwrap_or_else(|| (Uuid::new_v4().simple().to_string(), String::new()));
-        Some(RequestSpan {
-            name,
-            method: method.into(),
-            trace,
-            parent,
-            start: nanos(),
-            end: 0,
+        let header = |k: &str| {
+            req.headers()
+                .get(k)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+        };
+        let standard = matches!(
+            method,
+            "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "CONNECT" | "OPTIONS" | "TRACE"
+        );
+        otel::request(otel::RequestInfo {
+            name: format!("{} {route}", if standard { method } else { "HTTP" }),
+            method,
+            route: &route,
+            path,
+            traceparent: req
+                .headers()
+                .get("traceparent")
+                .and_then(|v| v.to_str().ok()),
+            host: header("host"),
+            peer,
+            client,
+            user_agent: header("user-agent"),
+            version: match req.version() {
+                axum::http::Version::HTTP_10 => "1.0",
+                axum::http::Version::HTTP_2 => "2",
+                axum::http::Version::HTTP_3 => "3",
+                _ => "1.1",
+            },
+            statements: !INGEST_ROUTES.contains(&route.as_str()),
         })
     }
-    pub fn record(&self, mut span: RequestSpan, response: &Response) {
-        span.end = nanos();
+    pub fn record(&self, ctx: Ctx, response: &Response) {
         let stream = response
             .headers()
             .get("content-type")
-            .is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream"));
-        let _ = self
-            .tx
-            .try_send(Event::Request(span, response.status().as_u16(), stream));
-    }
-    pub fn logs(&self, n: u64, accepted: bool) {
-        if accepted {
-            &self.accepted
-        } else {
-            &self.received
-        }
-        .fetch_add(n, Ordering::Relaxed);
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.trim()
+                    .to_ascii_lowercase()
+                    .starts_with("text/event-stream")
+            });
+        let size = http_body::Body::size_hint(response.body())
+            .exact()
+            .or_else(|| {
+                response
+                    .headers()
+                    .get("content-length")
+                    .and_then(|v| v.to_str().ok()?.parse().ok())
+            });
+        otel::respond(ctx, response.status().as_u16(), size, stream);
     }
     // Exports what is buffered and keeps the exporter running.
     pub fn flush(&self, timeout: Duration) {
-        self.signal(Event::Flush, timeout)
+        flush(timeout)
     }
     pub fn stop(&self, timeout: Duration) {
-        self.signal(Event::Stop, timeout)
-    }
-    fn signal(&self, event: fn(mpsc::Sender<()>) -> Event, timeout: Duration) {
-        let (tx, rx) = mpsc::channel();
-        let until = Instant::now() + timeout;
-        let mut event = event(tx);
-        loop {
-            match self.tx.try_send(event) {
-                Ok(()) => {
-                    let _ = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
-                    return;
-                }
-                Err(mpsc::TrySendError::Full(e)) if Instant::now() < until => {
-                    event = e;
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(_) => return,
-            }
-        }
+        stop(timeout)
     }
 }
-fn resource() -> Value {
-    let mut attrs = BTreeMap::<String, String>::new();
-    if let Ok(raw) = env::var("OTEL_RESOURCE_ATTRIBUTES") {
-        for pair in raw.split(',') {
-            if let Some((k, v)) = pair.split_once('=')
-                && !k.trim().is_empty()
-            {
-                attrs.insert(k.trim().to_string(), v.trim().to_string());
-            }
-        }
-    }
-    if let Ok(s) = env::var("OTEL_SERVICE_NAME")
-        && !s.is_empty()
-    {
-        attrs.insert("service.name".into(), s);
-    }
-    attrs.entry("service.name".into()).or_insert_with(|| {
-        std::fs::read_to_string("/etc/hostname")
-            .ok()
-            .and_then(|s| s.trim().split('.').next().map(str::to_owned))
-            .unwrap_or_else(|| "traceway".into())
-    });
-    json!({"attributes":attrs.iter().map(|(k,v)|attribute(k,v)).collect::<Vec<_>>()})
+
+pub const INGEST_ROUTES: [&str; 7] = [
+    "/api/report",
+    "/api/recordings",
+    "/api/profiles/ingest",
+    "/api/otel/v1/traces",
+    "/api/otel/v1/metrics",
+    "/api/otel/v1/logs",
+    "/api/otel/v1development/profiles",
+];
+
+// Go's ingest volume: per-second buckets of the last 30 seconds, reported every 30s.
+#[derive(Default, Clone, Copy)]
+struct Volume {
+    second: i64,
+    counts: [i64; 5],
 }
-fn export(
-    base: String,
-    auth: String,
-    rx: Receiver<Event>,
-    received: Arc<AtomicU64>,
-    accepted: Arc<AtomicU64>,
-    dropped: Arc<AtomicU64>,
-) -> anyhow::Result<()> {
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(3))
-        .build()?;
-    let send = |kind: &str, payload: Value| {
-        let result = client
-            .post(format!("{base}/{kind}"))
-            .header("Authorization", &auth)
-            .header("Content-Type", "application/json")
-            .body(payload.to_string())
-            .send();
-        if !result.is_ok_and(|r| r.status().is_success()) {
-            eprintln!("self-monitoring {kind} export failed")
+static VOLUME: Mutex<[Volume; 30]> = Mutex::new(
+    [Volume {
+        second: 0,
+        counts: [0; 5],
+    }; 30],
+);
+fn add_volume(i: usize, n: i64) {
+    let second = Utc::now().timestamp();
+    if let Ok(mut v) = VOLUME.lock() {
+        let b = &mut v[second.rem_euclid(30) as usize];
+        if b.second != second {
+            *b = Volume {
+                second,
+                counts: [0; 5],
+            };
         }
-    };
-    let resource = resource();
-    let scope = json!({"name":"traceway.backend"});
-    let mut spans = Vec::new();
-    let mut logs = vec![
-        json!({"timeUnixNano":nanos().to_string(),"severityNumber":9,"severityText":"INFO","body":{"stringValue":"Self-monitoring enabled"}}),
-    ];
-    let interval = Duration::from_secs(5);
-    let mut tick = Instant::now() + interval;
-    loop {
-        let stop = match rx.recv_timeout(tick.saturating_duration_since(Instant::now())) {
-            Ok(Event::Request(s, code, stream)) => {
-                let mut attrs = vec![
-                    attribute("http.request.method", &s.method),
-                    attribute("http.route", &s.name),
-                    attribute("url.path", &s.name),
-                    json!({"key":"http.response.status_code","value":{"intValue":code.to_string()}}),
-                ];
-                if stream {
-                    attrs.push(attribute("traceway.is_stream", "true"))
-                }
-                spans.push(json!({"traceId":s.trace,"spanId":&Uuid::new_v4().simple().to_string()[..16],"parentSpanId":s.parent,
-                    "name":format!("{} {}",s.method,s.name),"kind":2,"startTimeUnixNano":s.start.to_string(),
-                    "endTimeUnixNano":s.end.to_string(),"attributes":attrs,"status":{"code":if code>=500{2}else{0}}}));
-                if spans.len() < 512 && Instant::now() < tick {
-                    continue;
-                }
-                None
-            }
-            Ok(Event::Task(name, start, end, failure)) => {
-                let mut span = json!({"traceId":Uuid::new_v4().simple().to_string(),"spanId":&Uuid::new_v4().simple().to_string()[..16],
-                    "name":name,"kind":5,"startTimeUnixNano":start.to_string(),"endTimeUnixNano":end.to_string(),"status":{"code":0}});
-                if let Some(message) = failure {
-                    span["status"] = json!({"code":2,"message":message});
-                    span["events"] = json!([{"name":"exception","timeUnixNano":end.to_string(),"attributes":[
-                        attribute("exception.type","error"),attribute("exception.message",&message)]}]);
-                }
-                spans.push(span);
-                if spans.len() < 512 && Instant::now() < tick {
-                    continue;
-                }
-                None
-            }
-            Ok(Event::Stop(done)) => Some((done, true)),
-            Ok(Event::Flush(done)) => Some((done, false)),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-        };
-        if !spans.is_empty() {
-            send(
-                "traces",
-                json!({"resourceSpans":[{"resource":resource,"scopeSpans":[{"scope":scope,"spans":spans}]}]}),
-            );
-            spans.clear();
-        }
-        if !logs.is_empty() {
-            send(
-                "logs",
-                json!({"resourceLogs":[{"resource":resource,"scopeLogs":[{"scope":scope,"logRecords":logs}]}]}),
-            );
-            logs.clear();
-        }
-        if stop.is_some() || Instant::now() >= tick {
-            let mut metrics = take_gauges();
-            for (name, counter) in [
-                ("traceway.ingest.logs.received", &received),
-                ("traceway.ingest.logs.accepted", &accepted),
-                ("traceway.ingest.logs.dropped", &dropped),
-            ] {
-                let n = counter.swap(0, Ordering::Relaxed);
-                if n > 0 {
-                    metrics.push(json!({"name":name,"sum":{"aggregationTemporality":1,"isMonotonic":true,"dataPoints":[{"timeUnixNano":nanos().to_string(),"asInt":n.to_string()}]}}))
-                }
-            }
-            if !metrics.is_empty() {
-                send(
-                    "metrics",
-                    json!({"resourceMetrics":[{"resource":resource,"scopeMetrics":[{"scope":scope,"metrics":metrics}]}]}),
-                );
-            }
-            tick = Instant::now() + interval;
-        }
-        if let Some((done, last)) = stop {
-            let _ = done.send(());
-            if last {
-                break;
+        b.counts[i] += n;
+    }
+}
+fn volume() -> [i64; 5] {
+    let now = Utc::now().timestamp();
+    let mut total = [0; 5];
+    if let Ok(v) = VOLUME.lock() {
+        for b in v.iter().filter(|b| b.second > now - 30 && b.second <= now) {
+            for (t, c) in total.iter_mut().zip(b.counts) {
+                *t += c;
             }
         }
     }
-    Ok(())
+    total
 }
+pub fn logs_received(n: usize) {
+    add_volume(0, n as i64);
+    count("traceway.ingest.logs.received", n as i64, &[]);
+}
+pub fn logs_accepted(n: usize) {
+    add_volume(1, n as i64);
+    count("traceway.ingest.logs.accepted", n as i64, &[]);
+}
+pub fn logs_dropped(n: usize, saturated: bool) {
+    add_volume(2, n as i64);
+    add_volume(3, i64::from(saturated));
+    count("traceway.ingest.logs.dropped", n as i64, &[]);
+}
+pub static IN_FLIGHT: AtomicI64 = AtomicI64::new(0);
+/// Go's IngestStarted/IngestFinished around an ingest handler.
+pub struct Ingesting(());
+pub fn ingesting() -> Ingesting {
+    IN_FLIGHT.fetch_add(1, Ordering::Relaxed);
+    Ingesting(())
+}
+impl Drop for Ingesting {
+    fn drop(&mut self) {
+        IN_FLIGHT.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+/// Go's RecordIngestOutcome, for every request to an ingest route.
+pub fn ingest_outcome(route: &str, status: u16, elapsed: Duration) {
+    if status >= 400 {
+        add_volume(4, 1);
+    }
+    let class = format!("{}xx", status / 100);
+    let tags = [("route", route), ("status_class", class.as_str())];
+    count("traceway.ingest.requests", 1, &tags);
+    max(
+        "traceway.ingest.request.duration_ms",
+        elapsed.as_micros() as f64 / 1000.,
+        &tags,
+    );
+}
+/// Go's RecordIngestBatch.
+pub fn ingest_batch(
+    signal: &str,
+    table: &str,
+    convert: Duration,
+    insert: Duration,
+    size: usize,
+    bytes: usize,
+) {
+    let (convert, insert) = (convert.as_secs_f64() * 1000., insert.as_secs_f64() * 1000.);
+    request_attr(
+        &format!("ingest.{table}.convert_ms"),
+        &format!("{convert:.1}"),
+    );
+    request_attr(&format!("ingest.{table}.store_ms"), &format!("{insert:.1}"));
+    request_attr(&format!("ingest.{table}.rows"), &size.to_string());
+    let tags = [("signal", signal), ("table", table)];
+    count("traceway.ingest.batches", 1, &tags);
+    count("traceway.ingest.rows", size as i64, &tags);
+    max("traceway.ingest.batch.convert_ms", convert, &tags);
+    max("traceway.ingest.batch.insert_ms", insert, &tags);
+    max("traceway.ingest.batch.size", size as f64, &tags);
+    max("traceway.ingest.batch.bytes", bytes as f64, &tags);
+}
+
+mod runtime;
 
 fn delta(previous: &mut BTreeMap<&'static str, u64>, key: &'static str, current: u64) -> f64 {
     let before = previous.insert(key, current);
@@ -500,7 +398,7 @@ struct Baselines {
 // intervals: outbox, synthetics, recordings, client metrics and the telemetry
 // engine every 10s, the backend and SLO reports every 30s.
 pub fn start(app: &Arc<App>) {
-    if SINK.get().is_none() {
+    if !enabled() {
         return;
     }
     let weak = Arc::downgrade(app);
@@ -925,14 +823,31 @@ mod tests {
     }
 
     #[test]
-    fn idle_ticks_are_skipped_unless_they_fail() {
-        let t = Task::default();
-        t.outcome::<String>(&Ok(true));
-        assert!(!t.idle.get());
-        t.outcome::<String>(&Ok(false));
-        assert!(t.idle.get() && t.failure.borrow().is_none());
-        t.outcome(&Err("broken"));
-        assert_eq!(t.failure.borrow().as_deref(), Some("\"broken\""));
+    fn connection_strings_parse_like_go() {
+        let ok = |s: &str| {
+            parse(s)
+                .map(|(t, b)| format!("{t} {b}"))
+                .unwrap_or_else(|e| e)
+        };
+        assert_eq!(
+            ok("tok@localhost:8082/api/report"),
+            "tok http://localhost:8082"
+        );
+        assert_eq!(
+            ok(" tok @ example.com/api/otel/?x=1#y "),
+            "tok https://example.com"
+        );
+        assert_eq!(ok("tok@10.0.2.2:80/sub/api"), "tok http://10.0.2.2:80/sub");
+        assert_eq!(ok("tok@https://api/"), "tok https://api");
+        assert_eq!(ok("tok@[::1]:9/x/"), "tok http://[::1]:9/x");
+        assert_eq!(
+            ok("@host"),
+            "self-monitoring connection string must look like <project token>@<instance URL>"
+        );
+        assert_eq!(
+            ok("tok@ftp://host"),
+            "self-monitoring connection string has an invalid instance URL \"ftp://host\""
+        );
     }
 
     #[test]

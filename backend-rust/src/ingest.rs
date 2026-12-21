@@ -248,25 +248,22 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     }
     if c.path.ends_with("/logs") {
         let mut batch: ExportLogsServiceRequest = decode(data, c)?;
-        let n = batch
+        let n: u64 = batch
             .resource_logs
             .iter()
             .flat_map(|r| &r.scope_logs)
             .map(|s| s.log_records.len() as u64)
             .sum();
-        if let Some(r) = &app.reporter {
-            r.logs(n, false)
-        }
+        monitoring::logs_received(n as usize);
         let outcome = if *client {
             client_logs::throttle(app, id, c.ip, &mut batch)?
         } else {
             client_logs::Outcome::default()
         };
         logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
-        if let Some(r) = &app.reporter {
-            r.logs(n - outcome.dropped as u64, true);
-            r.dropped
-                .fetch_add(outcome.dropped as u64, std::sync::atomic::Ordering::Relaxed);
+        monitoring::logs_accepted(n as usize - outcome.dropped);
+        if *client {
+            monitoring::logs_dropped(outcome.dropped, outcome.saturated);
         }
         return Ok(plain(outcome.response(c.protobuf), c.protobuf));
     } else if *client {

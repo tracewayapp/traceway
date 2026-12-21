@@ -57,7 +57,7 @@ impl Limiter {
         ip: IpAddr,
         counts: [usize; 3],
         now: Instant,
-    ) -> ([usize; 3], bool) {
+    ) -> ([usize; 3], bool, bool) {
         if now.duration_since(self.swept) >= WINDOW {
             self.buckets
                 .retain(|_, b| now.duration_since(b.start) < WINDOW);
@@ -65,7 +65,7 @@ impl Limiter {
         }
         let key = (project.to_owned(), ip.to_canonical());
         if self.buckets.len() >= MAX_KEYS && !self.buckets.contains_key(&key) {
-            return ([0; 3], false);
+            return ([0; 3], false, true);
         }
         let b = self.buckets.entry(key).or_insert_with(|| Bucket::new(now));
         if now.duration_since(b.start) >= WINDOW {
@@ -79,7 +79,7 @@ impl Limiter {
         let allowed = [lifecycle, exceptions, ordinary];
         let flag = allowed != counts && !b.flagged;
         b.flagged |= flag;
-        (allowed, flag)
+        (allowed, flag, false)
     }
 }
 
@@ -111,6 +111,7 @@ fn category(record: &LogRecord) -> usize {
 #[derive(Default)]
 pub struct Outcome {
     pub dropped: usize,
+    pub saturated: bool,
     review: Option<BTreeMap<String, String>>,
     session: Option<String>,
 }
@@ -134,10 +135,11 @@ pub fn throttle(
     }
     let mut guard = app.client_logs.lock().map_err(internal)?;
     let limit = guard.limit;
-    let (mut allowed, flag) = guard.admit(project, ip, counts, Instant::now());
+    let (mut allowed, flag, saturated) = guard.admit(project, ip, counts, Instant::now());
     drop(guard);
     let mut result = Outcome {
         dropped: counts.iter().sum::<usize>() - allowed.iter().sum::<usize>(),
+        saturated,
         ..Default::default()
     };
     if result.dropped == 0 {
@@ -231,12 +233,15 @@ mod tests {
         };
         let t = Instant::now();
         let ip = "127.0.0.1".parse().unwrap();
-        assert_eq!(l.admit("a", ip, [1, 2, 4], t), ([1, 1, 2], true));
+        assert_eq!(l.admit("a", ip, [1, 2, 4], t), ([1, 1, 2], true, false));
         assert_eq!(
             l.admit("a", "::ffff:127.0.0.1".parse().unwrap(), [1, 0, 2], t),
-            ([0; 3], false)
+            ([0; 3], false, false)
         );
-        assert_eq!(l.admit("b", ip, [0, 1, 1], t), ([0, 1, 1], false));
-        assert_eq!(l.admit("a", ip, [3, 0, 0], t + WINDOW), ([2, 0, 0], true));
+        assert_eq!(l.admit("b", ip, [0, 1, 1], t), ([0, 1, 1], false, false));
+        assert_eq!(
+            l.admit("a", ip, [3, 0, 0], t + WINDOW),
+            ([2, 0, 0], true, false)
+        );
     }
 }

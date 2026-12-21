@@ -274,22 +274,28 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         "DESC"
     };
     let offset = (page - 1).checked_mul(page_size).ok_or_else(invalid)?;
-    let data = if count == 0 {
+    let rows: Vec<Value> = if count == 0 {
+        vec![]
+    } else {
+        db.prepare_cached(&format!(
+            "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {dir},id LIMIT ? OFFSET ?"
+        ))?
+        .query_map(
+            params_from_iter(
+                args.into_iter()
+                    .chain([page_size.to_string(), offset.to_string()]),
+            ),
+            log_row,
+        )?
+        .collect::<telemetry::Result<_>>()?
+    };
+    // SQLite returns nothing when nothing matched, ClickHouse an empty page as nil, DuckDB always a list.
+    let data = if rows.is_empty()
+        && (cfg!(feature = "pgch") || (count == 0 && !cfg!(feature = "duckdb")))
+    {
         Value::Null
     } else {
-        Value::Array(
-            db.prepare_cached(&format!(
-                "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {dir},id LIMIT ? OFFSET ?"
-            ))?
-            .query_map(
-                params_from_iter(
-                    args.into_iter()
-                        .chain([page_size.to_string(), offset.to_string()]),
-                ),
-                log_row,
-            )?
-            .collect::<telemetry::Result<_>>()?,
-        )
+        Value::Array(rows)
     };
     Ok(
         json!({"data":data,"pagination":{"page":page,"pageSize":page_size,"total":count,"totalPages":(count+page_size-1)/page_size}}),

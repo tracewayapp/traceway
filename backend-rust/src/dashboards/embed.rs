@@ -80,7 +80,9 @@ fn window(c: &Call) -> Result<chrono::Duration> {
     Ok(chrono::Duration::minutes(count * factor))
 }
 fn options(body: &[u8]) -> Result<Options> {
-    let mut values = serde_json::Deserializer::from_slice(body).into_iter::<Value>();
+    let mut values = crate::go_json::reader(body)
+        .map_err(|_| err(400, "Invalid embed options"))?
+        .into_iter::<Value>();
     let Some(first) = values.next() else {
         return Ok(Options::default());
     };

@@ -34,9 +34,7 @@ const VERSIONS: [&str; 5] = [
 const BODY_LIMIT: usize = 4 << 20;
 impl Sessions {
     pub fn prune(&self) {
-        if let Ok(mut map) = self.0.lock() {
-            map.retain(|_, s| s.live())
-        }
+        self.0.guard().retain(|_, s| s.live())
     }
 }
 
@@ -429,9 +427,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     let bearer = fields.len() == 2 && fields[0].eq_ignore_ascii_case("bearer");
     let token = if bearer { fields[1] } else { "" }.to_string();
     let check = app.clone();
-    let (who, token) = monitoring::blocking(move || (auth::identity(&check, &token), token))
-        .await
-        .map_err(internal)?;
+    let (who, token) = crate::blocking(move || (auth::identity(&check, &token), token)).await?;
     let challenge = |status: StatusCode, code: &str, text: &'static str| {
         let headers = [("content-type", "text/plain; charset=utf-8")];
         let mut res = (status, headers, text).into_response();
@@ -491,7 +487,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     let bad_version = !version.is_empty() && !VERSIONS.contains(&version) && version < VERSIONS[0];
     let session = header("mcp-session-id").to_owned();
     let lookup = || -> std::result::Result<(), Result<Response>> {
-        let sessions = app.mcp.0.lock().map_err(|e| Err(internal(e)))?;
+        let sessions = app.mcp.0.guard();
         match sessions
             .get(&session)
             .filter(|s| s.write == write && s.live())
@@ -525,7 +521,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
                 return plain(400, "stream replay unsupported");
             }
             let (rx, held) = {
-                let sessions = app.mcp.0.lock().map_err(internal)?;
+                let sessions = app.mcp.0.guard();
                 let Some(s) = sessions.get(&session) else {
                     return plain(404, "session not found");
                 };
@@ -564,7 +560,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
             if let Err(res) = lookup() {
                 return res;
             }
-            app.mcp.0.lock().map_err(internal)?.remove(&session);
+            app.mcp.0.guard().remove(&session);
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
         _ => {}
@@ -592,17 +588,17 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     } else {
         Uuid::new_v4().simple().to_string()
     };
-    if existing && let Some(s) = app.mcp.0.lock().map_err(internal)?.get_mut(&key) {
+    if existing && let Some(s) = app.mcp.0.guard().get_mut(&key) {
         s.busy += 1;
     }
     let answer = post(&app, &parts, body, token, write, existing, &key, version).await;
-    if existing && let Some(s) = app.mcp.0.lock().map_err(internal)?.get_mut(&key) {
+    if existing && let Some(s) = app.mcp.0.guard().get_mut(&key) {
         s.busy -= 1;
         s.last = Instant::now();
     }
     let (res, initialized) = answer?;
     if initialized && !existing {
-        app.mcp.0.lock().map_err(internal)?.insert(
+        app.mcp.0.guard().insert(
             key,
             Session {
                 user,
@@ -785,7 +781,7 @@ async fn post(
     }
     let local = app.local.clone();
     let base = app.url.clone();
-    let (text, initialized) = monitoring::blocking(move || {
+    let (text, initialized) = crate::blocking(move || {
         let mut server = Server::bearer(local, base, token, String::new(), write)?;
         let mut ready = existing;
         let mut text = String::new();
@@ -874,8 +870,7 @@ async fn post(
         }
         Ok::<_, reqwest::Error>((text, ready && !existing))
     })
-    .await
-    .map_err(internal)?
+    .await?
     .map_err(internal)?;
     let mut res = (
         [
@@ -1411,7 +1406,7 @@ impl<'a> Parser<'a> {
             Some(b'-' | b'0'..=b'9') => self
                 .number(i)
                 .ok()
-                .and_then(|end| serde_json::from_slice(&self.b[i..end]).ok())
+                .and_then(|end| crate::go_json::from_slice(&self.b[i..end]).ok())
                 .unwrap_or(Value::Null),
             _ => Value::Null,
         }

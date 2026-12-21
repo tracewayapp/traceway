@@ -498,7 +498,7 @@ impl<'a> Store<'a> {
         }
         let mut groups = indexmap::IndexMap::<Labels, Vec<(bool, Vec<(i64, f64)>)>>::new();
         for ((name, tags), points) in stored {
-            let tags: Labels = serde_json::from_str(&tags).map_err(internal)?;
+            let tags: Labels = crate::go_json::from_str(&tags).map_err(internal)?;
             let labels = self.names.labels(&name, &tags);
             if !match_all(by_label, &labels) {
                 continue;
@@ -577,7 +577,7 @@ impl<'a> Store<'a> {
                 count: row.get(3)?,
                 total: row.get(4)?,
                 zero: row.get(5)?,
-                buckets: serde_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
+                buckets: crate::go_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
                 ..Default::default()
             };
             if h.count <= 0. {

@@ -217,7 +217,7 @@ impl Provider {
 
 fn role(info: &Value) -> Option<&'static str> {
     let path = setting("OIDC_ROLE_CLAIM");
-    let map: Value = serde_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
+    let map: Value = crate::go_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
     let claim = path.split('.').fold(info, |v, k| &v[k]);
     let groups = claim
         .as_array()

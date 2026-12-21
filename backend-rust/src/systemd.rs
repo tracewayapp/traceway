@@ -108,7 +108,7 @@ pub fn ready() {
         let mut failed = false;
         loop {
             thread::sleep(interval);
-            match notify("WATCHDOG=1") {
+            match crate::unwind::tick(|| notify("WATCHDOG=1")).unwrap_or(Ok(false)) {
                 Ok(true) => {
                     if failed {
                         crate::monitoring::log("Systemd watchdog heartbeat delivery recovered");

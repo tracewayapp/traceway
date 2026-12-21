@@ -47,21 +47,18 @@ pub static TELEMETRY_POOL: Pool = Pool {
 };
 impl Pool {
     // Each database is one connection behind a mutex; a contended lock is a pool wait.
-    pub fn lock<'a, T>(&self, m: &'a Mutex<T>) -> Result<MutexGuard<'a, T>> {
+    pub fn lock<'a, T: crate::unwind::Reset>(&self, m: &'a Mutex<T>) -> Result<MutexGuard<'a, T>> {
         #[cfg(not(feature = "pgch"))]
         sql::namespace(self.name);
-        match m.try_lock() {
-            Ok(g) => Ok(g),
-            Err(TryLockError::WouldBlock) => {
-                let started = Instant::now();
-                let g = m.lock().map_err(internal)?;
-                self.waits.fetch_add(1, Ordering::Relaxed);
-                self.wait_ns
-                    .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                Ok(g)
-            }
-            Err(TryLockError::Poisoned(e)) => Err(internal(e)),
+        if let Err(TryLockError::WouldBlock) = m.try_lock() {
+            let started = Instant::now();
+            let g = crate::unwind::connection(m);
+            self.waits.fetch_add(1, Ordering::Relaxed);
+            self.wait_ns
+                .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            return Ok(g);
         }
+        Ok(crate::unwind::connection(m))
     }
     pub fn stats<T>(&self, m: &Mutex<T>) -> (u64, u64, u64) {
         (
@@ -271,7 +268,8 @@ static VOLUME: Mutex<[Volume; 30]> = Mutex::new(
 );
 fn add_volume(i: usize, n: i64) {
     let second = Utc::now().timestamp();
-    if let Ok(mut v) = VOLUME.lock() {
+    {
+        let mut v = VOLUME.guard();
         let b = &mut v[second.rem_euclid(30) as usize];
         if b.second != second {
             *b = Volume {
@@ -285,7 +283,8 @@ fn add_volume(i: usize, n: i64) {
 fn volume() -> [i64; 5] {
     let now = Utc::now().timestamp();
     let mut total = [0; 5];
-    if let Ok(v) = VOLUME.lock() {
+    {
+        let v = VOLUME.guard();
         for b in v.iter().filter(|b| b.second > now - 30 && b.second <= now) {
             for (t, c) in total.iter_mut().zip(b.counts) {
                 *t += c;
@@ -429,11 +428,13 @@ pub fn start(app: &Arc<App>) {
         let mut b = Baselines::default();
         for tick in 0u64.. {
             let Some(app) = weak.upgrade() else { break };
-            #[cfg(feature = "pgch")]
-            if tick.is_multiple_of(6) {
-                clickhouse(&app, &mut b.replicas);
-            }
-            report(&app, &mut b, tick);
+            crate::unwind::tick(|| {
+                #[cfg(feature = "pgch")]
+                if tick.is_multiple_of(6) {
+                    clickhouse(&app, &mut b.replicas);
+                }
+                report(&app, &mut b, tick)
+            });
             drop(app);
             std::thread::sleep(Duration::from_secs(10));
         }

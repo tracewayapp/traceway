@@ -311,7 +311,7 @@ pub(super) fn query(
             min: row.get(4)?,
             max: row.get(5)?,
             zero: row.get(6)?,
-            buckets: serde_json::from_str(&row.get::<_, String>(7)?).map_err(internal)?,
+            buckets: crate::go_json::from_str(&row.get::<_, String>(7)?).map_err(internal)?,
         };
         if h.count > 0. {
             data.entry(label.into())

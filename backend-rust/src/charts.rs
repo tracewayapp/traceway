@@ -175,7 +175,7 @@ pub fn query(
             if s.trim() != s {
                 continue;
             }
-            let Ok(n) = serde_json::from_str::<f64>(&s) else {
+            let Ok(n) = crate::go_json::from_str::<f64>(&s) else {
                 continue;
             };
             if !n.is_finite() {

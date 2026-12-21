@@ -23,7 +23,7 @@ fn normalize(s: &str) -> Option<String> {
 }
 fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
     if file.ends_with(".map") {
-        let doc: Value = serde_json::from_slice(bytes).ok()?;
+        let doc: Value = crate::go_json::from_slice(bytes).ok()?;
         return ["debugId", "debug_id"]
             .into_iter()
             .find_map(|k| normalize(doc[k].as_str()?));
@@ -108,25 +108,23 @@ impl MapCache {
     }
 }
 pub fn invalidate(file: &Path) {
-    if let Ok(mut cache) = MAPS.lock() {
-        cache.remove(file)
-    }
+    MAPS.guard().remove(file)
 }
 fn load_map(file: PathBuf) -> Option<Arc<sourcemap::DecodedMap>> {
-    if let Some(map) = MAPS.lock().ok()?.get(&file) {
+    if let Some(map) = MAPS.guard().get(&file) {
         return Some(map);
     }
     let Ok(bytes) = storage::read(&file) else {
-        MAPS.lock().ok()?.counts[4] += 1;
+        MAPS.guard().counts[4] += 1;
         return None;
     };
     let started = std::time::Instant::now();
     let Ok(map) = sourcemap::decode_slice(&bytes) else {
-        MAPS.lock().ok()?.counts[3] += 1;
+        MAPS.guard().counts[3] += 1;
         return None;
     };
     let map = Arc::new(map);
-    let mut cache = MAPS.lock().ok()?;
+    let mut cache = MAPS.guard();
     cache.parse_ms = started.elapsed().as_secs_f64() * 1000.;
     cache.insert(file, map.clone(), bytes.len());
     Some(map)
@@ -134,7 +132,7 @@ fn load_map(file: PathBuf) -> Option<Arc<sourcemap::DecodedMap>> {
 /// Entries, bytes, the last parse in ms, then hits, misses, evictions, load failures and
 /// not-found totals, for Go's traceway.sourcemap.* metrics.
 pub fn cache_stats() -> Option<(usize, usize, f64, [u64; 5])> {
-    let c = MAPS.lock().ok()?;
+    let c = MAPS.guard();
     Some((c.entries.len(), c.bytes, c.parse_ms, c.counts))
 }
 
@@ -202,7 +200,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         return Ok(reject_unread(err(401, "")));
     }
     let lookup = app.clone();
-    let project = match monitoring::blocking(move || -> Result<String> {
+    let project = match crate::blocking(move || -> Result<String> {
         lookup
             .db()?
             .query_row(
@@ -213,8 +211,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             .optional()?
             .ok_or(err(401, ""))
     })
-    .await
-    .map_err(internal)?
+    .await?
     {
         Ok(project) => project,
         Err(error) => return Ok(reject_unread(error)),
@@ -288,7 +285,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         accepted
     };
-    monitoring::blocking(move || {
+    crate::blocking(move || {
         let _permit=permit;
         let mut uploaded = 0;
         for (file, bytes) in files {
@@ -326,8 +323,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         Ok(Json(json!({"uploaded":uploaded})).into_response())
     })
-    .await
-    .map_err(internal)?
+    .await?
 }
 
 pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {
@@ -336,7 +332,7 @@ pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {
         .find(|kv| kv.key == "traceway.debug_ids")?
         .value
         .as_ref()?;
-    serde_json::from_str(&ingest::text(data)).ok()
+    crate::go_json::from_str(&ingest::text(data)).ok()
 }
 
 pub fn js(language: &str, scope: &str) -> bool {

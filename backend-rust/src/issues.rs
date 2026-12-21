@@ -513,11 +513,13 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
     if let Some(id) = path.strip_prefix("exception-stack-traces/by-id/") {
         let id =
             Uuid::parse_str(&gobind::unescape(id)).map_err(|_| err(400, "Invalid exception id"))?;
-        let at = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
-            v["recordedAt"]
-                .as_str()
-                .and_then(|at| gobind::time(at).ok())
-        });
+        let at = crate::go_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| {
+                v["recordedAt"]
+                    .as_str()
+                    .and_then(|at| gobind::time(at).ok())
+            });
         let db = app.store()?;
         let item = db
             .query_row(

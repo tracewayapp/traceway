@@ -336,7 +336,7 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
     let _publish = if method == "GET" {
         None
     } else {
-        Some(app.slo_publish.lock().map_err(internal)?)
+        Some(app.slo_publish.guard())
     };
     let mut db = app.db()?;
     let tx = db.transaction()?;

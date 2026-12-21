@@ -154,7 +154,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                 json!({"type":"custom","timestamp":at,"category":"ui","name":"click","data":data})
             }
             "traceway.action" => {
-                json!({"type":"custom","timestamp":at,"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":serde_json::from_str::<Value>(value("traceway.action.data")).ok()})
+                json!({"type":"custom","timestamp":at,"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":crate::go_json::from_str::<Value>(value("traceway.action.data")).ok()})
             }
             _ => {
                 let data = fields

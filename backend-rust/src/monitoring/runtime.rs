@@ -1,6 +1,7 @@
 //! The Rust counterparts of Go's runtime metrics (go.goroutine.count, go.memory.used, ...):
 //! the process' CPU time, memory and threads, and the tokio runtime's workers, tasks and queue.
 use super::otel::{integer, number, observe as register, sum_metric};
+use crate::unwind::Lock;
 use std::sync::{Mutex, atomic::Ordering};
 use std::time::Duration;
 
@@ -17,7 +18,7 @@ pub fn observe() {
     register(move |started, previous, at| {
         let mut out = Vec::new();
         if let Some(cpu) = super::cpu_time()
-            && let Ok(mut before) = previous_cpu.lock()
+            && let mut before = previous_cpu.guard()
         {
             let delta = before.map_or(cpu, |b| cpu.saturating_sub(b));
             *before = Some(cpu);
@@ -86,7 +87,8 @@ pub fn observe() {
             let busy: Duration = (0..m.num_workers())
                 .map(|w| m.worker_total_busy_duration(w))
                 .sum();
-            if let Ok(mut before) = previous_busy.lock() {
+            {
+                let mut before = previous_busy.guard();
                 let delta = before.map_or(busy, |b| busy.saturating_sub(b));
                 *before = Some(busy);
                 out.push(sum_metric(

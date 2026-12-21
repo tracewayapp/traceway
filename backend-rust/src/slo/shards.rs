@@ -58,7 +58,7 @@ pub fn owns(app: &App, id: i64) -> Result<bool> {
 
 pub fn release(app: &App) -> Result<()> {
     STOP.store(true, Ordering::Release);
-    let _publish = app.slo_publish.lock().map_err(internal)?;
+    let _publish = app.slo_publish.guard();
     let mut db = app.db()?;
     let tx = db.transaction()?;
     tx.execute(

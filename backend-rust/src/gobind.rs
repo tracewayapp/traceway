@@ -77,12 +77,19 @@ impl<'de> Deserialize<'de> for Doc {
 impl Doc {
     /// The body's first value with every number as written, which serde only keeps as an f64.
     fn read(body: &[u8]) -> serde_json::Result<Doc> {
-        let parse = |b: &[u8]| Doc::deserialize(&mut serde_json::Deserializer::from_slice(b));
-        let mut doc = parse(body).or_else(|e| finite(body).map_or(Err(e), |b| parse(&b)))?;
+        let parse = |b: &[u8]| Doc::deserialize(&mut crate::go_json::reader(b)?);
+        let mut doc = parse(body).or_else(|e| {
+            let readable = readable(body);
+            match finite(readable.as_deref().unwrap_or(body)).or(readable) {
+                Some(b) => parse(&b),
+                None => Err(e),
+            }
+        })?;
         let mut scan = Scan {
             b: body,
             i: 0,
             numbers: vec![],
+            depth: 0,
         };
         if let Ok(first) = scan.token()
             && scan.value(first).is_ok()
@@ -255,7 +262,7 @@ pub fn time(s: &str) -> Checked<DateTime<Utc>> {
         format!(
             "parsing time {} as \"2006-01-02T15:04:05Z07:00\": cannot parse {} as {}",
             quote(s),
-            quote(&s[at..]),
+            quote(&String::from_utf8_lossy(&b[at..])),
             quote(part)
         )
     };
@@ -418,6 +425,7 @@ struct Scan<'a> {
     b: &'a [u8],
     i: usize,
     numbers: Vec<(usize, usize)>,
+    depth: usize,
 }
 /// `Err(None)` is the end of the body inside a value.
 type Scanned = std::result::Result<(), Option<String>>;
@@ -451,6 +459,18 @@ impl Scan<'_> {
         }
     }
     fn value(&mut self, c: u8) -> Scanned {
+        if matches!(c, b'{' | b'[') {
+            if self.depth == 10000 {
+                return self.bad("exceeded max depth");
+            }
+            self.depth += 1;
+            let nested = self.nested(c);
+            self.depth -= 1;
+            return nested;
+        }
+        self.nested(c)
+    }
+    fn nested(&mut self, c: u8) -> Scanned {
         match c {
             b'{' => {
                 let mut c = self.token()?;
@@ -591,6 +611,7 @@ pub fn syntax(body: &[u8]) -> Option<String> {
         b: body,
         i: 0,
         numbers: vec![],
+        depth: 0,
     };
     let first = scan.token().ok()?;
     match scan.value(first) {
@@ -660,6 +681,7 @@ pub fn finite(body: &[u8]) -> Option<Vec<u8>> {
         b: body,
         i: 0,
         numbers: vec![],
+        depth: 0,
     };
     let first = scan.token().ok()?;
     scan.value(first).ok()?;
@@ -669,6 +691,52 @@ pub fn finite(body: &[u8]) -> Option<Vec<u8>> {
         if text.parse::<f64>().is_ok_and(f64::is_infinite) {
             out.extend_from_slice(&body[at..a]);
             out.extend_from_slice(b"0.5");
+            at = b;
+        }
+    }
+    (at > 0).then(|| [&out[..], &body[at..]].concat())
+}
+/// The text of the first JSON token of a valid body, as protojson quotes it in its errors.
+pub fn first_token(body: &[u8]) -> String {
+    let body = body.trim_ascii_start();
+    let end = match body.first() {
+        Some(b'"') => {
+            let mut scan = Scan {
+                b: body,
+                i: 1,
+                numbers: vec![],
+                depth: 0,
+            };
+            let _ = scan.string();
+            scan.i
+        }
+        Some(b'[' | b'{') => 1,
+        _ => body
+            .iter()
+            .position(|c| !c.is_ascii_alphanumeric() && !matches!(c, b'-' | b'+' | b'.'))
+            .unwrap_or(body.len()),
+    };
+    String::from_utf8_lossy(&body[..end]).into_owned()
+}
+/// The body with every `-0` written as `0`: serde reads `-0` as a float, which no integer field
+/// takes, where Go reads it into an integer as 0. `None` when there is none.
+pub fn signless_zeros(body: &[u8]) -> Option<Vec<u8>> {
+    if !body.windows(2).any(|w| w == b"-0") {
+        return None;
+    }
+    let mut scan = Scan {
+        b: body,
+        i: 0,
+        numbers: vec![],
+        depth: 0,
+    };
+    let first = scan.token().ok()?;
+    scan.value(first).ok()?;
+    let (mut out, mut at) = (vec![], 0);
+    for (a, b) in scan.numbers {
+        if &body[a..b] == b"-0" {
+            out.extend_from_slice(&body[at..a]);
+            out.push(b'0');
             at = b;
         }
     }
@@ -749,4 +817,27 @@ pub fn unescape(s: &str) -> String {
         i += 3
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_scanner_stops_where_go_does() {
+        let scan = std::thread::Builder::new()
+            .stack_size(crate::STACK)
+            .spawn(scan);
+        scan.unwrap().join().unwrap();
+    }
+    fn scan() {
+        let nested = |n: usize| format!("{{\"a\":{}{}}}", "[".repeat(n - 1), "]".repeat(n - 1));
+        assert_eq!(super::syntax(nested(10000).as_bytes()), None);
+        assert_eq!(
+            super::syntax(nested(10001).as_bytes()).as_deref(),
+            Some("invalid character '[' exceeded max depth")
+        );
+        assert_eq!(
+            super::syntax("[".repeat(4 << 20).as_bytes()).as_deref(),
+            Some("invalid character '[' exceeded max depth")
+        );
+    }
 }

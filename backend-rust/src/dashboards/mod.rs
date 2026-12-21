@@ -121,7 +121,7 @@ struct Board {
 // Go writes JSON as bytes, which SQLite stores as a BLOB even for a TEXT column.
 const COLUMNS: &str = "d.id,d.organization_id,d.name,d.description,d.template_key,d.created_at,d.updated_at,CAST(d.definition AS TEXT) AS definition";
 fn decode(r: &Row) -> rusqlite::Result<Board> {
-    let def: Definition = serde_json::from_str(&r.get::<_, String>(7)?)
+    let def: Definition = crate::go_json::from_str(&r.get::<_, String>(7)?)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     Ok(Board {
         id: r.get(0)?,
@@ -316,7 +316,7 @@ fn install(db: &Connection, org: i64, user: i64, key: &str, project: &str) -> Re
         let suffix = format!(" {i}");
         name = stem.chars().take(100 - suffix.len()).collect::<String>() + &suffix;
     }
-    let mut def: Definition = serde_json::from_str(&data).map_err(internal)?;
+    let mut def: Definition = crate::go_json::from_str(&data).map_err(internal)?;
     def.clean(false)?;
     let mut board = Board {
         id: 0,
@@ -363,7 +363,8 @@ fn templates(db: &Connection, c: &Call) -> Result {
         {
             continue;
         }
-        let def: Definition = serde_json::from_str(&r.get::<_, String>(4)?).map_err(internal)?;
+        let def: Definition =
+            crate::go_json::from_str(&r.get::<_, String>(4)?).map_err(internal)?;
         items.push(json!({"key":key,"name":name,"description":desc,"category":cat,"widgetCount":def.widgets.len()}));
     }
     Ok(json!({"templates":items}))

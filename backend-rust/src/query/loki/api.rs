@@ -57,7 +57,7 @@ fn duration_ns(raw: &str) -> Result<i64> {
         }
         return Ok(ns as i64);
     }
-    promql_parser::util::parse_duration(raw)
+    super::parse_duration(raw)
         .ok()
         .and_then(|d| i64::try_from(d.as_nanos()).ok())
         .ok_or_else(|| err(400, &format!("cannot parse {raw:?} to a valid duration")))

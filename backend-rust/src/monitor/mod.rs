@@ -28,16 +28,16 @@ pub(crate) static ESCALATOR: Signal =
     Signal(std::sync::Mutex::new(false), std::sync::Condvar::new());
 impl Signal {
     pub fn notify(&self) {
-        if let Ok(mut woken) = self.0.lock() {
-            *woken = true;
-            self.1.notify_all();
-        }
+        *self.0.guard() = true;
+        self.1.notify_all();
     }
     pub fn wait(&self, timeout: Duration) {
-        let Ok(woken) = self.0.lock() else { return };
-        if let Ok((mut woken, _)) = self.1.wait_timeout_while(woken, timeout, |woken| !*woken) {
-            *woken = false;
-        }
+        let woken = self.0.guard();
+        let (mut woken, _) = self
+            .1
+            .wait_timeout_while(woken, timeout, |woken| !*woken)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *woken = false;
     }
 }
 pub(crate) fn wake() {
@@ -571,7 +571,7 @@ fn edit(
         let raw = gobind::member(&c.body, "config");
         let cfg = &raw
             .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
+            .and_then(|raw| crate::go_json::from_str(raw).ok())
             .unwrap_or_default();
         if kind == "escalation" {
             let policy = number(cfg, "policyId");

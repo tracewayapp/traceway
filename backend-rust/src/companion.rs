@@ -356,6 +356,19 @@ impl Companion {
         }
     }
 
+    fn run_events(&self) {
+        let request = self.http.post(format!("{}/internal/events", self.base));
+        if let Err(e) = self
+            .runtime
+            .block_on(self.call(request, Duration::from_secs(5)))
+        {
+            monitoring::log(&format!(
+                "WARNING: a new organization is set up later: {}",
+                describe(&e.without_url())
+            ));
+        }
+    }
+
     /// Sends what was stored since the last call. A batch the companion did not confirm is sent
     /// again as it was, so it can tell a repeat.
     pub async fn flush(&self) {
@@ -537,6 +550,14 @@ pub fn organization_created(tx: &Connection, org: i64, user: i64, cookie: &str) 
         "organization.created",
         json!({"organizationId":org,"userId":user,"cookie":cookie}),
     )
+}
+
+/// Waits until those hooks ran, for the page that follows a registration. Call it after the commit and
+/// without the main DB. A companion that is down or slow runs them later and fails nothing.
+pub fn organization_ready() {
+    if let Some(companion) = get() {
+        companion.run_events()
+    }
 }
 
 /// Go's hooks.AlertFired for a notification that is not a recovery.

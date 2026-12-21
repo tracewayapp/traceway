@@ -220,14 +220,15 @@ class Companion(unittest.TestCase):
             c.call("POST", "register", {**dict(password="testing-123", name="Owner", timezone="UTC"),
                                         "email": "owner@example.com", "organizationName": "Labs"},
                    status=201, headers={"Cookie": "tw_ref=partner; x=1"})
-            self.assertEqual(until(lambda: state(c)["created"]), ["Labs by owner@example.com"])
+            # The page after a registration shows what the hooks created, so they ran by now.
+            self.assertEqual(state(c)["created"], ["Labs by owner@example.com"])
             self.assertIn("tw_ref=partner", state(c)["cookies"][0])
             # Cloud mode takes a second organization.
             second = Client(c.conn.port)
             second.register(**SECOND)
-            self.assertTrue(until(lambda: "Second by second@example.com" in state(c)["created"]))
+            self.assertIn("Second by second@example.com", state(c)["created"])
             second.call("POST", "organizations", dict(name="Third", timezone="UTC"), status=201)
-            self.assertTrue(until(lambda: "Third by second@example.com" in state(c)["created"]))
+            self.assertIn("Third by second@example.com", state(c)["created"])
             c.call("POST", "register", dict(password="testing-123", name="Owner", timezone="UTC", email="owner@example.com",
                                             organizationName="Again"), status=409)
             time.sleep(1.5)

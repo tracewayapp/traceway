@@ -59,9 +59,13 @@ fn collect_assets(dir: &std::path::Path, files: &mut Vec<PathBuf>) {
     }
 }
 fn assets() {
-    let root = PathBuf::from("../backend/static/frontend")
-        .canonicalize()
-        .unwrap();
+    // Go's localdist tag: another build of the dashboard than the committed one.
+    println!("cargo:rerun-if-env-changed=TRACEWAY_FRONTEND_DIR");
+    let root = PathBuf::from(
+        env::var("TRACEWAY_FRONTEND_DIR").unwrap_or("../backend/static/frontend".into()),
+    )
+    .canonicalize()
+    .expect("the dashboard's folder");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
     collect_assets(&root, &mut files);

@@ -53,6 +53,7 @@ func Register(router gin.IRouter) {
 	internal.GET("/permissions", permissions)
 	internal.POST("/limits", limits)
 	internal.POST("/reports", reports)
+	internal.POST("/events", events)
 }
 
 func authenticate(c *gin.Context) {

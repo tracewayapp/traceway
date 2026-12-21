@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -38,11 +39,7 @@ func StartEvents(ctx context.Context, poll time.Duration) {
 		ticker := time.NewTicker(poll)
 		defer ticker.Stop()
 		for {
-			traceway.RunTask(ctx, "extension.events", func(ctx context.Context) {
-				if RunDueEvents(ctx) == 0 {
-					traceway.SkipTask(ctx)
-				}
-			})
+			runTask(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -50,6 +47,26 @@ func StartEvents(ctx context.Context, poll time.Duration) {
 			}
 		}
 	}()
+}
+
+var running sync.Mutex
+
+func runTask(ctx context.Context) {
+	running.Lock()
+	defer running.Unlock()
+	traceway.RunTask(ctx, "extension.events", func(ctx context.Context) {
+		if RunDueEvents(ctx) == 0 {
+			traceway.SkipTask(ctx)
+		}
+	})
+}
+
+// events answers once every event that was due has been tried, by this call or by the poll it
+// waited for. The server asks after a registration, whose first page already shows what the hooks
+// created. It may stop waiting, which does not stop the hooks.
+func events(c *gin.Context) {
+	runTask(context.WithoutCancel(c.Request.Context()))
+	c.Status(http.StatusNoContent)
 }
 
 // RunDueEvents returns how many events it tried. One that fails is rolled back, reported and tried

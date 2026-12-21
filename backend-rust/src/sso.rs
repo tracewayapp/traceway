@@ -233,7 +233,17 @@ fn role(info: &Value) -> Option<&'static str> {
     })
 }
 fn redirect(target: String) -> Response {
-    (StatusCode::SEE_OTHER, [("location", target)]).into_response()
+    frontend::redirect("GET", StatusCode::SEE_OTHER, &target)
+}
+/// Go's url.QueryEscape.
+fn query_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b' ' => "+".to_owned(),
+            b if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
 }
 fn failed(app: &App, reason: &str) -> Response {
     redirect(format!(
@@ -256,16 +266,36 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
         };
     };
     if start {
-        let state = auth::opaque("");
+        let state = base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE,
+            (0..4)
+                .flat_map(|_| *Uuid::new_v4().as_bytes())
+                .collect::<Vec<_>>(),
+        );
         let cookie = auth::opaque("");
-        let mut url = url::Url::parse(&provider.auth).map_err(internal)?;
-        url.query_pairs_mut().extend_pairs([
+        let callback = provider.callback(app);
+        let mut params = [
+            ("client_id", provider.id.as_str()),
+            ("redirect_uri", &callback),
             ("response_type", "code"),
-            ("client_id", &provider.id),
             ("scope", &provider.scope),
             ("state", &state),
-            ("redirect_uri", &provider.callback(app)),
-        ]);
+        ];
+        params.sort();
+        let url = format!(
+            "{}{}{}",
+            provider.auth,
+            if provider.auth.contains('?') {
+                '&'
+            } else {
+                '?'
+            },
+            params
+                .iter()
+                .map(|(k, v)| format!("{k}={}", query_escape(v)))
+                .collect::<Vec<_>>()
+                .join("&")
+        );
         let db = app.db()?;
         db.execute("DELETE FROM oauth_sessions WHERE expires_at<=?", [now()])?;
         db.execute(
@@ -281,17 +311,14 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
         } else {
             ""
         };
-        return Ok((
-            StatusCode::TEMPORARY_REDIRECT,
-            [
-                ("location", url.as_str().to_string()),
-                (
-                    "set-cookie",
-                    format!("tw_sso={cookie}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax{secure}"),
-                ),
-            ],
-        )
-            .into_response());
+        let mut response = frontend::redirect(&c.method, StatusCode::TEMPORARY_REDIRECT, &url);
+        response.headers_mut().insert(
+            "set-cookie",
+            format!("tw_sso={cookie}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax{secure}")
+                .parse()
+                .map_err(internal)?,
+        );
+        return Ok(response);
     }
     let code = get(&c.query, "code");
     let state = get(&c.query, "state");

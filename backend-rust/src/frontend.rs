@@ -56,6 +56,72 @@ fn escaped(s: &str) -> String {
         .replace('"', "&#34;")
         .replace('\'', "&#39;")
 }
+/// Go's path.Clean.
+pub fn clean_path(p: &str) -> String {
+    let rooted = p.starts_with('/');
+    let mut parts: Vec<&str> = vec![];
+    for part in p.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|l| *l != "..") => {
+                parts.pop();
+            }
+            ".." if rooted => {}
+            part => parts.push(part),
+        }
+    }
+    match (rooted, parts.join("/")) {
+        (true, s) => format!("/{s}"),
+        (false, s) if s.is_empty() => ".".into(),
+        (false, s) => s,
+    }
+}
+/// What net/http's Redirect (gin's c.Redirect) answers: a path is cleaned, and a GET gets a short
+/// HTML body.
+pub fn redirect(method: &str, status: StatusCode, location: &str) -> Response {
+    let mut url = location.to_owned();
+    let host = location.starts_with("//") && !location.starts_with("///");
+    if !location.contains("://") && !host {
+        let (path, query) = location
+            .split_once('?')
+            .map_or((location, None), |(p, q)| (p, Some(q)));
+        let mut path = clean_path(path);
+        if location
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .ends_with('/')
+            && !path.ends_with('/')
+        {
+            path.push('/')
+        }
+        url = query.map_or_else(|| path.clone(), |q| format!("{path}?{q}"));
+    }
+    let header = url
+        .bytes()
+        .map(|b| {
+            if b < 0x80 {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect::<String>();
+    let mut response = status.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::LOCATION, header.parse().unwrap());
+    if matches!(method, "GET" | "HEAD") {
+        headers.insert(
+            header::CONTENT_TYPE,
+            "text/html; charset=utf-8".parse().unwrap(),
+        );
+    }
+    if method == "GET" {
+        let text = status.canonical_reason().unwrap_or_default();
+        *response.body_mut() = format!("<a href=\"{}\">{text}</a>.\n\n", escaped(&url)).into();
+    }
+    response
+}
 fn site(app: &App, host: &str) -> Result<Option<(String, String, String)>> {
     if host.is_empty()
         || host.parse::<IpAddr>().is_ok()
@@ -108,7 +174,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
         .map_err(internal)??;
     if let Some((title, slug, description)) = status {
         if !name.is_empty() {
-            return Ok((StatusCode::FOUND, [(header::LOCATION, "/")]).into_response());
+            return Ok(redirect(req.method().as_str(), StatusCode::FOUND, "/"));
         }
         let title = escaped(&title) + " status";
         let mut tags = format!(

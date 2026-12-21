@@ -38,6 +38,23 @@ pub fn redirect_or_missing(req: &Request) -> Result<Response> {
         && pattern(method, path).is_some()
     {
         let mut to = format!("/api{path}");
+        if let Some(prefix) = req
+            .headers()
+            .get("x-forwarded-prefix")
+            .map(|v| frontend::clean_path(&String::from_utf8_lossy(v.as_bytes())))
+            .filter(|p| p != ".")
+        {
+            let mut kept = String::new();
+            for c in prefix
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-'))
+            {
+                if !(c == '/' && kept.ends_with('/')) {
+                    kept.push(c)
+                }
+            }
+            to = format!("{kept}/{to}");
+        }
         if let Some(q) = uri.query() {
             to.push('?');
             to.push_str(q)
@@ -47,7 +64,7 @@ pub fn redirect_or_missing(req: &Request) -> Result<Response> {
         } else {
             StatusCode::TEMPORARY_REDIRECT
         };
-        return Ok((status, [("location", to)]).into_response());
+        return Ok(frontend::redirect(method, status, &to));
     }
     Err(err(404, "Not found"))
 }

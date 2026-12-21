@@ -1,4 +1,5 @@
 use super::*;
+use gobind::Go;
 use plan::field;
 use telemetry::params_from_iter;
 
@@ -21,6 +22,29 @@ struct List {
     #[serde(flatten)]
     base: details::Search,
 }
+
+const SEARCH: gobind::Fields = &[
+    ("triggerId", Go::Text),
+    ("ruleId", Go::Int),
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("orderBy", Go::Text),
+    ("sortDirection", Go::Text),
+    ("search", Go::Text),
+    (
+        "attributeFilters",
+        Go::Rows(
+            "SessionAttributeFilter",
+            &[
+                ("key", Go::Text),
+                ("value", Go::Text),
+                ("exclude", Go::Flag),
+                ("contains", Go::Flag),
+            ],
+        ),
+    ),
+    ("pagination", gobind::PAGE),
+];
 
 fn trigger_ids(app: &App, p: &str, id: i64) -> Result<Vec<String>> {
     let settings = app
@@ -158,7 +182,7 @@ pub(super) fn attach_reasons(
 }
 
 pub fn read(app: &App, c: &Call, p: &str, table: &str) -> Result {
-    let mut q: List = parse(&c.body)?;
+    let mut q: List = gobind::read(&c.body, "SessionSearchRequest", SEARCH)?;
     let offset = q.base.pagination.offset()?;
     let (from, to) = q.base.times()?;
     if q.trigger_id.len() > 64 {

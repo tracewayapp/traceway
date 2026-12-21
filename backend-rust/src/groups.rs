@@ -1,4 +1,5 @@
 use super::*;
+use gobind::Go;
 use std::collections::BTreeMap;
 
 #[derive(Default, Deserialize)]
@@ -33,6 +34,16 @@ struct RequestBody {
     sort_direction: String,
     pagination: Page,
 }
+pub const SEARCH: gobind::Fields = &[
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("orderBy", Go::Text),
+    ("sortDirection", Go::Text),
+    ("pagination", gobind::PAGE),
+    ("search", Go::Text),
+    ("rootFilter", Go::Text),
+    ("methodFilter", Go::Text),
+];
 #[derive(Default)]
 struct Stats {
     last: String,
@@ -226,7 +237,15 @@ pub fn list(app: &App, c: &Call, id: &str) -> Result {
     grouped(app, c.path.starts_with("tasks"), &c.body, id)
 }
 pub fn grouped(app: &App, task: bool, body: &[u8], id: &str) -> Result {
-    let q: RequestBody = parse(body)?;
+    let (name, fields) = if task {
+        ("TaskSearchRequest", &SEARCH[..7])
+    } else {
+        ("EndpointSearchRequest", SEARCH)
+    };
+    let mut q: RequestBody = gobind::read(body, name, fields)?;
+    if !task {
+        q.method_filter = details::method(&q.method_filter)?
+    }
     let offset = q.pagination.offset()?;
 
     let source = if task {

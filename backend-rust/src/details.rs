@@ -1,6 +1,54 @@
 use super::*;
 pub mod graph;
+use gobind::Go;
 use std::collections::{BTreeMap, HashSet};
+
+pub const FILTERS: Go = Go::Rows(
+    "SessionAttributeFilter",
+    &[
+        ("key", Go::Text),
+        ("value", Go::Text),
+        ("exclude", Go::Flag),
+        ("contains", Go::Flag),
+    ],
+);
+pub const INSTANCES: gobind::Fields = &[
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("orderBy", Go::Text),
+    ("sortDirection", Go::Text),
+    ("pagination", gobind::PAGE),
+];
+const ENDPOINT: gobind::Fields = &[
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("orderBy", Go::Text),
+    ("sortDirection", Go::Text),
+    ("search", Go::Text),
+    ("attributeFilters", FILTERS),
+    ("pagination", gobind::PAGE),
+];
+const CHART: gobind::Fields = &[
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("metricType", Go::Text),
+    ("intervalMinutes", Go::Int),
+    ("search", Go::Text),
+    ("rootFilter", Go::Text),
+    ("methodFilter", Go::Text),
+];
+const METHODS: [&str; 9] = [
+    "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH",
+];
+pub fn method(filter: &str) -> Result<String> {
+    let method = filter.to_uppercase();
+    if method.is_empty() || METHODS.contains(&method.as_str()) {
+        return Ok(method);
+    }
+    Err(validation(
+        "methodFilter must be an HTTP method such as GET or POST",
+    ))
+}
 
 pub fn read(c: &Call) -> bool {
     if c.method != "POST" {
@@ -10,10 +58,9 @@ pub fn read(c: &Call) -> bool {
         ["sessions" | "endpoints" | "tasks"]
         | ["endpoints", "chart" | "endpoint"]
         | ["tasks", "task"] => true,
-        [
-            "sessions" | "endpoints" | "tasks" | "distributed-traces",
-            id,
-        ] => Uuid::parse_str(id).is_ok(),
+        ["endpoints", "slow"] | [_, "grouped"] => false,
+        ["endpoints" | "tasks", _] => true,
+        ["sessions" | "distributed-traces", id] => Uuid::parse_str(id).is_ok(),
         _ => false,
     }
 }
@@ -190,32 +237,55 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     let task = base == "tasks";
     let table = if task { "tasks_v2" } else { "endpoints_v2" };
     let db = app.store()?;
-    if !matches!(tail, "" | "chart" | "endpoint" | "task") {
-        let id = Uuid::parse_str(tail).map_err(|_| invalid())?.to_string();
-        let bounds = bounds(c)?;
+    let key = if task { "task" } else { "endpoint" };
+    if !(tail.is_empty() || tail == key || (tail == "chart" && !task)) {
+        let id = Uuid::parse_str(&gobind::unescape(tail))
+            .map_err(|_| err(400, &format!("Invalid {key}Id")))?
+            .to_string();
+        let bounds = bounds(c).unwrap_or_default();
         let sql = format!(
             "SELECT * FROM {table} WHERE project_id=? AND id=? {bounds} ORDER BY recorded_at DESC LIMIT 1"
         );
         let mut stmt = db.prepare(&sql)?;
         let mut rows = stmt.query(telemetry::params![p, id])?;
-        let row = run(rows.next()?.ok_or(err(404, "Not found"))?, task, true)?;
+        let row = run(
+            rows.next()?.ok_or(err(
+                404,
+                if task {
+                    "Task not found"
+                } else {
+                    "Endpoint not found"
+                },
+            ))?,
+            task,
+            true,
+        )?;
         return detail(&db, row, task);
     }
-    let q: Search = parse(&c.body)?;
-    let (from, to) = q.times()?;
-    let key = if task { "task" } else { "endpoint" };
     let field = if task { "taskName" } else { "endpoint" };
-    let name = get(&c.query, key);
+    let name = gobind::unescape(get(&c.query, key));
     if tail == key && name.is_empty() {
         return Err(err(400, &format!("{key} is required")));
     }
+    let (kind, fields) = match (tail, task) {
+        ("", true) => ("TaskSearchRequest", &groups::SEARCH[..7]),
+        ("", false) => ("EndpointSearchRequest", groups::SEARCH),
+        ("chart", _) => ("EndpointStackedChartRequest", CHART),
+        (_, true) => ("TaskInstancesRequest", INSTANCES),
+        _ => ("EndpointInstancesRequest", ENDPOINT),
+    };
+    let mut q: Search = gobind::read(&c.body, kind, fields)?;
+    if tail == "chart" {
+        q.method_filter = method(&q.method_filter)?
+    }
+    let (from, to) = q.times()?;
     let mut stmt=db.prepare(&format!("SELECT * FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at DESC"))?;
     let mut rows = stmt.query(telemetry::params![p, stamp(from), stamp(to)])?;
     let mut data = vec![];
     while let Some(r) = rows.next()? {
         let mut item = run(r, task, true)?;
         let root = item["isRoot"] == true;
-        if (tail == key && item[field] != name)
+        if (tail == key && item[field] != name.as_str())
             || (q.root_filter == "root" && !root)
             || (q.root_filter == "non_root" && root)
             || (!q.method_filter.is_empty()
@@ -359,22 +429,24 @@ fn nearest<'a>(
 
 pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
     use plan::field;
-    let trace = Uuid::parse_str(c.path.trim_start_matches("distributed-traces/"))
-        .map_err(|_| invalid())?
-        .simple()
-        .to_string();
-    let projects=app.db()?.prepare("SELECT p.id,p.name FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?")?.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    #[derive(Deserialize)]
-    struct Request {
-        #[serde(rename = "recordedAt")]
-        at: Option<DateTime<Utc>>,
+    let trace = gobind::unescape(c.path.trim_start_matches("distributed-traces/"))
+        .trim()
+        .replace('-', "")
+        .to_lowercase();
+    if !spans::valid_trace(&trace) {
+        return Err(err(400, "Invalid traceId"));
     }
-    let at = if c.body.is_empty() {
+    let at = if c.body.iter().all(u8::is_ascii_whitespace) {
         None
     } else {
-        parse::<Request>(&c.body)?.at
+        gobind::bind(&c.body, "", &[("recordedAt", Go::Time)])
+            .map_err(|_| err(400, "Invalid distributed trace request"))?["recordedAt"]
+            .as_str()
+            .and_then(|at| gobind::time(at).ok())
+            .filter(|at| !gobind::zero(at))
     }
     .unwrap_or_else(Utc::now);
+    let projects=app.db()?.prepare("SELECT p.id,p.name FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?")?.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let delta = chrono::Duration::hours(48);
     let from = stamp(at.checked_sub_signed(delta).ok_or_else(invalid)?);
     let to = stamp(at.checked_add_signed(delta).ok_or_else(invalid)?);

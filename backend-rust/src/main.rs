@@ -18,6 +18,7 @@ mod filters;
 mod fingerprint;
 mod frontend;
 mod go_json;
+mod gobind;
 mod groups;
 mod ingest;
 mod issues;

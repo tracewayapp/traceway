@@ -1,4 +1,5 @@
 use super::*;
+use gobind::Go;
 
 fn grouped(app: &App, p: &str, s: details::Search) -> Result {
     let (a, b) = s.times()?;
@@ -118,13 +119,79 @@ impl Group {
         Value::Array(self.points.iter().map(|(t,(sum,count))|json!({"timestamp":DateTime::from_timestamp(*t,0),"value":sum/if gauge{*count as f64}else{scale}})).collect())
     }
 }
+macro_rules! request {
+    ($($extra:expr),*) => {
+        &[
+            ("fromDate", Go::Time),
+            ("toDate", Go::Time),
+            ("serviceName", Go::Text),
+            $($extra),*
+        ]
+    };
+}
+const GROUPED: gobind::Fields = &[
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("orderBy", Go::Text),
+    ("sortDirection", Go::Text),
+    ("search", Go::Text),
+    ("pagination", gobind::PAGE),
+];
+const TYPES: gobind::Fields = request![];
+const NAMED: gobind::Fields = request![("type", Go::Text)];
+const GRAPH: gobind::Fields = request![
+    ("type", Go::Text),
+    ("unit", Go::Text),
+    ("isGauge", Go::Flag),
+    ("labels", Go::Dict),
+    ("appVersion", Go::Text),
+    ("serverName", Go::Text)
+];
+const TOP: gobind::Fields = request![
+    ("type", Go::Text),
+    ("isGauge", Go::Flag),
+    ("labels", Go::Dict),
+    ("limit", Go::Int),
+    ("appVersion", Go::Text),
+    ("serverName", Go::Text)
+];
+const SERIES: gobind::Fields = request![
+    ("type", Go::Text),
+    ("isGauge", Go::Flag),
+    ("intervalMinutes", Go::Int),
+    ("labels", Go::Dict),
+    ("appVersion", Go::Text),
+    ("serverName", Go::Text),
+    ("normalize", Go::Flag)
+];
+const BREAKDOWN: gobind::Fields = request![
+    ("type", Go::Text),
+    ("isGauge", Go::Flag),
+    ("intervalMinutes", Go::Int),
+    ("labels", Go::Dict),
+    ("appVersion", Go::Text),
+    ("serverName", Go::Text),
+    ("normalize", Go::Flag),
+    ("dimension", Go::Text),
+    ("limit", Go::Int)
+];
 pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
-    let s: details::Search = parse(&c.body)?;
     let op = &c.path[9..];
+    let (name, fields) = match op {
+        "grouped" => ("ProfileGroupedRequest", GROUPED),
+        "types" => ("ProfileTypesRequest", TYPES),
+        "dimensions" => ("ProfileDimensionsRequest", NAMED),
+        "labels" => ("ProfileLabelsRequest", NAMED),
+        "top" => ("ProfileTopFunctionsRequest", TOP),
+        "series" => ("ProfileSeriesRequest", SERIES),
+        "series/breakdown" => ("ProfileSeriesBreakdownRequest", BREAKDOWN),
+        _ => ("ProfileFlameGraphRequest", GRAPH),
+    };
+    let body = gobind::bind(&c.body, name, fields)?;
+    let s: details::Search = serde_json::from_value(body.clone()).map_err(|_| invalid())?;
     if op == "grouped" {
         return Ok(Json(grouped(app, p, s)?).into_response());
     }
-    let body: Value = parse(&c.body)?;
     let field = |k| text(&body, k);
     let service = field("serviceName");
     let typ = field("type");
@@ -141,24 +208,27 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
     if service.is_empty() || typ.is_empty() && op != "types" {
         return Err(err(400, "serviceName and type are required"));
     }
-    if field("appVersion").len() > 200 || field("serverName").len() > 200 {
+    let (_, allowed) = project(app, p)?;
+    if body["labels"].as_object().is_some_and(|o| {
+        o.keys()
+            .any(|k| k.chars().count() > 100 || !allowed.contains(k))
+    }) {
+        return Err(err(
+            400,
+            "label filter key is not in the project's profile label allowlist",
+        ));
+    }
+    if field("appVersion").chars().count() > 200 || field("serverName").chars().count() > 200 {
         return Err(err(
             400,
             "appVersion and serverName must be at most 200 characters",
         ));
     }
-    let (_, allowed) = project(app, p)?;
-    let filters = body["labels"].as_object();
-    if filters.is_some_and(|o| o.keys().any(|k| !allowed.contains(k)))
-        || breakdown
-            && dim
-                .strip_prefix("label:")
-                .is_some_and(|k| !allowed.contains(k))
+    if breakdown
+        && !matches!(dim, "app_version" | "server_name")
+        && dim.strip_prefix("label:").is_none_or(str::is_empty)
     {
-        return Err(err(
-            400,
-            "label filter key is not in the project's profile label allowlist",
-        ));
+        return Err(err(500, ""));
     }
     let (a, b) = s.times()?;
     let step = body["intervalMinutes"]
@@ -227,7 +297,9 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
         }
         if !field("appVersion").is_empty() && field("appVersion") != version
             || !field("serverName").is_empty() && field("serverName") != host
-            || filters.is_some_and(|f| f.iter().any(|(k, v)| attrs[k] != *v))
+            || body["labels"]
+                .as_object()
+                .is_some_and(|f| f.iter().any(|(k, v)| attrs[k] != *v))
         {
             continue;
         }

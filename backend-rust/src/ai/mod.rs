@@ -1,4 +1,5 @@
 use super::*;
+use gobind::Go;
 use plan::field as text;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,13 +47,13 @@ fn payload(v: &Value) -> Option<Value> {
     serde_json::from_slice(&data).ok()
 }
 fn one(app: &App, p: &str, c: &Call) -> Result {
-    let id = Uuid::parse_str(&c.path[10..])
-        .map_err(|_| invalid())?
+    let id = Uuid::parse_str(&gobind::unescape(&c.path[10..]))
+        .map_err(|_| err(400, "Invalid traceId"))?
         .to_string();
     let db = app.store()?;
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM ai_traces_v2 WHERE project_id=? AND id=? {} LIMIT 1",
-        details::bounds(c)?
+        details::bounds(c).unwrap_or_default()
     ))?;
     let mut rows = stmt.query(telemetry::params![p, id])?;
     let call = row(rows.next()?.ok_or(err(404, "AI trace not found"))?)?;
@@ -163,6 +164,19 @@ fn matches(v: &Value, q: &Value) -> bool {
         && has("toolNames", text(q, "toolName"))
         && (q["flaggedOnly"] != true || v["flagged"] == true)
 }
+const CONVERSATIONS: gobind::Fields = &[
+    ("conversationId", Go::Text),
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("orderBy", Go::Text),
+    ("sortDirection", Go::Text),
+    ("pagination", gobind::PAGE),
+    ("search", Go::Text),
+    ("userId", Go::Text),
+    ("model", Go::Text),
+    ("toolName", Go::Text),
+    ("flaggedOnly", Go::Flag),
+];
 pub fn read(c: &Call) -> bool {
     c.method == "POST"
         && (matches!(
@@ -175,27 +189,34 @@ pub fn read(c: &Call) -> bool {
         ) || c
             .path
             .strip_prefix("ai-traces/")
-            .is_some_and(|s| Uuid::parse_str(s).is_ok()))
+            .is_some_and(|s| !s.is_empty() && !s.contains('/')))
 }
 pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     let path = c.path.as_str();
     if path.starts_with("ai-traces/") && !matches!(path, "ai-traces/trace" | "ai-traces/grouped") {
         return one(app, p, c);
     }
-    let q: details::Search = parse(&c.body)?;
-    let req: Value = parse(&c.body)?;
+    let name = &gobind::unescape(get(&c.query, "traceName"));
+    if path == "ai-traces/trace" && name.is_empty() {
+        return Err(err(400, "traceName is required"));
+    }
+    let (kind, fields) = match path {
+        "ai-traces/trace" => ("AiTraceInstancesRequest", details::INSTANCES),
+        "ai-traces/grouped" => ("AiTraceSearchRequest", &groups::SEARCH[..7]),
+        "ai-conversations/conversation" => ("AiConversationDetailRequest", &CONVERSATIONS[..3]),
+        "ai-users/grouped" => ("AiUserSearchRequest", &groups::SEARCH[..6]),
+        _ => ("AiConversationSearchRequest", &CONVERSATIONS[1..]),
+    };
+    let req = gobind::bind(&c.body, kind, fields)?;
+    let q: details::Search = serde_json::from_value(req.clone()).map_err(|_| invalid())?;
     let (from, to) = q.times()?;
     let minutes = (to - from).num_seconds() as f64 / 60.;
     let conversation_id = text(&req, "conversationId");
-    let name = get(&c.query, "traceName");
     let mut args = vec![p.to_string(), stamp(from), stamp(to)];
     let mut sql = String::from(
         "SELECT * FROM ai_traces_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?",
     );
     if path == "ai-traces/trace" {
-        if name.is_empty() {
-            return Err(err(400, "traceName is required"));
-        }
         sql.push_str(" AND trace_name=?");
         args.push(name.into());
     } else if path == "ai-conversations/conversation" {

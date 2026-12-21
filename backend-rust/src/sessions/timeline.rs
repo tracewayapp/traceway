@@ -12,11 +12,23 @@ fn clean(mut v: Value) -> Value {
     v
 }
 pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> Result {
-    let (a, b) = (date(get(q, "from"))?, date(get(q, "to"))?);
-    if b < a || b - a > Delta::hours(3) {
-        return Err(validation("Timeline window must be at most 3 hours."));
+    let (a, b) = match (gobind::time(get(q, "from")), gobind::time(get(q, "to"))) {
+        (Ok(a), Ok(b)) if a <= b => (a, b),
+        _ => {
+            return Err(err(
+                400,
+                "from and to must be RFC 3339 times, from before to",
+            ));
+        }
+    };
+    if b - a > Delta::hours(3) {
+        return Err(validation("the timeline window can span at most 3 hours"));
     }
-    let newest = get(q, "anchor") == "end";
+    let newest = match q.get("anchor").map_or("start", String::as_str) {
+        "start" => false,
+        "end" => true,
+        _ => return Err(err(400, "anchor must be start or end")),
+    };
     let order = if newest { "DESC" } else { "ASC" };
     let mut records = vec![];
     let mut spans = vec![];

@@ -634,7 +634,7 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
             "timestamp":format!("{}:00:00Z",r.get::<_,String>(0)?),"count":r.get::<_,u64>(1)?
         })))?.collect::<telemetry::Result<Vec<_>>>()?;
         let mut item = json!({"exceptionHash":hash,"stackTrace":row.get::<_,String>(1)?,
-            "firstSeen":display_date(row.get(2)?),"lastSeen":display_date(row.get(3)?),
+            "lastSeen":display_date(row.get(3)?),"firstSeen":display_date(row.get(2)?),
             "count":row.get::<_,u64>(4)?});
         if !points.is_empty() {
             item["hourlyTrend"] = json!(points);

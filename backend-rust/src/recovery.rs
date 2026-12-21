@@ -62,7 +62,7 @@ pub fn reset(app: &App, c: &Call) -> Result {
 const SELECT: &str = "SELECT i.id,i.organization_id,i.email,i.role,i.invited_by,i.status,i.expires_at,i.created_at,u.name,o.name FROM invitations i JOIN users u ON u.id=i.invited_by JOIN organizations o ON o.id=i.organization_id";
 fn invitation(r: &Row) -> rusqlite::Result<Value> {
     Ok(
-        json!({"id":r.get::<_,i64>(0)?,"organizationId":r.get::<_,i64>(1)?,"email":r.get::<_,String>(2)?,"role":r.get::<_,String>(3)?,"invitedBy":r.get::<_,i64>(4)?,"status":r.get::<_,String>(5)?,"expiresAt":display_date(r.get(6)?),"createdAt":display_date(r.get(7)?),"inviterName":r.get::<_,String>(8)?,"organizationName":r.get::<_,String>(9)?}),
+        json!({"id":r.get::<_,i64>(0)?,"organizationId":r.get::<_,i64>(1)?,"email":r.get::<_,String>(2)?,"role":r.get::<_,String>(3)?,"invitedBy":r.get::<_,i64>(4)?,"inviterName":r.get::<_,String>(8)?,"status":r.get::<_,String>(5)?,"expiresAt":display_date(r.get(6)?),"createdAt":display_date(r.get(7)?),"organizationName":r.get::<_,String>(9)?}),
     )
 }
 pub fn pending(db: &Connection, org: i64) -> Result {
@@ -73,7 +73,7 @@ pub fn pending(db: &Connection, org: i64) -> Result {
         .query_map([org], invitation)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for item in &mut items {
-        item.as_object_mut().unwrap().remove("organizationName");
+        item.as_object_mut().unwrap().shift_remove("organizationName");
     }
     Ok(Value::Array(items))
 }

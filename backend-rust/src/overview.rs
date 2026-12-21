@@ -529,7 +529,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                 }
             }
         }
-        return Ok(json!({"servers":data,"partial":partial,"refreshedAt":now}));
+        return Ok(json!({"partial":partial,"refreshedAt":now,"servers":data}));
     }
     use monitor::paging::{instant, string, zero};
     let input: Value = decode(&c.body).map_err(|_| invalid())?;
@@ -594,9 +594,20 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     let mut pagination = page.response(total);
     pagination["totalPages"] = json!(total.div_ceil(page.page_size).min(1000 / page.page_size));
     Ok(
-        json!({"data":data.into_iter().skip(offset).take(page.page_size).collect::<Vec<_>>(),"partial":partial,"pagination":pagination}),
+        json!({"data":data.into_iter().skip(offset).take(page.page_size).collect::<Vec<_>>(),"pagination":pagination,"partial":partial}),
     )
 }
+const HOST_FIELDS: [(&str, &str); 9] = [
+    ("hostName", "host.name"),
+    ("hostId", "host.id"),
+    ("hostArch", "host.arch"),
+    ("osType", "os.type"),
+    ("osDescription", "os.description"),
+    ("cloudProvider", "cloud.provider"),
+    ("cloudRegion", "cloud.region"),
+    ("k8sClusterName", "k8s.cluster.name"),
+    ("k8sNodeName", "k8s.node.name"),
+];
 #[derive(Default)]
 struct Host {
     last: i64,
@@ -652,17 +663,7 @@ fn servers(
         };
         let host = hosts.entry(server.into()).or_default();
         host.last = t;
-        for (field_name, label) in [
-            ("hostName", "host.name"),
-            ("hostId", "host.id"),
-            ("hostArch", "host.arch"),
-            ("osType", "os.type"),
-            ("osDescription", "os.description"),
-            ("cloudProvider", "cloud.provider"),
-            ("cloudRegion", "cloud.region"),
-            ("k8sClusterName", "k8s.cluster.name"),
-            ("k8sNodeName", "k8s.node.name"),
-        ] {
+        for (field_name, label) in HOST_FIELDS {
             if !field(&tags, label).is_empty() || !host.meta.contains_key(field_name) {
                 host.meta
                     .insert(field_name.into(), field(&tags, label).into());
@@ -695,9 +696,9 @@ fn servers(
         let cpu = if otel { "cpu" } else { "cpu.used_pcnt" };
         let mem = last("memory")
             .or_else(|| Some(100. * last("mem.used")? / last("mem.total").filter(|n| *n > 0.)?));
-        let mut item = json!({"serverName":server,"projectName":name,"projectId":p,"dashboardId":dashboard,"cpuPct":last(cpu),"memoryPct":mem,"diskPct":last("rw").or_else(||last("fs")),"networkRxBps":rate("rx"),"networkTxBps":rate("tx"),"lastReportedAt":time(h.last),"trend":h.points.get(cpu).map(trend).unwrap_or_default(),"telemetrySource":if otel{"otel"}else{"sdk"}});
-        for (k, v) in h.meta {
-            item[k] = json!(v)
+        let mut item = json!({"serverName":server,"projectId":p,"projectName":name,"cpuPct":last(cpu),"memoryPct":mem,"diskPct":last("rw").or_else(||last("fs")),"networkRxBps":rate("rx"),"networkTxBps":rate("tx"),"lastReportedAt":time(h.last),"trend":h.points.get(cpu).map(trend).unwrap_or_default(),"telemetrySource":if otel{"otel"}else{"sdk"},"dashboardId":dashboard});
+        for (k, _) in HOST_FIELDS {
+            item[k] = json!(h.meta.get(k).map_or("", String::as_str))
         }
         result.push(item)
     }

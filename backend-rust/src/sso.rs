@@ -486,7 +486,7 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
     )?;
     let id = tx.last_insert_rowid();
     tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![user,id,now()])?;
-    let mut result = json!({"id":id,"name":name,"timezone":timezone,"role":"owner"});
+    let mut result = json!({"id":id,"name":name,"role":"owner","timezone":timezone});
     if setup {
         if !project.is_empty() {
             account::insert_project(&tx, id, project, framework, user, 400)?;

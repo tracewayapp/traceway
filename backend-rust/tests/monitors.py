@@ -148,6 +148,12 @@ class Monitors(unittest.TestCase):
         self.api("synthetics/overview",dict(fromDate="bad"),400)
         self.assertFalse(self.api("notification-rules/1/toggle",{"enabled":False})["enabled"])
         self.assertIsNotNone(self.api("notification-rules/1/snooze",{"durationMinutes":30})["snoozedUntil"])
+        stored=self.api("notification-rules")["rules"][0]["updatedAt"]
+        time.sleep(.01)
+        self.assertEqual(self.api("notification-rules/1/toggle",{})["updatedAt"],stored)
+        stored=self.api("notification-rules")["rules"][0]["updatedAt"]
+        time.sleep(.01)
+        self.assertEqual(self.api("notification-rules/1/snooze",{"durationMinutes":0})["updatedAt"],stored)
         for resource in ["notification-rules/1","notification-channels/1",path]:
             self.assertEqual(self.api(resource,method="DELETE"),{"deleted":True})
 

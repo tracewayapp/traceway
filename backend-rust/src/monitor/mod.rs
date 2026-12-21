@@ -486,8 +486,9 @@ fn edit(
         return delivery::test(&old);
     }
     let stored = |tx: &Connection| at.map_or(Ok(Value::Null), |id| one(tx, base, project, id));
+    let mut answer = None;
     if action == "toggle" {
-        let old = stored(&tx)?;
+        let mut old = stored(&tx)?;
         let input = if c.body.trim_ascii().is_empty() {
             Value::Null
         } else {
@@ -502,9 +503,11 @@ fn edit(
             "UPDATE notification_rules SET enabled=?,updated_at=? WHERE id=?",
             params![enabled, now(), id],
         )?;
+        old["enabled"] = json!(enabled);
+        answer = Some(old);
     } else if action == "snooze" {
         let input = bind(&c.body, &[("durationMinutes", Go::Int)])?;
-        stored(&tx)?;
+        let mut old = stored(&tx)?;
         let mins = number(&input, "durationMinutes");
         let until = if mins <= 0 {
             None
@@ -519,6 +522,8 @@ fn edit(
             "UPDATE notification_rules SET snoozed_until=?,updated_at=? WHERE id=?",
             params![until, now(), id],
         )?;
+        old["snoozedUntil"] = json!(until.map(display_date));
+        answer = Some(old);
     } else if base == CHECKS {
         let input = bind(
             &c.body,
@@ -621,12 +626,15 @@ fn edit(
             tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,notification_config(cfg),severity,cooldown,now(),id,project])?;
         }
     }
-    let result = one(
-        &tx,
-        base,
-        project,
-        at.unwrap_or_else(|| tx.last_insert_rowid()),
-    )?;
+    let result = match answer {
+        Some(old) => old,
+        None => one(
+            &tx,
+            base,
+            project,
+            at.unwrap_or_else(|| tx.last_insert_rowid()),
+        )?,
+    };
     tx.commit()?;
     drop(db);
     if reset {

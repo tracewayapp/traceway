@@ -409,6 +409,8 @@ class Status(unittest.TestCase):
         self.assertIsNotNone(request(updates)["incident"]["resolvedAt"])
         history = request(q)
         self.assertEqual(history["data"][0]["updatesCount"],2)
+        self.assertEqual(request(q+"?page=0&pageSize=500")["pagination"],dict(page=1,pageSize=100,total=1,totalPages=1))
+        self.assertEqual(request(q+"?page=-2&pageSize=0")["pagination"],dict(page=1,pageSize=25,total=1,totalPages=1))
         self.assertEqual(request("incidents")["incidents"][0]["title"],"Shop offline")
         self.assertEqual(request("overview/incidents",PAGE)["pagination"]["total"],1)
         self.assertEqual(request("overview/counts")["downMonitorsCount"],0)

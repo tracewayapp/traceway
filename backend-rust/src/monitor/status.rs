@@ -375,9 +375,21 @@ fn edit(db: &Connection, org: i64, user: i64, req: &Value, old: &Value, page_id:
 fn listing(db: &Connection, org: i64, c: &Call, pg: Option<&Value>) -> Result {
     let mut list = history(db, org, pg, false)?;
     let pagination = if pg.is_some() {
+        let at = |k: &str, fallback: &str| {
+            c.query
+                .get(k)
+                .map_or(fallback, String::as_str)
+                .parse::<i64>()
+                .unwrap_or(0)
+        };
+        let page_size = match at("pageSize", "25") {
+            ..1 => 25,
+            101.. => 100,
+            n => n as usize,
+        };
         groups::Page {
-            page: get(&c.query, "page").parse().unwrap_or(1),
-            page_size: get(&c.query, "pageSize").parse().unwrap_or(25),
+            page: at("page", "1").max(1) as usize,
+            page_size,
         }
     } else {
         let req: Value = parse(&c.body)?;

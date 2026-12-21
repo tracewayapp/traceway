@@ -121,7 +121,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         return Ok(json!({"data":data,"pagination":pagination}));
     }
     if let (Some(i), "GET", [_, "activity"]) = (id, method, parts) {
-        let events=db.prepare("SELECT e.id,e.user_id,e.action,e.changes,e.created_at,u.name FROM post_mortem_events e JOIN post_mortems m ON m.id=e.post_mortem_id LEFT JOIN users u ON u.id=e.user_id WHERE e.post_mortem_id=? AND m.project_id=? ORDER BY e.id DESC")?.query_map(params![i,p.id],|r|{
+        let events=db.prepare("SELECT e.id,e.user_id,e.action,e.changes,e.created_at,u.name FROM post_mortem_events e JOIN post_mortems m ON m.id=e.post_mortem_id LEFT JOIN users u ON u.id=e.user_id WHERE e.post_mortem_id=? AND m.project_id=? ORDER BY e.created_at DESC,e.id DESC LIMIT 200")?.query_map(params![i,p.id],|r|{
             let changes:Vec<String>=serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
             Ok(json!({"id":r.get::<_,i64>(0)?,"postMortemId":i,"userId":r.get::<_,Option<i64>>(1)?,"action":r.get::<_,String>(2)?,"changes":changes,"createdAt":display_date(r.get(4)?),"userName":r.get::<_,Option<String>>(5)?}))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -165,12 +165,12 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     if title.chars().count() > 200 {
         return Err(validation("Title must be 200 characters or fewer."));
     }
-    if edit.content_md.len() > 200 * 1024 {
+    if edit.content_md.len() > 200_000 {
         return Err(validation("Content must be 200KB or smaller."));
     }
     let mut tags = vec![];
     for t in edit.tags.unwrap_or_default() {
-        let tag = t.trim().to_lowercase();
+        let tag = t.trim().to_lowercase().replace(['"', '\\', ','], "");
         if tag.chars().count() > 50 {
             return Err(validation("Tags must be 50 characters or fewer."));
         }

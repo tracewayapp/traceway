@@ -118,23 +118,17 @@ fn execute(
     window: &Window,
     filters: &Query,
     registry: &Registry,
-) -> Result<(
-    Series,
-    engine::hist::Histograms,
-    parser::value::ValueType,
-    Vec<String>,
-)> {
+) -> Result<(Series, engine::hist::Histograms, parser::value::ValueType)> {
     if log {
         let (data, scalar) =
             loki::evaluate(db, id, q, window, filters, true, &mut Default::default())?;
-        return Ok((data, engine::hist::Histograms::new(), scalar, vec![]));
+        return Ok((data, engine::hist::Histograms::new(), scalar));
     }
     window.check()?;
     let expression = parse_expr(q)?;
     let scalar = expression.value_type();
-    let (data, hist, notes) =
-        engine::evaluate(db, id, &expression, None, window, filters, registry)?;
-    Ok((data, hist, scalar, notes))
+    let (data, hist, _) = engine::evaluate(db, id, &expression, None, window, filters, registry)?;
+    Ok((data, hist, scalar))
 }
 
 const TIMED_OUT: &str = "the query timed out after 30s; shorten the range or add label matchers";
@@ -155,42 +149,6 @@ fn annotated(data: Value, warnings: Vec<String>, infos: Vec<String>) -> Result {
     }
     Ok(reply)
 }
-/// Prometheus' info for `rate` or `increase` over a metric whose name has no counter suffix. The
-/// engine places it at the last such call's argument in the printed query and counts its line and
-/// column in the query as sent.
-fn non_counter_infos(query: &str, printed: &str, names: Vec<String>) -> Vec<String> {
-    let calls = regex::Regex::new(r"\b(?:rate|increase)\(").unwrap();
-    let starts: Vec<usize> = calls.find_iter(printed).map(|m| m.end()).collect();
-    names
-        .into_iter()
-        .map(|name| {
-            let start = starts
-                .iter()
-                .rev()
-                .copied()
-                .find(|&at| {
-                    printed[at..].starts_with('{')
-                        || printed[at..].strip_prefix(name.as_str()).is_some_and(|rest| {
-                            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':')
-                        })
-                })
-                .or(starts.last().copied())
-                .unwrap_or(0);
-            let position = match query.get(..start) {
-                Some(before) => format!(
-                    "{}:{}",
-                    before.matches('\n').count() + 1,
-                    start as isize - before.rfind('\n').map_or(-1, |i| i as isize)
-                ),
-                None => "invalid position".into(),
-            };
-            format!(
-                "PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: {name:?} ({position})"
-            )
-        })
-        .collect()
-}
-
 fn parameter(name: &str, e: impl std::fmt::Display) -> Error {
     err(400, &format!("invalid parameter \"{name}\": {e}"))
 }
@@ -491,13 +449,12 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
         timeout: left,
     };
     let db = app.store()?;
-    engine::NON_COUNTERS.with_borrow_mut(Vec::clear);
     let span = crate::monitoring::span("promql query");
     crate::monitoring::attr("query", &format!("EVAL {expr}"));
-    let (data, hist, mut warnings) =
+    let (data, hist, notes) =
         engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)?;
     drop(span);
-    let infos = non_counter_infos(query, &expr.to_string(), engine::NON_COUNTERS.take());
+    let (mut warnings, infos) = notes.texts(query);
     if instant
         && kind == ValueType::Scalar
         && let Some(&(_, v)) = data.values().flatten().next()
@@ -638,7 +595,7 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     if let Some(statement) = statement {
         crate::monitoring::attr("query", &format!("EVAL {statement}"));
     }
-    let (data, hist, _, _) =
+    let (data, hist, _) =
         execute(db, id, &text, log, &w, filters, registry).map_err(|e| match e.0 {
             400 if log => validation(&format!("LogQL: {}", e.1)),
             400 | 422 if !log && !e.1.starts_with("PromQL: ") => {
@@ -1126,7 +1083,7 @@ pub fn slo(
         distinct_counters(db, id, &parse_expr(&text)?, &w, registry)?;
         text
     };
-    let (data, hist, _, _) = execute(db, id, &text, log, &w, &Query::new(), registry)?;
+    let (data, hist, _) = execute(db, id, &text, log, &w, &Query::new(), registry)?;
     if !hist.is_empty() {
         return Err(validation(
             "reduce histograms to numbers with histogram_quantile or histogram_avg",

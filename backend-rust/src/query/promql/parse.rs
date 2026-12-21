@@ -443,7 +443,7 @@ fn model_duration(s: &str) -> Result<i64, String> {
 }
 
 // strutil.Unquote of a string the lexer accepted.
-fn unquote(s: &str) -> Vec<u8> {
+pub fn unquote(s: &str) -> Vec<u8> {
     if s.len() < 2 {
         return vec![];
     }

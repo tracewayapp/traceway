@@ -3,12 +3,109 @@ pub(super) mod hist;
 mod rollup;
 pub(super) mod store;
 use super::*;
-use std::cell::RefCell;
 
-thread_local! {
-    /// Metrics without a counter suffix that `rate` or `increase` read samples of, for
-    /// Prometheus' info annotation.
-    pub(super) static NON_COUNTERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+/// What the engine tells about a query besides its result.
+#[derive(Default)]
+pub(super) struct Notes {
+    /// The expression that was evaluated.
+    expr: Option<Box<Expr>>,
+    read: Vec<String>,
+    /// Prometheus' annotations, each with the node of `expr` it is about.
+    found: BTreeSet<(String, usize)>,
+    forced: Option<Forced>,
+}
+/// Classic histograms whose bucket counts `histogram_quantile` had to correct.
+struct Forced {
+    node: usize,
+    first: i64,
+    last: i64,
+    lowest: f64,
+    highest: f64,
+    most: f64,
+    count: usize,
+}
+impl Notes {
+    /// The warnings and the infos of the query as sent. Prometheus finds a node in the query as it
+    /// prints it, then counts the line and column in the text it was given.
+    pub fn texts(&self, query: &str) -> (Vec<String>, Vec<String>) {
+        let mut warnings = self.read.clone();
+        let mut infos = vec![];
+        let Some(expr) = &self.expr else {
+            return (warnings, infos);
+        };
+        if self.found.is_empty() && self.forced.is_none() {
+            return (warnings, infos);
+        }
+        let mut starts = vec![];
+        pretty::Printer::new(expr, query).starts(expr, 0, &mut starts);
+        let place = |node: usize| starts.iter().rposition(|s| s.0 == node);
+        let position = |order: Option<usize>| {
+            let start = order.map_or(0, |i| starts[i].1);
+            let Some(before) = query.as_bytes().get(..start) else {
+                return "invalid position".to_owned();
+            };
+            let line = before.iter().filter(|b| **b == b'\n').count() + 1;
+            let column = match before.iter().rposition(|b| *b == b'\n') {
+                Some(i) => start - i,
+                None => start + 1,
+            };
+            format!("{line}:{column}")
+        };
+        // The same text about several nodes is told once, about the last one evaluated.
+        let mut last = BTreeMap::new();
+        for (text, node) in &self.found {
+            let at = last.entry(text).or_insert(None);
+            *at = place(*node).max(*at)
+        }
+        let mut notes: Vec<_> = last
+            .into_iter()
+            .map(|(text, at)| format!("{text} ({})", position(at)))
+            .collect();
+        if let Some(f) = &self.forced {
+            let time = |t: i64| {
+                DateTime::from_timestamp_millis(t)
+                    .unwrap_or_default()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            };
+            notes.push(format!(
+                "PromQL info: input to histogram_quantile needed to be fixed for monotonicity (see https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile), from buckets {} to {}, with a max diff of {}, over {} samples from {} to {} ({})",
+                crate::ingest::go_float(f.lowest),
+                crate::ingest::go_float(f.highest),
+                two_digits(f.most),
+                f.count,
+                time(f.first),
+                time(f.last),
+                position(place(f.node))
+            ));
+        }
+        let (told, warned): (Vec<_>, Vec<_>) = notes
+            .into_iter()
+            .partition(|text| text.starts_with("PromQL info"));
+        for (mut found, kind, out) in [
+            (warned, "warning", &mut warnings),
+            (told, "info", &mut infos),
+        ] {
+            let more = found.len().saturating_sub(10);
+            found.truncate(10);
+            out.append(&mut found);
+            if more > 0 {
+                out.push(format!("{more} more {kind} annotations omitted"))
+            }
+        }
+        (warnings, infos)
+    }
+}
+/// Go's %.2g.
+fn two_digits(x: f64) -> String {
+    let rounded: f64 = format!("{x:.1e}").parse().unwrap_or(x);
+    if rounded != 0. && !(1e-4..100.).contains(&rounded.abs()) {
+        let text = format!("{rounded:e}");
+        let (digits, exp) = text.split_once('e').unwrap_or((&text, "0"));
+        let exp: i32 = exp.parse().unwrap_or_default();
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{digits}e{sign}{:02}", exp.abs());
+    }
+    rounded.to_string()
 }
 
 fn aggregate(op: &str, values: &[f64]) -> Result<f64> {
@@ -88,7 +185,7 @@ fn range_value(
                     if op == "resets" {
                         p[1].1 < p[0].1
                     } else {
-                        p[1].1 != p[0].1
+                        p[1].1 != p[0].1 && !(p[1].1.is_nan() && p[0].1.is_nan())
                     }
                 })
                 .count() as f64,
@@ -97,49 +194,62 @@ fn range_value(
     if !matches!(op, "rate" | "irate" | "increase" | "delta" | "idelta") {
         return Err(validation("unsupported range function"));
     }
-    if points.len() < 2 {
+    let Some((factor, per)) = growth(op, points, end, range) else {
         return Ok(None);
-    }
-    let instant = matches!(op, "irate" | "idelta");
-    let points = if instant {
-        &points[points.len() - 2..]
-    } else {
-        points
     };
-    let (a, x) = points[0];
-    let (b, y) = points[points.len() - 1];
-    if a == b {
-        return Ok(None);
-    }
-    let counter = matches!(op, "rate" | "irate" | "increase");
-    let mut delta = y - x;
-    if counter {
-        for pair in points.windows(2) {
+    let (_, last) = points[points.len() - 1];
+    let from = if matches!(op, "irate" | "idelta") {
+        points.len() - 2
+    } else {
+        0
+    };
+    let mut delta = last - points[from].1;
+    if matches!(op, "rate" | "irate" | "increase") {
+        for pair in points[from..].windows(2) {
             if pair[0].1 > pair[1].1 {
                 delta += pair[0].1;
             }
         }
     }
-    let span = (b - a) as f64;
+    Ok(Some(delta * factor / per))
+}
+/// What to multiply and to divide the growth of a series by: a rate covers the whole range, also
+/// where it has no samples. `None` without two samples to compare.
+fn growth(op: &str, points: &[(i64, f64)], end: i64, range: i64) -> Option<(f64, f64)> {
+    let instant = matches!(op, "irate" | "idelta");
+    let points = if instant {
+        points.get(points.len().checked_sub(2)?..)?
+    } else {
+        points
+    };
+    let ((a, x), (b, y)) = (*points.first()?, *points.last()?);
+    if a == b {
+        return None;
+    }
+    let span = (b - a) as f64 / 1000.;
     if instant {
-        return Ok(Some(if counter { delta * 1000. / span } else { delta }));
+        return Some((1., if op == "irate" { span } else { 1. }));
     }
     let mean = span / (points.len() - 1) as f64;
     // Prometheus extrapolates only half a sample interval across a long gap.
     let extend = |gap: f64| if gap >= mean * 1.1 { mean / 2. } else { gap };
-    let mut before = extend((a - end + range) as f64);
-    if counter && delta > 0. && x >= 0. {
-        before = before.min(span * x / delta);
+    let mut before = extend((a - end + range) as f64 / 1000.);
+    if op != "delta" && x >= 0. {
+        let resets = points.windows(2).filter(|p| p[0].1 > p[1].1);
+        let delta = y - x + resets.map(|p| p[0].1).sum::<f64>();
+        if delta > 0. {
+            before = before.min(span * (x / delta));
+        }
     }
-    let after = extend((end - b) as f64);
+    let after = extend((end - b) as f64 / 1000.);
     let factor = (span + before + after) / span;
-    Ok(Some(
-        delta * factor
-            / if op == "rate" {
-                range as f64 / 1000.
-            } else {
-                1.
-            },
+    Some((
+        if op == "rate" {
+            factor / (range as f64 / 1000.)
+        } else {
+            factor
+        },
+        1.,
     ))
 }
 
@@ -150,7 +260,18 @@ fn pick(function: &str) -> &'static str {
         _ => "",
     }
 }
-fn slice(points: &[(i64, f64)], t: i64, range: i64, instant: bool) -> &[(i64, f64)] {
+fn take<T: Clone>(
+    remaining: &mut usize,
+    points: &[(i64, T)],
+    span: (i64, i64, bool),
+) -> Result<Vec<(i64, T)>> {
+    let samples = slice(points, span);
+    *remaining = remaining
+        .checked_sub(samples.len())
+        .ok_or(validation("too many query samples"))?;
+    Ok(samples.to_vec())
+}
+fn slice<T>(points: &[(i64, T)], (t, range, instant): (i64, i64, bool)) -> &[(i64, T)] {
     let lo = points.partition_point(|p| p.0 <= t - range);
     let hi = points.partition_point(|p| p.0 <= t);
     if hi <= lo {
@@ -166,24 +287,73 @@ struct Eval<'a> {
     log: bool,
     remaining: usize,
     deadline: Instant,
+    notes: Notes,
+    /// A selector names no metric, so dropping the names can make two series one.
+    unnamed: bool,
+}
+type Both = (Vector, hist::Values);
+/// The samples of a range vector, and the end and width of its range.
+struct Ranges {
+    floats: Series,
+    hists: hist::Histograms,
+    end: i64,
+    width: i64,
 }
 impl Eval<'_> {
-    fn select(&mut self, v: &VectorSelector, t: i64, range: i64, instant: bool) -> Result<Series> {
+    fn note(&mut self, text: impl Into<String>, about: &Expr) {
+        let node = match bare(about) {
+            // Prometheus places what it says about the series of a subquery at the query's start.
+            Expr::Subquery(_) => 0,
+            e => pretty::key(e),
+        };
+        self.notes.found.insert((text.into(), node));
+    }
+    fn check_quantile(&mut self, q: f64, about: &Expr) {
+        if !(0. ..=1.).contains(&q) {
+            let q = crate::ingest::go_float(q);
+            self.note(
+                format!("PromQL warning: quantile value should be between 0 and 1, got {q}"),
+                about,
+            )
+        }
+    }
+    fn forced(&mut self, (lowest, highest, most): (f64, f64, f64), t: i64, about: &Expr) {
+        let seen = self.notes.forced.get_or_insert(Forced {
+            node: pretty::key(bare(about)),
+            first: t,
+            last: t,
+            lowest,
+            highest,
+            most,
+            count: 0,
+        });
+        seen.first = seen.first.min(t);
+        seen.last = seen.last.max(t);
+        seen.lowest = seen.lowest.min(lowest);
+        seen.highest = seen.highest.max(highest);
+        seen.most = seen.most.max(most);
+        seen.count += 1;
+    }
+    fn select(
+        &mut self,
+        v: &VectorSelector,
+        t: i64,
+        range: i64,
+        instant: bool,
+    ) -> Result<(Series, hist::Histograms)> {
         let t = selector_time(v, self.window, t)?;
         if !v.matchers.or_matchers.is_empty() {
             return Err(validation("unsupported selector modifier"));
         }
-        let mut result = Series::new();
-        let mut take = |labels: &Labels, points: &[(i64, f64)], remaining: &mut usize| {
-            let samples = slice(points, t, range, instant);
-            if samples.is_empty() {
-                return Ok(());
+        self.unnamed |= v.name.is_none() && !self.log;
+        let span = (t, range, instant);
+        let (mut floats, mut hists) = (Series::new(), hist::Histograms::new());
+        let log = self.log;
+        let mut add = |labels: &Labels, points: Vec<(i64, f64)>| {
+            if !points.is_empty() {
+                floats.insert(labels.clone(), points);
             }
-            *remaining = remaining
-                .checked_sub(samples.len())
-                .ok_or(validation("too many query samples"))?;
-            result.insert(labels.clone(), samples.to_vec());
-            if !self.log && result.len() > 10000 {
+            if !log && floats.len() > 10000 {
                 return Err(validation("too many series"));
             }
             Ok(())
@@ -191,39 +361,38 @@ impl Eval<'_> {
         if let Some(store) = self.store {
             let data = store.select(&store::matchers(v), pick(self.pick))?;
             for (labels, points) in &data.floats {
-                take(labels, points, &mut self.remaining)?;
+                add(labels, take(&mut self.remaining, points, span)?)?;
+            }
+            for (labels, points) in &data.hists {
+                let points = take(&mut self.remaining, points, span)?;
+                if !points.is_empty() {
+                    hists.insert(labels.clone(), points);
+                }
+                if hists.len() > 10000 {
+                    return Err(validation("too many series"));
+                }
             }
         } else {
-            for (m, points) in self.source {
-                if matches(v, m) {
-                    take(m, points, &mut self.remaining)?;
+            for (labels, points) in self.source {
+                if matches(v, labels) {
+                    add(labels, take(&mut self.remaining, points, span)?)?;
                 }
             }
         }
-        Ok(result)
+        Ok((floats, hists))
     }
-    fn instant(&mut self, v: &VectorSelector, t: i64, as_time: bool) -> Result<Vector> {
-        Ok(self
-            .select(v, t, self.window.lookback, true)?
-            .into_iter()
-            .map(|(mut labels, p)| {
-                let value = if as_time {
-                    labels.remove("__name__");
-                    p[0].0 as f64 / 1000.
-                } else {
-                    p[0].1
-                };
-                (labels, value)
-            })
-            .collect())
-    }
-
-    fn matrix(&mut self, e: &Expr, t: i64) -> Result<(Series, i64, i64)> {
+    fn matrix(&mut self, e: &Expr, t: i64) -> Result<Ranges> {
         match e {
             Expr::MatrixSelector(r) => {
                 let width = r.range.as_millis() as i64;
                 let end = selector_time(&r.vs, self.window, t)?;
-                Ok((self.select(&r.vs, t, width, false)?, end, width))
+                let (floats, hists) = self.select(&r.vs, t, width, false)?;
+                Ok(Ranges {
+                    floats,
+                    hists,
+                    end,
+                    width,
+                })
             }
             Expr::Subquery(s) => {
                 let end = modified_time(&s.at, &s.offset, self.window, t)?;
@@ -237,18 +406,26 @@ impl Eval<'_> {
                     .checked_add(1)
                     .and_then(|v| v.checked_mul(step))
                     .ok_or_else(invalid)?;
-                let mut series = Series::new();
+                let (mut floats, mut hists) = (Series::new(), hist::Histograms::new());
                 for at in (start..=end).step_by(step as usize) {
-                    let vector = self.eval(&s.expr, at)?;
+                    let (numbers, histograms) = self.both(&s.expr, at)?;
                     self.remaining = self
                         .remaining
-                        .checked_sub(vector.len().max(1))
+                        .checked_sub((numbers.len() + histograms.len()).max(1))
                         .ok_or(validation("too many query samples"))?;
-                    for (labels, v) in vector {
-                        series.entry(labels).or_default().push((at, v));
+                    for (labels, v) in numbers {
+                        floats.entry(labels).or_default().push((at, v));
+                    }
+                    for (labels, h) in histograms {
+                        hists.entry(labels).or_default().push((at, h));
                     }
                 }
-                Ok((series, end, width))
+                Ok(Ranges {
+                    floats,
+                    hists,
+                    end,
+                    width,
+                })
             }
             Expr::Extension(_) => {
                 let mode = modifiers::extended(e).ok_or_else(invalid)?;
@@ -256,7 +433,14 @@ impl Eval<'_> {
                 if !matches!(op, "" | "rate" | "increase" | "delta")
                     && (mode.smooth || !matches!(op, "changes" | "resets"))
                 {
-                    return Err(validation("invalid range function for extended selector"));
+                    return Err(validation(&format!(
+                        "{} - not with {op}",
+                        if mode.smooth {
+                            "smoothed modifier can only be used with: delta, increase, rate"
+                        } else {
+                            "anchored modifier can only be used with: changes, delta, increase, rate, resets"
+                        }
+                    )));
                 }
                 let sel = &mode.selector;
                 let width = sel.range.as_millis() as i64;
@@ -265,13 +449,28 @@ impl Eval<'_> {
                 let mut v = sel.vs.clone();
                 v.at = None;
                 v.offset = None;
-                let mut series =
+                let (mut floats, mut hists) =
                     self.select(&v, end + extra, width + self.window.lookback + extra, false)?;
-                series.retain(|_, values| {
+                floats.retain(|_, values| {
                     *values = modifiers::boundaries(values, end - width, end, mode.smooth, op);
                     !values.is_empty()
                 });
-                Ok((series, end, width))
+                if !hists.is_empty() && op.is_empty() {
+                    return Err(validation(&format!(
+                        "{} modifier is not supported with histograms",
+                        if mode.smooth { "smoothed" } else { "anchored" }
+                    )));
+                }
+                hists.retain(|_, values| {
+                    *values = hist::boundaries(values, end - width, end, mode.smooth, op);
+                    !values.is_empty()
+                });
+                Ok(Ranges {
+                    floats,
+                    hists,
+                    end,
+                    width,
+                })
             }
             Expr::Paren(p) => self.matrix(&p.expr, t),
             _ => Err(validation("expected range vector")),
@@ -279,29 +478,47 @@ impl Eval<'_> {
     }
 
     fn eval(&mut self, e: &Expr, t: i64) -> Result<Vector> {
+        Ok(self.both(e, t)?.0)
+    }
+
+    /// The numbers and the histograms of an expression. An operator reads its operands once for both.
+    fn both(&mut self, e: &Expr, t: i64) -> Result<Both> {
         if Instant::now() > self.deadline {
             return Err(err(503, "query timed out"));
         }
-        match e {
-            Expr::NumberLiteral(n) => Ok(vec![(Labels::new(), n.val)]),
-            Expr::Paren(_) | Expr::Unary(_) | Expr::Aggregate(_) | Expr::Binary(_) => {
-                Ok(self.both(e, t)?.0)
+        let e = bare(e);
+        let result = self.evaluate(e, t)?;
+        if self.unnamed && !matches!(e, Expr::VectorSelector(_)) {
+            let mut seen = BTreeSet::new();
+            if !result.0.iter().all(|(m, _)| seen.insert(m)) {
+                return Err(validation(
+                    "vector cannot contain metrics with the same labelset",
+                ));
             }
-            Expr::VectorSelector(v) => self.instant(v, t, false),
+        }
+        Ok(result)
+    }
+    fn evaluate(&mut self, e: &Expr, t: i64) -> Result<Both> {
+        use binary::Cell;
+        match e {
+            Expr::NumberLiteral(n) => Ok((vec![(Labels::new(), n.val)], hist::Values::new())),
+            Expr::VectorSelector(v) => {
+                let (floats, hists) = self.select(v, t, self.window.lookback, true)?;
+                let floats = floats.into_iter().map(|(m, p)| (m, p[0].1));
+                let hists = hists
+                    .into_iter()
+                    .filter_map(|(m, mut p)| Some((m, p.pop()?.1)));
+                Ok((floats.collect(), hists.collect()))
+            }
             Expr::Call(f) => {
+                if f.func.name.starts_with("sort") && !self.window.instant && !self.log {
+                    self.note("PromQL warning: sort is ineffective for range queries since results are always ordered by labels", e)
+                }
                 let saved = std::mem::replace(&mut self.pick, f.func.name);
                 let result = self.function(f, t);
                 self.pick = saved;
                 result
             }
-            _ => Err(validation("unsupported expression type")),
-        }
-    }
-
-    /// The numbers and the histograms of an expression. An operator reads its operands once for both.
-    fn both(&mut self, e: &Expr, t: i64) -> Result<(Vector, hist::Values)> {
-        use binary::Cell;
-        match bare(e) {
             Expr::Unary(u) => {
                 let (floats, hists) = self.both(&u.expr, t)?;
                 let unnamed = |mut m: Labels| {
@@ -315,20 +532,24 @@ impl Eval<'_> {
                 });
                 Ok((floats.collect(), hists.collect()))
             }
-            Expr::Aggregate(a) => self.unpicked(|e| {
-                let (floats, hists) = e.both(&a.expr, t)?;
-                Ok((e.group(a, floats, &hists, t)?, hist::group(a, hists)))
+            Expr::Aggregate(a) => self.unpicked(|eval| {
+                let (floats, hists) = eval.both(&a.expr, t)?;
+                Ok((eval.group(e, a, floats, &hists, t)?, hist::group(a, hists)))
             }),
-            Expr::Binary(b) => self.unpicked(|e| {
-                let mut side = |e_: &Expr| -> Result<binary::Cells> {
-                    let (floats, hists) = e.both(e_, t)?;
+            Expr::Binary(b) => self.unpicked(|eval| {
+                let mut side = |operand: &Expr| -> Result<binary::Cells> {
+                    let (floats, hists) = eval.both(operand, t)?;
                     let floats = floats.into_iter().map(|(m, x)| (m, Cell::Float(x)));
                     let hists = hists.into_iter().map(|(m, h)| (m, Cell::Hist(h.into())));
                     Ok(floats.chain(hists).collect())
                 };
                 let (lhs, rhs) = (side(&b.lhs)?, side(&b.rhs)?);
                 let (mut floats, mut hists) = (vec![], hist::Values::new());
-                for (m, cell) in binary::combine(b, lhs, rhs)? {
+                let (cells, dropped) = binary::combine(b, lhs, rhs)?;
+                if let Some(text) = dropped {
+                    eval.note(text, e)
+                }
+                for (m, cell) in cells {
                     match cell {
                         Cell::Float(x) => floats.push((m, x)),
                         Cell::Hist(h) => drop(hists.insert(m, *h)),
@@ -336,7 +557,7 @@ impl Eval<'_> {
                 }
                 Ok((floats, hists))
             }),
-            e => Ok((self.eval(e, t)?, self.hist_eval(e, t)?)),
+            _ => Err(validation("unsupported expression type")),
         }
     }
 }
@@ -590,10 +811,10 @@ pub(super) fn evaluate(
     w: &Window,
     filters: &Query,
     registry: &Registry,
-) -> Result<(Series, hist::Histograms, Vec<String>)> {
+) -> Result<(Series, hist::Histograms, Notes)> {
     let mut adjusted = w.clone();
     let log = logs.is_some();
-    let rewritten;
+    let mut rewritten = None;
     let e = if log {
         e
     } else {
@@ -610,8 +831,7 @@ pub(super) fn evaluate(
                 })
                 .collect::<Vec<_>>(),
         );
-        rewritten = rewrite_negated_extremes(copy);
-        &rewritten
+        &**rewritten.insert(Box::new(rewrite_negated_extremes(copy)))
     };
     let (resolution, note) = if log {
         (0, None)
@@ -646,19 +866,24 @@ pub(super) fn evaluate(
         log,
         remaining: 10000000,
         deadline,
+        notes: Notes::default(),
+        unnamed: false,
     };
-    let notes = || {
+    let notes = |engine: Eval| {
         let read = store.iter().flat_map(|s| s.warnings.borrow().clone());
-        note.iter().cloned().chain(read).collect()
+        Notes {
+            read: note.iter().cloned().chain(read).collect(),
+            ..engine.notes
+        }
     };
     if e.value_type() == parser::value::ValueType::Matrix {
-        let h = if let Expr::MatrixSelector(r) = bare(e) {
-            engine.hist_select(&r.vs, w.end, r.range.as_millis() as i64, false)?
-        } else {
-            hist::Histograms::new()
+        let ranges = engine.matrix(e, w.end)?;
+        let notes = notes(engine);
+        let notes = Notes {
+            expr: rewritten,
+            ..notes
         };
-        let data = engine.matrix(e, w.end)?.0;
-        return Ok((data, h, notes()));
+        return Ok((ranges.floats, ranges.hists, notes));
     }
     let mut result = Series::new();
     let mut hist_result = hist::Histograms::new();
@@ -674,5 +899,10 @@ pub(super) fn evaluate(
             result.entry(m).or_default().push((t, x));
         }
     }
-    Ok((result, hist_result, notes()))
+    let notes = notes(engine);
+    let notes = Notes {
+        expr: rewritten,
+        ..notes
+    };
+    Ok((result, hist_result, notes))
 }

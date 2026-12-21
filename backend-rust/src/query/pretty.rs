@@ -219,7 +219,7 @@ pub struct Printer {
     hints: std::collections::HashMap<usize, Hint>,
 }
 
-fn key(e: &Expr) -> usize {
+pub fn key(e: &Expr) -> usize {
     e as *const Expr as usize
 }
 
@@ -311,6 +311,38 @@ impl Printer {
                 None => e.to_string(),
             },
         }
+    }
+
+    /// Where each node starts in `string(e)`, printed from `at`, in the order the engine evaluates
+    /// them. Returns where the node ends.
+    pub fn starts(&self, e: &Expr, at: usize, out: &mut Vec<(usize, usize)>) -> usize {
+        let from = at + self.hint(e).map_or(0, |h| h.pluses);
+        let end = match e {
+            Expr::Aggregate(a) => {
+                let mut inner = from + aggregate_op(a).len() + 1;
+                if let Some(p) = &a.param {
+                    inner = self.starts(p, inner, out) + 2
+                }
+                self.starts(&a.expr, inner, out) + 1
+            }
+            Expr::Unary(u) => self.starts(&u.expr, from + 1, out),
+            Expr::Paren(p) => self.starts(&p.expr, from + 1, out) + 1,
+            Expr::Binary(b) => {
+                let lhs = self.starts(&b.lhs, from, out);
+                self.starts(&b.rhs, lhs + binary_op(b).len() + 2, out)
+            }
+            Expr::Subquery(s) => self.starts(&s.expr, from, out) + subquery_suffix(s).len(),
+            Expr::Call(c) => {
+                let mut end = from + c.func.name.len() + 1;
+                for (i, a) in c.args.args.iter().enumerate() {
+                    end = self.starts(a, if i > 0 { end + 2 } else { end }, out)
+                }
+                end + 1
+            }
+            _ => from + self.bare(e).len(),
+        };
+        out.push((key(e), from));
+        end
     }
 
     /// Go's Node.Pretty(level): a node longer than a line is split over lines, indented by level.

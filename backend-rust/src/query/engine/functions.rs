@@ -81,6 +81,7 @@ impl Eval<'_> {
     }
     pub(super) fn group(
         &mut self,
+        e: &Expr,
         a: &parser::AggregateExpr,
         mut values: Vector,
         hists: &hist::Values,
@@ -102,16 +103,34 @@ impl Eval<'_> {
         } else {
             0.
         };
+        if op == "quantile" && !(values.is_empty() && hists.is_empty()) {
+            self.check_quantile(parameter, param.ok_or_else(invalid)?);
+        }
         if matches!(op.as_str(), "count" | "group") {
             values.extend(hists.keys().map(|m| (m.clone(), 0.)))
+        } else if !hists.is_empty() && !matches!(op.as_str(), "sum" | "avg" | "count_values") {
+            let about = if matches!(op.as_str(), "topk" | "bottomk") {
+                e
+            } else {
+                &a.expr
+            };
+            self.note(
+                format!("PromQL info: ignored histogram in {op} aggregation"),
+                about,
+            );
         }
         let mut groups = BTreeMap::<Labels, Vector>::new();
+        let texts = field.map(|_| hists.iter().map(|(m, h)| (m, hist::text(h))));
+        for (m, text) in texts.into_iter().flatten() {
+            let mut labels = m.clone();
+            grouped(&mut labels, a);
+            labels.extend(field.map(|field| (field.to_owned(), text)));
+            groups.entry(labels).or_default().push((m.clone(), 0.));
+        }
         for (m, x) in values {
             let mut labels = m.clone();
             grouped(&mut labels, a);
-            if let Some(field) = field {
-                labels.insert(field.into(), number(x));
-            }
+            labels.extend(field.map(|field| (field.to_owned(), number(x))));
             groups.entry(labels).or_default().push((m, x));
         }
         let mut result = vec![];
@@ -131,13 +150,14 @@ impl Eval<'_> {
         }
         Ok(result)
     }
-    pub(super) fn function(&mut self, f: &parser::Call, t: i64) -> Result<Vector> {
+    pub(super) fn function(&mut self, f: &parser::Call, t: i64) -> Result<Both> {
         let op = f.func.name;
+        let floats = |v: Vector| Ok((v, hist::Values::new()));
         if op.starts_with("histogram_") {
-            return self.hist_function(f, t);
+            return floats(self.hist_function(f, t)?);
         }
         let args = &f.args.args;
-        let single = |x| Ok(vec![(Labels::new(), x)]);
+        let single = |x| floats(vec![(Labels::new(), x)]);
         if args.is_empty() {
             return single(match op {
                 "time" => t as f64 / 1000.,
@@ -160,69 +180,108 @@ impl Eval<'_> {
                 "predict_linear" => self.scalar(&args[1], t)?,
                 _ => 0.,
             };
-            let (mut series, end, width) = self.matrix(range, t)?;
-            if matches!(
-                op,
-                "absent_over_time" | "present_over_time" | "count_over_time"
-            ) && let Expr::MatrixSelector(r) = range
-            {
-                for (labels, points) in self.hist_select(&r.vs, t, width, false)? {
-                    let points = points.into_iter().map(|(at, _)| (at, 0.));
-                    series.entry(labels).or_default().extend(points)
-                }
-            }
+            let Ranges {
+                floats: mut series,
+                mut hists,
+                end,
+                width,
+            } = self.matrix(range, t)?;
             if op == "absent_over_time" {
-                return Ok(if series.is_empty() {
+                return floats(if series.is_empty() && hists.is_empty() {
                     absent(range)
                 } else {
                     vec![]
                 });
             }
-            let mut result = vec![];
-            let first = series
-                .iter()
-                .next()
-                .and_then(|(labels, _)| labels.get("__name__").cloned())
-                .filter(|name| {
-                    !self.log
-                        && matches!(op, "rate" | "increase")
-                        && !["_total", "_sum", "_count", "_bucket"]
-                            .iter()
-                            .any(|suffix| name.ends_with(suffix))
-                });
-            for (mut labels, points) in series {
-                if let Some(name) = &first
-                    && !points.is_empty()
-                {
-                    super::NON_COUNTERS.with_borrow_mut(|names| {
-                        if !names.contains(name) {
-                            names.push(name.clone())
-                        }
-                    });
+            if matches!(op, "present_over_time" | "count_over_time") {
+                for (labels, points) in std::mem::take(&mut hists) {
+                    let points = points.into_iter().map(|(at, _)| (at, 0.));
+                    series.entry(labels).or_default().extend(points)
                 }
+            }
+            if op == "quantile_over_time" && !series.is_empty() {
+                self.check_quantile(p, arg)
+            }
+            let named = |labels: &Labels| labels.get("__name__").cloned();
+            let first = series.keys().next().and_then(named).filter(|name| {
+                !self.log
+                    && matches!(op, "rate" | "increase")
+                    && !["_total", "_sum", "_count", "_bucket"]
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix))
+            });
+            if let Some(name) = first
+                && series.values().any(|points| !points.is_empty())
+            {
+                self.note(
+                    format!(
+                        "PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: {}",
+                        params::quote(name.as_bytes())
+                    ),
+                    range,
+                );
+            }
+            let renamed = |mut labels: Labels| {
                 if self.log || !matches!(op, "first_over_time" | "last_over_time") {
                     labels.remove("__name__");
                 }
+                labels
+            };
+            let (mut result, mut kept) = (vec![], hist::Values::new());
+            for (labels, points) in series {
                 if let Some(x) = range_value(op, &points, end, width, self.log, p)? {
-                    result.push((labels, x));
+                    result.push((renamed(labels), x));
                 }
             }
-            return Ok(result);
+            let mut counters = BTreeSet::new();
+            for (labels, points) in hists {
+                match hist::reduce(op, &points, end, width)? {
+                    Some(binary::Cell::Hist(h)) => {
+                        // Every stored distribution is read as a counter.
+                        let stored = match range {
+                            Expr::Subquery(s) => matches!(bare(&s.expr), Expr::VectorSelector(_)),
+                            _ => true,
+                        };
+                        if matches!(op, "delta" | "idelta") && stored {
+                            counters.extend(named(&labels))
+                        }
+                        kept.insert(renamed(labels), *h);
+                    }
+                    Some(binary::Cell::Float(x)) => result.push((renamed(labels), x)),
+                    None => {}
+                }
+            }
+            for name in counters {
+                self.note(
+                    format!(
+                        "PromQL warning: this native histogram metric is not a gauge: {}",
+                        params::quote(name.as_bytes())
+                    ),
+                    range,
+                );
+            }
+            return Ok((result, kept));
         }
         if op == "timestamp"
             && let Expr::VectorSelector(v) = arg
         {
-            return self.instant(v, t, true);
+            let (numbers, hists) = self.select(v, t, self.window.lookback, true)?;
+            let numbers = numbers.into_iter().map(|(m, p)| (m, p[0].0));
+            let hists = hists.into_iter().map(|(m, p)| (m, p[0].0));
+            let times = numbers.chain(hists).map(|(mut m, at)| {
+                m.remove("__name__");
+                (m, at as f64 / 1000.)
+            });
+            return floats(times.collect());
         }
+        let (mut input, hists) = self.both(arg, t)?;
         if op == "absent" {
-            let (floats, hists) = self.both(arg, t)?;
-            return Ok(if floats.is_empty() && hists.is_empty() {
+            return floats(if input.is_empty() && hists.is_empty() {
                 absent(arg)
             } else {
                 vec![]
             });
         }
-        let mut input = self.eval(arg, t)?;
         match op {
             "scalar" => {
                 return single(if input.len() == 1 {
@@ -233,7 +292,7 @@ impl Eval<'_> {
             }
             "sort" | "sort_desc" => {
                 order(&mut input, op == "sort_desc");
-                return Ok(input);
+                return floats(input);
             }
             "label_join" | "label_replace" => {
                 let dest = string(&args[1])?;
@@ -254,7 +313,7 @@ impl Eval<'_> {
                     None
                 };
                 let mut seen = BTreeSet::new();
-                for (m, _) in &mut input {
+                let mut relabel = |m: &mut Labels| {
                     let get = |key: &str| m.get(key).map_or("", String::as_str);
                     let value = if let Some(re) = &re {
                         re.captures(get(fields[0])).map(|caps| {
@@ -283,8 +342,17 @@ impl Eval<'_> {
                             "vector cannot contain metrics with the same labelset",
                         ));
                     }
+                    Ok(())
+                };
+                for (m, _) in &mut input {
+                    relabel(m)?
                 }
-                return Ok(input);
+                let mut kept = hist::Values::new();
+                for (mut m, h) in hists {
+                    relabel(&mut m)?;
+                    kept.insert(m, h);
+                }
+                return Ok((input, kept));
             }
             _ => {}
         }
@@ -297,7 +365,7 @@ impl Eval<'_> {
             hi = self.scalar(args.last().ok_or_else(invalid)?, t)?
         }
         if lo > hi {
-            return Ok(vec![]);
+            return floats(vec![]);
         }
         let scale = if op == "round" && args.len() > 1 {
             1. / self.scalar(&args[1], t)?
@@ -350,6 +418,6 @@ impl Eval<'_> {
                 _ => calendar(op, x)?,
             }
         }
-        Ok(input)
+        floats(input)
     }
 }

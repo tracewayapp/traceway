@@ -145,6 +145,19 @@ impl Histogram {
             *n *= k
         }
     }
+    /// Division by zero leaves no buckets, as in Prometheus.
+    pub(crate) fn divide(&mut self, k: f64) {
+        self.count /= k;
+        self.total /= k;
+        self.zero /= k;
+        self.squares /= k * k;
+        if k == 0. {
+            self.buckets.clear()
+        }
+        for n in self.buckets.values_mut() {
+            *n /= k
+        }
+    }
     /// How many unweighted samples are as much evidence: weighting must not manufacture any.
     pub(crate) fn effective(&self) -> f64 {
         if self.squares > 0. {

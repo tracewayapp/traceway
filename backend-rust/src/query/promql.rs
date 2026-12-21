@@ -5,4 +5,4 @@ mod parse;
 #[rustfmt::skip]
 mod tables;
 
-pub use parse::{Mark, evaluable, expression, marks, selector_matchers};
+pub use parse::{Mark, evaluable, expression, marks, selector_matchers, unquote};

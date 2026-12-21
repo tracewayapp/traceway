@@ -1,7 +1,9 @@
 #[cfg(feature = "pgch")]
 pub use super::remote::{Connection, Row, params_from_iter};
 #[cfg(feature = "duckdb")]
-pub use duckdb::{Connection, Result, Row, ToSql, params, params_from_iter};
+pub use super::monitoring::duck::Connection;
+#[cfg(feature = "duckdb")]
+pub use duckdb::{Result, Row, ToSql, params, params_from_iter};
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub use rusqlite::{Connection, Result, Row, ToSql, params, params_from_iter};
 #[cfg(feature = "pgch")]
@@ -28,6 +30,7 @@ pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
 #[cfg(feature = "duckdb")]
 impl From<duckdb::Error> for super::Error {
     fn from(e: duckdb::Error) -> Self {
+        super::monitoring::duck::failed(&e);
         super::storage_error(e, &["out of memory", "could not set lock on file"])
     }
 }
@@ -40,7 +43,7 @@ pub fn open_store(path: &str) -> anyhow::Result<Connection> {
         "{}_telemetry.duckdb",
         path.strip_suffix(".db").unwrap_or(path)
     );
-    let db = Connection::open_with_flags(&file, config)?;
+    let db = Connection::from(duckdb::Connection::open_with_flags(&file, config)?);
     db.execute_batch("SET preserve_insertion_order=false;CREATE TABLE IF NOT EXISTS schema_migrations(version VARCHAR PRIMARY KEY, applied_at TIMESTAMP DEFAULT now())")?;
     for setting in ["threads", "memory_limit", "checkpoint_threshold"] {
         if let Ok(value) = std::env::var(format!("DUCKDB_{}", setting.to_ascii_uppercase()))

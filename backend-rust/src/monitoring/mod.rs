@@ -8,6 +8,8 @@ use std::sync::{
     atomic::{AtomicI64, AtomicU64, Ordering},
 };
 
+#[cfg(feature = "duckdb")]
+pub mod duck;
 mod otel;
 pub mod sql;
 pub use otel::{

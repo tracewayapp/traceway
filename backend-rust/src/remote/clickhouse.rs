@@ -199,7 +199,17 @@ impl Store {
         let (sql, params) = bind(sql, &args)?;
         self.request(&sql, vec![], &params).map(drop)
     }
-    fn request(
+    fn request(&self, sql: &str, data: Vec<u8>, params: &[(String, String)]) -> Result<Vec<u8>> {
+        let rows = if data.is_empty() {
+            0
+        } else {
+            data.iter().filter(|b| **b == b'\n').count().max(1)
+        };
+        crate::monitoring::sql::traced("clickhouse", &self.database, sql, rows, || {
+            self.send_request(sql, data, params)
+        })
+    }
+    fn send_request(
         &self,
         sql: &str,
         mut data: Vec<u8>,

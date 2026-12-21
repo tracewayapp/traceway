@@ -72,14 +72,16 @@ class Tables(unittest.TestCase):
                              text=True,timeout=10)
             self.assertEqual(p.returncode,0,p.stderr)
             return p.stdout
-        for args in [x.split() for x in cases if x not in ("version","metrics query --name temp --whole-range")]+[
+        for args in [x.split() for x in cases if x!="metrics query --name temp --whole-range"]+[
+                ["endpoints","requests","GET /orders"],["endpoints","slow","GET /orders"],
                 ["status-pages","list","--organization","1"],["exceptions","show",key],
                 ["exceptions","occurrence",occ["id"],*when],["tasks","show",task["id"],*when],
                 ["endpoints","show",ROOT,*when],["sessions","show",SESSION,"--started-at",iso(AT)],
                 ["ai-traces","show",ai["id"],"--recorded-at",ai["recordedAt"]],["traces","show",HEX,*when],
                 ["exceptions","list","--fields","count,exceptionHash"],["monitors","list","--fields","checks"]]:
-            with self.subTest(exact=args):
-                self.assertEqual(*[raw(os.environ[key],args,"json") for key in ["GO_CLI","CLI"]])
+            for mode in ("json","yaml"):
+                with self.subTest(exact=args,mode=mode):
+                    self.assertEqual(*[raw(os.environ[key],args,mode) for key in ["GO_CLI","CLI"]])
 
 
 if __name__=="__main__":

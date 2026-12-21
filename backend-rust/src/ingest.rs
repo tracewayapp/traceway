@@ -8,7 +8,6 @@ use opentelemetry_proto::tonic::{
     metrics::v1::{metric::Data, number_data_point::Value as Number},
 };
 use std::collections::BTreeMap;
-use std::io::Read;
 
 pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Result<T> {
     let raw = data.trim_ascii();
@@ -217,12 +216,14 @@ fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
     c: &Call,
 ) -> Result<T> {
     if c.protobuf {
-        T::decode(data).map_err(|_| {
-            err(
-                400,
-                "failed to unmarshal protobuf: proto: cannot parse invalid wire-format data",
-            )
-        })
+        let schema = match c.path.as_str() {
+            "otel/v1/traces" => &protowire::TRACES,
+            "otel/v1/logs" => &protowire::LOGS,
+            _ => &protowire::METRICS,
+        };
+        let fail = |e: &str| err(400, &format!("failed to unmarshal protobuf: {e}"));
+        let clean = protowire::check(schema, data).map_err(fail)?;
+        T::decode(&clean[..]).map_err(|_| fail(protowire::DECODE))
     } else {
         otlp_json(data, !c.path.ends_with("/metrics"))
     }
@@ -281,34 +282,18 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     let parse = (c.path == "report").then(|| monitoring::span("report.parse_body"));
     let reading = (c.path == "report").then(|| monitoring::span("report.read_body"));
     let gunzip = Instant::now();
-    let mut expanded = Vec::new();
+    let expanded;
     let data = if c.gzip {
-        flate2::read::MultiGzDecoder::new(&c.body[..])
-            .take(limit as u64 + 1)
-            .read_to_end(&mut expanded)
-            .map_err(|e| {
-                if c.body.len() < 10 || !c.body.starts_with(&[0x1f, 0x8b, 8]) {
-                    if native {
-                        return err(400, "Invalid gzip");
-                    }
-                    let reason = if c.body.is_empty() {
-                        "EOF"
-                    } else if c.body.len() < 10 {
-                        "unexpected EOF"
-                    } else {
-                        "gzip: invalid header"
-                    };
-                    return err(400, &format!("failed to create gzip reader: {reason}"));
-                }
-                if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                    err(400, "unexpected EOF")
-                } else {
-                    err(400, "gzip: invalid checksum")
-                }
-            })?;
-        if expanded.len() > limit {
-            return oversized();
-        }
+        expanded = match profiles::gunzip(&c.body, limit) {
+            Ok(Some(data)) => data,
+            Ok(None) => return oversized(),
+            Err((true, _)) if native => return Err(err(400, "Invalid gzip")),
+            Err((true, e)) => return Err(err(400, &format!("failed to create gzip reader: {e}"))),
+            Err(_) if c.path == "profiles/ingest" => {
+                return Err(err(400, "failed to read request body"));
+            }
+            Err((false, e)) => return Err(err(400, &e)),
+        };
         if native {
             monitoring::request_attr("ingest.body.decoded_bytes", &expanded.len().to_string());
             monitoring::request_attr(

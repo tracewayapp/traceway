@@ -661,6 +661,34 @@ pub fn readable(body: &[u8]) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+thread_local! {
+    static CUT: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) };
+}
+/// Runs a handler whose request body ended in `cut`, the error Go's body reader returned, and
+/// says whether the handler read as far as that error.
+pub fn with_cut<R>(cut: Option<String>, f: impl FnOnce() -> R) -> (R, bool) {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            CUT.with(|c| c.borrow_mut().take());
+        }
+    }
+    CUT.with(|c| *c.borrow_mut() = cut.map(|s| (s, false)));
+    let clear = Clear;
+    let out = f();
+    let reached = CUT.with(|c| c.borrow().as_ref().is_some_and(|c| c.1));
+    drop(clear);
+    (out, reached)
+}
+/// The error the body ended in, for a handler that reads that far.
+pub fn cut() -> Option<String> {
+    CUT.with(|c| {
+        c.borrow_mut().as_mut().map(|c| {
+            c.1 = true;
+            c.0.clone()
+        })
+    })
+}
 pub fn bind(body: &[u8], name: &str, fields: Fields) -> Result {
     bind_as(body, name, name, &format!("controllers.{name}"), fields)
 }
@@ -759,8 +787,11 @@ pub fn unmarshal(raw: &[u8], path: &str, top: &str, fields: Fields) -> Checked {
     decode(&doc, path, top, fields)
 }
 pub fn bind_as(body: &[u8], name: &str, path: &str, top: &str, fields: Fields) -> Result {
-    let doc = Doc::read(body)
-        .map_err(|_| syntax(body).map_or_else(invalid, |message| err(400, &message)))?;
+    let doc = Doc::read(body).map_err(|_| match syntax(body) {
+        Some(m) if m == "EOF" || m == "unexpected EOF" => err(400, &cut().unwrap_or(m)),
+        Some(m) => err(400, &m),
+        None => invalid(),
+    })?;
     let mut out = decode(&doc, path, top, fields).map_err(|e| err(400, &e))?;
     for (key, kind) in fields {
         if matches!(kind, Go::Time) && out.get(key).is_none() {
@@ -817,6 +848,21 @@ pub fn unescape(s: &str) -> String {
         i += 3
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+/// gin's c.Data: the body with its Content-Type and, when it is not empty, an explicit Content-Length.
+pub fn data(status: u16, content_type: &str, body: impl Into<axum::body::Bytes>) -> Response {
+    let body: axum::body::Bytes = body.into();
+    let mut response = Response::new(axum::body::Body::from(body.clone()));
+    *response.status_mut() = StatusCode::from_u16(status).unwrap();
+    let headers = response.headers_mut();
+    headers.insert(
+        "content-type",
+        axum::http::HeaderValue::from_str(content_type).unwrap(),
+    );
+    if !body.is_empty() {
+        headers.insert("content-length", body.len().into());
+    }
+    response
 }
 
 #[cfg(test)]

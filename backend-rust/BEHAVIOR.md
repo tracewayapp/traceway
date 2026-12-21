@@ -174,6 +174,8 @@ In `tests/upload_queue.py` one worker is blocked in the store, one segment is qu
 
 `tests/frontend.py` checks the HTML fallback, JSON-only misses, missing immutable assets, no-cache version file, gzip, custom domain escaping, frame headers, root health and version, redirect query strings, and unauthenticated OAuth and MCP preflights. A local .env supplies missing settings while existing process variables win. The share route uses its own prerendered file. A custom status host redirects other pages to its root.
 
+`tests/http1.py` sends raw bytes. The server is a port of net/http's HTTP/1.x side (`src/http1`): every byte of a request target is decoded and routed as Go's URL parser and gin do, the server's own 400, 431, 501 and 505 replies keep their text, headers are canonical and sorted with Date and the computed Content-Length or chunked framing last, HEAD keeps the length of a short body, gzhttp compresses with zstd preferred, and an unread body up to 256 KB is drained before the connection is reused, under the 30-second read deadline GuardBodyReads arms.
+
 `tests/shutdown.py` occupies one requested port and checks both remaining listeners. A stopped executor can return an interrupted GET to the queue. A POST already dispatched stays claimed to avoid repeating the side effect. A restarted server must not execute it again.
 
 ## Distribution and discovery queries

@@ -6,7 +6,7 @@ mod binary;
 mod engine;
 mod loki;
 mod modifiers;
-mod params;
+pub(crate) mod params;
 mod promql;
 mod trace;
 pub use loki::validate_widget as validate_logql_widget;

@@ -18,7 +18,8 @@ fn display(value: &Value) -> String {
         Value::Null => "<invalid reflect.Value>".to_owned(),
         Value::Object(o) => format!(
             "map[{}]",
-            o.iter()
+            std::collections::BTreeMap::from_iter(o)
+                .into_iter()
                 .map(|(k, v)| format!("{k}:{}", display(v)))
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -56,7 +57,9 @@ fn check(schema: &Value, value: &Value, path: &str) -> std::result::Result<(), S
     };
     if let Some(fields) = value.as_object() {
         let mut unknown = vec![];
-        for (k, v) in fields {
+        let mut sorted: Vec<_> = fields.iter().collect();
+        sorted.sort_by_key(|(k, _)| *k);
+        for (k, v) in sorted {
             if let Some(property) = schema["properties"].get(k) {
                 visit(property, v, &format!("properties/{k}"))?;
             } else if schema["additionalProperties"] == false {

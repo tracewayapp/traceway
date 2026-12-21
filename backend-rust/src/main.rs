@@ -455,7 +455,7 @@ impl Call {
                         account::preferences(app, self, user.id)?
                     }
                     _ if monitor::status::route(self) => {
-                        return monitor::status::handle(app, self, user.id);
+                        return monitor::status::handle(app, self, user);
                     }
                     _ if monitor::paging::agent(self).is_some()
                         || matches!(

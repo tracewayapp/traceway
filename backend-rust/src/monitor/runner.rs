@@ -137,14 +137,11 @@ pub async fn handle(
         let limit = if body.iter().all(u8::is_ascii_whitespace) {
             1
         } else {
-            match (parse::<Value>(body)?, "maxJobs") {
-                (Value::Null, _) => 1,
-                (Value::Object(o), key) => match o.get(key) {
-                    None | Some(Value::Null) => 1,
-                    Some(n) => n.as_i64().ok_or_else(invalid)?.clamp(1, 5),
-                },
-                _ => return Err(invalid()),
-            }
+            gobind::bind(body, "runnerPollRequest", &[("maxJobs", gobind::Go::Int)])
+                .map_err(|_| invalid())?["maxJobs"]
+                .as_i64()
+                .unwrap_or_default()
+                .clamp(1, 5)
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
         loop {

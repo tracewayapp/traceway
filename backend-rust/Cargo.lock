@@ -1307,8 +1307,6 @@ dependencies = [
 [[package]]
 name = "http"
 version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -1367,8 +1365,6 @@ dependencies = [
 [[package]]
 name = "hyper"
 version = "1.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -3328,6 +3324,8 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "http-body",
+ "hyper",
+ "hyper-util",
  "indexmap",
  "ipnet",
  "jsonwebtoken",
@@ -3355,6 +3353,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower-http",
+ "tower-service",
  "traceway-cli",
  "url",
  "uuid",

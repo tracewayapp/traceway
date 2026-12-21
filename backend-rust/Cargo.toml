@@ -51,6 +51,9 @@ rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcryp
 dotenvy = "0.15"
 tower-http = { version = "0.6", features = ["compression-gzip"] }
 matchit = "0.8.4"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+tower-service = "0.3"
 
 [workspace]
 members = ["cli"]
@@ -68,3 +71,10 @@ debug-assertions = false
 # Line tables let self-monitoring report the file and line of each frame, as Go's stacks do.
 [profile.release.package.traceway-rust]
 debug = "line-tables-only"
+
+# Go's net/http reads a request head up to 1 MB and a request target as long as that; http keeps
+# offsets in u16 and hyper refuses targets over 64 KB, and hyper answers an oversized head without
+# Go's text. Both carry a minimal patch, marked "Traceway:".
+[patch.crates-io]
+http = { path = "vendor/http" }
+hyper = { path = "vendor/hyper" }

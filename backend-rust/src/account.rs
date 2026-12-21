@@ -233,7 +233,7 @@ pub fn slow(app: &App, c: &Call, p: &Project) -> Result {
         }
         let endpoint = &gobind::unescape(endpoint);
         return Ok(app
-            .store()?
+            .view(None)?
             .query_row(
                 "SELECT offset_ms,reason FROM slow_endpoints WHERE project_id=? AND endpoint=?",
                 [&p.id, endpoint],

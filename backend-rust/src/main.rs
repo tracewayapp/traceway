@@ -126,7 +126,7 @@ fn internal(e: impl std::fmt::Display) -> Error {
 // A busy or locked store is worth retrying: ingest answers such a failure with 503.
 fn storage_error(e: impl std::fmt::Display, transient: &[&str]) -> Error {
     let message = e.to_string().to_lowercase();
-    if TIMED_OUT.iter().any(|m| message.contains(m)) {
+    if interrupted(&message) {
         return err(
             504,
             "The query took too long. Narrow the time range or add a filter.",
@@ -138,12 +138,22 @@ fn storage_error(e: impl std::fmt::Display, transient: &[&str]) -> Error {
     }
     error
 }
-// An embedded read stopped at its limit, in the words of SQLite and DuckDB.
-const TIMED_OUT: &[&str] = if cfg!(feature = "pgch") {
-    &[]
-} else {
-    &["interrupted", "interrupt error"]
-};
+/// Whether an embedded read was stopped at its limit, in the words of SQLite and DuckDB.
+fn interrupted(message: &str) -> bool {
+    let message = message.to_lowercase();
+    !cfg!(feature = "pgch")
+        && ["interrupted", "interrupt error"]
+            .iter()
+            .any(|m| message.contains(m))
+}
+/// What a page answers when a read failed: `late` when it had run past `until`, else the error.
+fn overdue(e: Error, until: Instant, late: Error) -> Error {
+    if e.0 == 504 || e.0 >= 500 && Instant::now() >= until {
+        late
+    } else {
+        e
+    }
+}
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         #[cfg(not(feature = "pgch"))]

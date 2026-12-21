@@ -69,6 +69,35 @@ class ClientMetrics(unittest.TestCase):
         ex,=self.c.call('POST','metrics/exemplars',{'name':name,'from':iso(AT-120),'to':iso(AT+120)},scoped=True)['exemplars']
         self.assertEqual((ex['target'],ex['sessionId'],ex['value']),('app',sid,25))
 
+    def test_exemplars(self):
+        name='app.start.duration'
+        hour=AT-300 if AT//3600!=(AT+60)//3600 else AT
+        def send(screen,rows):
+            points=[dict(timeUnixNano=str(at*10**9),count='1',sum=9,min=9,max=9,explicitBounds=[25],bucketCounts=['1','0'],
+                         attributes=attributes(dict(screen=screen)),
+                         exemplars=[dict(timeUnixNano='1',asDouble=value,filteredAttributes=attributes(
+                             {'session.id':str(uuid4()),'traceway.target':str(value)}))]) for at,value in rows]
+            self.c.call('POST','otel/v1/metrics',dict(resourceMetrics=[dict(scopeMetrics=[dict(metrics=[
+                dict(name=name,histogram=dict(aggregationTemporality=1,dataPoints=points))])])]),token=self.c.ingest)
+        def stored():
+            rows=self.c.call('POST','metrics/exemplars',{'name':name,'from':iso(AT-600),'to':iso(AT+120)},scoped=True)['exemplars']
+            return [(r['dims']['screen'],r['value'],r['recordedAt'],r['target']) for r in rows]
+        send('Home',[(hour+5,9),(hour+7,4)])
+        send('Cart',[(hour+5,1)])
+        for _ in range(70):
+            if len(stored())==3:
+                break
+            time.sleep(.2)
+        # The hour's first three stay, whatever is worse later and however often they are written.
+        send('Home',[(hour+50,2),(hour+51,99),(hour+52,50)])
+        send('Cart',[(hour+50,3)])
+        for _ in range(70):
+            if len(stored())==5:
+                break
+            time.sleep(.2)
+        self.assertEqual(stored(),[(screen,value,iso(hour+at),str(value)) for screen,value,at in
+                         [('Home',9,5),('Home',4,7),('Cart',3,50),('Home',2,50),('Cart',1,5)]])
+
 
 if __name__ == '__main__':
     unittest.main()

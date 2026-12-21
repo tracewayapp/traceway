@@ -159,7 +159,7 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
         let step = (to - from).num_seconds() + 60;
         let range = (from - LAG, to - LAG);
         let (groups, truncated) = histogram::groups(
-            &*app.store()?,
+            &*app.view(None)?,
             &r.project,
             name,
             range,
@@ -181,7 +181,7 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
     let mut data = BTreeMap::<String, Vec<f64>>::new();
     let mut truncated = false;
     {
-        let db = app.store()?;
+        let db = app.view(None)?;
         let mut stmt = db.prepare("SELECT tags,value FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at")?;
         let mut rows = stmt.query(telemetry::params![r.project, name, stamp(from), stamp(to)])?;
         while let Some(row) = rows.next()? {
@@ -302,7 +302,7 @@ fn release(app: &App, r: &Rule, to: DateTime<Utc>, lookback: i64) -> Result<()> 
         .collect();
     let keys = if groups.is_empty() { &MIX[..] } else { &groups };
     let (series, _) = histogram::groups(
-        &*app.store()?,
+        &*app.view(None)?,
         &r.project,
         name,
         (to - Delta::days(7), to),

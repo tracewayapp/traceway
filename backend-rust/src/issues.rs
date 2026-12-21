@@ -528,7 +528,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
                     .as_str()
                     .and_then(|at| gobind::time(at).ok())
             });
-        let db = app.store()?;
+        let db = app.view(None)?;
         let loading = traced.then(|| monitoring::span("loading exception by id"));
         let _failing = traced.then(|| monitoring::error_context("error loading the exception"));
         let item = db
@@ -556,7 +556,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
             ..Search::default()
         });
         let (size, offset) = (q.pagination.page_size, q.pagination.offset()?);
-        let db = app.store()?;
+        let db = app.view(None)?;
         let loading = traced.then(|| monitoring::span("loading exception by hash"));
         let _failing = traced.then(|| monitoring::error_context("error loading the group"));
         let group=db.query_row(&format!("SELECT {STACK}, MAX(recorded_at), MIN(recorded_at), COUNT(*)
@@ -598,7 +598,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
         q.pagination.offset()?
     };
     let size = q.pagination.page_size;
-    let db = app.store()?;
+    let db = app.view(None)?;
     let from = stamp(date(&q.from_date)?);
     let to = stamp(date(&q.to_date)?);
     let column = match q.order_by.trim_end_matches("_asc") {
@@ -803,7 +803,7 @@ pub(crate) fn owner(app: &App, p: &str, item: &Value) -> Result<Option<Value>> {
     if trace.is_empty() || span.is_empty() {
         return Ok(None);
     }
-    let db = app.store()?;
+    let db = app.view(None)?;
     let at = date(s("recordedAt"))?;
     let lookback = chrono::Duration::hours(24);
     let from = stamp(at.checked_sub_signed(lookback).ok_or_else(invalid)?);

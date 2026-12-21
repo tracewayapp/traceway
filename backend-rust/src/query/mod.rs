@@ -131,6 +131,7 @@ fn execute(
     Ok((data, hist, scalar))
 }
 
+pub const TIMEOUT: Duration = Duration::from_secs(30);
 const TIMED_OUT: &str = "the query timed out after 30s; shorten the range or add label matchers";
 const MAX_RANGE: i64 = 731 * 86_400_000;
 const TRUNCATED: &str = "results truncated due to limit";
@@ -315,15 +316,17 @@ fn series(
     if sets.is_empty() {
         sets.push(engine::store::matchers(&selector(r#"{__name__=~".+"}"#)?));
     }
-    let db = app.store()?;
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + TIMEOUT;
+    let late = |e| overdue(e, deadline, err(503, TIMED_OUT));
+    let db = app.view(Some(deadline))?;
     let store =
-        engine::store::Store::new(&db, project, start, end, 0, &Registry::new(), names, true)?;
+        engine::store::Store::new(&db, project, start, end, 0, &Registry::new(), names, true)
+            .map_err(late)?;
     let mut series = BTreeSet::new();
     let mut warnings = BTreeSet::new();
     let mut cut = false;
     for ms in &sets {
-        let found = store.select(ms, "")?;
+        let found = store.select(ms, "").map_err(late)?;
         if Instant::now() > deadline {
             return Err(err(503, TIMED_OUT));
         }
@@ -448,11 +451,12 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
         lookback,
         timeout: left,
     };
-    let db = app.store()?;
+    let db = app.view(Some(deadline))?;
     let span = crate::monitoring::span("promql query");
     crate::monitoring::attr("query", &format!("EVAL {expr}"));
     let (data, hist, notes) =
-        engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)?;
+        engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)
+            .map_err(|e| overdue(e, deadline, err(503, TIMED_OUT)))?;
     drop(span);
     let (mut warnings, infos) = notes.texts(query);
     if instant
@@ -595,8 +599,13 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     if let Some(statement) = statement {
         crate::monitoring::attr("query", &format!("EVAL {statement}"));
     }
-    let (data, hist, _) =
-        execute(db, id, &text, log, &w, filters, registry).map_err(|e| match e.0 {
+    let until = Instant::now() + timeout;
+    let (data, hist, _) = execute(db, id, &text, log, &w, filters, registry)
+        .map_err(|e| {
+            let reason = if log { loki::TIMED_OUT } else { TIMED_OUT };
+            overdue(e, until, err(504, reason))
+        })
+        .map_err(|e| match e.0 {
             400 if log => validation(&format!("LogQL: {}", e.1)),
             400 | 422 if !log && !e.1.starts_with("PromQL: ") => {
                 validation(&format!("PromQL: {}", e.1))
@@ -724,6 +733,11 @@ pub fn traceql_widget(
     let ctx = trace::Ctx::with_timeout(options.timeout.min(trace::QUERY_TIMEOUT));
     let result = trace::evaluate(db, &ctx, req, trace::MAX_SPANS_READ).map_err(|e| {
         use trace::ErrorType::*;
+        let e = ctx
+            .check()
+            .err()
+            .filter(|_| matches!(e.kind, Internal))
+            .unwrap_or(e);
         match e.kind {
             BadData | Execution => validation(&format!("TraceQL: {}", e.message)),
             Timeout => err(504, &e.message),
@@ -1071,7 +1085,7 @@ pub fn slo(
     let w = Window {
         instant: false,
         lookback: 300000,
-        timeout: Duration::from_secs(30),
+        timeout: TIMEOUT,
         start,
         end,
         step,

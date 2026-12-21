@@ -469,7 +469,7 @@ pub(crate) fn impacts(
 ) -> Result<Vec<(String, usize, f64, String)>> {
     let scope = requests(project, from, to);
     let nearest = |sorted: &[i64], q: f64| sorted[((sorted.len() - 1) as f64 * q) as usize] as f64;
-    Ok(Stats::read(&*app.store()?, false, &scope, "", nearest)?
+    Ok(Stats::read(&*app.view(None)?, false, &scope, "", nearest)?
         .into_iter()
         .map(|g| {
             let (impact, reason) = g.impact();
@@ -480,7 +480,7 @@ pub(crate) fn impacts(
 /// Go's FindWorstEndpoints: the ten non-streaming endpoints with the highest impact.
 pub fn worst(app: &App, project: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Result {
     let scope = requests(project, from, to);
-    let (groups, _) = Stats::page(&*app.store()?, false, &scope, "impact", false, 0, 10)?;
+    let (groups, _) = Stats::page(&*app.view(None)?, false, &scope, "impact", false, 0, 10)?;
     let rows = groups.into_iter().map(|g| {
         Stats {
             root: false,
@@ -523,7 +523,7 @@ pub fn list(app: &App, c: &Call, id: &str) -> Result {
         _ if task && !cfg!(feature = "pgch") => "count",
         _ => "impact",
     };
-    let db = app.store()?;
+    let db = app.view(None)?;
     let _failing = monitoring::error_context(if task {
         "error loading stats by name"
     } else {

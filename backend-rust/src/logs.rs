@@ -209,10 +209,11 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
             "log" => "log_attributes",
             _ => continue,
         };
-        let expr = telemetry::json_string(col);
+        let expr = telemetry::json_value(col);
         args.push(format!("$.{}", json!(f.key)));
         if f.exists {
-            sql += &format!(" AND {expr} IS {}NULL", if f.exclude { "" } else { "NOT " });
+            let not = if f.exclude { "NOT " } else { "" };
+            sql += &format!(" AND {not}{}", telemetry::json_has(col));
         } else {
             args.push(f.value);
             sql += &match (f.contains, f.exclude) {
@@ -249,7 +250,8 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         }
         args.push(search);
     }
-    let db = app.view(chart.then(|| Instant::now() + charts::LIMIT))?;
+    let until = Instant::now() + charts::LIMIT;
+    let db = app.view(chart.then_some(until))?;
     if chart {
         let source = format!("log_records WHERE {sql}");
         let _failing = monitoring::error_context("error charting log attribute");
@@ -266,7 +268,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
                     ("logs.chart_step_seconds", &step.to_string()),
                     ("logs.attribute_filter_count", &filters),
                 ],
-                || charts::query(&db, c, &req, &source, args, from, to),
+                || charts::query(&db, c, &req, &source, args, (from, to), until),
             );
         }
         return monitoring::spanned(
@@ -275,7 +277,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
                 ("logs.range_seconds", &range),
                 ("logs.attribute_filter_count", &filters),
             ],
-            || charts::query(&db, c, &req, &source, args, from, to),
+            || charts::query(&db, c, &req, &source, args, (from, to), until),
         );
     }
     if histogram {
@@ -369,6 +371,8 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         json!({"data":data,"pagination":{"page":page,"pageSize":page_size,"total":count,"totalPages":(count+page_size-1)/page_size}}),
     )
 }
+/// The level the dashboard's badge shows: the severity text when it names one, else the number's range.
+pub const LEVEL_SQL: &str = "CASE WHEN UPPER(severity_text) IN ('FATAL','CRITICAL') THEN 6 WHEN UPPER(severity_text)='ERROR' THEN 5 WHEN UPPER(severity_text) IN ('WARN','WARNING') THEN 4 WHEN UPPER(severity_text)='INFO' THEN 3 WHEN UPPER(severity_text)='DEBUG' THEN 2 WHEN UPPER(severity_text)='TRACE' THEN 1 WHEN severity_number>=21 THEN 6 WHEN severity_number>=17 THEN 5 WHEN severity_number>=13 THEN 4 WHEN severity_number>=9 THEN 3 WHEN severity_number>=5 THEN 2 WHEN severity_number>=1 THEN 1 ELSE 0 END";
 fn distribution(
     db: &telemetry::Connection,
     sql: &str,
@@ -383,27 +387,25 @@ fn distribution(
         "start":DateTime::from_timestamp(n*step,0),"fatal":0,"error":0,"warn":0,"info":0,"debug":0,"trace":0,"unknown":0
     })).collect::<Vec<_>>();
     let mut total = 0;
+    let seconds = telemetry::epoch("timestamp");
+    // Dividing integers rounds down in SQLite alone.
+    let slot = if cfg!(any(feature = "duckdb", feature = "pgch")) {
+        format!("CAST(floor({seconds}/{step}) AS BIGINT)")
+    } else {
+        format!("{seconds}/{step}")
+    };
     let mut stmt = db.prepare(&format!(
-        "SELECT {},severity_text,severity_number FROM log_records WHERE {sql}",
-        telemetry::epoch("timestamp")
+        "SELECT {slot} AS slot,{LEVEL_SQL} AS level,count(*) FROM log_records WHERE {sql} GROUP BY slot,level"
     ))?;
     let mut rows = stmt.query(params_from_iter(args))?;
     while let Some(row) = rows.next()? {
-        let bucket = row.get::<_, i64>(0)?.div_euclid(step) - first;
-        let level = match row.get::<_, String>(1)?.to_ascii_lowercase().as_str() {
-            "critical" | "fatal" => "fatal",
-            "error" => "error",
-            "warning" | "warn" => "warn",
-            "info" => "info",
-            "debug" => "debug",
-            "trace" => "trace",
-            _ => [
-                "unknown", "trace", "debug", "info", "warn", "error", "fatal",
-            ][row.get::<_, u8>(2)?.div_ceil(4).min(6) as usize],
-        };
-        if let Some(b) = buckets.get_mut(bucket as usize) {
-            b[level] = json!(b[level].as_i64().unwrap_or(0) + 1);
-            total += 1;
+        let level = [
+            "unknown", "trace", "debug", "info", "warn", "error", "fatal",
+        ][row.get::<_, usize>(1)?];
+        let n: i64 = row.get(2)?;
+        if let Some(b) = buckets.get_mut((row.get::<_, i64>(0)? - first) as usize) {
+            b[level] = json!(n);
+            total += n;
         }
     }
     Ok(json!({"intervalSeconds":step,"total":total,"buckets":buckets}))

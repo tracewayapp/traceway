@@ -227,7 +227,10 @@ type Key = (String, String, String);
 pub struct Cache(HashMap<Key, (Instant, Histogram)>);
 
 #[derive(Default)]
-pub struct Batch(HashMap<Key, Histogram>);
+pub struct Batch {
+    seen: HashMap<Key, Histogram>,
+    rows: Vec<(String, Dims, u64, Histogram)>,
+}
 
 pub struct Sample<'a> {
     pub project: &'a str,
@@ -238,41 +241,41 @@ pub struct Sample<'a> {
 }
 
 impl Batch {
-    pub fn insert(
-        &mut self,
-        db: &telemetry::Connection,
-        cache: &Cache,
-        s: Sample<'_>,
-        mut h: Histogram,
-    ) -> Result<()> {
+    pub fn add(&mut self, cache: &Cache, s: Sample<'_>, mut h: Histogram) {
         if h.count <= 0. || ![h.min, h.max, h.total].iter().all(|n| n.is_finite()) {
-            return Ok(());
+            return;
         }
-        let dims = json!(s.tags).to_string();
         if s.cumulative {
-            let key = (s.project.into(), s.name.into(), dims.clone());
+            let key = (s.project.into(), s.name.into(), json!(s.tags).to_string());
             let prev = self
-                .0
+                .seen
                 .insert(key.clone(), h.clone())
                 .or_else(|| cache.0.get(&key).map(|p| p.1.clone()));
-            let Some(prev) = prev else { return Ok(()) };
+            let Some(prev) = prev else { return };
             h.subtract(&prev);
             if h.count <= 0. {
-                return Ok(());
+                return;
             }
         }
-        write(db, s, h)
+        self.rows.push((s.name.into(), s.tags.clone(), s.time, h));
+    }
+    pub fn store(&mut self, db: &telemetry::Connection, project: &str) -> Result<()> {
+        let mut rows = Writer::new(db);
+        for (name, tags, time, h) in self.rows.drain(..) {
+            rows.add(project, &name, &tags, time, h)?;
+        }
+        rows.finish()
     }
     pub fn commit(self, cache: &mut Cache) -> Undo {
         let mut undo = Undo(Vec::new());
-        if self.0.is_empty() {
+        if self.seen.is_empty() {
             return undo;
         }
         let time = Instant::now();
-        if cache.0.len() + self.0.len() > 50000 {
+        if cache.0.len() + self.seen.len() > 50000 {
             cache.0.retain(|_, (t, _)| t.elapsed().as_secs() < 3600)
         }
-        for (k, h) in self.0 {
+        for (k, h) in self.seen {
             if cache.0.len() < 50000 || cache.0.contains_key(&k) {
                 let before = cache.0.insert(k.clone(), (time, h));
                 undo.0.push((k, time, before));
@@ -594,41 +597,59 @@ pub(super) fn query(
     Ok(res)
 }
 
-pub(crate) fn write(db: &telemetry::Connection, s: Sample<'_>, h: Histogram) -> Result<()> {
-    let seconds = if s.time == 0 {
-        Utc::now().timestamp()
+static FIELDS: LazyLock<String> = LazyLock::new(|| {
+    let dims = if cfg!(feature = "pgch") {
+        format!("{},tags", COLUMNS.map(|(_, column)| column).join(","))
     } else {
-        (s.time / 1_000_000_000) as i64
+        "dims".into()
     };
-    let at = DateTime::from_timestamp(seconds.div_euclid(60) * 60, 0).ok_or_else(invalid)?;
-    let mut fields = "project_id,name,recorded_at".to_owned();
-    let mut values = vec![s.project.to_owned(), s.name.to_owned()];
-    let buckets = if cfg!(feature = "pgch") {
-        values.push(at.format("%Y-%m-%d %H:%M:%S").to_string());
-        let mut tags = s.tags.clone();
-        for (key, column) in COLUMNS {
-            fields += &format!(",{column}");
-            values.push(tags.remove(key).unwrap_or_default());
-        }
-        fields += ",tags";
-        values.push(json!(tags).to_string());
-        format!(
-            "({:?},{:?})",
-            h.buckets.keys().collect::<Vec<_>>(),
-            h.buckets.values().collect::<Vec<_>>()
-        )
-    } else {
-        fields += ",dims";
-        values.extend([stamp(at), json!(s.tags).to_string()]);
-        json!(h.buckets).to_string()
-    };
-    values.push(buckets);
-    let numbers = [h.count, h.total, h.min, h.max, h.zero, h.squares];
-    let marks = vec!["?"; values.len() + numbers.len()].join(",");
-    let args = values.iter().map(|v| v as &dyn telemetry::ToSql);
-    let args = args.chain(numbers.iter().map(|n| n as &dyn telemetry::ToSql));
-    db.prepare_cached(&format!("INSERT INTO metric_histograms({fields},buckets,cnt,total,min_val,max_val,zero_cnt,weight_squares) VALUES({marks})"))?.execute(telemetry::params_from_iter(args))?;
-    Ok(())
+    format!(
+        "project_id,name,recorded_at,{dims},buckets,cnt,total,min_val,max_val,zero_cnt,weight_squares"
+    )
+});
+pub(crate) struct Writer<'a>(telemetry::Inserter<'a>);
+impl<'a> Writer<'a> {
+    pub fn new(db: &'a telemetry::Connection) -> Self {
+        Self(telemetry::Inserter::new(db, "metric_histograms", &FIELDS))
+    }
+    pub fn add(
+        &mut self,
+        project: &str,
+        name: &str,
+        tags: &Dims,
+        time: u64,
+        h: Histogram,
+    ) -> Result<()> {
+        let seconds = if time == 0 {
+            Utc::now().timestamp()
+        } else {
+            (time / 1_000_000_000) as i64
+        };
+        let at = DateTime::from_timestamp(seconds.div_euclid(60) * 60, 0).ok_or_else(invalid)?;
+        let mut values = vec![project.to_owned(), name.to_owned()];
+        let buckets = if cfg!(feature = "pgch") {
+            values.push(at.format("%Y-%m-%d %H:%M:%S").to_string());
+            let mut tags = tags.clone();
+            values.extend(COLUMNS.map(|(key, _)| tags.remove(key).unwrap_or_default()));
+            values.push(json!(tags).to_string());
+            format!(
+                "({:?},{:?})",
+                h.buckets.keys().collect::<Vec<_>>(),
+                h.buckets.values().collect::<Vec<_>>()
+            )
+        } else {
+            values.extend([stamp(at), json!(tags).to_string()]);
+            json!(h.buckets).to_string()
+        };
+        values.push(buckets);
+        let numbers = [h.count, h.total, h.min, h.max, h.zero, h.squares];
+        let row = values.iter().map(|v| v as &dyn telemetry::ToSql);
+        let row = row.chain(numbers.iter().map(|n| n as &dyn telemetry::ToSql));
+        Ok(self.0.add(&row.collect::<Vec<_>>())?)
+    }
+    pub fn finish(self) -> Result<()> {
+        Ok(self.0.finish()?)
+    }
 }
 
 #[cfg(test)]

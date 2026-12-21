@@ -13,22 +13,38 @@ pub const LIMITS: &str = if cfg!(feature = "pgch") {
 } else {
     ""
 };
-pub fn limited(e: &impl std::fmt::Display) -> bool {
-    let text = e.to_string();
+/// Whether the store ended a read for what it cost, or an embedded one for how long it took.
+pub fn over_limit(text: &str) -> bool {
     let code = text
         .split_once("code: ")
         .and_then(|(_, t)| t.split_once(','));
     let codes = ["158", "159", "160", "241", "307", "396"];
-    let hit = cfg!(feature = "pgch") && code.is_some_and(|(c, _)| codes.contains(&c));
-    if hit {
+    interrupted(text) || cfg!(feature = "pgch") && code.is_some_and(|(c, _)| codes.contains(&c))
+}
+pub fn limited(e: &impl std::fmt::Display) -> bool {
+    let text = e.to_string();
+    let hit = over_limit(&text);
+    if hit && !http1::client().is_some_and(|c| c.gone()) {
         monitoring::capture_error("otel span graph read hit a limit", &text)
     }
     hit
+}
+/// The ten seconds the reads of one trace share where the store has no settings to end them.
+#[cfg(not(feature = "pgch"))]
+pub type Clock = views::Limit;
+#[cfg(feature = "pgch")]
+pub struct Clock;
+pub fn clock(_db: &telemetry::Connection) -> Clock {
+    #[cfg(not(feature = "pgch"))]
+    return Clock::new(Instant::now() + Duration::from_secs(10), _db);
+    #[cfg(feature = "pgch")]
+    Clock
 }
 pub struct Graphs<'a> {
     db: &'a telemetry::Connection,
     remaining: usize,
     anchors: usize,
+    _clock: Clock,
 }
 impl<'a> Graphs<'a> {
     pub fn new(db: &'a telemetry::Connection) -> Self {
@@ -36,6 +52,7 @@ impl<'a> Graphs<'a> {
             db,
             remaining: BUDGET,
             anchors: 8,
+            _clock: clock(db),
         }
     }
     pub fn read(&mut self, project: &str, trace: &str, root: &str, at: DateTime<Utc>) -> Result {
@@ -186,6 +203,7 @@ pub fn parents(
     db: &telemetry::Connection,
     params: [&str; 4],
 ) -> telemetry::Result<HashMap<String, String>> {
+    let _clock = clock(db);
     let sql = spans::winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
     let read = || {
         db.prepare(&format!(
@@ -237,4 +255,29 @@ pub fn attributes<'a>(
         result.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
     }
     Ok(result)
+}
+
+#[cfg(all(test, not(feature = "pgch")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_graph_past_its_time_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = telemetry::open(dir.path().join("t.db").to_str().unwrap()).unwrap();
+        let mut graphs = Graphs::new(&db);
+        let mut read = || graphs.read("p", "t", "r", Utc::now()).unwrap();
+        assert_eq!(read()["spans"], json!([]));
+        assert!(read()["spanGraphStatus"]["state"] != "unavailable");
+        let limit = Clock::new(Instant::now(), &db);
+        let error = loop {
+            let slow = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20000000) SELECT count(*) FROM n";
+            if let Err(e) = db.query_row(slow, [], |r| r.get::<_, i64>(0)) {
+                break e;
+            }
+        };
+        drop(limit);
+        assert!(limited(&Error::from(error)));
+        assert!(!limited(&"no such table: spans_v2"));
+    }
 }

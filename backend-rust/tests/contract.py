@@ -9,7 +9,7 @@ import unittest
 import uuid
 
 from profiles import otlp
-from server import AT, PAGE, REGISTRATION, TRACE, WINDOW, fresh, iso, logs, metrics, serve
+from server import AT, CLICKHOUSE, PAGE, REGISTRATION, TRACE, WINDOW, fresh, iso, logs, metrics, serve
 from traces import batch
 
 
@@ -144,7 +144,12 @@ class Contract(unittest.TestCase):
             self.assertEqual(self.c.query(**selector)["pagination"]["total"], total)
         for f, total in [(dict(key="ms", value="1"), 1), (dict(key="missing", exists=True), 0),
                          (dict(key="region", value="OUT", contains=True), 4),
-                         (dict(key="missing", exclude=True, exists=True), 4)]:
+                         (dict(key="missing", exclude=True, exists=True), 4), (dict(key="region", exists=True), 4),
+                         (dict(key="region", exclude=True, exists=True), 0),
+                         (dict(key="ms", value="1", exclude=True), 3), (dict(key="region", value="north"), 0),
+                         (dict(key="missing", value="x"), 0), (dict(key="missing", value="x", exclude=True), 4),
+                         # A ClickHouse map reads '' for a key it does not have.
+                         (dict(key="missing", value=""), 4 if CLICKHOUSE else 0)]:
             self.assertEqual(self.c.query(attributeFilters=[dict(scope="log", **f)])["pagination"]["total"], total)
         histogram = self.call("POST", "logs/histogram", WINDOW, scoped=True)
         self.assertEqual(histogram["total"], 4)
@@ -153,6 +158,28 @@ class Contract(unittest.TestCase):
         self.c.project = other["id"]
         self.assertEqual(self.c.query()["pagination"]["total"], 0)
         self.assertEqual(self.c.query(traceId=TRACE, wholeTrace=True)["pagination"]["total"], 4)
+
+    def test_log_levels(self):
+        self.c.register()
+        start = AT // 60 * 60
+        rows = [(0, "CRITICAL", 0), (0, "", 21), (0, "warning", 9), (0, "odd", 17), (0, "", 0),
+                (4, "", 1), (4, "Debug", 0), (4, "", 12), (5, "ERROR", 0), (65, "", 20)]
+        body = logs(1)
+        body["resourceLogs"][0]["scopeLogs"][0]["logRecords"] = [
+            dict(timeUnixNano=str((start + at) * 10**9 + 900000000), severityText=text, severityNumber=number,
+                 body=dict(stringValue="x")) for at, text, number in rows]
+        self.call("POST", "otel/v1/logs", body, token=self.c.ingest)
+        window = dict(fromDate=iso(start), toDate=iso(start + 300))
+        for extra, buckets in [({}, {0: dict(fatal=2, warn=1, error=1, unknown=1, trace=1, debug=1, info=1),
+                                     5: dict(error=1), 65: dict(error=1)}),
+                               (dict(maxBuckets=10), {0: dict(fatal=2, warn=1, error=2, unknown=1, trace=1, debug=1, info=1),
+                                                      60: dict(error=1)}),
+                               (dict(minSeverity=17), {0: dict(fatal=1, error=1), 65: dict(error=1)})]:
+            got = self.call("POST", "logs/histogram", dict(window, **extra), scoped=True)
+            self.assertEqual({b["start"]: {k: n for k, n in b.items() if n and k != "start"}
+                              for b in got["buckets"] if any(n for k, n in b.items() if k != "start")},
+                             {iso(start + at): levels for at, levels in buckets.items()})
+            self.assertEqual(got["total"], sum(sum(levels.values()) for levels in buckets.values()))
 
     def test_metrics(self):
         self.c.register()

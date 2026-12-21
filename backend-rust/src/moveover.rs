@@ -760,7 +760,7 @@ struct Mover<'a> {
 
 impl Mover<'_> {
     fn rows(&self, table: &str, sql: &str, args: Vec<Sql>) -> Outcome<Vec<Legacy>> {
-        let db = self.app.store().map_err(fail)?;
+        let db = self.app.view(None).map_err(fail)?;
         let read_all = || -> telemetry::Result<Vec<Legacy>> {
             let mut stmt = db.prepare(sql)?;
             let mut rows = stmt.query(telemetry::params_from_iter(args))?;
@@ -852,7 +852,7 @@ impl Mover<'_> {
             );
             let mut args = vec![text(stamp(truncate(from))), text(stamp(to + second()))];
             args.extend(chunk.iter().map(|id| text(id.to_string())));
-            let db = self.app.store().map_err(fail)?;
+            let db = self.app.view(None).map_err(fail)?;
             let mut stmt = db.prepare(&sql)?;
             let mut rows = stmt.query(telemetry::params_from_iter(args))?;
             while let Some(r) = rows.next()? {
@@ -891,7 +891,7 @@ impl Mover<'_> {
             );
             let mut args = vec![text(stamp(truncate(from))), text(stamp(to + second()))];
             args.extend(chunk.iter().cloned().map(text));
-            let db = self.app.store().map_err(fail)?;
+            let db = self.app.view(None).map_err(fail)?;
             let mut stmt = db.prepare(&sql)?;
             let mut rows = stmt.query(telemetry::params_from_iter(args))?;
             while let Some(r) = rows.next()? {
@@ -1089,7 +1089,7 @@ fn save(app: &App, table: &str, day: &str, state: &str, rows: i64) -> Outcome {
 }
 
 fn bounds(app: &App, table: &str) -> Outcome<Option<(DateTime<Utc>, DateTime<Utc>)>> {
-    let db = app.store().map_err(fail)?;
+    let db = app.view(None).map_err(fail)?;
     let (count, low, high) = db.query_row(
         &format!(
             "SELECT count(*), {}, {} FROM {table}",

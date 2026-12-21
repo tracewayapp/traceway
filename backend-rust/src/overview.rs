@@ -48,7 +48,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
     let status = StatusCode::OK;
     #[cfg(feature = "pgch")]
     {
-        let db = app.store()?;
+        let db = app.view(Some(Instant::now() + Duration::from_secs(5)))?;
         match db.query_row("SELECT uptime()", [], |r| r.get::<_, i64>(0)) {
             Ok(n) => {
                 data["chReachable"] = json!(true);
@@ -69,7 +69,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         );
         let size = |name: &str| std::fs::metadata(name).map_or(0, |m| m.len());
         let memory = app
-            .store()?
+            .view(None)?
             .query_row(
                 "SELECT CAST(SUM(memory_usage_bytes) AS BIGINT) FROM duckdb_memory()",
                 [],
@@ -276,26 +276,39 @@ pub fn home(app: &App, p: &str) -> Result {
         let created=app.read()?.query_row("SELECT o.created_at FROM organizations o JOIN projects p ON p.organization_id=o.id WHERE p.id=?",[p],|r|r.get::<_,String>(0))?;
         has_data = date(&display_date(created))? <= to - chrono::Duration::hours(72);
         if !has_data {
-            let db = app.store()?;
-            for (table, name) in [
-                ("endpoints_v2", "dashboard.count_endpoints"),
-                ("exceptions_v2", "dashboard.count_exceptions"),
-            ] {
-                let _counting = monitoring::span(name);
-                let mut stmt=db.prepare(&format!("SELECT 1 FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? LIMIT 1"))?;
-                let found = stmt
-                    .query(bind![p, stamp(to - chrono::Duration::hours(72)), stamp(to)])?
-                    .next()?
-                    .is_some();
-                monitoring::attr("dashboard.found", &found.to_string());
-                if found {
-                    has_data = true;
-                    break;
-                }
-            }
+            // A failed check must not replace a working home page with the setup guide.
+            has_data = stored(app, p, to).unwrap_or_else(|e| {
+                monitoring::capture_error(
+                    &format!("dashboard overview: checking whether project {p} has data"),
+                    &e.1,
+                );
+                true
+            });
         }
     }
     Ok(json!({"recentIssues":recent,"worstEndpoints":endpoints,"hasData":has_data}))
+}
+/// Whether the project reported anything in the days its setup guide may show.
+fn stored(app: &App, p: &str, to: DateTime<Utc>) -> Result<bool> {
+    let db = app.view(Some(Instant::now() + Duration::from_secs(10)))?;
+    for (table, name) in [
+        ("endpoints_v2", "dashboard.count_endpoints"),
+        ("exceptions_v2", "dashboard.count_exceptions"),
+    ] {
+        let _counting = monitoring::span(name);
+        let mut stmt = db.prepare(&format!(
+            "SELECT 1 FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? LIMIT 1"
+        ))?;
+        let found = stmt
+            .query(bind![p, stamp(to - chrono::Duration::hours(72)), stamp(to)])?
+            .next()?
+            .is_some();
+        monitoring::attr("dashboard.found", &found.to_string());
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 const METRICS: [(&str, &str, &str, &str, f64, f64); 11] = [
     ("requests", "Requests", "count", "", 100., 10.),
@@ -486,7 +499,7 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
         48..168 => 3600,
         _ => 14400,
     };
-    let db = app.store()?;
+    let db = app.view(None)?;
     let current = snapshot(&db, p, from, to, step, get(&c.query, "servers"))?;
     let prev = snapshot(
         &db,
@@ -736,7 +749,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             &[],
             || {
                 let hashes: Vec<&str> = hashes.iter().map(String::as_str).collect();
-                issues::hourly(&*app.store()?, &p, &hashes)
+                issues::hourly(&*app.view(None)?, &p, &hashes)
             },
         );
         match read {
@@ -816,7 +829,7 @@ fn servers(
     dashboard: Option<i64>,
     now: DateTime<Utc>,
 ) -> Result<Vec<Value>> {
-    let db = app.store()?;
+    let db = app.view(None)?;
     let mut stmt=db.prepare(&format!("SELECT {},name,tags,value,recorded_at FROM metric_points WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND name IN ('cpu.used_pcnt','mem.total','mem.used','system.cpu.utilization','system.memory.utilization','system.filesystem.utilization','system.network.io') ORDER BY metric_points.recorded_at",telemetry::epoch("recorded_at")))?;
     let mut rows = stmt.query(bind![
         p,

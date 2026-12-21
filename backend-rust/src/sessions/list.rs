@@ -245,7 +245,7 @@ pub fn read(app: &App, c: &Call, p: &str, table: &str) -> Result {
             ..Default::default()
         });
     }
-    let db = app.store()?;
+    let db = app.view(None)?;
     let _loading = monitoring::span("loading sessions");
     let _failing = monitoring::error_context("error loading sessions");
     let mut args = vec![p.to_string(), stamp(from), stamp(to)];

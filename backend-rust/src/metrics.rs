@@ -29,12 +29,15 @@ struct RequestBody {
 pub const MAX_GROUPS: usize = 200;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+fn too_slow() -> Error {
+    err(
+        504,
+        "metric query timed out after 30s; narrow the time range or send fewer queries",
+    )
+}
 fn timed_out(deadline: Instant) -> Result<()> {
     if Instant::now() > deadline {
-        return Err(err(
-            504,
-            "metric query timed out after 30s; narrow the time range or send fewer queries",
-        ));
+        return Err(too_slow());
     }
     Ok(())
 }
@@ -144,7 +147,7 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
             [id],
             |r| r.get::<_, bool>(0),
         )?;
-    let db = app.store()?;
+    let db = app.view(Some(deadline))?;
     let mut results = vec![];
     for item in &q.queries {
         timed_out(deadline)?;
@@ -223,9 +226,10 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
                     .map_or("", |m| m.0)
                     .into()
             }
-            results.push(histogram::query(
-                &db, id, &q, item, interval, &unit, deadline,
-            )?);
+            results.push(
+                histogram::query(&db, id, &q, item, interval, &unit, deadline)
+                    .map_err(|e| overdue(e, deadline, too_slow()))?,
+            );
             continue;
         }
         let mut args = vec![];
@@ -318,17 +322,18 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
             args.extend([stamp(q.from), stamp(q.to)])
         }
         for (k, v) in filters {
-            source += &format!(" AND {}=?", telemetry::json_string("tags"));
+            source += &format!(" AND {}=?", telemetry::json_value("tags"));
             args.extend([format!("$.{}", json!(k)), v]);
         }
         let sql = format!(
             "SELECT {bucket} AS bucket,{group} AS label,{agg} FROM {source} GROUP BY label,bucket ORDER BY label,bucket LIMIT 402000"
         );
-        let mut stmt = db.prepare_cached(&sql)?;
-        let mut rows = stmt.query(params_from_iter(args))?;
+        let unread = |e: telemetry::Error| overdue(e.into(), deadline, too_slow());
+        let mut stmt = db.prepare_cached(&sql).map_err(unread)?;
+        let mut rows = stmt.query(params_from_iter(args)).map_err(unread)?;
         let mut series: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut truncated = false;
-        while let Some(row) = rows.next()? {
+        while let Some(row) = rows.next().map_err(unread)? {
             timed_out(deadline)?;
             let mut label: String = row.get(1)?;
             if label.is_empty() {
@@ -382,7 +387,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         (from, to)
     };
     let meta = registry(app, id)?;
-    let db = app.store()?;
+    let db = app.view(None)?;
     let _failing = monitoring::error_context(if tags {
         "failed to discover tag values"
     } else if instances {
@@ -590,11 +595,11 @@ pub fn exemplars(app: &App, c: &Call, id: &str) -> Result {
     ];
     let mut sql="SELECT recorded_at,dims,value,session_id,target FROM metric_exemplars WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?".to_string();
     for (k, v) in tags {
-        sql += &format!(" AND {}=?", telemetry::json_string("dims"));
+        sql += &format!(" AND {}=?", telemetry::json_value("dims"));
         args.extend([format!("$.{}", json!(k)), v]);
     }
     sql += " ORDER BY value DESC LIMIT 20";
-    let db = app.store()?;
+    let db = app.view(None)?;
     let mut stmt = db.prepare(&sql)?;
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut items = vec![];
@@ -631,5 +636,8 @@ mod tests {
         assert!(timed_out(Instant::now() + TIMEOUT).is_ok());
         let late = timed_out(Instant::now() - Duration::from_secs(1)).unwrap_err();
         assert_eq!(late.0, 504);
+        let failed = |until| overdue(err(500, "code: 159"), until, too_slow());
+        assert_eq!(failed(Instant::now() - Duration::from_secs(1)).1, late.1);
+        assert_eq!(failed(Instant::now() + TIMEOUT).0, 500);
     }
 }

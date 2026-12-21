@@ -26,7 +26,7 @@ const MAX_POINTS: usize = 10_000_000;
 const MAX_BYTES: i64 = 32 << 20;
 const UNSCOPED_SEARCH: i64 = (24 * 3600 + 300) * 1_000_000_000;
 const TIMEOUT: Duration = Duration::from_secs(30);
-const TIMED_OUT: &str =
+pub(super) const TIMED_OUT: &str =
     "the query timed out after 30s; shorten the range or narrow the stream selector";
 const BATCH: usize = 1024;
 

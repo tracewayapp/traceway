@@ -174,13 +174,25 @@ pub struct Store {
     database: String,
     batches: RefCell<Option<BTreeMap<String, Vec<u8>>>>,
     partitions: RefCell<BTreeMap<String, HashSet<i64>>>,
-    // The seconds a read may take: what Go's connection gives one, or less.
-    limit: std::cell::Cell<u64>,
+    // When its reads must be done, if whoever asked said so.
+    until: std::cell::Cell<Option<std::time::Instant>>,
 }
 impl Store {
     pub fn limit(&self, until: std::time::Instant) {
+        self.until.set(Some(until));
+    }
+    /// The seconds the next read may take: what Go's connection gives one, or what is left.
+    fn left(&self) -> Result<u64> {
+        let Some(until) = self.until.get() else {
+            return Ok(READ_LIMIT);
+        };
         let left = until.saturating_duration_since(std::time::Instant::now());
-        self.limit.set(left.as_secs().clamp(1, READ_LIMIT));
+        if left.is_zero() {
+            return Err(failure("context deadline exceeded"));
+        }
+        Ok((left.as_millis() as u64)
+            .div_ceil(1000)
+            .clamp(1, READ_LIMIT))
     }
     pub fn writer(&self) -> Self {
         Self {
@@ -191,7 +203,7 @@ impl Store {
             database: self.database.clone(),
             batches: RefCell::default(),
             partitions: RefCell::default(),
-            limit: std::cell::Cell::new(READ_LIMIT),
+            until: std::cell::Cell::default(),
         }
     }
 
@@ -223,7 +235,7 @@ impl Store {
             database: setting("CLICKHOUSE_DATABASE", "traceway"),
             batches: RefCell::default(),
             partitions: RefCell::default(),
-            limit: std::cell::Cell::new(READ_LIMIT),
+            until: std::cell::Cell::default(),
         };
         Ok(db)
     }
@@ -514,7 +526,7 @@ impl Store {
         if crate::http1::client().is_some_and(|c| c.gone()) {
             return Err(failure("context canceled"));
         }
-        self.stream(sql, args, Some(self.limit.get()))
+        self.stream(sql, args, Some(self.left()?))
     }
     // The server answers once the whole result is there (wait_end_of_query), so an error is a status
     // and never the end of a result; it is then decoded a row at a time.
@@ -658,13 +670,22 @@ fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
     static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:recorded_at|bucket_start|fired_at|timestamp|started_at|ended_at|start_time|end_time)(?:[<>]?=|[<>]| BETWEEN (?:\?[0-9]* AND )?)$").unwrap()
     });
+    // telemetry::json_string and its like: the key is a JSON path parameter.
+    static KEY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"map(?:ValueOrNull|Value|Has)\([\w.]+,$").unwrap()
+    });
+    static LOOKUP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"map(ValueOrNull|Value|Has)\(([\w.]+),(\{p[0-9]+:String\})\)").unwrap()
+    });
     let mut params = BTreeMap::new();
     let mut missing = false;
     let query = placeholders(sql, |i, prefix| {
         match i.checked_sub(1).and_then(|i| args.get(i)) {
             Some(Value::Text(s)) => {
+                let key = KEY.is_match(prefix).then(|| s.strip_prefix("$."));
+                let key = key.flatten().and_then(|s| serde_json::from_str(s).ok());
                 let mut buf = vec![];
-                escaped(&mut buf, s.as_bytes());
+                escaped(&mut buf, key.as_ref().unwrap_or(s).as_bytes());
                 params.insert(format!("param_p{i}"), String::from_utf8(buf).unwrap());
                 if TIME.is_match(prefix) {
                     format!("parseDateTime64BestEffort({{p{i}:String}},9,'UTC')")
@@ -686,12 +707,14 @@ fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
     if missing {
         return Err(failure("missing SQL argument"));
     }
-    // telemetry::json_string: the key is a JSON path parameter, and it is needed twice.
-    static ATTRIBUTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"mapValueOrNull\((\w+(?:\.\w+)*),(\{p[0-9]+:String\})\)").unwrap()
+    let query = LOOKUP.replace_all(&query, |found: &regex::Captures| {
+        let (map, key) = (&found[2], &found[3]);
+        match &found[1] {
+            "Value" => format!("{map}[{key}]"),
+            "Has" => format!("mapContains({map},{key})"),
+            _ => format!("if(mapContains({map},{key}),{map}[{key}],NULL)"),
+        }
     });
-    let key = "JSONExtractString(substring($2,3))";
-    let query = ATTRIBUTE.replace_all(&query, format!("if(mapContains($1,{key}),$1[{key}],NULL)"));
     Ok((query.into_owned(), params.into_iter().collect()))
 }
 
@@ -723,6 +746,18 @@ mod tests {
         assert_eq!(args.len(), 5);
         assert_eq!(args[0].1, "ü?\\t\\n\\\\");
         assert!(bind("SELECT ?2", &[Value::Null]).is_err());
+        let path = Value::Text(r#"$."a\"b""#.into());
+        let (sql, args) = bind(
+            "SELECT mapValueOrNull(tags,?1) FROM m WHERE mapValue(tags,?1)=?2 AND NOT mapHas(x.tags,?1)",
+            &[path, Value::Text("$.v".into())],
+        )
+        .unwrap();
+        assert_eq!(
+            sql,
+            "SELECT if(mapContains(tags,{p1:String}),tags[{p1:String}],NULL) FROM m WHERE tags[{p1:String}]={p2:String} AND NOT mapContains(x.tags,{p1:String})"
+        );
+        let args: Vec<_> = args.iter().map(|(_, v)| v.as_str()).collect();
+        assert_eq!(args, ["a\"b", "$.v"]);
     }
 
     #[test]
@@ -800,7 +835,7 @@ mod tests {
             database: String::new(),
             batches: RefCell::default(),
             partitions: RefCell::default(),
-            limit: std::cell::Cell::new(READ_LIMIT),
+            until: std::cell::Cell::default(),
         }
     }
 
@@ -851,7 +886,7 @@ mod tests {
             database: String::new(),
             batches: RefCell::default(),
             partitions: RefCell::default(),
-            limit: std::cell::Cell::new(READ_LIMIT),
+            until: std::cell::Cell::default(),
         };
         store.begin();
         let day = |i: i64| {

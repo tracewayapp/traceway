@@ -347,19 +347,16 @@ impl Session {
         self.config["profiles"]
             .as_object_mut()
             .unwrap()
-            .remove(&self.name);
+            .shift_remove(&self.name);
         self.state["profiles"]
             .as_object_mut()
             .unwrap()
-            .remove(&self.name);
+            .shift_remove(&self.name);
         if self.state["current_profile"] == self.name {
+            let first = |v: &Value| v.as_object().and_then(|m| m.keys().min().cloned());
             self.state["current_profile"] = json!(
-                self.config["profiles"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .next()
-                    .cloned()
+                first(&self.config["profiles"])
+                    .or_else(|| first(&self.state["profiles"]))
                     .unwrap_or_default()
             )
         }
@@ -377,13 +374,21 @@ impl Session {
             return Ok(json!(format!("Now using profile {id:?}")));
         }
         let current = self.state["current_profile"].as_str().unwrap_or_default();
-        let rows = self.config["profiles"]
+        let mut names = self.config["profiles"]
             .as_object()
-            .unwrap()
-            .iter()
-            .map(|(name, v)| {
+            .into_iter()
+            .chain(self.state["profiles"].as_object())
+            .flat_map(|m| m.keys())
+            .collect::<Vec<_>>();
+        names.sort();
+        names.dedup();
+        let rows = names
+            .into_iter()
+            .map(|name| {
+                let v = &self.config["profiles"][name];
                 json!({
-                    "name":name,"url":v["url"],"username":v["username"],"current":name==current
+                    "name":name,"url":v["url"].as_str().unwrap_or_default(),
+                    "username":v["username"].as_str().unwrap_or_default(),"current":name==current
                 })
             })
             .collect::<Vec<_>>();

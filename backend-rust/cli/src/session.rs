@@ -69,18 +69,20 @@ pub(super) fn send_method(
     method: &str,
 ) -> Result {
     let endpoint = format!("{}/api/{path}", url.trim_end_matches('/'));
-    let mut req = client.request(
-        method.parse().map_err(|_| usage("Invalid HTTP method"))?,
-        endpoint,
-    );
-    if let Some(data) = body {
-        req = if path.starts_with("loki/") {
-            req.header("X-Loki-Response-Encoding-Flags", "categorize-labels")
-                .form(data)
-        } else {
-            req.json(data)
-        };
-    }
+    let mut req = client
+        .request(
+            method.parse().map_err(|_| usage("Invalid HTTP method"))?,
+            endpoint,
+        )
+        .header("Accept", "application/json")
+        .header("User-Agent", "traceway-cli/0.1");
+    req = match body {
+        Some(data) if path.starts_with("loki/") => req
+            .header("X-Loki-Response-Encoding-Flags", "categorize-labels")
+            .form(data),
+        Some(data) => req.json(data),
+        None => req.header("Content-Type", "application/json"),
+    };
     if !token.is_empty() {
         req = req.bearer_auth(token)
     }

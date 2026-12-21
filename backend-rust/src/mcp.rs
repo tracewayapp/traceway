@@ -62,35 +62,44 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
     };
-    let token = header("authorization")
-        .strip_prefix("Bearer ")
-        .unwrap_or_default()
-        .to_string();
+    let fields: Vec<_> = header("authorization").split_whitespace().collect();
+    let bearer = fields.len() == 2 && fields[0].eq_ignore_ascii_case("bearer");
+    let token = if bearer { fields[1] } else { "" }.to_string();
     let check = app.clone();
     let (who, token) = tokio::task::spawn_blocking(move || (auth::identity(&check, &token), token))
         .await
         .map_err(internal)?;
-    let challenge = |status: StatusCode, hint: &str| {
-        let mut res = status.into_response();
+    let challenge = |status: StatusCode, code: &str, text: &'static str| {
+        let headers = [("content-type", "text/plain; charset=utf-8")];
+        let mut res = (status, headers, text).into_response();
         let base = app.url.trim_end_matches('/');
-        if let Ok(value) = format!(
-            "Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource{path}\"{hint}"
-        )
-        .parse()
-        {
+        let mut value = "Bearer ".to_string();
+        if !code.is_empty() {
+            value += &format!("error=\"{code}\", ");
+        }
+        value +=
+            &format!("resource_metadata=\"{base}/.well-known/oauth-protected-resource{path}\"");
+        if write {
+            value += ", scope=\"traceway:write\"";
+        }
+        if let Ok(value) = value.parse() {
             res.headers_mut().insert("www-authenticate", value);
         }
         Ok(res)
     };
     let user = match who {
+        _ if !bearer => return challenge(StatusCode::UNAUTHORIZED, "", "no bearer token\n"),
         Ok(user) if write && (user.kind == "session" || user.scope != "traceway:write") => {
             return challenge(
                 StatusCode::FORBIDDEN,
-                ", error=\"insufficient_scope\", scope=\"traceway:write\"",
+                "insufficient_scope",
+                "insufficient scope\n",
             );
         }
         Ok(user) => user.id,
-        Err(Error(401, ..)) => return challenge(StatusCode::UNAUTHORIZED, ""),
+        Err(Error(401, ..)) => {
+            return challenge(StatusCode::UNAUTHORIZED, "invalid_token", "invalid token\n");
+        }
         Err(e) => return Err(e),
     };
     let session = header("mcp-session-id").to_owned();
@@ -153,9 +162,12 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     .await
     .map_err(internal)?
     .map_err(internal)?;
-    let Some(reply) = reply else {
+    let Some(mut reply) = reply else {
         return Ok(StatusCode::ACCEPTED.into_response());
     };
+    if let Some(info) = reply.pointer_mut("/result/serverInfo/version") {
+        *info = "0.0.1".into();
+    }
     let mut res = (
         [
             ("content-type", "text/event-stream"),

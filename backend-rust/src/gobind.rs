@@ -180,7 +180,7 @@ fn object(items: &[(String, Doc)], fields: Fields, path: &str, old: Option<Value
 fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
-        if c >= '\u{80}' || c < ' ' {
+        if !(' '..'\u{80}').contains(&c) {
             for b in c.encode_utf8(&mut [0; 4]).bytes() {
                 out += &format!("\\x{b:02x}")
             }

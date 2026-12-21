@@ -114,6 +114,9 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertNotIn("http.response.body.size", self.request("GET /api/saved-filters")["attrs"])
         rejected = self.request("PUT /api/dashboards/reorder")
         self.assertEqual((rejected["attrs"]["http.response.status_code"], rejected.get("status", {}).get("code", 0)), (400, 0))
+        # Go aborts with an error only for 5xx answers (500, or 503 for a transient ingest store failure).
+        self.assertEqual([s for s in self.spans if s.get("kind") == 2 and s["attrs"]["http.response.status_code"] < 500
+                          and s.get("events")], [])
         ingest = self.request("POST /api/otel/v1/logs")
         self.assertEqual(ingest["attrs"]["ingest.log_records.rows"], "3")
         self.assertIn("project_id", ingest["attrs"])

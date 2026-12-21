@@ -800,6 +800,10 @@ pub(super) struct MetricQuery {
 }
 
 impl MetricQuery {
+    /// The PromQL the range aggregations were cut out of, as the engine evaluates it.
+    pub(super) fn promql(&self) -> String {
+        self.expr.to_string()
+    }
     pub(super) fn looks_ahead(&self) -> bool {
         self.aggs.iter().any(|a| a.offset < 0)
     }

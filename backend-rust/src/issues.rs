@@ -506,9 +506,13 @@ const STACK: &str = if cfg!(feature = "pgch") {
     "stack_trace"
 };
 pub fn read(app: &App, c: &Call, project: &str) -> Result {
-    list(app, &c.path, &c.body, project, false)
+    listing(app, &c.path, &c.body, project, false, true)
 }
 pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Result {
+    listing(app, path, body, project, org, false)
+}
+// `traced` adds the loading spans of Go's exception pages.
+fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced: bool) -> Result {
     let missing = || err(404, "Exception not found");
     if let Some(id) = path.strip_prefix("exception-stack-traces/by-id/") {
         let id =
@@ -521,6 +525,8 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
                     .and_then(|at| gobind::time(at).ok())
             });
         let db = app.store()?;
+        let loading = traced.then(|| monitoring::span("loading exception by id"));
+        let _failing = traced.then(|| monitoring::error_context("error loading the exception"));
         let item = db
             .query_row(
                 "SELECT * FROM exceptions_v2 WHERE project_id=? AND id=?
@@ -528,8 +534,9 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
                 telemetry::params![project, id.to_string(), at.map(stamp)],
                 occurrence,
             )
-            .optional()?
-            .ok_or_else(missing)?;
+            .optional()?;
+        drop(loading);
+        let item = item.ok_or_else(missing)?;
         let mut reply = json!({"exception":item});
         drop(db);
         attach(app, project, &item, &mut reply);
@@ -546,6 +553,8 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         });
         let (size, offset) = (q.pagination.page_size, q.pagination.offset()?);
         let db = app.store()?;
+        let loading = traced.then(|| monitoring::span("loading exception by hash"));
+        let _failing = traced.then(|| monitoring::error_context("error loading the group"));
         let group=db.query_row(&format!("SELECT {STACK}, MAX(recorded_at), MIN(recorded_at), COUNT(*)
             FROM exceptions_v2 WHERE project_id=? AND exception_hash=? GROUP BY exception_hash"),
             [project,hash], |r| Ok(json!({"exceptionHash":hash,"stackTrace":r.get::<_,String>(0)?,
@@ -553,6 +562,7 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
             .optional()?.ok_or_else(missing)?;
         let rows=db.prepare_cached("SELECT * FROM exceptions_v2 WHERE project_id=? AND exception_hash=? ORDER BY recorded_at DESC LIMIT ? OFFSET ?")?
             .query_map(telemetry::params![project,hash,size,offset],occurrence)?.collect::<telemetry::Result<Vec<_>>>()?;
+        drop(loading);
         let total = group["count"].as_u64().unwrap() as usize;
         drop(db);
         let mut reply = json!({"group":group,"pagination":q.pagination.response(total)});
@@ -617,6 +627,8 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         HAVING ?6 OR MAX(recorded_at)>COALESCE((SELECT MAX(a.archived_at) FROM archived_exceptions a
             WHERE a.project_id=?1 AND a.exception_hash=e.exception_hash),'0001-01-01')"
     };
+    let loading = traced.then(|| monitoring::span("loading grouped exceptions"));
+    let failing = traced.then(|| monitoring::error_context("error loading exceptions"));
     let total: usize = db.query_row(
         &format!("SELECT COUNT(*) FROM (SELECT 1 {grouped})"),
         telemetry::params![project, from, to, q.search, kind, q.include_archived],
@@ -635,26 +647,62 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         size,
         offset
     ])?;
-    let end = Utc::now();
-    let start = stamp(end - chrono::Duration::days(1));
-    let end = stamp(end);
-    let mut trend=db.prepare_cached("SELECT replace(substr(CAST(recorded_at AS VARCHAR),1,13),' ','T') AS hour,COUNT(*) FROM exceptions_v2
-        WHERE project_id=? AND exception_hash=? AND recorded_at BETWEEN ? AND ? GROUP BY hour ORDER BY hour")?;
-    let mut data = Vec::new();
+    let mut groups = Vec::new();
     while let Some(row) = rows.next()? {
-        let hash: String = row.get(0)?;
-        let points=trend.query_map([project,&hash,&start,&end],|r|Ok(json!({
-            "timestamp":format!("{}:00:00Z",r.get::<_,String>(0)?),"count":r.get::<_,u64>(1)?
-        })))?.collect::<telemetry::Result<Vec<_>>>()?;
-        let mut item = json!({"exceptionHash":hash,"stackTrace":row.get::<_,String>(1)?,
-            "lastSeen":display_date(row.get(3)?),"firstSeen":display_date(row.get(2)?),
-            "count":row.get::<_,u64>(4)?});
-        if !points.is_empty() {
+        groups.push((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            display_date(row.get(2)?),
+            display_date(row.get(3)?),
+            row.get::<_, u64>(4)?,
+        ));
+    }
+    drop(rows);
+    drop(stmt);
+    drop(loading);
+    drop(failing);
+    let trends = (traced && !groups.is_empty()).then(|| monitoring::span("loading hourly trends"));
+    let _failing = traced.then(|| monitoring::error_context("error loading trends"));
+    let points = if org {
+        HashMap::new()
+    } else {
+        let hashes: Vec<&str> = groups.iter().map(|g| g.0.as_str()).collect();
+        hourly(&db, project, &hashes)?
+    };
+    drop(trends);
+    let mut data = Vec::new();
+    for (hash, stack, first, last, count) in groups {
+        let mut item = json!({"exceptionHash":hash,"stackTrace":stack,
+            "lastSeen":last,"firstSeen":first,"count":count});
+        if let Some(points) = points.get(&hash) {
             item["hourlyTrend"] = json!(points);
         }
         data.push(item);
     }
     Ok(json!({"data":go_list(data),"pagination":q.pagination.response(total)}))
+}
+/// The last day of each group, by hour (Go's GetHourlyTrendForHashes): hashes without
+/// occurrences are left out.
+pub fn hourly(
+    db: &telemetry::Connection,
+    project: &str,
+    hashes: &[&str],
+) -> Result<HashMap<String, Vec<Value>>> {
+    let end = Utc::now();
+    let start = stamp(end - chrono::Duration::days(1));
+    let end = stamp(end);
+    let mut trend=db.prepare_cached("SELECT replace(substr(CAST(recorded_at AS VARCHAR),1,13),' ','T') AS hour,COUNT(*) FROM exceptions_v2
+        WHERE project_id=? AND exception_hash=? AND recorded_at BETWEEN ? AND ? GROUP BY hour ORDER BY hour")?;
+    let mut out = HashMap::new();
+    for hash in hashes {
+        let points=trend.query_map([project,hash,&start,&end],|r|Ok(json!({
+            "timestamp":format!("{}:00:00Z",r.get::<_,String>(0)?),"count":r.get::<_,u64>(1)?
+        })))?.collect::<telemetry::Result<Vec<_>>>()?;
+        if !points.is_empty() {
+            out.insert(hash.to_string(), points);
+        }
+    }
+    Ok(out)
 }
 
 pub fn archive(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) -> Result {

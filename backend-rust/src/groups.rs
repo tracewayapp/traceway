@@ -258,9 +258,9 @@ pub(crate) fn impacts(
         .collect())
 }
 pub fn list(app: &App, c: &Call, id: &str) -> Result {
-    grouped(app, c.path.starts_with("tasks"), &c.body, id)
+    grouped(app, c.path.starts_with("tasks"), &c.body, id, true)
 }
-pub fn grouped(app: &App, task: bool, body: &[u8], id: &str) -> Result {
+pub fn grouped(app: &App, task: bool, body: &[u8], id: &str, traced: bool) -> Result {
     let (name, fields) = if task {
         ("TaskSearchRequest", &SEARCH[..7])
     } else {
@@ -279,6 +279,20 @@ pub fn grouped(app: &App, task: bool, body: &[u8], id: &str) -> Result {
     };
     let mut groups = BTreeMap::<String, Stats>::new();
     let db = app.store()?;
+    let _failing = traced.then(|| {
+        monitoring::error_context(if task {
+            "error loading stats by name"
+        } else {
+            "error loading stats"
+        })
+    });
+    let loading = traced.then(|| {
+        monitoring::span(if task {
+            "loading grouped tasks"
+        } else {
+            "loading grouped endpoints"
+        })
+    });
     let mut stmt = db.prepare(&format!(
         "{source} WHERE e.project_id=? AND e.recorded_at BETWEEN ? AND ? ORDER BY e.recorded_at"
     ))?;
@@ -322,6 +336,9 @@ pub fn grouped(app: &App, task: bool, body: &[u8], id: &str) -> Result {
         }
         g.durations.push(duration);
     }
+    drop(rows);
+    drop(stmt);
+    drop(loading);
     let mut data = groups
         .into_iter()
         .map(|(name, g)| g.result(name, task))

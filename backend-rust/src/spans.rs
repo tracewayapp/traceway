@@ -242,6 +242,7 @@ pub fn export(
     symbols_enabled: bool,
     client: bool,
 ) -> Result<Response> {
+    let started = Instant::now();
     let mut captures = sdk::progress::Captures::default();
     let project = Uuid::parse_str(id).map_err(internal)?;
     let removed = healthchecks(app, id, &batch, client)?;
@@ -406,6 +407,14 @@ pub fn export(
     }
     tx.commit()?;
     drop(db);
+    // Go writes each table on its own and notes when each was stored; here one transaction
+    // stores them together.
+    let stored = format!("{:.1}", started.elapsed().as_secs_f64() * 1000.);
+    for table in ["spans", "endpoints", "tasks", "exceptions", "ai_traces"] {
+        if table != "ai_traces" || !ai_calls.is_empty() {
+            monitoring::request_attr(&format!("ingest.traces.{table}.store_ms"), &stored);
+        }
+    }
     captures.commit(app, id);
     issue_events.publish(app, id);
     if let Err(e) = monitor::rules::ai(app, id, ai_calls) {
@@ -562,6 +571,11 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
     {
         return Err(validation("Unknown span kind or status."));
     }
+    let filters = q
+        .attribute_filters
+        .iter()
+        .filter(|f| !f.key.is_empty())
+        .count();
     if q.attribute_filters.len() > 10 {
         return Err(validation("Too many attribute filters."));
     }
@@ -579,6 +593,29 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         ));
     }
 
+    // Go's traceSpanSearch: the range and which filters narrowed it, never their values.
+    let traced = [
+        (
+            "spans.range_seconds",
+            format!("{:.0}", (to - from).num_milliseconds() as f64 / 1000.),
+        ),
+        ("spans.name_filter", (!q.name.is_empty()).to_string()),
+        (
+            "spans.service_filter",
+            (!q.service_name.is_empty()).to_string(),
+        ),
+        (
+            "spans.trace_filter",
+            (!q.trace_id.trim().is_empty()).to_string(),
+        ),
+        ("spans.kind_filter", q.kind.is_some().to_string()),
+        ("spans.status_filter", q.status.is_some().to_string()),
+        (
+            "spans.duration_filter",
+            (q.min_duration_ms > 0.0 || q.max_duration_ms > 0.0).to_string(),
+        ),
+        ("spans.attribute_filter_count", filters.to_string()),
+    ];
     let mut args = vec![p.id.clone(), stamp(from), stamp(to)];
     let mut scope = "project_id=? AND recorded_at BETWEEN ? AND ?".to_string();
     if !trace.is_empty() {
@@ -635,8 +672,42 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         }
     }
     let db = app.store()?;
+    let traced: Vec<(&str, &str)> = traced.iter().map(|(k, v)| (*k, v.as_str())).collect();
     if c.path != "spans/search" {
-        return charts::query(&db, c, &req, &sql, args, from, to);
+        let _failing = monitoring::error_context("error charting spans");
+        let attribute = (!req["attribute"].as_str().unwrap_or_default().is_empty()).to_string();
+        let mut attrs = traced.clone();
+        attrs.push(("spans.chart_attribute", &attribute));
+        if c.path == "spans/series" {
+            let step = logs::interval(
+                from.timestamp(),
+                to.timestamp(),
+                req["maxBuckets"].as_i64().unwrap_or_default(),
+            )
+            .to_string();
+            attrs.push(("spans.chart_step_seconds", &step));
+            return monitoring::spanned("charting spans", &attrs, || {
+                charts::query(&db, c, &req, &sql, args, from, to)
+            });
+        }
+        return monitoring::spanned("charting span distribution", &attrs, || {
+            charts::query(&db, c, &req, &sql, args, from, to)
+        });
+    }
+    let (page, page_size) = (
+        q.pagination.page.to_string(),
+        q.pagination.page_size.to_string(),
+    );
+    let mut attrs = traced.clone();
+    attrs.extend([
+        ("spans.order_by", q.order_by.as_str()),
+        ("spans.page", page.as_str()),
+        ("spans.page_size", page_size.as_str()),
+    ]);
+    let searching = monitoring::span("searching spans");
+    let _failing = monitoring::error_context("error searching spans");
+    for (k, v) in &attrs {
+        monitoring::attr(k, v);
     }
     let offset = q.pagination.offset()?;
     let services=db.prepare("SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT 100")?
@@ -659,6 +730,8 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         ))?
         .query_map(params_from_iter(args), |r| topology(r, false))?
         .collect::<telemetry::Result<Vec<_>>>()?;
+    monitoring::attr("spans.total", &count.to_string());
+    drop(searching);
     Ok(json!({"data":data,"pagination":q.pagination.response(count),"services":services}))
 }
 pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
@@ -709,6 +782,8 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut spans = Vec::new();
     let db = app.store()?;
+    let loading = monitoring::span("loading trace spans");
+    let _failing = monitoring::error_context("error loading trace spans");
     let marks = vec!["?"; projects.len()].join(",");
     let sql = winning(&format!(
         "project_id IN ({marks}) AND trace_id=? AND recorded_at BETWEEN ? AND ?"
@@ -738,6 +813,9 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     while let Some(row) = rows.next()? {
         spans.push(topology(row, true)?)
     }
+    drop(rows);
+    drop(stmt);
+    drop(loading);
     if spans.is_empty() {
         return Err(err(404, "Trace not found"));
     }

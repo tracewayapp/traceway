@@ -62,6 +62,11 @@ impl DerefMut for Connection {
         &mut self.0
     }
 }
+impl crate::unwind::Reset for Connection {
+    fn reset(&mut self) {
+        self.0.reset()
+    }
+}
 impl From<duckdb::Connection> for Connection {
     fn from(c: duckdb::Connection) -> Self {
         Self(c)

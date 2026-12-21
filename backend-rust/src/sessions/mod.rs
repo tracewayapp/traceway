@@ -345,24 +345,39 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     if action == "timeline" {
         return timeline::load(&db, p, &id, &c.query);
     }
+    let loading = monitoring::span("loading session");
+    let failing = monitoring::error_context("error loading session");
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM {table} WHERE project_id=? AND id=? ORDER BY started_at DESC LIMIT 1"
     ))?;
     let mut rows = stmt.query(telemetry::params![p, id])?;
-    let mut row = session_row(rows.next()?.ok_or(err(404, "Session not found"))?)?;
-    let segs = segments(&db, p, &id)?;
+    let found = rows.next()?.map(session_row).transpose()?;
+    drop(rows);
+    drop(stmt);
+    let (mut row, segs) = match found {
+        Some(row) => (row, segments(&db, p, &id)?),
+        None => {
+            drop(loading);
+            return Err(err(404, "Session not found"));
+        }
+    };
     let cutoff = resolve(&mut row, &segs)?;
+    drop(failing);
+    drop(loading);
     if action == "recording" {
-        drop(rows);
-        drop(stmt);
         drop(db);
-        let keys = segs
-            .into_iter()
-            .filter(|s| s.activity <= cutoff)
-            .map(|s| s.path)
-            .collect();
-        return Ok(playback(p, keys, true));
+        let keys = monitoring::spanned("loading session segments", &[], || {
+            segs.into_iter()
+                .filter(|s| s.activity <= cutoff)
+                .map(|s| s.path)
+                .collect()
+        });
+        return Ok(monitoring::spanned("reading session segments", &[], || {
+            playback(p, keys, true)
+        }));
     }
+    let _loading = monitoring::span("loading session exceptions");
+    let _failing = monitoring::error_context("error loading session exceptions");
     list::attach_reasons(&db, p, std::slice::from_mut(&mut row))?;
     let mut stmt=db.prepare("SELECT id,exception_hash,stack_trace,recorded_at,is_message FROM exceptions_v2 WHERE project_id=? AND session_id=? AND recorded_at<=? ORDER BY recorded_at")?;
     let mut rows = stmt.query(telemetry::params![p, id, stamp(cutoff)])?;

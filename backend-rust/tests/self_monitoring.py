@@ -58,7 +58,7 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
                 {"Authorization": "Bearer " + c.token, "Content-Type": "application/json",
                  "Accept": "application/json, text/event-stream"})
             r = c.conn.getresponse()
-            r.read()
+            cls.mcp_bytes = len(r.read())
             assert r.status == 200, r.status
             time.sleep(1)
         sink.close()
@@ -108,9 +108,15 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertEqual(reset["attrs"]["url.path"], "/api/password-reset/:token")
         self.assertNotIn("single-use-secret", json.dumps(self.spans))
         self.assertNotIn("user_agent.original", reset["attrs"])
-        self.assertTrue(self.request("POST /mcp")["attrs"].get("traceway.is_stream"))
+        stream = self.request("POST /mcp")["attrs"]
+        self.assertTrue(stream.get("traceway.is_stream"))
+        self.assertEqual(stream.get("http.response.body.size"), self.mcp_bytes)
+        self.assertNotIn("http.response.body.size", self.request("GET /api/saved-filters")["attrs"])
         rejected = self.request("PUT /api/dashboards/reorder")
         self.assertEqual((rejected["attrs"]["http.response.status_code"], rejected.get("status", {}).get("code", 0)), (400, 0))
+        # Go aborts with an error only for 5xx answers (500, or 503 for a transient ingest store failure).
+        self.assertEqual([s for s in self.spans if s.get("kind") == 2 and s["attrs"]["http.response.status_code"] < 500
+                          and s.get("events")], [])
         ingest = self.request("POST /api/otel/v1/logs")
         self.assertEqual(ingest["attrs"]["ingest.log_records.rows"], "3")
         self.assertIn("project_id", ingest["attrs"])
@@ -129,7 +135,9 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertEqual(len(events), 1)
         event = events[0]
         self.assertEqual(event["exception.type"], "*traceway.StackTraceError")
-        self.assertIn("saved_filters", event["exception.message"])
+        self.assertEqual(event["exception.message"],
+                         "failed to list saved filters: SQL logic error: no such table: saved_filters (1)")
+        self.assertEqual(status["message"], "Error #01: " + event["exception.message"] + "\n")
         self.assertTrue(FRAMES.fullmatch(event["exception.stacktrace"]), event["exception.stacktrace"])
 
     def test_statement_spans(self):
@@ -201,6 +209,218 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         runtime = {n for n, s in shapes.items() if any(x[0] != backend for x in s)}
         self.assertTrue(runtime, "runtime metrics")
         self.assertTrue([n for n in runtime if any(x[1] == "By" for x in shapes[n])], runtime)
+
+
+def drive(c):
+    """Every dashboard, query and ingest request whose Go handler opens child spans."""
+    from urllib.parse import urlencode
+    from native import frame, ROOT, SESSION
+    from server import AT, PAGE, WINDOW, iso, metrics
+    c.register()
+    c.call("POST", "report", frame(), token=c.ingest)
+    c.call("POST", "otel/v1/logs", logs(3), token=c.ingest)
+    c.call("POST", "otel/v1/metrics", metrics(), token=c.ingest)
+    from traces import batch
+    c.call("POST", "otel/v1/traces", batch(), token=c.ingest)
+    post = lambda p, **o: c.call("POST", p, dict(WINDOW, **PAGE, **o), scoped=True)
+    chart = {"scope": "log", "key": "ms"}
+    post("logs"), post("logs/histogram"), post("logs/attribute-series", attribute=chart)
+    post("logs/attribute-distribution", attribute=chart)
+    post("spans/search"), post("spans/series"), post("spans/distribution")
+    post("endpoints"), post("endpoints/grouped"), post("endpoints/endpoint?endpoint=GET%20%2Forders")
+    post("endpoints/chart", metricType="p95", intervalMinutes=1), post("endpoints/" + ROOT, recordedAt=iso(AT))
+    task = post("tasks")["data"][0]
+    post("tasks/grouped"), post("tasks/task?task=cleanup"), post("tasks/" + task["id"], recordedAt=task["recordedAt"])
+    key = post("exception-stack-traces")["data"][0]["exceptionHash"]
+    occurrence = post("exception-stack-traces/" + key)["occurrences"][0]
+    post("exception-stack-traces/by-id/" + occurrence["id"], recordedAt=occurrence["recordedAt"])
+    post("sessions"), post("sessions/" + SESSION, startedAt=iso(AT))
+    c.call("GET", "sessions/" + SESSION + "/recording?startedAt=" + iso(AT), scoped=True)
+    for path in ["dashboard", "dashboard/overview", "metrics/application", "metrics/stats", "metrics/server"]:
+        c.call("GET", path, scoped=True)
+    # Go's ClickHouse store averages an empty rollup to NaN, which its JSON encoder refuses (500),
+    # so both days of the comparison get a sample.
+    usage = frame()
+    usage["collectionFrames"][0]["metrics"] = [dict(name=n, value=1, recordedAt=iso(t))
+                                               for n in ["cpu.used_pcnt", "mem.used"] for t in [AT, AT - 30 * 3600]]
+    c.call("POST", "report", usage, token=c.ingest)
+    c.call("POST", "stats", {}, scoped=True)
+    since = f"from={iso(AT - 60)}&to={iso(AT + 180)}"
+    c.call("GET", f"metrics/discover?{since}", scoped=True)
+    c.call("GET", f"metrics/discover/instances?{since}", scoped=True)
+    c.call("GET", "metrics/discover/tags?name=temp&key=room", scoped=True)
+    c.call("POST", "metrics/query", {"from": iso(AT - 60), "to": iso(AT + 180), "intervalMinutes": 1, "queries": [
+        {"id": "a", "name": "temp", "aggregation": "avg", "groupBy": "room", "tagFilters": {"room": "A"}},
+        {"id": "b", "type": "promql", "query": "sum(temp)"},
+        {"id": "c", "type": "logql", "query": 'sum(count_over_time({service_name="orders"}[1m]))'}]}, scoped=True)
+    org = c.call("GET", "projects")[0]["organizationId"]
+    c.call("GET", f"metrics/discover/org?organizationId={org}")
+    c.call("GET", f"organizations/{org}/overview/servers")
+    c.call("POST", f"organizations/{org}/overview/issues", dict(WINDOW, **PAGE))
+    c.call("GET", f"organizations/{org}/overview/monitors")
+    window = {"start": str((AT - 60) * 10**9), "end": str((AT + 180) * 10**9)}
+    c.call("GET", f"loki/{c.project}/loki/api/v1/query_range?" + urlencode(dict(window, query='{service_name="orders"}')))
+    c.call("GET", f"loki/{c.project}/loki/api/v1/query_range?" + urlencode(
+        dict(window, step="60", query='sum(count_over_time({service_name="orders"}[1m]))')))
+    c.call("GET", f"prometheus/{c.project}/api/v1/query?" + urlencode({"query": "sum(temp)", "time": str(AT)}))
+    token = c.call("POST", "projects/source-map-token", scoped=True)["sourceMapToken"]
+    files = [("a.js", "x//# debugId=0b2a0f84-35c4-4f61-9a8b-9bd56b1ad3d3"), ("a.js.map", "{}"), ("x.txt", "y")]
+    body = "".join(f'--b\r\nContent-Disposition: form-data; name="files"; filename="{k}"\r\n\r\n{v}\r\n'
+                   for k, v in files) + "--b--\r\n"
+    c.call("POST", "sourcemaps/upload", body.encode(), token=token,
+           headers={"Content-Type": "multipart/form-data; boundary=b"})
+
+
+SHOWN = {"query", "upload.file_count", "upload.store_concurrency", "admission.capacity", "dashboard.found"}
+
+
+def child_spans(spans):
+    """Per request route: every internal span under it as a path of names, with its attribute keys
+    (and the values that do not vary between runs)."""
+    found = {}
+    for root in [s for s in spans if s.get("kind") == 2]:
+        def walk(parent, path):
+            for child in [s for s in spans if s.get("parentSpanId") == parent and s.get("kind") == 1]:
+                keys = sorted(f"{k}={v}" if k in SHOWN else k for k, v in child["attrs"].items())
+                name = re.sub(r"project [0-9a-f-]{36}", "project <id>", child["name"])
+                here = path + [f"{name} {keys}"]
+                found.setdefault(root["name"], set()).add(" / ".join(here))
+                walk(child["spanId"], here)
+        found.setdefault(root["name"], set()).add("@ " + " ".join(sorted(
+            k for k in root["attrs"] if k not in REQUEST_KEYS | {"user_agent.original", "http.response.body.size"})))
+        walk(root["spanId"], [])
+    return found
+
+
+EXPECTED_CHILDREN = json.loads((Path(__file__).parent / "self_monitoring_spans.json").read_text())
+
+
+class ChildSpans(unittest.TestCase):
+    """Go's traceway.StartSpan spans of the handlers: names, attributes and nesting."""
+
+    def test_handlers(self):
+        sink = Sink()
+        with fresh(MONITORING_TRACEWAY_URL=f"tok-123@127.0.0.1:{sink.port}") as c:
+            drive(c)
+            time.sleep(1)
+        sink.close()
+        spans = [dict(sp, attrs=attrs(sp.get("attributes"))) for _, _, sp in sink.spans]
+        found = {k: sorted(v) for k, v in child_spans(spans).items()}
+        if os.getenv("DUMP_EXPECTED"):
+            Path(os.environ["DUMP_EXPECTED"]).write_text(json.dumps(found, indent=1, sort_keys=True) + "\n")
+        store = "pgch" if json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres" else \
+            "duckdb" if os.getenv("TEST_TELEMETRY") == "duckdb" else ""
+        for route, expected in EXPECTED_CHILDREN.items():
+            if "@" in route:
+                continue
+            expected = EXPECTED_CHILDREN.get(f"{route}@{store}", expected)
+            self.assertEqual(found.get(route), expected, route)
+
+
+@unittest.skipUnless(os.getenv("RUNNER"), "needs RUNNER, a traceway-runner binary")
+class Runner(unittest.TestCase):
+    """TRACEWAY_RUNNER_MONITORING: each claimed run is a browser_run task, named by the runner."""
+
+    def test_browser_run(self):
+        import subprocess
+        sink = Sink()
+        secret = secrets.token_hex(32)
+        harness = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cli = harness / "node_modules/@playwright/test/cli.js"
+        cli.parent.mkdir(parents=True)
+        cli.write_text("process.exit(3)\n")
+        with fresh(SYNTHETICS_RUNNER_SECRET=secret, SYNTHETICS_BROWSER_MODE="remote") as c:
+            c.register()
+            env = dict(PATH=os.environ["PATH"], TRACEWAY_RUNNER_SECRET=secret, TRACEWAY_RUNNER_NAME="fixture",
+                       RUNNER_WORKERS="1", TRACEWAY_URL=f"http://127.0.0.1:{c.conn.port}",
+                       SYNTHETICS_PLAYWRIGHT_DIR=str(harness), SYNTHETICS_BROWSER_SANDBOX="off",
+                       TRACEWAY_RUNNER_MONITORING=f"tok-9@127.0.0.1:{sink.port}")
+            runner = subprocess.Popen([os.environ["RUNNER"]], env=env, stderr=subprocess.DEVNULL)
+            try:
+                check = dict(name="Shop", checkType="browser", intervalSeconds=3600, timeoutSeconds=30,
+                             failureThreshold=1, config=dict(script="test('x', async () => {})"))
+                path = "synthetics/checks/" + str(c.call("POST", "synthetics/checks", check, scoped=True, status=201)["id"])
+                c.call("POST", path + "/run", {}, scoped=True)
+                deadline = time.time() + 30
+                while not c.call("POST", path + "/results", {"pagination": {"page": 1, "pageSize": 10}}, scoped=True)["data"]:
+                    self.assertLess(time.time(), deadline)
+                    time.sleep(.25)
+            finally:
+                runner.terminate()
+                runner.wait(10)
+        sink.close()
+        tasks = [(r, attrs(sp.get("attributes"))) for r, _, sp in sink.spans if sp["name"] == "browser_run"]
+        self.assertEqual(len(tasks), 1)
+        resource, task = tasks[0]
+        self.assertEqual(resource["service.name"], "fixture")
+        self.assertEqual(set(task), {"check_id", "run_id", "status"})
+        self.assertEqual(task["status"], "down")
+        self.assertIn("/api/otel/v1/traces", {p for p, _, _ in self.sink_requests(sink)})
+
+    def sink_requests(self, sink):
+        return sink.requests
+
+
+def drop_table(c, table, telemetry):
+    """Breaks a store under a running server, so its next read fails."""
+    import subprocess
+    import urllib.request
+    db = json.loads(os.getenv("TEST_DATABASES", "{}"))
+    if db.get("DB_TYPE") == "postgres":
+        if telemetry:
+            request = urllib.request.Request(db["CLICKHOUSE_HTTP_URL"] + "/?database=" + db["CLICKHOUSE_DATABASE"],
+                                             data=f"DROP TABLE {table}".encode())
+            request.add_header("X-ClickHouse-User", db["CLICKHOUSE_USERNAME"])
+            request.add_header("X-ClickHouse-Key", db["CLICKHOUSE_PASSWORD"])
+            urllib.request.urlopen(request).read()
+        else:
+            subprocess.run(["psql", "-q", "-h", db["POSTGRES_HOST"], "-p", db["POSTGRES_PORT"], "-U", db["POSTGRES_USERNAME"],
+                            "-d", db["POSTGRES_DATABASE"], "-c", f"DROP TABLE {table} CASCADE"],
+                           env=dict(os.environ, PGPASSWORD=db["POSTGRES_PASSWORD"]), check=True)
+        return True
+    if telemetry and not SQLITE_TELEMETRY:
+        return False
+    with closing(sqlite3.connect(c.directory / ("traceway_telemetry.db" if telemetry else "traceway.db"))) as conn:
+        conn.execute(f"DROP TABLE {table}")
+        conn.commit()
+    return True
+
+
+class StoreErrors(unittest.TestCase):
+    """A failed read is reported with Go's message: the handler's context and the driver's words."""
+
+    def test_messages(self):
+        sink = Sink()
+        from server import PAGE, WINDOW
+        with fresh(MONITORING_TRACEWAY_URL=f"tok-123@127.0.0.1:{sink.port}") as c:
+            c.register()
+            drop_table(c, "saved_filters", False)
+            c.call("GET", "saved-filters?page=logs", scoped=True, status=500)
+            telemetry = drop_table(c, "log_records", True)
+            if telemetry:
+                c.call("POST", "logs", dict(WINDOW, **PAGE), scoped=True, status=500)
+            time.sleep(1)
+        sink.close()
+        found = {}
+        for _, _, sp in sink.spans:
+            for e in sp.get("events", []):
+                found[sp["name"]] = attrs(e["attributes"])["exception.message"]
+        if os.getenv("DUMP_EXPECTED"):
+            print(json.dumps(found, indent=1))
+        expected = STORE_ERRORS["postgres" if json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres"
+                                else "sqlite"]
+        self.assertEqual(found.get("GET /api/saved-filters"), expected[0])
+        if telemetry:
+            # A ClickHouse message quotes the statement, which each server words its own way.
+            self.assertTrue(found.get("POST /api/logs", "").startswith(expected[1]), found.get("POST /api/logs"))
+
+
+STORE_ERRORS = {
+    "sqlite": ["failed to list saved filters: SQL logic error: no such table: saved_filters (1)",
+               "error loading logs: SQL logic error: no such table: log_records (1)"],
+    "postgres": ['failed to list saved filters: pq: relation "saved_filters" does not exist',
+                 "error loading logs: code: 60, message: Unknown table expression identifier 'log_records' in scope SELECT "],
+}
 
 
 class Stores(unittest.TestCase):

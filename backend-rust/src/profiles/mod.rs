@@ -117,6 +117,7 @@ fn project(app: &App, p: &str) -> Result<(String, BTreeSet<String>)> {
     Ok((name, keys))
 }
 pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
+    let started = Instant::now();
     let (name, keys) = project(app, p)?;
     let native = c.path == "profiles/ingest";
     let batches = if native {
@@ -149,15 +150,38 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
             Uuid::new_v4()
         );
         if let Err(e) = storage::write(&key, data) {
-            internal(e);
+            monitoring::capture(format!("failed to write profile archive (key={key}): {e}"));
         }
     }
+    let samples: usize = batches
+        .iter()
+        .map(|b| b.series.values().map(|s| s.samples.len()).sum::<usize>())
+        .sum();
+    let converted = started.elapsed();
+    let _failing = monitoring::error_context(if native {
+        "error inserting profiling samples"
+    } else {
+        "error inserting OTEL profiling samples"
+    });
     let mut db = app.store()?;
     let tx = db.transaction()?;
     for b in batches {
         b.persist(&tx, p, &key)?
     }
     tx.commit()?;
+    let (signal, table) = if native {
+        ("native", "profiles")
+    } else {
+        ("profiles", "profiling_samples")
+    };
+    monitoring::ingest_batch(
+        signal,
+        table,
+        converted,
+        started.elapsed() - converted,
+        samples,
+        data.len(),
+    );
     if c.protobuf && !native {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());
     }

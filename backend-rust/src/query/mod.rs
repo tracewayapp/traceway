@@ -491,8 +491,11 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
     };
     let db = app.store()?;
     engine::NON_COUNTERS.with_borrow_mut(Vec::clear);
+    let span = crate::monitoring::span("promql query");
+    crate::monitoring::attr("query", &format!("EVAL {expr}"));
     let (data, hist, note) =
         engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)?;
+    drop(span);
     let infos = non_counter_infos(query, &expr.to_string(), engine::NON_COUNTERS.take());
     let mut warnings: Vec<String> = note.into_iter().collect();
     if instant
@@ -625,6 +628,15 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     } else {
         expand(query, step, to - from)
     };
+    // The Prometheus engine names the statement it evaluates on the caller's span.
+    let statement = if log {
+        loki::parse_metric(&text, true).ok().map(|m| m.promql())
+    } else {
+        parse_expr(&text).ok().map(|e| e.to_string())
+    };
+    if let Some(statement) = statement {
+        crate::monitoring::attr("query", &format!("EVAL {statement}"));
+    }
     let (data, hist, ty, _) =
         execute(db, id, &text, log, &w, filters, registry).map_err(|e| match e.0 {
             400 if log => validation(&format!("LogQL: {}", e.1)),

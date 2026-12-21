@@ -235,21 +235,24 @@ pub fn authorize(app: &App, token: &str) -> Result<(String, bool, bool)> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
-    let id = app
+    let (id, org): ((String, bool, bool), Option<i64>) = app
         .db()?
         .query_row(
-            "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android') FROM projects WHERE token=?",
+            "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id FROM projects WHERE token=?",
             [token],
-            |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
+            |r| Ok(((r.get(0)?, r.get(1)?,r.get(2)?), r.get(3)?)),
         )
         .optional()?
         .ok_or(err(401, ""))?;
+    monitoring::request_attr("project_id", &id.0);
+    if let Some(org) = org {
+        monitoring::request_attr("organization_id", &org.to_string());
+    }
     Ok(id)
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
     let (id, enabled, client) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
     let _ingesting = monitoring::ingesting();
-    monitoring::request_attr("project_id", id);
     let limit = if *client && c.path.ends_with("/metrics") {
         65536
     } else if matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest") {
@@ -278,9 +281,12 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     if c.body.len() > limit {
         return oversized();
     }
+    let native = matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest");
+    let parse = (c.path == "report").then(|| monitoring::span("report.parse_body"));
+    let reading = (c.path == "report").then(|| monitoring::span("report.read_body"));
+    let gunzip = Instant::now();
     let expanded;
     let data = if c.gzip {
-        let native = matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest");
         expanded = match profiles::gunzip(&c.body, limit) {
             Ok(Some(data)) => data,
             Ok(None) => return oversized(),
@@ -291,12 +297,20 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             }
             Err((false, e)) => return Err(err(400, &e)),
         };
+        if native {
+            monitoring::request_attr("ingest.body.decoded_bytes", &expanded.len().to_string());
+            monitoring::request_attr(
+                "ingest.body.gunzip_ms",
+                &gunzip.elapsed().as_millis().to_string(),
+            );
+        }
         &expanded
     } else {
         &c.body
     };
+    drop(reading);
     if matches!(c.path.as_str(), "report" | "recordings") {
-        return native::ingest(app, c.ip, id, data, c.path == "recordings", *enabled);
+        return native::ingest(app, c.ip, id, data, c.path == "recordings", *enabled, parse);
     }
     if matches!(
         c.path.as_str(),
@@ -321,6 +335,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             .map(|s| s.spans.len())
             .sum();
         let decoded = started.elapsed();
+        let _failing = monitoring::error_context("error inserting OTEL spans");
         let answer = spans::export(app, id, batch, c.protobuf, *enabled, *client)
             .map(|answer| plain(answer, c.protobuf))
             .map_err(retry)?;
@@ -343,7 +358,10 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         } else {
             client_logs::Outcome::default()
         };
-        logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
+        {
+            let _failing = monitoring::error_context("error inserting OTEL log records");
+            logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
+        }
         monitoring::ingest_batch(
             "logs",
             "log_records",
@@ -359,14 +377,27 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         return Ok(plain(outcome.response(c.protobuf), c.protobuf));
     } else if *client {
         let batch = decode(data, c)?;
-        app.client_metrics
-            .guard()
-            .ingest(id, c.ip, &c.country, batch);
+        let mut pipeline = app.client_metrics.guard();
+        let before = pipeline.observed;
+        pipeline.ingest(id, c.ip, &c.country, batch);
+        let accepted = pipeline.observed - before;
+        drop(pipeline);
+        monitoring::ingest_batch(
+            "metrics",
+            "metric_histograms",
+            started.elapsed(),
+            Duration::ZERO,
+            accepted as usize,
+            data.len(),
+        );
     } else {
         let batch: ExportMetricsServiceRequest = decode(data, c)?;
         let rows = metric_points(&batch);
         let decoded = started.elapsed();
-        metrics(app, id, batch).map_err(retry)?;
+        {
+            let _failing = monitoring::error_context("error inserting OTEL metric points");
+            metrics(app, id, batch).map_err(retry)?;
+        }
         monitoring::ingest_batch(
             "metrics",
             "metric_points",

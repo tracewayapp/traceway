@@ -46,6 +46,36 @@ fn transient_exception(code: Option<i32>, message: &str) -> bool {
     })
 }
 
+// clickhouse-go words a server exception as "code: <n>, message: <message>", the message
+// without the HTTP interface's "DB::Exception: " and its "(NAME) (version ...)" tail.
+fn go_exception(raw: &str) -> String {
+    let raw = raw.trim();
+    let Some((code, rest)) = raw
+        .strip_prefix("Code: ")
+        .and_then(|r| r.split_once(". "))
+        .filter(|(c, _)| c.parse::<i64>().is_ok())
+    else {
+        return raw.to_owned();
+    };
+    let rest = rest.strip_prefix("DB::Exception: ").unwrap_or(rest);
+    let rest = match rest.rfind(" (version ") {
+        Some(i) if rest.ends_with(')') => &rest[..i],
+        _ => rest,
+    };
+    let rest = match rest.rfind(". (") {
+        Some(i)
+            if rest.ends_with(')')
+                && rest[i + 3..rest.len() - 1]
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b == b'_') =>
+        {
+            &rest[..i]
+        }
+        _ => rest,
+    };
+    format!("code: {code}, message: {rest}")
+}
+
 fn unavailable(e: impl std::fmt::Display) -> Error {
     failure(format!("{TRANSIENT}: {e}"))
 }
@@ -243,15 +273,15 @@ impl Store {
                 .get("x-clickhouse-exception-code")
                 .and_then(|v| v.to_str().ok())
                 .map(String::from);
-            let msg = response.text().map_err(unavailable)?;
-            let msg = msg.chars().take(400).collect::<String>();
-            return Err(
-                if transient_exception(exception_code(header.as_deref(), &msg), &msg) {
-                    unavailable(msg)
-                } else {
-                    failure(msg)
-                },
-            );
+            let raw = response.text().map_err(unavailable)?;
+            let code = exception_code(header.as_deref(), &raw);
+            let transient = transient_exception(code, &raw);
+            let msg = go_exception(&raw).chars().take(400).collect::<String>();
+            return Err(if transient {
+                unavailable(msg)
+            } else {
+                failure(msg)
+            });
         }
         Ok(response.bytes().map_err(unavailable)?.to_vec())
     }
@@ -488,6 +518,17 @@ fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exceptions_read_like_clickhouse_go() {
+        assert_eq!(
+            go_exception(
+                "Code: 60. DB::Exception: Unknown table expression identifier 'x' in scope SELECT (a). (UNKNOWN_TABLE) (version 24.8.1.1 (official build))\n"
+            ),
+            "code: 60, message: Unknown table expression identifier 'x' in scope SELECT (a)"
+        );
+        assert_eq!(go_exception("not an exception"), "not an exception");
+    }
 
     #[test]
     fn typed_parameters() {

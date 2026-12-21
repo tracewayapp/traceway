@@ -242,29 +242,44 @@ pub fn home(app: &App, p: &str) -> Result {
     let to = Utc::now();
     let from = to - chrono::Duration::days(1);
     let body=json!({"fromDate":from,"toDate":to,"pagination":{"page":1,"pageSize":10},"orderBy":"last_seen","searchType":"issues"}).to_string();
-    let mut recent =
-        issues::list(app, "exception-stack-traces", body.as_bytes(), p, false)?["data"].take();
+    monitoring::request_attr("project_id", p);
+    let failing = monitoring::error_context("error loading recent issues");
+    let mut recent = monitoring::spanned("loading recent issues", &[], || {
+        issues::list(app, "exception-stack-traces", body.as_bytes(), p, false)
+    })?["data"]
+        .take();
     for item in recent.as_array_mut().into_iter().flatten() {
         item.as_object_mut().unwrap().shift_remove("hourlyTrend");
     }
-    let mut endpoints = groups::grouped(app, false, body.as_bytes(), p)?["data"].take();
+    drop(failing);
+    let _failing = monitoring::error_context("error loading worst endpoints");
+    let mut endpoints = monitoring::spanned("loading worst endpoints", &[], || {
+        groups::grouped(app, false, body.as_bytes(), p, false)
+    })?["data"]
+        .take();
     for item in endpoints.as_array_mut().into_iter().flatten() {
         item["hasRoot"] = json!(false);
         item["hasNonRoot"] = json!(false)
     }
     let mut has_data = recent.as_array().is_some_and(|r| !r.is_empty()) || !endpoints.is_null();
     if !has_data {
+        let _checking = monitoring::span("checking project data");
         let created=app.db()?.query_row("SELECT o.created_at FROM organizations o JOIN projects p ON p.organization_id=o.id WHERE p.id=?",[p],|r|r.get::<_,String>(0))?;
         has_data = date(&display_date(created))? <= to - chrono::Duration::hours(72);
         if !has_data {
             let db = app.store()?;
-            for table in ["endpoints_v2", "exceptions_v2"] {
+            for (table, name) in [
+                ("endpoints_v2", "dashboard.count_endpoints"),
+                ("exceptions_v2", "dashboard.count_exceptions"),
+            ] {
+                let _counting = monitoring::span(name);
                 let mut stmt=db.prepare(&format!("SELECT 1 FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? LIMIT 1"))?;
-                if stmt
+                let found = stmt
                     .query(bind![p, stamp(to - chrono::Duration::hours(72)), stamp(to)])?
                     .next()?
-                    .is_some()
-                {
+                    .is_some();
+                monitoring::attr("dashboard.found", &found.to_string());
+                if found {
                     has_data = true;
                     break;
                 }
@@ -474,12 +489,13 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
     )?;
     if c.path == "stats" {
         let mut result = json!({});
-        for (i, key) in [
-            (0, "requests"),
-            (1, "exceptions"),
-            (5, "memoryUsage"),
-            (4, "cpuUsage"),
+        for (i, key, span) in [
+            (0, "requests", "loading requests stats"),
+            (1, "exceptions", "loading exceptions stats"),
+            (5, "memoryUsage", "loading ram usage"),
+            (4, "cpuUsage", "loading cpu usage"),
         ] {
+            let _loading = monitoring::span(span);
             let (a, b) = (current.values[i].get(), prev.values[i].get());
             result[key] = json!({"current":a,"previous":b,"percentChange":change(a,b)});
         }
@@ -493,6 +509,21 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
         _ => 0..11,
     } {
         let (id, name, unit, _, warning, critical) = METRICS[i];
+        let _loading = monitoring::span(
+            [
+                "loading requests trend",
+                "loading exceptions trend",
+                "loading avg response time",
+                "loading error rate",
+                "loading cpu usage",
+                "loading memory usage",
+                "loading total memory",
+                "loading go routines",
+                "loading heap objects",
+                "loading gc cycles",
+                "loading gc pause",
+            ][i],
+        );
         let mut servers = vec![];
         let mut points = Points::new();
         let mut last = Average::default();
@@ -598,10 +629,17 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     if c.method == "GET" {
         let now = Utc::now();
         for (p, name, dashboard) in projects {
-            match servers(app, &p, &name, dashboard, now) {
+            let loaded =
+                monitoring::spanned(&format!("org overview servers: project {p}"), &[], || {
+                    servers(app, &p, &name, dashboard, now)
+                });
+            match loaded {
                 Ok(rows) => data.extend(rows),
                 Err(e) => {
-                    monitoring::capture_error("Server overview failed", &e.1);
+                    monitoring::capture_error(
+                        &format!("failed to load server metrics for project {p}"),
+                        &e.1,
+                    );
                     partial = true
                 }
             }
@@ -636,7 +674,10 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     let body = req.to_string();
     let mut total = 0;
     for (p, name, _) in projects {
-        match issues::list(app, "exception-stack-traces", body.as_bytes(), &p, true) {
+        let listed = monitoring::spanned(&format!("org overview issues: project {p}"), &[], || {
+            issues::list(app, "exception-stack-traces", body.as_bytes(), &p, true)
+        });
+        match listed {
             Ok(mut result) => {
                 total += result["pagination"]["total"].as_u64().unwrap_or_default() as usize;
                 let rows = result["data"].as_array_mut().map(std::mem::take);
@@ -647,7 +688,10 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                 }
             }
             Err(e) if e.0 < 500 => return Err(e),
-            Err(_) => partial = true,
+            Err(e) => {
+                monitoring::capture_error(&format!("failed to load issues for project {p}"), &e.1);
+                partial = true
+            }
         }
     }
     let order = field(&req, "orderBy");
@@ -669,11 +713,53 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         };
         cmp.then_with(|| field(a, "exceptionHash").cmp(field(b, "exceptionHash")))
     });
+    let mut data: Vec<Value> = data.into_iter().skip(offset).take(page.page_size).collect();
+    // Go reads the trends of the page's issues only, a project at a time.
+    let mut projects = BTreeMap::<String, Vec<String>>::new();
+    for item in &data {
+        projects
+            .entry(field(item, "projectId").into())
+            .or_default()
+            .push(field(item, "exceptionHash").into());
+    }
+    for (p, hashes) in projects {
+        let read = monitoring::spanned(
+            &format!("org overview issue trends: project {p}"),
+            &[],
+            || {
+                let hashes: Vec<&str> = hashes.iter().map(String::as_str).collect();
+                issues::hourly(&*app.store()?, &p, &hashes)
+            },
+        );
+        match read {
+            Ok(trends) => {
+                for item in data.iter_mut().filter(|i| field(i, "projectId") == p) {
+                    if let Some(points) = trends.get(field(item, "exceptionHash")) {
+                        // Go's row embeds the group, whose hourlyTrend comes before the project.
+                        let row = item.as_object_mut().unwrap();
+                        let project = row.shift_remove("projectId");
+                        let name = row.shift_remove("projectName");
+                        row.insert("hourlyTrend".into(), json!(points));
+                        row.extend(
+                            [("projectId".into(), project), ("projectName".into(), name)]
+                                .into_iter()
+                                .filter_map(|(k, v)| Some((k, v?))),
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                monitoring::capture_error(
+                    &format!("failed to load issue trends for project {p}"),
+                    &e.1,
+                );
+                partial = true
+            }
+        }
+    }
     let mut pagination = page.response(total);
     pagination["totalPages"] = json!(total.div_ceil(page.page_size).min(1000 / page.page_size));
-    Ok(
-        json!({"data":data.into_iter().skip(offset).take(page.page_size).collect::<Vec<_>>(),"pagination":pagination,"partial":partial}),
-    )
+    Ok(json!({"data":data,"pagination":pagination,"partial":partial}))
 }
 const HOST_FIELDS: [(&str, &str); 9] = [
     ("hostName", "host.name"),

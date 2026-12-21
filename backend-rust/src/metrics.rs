@@ -143,6 +143,7 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
             ));
         }
         if matches!(item.r#type.as_str(), "promql" | "logql" | "traceql") {
+            let _span = monitoring::span(&format!("query {}", item.r#type));
             let options = query::Widget {
                 from: q.from.timestamp_millis(),
                 to: q.to.timestamp_millis(),
@@ -176,6 +177,22 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
         if item.name.is_empty() {
             return Err(validation("every query needs a metric name"));
         }
+        let mut name = format!(
+            "query metric: {} agg={}",
+            item.name,
+            if item.aggregation.is_empty() {
+                "avg"
+            } else {
+                &item.aggregation
+            }
+        );
+        if !item.group_by.is_empty() {
+            name += &format!(" group={}", item.group_by);
+        }
+        if !filters.is_empty() {
+            name += &format!(" filters={}", filters.len());
+        }
+        let _span = monitoring::span(&name);
         let (kind, mut unit) = meta.get(&item.name).cloned().unwrap_or_default();
         if kind == "histogram" {
             results.push(histogram::query(
@@ -338,6 +355,22 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
     };
     let meta = registry(app, id)?;
     let db = app.store()?;
+    let _failing = monitoring::error_context(if tags {
+        "failed to discover tag values"
+    } else if instances {
+        "failed to discover instances"
+    } else {
+        "failed to discover metrics"
+    });
+    let discovering = monitoring::span(&if tags {
+        format!("discover tag values: {name}.{key}")
+    } else if instances {
+        "discover instances".into()
+    } else if c.path == "metrics/discover/org" {
+        format!("discover metrics: project {id}")
+    } else {
+        "discover metrics".into()
+    });
     let mut names: BTreeMap<String, (bool, Vec<String>)> = BTreeMap::new();
     let mut values = BTreeSet::new();
     // ClickHouse lists a point metric's keys in groupUniqArrayArray's order, as Go reads them.
@@ -393,6 +426,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
             }
         }
     }
+    drop(discovering);
     if instances {
         return Ok(json!({"instances":values}));
     }

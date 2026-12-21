@@ -242,8 +242,15 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     {
         return Err(total());
     }
+    let reading = (!native)
+        .then(|| monitoring::start_span("reading source map upload"))
+        .flatten();
     let (body, cut) = read_upload(body).await;
-    let form = match (form::parse(&content_type, &body), cut) {
+    let parsed = form::parse(&content_type, &body);
+    if let Some(span) = reading {
+        span.end();
+    }
+    let form = match (parsed, cut) {
         (Err(form::Fail::TooLarge), _) => {
             return Err(validation(
                 "Too many files in one request; split the upload into smaller batches",
@@ -272,6 +279,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     if files.is_empty() {
         return Err(err(400, "No files uploaded"));
     }
+    let count = files.len().to_string();
     let files: Vec<(String, Vec<u8>)> = if native {
         files
     } else {
@@ -291,6 +299,20 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     };
     crate::blocking(move || {
         let _permit=permit;
+        // Go's spans of a source map upload (the native symbol upload has none).
+        let _storing = (!native).then(|| {
+            let span = monitoring::span("storing source map upload");
+            monitoring::attr("upload.file_count", &count);
+            monitoring::attr("upload.store_concurrency", "8");
+            span
+        });
+        let store = |name: &str, path: &Path, bytes: &[u8]| -> Result<()> {
+            monitoring::spanned(name, &[("upload.bytes", &bytes.len().to_string())], || {
+                storage::write(path, bytes).map_err(internal)
+            })?;
+            monitoring::spanned("sourcemap.invalidate_cache", &[], || invalidate(path));
+            Ok(())
+        };
         let mut uploaded = 0;
         for (file, bytes) in files {
             if native {
@@ -312,14 +334,16 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
                 continue;
             }
             uploaded+=1;
-            write(&base.join(&file), &bytes)?;
-            if let Some(id) = debug_id(&file, &bytes) {
+            monitoring::spanned("sourcemap.read_file", &[("upload.bytes", &bytes.len().to_string())], || ());
+            store("sourcemap.write_file", &base.join(&file), &bytes)?;
+            if let Some(id) = monitoring::spanned("sourcemap.extract_debug_id", &[], || debug_id(&file, &bytes)) {
                 let suffix = if file.ends_with(".map") {
                     "js.map"
                 } else {
                     "js"
                 };
-                write(
+                store(
+                    "sourcemap.write_debug_id_alias",
                     &base.join("by-debug-id").join(format!("{id}.{suffix}")),
                     &bytes,
                 )?;

@@ -118,6 +118,8 @@ fn storage_error(e: impl std::fmt::Display, transient: &[&str]) -> Error {
 }
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
+        #[cfg(not(feature = "pgch"))]
+        let e = monitoring::sql::failure_text(&e);
         storage_error(
             e,
             &[
@@ -1238,7 +1240,7 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
             monitoring::ingest_outcome(&route, res.status().as_u16(), started.elapsed());
         }
         if let Some(s) = span {
-            r.record(s, &res);
+            res = r.record(s, res);
         }
     }
     let status = res.status();

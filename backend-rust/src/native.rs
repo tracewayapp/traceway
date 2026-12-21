@@ -410,30 +410,118 @@ fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8], go_type: &str)
         return Err(refusal(data, go_type));
     }
     crate::go_json::reader(data)
-        .and_then(|mut decoder| Option::<T>::deserialize(&mut decoder))
+        .and_then(|mut decoder| Option::<T>::deserialize(crate::fold::Fold(&mut decoder)))
         .map(Option::unwrap_or_default)
-        .map_err(|_| refusal(data, go_type))
+        .or_else(|_| match refusal(data, go_type) {
+            // Go reads it, as with keys that fold to one field: the last of them wins.
+            Error(400, ref m, _) if m == "Invalid request body" => decode::<Option<T>>(data)
+                .map(Option::unwrap_or_default)
+                .map_err(|_| invalid()),
+            e => Err(e),
+        })
 }
+use gobind::Go::{self, Dict, Duration, Flag, Float, Int, Int32, Raw, Text, Time};
+const EXCEPTION: gobind::Fields = &[
+    ("traceId", Text),
+    ("isTask", Flag),
+    ("stackTrace", Text),
+    ("recordedAt", Time),
+    ("attributes", Dict),
+    ("isMessage", Flag),
+    ("sessionRecordingId", Text),
+    ("sessionId", Text),
+    ("debugIds", Dict),
+];
+const METRIC: gobind::Fields = &[
+    ("name", Text),
+    ("value", Float),
+    ("recordedAt", Time),
+    ("tags", Dict),
+];
+const SPAN: gobind::Fields = &[
+    ("parentSpanId", Text),
+    ("attributes", Dict),
+    ("id", Text),
+    ("name", Text),
+    ("startTime", Time),
+    ("duration", Duration),
+];
+const TRACE: gobind::Fields = &[
+    ("id", Text),
+    ("endpoint", Text),
+    ("duration", Duration),
+    ("recordedAt", Time),
+    ("statusCode", Int),
+    ("bodySize", Int),
+    ("clientIP", Text),
+    ("attributes", Dict),
+    ("spans", Go::Rows("*clientmodels.ClientSpan", SPAN)),
+    ("isTask", Flag),
+];
+const SEGMENT: gobind::Fields = &[
+    ("exceptionId", Text),
+    ("sessionId", Text),
+    ("segmentIndex", Int32),
+    ("events", Raw),
+    ("logs", Raw),
+    ("actions", Raw),
+    ("startedAt", Time),
+    ("endedAt", Time),
+];
+const SESSION: gobind::Fields = &[
+    ("id", Text),
+    ("startedAt", Time),
+    ("endedAt", Time),
+    ("clientIP", Text),
+    ("attributes", Dict),
+];
+const FRAME: gobind::Fields = &[
+    (
+        "stackTraces",
+        Go::Rows("*clientmodels.ClientExceptionStackTrace", EXCEPTION),
+    ),
+    (
+        "metrics",
+        Go::Rows("*clientmodels.ClientMetricRecord", METRIC),
+    ),
+    ("traces", Go::Rows("*clientmodels.ClientTrace", TRACE)),
+    (
+        "sessionRecordings",
+        Go::Rows("*clientmodels.ClientSessionRecording", SEGMENT),
+    ),
+    ("sessions", Go::Rows("*clientmodels.ClientSession", SESSION)),
+];
+/// Go's ReportRequest and RecordingsRequest, for the decoder's typed errors.
+const REPORT: gobind::Fields = &[
+    (
+        "collectionFrames",
+        Go::Rows("*clientmodels.CollectionFrame", FRAME),
+    ),
+    ("appVersion", Text),
+    ("serverName", Text),
+    ("proguardUuid", Text),
+];
+const RECORDINGS: gobind::Fields = &[
+    ("debugIds", Dict),
+    (
+        "segments",
+        Go::Rows("*clientmodels.ClientSessionRecording", SEGMENT),
+    ),
+];
 /// Go's answer for a report that does not decode: the decoder's syntax error, a timestamp's
 /// parse error, then `CollectionFrame.Validate`.
 fn refusal(data: &[u8], go_type: &str) -> Error {
     if let Some(message) = gobind::syntax(data) {
         return err(400, &message);
     }
-    let kind = match data.trim_ascii_start().first() {
-        Some(b'[') => "array",
-        Some(b'"') => "string",
-        Some(b't' | b'f') => "bool",
-        Some(b'-' | b'0'..=b'9') => "number",
-        _ => "",
+    let fields = if go_type == "RecordingsRequest" {
+        RECORDINGS
+    } else {
+        REPORT
     };
-    if !kind.is_empty() {
-        return err(
-            400,
-            &format!(
-                "json: cannot unmarshal {kind} into Go value of type clientcontrollers.{go_type}"
-            ),
-        );
+    let top = format!("clientcontrollers.{go_type}");
+    if let Err(e) = gobind::bind_as(data, go_type, go_type, &top, fields) {
+        return e;
     }
     let Ok(v) = decode::<Value>(data) else {
         return invalid();

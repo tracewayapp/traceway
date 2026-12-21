@@ -22,7 +22,9 @@ pub fn row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let n = |k: &str| r.get::<_, i64>(k);
     let f = |k: &str| r.get::<_, f64>(k);
-    let attrs = r.get::<_, Value>("attributes")?;
+    let attrs = r
+        .get::<_, crate::go_json::Column>("attributes")
+        .map(|c| c.0)?;
     let mut result = json!({"id":s("id")?,"projectId":s("project_id")?,
  "recordedAt":display_date(s("recorded_at")?),"duration":n("duration")?,"statusCode":n("status_code")?,
  "model":s("model")?,"responseModel":s("response_model")?,"provider":s("provider")?,"operation":s("operation")?,

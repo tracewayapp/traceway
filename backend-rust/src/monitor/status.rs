@@ -34,7 +34,7 @@ fn page(r: &Row) -> rusqlite::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     Ok(
         json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"slug":s("slug")?,
- "name":s("name")?,"isPublic":r.get::<_,bool>("is_public")?,"checkIds":r.get::<_,Value>("check_ids")?,
+ "name":s("name")?,"isPublic":r.get::<_,bool>("is_public")?,"checkIds":r.get::<_, crate::go_json::Column>("check_ids").map(|c| c.0)?,
  "description":s("description")?,"logoKey":s("logo_key")?,"customDomain":s("custom_domain")?,
  "createdAt":display_date(s("created_at")?),"updatedAt":display_date(s("updated_at")?)}),
     )
@@ -293,6 +293,20 @@ fn timeline(db: &Connection, key: i64) -> Result<Vec<Value>> {
         .query_map([key], update)?
         .collect::<rusqlite::Result<_>>()?)
 }
+use gobind::Go::Text;
+const MANUAL: gobind::Fields = &[
+    ("title", Text),
+    ("startedAt", Text),
+    ("resolvedAt", Text),
+    ("message", Text),
+];
+const EDIT: gobind::Fields = &[("title", Text), ("startedAt", Text), ("resolvedAt", Text)];
+const UPDATE: gobind::Fields = &[("status", Text), ("message", Text)];
+/// The body once Go's binder accepts it into its request struct, as read before any lookup.
+fn bound(body: &[u8], name: &str, fields: gobind::Fields) -> Result {
+    gobind::bind(body, name, fields).map_err(|_| invalid())?;
+    parse(body)
+}
 fn post(db: &Connection, key: i64, user: i64, req: &Value, status: &str, t: &str) -> Result {
     if !matches!(
         status,
@@ -440,7 +454,7 @@ fn manage(
                 _ => None,
             };
             let opened: Value = match (m, rest) {
-                ("POST", ["incidents"]) => parse(&c.body)?,
+                ("POST", ["incidents"]) => bound(&c.body, "manualIncidentRequest", MANUAL)?,
                 _ => Value::Null,
             };
             #[cfg(feature = "pgch")]
@@ -483,7 +497,8 @@ fn manage(
         }
         (m, ["incidents", key, rest @ ..]) => {
             let req: Value = match (m, rest) {
-                ("PUT", []) | ("POST", ["updates"]) => parse(&c.body)?,
+                ("PUT", []) => bound(&c.body, "editIncidentRequest", EDIT)?,
+                ("POST", ["updates"]) => bound(&c.body, "postIncidentUpdateRequest", UPDATE)?,
                 _ => Value::Null,
             };
             let update = match (m, rest) {

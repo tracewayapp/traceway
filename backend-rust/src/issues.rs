@@ -486,7 +486,7 @@ fn occurrence(r: &telemetry::Row) -> telemetry::Result<Value> {
         "traceId":r.get::<_,String>("trace_id")?, "spanId":r.get::<_,String>("span_id")?,
         "traceType":r.get::<_,String>("trace_type")?, "exceptionHash":r.get::<_,String>("exception_hash")?,
         "stackTrace":r.get::<_,String>("stack_trace")?, "recordedAt":display_date(r.get("recorded_at")?),
-        "attributes":r.get::<_,Value>("attributes")?, "appVersion":r.get::<_,String>("app_version")?,
+        "attributes":r.get::<_, crate::go_json::Column>("attributes").map(|c| c.0)?, "appVersion":r.get::<_,String>("app_version")?,
         "serverName":r.get::<_,String>("server_name")?, "isMessage":r.get::<_,bool>("is_message")?
     });
     if let Some(session) = r.get::<_, Option<String>>("session_id")? {

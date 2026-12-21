@@ -166,7 +166,7 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
         let start = if release { to - Delta::days(7) } else { from };
         let mut rows = stmt.query(telemetry::params![r.project, name, stamp(start), stamp(to)])?;
         while let Some(row) = rows.next()? {
-            let tags: Value = row.get(1)?;
+            let tags: Value = row.get::<_, crate::go_json::Column>(1)?.0;
             if cfg["tags"]
                 .as_object()
                 .is_some_and(|o| o.iter().any(|(k, v)| tags[k] != *v))

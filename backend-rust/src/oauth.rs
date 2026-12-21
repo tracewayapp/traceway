@@ -151,7 +151,12 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
         .query_row(
             "SELECT name,redirect_uris FROM oauth_clients WHERE id=?",
             [client],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Value>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
+                ))
+            },
         )
         .optional()?
         .ok_or_else(|| {

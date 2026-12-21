@@ -28,7 +28,10 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
             if e.is_eof() {
                 return Err(e);
             }
-            let mut doc: Value = crate::go_json::from_slice(data).map_err(|_| e)?;
+            // protojson skips a number past the f64 range in a field it does not know.
+            let finite = crate::gobind::finite(data);
+            let mut doc: Value =
+                crate::go_json::from_slice(finite.as_deref().unwrap_or(data)).map_err(|_| e)?;
             enum_numbers(&mut doc);
             serde_json::from_value(doc)
         })

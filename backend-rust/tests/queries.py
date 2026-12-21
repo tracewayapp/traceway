@@ -36,6 +36,53 @@ class Queries(unittest.TestCase):
                 "queries":[dict(type=self.kind, query=query)]}
         return self.c.call("POST", "metrics/query", body, scoped=True)["results"][0]["series"]
 
+    def test_unwrap_conversions(self):
+        """unwrap reads numbers as strconv.ParseFloat (hexadecimal included), bytes as go-humanize and
+        durations as time.ParseDuration then Prometheus' units, and a refusal names the parser's error."""
+        self.kind = "logql"
+        values = ["0x1p4", "0x10", "1.5KiB", "2,048 kb", "5 XB", "1d", "1h30m", "-1.5s", "90"]
+        rows = [dict(timeUnixNano=str((AT - 60 + i) * 10**9), severityNumber=9,
+                     body=dict(stringValue=f'v="{v}" i={i}')) for i, v in enumerate(values)]
+        self.c.call("POST", "otel/v1/logs", dict(resourceLogs=[dict(
+            resource=dict(attributes=[dict(key="service.name", value=dict(stringValue="u"))]),
+            scopeLogs=[dict(scope=dict(name="s"), logRecords=rows)])]), token=self.c.ingest)
+        for value, conversion, expected in [
+            ("0x1p4", "", "16"), ("1.5KiB", "bytes", "1536"), ("2,048 kb", "bytes", "2048000"),
+            ("1d", "duration", "86400"), ("1h30m", "duration", "5400"), ("-1.5s", "duration", "-1.5"),
+            ("0x10", "", 'strconv.ParseFloat: parsing "0x10": invalid syntax'),
+            ("5 XB", "bytes", "unhandled size name: xb"),
+            ("90", "duration", 'not a valid duration string: "90"'),
+            ("0x1p4", "duration", 'unknown unit "x" in duration "0x1p4"')]:
+            unwrap = f"{conversion}(v)" if conversion else "v"
+            q = f'sum_over_time({{service_name="u"}} | logfmt | i="{values.index(value)}" | unwrap {unwrap} [1h])'
+            if expected[0].isdigit() or expected[0] == "-":
+                self.assertEqual(self.api("query", q)["result"][0]["value"][1], expected, value)
+            else:
+                body = self.c.call("GET", f"loki/{self.c.project}/loki/api/v1/query?" + urlencode(
+                    dict(query=q, time=AT + 2)), status=400)
+                self.assertIn(f"'SampleExtractionErr' ({expected})", body.decode(), value)
+
+    def test_format_query(self):
+        """format_query prints as Prometheus' Pretty: normalized, over 100 characters split over lines."""
+        self.kind = "promql"
+        long = "sum(rate(" + "a" * 60 + "[5m])) / sum(rate(" + "b" * 60 + "[5m]))"
+        for query, printed in [
+            ("temp[0.0001]", "temp[0s]"),
+            ("rate(temp[0.0001] smoothed)", "rate(temp[0s] smoothed)"),
+            ("vector(Inf)", "vector(+Inf)"),
+            ("temp offset nan", "temp offset --106751d23h47m16s854ms"),
+            ("sum without (a,b) (temp)", "sum without (a, b) (temp)"),
+            ("temp + ignoring(b) group_left(c) temp", "temp + ignoring (b) group_left (c) temp"),
+            ("temp @ 1700000000", "temp @ 1700000000.000"),
+            ("+temp", "+temp"), ("-(+temp)", "-(+temp)"), ("+5m", "5m"), (" offset -1m", "offset - 1m"),
+            ("temp > -1h30m", "temp > -1h30m"), ('count_values("\\xff", temp)', 'count_values("\\xff", temp)'),
+            ('temp{a="\\xff"}', 'temp{a="\\xff"}'),
+            ("histogram_quantile(0.9,sum by(route)(rate(latency[6m])))",
+             "histogram_quantile(0.9, sum by (route) (rate(latency[6m])))"),
+            (long, "  sum(rate(" + "a" * 60 + "[5m]))\n/\n  sum(rate(" + "b" * 60 + "[5m]))"),
+        ]:
+            self.assertEqual(self.api("format_query", query), printed, query)
+
     def test_promql(self):
         self.kind = "promql"
         labels = dict(__name__="temp", room="A", server_name="orders")

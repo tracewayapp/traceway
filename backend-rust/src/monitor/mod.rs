@@ -104,7 +104,7 @@ fn row(r: &Row, base: &str) -> rusqlite::Result<Value> {
     let date = |k: &str| r.get::<_, Option<String>>(k).map(|d| d.map(display_date));
     let n = |k: &str| r.get::<_, i64>(k);
     let enabled = r.get::<_, bool>("enabled")?;
-    let config = r.get::<_, Value>("config")?;
+    let config = r.get::<_, crate::go_json::Column>("config").map(|c| c.0)?;
     let created_by = || r.get::<_, Option<i64>>("created_by");
     Ok(match base {
         CHECKS => {
@@ -775,7 +775,7 @@ fn range(input: &Value, history: bool) -> Result<(String, String)> {
     let bound = |key: &str, fallback: DateTime<Utc>| match input.get(key) {
         None | Some(Value::Null) => Ok(stamp(fallback)),
         Some(Value::String(s)) if s.is_empty() => Ok(stamp(fallback)),
-        Some(Value::String(s)) => date(s).map(stamp).map_err(|_| {
+        Some(Value::String(s)) => gobind::time(s).map(stamp).map_err(|_| {
             err(
                 400,
                 &format!("Invalid {key}{}", if history { " format" } else { "" }),
@@ -795,6 +795,24 @@ fn range(input: &Value, history: bool) -> Result<(String, String)> {
 }
 
 fn aggregates(app: &App, c: &Call, project: &str, id: i64) -> Result {
+    use gobind::Go::{Int, Text};
+    let bound = match id {
+        0 => gobind::bind(
+            &c.body,
+            "checkOverviewRequest",
+            &[("fromDate", Text), ("toDate", Text)],
+        ),
+        _ => gobind::bind(
+            &c.body,
+            "checkSeriesRequest",
+            &[
+                ("fromDate", Text),
+                ("toDate", Text),
+                ("intervalMinutes", Int),
+            ],
+        ),
+    };
+    bound.map_err(|_| invalid())?;
     let input: Value = parse(&c.body)?;
     aggregate_range(app, &input, project, id)
 }

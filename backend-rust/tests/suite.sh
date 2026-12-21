@@ -18,8 +18,8 @@ if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
         RUNNER="$runner/traceway-runner" python3 tests/browser.py Browser.test_remote
     done
 fi
-python3 tests/channels.py
-python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queries.test_promql_infos Queries.test_logql Queries.test_logql_pipelines Queries.test_loki_drilldown
+CLI="$release/traceway" python3 tests/channels.py
+python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queries.test_promql_infos Queries.test_logql Queries.test_logql_pipelines Queries.test_loki_drilldown Queries.test_format_query Queries.test_unwrap_conversions
 python3 tests/issues.py
 python3 tests/archive.py
 python3 tests/tokens.py

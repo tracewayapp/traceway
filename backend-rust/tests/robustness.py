@@ -180,39 +180,9 @@ class Server:
             writer.join(5)
 
 
-# Differences that belong to the handlers, not to robustness: the request, Go's status, this
-# server's. They are reported and do not fail the suite while they answer exactly this way.
-INCIDENT = ["PUT /api/organizations/:organizationId/incidents/:incidentId",
-            "POST /api/organizations/:organizationId/status-pages/:id/incidents",
-            "POST /api/organizations/:organizationId/incidents/:incidentId/updates"]
-SYNTHETIC = ["POST /api/synthetics/overview", "POST /api/synthetics/checks/:id/series"]
-KNOWN = {
-    # Go binds the body before it looks the incident up.
-    **{(label, route): (400, 404) for route in INCIDENT for label in
-       ("array", "deep", "number", "field title", "field startedAt", "field resolvedAt", "field message",
-        "field status")},
-    # Go binds the range body; these handlers ignore what they cannot read.
-    **{(label, route): (400, 200) for route in SYNTHETIC for label in
-       ("array", "deep", "number", "field fromDate", "field toDate", "field intervalMinutes")},
-    ("field targetPercent", "POST /api/slos"): (400, 422),
-    ("field targetPercent", "PUT /api/slos/:id"): (400, 404),
-    ("field expectedUpdatedAt", "POST /api/post-mortems"): (400, 422),
-    ("field expectedUpdatedAt", "PUT /api/post-mortems/:id"): (400, 409),
-    ("null", "POST /api/dashboards"): (422, 400),
-    ("array", "POST /api/dashboards"): (400, 422),
-    ("array", "POST /api/dashboards/:id/embed-token"): (400, 201),
-    ("form", "POST /api/dashboards/:id/embed-token"): (400, 413),
-    ("field definition", "PUT /api/dashboards/:id"): (422, 200),
-    ("duplicate", "POST /api/dashboard-templates/:key/install"): (404, 400),
-    # Go's decoder stops at the depth limit before the 256 KB body limit.
-    ("deeper", "POST /api/metrics/query"): (400, 413),
-    ("deeper", "POST /api/metrics/exemplars"): (400, 413),
-    # protojson skips a number past the f64 range in a field it does not know.
-    **{(f"field {name}", "POST /api/otel/v1development/profiles"): (200, 400)
-       for name in ("config", "name", "pagination", "projectId")},
-    ("query 9223372036854775808", "GET /api/post-mortems"): (200, 400),
-    ("query 9223372036854775808", "GET /api/organizations/:organizationId/agent-activity"): (200, 400),
-}
+# Differences that belong to the handlers: (label prefix, "METHOD route") -> (Go's status,
+# this server's). Reported and not failed while they answer exactly this way; empty when none.
+KNOWN = {}
 
 INGEST = {"/api/report", "/api/recordings", "/api/profiles/ingest", "/api/otel/v1/traces", "/api/otel/v1/metrics",
           "/api/otel/v1/logs", "/api/otel/v1development/profiles", "/api/otel/v1/opamp"}

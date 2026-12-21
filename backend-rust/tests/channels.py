@@ -4,11 +4,15 @@ from email.parser import BytesParser
 from http.server import HTTPServer
 from queue import Queue
 from socketserver import TCPServer, StreamRequestHandler
+import json
+import os
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
 
-from server import fresh, iso, PAGE
+from server import REGISTRATION, fresh, iso, PAGE
 from monitors import Endpoint
 
 
@@ -67,6 +71,25 @@ class Channels(unittest.TestCase):
             ("github",dict(token="fake",owner="lab",repo="repo")),
             ("pushover",dict(appToken="fake",userKey="lab",priority=2,retry=30,expire=60))]:
             self.assertEqual(self.create(kind,config)["config"],config)
+
+    def test_deep_config(self):
+        """A config nests as deep as Go reads JSON, stored and read back by the API and the CLI."""
+        for n in (300, 5000):
+            body = '{"name":"d%d","channelType":"webhook","config":{"url":"%s","extra":%s}}' % (
+                n, self.url, "[" * n + "]" * n)
+            self.c.call("POST", "notification-channels", body.encode(), scoped=True, status=201)
+        listed = self.c.call("GET", "notification-channels", scoped=True)
+        self.assertEqual(json.dumps(listed).count("["), 5300 + 1)
+        if cli := os.getenv("CLI"):
+            env = dict(PATH=os.environ["PATH"], HOME=self.enterContext(tempfile.TemporaryDirectory()),
+                       TRACEWAY_TOKEN=self.c.token, TRACEWAY_URL=f"http://127.0.0.1:{self.c.conn.port}")
+            subprocess.run([cli, "login", "--url", env["TRACEWAY_URL"], "--username", REGISTRATION["email"],
+                            "--password-stdin"], input=REGISTRATION["password"] + "\n", check=True, env=env,
+                           text=True, capture_output=True)
+            out = subprocess.run([cli, "channels", "list", "--project", self.c.project, "--output", "json"],
+                                 env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.count("["), 5300 + 1)
 
     def raw(self, path, kind, config, status):
         body = ('{"name":"n","%s":"%s","config":%s}' % ("channelType" if path.startswith("notification") else "methodType", kind, config)).encode()

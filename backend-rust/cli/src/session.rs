@@ -431,14 +431,14 @@ pub(super) fn send_method(
         let login = path == "login" || path.starts_with("auth/device/");
         return Err(classify(status, &text, login));
     }
-    let data = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    let data = gojson::value(text.as_bytes()).unwrap_or(Value::Null);
     if data.is_null() {
         return Err(fail(7, "server_error", "invalid JSON response"));
     }
     Ok(data)
 }
 pub(super) fn classify(status: u16, text: &str, login: bool) -> Failure {
-    let detail = serde_json::from_str::<Value>(text).unwrap_or_default()["error"]
+    let detail = gojson::value(text.as_bytes()).unwrap_or_default()["error"]
         .as_str()
         .unwrap_or_default()
         .to_owned();

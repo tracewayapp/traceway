@@ -253,6 +253,15 @@ pub(super) fn lex_number(s: &str) -> Res<(Token, usize)> {
 }
 
 /// time.ParseDuration without a sign, in nanoseconds.
+/// Go's time.ParseDuration, sign included, in nanoseconds.
+pub(in crate::query) fn go_time_duration(s: &str) -> Option<i64> {
+    match s.as_bytes().first() {
+        Some(b'-') => parse_go_duration(&s[1..]).map(|ns| -ns),
+        Some(b'+') => parse_go_duration(&s[1..]),
+        _ => parse_go_duration(s),
+    }
+}
+
 fn parse_go_duration(s: &str) -> Option<i64> {
     const LIMIT: u64 = 1 << 63;
     if s == "0" {

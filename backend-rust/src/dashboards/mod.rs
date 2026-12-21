@@ -42,7 +42,8 @@ fn definition(raw: Value) -> Result<Definition> {
     let mut def: Definition = if raw.is_null() {
         Definition::default()
     } else {
-        serde_json::from_value(raw).map_err(|_| validation("Invalid dashboard definition JSON."))?
+        crate::go_json::from_value(raw)
+            .map_err(|_| validation("Invalid dashboard definition JSON."))?
     };
     def.clean(true)?;
     Ok(def)
@@ -561,7 +562,13 @@ pub fn handle(
             );
         }
         ("POST", ["dashboard-templates", key, "install"]) => {
-            let req = parse::<Input>(&c.body)?;
+            #[derive(Default, Deserialize)]
+            #[serde(default, rename_all = "camelCase")]
+            struct Install {
+                organization_id: Option<i64>,
+                project_ids: Option<Vec<Uuid>>,
+            }
+            let req = parse::<Install>(&c.body)?;
             if !db
                 .prepare("SELECT 1 FROM dashboard_templates WHERE key=?")?
                 .exists([key])?
@@ -582,7 +589,7 @@ pub fn handle(
             ["dashboards"] | ["dashboards", "import", "grafana"] | ["dashboards", "import"],
         ) => {
             let raw: Value = parse(&c.body)?;
-            let req: Input = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+            let req: Input = crate::go_json::from_value(raw.clone()).map_err(|_| invalid())?;
             let docs = match parts {
                 ["dashboards", "import"] => {
                     if raw.get("data").is_none() {

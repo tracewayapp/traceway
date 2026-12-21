@@ -286,15 +286,14 @@ impl<'de> de::Deserializer<'de> for Go {
         };
         let mut found: Vec<(String, Value)> = Vec::with_capacity(map.len());
         for (key, value) in map {
-            let key = match fields.iter().find(|f| **f == key) {
-                Some(_) => key,
-                None => fields
-                    .iter()
-                    .find(|f| f.eq_ignore_ascii_case(&key))
-                    .map_or(key, |f| f.to_string()),
-            };
+            let field = fields
+                .iter()
+                .find(|f| **f == key)
+                .or_else(|| fields.iter().find(|f| f.eq_ignore_ascii_case(&key)));
+            let key = field.map_or(key, |f| f.to_string());
             found.retain(|(k, _)| *k != key);
-            if !value.is_null() {
+            // An unknown member stays, null or not, for a struct that refuses unknown fields.
+            if !value.is_null() || field.is_none() {
                 found.push((key, value));
             }
         }
@@ -334,6 +333,33 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for NoSeq<V> {
     }
 }
 
+/// A JSON column read as deep as Go's `json.Unmarshal` reads; the database crates' own `Value`
+/// readers stop at serde's 128 levels.
+pub struct Column(pub Value);
+impl rusqlite::types::FromSql for Column {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        use rusqlite::types::{FromSqlError, ValueRef};
+        match value {
+            ValueRef::Text(b) | ValueRef::Blob(b) => {
+                from_slice(b).map(Column).map_err(FromSqlError::other)
+            }
+            other => <Value as rusqlite::types::FromSql>::column_result(other).map(Column),
+        }
+    }
+}
+#[cfg(feature = "duckdb")]
+impl duckdb::types::FromSql for Column {
+    fn column_result(value: duckdb::types::ValueRef<'_>) -> duckdb::types::FromSqlResult<Self> {
+        use duckdb::types::{FromSqlError, ValueRef};
+        match value {
+            ValueRef::Text(b) | ValueRef::Blob(b) => from_slice(b)
+                .map(Column)
+                .map_err(|e| FromSqlError::Other(Box::new(e))),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::encode;
@@ -368,6 +394,14 @@ mod tests {
             super::from_value::<Value>(json!({"a": null})).unwrap(),
             json!({"a": null})
         );
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Strict {
+            a: Option<i64>,
+        }
+        assert!(super::from_value::<Strict>(json!({"A": null})).is_ok());
+        assert!(super::from_value::<Strict>(json!({"b": null})).is_err());
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
     while let Some(r) = rows.next()? {
         records.push((
             date(&display_date(r.get(0)?))?,
-            r.get::<_, Value>(1)?,
+            r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
             r.get::<_, i64>(2)?,
             r.get::<_, String>(3)?,
         ))
@@ -53,7 +53,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
     let mut rows = stmt.query(telemetry::params![p, stamp(a), stamp(b), id])?;
     while let Some(r) = rows.next()? {
         let at = date(&display_date(r.get(0)?))?;
-        let fields: Value = r.get(1)?;
+        let fields: Value = r.get::<_, crate::go_json::Column>(1)?.0;
         let value = |k| attr(&fields, k);
         let method = match value("http.request.method") {
             "" => r.get::<_, String>(4)?,

@@ -7,6 +7,7 @@ mod engine;
 mod loki;
 mod modifiers;
 pub(crate) mod params;
+mod pretty;
 mod promql;
 mod trace;
 pub use loki::validate_widget as validate_logql_widget;
@@ -284,12 +285,7 @@ fn format_query(query: &str) -> Result {
         400 => parameter("query", e.1),
         _ => e,
     })?;
-    let text = if query.contains("anchored") || query.contains("smoothed") {
-        query.trim().to_owned()
-    } else {
-        expr.to_string()
-    };
-    answer(json!(text), vec![])
+    answer(json!(pretty::format(&expr, query)), vec![])
 }
 
 fn metadata(app: &App, project: &str, form: &params::Form) -> Result {

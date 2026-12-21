@@ -69,7 +69,12 @@ pub fn trigger(
         .query_row(
             "SELECT organization_id,definition FROM escalation_policies WHERE id=?",
             [policy],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Value>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
+                ))
+            },
         )
         .optional()?
     else {
@@ -97,7 +102,7 @@ pub fn trigger(
 
 pub fn test_page(tx: &Connection, project: &str, channel: &Value) -> Result<()> {
     let policy = number(&channel["config"], "policyId");
-    let (org,definition)=tx.query_row("SELECT e.organization_id,e.definition FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?",params![project,policy],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Value>(1)?))).optional()?.ok_or(validation("An escalation policy is required."))?;
+    let (org,definition)=tx.query_row("SELECT e.organization_id,e.definition FROM escalation_policies e JOIN projects p ON p.organization_id=e.organization_id WHERE p.id=? AND e.id=?",params![project,policy],|r|Ok((r.get::<_,i64>(0)?,r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?))).optional()?.ok_or(validation("An escalation policy is required."))?;
     let urgency = urgency(text(&definition, "urgency"), "info");
     let subject = format!("Test page from channel {:?}", text(channel, "name"));
     let key = format!("test|channel:{}", number(channel, "id"));
@@ -193,7 +198,7 @@ fn claim(app: &App, id: i64) -> Result<bool> {
             "team"=>{for user in tx.prepare("SELECT user_id FROM team_members m JOIN teams t ON t.id=m.team_id WHERE t.organization_id=? AND t.id=?")?.query_map([org,id],|r|r.get::<_,i64>(0))?{recipients.insert(user?);}}
             "schedule"=>{if let Some(user)=schedules::active(&tx,org,id,time)?{recipients.insert(user);}}
             "channel"=>{
-                let channel=tx.query_row("SELECT c.channel_type,c.config,c.name FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=? AND c.channel_type<>'escalation'",[org,id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Value>(1)?,r.get::<_,String>(2)?))).optional()?;
+                let channel=tx.query_row("SELECT c.channel_type,c.config,c.name FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=? AND c.channel_type<>'escalation'",[org,id],|r|Ok((r.get::<_,String>(0)?,r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,r.get::<_,String>(2)?))).optional()?;
                 if let Some((kind,cfg,name))=channel{dispatch.queue(None,&format!("Channel: {name}"),"channel",&kind,&cfg,0)?}
             }
             _=>{}

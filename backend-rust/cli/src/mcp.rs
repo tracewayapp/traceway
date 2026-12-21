@@ -408,7 +408,7 @@ impl Server {
                 reply_error(&id.to_string(), code, &message, data)
             }
         };
-        serde_json::from_str(&line).ok()
+        crate::gojson::value(line.as_bytes()).ok()
     }
     /// One message of the stdio stream, checked and answered the way the Go SDK's stdio
     /// transport and server session do. An `Err` ends the session.
@@ -1259,7 +1259,10 @@ pub(super) fn stdio(write: bool, args: &Args) -> Result<()> {
             return Err(fatal("invalid trailing data at the end of stream".into()));
         }
         for line in server.serve(&raw).map_err(fatal)? {
-            writeln!(out, "{line}").map_err(io_error)?;
+            // One write per answer, newline included, as Go's transport writes it: a reader that
+            // stops at the closing bracket must not see the line without its newline.
+            out.write_all(format!("{line}\n").as_bytes())
+                .map_err(io_error)?;
             out.flush().map_err(io_error)?;
         }
     }

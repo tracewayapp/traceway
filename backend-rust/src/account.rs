@@ -54,7 +54,7 @@ pub fn projects(db: &Connection, user: i64, url: &str) -> Result<Vec<Value>> {
     let rows=stmt.query_map([user],|r|{
         let role=effective(r.get("membership")?,r.get("override_role")?);
         let text=|col:&str|r.get::<_,String>(col);
-        let list=|col:&str|r.get::<_,Value>(col);
+        let list=|col:&str|r.get::<_, crate::go_json::Column>(col).map(|c| c.0);
         let readonly=role=="readonly";
         let mut row=json!({"id":text("id")?,"name":text("name")?,
             "token":if readonly{"read-only-hidden-token".into()}else{text("token")?},"framework":text("framework")?,

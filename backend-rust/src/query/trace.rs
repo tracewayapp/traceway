@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 
 pub use ast::*;
 pub use eval::{Bound, Selected};
+pub(in crate::query) use lex::go_time_duration;
 pub use metrics::{Label, Metrics, MetricsRequest, MetricsResult};
 pub use parse::parse;
 pub use plan::*;

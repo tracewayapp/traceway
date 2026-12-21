@@ -90,6 +90,34 @@ fn spans_follow_gos_task_request_and_panic_rules() {
         record_error("task panicked");
     });
     respond(panicking, 500, None, false);
+    // A handler panicking on a blocking thread, as a request runs it: Go's 500 with no body from
+    // the recovery, and the hook's one exception on the request span.
+    let handler = request(RequestInfo {
+        name: "GET /api/z".into(),
+        method: "GET",
+        route: "/api/z",
+        path: "/api/z",
+        traceparent: None,
+        host: "example.com",
+        peer: "127.0.0.1:5000".parse().unwrap(),
+        client: "127.0.0.1".parse().unwrap(),
+        user_agent: "",
+        version: "1.1",
+        statements: true,
+    })
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let response = runtime.block_on(crate::recovered(scoped(Some(handler.clone()), async {
+        crate::blocking(|| -> axum::response::Response { panic!("handler failed") })
+            .await
+            .unwrap()
+    })));
+    assert_eq!(response.status(), 500);
+    assert_eq!(http_body::Body::size_hint(response.body()).exact(), Some(0));
+    respond(handler, 500, Some(0), false);
 
     let all = spans();
     let named = |n: &str| all.iter().filter(|s| s.name == n).collect::<Vec<_>>();
@@ -159,6 +187,16 @@ fn spans_follow_gos_task_request_and_panic_rules() {
         Some(&Any::StringValue("kaboom".into()))
     );
     assert_eq!(panicked[0].status.as_ref().unwrap().message, "");
+    let handler = named("GET /api/z");
+    assert_eq!((handler.len(), handler[0].events.len()), (1, 1));
+    assert_eq!(
+        attr(handler[0], "exception.message"),
+        Some(&Any::StringValue("handler failed".into()))
+    );
+    assert_eq!(
+        attr(handler[0], "http.response.status_code"),
+        Some(&Any::IntValue(500))
+    );
 }
 
 #[test]

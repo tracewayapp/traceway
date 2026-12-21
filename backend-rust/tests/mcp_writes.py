@@ -112,7 +112,9 @@ class Writes(unittest.TestCase):
                 for field in ("status","updated","created","hashes","archivedIssue","queued","success","enabled",
                               "title","contentMd","tags","verified","name","offsetMs","endpoint","scope",
                               "slug","isPublic","checkIds","description","customDomain"):
-                    self.assertEqual(go[k].get(field),rust[k].get(field),field)
+                    # An objective's status is the SLO worker's, which may have run between the two calls.
+                    if not (field=="status" and k.endswith("_slo")):
+                        self.assertEqual(go[k].get(field),rust[k].get(field),field)
 
 
 if __name__=="__main__":

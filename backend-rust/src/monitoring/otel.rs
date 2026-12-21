@@ -521,6 +521,7 @@ struct Active {
     task_root: bool,
     idle: AtomicBool,
     failed: AtomicBool,
+    panicked: AtomicBool,
     root: Option<Ctx>,
     errors: Mutex<Vec<(String, String)>>,
 }
@@ -619,6 +620,7 @@ impl Ctx {
             task_root: false,
             idle: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            panicked: AtomicBool::new(false),
             root: parent.and_then(|p| {
                 p.0.root
                     .clone()
@@ -899,7 +901,9 @@ pub fn respond(ctx: Ctx, status: u16, body_size: Option<u64>, stream: bool) {
     if stream {
         ctx.set(boolean("traceway.is_stream", true));
     }
-    let errors = if status >= 500 {
+    // A recovered panic is the request's error already, as in Go's recordRequestOutcome.
+    let panicked = ctx.0.panicked.load(Ordering::Relaxed);
+    let errors = if status >= 500 && !panicked {
         ctx.0
             .errors
             .lock()
@@ -1175,6 +1179,7 @@ pub fn install_panic_hook() {
         match current() {
             Some(ctx) => {
                 let request = ctx.is_request() || ctx.0.root.as_ref().is_some_and(Ctx::is_request);
+                ctx.0.panicked.store(true, Ordering::Relaxed);
                 ctx.exception(attrs, &message);
                 if request {
                     log(&format!(

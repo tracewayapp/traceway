@@ -71,6 +71,25 @@ fn spans_follow_gos_task_request_and_panic_rules() {
     .unwrap();
     within(Some(ctx.clone()), || record_error("disk full"));
     respond(ctx, 500, Some(12), false);
+    let panicking = request(RequestInfo {
+        name: "POST /api/y".into(),
+        method: "POST",
+        route: "/api/y",
+        path: "/api/y",
+        traceparent: None,
+        host: "example.com",
+        peer: "127.0.0.1:5000".parse().unwrap(),
+        client: "127.0.0.1".parse().unwrap(),
+        user_agent: "",
+        version: "1.1",
+        statements: true,
+    })
+    .unwrap();
+    within(Some(panicking.clone()), || {
+        let _ = std::panic::catch_unwind(|| panic!("kaboom"));
+        record_error("task panicked");
+    });
+    respond(panicking, 500, None, false);
 
     let all = spans();
     let named = |n: &str| all.iter().filter(|s| s.name == n).collect::<Vec<_>>();
@@ -133,6 +152,13 @@ fn spans_follow_gos_task_request_and_panic_rules() {
         attr(req[0], "exception.message"),
         Some(&Any::StringValue("disk full".into()))
     );
+    let panicked = named("POST /api/y");
+    assert_eq!(panicked[0].events.len(), 1);
+    assert_eq!(
+        attr(panicked[0], "exception.message"),
+        Some(&Any::StringValue("kaboom".into()))
+    );
+    assert_eq!(panicked[0].status.as_ref().unwrap().message, "");
 }
 
 #[test]

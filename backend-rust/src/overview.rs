@@ -498,12 +498,29 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         }
         return Ok(json!({"servers":data,"partial":partial,"refreshedAt":now}));
     }
-    let mut req: Value = parse(&c.body)?;
+    use monitor::paging::{instant, string, zero};
+    let input: Value = serde_json::from_slice(&c.body).map_err(|_| invalid())?;
+    if !(input.is_object() || input.is_null()) {
+        return Err(invalid());
+    }
+    let from = instant(&input, "fromDate")?.unwrap_or_else(zero);
+    let to = instant(&input, "toDate")?.unwrap_or_else(zero);
+    let mut req = json!({"fromDate":stamp(from),"toDate":stamp(to)});
+    for key in ["orderBy", "search", "searchType"] {
+        req[key] = json!(string(&input, key)?);
+    }
     let page: groups::Page =
-        serde_json::from_value(req["pagination"].clone()).map_err(|_| invalid())?;
+        serde_json::from_value(input["pagination"].clone()).map_err(|_| invalid())?;
     let offset = page.offset()?;
-    if offset + page.page_size > 1000 {
-        return Err(validation("Page is too deep. Narrow the search."));
+    if to < from {
+        return Err(validation(
+            "The end of the range must not be before its start",
+        ));
+    }
+    if page.page > 1000 / page.page_size {
+        return Err(validation(
+            "Only the first 1000 issues can be paged; narrow the time range or search",
+        ));
     }
     req["pagination"] = json!({"page":1,"pageSize":offset+page.page_size});
     let body = req.to_string();

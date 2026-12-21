@@ -169,7 +169,7 @@ impl Body {
 fn id(s: &str, message: &str) -> Result<i64> {
     s.parse().map_err(|_| err(400, message))
 }
-fn string<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+pub(crate) fn string<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     match &v[k] {
         Value::Null => Ok(""),
         Value::String(s) => Ok(s),
@@ -221,11 +221,11 @@ fn uuids(v: &Value, k: &str) -> Result<Option<Vec<String>>> {
         .map(Some)
 }
 /// Go's zero time, which a missing or null timestamp binds to.
-fn zero() -> DateTime<Utc> {
+pub(crate) fn zero() -> DateTime<Utc> {
     DateTime::from_timestamp(-62_135_596_800, 0).unwrap()
 }
 /// A timestamp as Go's time.Time reads it from JSON: RFC 3339 only.
-fn instant(v: &Value, k: &str) -> Result<Option<DateTime<Utc>>> {
+pub(crate) fn instant(v: &Value, k: &str) -> Result<Option<DateTime<Utc>>> {
     match &v[k] {
         Value::Null => Ok(None),
         Value::String(s) if s.as_bytes().get(10) == Some(&b'T') && !s.ends_with('z') => {

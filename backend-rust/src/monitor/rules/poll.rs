@@ -139,13 +139,18 @@ fn slo_alert(app: &App, r: &Rule) -> Result<()> {
     msg["Email"]["Alert"] = alert;
     r.fire(app, msg)
 }
+/// Go's t.Add(-time.Duration(minutes) * time.Minute): the product wraps around in int64
+/// nanoseconds, so an absurd window is some other window within 292 years, never an error.
+pub(crate) fn ago(t: DateTime<Utc>, minutes: i64) -> DateTime<Utc> {
+    t + Delta::nanoseconds(minutes.wrapping_neg().wrapping_mul(60_000_000_000))
+}
 // The endpoints page over the evaluated window, plus a minute for rows still being written.
 fn endpoints_url(now: DateTime<Utc>, minutes: i64) -> String {
     let minutes = if minutes <= 0 { 15 } else { minutes };
     let at = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
     format!(
         "/endpoints?from={}&to={}",
-        at(now - Delta::minutes(minutes)),
+        at(ago(now, minutes)),
         at(now + Delta::minutes(1))
     )
 }
@@ -165,14 +170,9 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
     };
     let lookback = positive(cfg, "lookbackMinutes", default);
     let now = Utc::now();
-    let from = now
-        .checked_sub_signed(Delta::try_minutes(lookback).ok_or_else(invalid)?)
-        .ok_or_else(invalid)?;
+    let from = ago(now, lookback);
     let p = &r.project;
-    let window = |n| {
-        now.checked_sub_signed(Delta::try_minutes(n).ok_or_else(invalid)?)
-            .ok_or_else(invalid)
-    };
+    let window = |n| Ok::<_, Error>(ago(now, n));
     let span = phrase(lookback);
     let endpoint = text(cfg, "endpoint");
     let task = text(cfg, "taskName");
@@ -236,12 +236,7 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
         "throughput_drop" => {
             let baseline = positive(cfg, "baselineWindowMinutes", 60);
             let n = count("endpoints_v2", from, now, "")?;
-            let prior = count(
-                "endpoints_v2",
-                window(lookback.saturating_add(baseline))?,
-                from,
-                "",
-            )?;
+            let prior = count("endpoints_v2", ago(from, baseline), from, "")?;
             let expected = prior as f64 * lookback as f64 / baseline as f64;
             let drop = (1. - n as f64 / expected) * 100.;
             if prior == 0 || drop < value(cfg, "dropPercent") {

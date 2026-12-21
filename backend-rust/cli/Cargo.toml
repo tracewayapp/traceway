@@ -9,7 +9,6 @@ flate2 = "1"
 clap = {version = "4", features = ["derive"]}
 reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"]}
 tempfile = "3"
-serde_yaml = "0.9"
 humantime = "2"
 chrono = { version = "0.4", features = ["serde"] }
 serde_json = { version = "1", features = ["preserve_order"] }

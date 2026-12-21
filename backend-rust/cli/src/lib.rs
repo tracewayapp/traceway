@@ -3,6 +3,7 @@ mod documents;
 mod gojson;
 mod gotime;
 mod gotypes;
+mod goyaml;
 mod issues;
 pub mod mcp;
 mod operations;
@@ -753,10 +754,7 @@ fn render<const WRITE: bool>(mut result: Value, args: &Args) {
         result = gotypes::sorted_all(result);
     }
     match mode {
-        "yaml" => print!(
-            "{}",
-            serde_yaml::to_string(&gotypes::yaml_sorted(result)).unwrap()
-        ),
+        "yaml" => print!("{}", goyaml::to_string(&gotypes::yaml_sorted(result))),
         "table" if result["data"]["resultType"] == "streams" => {
             let mut lines = vec![];
             for group in result["data"]["result"].as_array().into_iter().flatten() {

@@ -44,7 +44,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
                 match run_next(&app, &app.executor.owner, &harness) {
                     Ok(true) => continue,
                     Ok(false) => {}
-                    Err(e) => eprintln!("browser check failed: {e:?}"),
+                    Err(e) => monitoring::capture_error("browser check failed", &e.1),
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -125,7 +125,7 @@ pub async fn handle(
         ON CONFLICT(name) DO UPDATE SET last_seen_at=excluded.last_seen_at,version=COALESCE(NULLIF(excluded.version,''),synthetic_runners.version)",params![runner,version,now()])?;
         Ok(())
     }).await.map_err(internal)?{
-        eprintln!("runner registration failed: {e:?}");
+        monitoring::capture_error("failed to register runner", &e.1);
     }
     if path == "runners/poll" {
         if !remote() {
@@ -182,7 +182,7 @@ struct Report {
 }
 fn save(key: String, bytes: &[u8]) {
     if let Err(e) = storage::write(key, bytes) {
-        eprintln!("failed to save browser artifact: {e}");
+        monitoring::capture(format!("failed to store runner artifact: {e}"));
     }
 }
 pub fn artifact(project: &str, c: &Call) -> Result<Response> {

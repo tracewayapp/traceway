@@ -53,7 +53,7 @@ impl Progress {
                         continue;
                     }
                     if let Err(e) = write(&app, &batch) {
-                        eprintln!("capture progress failed: {e:?}");
+                        monitoring::capture_error("capture progress failed", &e.1);
                         continue;
                     }
                     if recent.len() + batch.len() > 65536 {

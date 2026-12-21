@@ -974,11 +974,10 @@ impl Task {
         let recorded = ctx.0.errors.lock().ok().and_then(|mut e| e.pop());
         let (message, frames) = recorded.unwrap_or_else(|| {
             let text = format!("{e:?}");
-            (
+            describe(
                 text.strip_prefix('"')
                     .and_then(|t| t.strip_suffix('"'))
-                    .map_or(text.clone(), str::to_owned),
-                frames(&Backtrace::force_capture()),
+                    .unwrap_or(&text),
             )
         });
         ctx.exception(exception_attrs(PLAIN_ERROR, &message, &frames), &message);
@@ -1088,6 +1087,13 @@ pub fn frames(bt: &Backtrace) -> String {
         let (Some(_), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next()) else {
             continue;
         };
+        // std prints a path under the working directory relative to it.
+        let file = match file.strip_prefix("./") {
+            Some(rest) => std::env::current_dir()
+                .map(|d| d.join(rest).to_string_lossy().into_owned())
+                .unwrap_or_else(|_| file.to_owned()),
+            None => file.to_owned(),
+        };
         let Some(relative) = file.strip_prefix(source) else {
             continue;
         };
@@ -1096,10 +1102,13 @@ pub fn frames(bt: &Backtrace) -> String {
             .strip_prefix("traceway_rust::")
             .unwrap_or(&function);
         let base = function.rsplit("::").next().unwrap_or(function);
-        if relative.starts_with("monitoring/") || PLUMBING.contains(&base) {
+        let plumbing = ["otel.rs", "mod.rs", "sql.rs", "runtime.rs"]
+            .iter()
+            .any(|f| relative.strip_prefix("monitoring/") == Some(f));
+        if plumbing || PLUMBING.contains(&base) {
             continue;
         }
-        out.push_str(&format!("{function}()\n    {file}:{line}\n"));
+        out.push_str(&format!("{base}()\n    {file}:{line}\n"));
     }
     out
 }
@@ -1110,12 +1119,42 @@ pub fn record_error(message: &str) {
     if !enabled() {
         return;
     }
+    let entry = (message.to_owned(), frames(&Backtrace::force_capture()));
+    LAST_ERROR.with(|l| l.replace(Some(entry.clone())));
     if let Some(ctx) = current() {
         let target = ctx.0.root.clone().unwrap_or(ctx);
-        let entry = (message.to_owned(), frames(&Backtrace::force_capture()));
         if let Ok(mut errors) = target.0.errors.lock() {
             errors.push(entry);
         }
+    }
+}
+thread_local! {
+    static LAST_ERROR: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+/// The text and frames of an error answered without text (internal() keeps its cause here).
+pub fn describe(text: &str) -> (String, String) {
+    if text.is_empty()
+        && let Some(last) = LAST_ERROR.with(|l| l.borrow().clone())
+    {
+        return last;
+    }
+    (text.to_owned(), frames(&Backtrace::force_capture()))
+}
+/// CaptureExceptionContext of a failed call: `context: <cause>`, with the frames of the cause.
+pub fn capture_error(context: &str, text: &str) {
+    if !enabled() {
+        return;
+    }
+    let (cause, frames) = describe(text);
+    let message = if context.is_empty() {
+        cause
+    } else {
+        format!("{context}: {cause}")
+    };
+    let attrs = exception_attrs(PLAIN_ERROR, &message, &frames);
+    match current() {
+        Some(ctx) => ctx.exception(attrs, &message),
+        None => standalone(attrs, &message),
     }
 }
 /// Go's CaptureException: a root `exception` span with the frames of the caller.
@@ -1243,3 +1282,7 @@ pub fn log_local(msg: &str) {
 pub fn fatal(msg: &str) {
     emit((21, "FATAL"), msg, &[]);
 }
+
+#[cfg(test)]
+#[path = "otel_tests.rs"]
+mod tests;

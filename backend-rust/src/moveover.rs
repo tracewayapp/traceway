@@ -1280,8 +1280,8 @@ pub fn start(app: &Arc<App>) {
         #[cfg(feature = "pgch")]
         remote::repair::start(app);
         #[cfg(not(feature = "pgch"))]
-        eprintln!(
-            "metric rollup repair: METRIC_ROLLUP_REPAIR only applies to ClickHouse telemetry, nothing to do"
+        monitoring::log(
+            "metric rollup repair: METRIC_ROLLUP_REPAIR only applies to ClickHouse telemetry, nothing to do",
         );
     }
     if !env::var("V2_MOVE_OVER")
@@ -1311,6 +1311,7 @@ pub fn start(app: &Arc<App>) {
             let current = oldest_for_run(oldest, retention_days(), Utc::now());
             if let Err(e) = run(&app, current, count, PAGE) {
                 log(&format!("stopped, retrying in 1h0m0s: {e:#}"));
+                monitoring::capture(format!("V2 move-over stopped: {e:#}"));
             }
             drop(app);
             std::thread::sleep(INTERVAL);

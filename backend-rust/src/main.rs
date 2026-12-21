@@ -192,17 +192,17 @@ fn get<'a>(q: &'a Query, key: &str) -> &'a str {
     q.get(key).map(String::as_str).unwrap_or_default()
 }
 #[cfg(not(feature = "pgch"))]
-fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
+fn connect(path: &str, telemetry: bool) -> anyhow::Result<Connection> {
     monitoring::sql::before_open();
-    let mut db = Connection::open(path)?;
+    let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+        .filter(|v| *v > 0)
+        .and_then(|v| v.checked_mul(1024))
+        .unwrap_or(512 * 1024);
     if telemetry {
-        let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
-            .ok()
-            .and_then(|v| v.parse::<i32>().ok())
-            .filter(|v| *v > 0)
-            .and_then(|v| v.checked_mul(1024))
-            .unwrap_or(512 * 1024);
         db.pragma_update(None, "cache_size", -cache_kib)?;
         db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA synchronous=NORMAL;
             PRAGMA temp_store=MEMORY; PRAGMA mmap_size=1073741824; PRAGMA wal_autocheckpoint=50000;")?;
@@ -211,6 +211,23 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
     }
     db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT (datetime('now')))")?;
+    monitoring::sql::hook(&db, telemetry);
+    monitoring::log(&if telemetry {
+        format!(
+            "SQLite telemetry database opened at {path} (page cache: {} MB per connection, up to 1 connections)",
+            cache_kib / 1024
+        )
+    } else {
+        format!("SQLite database opened at {path}")
+    });
+    Ok(db)
+}
+#[cfg(not(feature = "pgch"))]
+fn migrate(
+    db: &mut rusqlite::Connection,
+    dir: &str,
+    migrations: &[(&str, &str)],
+) -> anyhow::Result<()> {
     for (name, sql) in migrations {
         if db
             .prepare_cached("SELECT 1 FROM schema_migrations WHERE version=?")?
@@ -218,14 +235,19 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
         {
             continue;
         }
+        monitoring::log(&format!("migrations: applying {dir}/{name}"));
+        let started = Instant::now();
         let tx = db.transaction()?;
         tx.execute_batch(sql)
             .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
         tx.commit()?;
+        monitoring::log(&format!(
+            "migrations: applied {dir}/{name} in {}",
+            monitoring::go_millis(started.elapsed())
+        ));
     }
-    monitoring::sql::hook(&db, telemetry);
-    Ok(db)
+    Ok(())
 }
 
 struct App {
@@ -326,7 +348,7 @@ impl Call {
         if self.audit
             && let Err(e) = auth::audit(app, self, status)
         {
-            eprintln!("failed to record agent write: {e:?}");
+            monitoring::capture_error("failed to record agent write", &e.1);
         }
     }
 
@@ -1266,12 +1288,12 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
     let mut listeners = vec![];
     for value in ports.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Ok(port) = value.parse::<u16>() else {
-            eprintln!("WARNING: invalid port {value}");
+            monitoring::log(&format!("WARNING: not listening on :{value}: invalid port"));
             continue;
         };
         match listen(port) {
             Ok(listener) => listeners.push(listener),
-            Err(e) => eprintln!("WARNING: not listening on :{port}: {e}"),
+            Err(e) => monitoring::log(&format!("WARNING: not listening on :{port}: {e}")),
         }
     }
     anyhow::ensure!(
@@ -1294,9 +1316,14 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
     #[cfg(feature = "pgch")]
     let (main_db, telemetry_db) = monitoring::blocking(remote::open).await??;
     #[cfg(not(feature = "pgch"))]
-    let main_db = connect(&path, false, SQLITE)?;
+    let mut main_db = connect(&path, false)?;
     #[cfg(not(feature = "pgch"))]
-    let telemetry_db = telemetry::open(&path)?;
+    let mut telemetry_db = telemetry::open_store(&path)?;
+    #[cfg(not(feature = "pgch"))]
+    {
+        migrate(&mut main_db, "sqlite", SQLITE)?;
+        telemetry::migrate(&mut telemetry_db)?;
+    }
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
     let (recordings, uploads) = recordings::Queue::new();
@@ -1343,12 +1370,17 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
     start_progress(&app);
-    recordings::start(&app, uploads);
-    client_metrics::start(&app);
-    retention::start(&app);
-    moveover::start(&app);
+    monitoring::log(if env::var("SMTP_ENABLED").as_deref() == Ok("true") {
+        "Email service initialized with SMTP"
+    } else {
+        "Email service initialized in log-only mode (SMTP disabled)"
+    });
     monitor::start(&app);
     slo::start(&app, wakeups);
+    retention::start(&app);
+    moveover::start(&app);
+    recordings::start(&app, uploads);
+    client_metrics::start(&app);
     monitoring::start(&app);
     let weak = Arc::downgrade(&app);
     tokio::spawn(async move {
@@ -1369,6 +1401,11 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
         .with_state(app.clone());
     let mut servers = tokio::task::JoinSet::new();
     let (shutdown, stop) = tokio::sync::watch::channel(false);
+    for listener in listeners.iter().skip(1).chain(listeners.first()) {
+        if let Ok(addr) = listener.local_addr() {
+            monitoring::log(&format!("Starting server on {addr}"));
+        }
+    }
     for listener in listeners {
         let service = router
             .clone()
@@ -1414,7 +1451,7 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
     type Work = fn(&App);
     let drain: Work = |app| {
         if let Err(e) = client_metrics::flush(app) {
-            eprintln!("could not flush client metrics during shutdown: {e:?}")
+            monitoring::capture_error("client metrics flush failed", &e.1)
         }
     };
     let (done, finished) = std::sync::mpsc::channel::<()>();
@@ -1428,13 +1465,13 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
     #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
     let mut workers: Vec<Work> = vec![drain, |app| {
         if let Err(e) = app.executor.stop(app) {
-            eprintln!("monitor handoff failed: {e:?}")
+            monitoring::capture_error("monitor handoff failed", &e.1)
         }
     }];
     #[cfg(feature = "pgch")]
     workers.push(|app| {
         if let Err(e) = slo::shards::release(app) {
-            eprintln!("SLO handoff failed: {e:?}")
+            monitoring::capture_error("SLO handoff failed", &e.1)
         }
     });
     let mut pending = workers.len();

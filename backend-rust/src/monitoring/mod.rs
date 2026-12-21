@@ -11,9 +11,9 @@ use std::sync::{
 mod otel;
 pub mod sql;
 pub use otel::{
-    Ctx, Task, attr, blocking, capture, capture_ctx, count, current, enabled, fatal, flush, log,
-    log_fields, log_local, max, message, record_error, request_attr, scoped, span, stop, task,
-    within,
+    Ctx, Task, attr, blocking, capture, capture_ctx, capture_error, count, current, enabled, fatal,
+    flush, log, log_fields, log_local, max, message, record_error, request_attr, scoped, span,
+    stop, task, within,
 };
 
 pub fn metric(name: &str, value: f64) {
@@ -355,6 +355,25 @@ pub fn ingest_batch(
 }
 
 mod runtime;
+
+/// Go's time.Duration.Round(time.Millisecond).String().
+pub fn go_millis(d: Duration) -> String {
+    let ms = (d.as_nanos() + 500_000) / 1_000_000;
+    if ms == 0 {
+        return "0s".into();
+    }
+    if ms < 1000 {
+        return format!("{ms}ms");
+    }
+    let (h, m, rest) = (ms / 3_600_000, ms / 60_000 % 60, ms % 60_000);
+    let seconds = format!("{}.{:03}", rest / 1000, rest % 1000);
+    let seconds = seconds.trim_end_matches('0').trim_end_matches('.');
+    match (h, m) {
+        (0, 0) => format!("{seconds}s"),
+        (0, m) => format!("{m}m{seconds}s"),
+        (h, m) => format!("{h}h{m}m{seconds}s"),
+    }
+}
 
 fn delta(previous: &mut BTreeMap<&'static str, u64>, key: &'static str, current: u64) -> f64 {
     let before = previous.insert(key, current);
@@ -820,6 +839,22 @@ mod tests {
         assert!(delta(&mut totals, "x", 5).is_nan());
         assert_eq!(delta(&mut totals, "x", 8), 3.);
         assert_eq!(delta(&mut totals, "x", 2), 2.);
+    }
+
+    #[test]
+    fn durations_print_like_go() {
+        for (ms, text) in [
+            (0, "0s"),
+            (1, "1ms"),
+            (999, "999ms"),
+            (1500, "1.5s"),
+            (15_000, "15s"),
+            (61_250, "1m1.25s"),
+            (3_600_000, "1h0m0s"),
+            (86_400_000, "24h0m0s"),
+        ] {
+            assert_eq!(go_millis(Duration::from_millis(ms)), text);
+        }
     }
 
     #[test]

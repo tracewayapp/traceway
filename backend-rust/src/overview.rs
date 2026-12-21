@@ -524,7 +524,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             match servers(app, &p, &name, dashboard, now) {
                 Ok(rows) => data.extend(rows),
                 Err(e) => {
-                    eprintln!("Server overview failed: {e:?}");
+                    monitoring::capture_error("Server overview failed", &e.1);
                     partial = true
                 }
             }

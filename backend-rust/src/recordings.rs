@@ -14,7 +14,7 @@ pub struct Job {
 }
 pub struct Queue {
     jobs: Sender<Job>,
-    last_drop: Mutex<Option<Instant>>,
+    last_drop: Mutex<(Option<Instant>, u64)>,
     counters: Arc<Counters>,
 }
 #[derive(Default)]
@@ -41,7 +41,7 @@ impl Queue {
         (
             Self {
                 jobs,
-                last_drop: Mutex::new(None),
+                last_drop: Mutex::new((None, 0)),
                 counters: Arc::default(),
             },
             rx,
@@ -62,12 +62,19 @@ impl Queue {
         if full {
             self.counters.dropped.fetch_add(1, Relaxed);
         }
-        if full
-            && let Ok(mut last) = self.last_drop.lock()
-            && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
-        {
-            *last = Some(Instant::now());
-            internal("recording upload queue disabled or full, dropping segments");
+        if full && let Ok(mut last) = self.last_drop.lock() {
+            last.1 += 1;
+            if last
+                .0
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+            {
+                let report = std::mem::take(&mut last.1);
+                last.0 = Some(Instant::now());
+                monitoring::capture(format!(
+                    "session recording uploader dropped {report} segments due to full queue (cap={})",
+                    self.jobs.max_capacity()
+                ));
+            }
         }
     }
 }
@@ -75,8 +82,15 @@ impl Queue {
 pub fn start(app: &Arc<App>, rx: Receiver<Job>) {
     let workers = size("SESSION_RECORDING_UPLOAD_WORKERS", 0, 32);
     if workers == 0 {
+        monitoring::log(
+            "Session recording uploader disabled (SESSION_RECORDING_UPLOAD_WORKERS=0); segments will be dropped",
+        );
         return;
     }
+    monitoring::log(&format!(
+        "Started session recording uploader (workers={workers}, queue={})",
+        size("SESSION_RECORDING_UPLOAD_QUEUE_SIZE", 1, 2048)
+    ));
     let jobs = Arc::new(tokio::sync::Mutex::new(rx));
     let (done, uploads) = channel(BATCH);
     for _ in 0..workers {
@@ -87,8 +101,9 @@ pub fn start(app: &Arc<App>, rx: Receiver<Job>) {
             loop {
                 let next = jobs.lock().await.recv().await;
                 let Some(mut job) = next else { break };
+                let key = job.key.clone();
                 counters.in_flight.fetch_add(1, Relaxed);
-                let result = tokio::task::spawn_blocking(move || {
+                let result = monitoring::blocking(move || {
                     storage::write(&job.key, &std::mem::take(&mut job.body))?;
                     Ok::<_, anyhow::Error>(job)
                 })
@@ -103,12 +118,12 @@ pub fn start(app: &Arc<App>, rx: Receiver<Job>) {
                             break;
                         }
                     }
-                    Ok(Err(e)) => {
-                        internal(e);
-                    }
-                    Err(e) => {
-                        internal(e);
-                    }
+                    Ok(Err(e)) => monitoring::capture(format!(
+                        "failed to write session recording (key={key}): {e}"
+                    )),
+                    Err(e) => monitoring::capture(format!(
+                        "failed to write session recording (key={key}): {e}"
+                    )),
                 }
             }
         });
@@ -134,8 +149,19 @@ async fn batch(app: std::sync::Weak<App>, mut rows: Receiver<Job>) {
         }
         let Some(app) = app.upgrade() else { break };
         let pending = std::mem::take(&mut items);
-        if let Err(e) = tokio::task::spawn_blocking(move || insert(&app, pending)).await {
-            internal(e);
+        let n = pending.len();
+        let inserted = monitoring::blocking(move || {
+            if let Err(e) = insert(&app, pending) {
+                monitoring::capture_error(
+                    &format!("failed to insert batch of {n} session recording rows"),
+                    &e.1,
+                );
+            }
+        });
+        if let Err(e) = inserted.await {
+            monitoring::capture(format!(
+                "failed to insert batch of {n} session recording rows: {e}"
+            ));
         }
     }
 }

@@ -589,7 +589,7 @@ pub(super) fn finish(app: &App, outcome: Outcome<'_>) -> Result<bool> {
     wake();
     for item in history {
         if let Err(e) = item.record(app, project) {
-            eprintln!("Failed to record monitor notification history: {e:?}");
+            monitoring::capture_error("failed to record fired notification", &e.1);
         }
     }
     app.health
@@ -606,6 +606,19 @@ pub fn start(app: &Arc<App>) {
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|n| *n >= 5)
         .unwrap_or(15);
+    let mode = env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_default();
+    let mode = match mode.as_str() {
+        "embedded" | "remote" => mode.as_str(),
+        _ => "off",
+    };
+    let sandbox = match env::var("SYNTHETICS_BROWSER_SANDBOX").as_deref() {
+        Ok("bwrap") if mode == "embedded" => "bwrap",
+        _ => "off",
+    };
+    monitoring::log(&format!(
+        "Starting synthetics scheduler (interval: {}, browser mode: {mode}, sandbox: {sandbox})",
+        monitoring::go_millis(Duration::from_secs(period))
+    ));
     let n = env::var("SYNTHETICS_HTTP_CONCURRENCY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -630,13 +643,7 @@ pub fn start(app: &Arc<App>) {
     let escalation = rules::poll_seconds("ONCALL_POLL_SECONDS", 30);
     std::thread::spawn(move || {
         while let Some(state) = pager.upgrade() {
-            if let Err(e) = monitoring::task("oncall.escalate", |t| {
-                let result = paging::tick(&state);
-                t.outcome(&result);
-                result
-            }) {
-                eprintln!("page escalation failed: {e:?}")
-            }
+            monitoring::task("oncall.escalate", |t| t.outcome(&paging::tick(&state)));
             drop(state);
             ESCALATOR.wait(Duration::from_secs(escalation));
         }
@@ -664,13 +671,7 @@ pub fn start(app: &Arc<App>) {
             if state.executor.stopped() {
                 break;
             }
-            if let Err(e) = monitoring::task("synthetics.schedule", |t| {
-                let result = schedule(&state);
-                t.outcome(&result);
-                result
-            }) {
-                eprintln!("monitor scheduling failed: {e:?}")
-            }
+            monitoring::task("synthetics.schedule", |t| t.outcome(&schedule(&state)));
         }
     });
 }

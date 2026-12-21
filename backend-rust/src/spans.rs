@@ -402,7 +402,7 @@ pub fn export(
     captures.commit(app, id);
     issue_events.publish(app, id);
     if let Err(e) = monitor::rules::ai(app, id, ai_calls) {
-        eprintln!("AI notification failed: {e:?}")
+        monitoring::capture_error("AI notification failed", &e.1)
     }
     let message = format!("{rejected} spans need valid non-zero trace and span IDs");
     if protobuf {

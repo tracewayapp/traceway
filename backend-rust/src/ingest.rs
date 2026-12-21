@@ -576,7 +576,7 @@ fn logs(
                 if event == "traceway.trigger.fired"
                     && let Err(e) = sdk::reasons::record(&tx, id, ts, &fields, &res)
                 {
-                    eprintln!("replay trigger could not be saved: {e:?}")
+                    monitoring::capture_error("replay trigger could not be saved", &e.1)
                 }
                 sessions.record(&event, ts, &fields, &res, &scope.name, &scope.version);
                 source.log(&tx, ts, &event, &body, &mut fields, &log.attributes)?;

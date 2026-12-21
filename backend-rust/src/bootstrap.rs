@@ -130,6 +130,9 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
         .lock()
         .map_err(|_| anyhow::anyhow!("database unavailable"))?;
     if !empty(&db)? {
+        monitoring::log(&format!(
+            "Bootstrap: {path} was not applied, the database already has an organization or a user"
+        ));
         return Ok(());
     }
     let mut data = Vec::new();
@@ -151,10 +154,14 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
             u.password_hash = bcrypt::hash(&u.password, 12)?;
         }
     }
+    let (users, projects) = (file.users.len(), file.projects.len());
     let tx = db.transaction()?;
     #[cfg(feature = "pgch")]
     tx.query_row("SELECT pg_advisory_xact_lock(824737010)", [], |_| Ok(()))?;
     if !empty(&tx)? {
+        monitoring::log(&format!(
+            "Bootstrap: {path} was not applied, another instance starting at the same time applied it"
+        ));
         return Ok(());
     }
     tx.execute(
@@ -204,7 +211,16 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
     }
     tx.commit()?;
     for (name, token) in generated {
-        println!("Bootstrap: project {name:?} was given the token {token}");
+        monitoring::log_local(&format!(
+            "Bootstrap: project {} was given the token {token}",
+            sdk::doc::go_quote(&name)
+        ));
     }
+    monitoring::log(&format!(
+        "Bootstrap: created organization {} with {} users and {} projects from {path}",
+        sdk::doc::go_quote(&file.organization.name),
+        users,
+        projects
+    ));
     Ok(())
 }

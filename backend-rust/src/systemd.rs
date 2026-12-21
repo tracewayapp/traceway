@@ -30,7 +30,7 @@ fn notify(state: &str) -> std::io::Result<bool> {
 }
 
 fn report(what: &str, e: impl std::fmt::Display) {
-    eprintln!("Systemd notification failed: {what}: {e}")
+    crate::monitoring::log(&format!("Systemd notification failed: {what}: {e}"))
 }
 
 pub struct Heartbeat(Option<(mpsc::Sender<()>, thread::JoinHandle<()>)>);
@@ -93,14 +93,17 @@ fn watchdog_interval() -> Option<Duration> {
 
 pub fn ready() {
     match notify("READY=1") {
-        Ok(true) => eprintln!("Notified systemd that service is ready"),
+        Ok(true) => crate::monitoring::log("Notified systemd that service is ready"),
         Ok(false) => {}
         Err(e) => report("notify systemd that service is ready", e),
     }
     let Some(interval) = watchdog_interval() else {
         return;
     };
-    eprintln!("Systemd watchdog heartbeat interval: {interval:?}");
+    crate::monitoring::log(&format!(
+        "Systemd watchdog heartbeat interval: {}",
+        crate::monitoring::go_millis(interval)
+    ));
     thread::spawn(move || {
         let mut failed = false;
         loop {
@@ -108,7 +111,7 @@ pub fn ready() {
             match notify("WATCHDOG=1") {
                 Ok(true) => {
                     if failed {
-                        eprintln!("Systemd watchdog heartbeat delivery recovered");
+                        crate::monitoring::log("Systemd watchdog heartbeat delivery recovered");
                     }
                     failed = false
                 }

@@ -190,9 +190,6 @@ impl Transaction<'_> {
     pub fn commit(self) -> Result<()> {
         self.finish("COMMIT")
     }
-    pub fn rollback(self) -> Result<()> {
-        self.finish("ROLLBACK")
-    }
 }
 impl Drop for Transaction<'_> {
     fn drop(&mut self) {

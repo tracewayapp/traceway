@@ -30,6 +30,7 @@ pub fn metric_tags(name: &str, value: f64, tags: &[(&str, &str)]) {
 
 #[derive(Default)]
 pub struct Pool {
+    #[cfg_attr(feature = "pgch", allow(dead_code))]
     name: &'static str,
     waits: AtomicU64,
     wait_ns: AtomicU64,

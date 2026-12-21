@@ -1,6 +1,8 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    // The line tables self-monitoring reads frames from, compressed: about 12 MB instead of 49.
+    println!("cargo:rustc-link-arg-bins=-Wl,--compress-debug-sections=zlib");
     assets();
     let mut source = String::new();
     let store = if env::var_os("CARGO_FEATURE_DUCKDB").is_some() {

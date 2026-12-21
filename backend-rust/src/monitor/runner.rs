@@ -134,15 +134,17 @@ pub async fn handle(
                 "This instance is not in remote browser mode (SYNTHETICS_BROWSER_MODE=remote).",
             ));
         }
-        #[derive(Deserialize)]
-        struct Poll {
-            #[serde(default, rename = "maxJobs")]
-            max_jobs: i64,
-        }
-        let limit = if body.is_empty() {
+        let limit = if body.iter().all(u8::is_ascii_whitespace) {
             1
         } else {
-            parse::<Poll>(body)?.max_jobs.clamp(1, 5)
+            match (parse::<Value>(body)?, "maxJobs") {
+                (Value::Null, _) => 1,
+                (Value::Object(o), key) => match o.get(key) {
+                    None | Some(Value::Null) => 1,
+                    Some(n) => n.as_i64().ok_or_else(invalid)?.clamp(1, 5),
+                },
+                _ => return Err(invalid()),
+            }
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
         loop {

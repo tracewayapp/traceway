@@ -731,15 +731,21 @@ fn placeholder(i: usize) -> String {
     format!("__logql_{i}__")
 }
 
-/// promql-parser's `parse_duration`, which panics on a number of seconds no `Duration` holds.
+/// promql-parser's `parse_duration`, which panics on a number of seconds no `Duration` holds, up
+/// to the longest duration Go has.
 pub(super) fn parse_duration(raw: &str) -> std::result::Result<Duration, String> {
+    let invalid = || format!("not a valid duration string: {raw:?}");
     if raw
         .parse::<f64>()
         .is_ok_and(|f| !(0. ..1.8e19).contains(&f))
     {
-        return Err(format!("not a valid duration string: {raw:?}"));
+        return Err(invalid());
     }
-    promql_parser::util::parse_duration(raw)
+    promql_parser::util::parse_duration(raw).and_then(|d| {
+        i64::try_from(d.as_nanos())
+            .map(|_| d)
+            .map_err(|_| invalid())
+    })
 }
 
 fn signed_duration(s: &str) -> Result<i64> {

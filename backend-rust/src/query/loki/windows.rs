@@ -240,9 +240,20 @@ mod tests {
             assert_eq!(go_float(text), None, "{text}");
         }
         assert!(go_float("NaN").is_some_and(f64::is_nan));
-        for text in ["-1", "nan", "inf", "1e20", "1e400"] {
+        for text in [
+            "-1",
+            "nan",
+            "inf",
+            "1e20",
+            "1e400",
+            "9223372037",
+            "18446744073709552",
+            "1152921504606846976",
+            "293y",
+        ] {
             assert!(parse_duration(text).is_err(), "{text}");
         }
+        assert!(parse_duration("292y").is_ok());
         assert_eq!(
             blank_comments("a # [x] €\n{b=\"#\"}[5m]"),
             "a          \n{b=\"#\"}[5m]"

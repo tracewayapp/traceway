@@ -117,6 +117,10 @@ class Loki(unittest.TestCase):
             ('count_over_time(%s | unwrap a [5m])' % S, "count_over_time counts lines and cannot take an unwrapped value"),
             ('quantile_over_time(1.5,%s | unwrap a [5m])' % S, "the quantile must be between 0 and 1"),
             ('count_over_time(%s [700h] offset 30h)' % S, "exceed the limit"),
+            # Wrapped to 64 bits of milliseconds, the first is 384 ms and the second has no absolute value.
+            ('count_over_time(%s [5m] offset 18446744073709552)' % S, "invalid offset"),
+            ('count_over_time(%s [5m] offset 1152921504606846976)' % S, "invalid offset"),
+            ('count_over_time(%s [1e999])' % S, ""),
             ('sum(__logql_0__)', "reserved selector name"),
             ('count_over_time(%s [5m]) by (region)' % S, "grouping is only allowed"),
             ('rate_counter(%s | unwrap a [5m])' % S, "rate_counter is not supported"),

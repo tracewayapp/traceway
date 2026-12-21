@@ -595,7 +595,11 @@ fn widget_result(
             .into_iter()
             .filter(|(_, v)| v.is_finite())
             .map(|(t, v)| {
-                let t = if truncate > 0 { t / truncate * truncate } else { t };
+                let t = if truncate > 0 {
+                    t / truncate * truncate
+                } else {
+                    t
+                };
                 Ok(json!({"timestamp":display_date(timestamp(t)?),"value":v}))
             })
             .collect::<Result<Vec<_>>>()?;

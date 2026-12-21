@@ -179,8 +179,12 @@ impl Select {
         if !self.whole_traces {
             matches = predicate_sql(&self.filter, d, 0, &mut args);
         }
-        let mut clause =
-            self.range_clause(d, self.after - self.margin, self.until + self.margin, &mut args);
+        let mut clause = self.range_clause(
+            d,
+            self.after - self.margin,
+            self.until + self.margin,
+            &mut args,
+        );
         clause += &format!(
             " AND trace_id IN (SELECT trace_id FROM spans_v2 WHERE {})",
             self.matching_sql(d, &mut args)
@@ -252,7 +256,7 @@ fn read_row(r: &telemetry::Row) -> telemetry::Result<SpanRow> {
 
 /// Valid because protobuf accepts a message's fields in any order: each
 /// envelope only lacks its one nested field.
-#[cfg_attr(not(feature = "pgch"), allow(dead_code))]
+#[cfg(any(test, feature = "pgch"))]
 fn assemble_payload(resource: &[u8], scope: &[u8], span: &[u8]) -> Vec<u8> {
     use prost::encoding::{encode_varint, encoded_len_varint};
     // Field 2, length-delimited: ResourceSpans.scope_spans and ScopeSpans.spans.
@@ -343,4 +347,121 @@ pub fn evaluate(
         m.observe_trace(ctx, t)
     })?;
     m.finish(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaf(field: Column, key: &str, op: &str, value: Operand) -> Predicate {
+        Predicate {
+            leaf: Some(Condition {
+                field,
+                key: key.into(),
+                op: op.into(),
+                value,
+            }),
+            ..Predicate::default()
+        }
+    }
+
+    fn select(filter: Predicate, whole_traces: bool) -> Select {
+        let after = DateTime::from_timestamp(1_700_000_000, 500).unwrap();
+        Select {
+            project_id: uuid::Uuid::nil(),
+            after,
+            until: after + TimeDelta::minutes(1),
+            filter,
+            whole_traces,
+            margin: TRACE_MARGIN,
+        }
+    }
+
+    #[test]
+    fn sql_of_every_store() {
+        let filter = Predicate {
+            or: vec![
+                leaf(Column::Name, "", "=", Operand::Text("GET /".into())),
+                leaf(Column::Attribute, "zero", "=", Operand::Int(0)),
+                leaf(Column::Attribute, "code", "=", Operand::Int(500)),
+                leaf(Column::Attribute, "code", ">", Operand::Int(500)),
+                leaf(Column::Duration, "", "~", Operand::Int(1)),
+            ],
+            ..Predicate::default()
+        };
+        for d in [&SQLITE, &DUCKDB, &CLICKHOUSE] {
+            for whole in [false, true] {
+                let (sql, args) = select(filter.clone(), whole).sql(d);
+                assert_eq!(sql.matches('?').count(), args.len(), "{sql}");
+                assert!(sql.ends_with(&format!(" ORDER BY trace_id{}", d.settings)));
+                assert!(sql.contains(&format!("({} IN ('0', '-0') OR ", d.attribute)));
+                assert_eq!(sql.contains("retry_rank"), !whole);
+            }
+        }
+        let (sql, args) = select(leaf(Column::Kind, "", "=", Operand::Int(2)), true).sql(&SQLITE);
+        let range = "project_id=? AND recorded_at>=? AND recorded_at<=? AND CAST(start_time_unix_nano AS INTEGER) >= ? AND CAST(start_time_unix_nano AS INTEGER) <= ?";
+        assert_eq!(
+            sql,
+            format!(
+                "SELECT trace_id, span_id, parent_span_id, duration, otlp FROM spans_v2 WHERE {range} AND trace_id IN (SELECT trace_id FROM spans_v2 WHERE {range} AND span_kind = ?) ORDER BY trace_id"
+            )
+        );
+        let s = |t: &str| Arg::Text(t.into());
+        assert_eq!(
+            args,
+            vec![
+                s("00000000-0000-0000-0000-000000000000"),
+                s("2023-11-13T22:13:20.000000000Z"),
+                s("2023-11-15T22:14:21.000000000Z"),
+                Arg::Int(1_699_913_600_000_000_500),
+                Arg::Int(1_700_086_460_000_000_500),
+                s("00000000-0000-0000-0000-000000000000"),
+                s("2023-11-14T22:13:20.000000000Z"),
+                s("2023-11-14T22:14:21.000000000Z"),
+                Arg::Int(1_700_000_000_000_000_500),
+                Arg::Int(1_700_000_060_000_000_500),
+                Arg::Int(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn deep_predicates_widen_the_read() {
+        let mut p = leaf(Column::Name, "", "=", Operand::Text("x".into()));
+        for _ in 0..40 {
+            p = Predicate {
+                and: vec![p],
+                ..Predicate::default()
+            };
+        }
+        let mut args = Vec::new();
+        let sql = predicate_sql(&p, &SQLITE, 0, &mut args);
+        assert!(sql.contains("1 = 1") && args.is_empty(), "{sql}");
+    }
+
+    #[test]
+    fn assembled_payload_decodes() {
+        use prost::Message;
+        let resource = pb::ResourceSpans {
+            schema_url: "r".into(),
+            ..pb::ResourceSpans::default()
+        };
+        let scope = pb::ScopeSpans {
+            schema_url: "s".into(),
+            ..pb::ScopeSpans::default()
+        };
+        let span = pb::Span {
+            name: "n".repeat(200),
+            ..pb::Span::default()
+        };
+        let payload = assemble_payload(
+            &resource.encode_to_vec(),
+            &scope.encode_to_vec(),
+            &span.encode_to_vec(),
+        );
+        let decoded = pb::ResourceSpans::decode(payload.as_slice()).unwrap();
+        assert_eq!(decoded.schema_url, "r");
+        assert_eq!(decoded.scope_spans[0].schema_url, "s");
+        assert_eq!(decoded.scope_spans[0].spans[0].name, span.name);
+    }
 }

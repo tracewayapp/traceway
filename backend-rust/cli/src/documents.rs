@@ -80,9 +80,8 @@ fn validate_dashboard(doc: &Value) -> std::result::Result<(), String> {
         Value::Null => true,
         Value::Array(a) => a.iter().all(|w| {
             w.is_null()
-                || w.as_object().is_some_and(|_| {
-                    ["id", "title", "widgetType"].iter().all(|k| string(&w[*k]))
-                })
+                || w.as_object()
+                    .is_some_and(|_| ["id", "title", "widgetType"].iter().all(|k| string(&w[*k])))
         }),
         _ => false,
     };
@@ -162,7 +161,9 @@ fn validate_dashboard(doc: &Value) -> std::result::Result<(), String> {
                 continue;
             }
             if typ != "metric" || !text(&s["name"]) {
-                return Err(format!("widget {i} source {j} needs type metric and a name, or type promql, logql or traceql and a query"));
+                return Err(format!(
+                    "widget {i} source {j} needs type metric and a name, or type promql, logql or traceql and a query"
+                ));
             }
             let aggregation = s["aggregation"].as_str().unwrap_or_default();
             if !aggregation.is_empty() && !AGGREGATIONS.contains(&aggregation) {
@@ -177,7 +178,18 @@ fn validate_dashboard(doc: &Value) -> std::result::Result<(), String> {
     Ok(())
 }
 const AGGREGATIONS: [&str; 13] = [
-    "avg", "sum", "count", "min", "max", "rate", "last", "p50", "p75", "p90", "p95", "p99",
+    "avg",
+    "sum",
+    "count",
+    "min",
+    "max",
+    "rate",
+    "last",
+    "p50",
+    "p75",
+    "p90",
+    "p95",
+    "p99",
     "good_ratio",
 ];
 /// Whether a source decodes into the fields Go's client reads from it.

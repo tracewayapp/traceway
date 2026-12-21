@@ -21,8 +21,7 @@ fn unit(s: &str) -> &str {
 const MAX_QUERY: usize = 16384;
 static TEMPLATE_VARIABLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*(?::[^\]]+)?\]\]").unwrap());
-static VARIABLE_NAME: LazyLock<Regex> =
-    LazyLock::new(|| {
+static VARIABLE_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:\$(\w+)|\$\{(\w+)(?::regex)?\}|\[\[(\w+)(?::regex)?\]\])$").unwrap()
 });
 
@@ -554,7 +553,8 @@ fn convert_panel(
             continue;
         }
         let ds = vars.datasource(target, panel);
-        if ds == "tempo" || matches!(ds.as_str(), "" | "mixed") && target["queryType"] == "traceql" {
+        if ds == "tempo" || matches!(ds.as_str(), "" | "mixed") && target["queryType"] == "traceql"
+        {
             let (source, warning) = vars.tempo(target, &label);
             if !warning.is_empty() {
                 warnings.push(warning);

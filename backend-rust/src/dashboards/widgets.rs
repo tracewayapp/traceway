@@ -1,7 +1,10 @@
 use super::*;
 /// A source holding a PromQL, LogQL or TraceQL query instead of a metric name.
 pub(super) fn is_query(source: &Value) -> bool {
-    matches!(source["type"].as_str(), Some("promql" | "logql" | "traceql"))
+    matches!(
+        source["type"].as_str(),
+        Some("promql" | "logql" | "traceql")
+    )
 }
 fn allowed(widget_type: &str) -> Result<()> {
     if !matches!(

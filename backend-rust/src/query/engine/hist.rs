@@ -1,7 +1,7 @@
 use super::*;
 use metrics::histogram::Histogram;
 pub(crate) type Histograms = BTreeMap<Labels, Vec<(i64, Histogram)>>;
-type Values = BTreeMap<Labels, Histogram>;
+pub(super) type Values = BTreeMap<Labels, Histogram>;
 
 fn bounds(i: i32) -> (f64, f64) {
     let x = i as f64 / 8.;
@@ -25,14 +25,6 @@ pub fn sample(t: i64, h: &Histogram) -> Value {
     json!([seconds(t), v])
 }
 
-fn scale(h: &mut Histogram, k: f64) {
-    h.count *= k;
-    h.total *= k;
-    h.zero *= k;
-    for n in h.buckets.values_mut() {
-        *n *= k
-    }
-}
 fn fraction(h: &Histogram, x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
@@ -99,7 +91,7 @@ fn reduce(
                 out.merge(h.clone())
             }
             if op == "avg_over_time" {
-                scale(&mut out, 1. / points.len() as f64)
+                out.scale(1. / points.len() as f64)
             }
             Ok(Some(out))
         }
@@ -120,16 +112,36 @@ fn reduce(
             }]
             .1
             .clone();
-            scale(&mut first, -1.);
+            first.scale(-1.);
             out.merge(first);
             if out.count > 0. {
                 let k = delta / out.count;
-                scale(&mut out, k)
+                out.scale(k)
             }
             Ok(Some(out))
         }
         _ => Ok(None),
     }
+}
+
+pub(super) fn group(a: &parser::AggregateExpr, values: Values) -> Values {
+    let mut result = Values::new();
+    let op = a.op.to_string();
+    if !matches!(op.as_str(), "sum" | "avg") {
+        return result;
+    }
+    let mut counts = BTreeMap::<Labels, usize>::new();
+    for (mut m, h) in values {
+        grouped(&mut m, a);
+        *counts.entry(m.clone()).or_default() += 1;
+        result.entry(m).or_default().merge(h)
+    }
+    if op == "avg" {
+        for (m, h) in &mut result {
+            h.scale(1. / counts[m] as f64)
+        }
+    }
+    result
 }
 
 impl Eval<'_> {
@@ -169,7 +181,9 @@ impl Eval<'_> {
             return Ok(result);
         }
         match e {
-            Expr::Paren(p) => return self.hist_eval(&p.expr, t),
+            Expr::Paren(_) | Expr::Unary(_) | Expr::Aggregate(_) | Expr::Binary(_) => {
+                return Ok(self.both(e, t)?.1);
+            }
             Expr::VectorSelector(v) => {
                 for (m, mut points) in self.hist_select(v, t, self.window.lookback, true)? {
                     if let Some((_, h)) = points.pop() {
@@ -177,27 +191,8 @@ impl Eval<'_> {
                     }
                 }
             }
-            Expr::Aggregate(a) if matches!(a.op.to_string().as_str(), "sum" | "avg") => {
-                let mut counts = BTreeMap::<Labels, usize>::new();
-                for (mut m, h) in self.hist_eval(&a.expr, t)? {
-                    m.retain(|k, _| match &a.modifier {
-                        None => false,
-                        Some(LabelModifier::Include(keys)) => keys.labels.contains(k),
-                        Some(LabelModifier::Exclude(keys)) => {
-                            k != "__name__" && !keys.labels.contains(k)
-                        }
-                    });
-                    *counts.entry(m.clone()).or_default() += 1;
-                    result.entry(m).or_default().merge(h)
-                }
-                if a.op.to_string() == "avg" {
-                    for (m, h) in &mut result {
-                        scale(h, 1. / counts[m] as f64)
-                    }
-                }
-            }
             Expr::Call(f)
-                if let Some(Expr::MatrixSelector(r)) = f.args.args.first().map(|a| &**a) =>
+                if let Some(Expr::MatrixSelector(r)) = f.args.args.first().map(|a| bare(a)) =>
             {
                 let width = r.range.as_millis() as i64;
                 let end = selector_time(&r.vs, self.window, t)?;

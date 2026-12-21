@@ -945,7 +945,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .into(),
         host: header("host").into(),
         country: if ingest {
-            client_metrics::country(header)
+            client_metrics::country(header, ip)
         } else {
             String::new()
         },

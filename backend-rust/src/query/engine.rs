@@ -284,29 +284,76 @@ impl Eval<'_> {
         }
         match e {
             Expr::NumberLiteral(n) => Ok(vec![(Labels::new(), n.val)]),
-            Expr::Paren(p) => self.eval(&p.expr, t),
-            Expr::Unary(u) => Ok(self
-                .eval(&u.expr, t)?
-                .into_iter()
-                .map(|(mut m, x)| {
-                    m.remove("__name__");
-                    (m, -x)
-                })
-                .collect()),
+            Expr::Paren(_) | Expr::Unary(_) | Expr::Aggregate(_) | Expr::Binary(_) => {
+                Ok(self.both(e, t)?.0)
+            }
             Expr::VectorSelector(v) => self.instant(v, t, false),
-            Expr::Aggregate(a) => self.unpicked(|e| e.group(a, t)),
             Expr::Call(f) => {
                 let saved = std::mem::replace(&mut self.pick, f.func.name);
                 let result = self.function(f, t);
                 self.pick = saved;
                 result
             }
-            Expr::Binary(b) => {
-                self.unpicked(|e| binary::combine(b, e.eval(&b.lhs, t)?, e.eval(&b.rhs, t)?))
-            }
             _ => Err(validation("unsupported expression type")),
         }
     }
+
+    /// The numbers and the histograms of an expression. An operator reads its operands once for both.
+    fn both(&mut self, e: &Expr, t: i64) -> Result<(Vector, hist::Values)> {
+        use binary::Cell;
+        match bare(e) {
+            Expr::Unary(u) => {
+                let (floats, hists) = self.both(&u.expr, t)?;
+                let unnamed = |mut m: Labels| {
+                    m.remove("__name__");
+                    m
+                };
+                let floats = floats.into_iter().map(|(m, x)| (unnamed(m), -x));
+                let hists = hists.into_iter().map(|(m, mut h)| {
+                    h.scale(-1.);
+                    (unnamed(m), h)
+                });
+                Ok((floats.collect(), hists.collect()))
+            }
+            Expr::Aggregate(a) => self.unpicked(|e| {
+                let (floats, hists) = e.both(&a.expr, t)?;
+                Ok((e.group(a, floats, &hists, t)?, hist::group(a, hists)))
+            }),
+            Expr::Binary(b) => self.unpicked(|e| {
+                let mut side = |e_: &Expr| -> Result<binary::Cells> {
+                    let (floats, hists) = e.both(e_, t)?;
+                    let floats = floats.into_iter().map(|(m, x)| (m, Cell::Float(x)));
+                    let hists = hists.into_iter().map(|(m, h)| (m, Cell::Hist(h.into())));
+                    Ok(floats.chain(hists).collect())
+                };
+                let (lhs, rhs) = (side(&b.lhs)?, side(&b.rhs)?);
+                let (mut floats, mut hists) = (vec![], hist::Values::new());
+                for (m, cell) in binary::combine(b, lhs, rhs)? {
+                    match cell {
+                        Cell::Float(x) => floats.push((m, x)),
+                        Cell::Hist(h) => drop(hists.insert(m, *h)),
+                    }
+                }
+                Ok((floats, hists))
+            }),
+            e => Ok((self.eval(e, t)?, self.hist_eval(e, t)?)),
+        }
+    }
+}
+
+fn bare(mut e: &Expr) -> &Expr {
+    while let Expr::Paren(p) = e {
+        e = &p.expr
+    }
+    e
+}
+/// Leaves the labels an aggregation groups by.
+fn grouped(labels: &mut Labels, a: &parser::AggregateExpr) {
+    labels.retain(|k, _| match &a.modifier {
+        None => false,
+        Some(LabelModifier::Include(keys)) => keys.labels.contains(k),
+        Some(LabelModifier::Exclude(keys)) => k != "__name__" && !keys.labels.contains(k),
+    })
 }
 
 impl Eval<'_> {
@@ -352,12 +399,20 @@ fn modified_time(
         .ok_or(validation("invalid selector time"))
 }
 
-fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
+/// The range of samples an expression reads when it is evaluated from `start` to `end`. Wherever they
+/// stand, `@ start()` and `@ end()` are those of the window.
+fn plan(
+    e: &Expr,
+    w: &Window,
+    (start, end): (i64, i64),
+    bounds: &mut Option<(i64, i64)>,
+) -> Result<()> {
+    let within = (start, end);
     let mut extend = |v: &VectorSelector, range: i64| -> Result<()> {
-        let start = selector_time(v, w, w.start)?
+        let start = selector_time(v, w, start)?
             .checked_sub(range)
             .ok_or_else(invalid)?;
-        let end = selector_time(v, w, w.end)?;
+        let end = selector_time(v, w, end)?;
         *bounds = Some(bounds.map_or((start, end), |(a, b)| (a.min(start), b.max(end))));
         Ok(())
     };
@@ -367,15 +422,11 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
                 .ok()
                 .filter(|n| *n <= 63158400000)
                 .ok_or(validation("range too long"))?;
-            let inner = Window {
-                instant: w.instant,
-                lookback: w.lookback,
-                timeout: w.timeout,
-                start: modified_time(&s.at, &s.offset, w, w.start)? - range,
-                end: modified_time(&s.at, &s.offset, w, w.end)?,
-                step: w.step,
-            };
-            plan(&s.expr, &inner, bounds)?;
+            let inner = (
+                modified_time(&s.at, &s.offset, w, start)? - range,
+                modified_time(&s.at, &s.offset, w, end)?,
+            );
+            plan(&s.expr, w, inner, bounds)?;
         }
         Expr::Extension(_) => {
             let m = modifiers::extended(e).ok_or_else(invalid)?;
@@ -387,7 +438,7 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
             if m.smooth
                 && let Some((_, end)) = bounds
             {
-                *end = (*end).max(selector_time(&m.selector.vs, w, w.end)? + w.lookback);
+                *end = (*end).max(selector_time(&m.selector.vs, w, within.1)? + w.lookback);
             }
         }
         Expr::MatrixSelector(r) => extend(
@@ -399,22 +450,22 @@ fn plan(e: &Expr, w: &Window, bounds: &mut Option<(i64, i64)>) -> Result<()> {
         )?,
         Expr::VectorSelector(v) => extend(v, w.lookback)?,
         Expr::Aggregate(a) => {
-            plan(&a.expr, w, bounds)?;
+            plan(&a.expr, w, within, bounds)?;
             if let Some(p) = &a.param {
-                plan(p, w, bounds)?
+                plan(p, w, within, bounds)?
             }
         }
         Expr::Call(f) => {
             for a in &f.args.args {
-                plan(a, w, bounds)?
+                plan(a, w, within, bounds)?
             }
         }
         Expr::Binary(b) => {
-            plan(&b.lhs, w, bounds)?;
-            plan(&b.rhs, w, bounds)?
+            plan(&b.lhs, w, within, bounds)?;
+            plan(&b.rhs, w, within, bounds)?
         }
-        Expr::Unary(u) => plan(&u.expr, w, bounds)?,
-        Expr::Paren(p) => plan(&p.expr, w, bounds)?,
+        Expr::Unary(u) => plan(&u.expr, w, within, bounds)?,
+        Expr::Paren(p) => plan(&p.expr, w, within, bounds)?,
         _ => {}
     }
     Ok(())
@@ -539,7 +590,7 @@ pub(super) fn evaluate(
     w: &Window,
     filters: &Query,
     registry: &Registry,
-) -> Result<(Series, hist::Histograms, Option<String>)> {
+) -> Result<(Series, hist::Histograms, Vec<String>)> {
     let mut adjusted = w.clone();
     let log = logs.is_some();
     let rewritten;
@@ -572,7 +623,7 @@ pub(super) fn evaluate(
     let source = logs.unwrap_or_default();
     let mut bounds = None;
     if !log {
-        plan(e, w, &mut bounds)?;
+        plan(e, w, (w.start, w.end), &mut bounds)?;
     }
     let store = match bounds {
         Some((start, end)) => Some(store::Store::new(
@@ -596,13 +647,18 @@ pub(super) fn evaluate(
         remaining: 10000000,
         deadline,
     };
+    let notes = || {
+        let read = store.iter().flat_map(|s| s.warnings.borrow().clone());
+        note.iter().cloned().chain(read).collect()
+    };
     if e.value_type() == parser::value::ValueType::Matrix {
-        let h = if let Expr::MatrixSelector(r) = e {
+        let h = if let Expr::MatrixSelector(r) = bare(e) {
             engine.hist_select(&r.vs, w.end, r.range.as_millis() as i64, false)?
         } else {
             hist::Histograms::new()
         };
-        return Ok((engine.matrix(e, w.end)?.0, h, note));
+        let data = engine.matrix(e, w.end)?.0;
+        return Ok((data, h, notes()));
     }
     let mut result = Series::new();
     let mut hist_result = hist::Histograms::new();
@@ -610,12 +666,13 @@ pub(super) fn evaluate(
         if Instant::now() > deadline {
             return Err(err(503, "query timed out"));
         }
-        for (m, h) in engine.hist_eval(e, t)? {
+        let (floats, hists) = engine.both(e, t)?;
+        for (m, h) in hists {
             hist_result.entry(m).or_default().push((t, h));
         }
-        for (m, x) in engine.eval(e, t)? {
+        for (m, x) in floats {
             result.entry(m).or_default().push((t, x));
         }
     }
-    Ok((result, hist_result, note))
+    Ok((result, hist_result, notes()))
 }

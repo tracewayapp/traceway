@@ -127,7 +127,7 @@ fn version_parts(v: &str) -> Option<Vec<i64>> {
         .map(|p| p.parse::<i64>().ok())
         .collect()
 }
-fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+pub fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     let (a, b) = (version_parts(a)?, version_parts(b)?);
     let at = |v: &[i64], i: usize| v.get(i).copied().unwrap_or(0);
     Some(

@@ -327,7 +327,7 @@ impl Parser {
                     format!("{} takes a string regular expression on its right", t.text),
                 ));
             };
-            re = Some(go_regex(s).map_err(|e| {
+            re = Some(crate::query::go_regex::matcher(s).map_err(|e| {
                 error(
                     &t,
                     format!("invalid regular expression {}: {e}", go_quote(s)),
@@ -703,85 +703,5 @@ pub(super) fn walk_attributes(e: &Expr, f: &mut impl FnMut(&Attribute)) {
         Expr::Attr(a) => f(a),
         Expr::Aggregate { e: Some(e), .. } => walk_attributes(e, f),
         Expr::Aggregate { e: None, .. } | Expr::Static(_) => {}
-    }
-}
-
-/// Compiles a pattern as Go's regexp does for a label matcher: anchored at both
-/// ends, a dot matching a newline, and \d, \w, \s and \b reading ASCII only. The
-/// error is Go's for the common mistakes and the regex crate's own otherwise.
-pub(super) fn go_regex(pattern: &str) -> Res<Regex> {
-    if let Err(e) = Regex::new(pattern) {
-        return Err(format!(
-            "error parsing regexp: {}",
-            go_regex_error(pattern, &e.to_string())
-        ));
-    }
-    let mut ascii = String::with_capacity(pattern.len() + 8);
-    let mut chars = pattern.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            ascii.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('d') => ascii.push_str("[0-9]"),
-            Some('D') => ascii.push_str("[^0-9]"),
-            Some('w') => ascii.push_str("[0-9A-Za-z_]"),
-            Some('W') => ascii.push_str("[^0-9A-Za-z_]"),
-            Some('s') => ascii.push_str("[\\t\\n\\f\\r ]"),
-            Some('S') => ascii.push_str("[^\\t\\n\\f\\r ]"),
-            Some('b') => ascii.push_str("(?-u:\\b)"),
-            Some(c) => {
-                ascii.push('\\');
-                ascii.push(c);
-            }
-            None => ascii.push('\\'),
-        }
-    }
-    Regex::new(&format!("^(?s:{ascii})$")).map_err(|e| {
-        format!(
-            "error parsing regexp: {}",
-            go_regex_error(pattern, &e.to_string())
-        )
-    })
-}
-
-fn go_regex_error(pattern: &str, message: &str) -> String {
-    let lines: Vec<&str> = message.lines().collect();
-    let reason = lines
-        .last()
-        .map_or(message, |line| line.strip_prefix("error: ").unwrap_or(line));
-    let marked = lines
-        .iter()
-        .find(|line| line.trim_start().starts_with('^') && line.trim().chars().all(|c| c == '^'))
-        .and_then(|line| {
-            let start = line
-                .chars()
-                .take_while(|c| *c == ' ')
-                .count()
-                .checked_sub(4)?;
-            let chars: Vec<char> = pattern.chars().collect();
-            let end = (start + line.trim().len()).min(chars.len());
-            Some((
-                chars.get(start..end)?.iter().collect::<String>(),
-                chars.get(start..)?.iter().collect::<String>(),
-            ))
-        });
-    let (at, rest) = marked.unwrap_or_default();
-    match reason {
-        "unclosed group" => format!("missing closing ): `{pattern}`"),
-        "unopened group" => format!("unexpected ): `{pattern}`"),
-        "unclosed character class" => format!("missing closing ]: `{rest}`"),
-        "repetition operator missing expression" => {
-            format!("missing argument to repetition operator: `{at}`")
-        }
-        "incomplete escape sequence, reached end of pattern prematurely" => {
-            "trailing backslash at end of expression: ``".into()
-        }
-        "unrecognized escape sequence" => format!("invalid escape sequence: `{at}`"),
-        "invalid character class range, the start must be <= the end" => {
-            format!("invalid character class range: `{at}`")
-        }
-        _ => reason.to_string(),
     }
 }

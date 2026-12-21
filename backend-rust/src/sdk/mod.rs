@@ -2,6 +2,7 @@ use super::*;
 use account::Project;
 pub mod doc;
 mod policy;
+pub use policy::compare_versions;
 pub mod progress;
 pub mod reasons;
 mod wire;

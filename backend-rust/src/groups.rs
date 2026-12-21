@@ -251,7 +251,12 @@ pub(crate) fn impacts(
         .into_iter()
         .map(|(name, mut g)| {
             g.durations.sort_unstable();
-            let p99 = g.durations[((g.durations.len() - 1) as f64 * 0.99) as usize];
+            // DuckDB and ClickHouse interpolate a percentile; Go takes one of the values on SQLite.
+            let p99 = if cfg!(any(feature = "duckdb", feature = "pgch")) {
+                g.percentile(0.99)
+            } else {
+                g.durations[((g.durations.len() - 1) as f64 * 0.99) as usize]
+            };
             let (impact, reason) = g.impact(&name, p99);
             (name, g.durations.len(), impact, reason)
         })

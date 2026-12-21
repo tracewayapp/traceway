@@ -122,6 +122,20 @@ pub struct Url {
     pub raw_query: Vec<u8>,
 }
 
+impl Url {
+    /// Go's EscapedPath: the path as it was sent, unless that is no valid encoding.
+    pub fn escaped_path(&self) -> String {
+        let valid = |c: &u8| b"!$&'()*+,;=:@[]%".contains(c) || !should_escape(*c, PATH);
+        if !self.raw_path.is_empty() && self.raw_path.iter().all(valid) {
+            return String::from_utf8_lossy(&self.raw_path).into_owned();
+        }
+        if self.path == b"*" {
+            return "*".into();
+        }
+        escape(&self.path, PATH)
+    }
+}
+
 fn scheme(raw: &[u8]) -> Result<(Vec<u8>, &[u8]), ()> {
     for (i, &c) in raw.iter().enumerate() {
         match c {
@@ -215,7 +229,11 @@ fn parse_host(scheme: &[u8], host: &[u8]) -> Result<Vec<u8>, ()> {
 }
 
 pub fn parse_request_uri(raw: &[u8]) -> Result<Url, ()> {
-    if raw.iter().any(|&b| b < b' ' || b == 0x7f) || raw.is_empty() {
+    parse(raw, true)
+}
+/// url.Parse without its fragment, or url.ParseRequestURI for a `request`.
+pub fn parse(raw: &[u8], request: bool) -> Result<Url, ()> {
+    if raw.iter().any(|&b| b < b' ' || b == 0x7f) || request && raw.is_empty() {
         return Err(());
     }
     let mut url = Url::default();
@@ -234,9 +252,12 @@ pub fn parse_request_uri(raw: &[u8]) -> Result<Url, ()> {
         if !scheme.is_empty() {
             return Ok(url);
         }
-        return Err(());
+        let mut segment = rest.iter().take_while(|&&c| c != b'/');
+        if request || segment.any(|&c| c == b':') {
+            return Err(());
+        }
     }
-    if !scheme.is_empty() && rest.starts_with(b"//") {
+    if (!scheme.is_empty() || !request && !rest.starts_with(b"///")) && rest.starts_with(b"//") {
         let mut authority = &rest[2..];
         rest = b"";
         if let Some(i) = authority.iter().position(|&c| c == b'/') {

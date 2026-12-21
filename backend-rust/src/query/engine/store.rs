@@ -1,5 +1,5 @@
 use super::*;
-use metrics::histogram::{Histogram, dimensions};
+use metrics::histogram::{self, Histogram};
 use promql_parser::label::{MatchOp, Matcher};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -201,6 +201,7 @@ pub(crate) struct Store<'a> {
     points: Vec<String>,
     hists: Vec<String>,
     budget: Cell<usize>,
+    pub(super) warnings: RefCell<BTreeSet<String>>,
     cache: RefCell<HashMap<(String, &'static str), Rc<Selected>>>,
 }
 
@@ -250,11 +251,14 @@ impl<'a> Store<'a> {
                 to,
             )?
         };
+        let (table, start) = histogram::discovery(date(&timestamp(from - 60_000)?)?);
         let hists = distinct(
             db,
-            "SELECT DISTINCT name FROM metric_histograms WHERE project_id=? AND recorded_at BETWEEN ? AND ?",
+            &format!(
+                "SELECT DISTINCT name FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ?"
+            ),
             id,
-            from - 60_000,
+            start.timestamp_millis(),
             to,
         )?;
         Ok(Self {
@@ -273,6 +277,7 @@ impl<'a> Store<'a> {
             points,
             hists,
             budget: Cell::new(MAX_SAMPLES),
+            warnings: RefCell::default(),
             cache: RefCell::default(),
         })
     }
@@ -335,8 +340,12 @@ impl<'a> Store<'a> {
         if !points.is_empty() {
             cut = self.read_points(&mut out, &points, &filters, &by_label, pick)?;
         }
-        if !hists.is_empty() {
-            self.read_hists(&mut out, &hists, &by_label)?;
+        if self.series_only && !hists.is_empty() {
+            self.hist_series(&mut out, &hists, &by_label)?;
+        } else {
+            for name in &hists {
+                self.read_hists(&mut out, name, &by_label)?;
+            }
         }
         if self.series_only {
             if out.floats.len() + out.hists.len() > MAX_METADATA_SERIES {
@@ -521,95 +530,78 @@ impl<'a> Store<'a> {
         Ok(self.series_only && read >= limit)
     }
 
-    fn read_hists(&self, out: &mut Selected, names: &[String], by_label: &[Matcher]) -> Result<()> {
-        let buckets = if cfg!(feature = "pgch") {
-            "toJSONString(mapFromArrays(tupleElement(buckets,1),tupleElement(buckets,2)))"
-        } else {
-            "buckets"
-        };
+    fn hist_series(
+        &self,
+        out: &mut Selected,
+        names: &[String],
+        by_label: &[Matcher],
+    ) -> Result<()> {
         let marks = vec!["?"; names.len()].join(",");
-        let cols = if self.series_only {
-            format!("DISTINCT name,{}", dimensions())
-        } else {
-            format!(
-                "name,{},recorded_at,cnt,total,zero_cnt,{buckets}",
-                dimensions()
-            )
-        };
-        let order = if self.series_only {
-            format!("LIMIT {}", MAX_METADATA_SERIES + 1)
-        } else {
-            "ORDER BY recorded_at".into()
-        };
+        let (table, from) = histogram::discovery(date(&timestamp(self.from)?)?);
         let sql = format!(
-            "SELECT {cols} FROM metric_histograms WHERE project_id=? AND name IN ({marks}) AND recorded_at BETWEEN ? AND ? {order}"
+            "SELECT DISTINCT name,{} FROM {table} WHERE project_id=? AND name IN ({marks}) AND recorded_at BETWEEN ? AND ? LIMIT {}",
+            *histogram::DIMENSIONS,
+            MAX_METADATA_SERIES + 1
         );
         let mut args: Vec<String> = vec![self.id.into()];
         args.extend(names.iter().cloned());
-        args.extend([
-            timestamp(self.from.saturating_sub(60000))?,
-            timestamp(self.to)?,
-        ]);
+        args.extend([stamp(from), timestamp(self.to)?]);
         let mut stmt = self.db.prepare(&sql)?;
         let mut rows = stmt.query(telemetry::params_from_iter(args))?;
-        let mut data = indexmap::IndexMap::<Labels, BTreeMap<i64, Histogram>>::new();
-        let mut read = 0usize;
+        let mut found = BTreeSet::new();
         while let Some(row) = rows.next()? {
             let tags: Labels = serde_json::from_value(row.get(1)?).map_err(internal)?;
-            let name: String = row.get(0)?;
-            let labels = self.names.labels(&name, &tags);
-            if !match_all(by_label, &labels) {
-                continue;
+            let labels = self.names.labels(&row.get::<_, String>(0)?, &tags);
+            if match_all(by_label, &labels) {
+                found.insert(labels);
             }
-            if self.series_only {
-                data.entry(labels).or_default();
-                continue;
-            }
-            let at = date(&display_date(row.get(2)?))?
-                .timestamp_millis()
-                .div_euclid(60000)
-                * 60000
-                + 60000;
-            if at <= self.from || at > self.to {
-                continue;
-            }
-            let h = Histogram {
-                count: row.get(3)?,
-                total: row.get(4)?,
-                zero: row.get(5)?,
-                buckets: crate::go_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
-                ..Default::default()
-            };
-            if h.count <= 0. {
-                continue;
-            }
-            read += 1;
-            if read > self.budget.get() {
-                return Err(too_many_samples());
-            }
-            data.entry(labels)
-                .or_default()
-                .entry(at)
-                .or_default()
-                .merge(h);
         }
-        for (labels, increments) in data {
+        out.hists.extend(found.into_iter().map(|l| (l, vec![])));
+        Ok(())
+    }
+
+    fn read_hists(&self, out: &mut Selected, name: &str, by_label: &[Matcher]) -> Result<()> {
+        // A long range at a short step is read at wider intervals, as Go does.
+        let mut step = (self.step / 1000).max(60);
+        let intervals = |step: i64| (self.to - self.from) / (step * 1000) + 2;
+        while intervals(step) > 2000 {
+            step = (step / 60 * intervals(step) / 2000).max(step / 60 + 1) * 60;
+        }
+        let max = MAX_SERIES.min(self.budget.get() / intervals(step).max(1) as usize);
+        if max == 0 {
+            return Err(too_many_samples());
+        }
+        let from = date(&timestamp(self.from - step * 1000)?)?;
+        let to = date(&timestamp(self.to)?)?;
+        let (groups, truncated) =
+            histogram::groups(self.db, self.id, name, (from, to), step, max, |tags| {
+                let labels = self.names.labels(name, tags);
+                Ok(match_all(by_label, &labels).then_some(labels))
+            })?;
+        if truncated {
+            self.warnings.borrow_mut().insert(format!(
+                "PromQL warning: {name} has more than {max} series; only the busiest are read"
+            ));
+        }
+        let mut read = 0usize;
+        for (labels, increments) in groups {
             // The store holds increments; Prometheus reads running totals at interval ends.
-            let mut points = Vec::with_capacity(increments.len());
+            let mut points = vec![];
             let mut running = Histogram::default();
-            for (at, h) in increments {
+            for (at, h) in histogram::spread(increments, step, from.timestamp(), to.timestamp()) {
                 running.merge(h);
-                read += running.buckets.len().max(1) - 1;
-                if !self.series_only && read > self.budget.get() {
+                read += running.buckets.len().max(1);
+                if read > self.budget.get() {
                     return Err(too_many_samples());
                 }
-                points.push((at, running.clone()));
+                let at = (at + step) * 1000;
+                if at > self.from && at <= self.to {
+                    points.push((at, running.clone()));
+                }
             }
             out.hists.push((labels, points));
         }
-        if !self.series_only {
-            self.budget.set(self.budget.get() - read);
-        }
+        self.budget.set(self.budget.get() - read);
         Ok(())
     }
 }

@@ -112,17 +112,23 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
             .map_or(0, |t| (Utc::now() - t).num_seconds().max(0));
         data["synthetics"] = json!({"runnersOnline":online,"oldestQueuedAgeSec":age,
             "executedTotal":app.health.executed.load(Ordering::Relaxed),"missedTotal":app.health.missed.load(Ordering::Relaxed),"browserMode":env::var("SYNTHETICS_BROWSER_MODE").unwrap_or_else(|_|"off".into()),"queuedRuns":count("SELECT count(*) FROM check_runs WHERE status='queued'"),"claimedRuns":count("SELECT count(*) FROM check_runs WHERE status='claimed'"),"checksDown":count("SELECT count(*) FROM synthetic_checks WHERE enabled=true AND current_status='down'")});
-        data["slo"] = json!({"freshness":{"enabled":count("SELECT count(*) FROM slos WHERE enabled=true"),"backfillPending":count("SELECT count(*) FROM slos WHERE enabled=true AND history_from IS NULL")}});
+        data["slo"] =
+            json!({"freshness":{"enabled":count("SELECT count(*) FROM slos WHERE enabled=true")}});
         let now = Utc::now();
-        let (mut stale, mut max_staleness) = (0, 0f64);
-        if let Ok(mut stmt) =
-            db.prepare("SELECT created_at,computed_at FROM slos WHERE enabled=true")
+        let (mut stale, mut max_staleness, mut backfilling) = (0, 0f64, 0);
+        if let Ok(mut stmt) = db.prepare("SELECT created_at,computed_at,history_from,last_bucket_at,window_days,gap_from IS NULL FROM slos WHERE enabled=true")
             && let Ok(rows) = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                let time = |i| r.get::<_, Option<String>>(i);
+                let times = [time(1)?, time(2)?, time(3)?];
+                Ok((r.get::<_, String>(0)?, times, r.get(4)?, r.get::<_, bool>(5)?))
             })
         {
-            for (created, computed) in rows.flatten() {
-                let computed = computed.and_then(|s| date(&display_date(s)).ok());
+            for (created, times, days, whole) in rows.flatten() {
+                let [computed, history, latest] =
+                    times.map(|s| s.and_then(|s| date(&display_date(s)).ok()));
+                let window = chrono::Duration::days(days);
+                let read = history.zip(latest).is_some_and(|(h, l)| h <= l - window);
+                backfilling += i64::from(!whole || !read);
                 if let Some(last) = computed.or_else(|| date(&display_date(created)).ok()) {
                     max_staleness =
                         max_staleness.max(((now - last).num_milliseconds() as f64 / 1000.).max(0.));
@@ -133,6 +139,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
             }
         }
         data["slo"]["freshness"]["stale"] = json!(stale);
+        data["slo"]["freshness"]["backfillPending"] = json!(backfilling);
         data["slo"]["freshness"]["maxStalenessSec"] = slo::compute::whole(max_staleness);
         let started = app.health.slo_started.load(Ordering::Relaxed);
         data["slo"]["runningForSec"] = slo::compute::whole(if started > 0 {

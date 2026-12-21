@@ -92,7 +92,7 @@ pub fn parse(input: &str) -> Result<Expr> {
     // the modifiers in source order after parsing. Skip comments, strings and subqueries.
     static TOKEN: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
-        r#"(?i)"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|#[^\n]*|\[[^\]:]*\](?:\s+offset\s+[-+]?\w+)?(?:\s+(anchored|smoothed)\b)?"#).unwrap()
+        r#"(?i)"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|#[^\n]*|\[[^\]:]*\](?:\s*offset\s+[-+]?\s*\w+|\s*@\s*(?:(?:start|end)\s*\(\s*\)|[-+]?\s*[\w.]+))*(?:\s*\b(anchored|smoothed)\b)?"#).unwrap()
     });
     let mut modes = Vec::new();
     let mut clean = input.to_owned();

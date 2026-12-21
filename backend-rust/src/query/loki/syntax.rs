@@ -261,56 +261,12 @@ fn lex(input: &str) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
-// What the regex crate says about a pattern, in the words of Go's regexp/syntax.
-pub(crate) fn go_regex_error(pattern: &str, message: &str) -> String {
-    let lines: Vec<&str> = message.lines().collect();
-    let reason = lines
-        .last()
-        .map_or(message, |line| line.strip_prefix("error: ").unwrap_or(line));
-    let marked = lines
-        .iter()
-        .find(|line| line.trim_start().starts_with('^') && line.trim().chars().all(|c| c == '^'))
-        .and_then(|line| {
-            let start = line
-                .chars()
-                .take_while(|c| *c == ' ')
-                .count()
-                .checked_sub(4)?;
-            let chars: Vec<char> = pattern.chars().collect();
-            let end = (start + line.trim().len()).min(chars.len());
-            Some((
-                chars.get(start..end)?.iter().collect::<String>(),
-                chars.get(start..)?.iter().collect::<String>(),
-            ))
-        });
-    let (at, rest) = marked.unwrap_or_default();
-    match reason {
-        "unclosed group" => format!("missing closing ): `{pattern}`"),
-        "unopened group" => format!("unexpected ): `{pattern}`"),
-        "unclosed character class" => format!("missing closing ]: `{rest}`"),
-        "repetition operator missing expression" => {
-            format!("missing argument to repetition operator: `{at}`")
-        }
-        "incomplete escape sequence, reached end of pattern prematurely" => {
-            "trailing backslash at end of expression: ``".into()
-        }
-        "unrecognized escape sequence" => format!("invalid escape sequence: `{at}`"),
-        "invalid character class range, the start must be <= the end" => {
-            format!("invalid character class range: `{at}`")
-        }
-        _ => reason.to_string(),
-    }
-}
-
-fn regex(value: &Token) -> Result<Regex> {
-    Regex::new(&value.text).map_err(|e| {
+fn regex(value: &Token, compile: fn(&str) -> std::result::Result<Regex, String>) -> Result<Regex> {
+    compile(&value.text).map_err(|e| {
+        let quoted = quote(value.text.as_bytes());
         at(
             value.pos,
-            format!(
-                "invalid regular expression {}: error parsing regexp: {}",
-                quote(value.text.as_bytes()),
-                go_regex_error(&value.text, &e.to_string())
-            ),
+            format!("invalid regular expression {quoted}: {e}"),
         )
     })
 }
@@ -618,18 +574,7 @@ impl<'a> Parser<'a> {
         if !op.ends_with('~') {
             return Ok(value.text.is_empty() == (op == "="));
         }
-        regex(value)?;
-        let anchored = Regex::new(&format!("^(?s:{})$", value.text)).map_err(|e| {
-            at(
-                value.pos,
-                format!(
-                    "invalid regular expression {}: error parsing regexp: {}",
-                    quote(value.text.as_bytes()),
-                    go_regex_error(&value.text, &e.to_string())
-                ),
-            )
-        })?;
-        Ok(anchored.is_match("") == (op == "=~"))
+        Ok(regex(value, go_regex::matcher)?.is_match("") == (op == "=~"))
     }
 
     fn line_filter(&mut self, op: &Token) -> Result<()> {
@@ -641,7 +586,7 @@ impl<'a> Parser<'a> {
             let value = self.expect_string("the line filter")?;
             match op.text.as_str() {
                 "|~" | "!~" => {
-                    regex(value)?;
+                    regex(value, go_regex::compile)?;
                 }
                 "|>" | "!>" => {
                     pattern(&value.text).map_err(|e| {
@@ -686,7 +631,7 @@ impl<'a> Parser<'a> {
             "logfmt" => self.extract(false)?,
             "regexp" => {
                 let value = self.expect_string("regexp")?;
-                let re = regex(value)?;
+                let re = regex(value, go_regex::compile)?;
                 let mut named = false;
                 for name in re.capture_names().flatten() {
                     if !valid_label_name(name) {

@@ -100,7 +100,7 @@ pub(super) fn resolution(e: &Expr, w: &mut Window) -> Result<(i64, Option<String
     };
     w.lookback = w.lookback.max(2 * want);
     let mut bounds = None;
-    plan(e, w, &mut bounds)?;
+    plan(e, w, (w.start, w.end), &mut bounds)?;
     let Some((from, _)) = bounds else {
         return Ok((0, None));
     };

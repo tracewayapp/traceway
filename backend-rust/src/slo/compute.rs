@@ -49,6 +49,11 @@ impl Window<'_> {
                 args.push(name.into());
             }
         };
+        // An exception counts against its task or session up to this many hours after the slice.
+        let failed_until = |args: &mut Vec<String>, hours: i64| {
+            let until = stamp(instant(to + hours * 3600));
+            args.extend([p.into(), stamp(instant(from)), until]);
+        };
         let latency = v["good"] == "latency";
         let ms = (v["latencyThresholdMs"].as_f64().unwrap_or_default() * 1e6) as i64;
         let (table, good) = match kind {
@@ -68,7 +73,7 @@ impl Window<'_> {
             }
             "task" => {
                 filter("taskName", "task_name");
-                args.extend_from_within(..3);
+                failed_until(&mut args, 6);
                 ("tasks_v2","(trace_id,span_id) NOT IN (SELECT trace_id,span_id FROM exceptions_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND trace_type='task')".into())
             }
             "session" => {
@@ -78,7 +83,7 @@ impl Window<'_> {
                 } else {
                     " AND is_message=0"
                 };
-                args.extend_from_within(..3);
+                failed_until(&mut args, 2);
                 (
                     if cfg!(feature = "pgch") {
                         "sessions FINAL"
@@ -217,47 +222,26 @@ impl Window<'_> {
         if matches!(op, "lt" | "gte") {
             threshold = threshold.next_down()
         }
-        let buckets = if cfg!(feature = "pgch") {
-            "toJSONString(mapFromArrays(tupleElement(buckets,1),tupleElement(buckets,2)))"
-        } else {
-            "buckets"
-        };
-        let db = app.store()?;
-        let mut stmt = db.prepare(&format!(
-            "SELECT {},{},cnt,total,min_val,max_val,zero_cnt,{buckets} FROM metric_histograms WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
-            telemetry::bucket(step),
-            metrics::histogram::dimensions()
-        ))?;
-        let mut rows = stmt.query(bind![
+        let filters: Vec<_> = v["tags"].as_object().into_iter().flatten().collect();
+        let (groups, _) = metrics::histogram::groups(
+            &*app.store()?,
             p,
             text(v, "metricName"),
-            stamp(instant(from)),
-            stamp(instant(to))
-        ])?;
-        let mut merged = BTreeMap::<i64, metrics::histogram::Histogram>::new();
-        while let Some(row) = rows.next()? {
-            let tags: Value = row.get::<_, crate::go_json::Column>(1)?.0;
-            let at: i64 = row.get(0)?;
-            let h = metrics::histogram::Histogram {
-                count: row.get(2)?,
-                total: row.get(3)?,
-                min: row.get(4)?,
-                max: row.get(5)?,
-                zero: row.get(6)?,
-                buckets: crate::go_json::from_str(&row.get::<_, String>(7)?).map_err(internal)?,
-            };
-            let filtered = v["tags"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .any(|(k, x)| tags[k] != *x);
-            if !filtered && h.count > 0. && at >= from && at < to {
-                merged.entry(at).or_default().merge(h)
-            }
-        }
-        Ok(merged
-            .into_iter()
-            .map(|(at, h)| {
+            (instant(from), instant(to)),
+            step,
+            1,
+            |dims| {
+                let kept = |(k, x): &(&String, &Value)| {
+                    metrics::histogram::matches(dims, k, x.as_str().unwrap_or_default())
+                };
+                Ok(filters.iter().all(kept).then(String::new))
+            },
+        )?;
+        Ok(groups
+            .into_values()
+            .flatten()
+            .filter(|(at, _)| (from..to).contains(at))
+            .map(|(at, (h, _))| {
                 let mut good = h.ratio(threshold) * h.count;
                 if matches!(op, "gt" | "gte") {
                     good = h.count - good
@@ -432,6 +416,8 @@ struct Pass {
     ms: [f64; 3],
     buckets: usize,
     full: bool,
+    /// Why older history could not be read. What was read is stored all the same.
+    failed: Option<Error>,
 }
 #[derive(Default)]
 struct Tick {
@@ -452,39 +438,107 @@ pub fn whole(n: f64) -> Value {
         json!(n)
     }
 }
-fn update(app: &App, obj: &Value, timeout: Duration) -> Result<Pass> {
+const HOUR: i64 = 3600;
+const DAY: i64 = 24 * HOUR;
+/// Whether the SLO's own slot of the interval began since the last pass. The slots are spread by id,
+/// so not every SLO reads further back on one tick, and a restart skips none.
+fn due(id: i64, interval: i64, last: Option<i64>, now: i64) -> bool {
+    let offset = (id as u64).wrapping_mul(2_654_435_761) % interval as u64;
+    let slot = |t: i64| (t - offset as i64).div_euclid(interval);
+    last.is_none_or(|last| slot(now) > slot(last))
+}
+/// How far behind its last slice an SLO is computed again, for telemetry that arrived late.
+fn horizon(kind: &str, id: i64, last: Option<i64>, now: i64) -> i64 {
+    if kind == "session" && due(id, DAY, last, now) {
+        return 3 * DAY;
+    }
+    if !due(id, 900, last, now) {
+        return 600;
+    }
+    match kind {
+        "session" => 2 * HOUR + 1500,
+        "task" => 6 * HOUR + 1500,
+        _ => HOUR + 900,
+    }
+}
+/// Computes the last slices, then as much older history as fits before `deadline`: what is left
+/// continues on the next tick.
+fn update(app: &App, obj: &Value, timeout: Duration, deadline: Instant) -> Result<Pass> {
     let started = Instant::now();
     let p = text(obj, "projectId");
     let id = num(obj, "id");
     let revision = num(obj, "revision");
     let step = 60 * num(obj, "bucketMinutes");
-    let to = align(Utc::now().timestamp(), step);
-    let from = to - num(obj, "windowDays") * 86400;
-    let latest = date(text(obj, "lastBucketAt"))
-        .map(|d| d.timestamp())
-        .unwrap_or(from);
-    let start = from.max(latest - 3600);
-    let window = Window {
-        p,
-        kind: text(obj, "sliKind"),
-        cfg: &obj["sliConfig"],
-        from: start,
-        to,
-        step,
-        since: date(text(obj, "sliSince"))
-            .map(|d| d.timestamp())
-            .unwrap_or(from),
+    let kind = text(obj, "sliKind");
+    let time = |key| date(text(obj, key)).ok().map(|d| d.timestamp());
+    let latest = time("lastBucketAt");
+    if latest.is_none() {
+        // The buckets of an earlier definition.
+        clear(app, p, id)?;
+    }
+    let clock = Utc::now().timestamp();
+    let to = align(clock, step);
+    let from = to - num(obj, "windowDays") * DAY;
+    let since = time("sliSince").unwrap_or(from);
+    let compute = |from, to| {
+        let cfg = &obj["sliConfig"];
+        Window {
+            p,
+            kind,
+            cfg,
+            step,
+            from,
+            to,
+            since,
+        }
+        .compute(app)
     };
-    let fresh = window.compute(app)?;
+    let mut start = align(to - DAY, step);
+    let mut gap = time("gapFrom").zip(time("gapTo"));
+    if let Some(latest) = latest {
+        let resume = align(latest - horizon(kind, id, time("computedAt"), clock), step);
+        if resume > start {
+            start = resume
+        } else if resume < start {
+            gap = Some((gap.map_or(resume, |g| g.0.min(resume)), start));
+        }
+    }
+    let mut fresh = Counts::new();
+    for at in (start..to).step_by(6 * HOUR as usize) {
+        fresh.extend(compute(at, to.min(at + 6 * HOUR))?);
+        // A timed-out SLO keeps its old snapshot and resumes from last_bucket_at next tick.
+        if started.elapsed() > timeout {
+            return Err(err(504, &format!("SLO {id} timed out after {timeout:?}")));
+        }
+    }
+    let chunk = if kind == "metric" { DAY } else { 6 * HOUR };
+    let mut failed = None;
+    let mut backfill = |from: i64, mut to: i64| {
+        for _ in 0..48 {
+            if to <= from || failed.is_some() || Instant::now() >= deadline {
+                break;
+            }
+            let start = from.max(to - chunk);
+            match compute(start, to) {
+                Ok(points) => {
+                    fresh.extend(points);
+                    to = start
+                }
+                Err(e) => failed = Some(e),
+            }
+        }
+        to
+    };
+    let gap = gap
+        .map(|(a, b)| (a.max(from), backfill(a.max(from), b)))
+        .filter(|(a, b)| b > a);
+    let history = backfill(from, time("historyFrom").map_or(start, |h| h.min(start)));
     let mut pass = Pass {
         ms: [millis(started), 0., 0.],
         buckets: fresh.len(),
         full: false,
+        failed,
     };
-    // A timed-out SLO keeps its old snapshot and resumes from last_bucket_at next tick.
-    if started.elapsed() > timeout {
-        return Err(err(504, &format!("SLO {id} timed out after {timeout:?}")));
-    }
     // Never republish buckets from a definition edited during the read.
     let _publish = app.slo_publish.guard();
     #[cfg(feature = "pgch")]
@@ -499,7 +553,7 @@ fn update(app: &App, obj: &Value, timeout: Duration) -> Result<Pass> {
         return Ok(pass);
     }
     let phase = Instant::now();
-    let mut points = stored(app, p, id, from, start, step)?;
+    let mut points = stored(app, p, id, from, to, step)?;
     pass.ms[2] = millis(phase);
     let phase = Instant::now();
     if !fresh.is_empty() {
@@ -550,7 +604,8 @@ fn update(app: &App, obj: &Value, timeout: Duration) -> Result<Pass> {
         Some(s) if s < target => "breached",
         Some(_) => "ok",
     };
-    app.db()?.execute("UPDATE slos SET status=?,current_sli=?,budget_remaining=?,burn_rate_1h=?,burn_rate_6h=?,computed_at=?,history_from=?,last_bucket_at=? WHERE id=? AND revision=? AND enabled=true",params![status,sli.map(|s|100.*s),budget,burn(3600),burn(21600),now(),stamp(instant(from)),stamp(instant(to)),id,revision])?;
+    let at = |t: i64| stamp(instant(t));
+    app.db()?.execute("UPDATE slos SET status=?,current_sli=?,budget_remaining=?,burn_rate_1h=?,burn_rate_6h=?,computed_at=?,history_from=?,last_bucket_at=?,gap_from=?,gap_to=? WHERE id=? AND revision=? AND enabled=true",params![status,sli.map(|s|100.*s),budget,burn(3600),burn(21600),now(),at(history),at(to),gap.map(|g|at(g.0)),gap.map(|g|at(g.1)),id,revision])?;
     pass.ms[2] += millis(phase);
     pass.full = true;
     Ok(pass)
@@ -565,7 +620,13 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
     let objectives = app
         .read()?
         .prepare("SELECT * FROM slos WHERE enabled=true")?
-        .query_map([], row)?
+        .query_map([], |r| {
+            let mut obj = row(r)?;
+            for (key, column) in [("gapFrom", "gap_from"), ("gapTo", "gap_to")] {
+                obj[key] = json!(r.get::<_, Option<String>>(column)?.map(display_date))
+            }
+            Ok(obj)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let started = Instant::now();
     app.health.slo_started.store(
@@ -578,6 +639,12 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
         .filter(|obj| owned.contains(&(num(obj, "id") % 64)))
         .collect::<Vec<_>>();
     let computed = objectives.len();
+    // The time for older history is shared, so another SLO comes first on each tick.
+    static TICKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let mut objectives = objectives;
+    objectives
+        .rotate_left(TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % computed.max(1));
+    let deadline = started + Duration::from_secs(5);
     let timeout = Duration::from_secs(bounded("SLO_COMPUTE_TIMEOUT_SECONDS", 30, 3600));
     let queue = Mutex::new(objectives.into_iter());
     let tick = Mutex::new(Tick::default());
@@ -586,22 +653,23 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
             scope.spawn(|| {
                 while let Some(obj) = queue.guard().next() {
                     let began = Instant::now();
-                    let outcome = update(app, &obj, timeout);
+                    let mut outcome = update(app, &obj, timeout, deadline);
                     let took = millis(began);
                     {
                         let mut t = tick.guard();
-                        match &outcome {
-                            Ok(pass) => {
+                        if let Ok(pass) = &mut outcome {
                                 for (sum, ms) in t.pass.ms.iter_mut().zip(pass.ms) {
                                     *sum += ms
                                 }
                                 t.pass.buckets += pass.buckets;
                                 t.full += pass.full as u64;
-                            }
-                            Err(e) => {
-                                t.errors += 1;
-                                t.timeouts += (e.0 == 504) as u64;
-                            }
+                                if let Some(e) = pass.failed.take() {
+                                    outcome = Err(e)
+                                }
+                        }
+                        if let Err(e) = &outcome {
+                            t.errors += 1;
+                            t.timeouts += (e.0 == 504) as u64;
                         }
                         if t.slowest.as_ref().is_none_or(|s| took > s.0) {
                             t.slowest = Some((

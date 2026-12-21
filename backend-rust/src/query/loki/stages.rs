@@ -40,38 +40,69 @@ pub(super) fn list(mut s: &str) -> Result<Vec<&str>> {
         s = &next[1..];
     }
 }
-pub(super) fn pattern(s: &str, filter: bool) -> Result<Regex> {
-    let captures = Regex::new(r"<([a-zA-Z_][a-zA-Z_0-9]*)>").unwrap();
-    let mut expr = String::from("(?s)");
-    if !filter {
-        expr.push('^')
-    }
-    let mut last = 0;
-    let mut named = false;
-    for cap in captures.captures_iter(s) {
-        let hit = cap.get(0).unwrap();
-        if last > 0 && hit.start() == last {
-            return Err(err(400, "adjacent captures"));
+/// A Loki pattern: literal text with <name> and <_> captures.
+#[derive(Default)]
+pub(super) struct Pattern {
+    head: String,
+    /// Each capture with the literal it runs to, which only the last one may lack.
+    parts: Vec<(String, String)>,
+}
+impl Pattern {
+    pub fn new(s: &str) -> Result<Self> {
+        let captures = Regex::new(r"<([a-zA-Z_][a-zA-Z_0-9]*)>").unwrap();
+        let mut p = Self::default();
+        let mut last = 0;
+        for cap in captures.captures_iter(s) {
+            let hit = cap.get(0).unwrap();
+            p.literal(&s[last..hit.start()]);
+            if p.parts.last().is_some_and(|(_, until)| until.is_empty()) {
+                return Err(err(400, "adjacent captures"));
+            }
+            p.parts.push((cap[1].into(), String::new()));
+            last = hit.end();
         }
-        expr.push_str(&regex::escape(&s[last..hit.start()]));
-        if &cap[1] == "_" {
-            expr.push_str(".*?")
-        } else if filter {
-            return Err(invalid());
-        } else {
-            named = true;
-            expr.push_str(&format!("(?P<{}>.*?)", &cap[1]))
+        p.literal(&s[last..]);
+        Ok(p)
+    }
+    fn literal(&mut self, s: &str) {
+        self.parts
+            .last_mut()
+            .map_or(&mut self.head, |(_, until)| until)
+            .push_str(s)
+    }
+    /// The captures of a line. A literal the line lacks ends the match, and the capture before it takes
+    /// the rest.
+    pub fn capture<'a>(&'a self, line: &'a str) -> Vec<(&'a str, &'a str)> {
+        let mut out = vec![];
+        let Some(mut line) = line.strip_prefix(&self.head) else {
+            return out;
+        };
+        for (name, until) in &self.parts {
+            let split = line.split_once(until).filter(|_| !until.is_empty());
+            if name != "_" {
+                out.push((name.as_str(), split.map_or(line, |s| s.0)))
+            }
+            let Some((_, rest)) = split else { break };
+            line = rest
         }
-        last = hit.end();
+        out
     }
-    if !filter && !named {
-        return Err(err(400, "pattern requires a named capture"));
+    /// Whether the whole line fits, for `|>`.
+    pub fn matches(&self, line: &str) -> bool {
+        let Some(mut line) = line.strip_prefix(&self.head) else {
+            return false;
+        };
+        let Some(((_, end), parts)) = self.parts.split_last() else {
+            return line.is_empty();
+        };
+        for (_, until) in parts {
+            let Some((_, rest)) = line.split_once(until) else {
+                return false;
+            };
+            line = rest
+        }
+        line.ends_with(end)
     }
-    expr.push_str(&regex::escape(&s[last..]));
-    if !filter {
-        expr.push('$')
-    }
-    Regex::new(&expr).map_err(|_| invalid())
 }
 
 pub(super) fn render(s: &str, labels: bool) -> Result<(Apply, Vec<String>)> {

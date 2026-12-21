@@ -166,12 +166,13 @@ fn text(form: &Form) -> Result<(&str, bool)> {
 
 fn query_range(app: &App, form: &Form, project: &str) -> Result {
     let (start, end) = form.bounds(DEFAULT_QUERY_RANGE)?;
-    if end - start > MAX_RANGE {
+    let range = end.saturating_sub(start);
+    if range > MAX_RANGE {
         return Err(err(
             400,
             &format!(
                 "the query time range exceeds the limit (query length: {}, limit: {})",
-                go_duration(end - start),
+                go_duration(range),
                 go_duration(MAX_RANGE)
             ),
         ));
@@ -238,7 +239,7 @@ fn query_range(app: &App, form: &Form, project: &str) -> Result {
         return Ok(json!({"status":"success","data":data}));
     }
     let step = match form.get("step") {
-        "" => ((end - start) / 250 / 1_000_000_000 * 1_000_000_000).max(1_000_000_000),
+        "" => (range / 250 / 1_000_000_000 * 1_000_000_000).max(1_000_000_000),
         raw => duration_ns(raw).map_err(|e| err(400, &format!("invalid step: {}", e.1)))?,
     };
     if step <= 0 {
@@ -280,7 +281,7 @@ fn metric(
     stats: &mut Stats,
 ) -> Result {
     let instant = step == 0;
-    if !instant && end - start > MAX_RANGE {
+    if !instant && end.saturating_sub(start) > MAX_RANGE {
         return Err(err(400, "invalid LogQL time range or step"));
     }
     let (start, end) = (start.div_euclid(MS), end.div_euclid(MS));
@@ -332,7 +333,7 @@ fn metric(
 
 fn metadata(app: &App, form: &Form, project: &str, endpoint: &str) -> Result {
     let (mut start, end) = form.bounds(DEFAULT_METADATA_RANGE)?;
-    if end - start > MAX_RANGE {
+    if end.saturating_sub(start) > MAX_RANGE {
         start = end - MAX_RANGE;
     }
     let params: &[&str] = if endpoint == "series" {

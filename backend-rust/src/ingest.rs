@@ -694,7 +694,9 @@ fn logs(
     let mut stmt = tx.appender("log_records")?;
     #[cfg(not(feature="duckdb"))]
     let mut stmt=tx.prepare_cached("INSERT INTO log_records(id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
+    let mut vitals = vec![];
     for resource in batch.resource_logs {
+        let mut found = vec![];
         let resource_fields = resource.resource.unwrap_or_default().attributes;
         let res = attrs(&resource_fields);
         let service = string_attr(&resource_fields, "service.name").to_owned();
@@ -739,7 +741,7 @@ fn logs(
                 let ids = symbols::ids(&log.attributes).or_else(|| symbols::ids(&resource_fields));
                 source.symbolicate_record(&mut fields, ids.as_ref());
                 if client && event.starts_with("browser.") {
-                    client_metrics::observe(app, id, ip, &c.country, &event, ts, &res, &fields)?;
+                    found.extend(client_metrics::vitals(&event, ts, &res, &fields));
                 }
                 captures.observe(&fields);
                 if event == "traceway.trigger.fired"
@@ -782,6 +784,9 @@ fn logs(
                 stmt.execute(row)?;
             }
         }
+        if !found.is_empty() {
+            vitals.push((res, found))
+        }
     }
     #[cfg(feature = "duckdb")]
     stmt.flush()?;
@@ -790,6 +795,8 @@ fn logs(
     outcome.record(&tx, id, &events)?;
     tx.commit()?;
     drop(db);
+    // Only once the upload is stored: a client resends one that failed.
+    client_metrics::observe(app, id, ip, &c.country, vitals);
     captures.commit(app, id);
     events.publish(app, id);
     Ok(())

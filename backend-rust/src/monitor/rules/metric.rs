@@ -1,5 +1,5 @@
 use super::*;
-use metrics::histogram::{self, Histogram};
+use metrics::histogram::{self, Dims, Histogram};
 
 pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
     let agg = text(cfg, "aggregation");
@@ -72,49 +72,6 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
     }
     Ok(())
 }
-#[derive(Default)]
-struct Samples {
-    points: Vec<f64>,
-    hist: Histogram,
-    last: i64,
-}
-impl Samples {
-    fn aggregate(&mut self, agg: &str, min: usize, good: f64) -> Option<f64> {
-        let q = || {
-            agg.strip_prefix('p')
-                .and_then(|v| v.parse::<f64>().ok())
-                .map(|n| n / 100.)
-        };
-        let h = &self.hist;
-        if h.count > 0. {
-            if h.count < min as f64 {
-                return None;
-            }
-            return Some(match agg {
-                "count" => h.count,
-                "sum" => h.total,
-                "min" => h.min,
-                "max" => h.max,
-                "avg" | "" => h.total / h.count,
-                "good_ratio" if good > 0. => h.ratio(good),
-                _ => h.percentile(q()?),
-            });
-        }
-        let v = &mut self.points;
-        if v.len() < min || v.is_empty() {
-            return None;
-        }
-        Some(match agg {
-            "count" => v.len() as f64,
-            "sum" => v.iter().sum(),
-            "avg" | "" => v.iter().sum::<f64>() / v.len() as f64,
-            "last" => *v.last()?,
-            "min" => v.iter().copied().reduce(f64::min)?,
-            "max" => v.iter().copied().reduce(f64::max)?,
-            _ => poll::percentile(v, q()?),
-        })
-    }
-}
 fn breach(op: &str, v: f64, t: f64) -> bool {
     match op {
         "gt" => v > t,
@@ -125,181 +82,391 @@ fn breach(op: &str, v: f64, t: f64) -> bool {
         _ => false,
     }
 }
+/// A client uploads when its page is hidden or every few minutes, so the last minutes of a
+/// distribution are still filling.
+const LAG: Delta = Delta::minutes(2);
+const SCANNED: usize = 5000;
+const NOTIFIED: usize = 50;
+const RELEASE: &str = "service.version";
+/// What a rollout usually differs in from the release before it, whatever its code does.
+const MIX: [&str; 2] = ["device.form_factor", "os.name"];
+
+fn series_label(keys: &[&str], values: impl Fn(&str) -> String) -> String {
+    let pairs = keys.iter().map(|key| {
+        let value = values(key);
+        format!(
+            "{key}={}",
+            if value.is_empty() { "(empty)" } else { &value }
+        )
+    });
+    format!("{{{}}}", pairs.collect::<Vec<_>>().join(", "))
+}
+/// good_ratio is a percentage here, because that is how a threshold is typed into the rule form.
+fn judge(cfg: &Value, agg: &str, h: &Histogram) -> Option<f64> {
+    let min = number(cfg, "minCount");
+    let observed = matches!(agg, "count" | "sum") || matches!(agg, "min" | "max") && min <= 0;
+    if !observed && h.effective() < if min > 0 { min } else { 10 } as f64 {
+        return None;
+    }
+    if agg == "good_ratio" {
+        let good = Some(value(cfg, "goodThreshold")).filter(|t| *t > 0.);
+        let good = good.or(client_metrics::good(text(cfg, "metricName")))?;
+        return Some(100. * h.ratio(good));
+    }
+    Some(h.aggregate(agg, 0.))
+}
+fn points(v: &mut [f64], agg: &str) -> Option<f64> {
+    Some(match agg {
+        "count" => v.len() as f64,
+        "sum" => v.iter().sum(),
+        "avg" | "" => v.iter().sum::<f64>() / v.len() as f64,
+        "last" => *v.last()?,
+        "min" => v.iter().copied().reduce(f64::min)?,
+        "max" => v.iter().copied().reduce(f64::max)?,
+        _ => poll::percentile(v, agg.strip_prefix('p')?.parse::<f64>().ok()? / 100.),
+    })
+}
+
 pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
+    if r.kind == "metric_release_regression" {
+        return release(app, r, to - LAG, (to - from).num_minutes());
+    }
     let cfg = &r.cfg;
     let name = text(cfg, "metricName");
-    let keys = array(cfg, "groupBy");
-    let release = r.kind == "metric_release_regression";
-    let agg = match text(cfg, "aggregation") {
-        "" if release => "p75",
-        "" => "avg",
-        a => a,
+    let agg = text(cfg, "aggregation");
+    let keys: Vec<_> = array(cfg, "groupBy")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let label = |dims: &Dims| -> Option<String> {
+        if !kept(cfg, dims) {
+            return None;
+        }
+        let value = |key: &str| dims.get(key).cloned().unwrap_or_default();
+        Some(if keys.is_empty() {
+            name.into()
+        } else {
+            format!("{name}{}", series_label(&keys, value))
+        })
     };
-    let op = text(cfg, "operator");
     let threshold = value(cfg, "thresholdValue");
-    let min = positive(cfg, "minCount", if release { 100 } else { 1 }) as usize;
-    let mut data = BTreeMap::<String, BTreeMap<String, Samples>>::new();
-    let mut scanned = 0;
-    let mut truncated = false;
-    let db = app.store()?;
-    for hist in [true, false] {
-        if !hist && (release || !data.is_empty()) {
-            break;
-        }
-        if hist && agg == "last" {
-            continue;
-        }
-        let bucket = if cfg!(feature = "pgch") {
-            "toJSONString(mapFromArrays(tupleElement(buckets,1),tupleElement(buckets,2)))"
-        } else {
-            "buckets"
-        };
-        let fields = if hist {
-            format!(
-                "{},cnt,total,min_val,max_val,zero_cnt,{bucket} FROM metric_histograms",
-                histogram::dimensions()
-            )
-        } else {
-            "tags,value FROM metric_points".to_owned()
-        };
-        let mut stmt=db.prepare(&format!("SELECT {},{fields} WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at",telemetry::epoch("recorded_at")))?;
-        let start = if release { to - Delta::days(7) } else { from };
-        let mut rows = stmt.query(telemetry::params![r.project, name, stamp(start), stamp(to)])?;
-        while let Some(row) = rows.next()? {
-            let tags: Value = row.get::<_, crate::go_json::Column>(1)?.0;
-            if cfg["tags"]
-                .as_object()
-                .is_some_and(|o| o.iter().any(|(k, v)| tags[k] != *v))
-            {
-                continue;
-            }
-            let labels = keys
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|key| {
-                    let v = text(&tags, key);
-                    format!("{key}={}", if v.is_empty() { "(empty)" } else { v })
-                })
-                .collect::<Vec<_>>();
-            let label = if labels.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{name}{{{}}}", labels.join(", "))
-            };
-            let version = if release { text(&tags, "release") } else { "" };
-            if release && version.is_empty() {
-                continue;
-            }
-            if !data.get(&label).is_some_and(|m| m.contains_key(version)) {
-                if scanned >= 5000 {
-                    truncated = true;
-                    if release
-                        || data
-                            .last_key_value()
-                            .is_some_and(|(last, _)| last <= &label)
-                    {
-                        continue;
-                    }
-                    data.pop_last();
-                }
-                scanned += 1;
-            }
-            let series = data
-                .entry(label)
-                .or_default()
-                .entry(version.into())
-                .or_default();
-            series.last = row.get(0)?;
-            if hist {
-                series.hist.merge(Histogram {
-                    count: row.get(2)?,
-                    total: row.get(3)?,
-                    min: row.get(4)?,
-                    max: row.get(5)?,
-                    zero: row.get(6)?,
-                    buckets: crate::go_json::from_str(&row.get::<_, String>(7)?)
-                        .map_err(internal)?,
-                });
-            } else {
-                series.points.push(row.get(2)?)
-            }
-        }
-    }
-    drop(db);
-    let mut messages = vec![];
-    let mut series = vec![];
-    for (label, versions) in data {
-        let mut versions = versions.into_iter().collect::<Vec<_>>();
-        versions.sort_by_key(|(_, s)| std::cmp::Reverse(s.last));
-        let Some((new, samples)) = versions.first_mut() else {
-            continue;
-        };
-        if samples.last < from.timestamp() {
-            continue;
-        }
-        let sample = samples.aggregate(
-            agg,
-            if samples.hist.count > 0. { min } else { 1 },
-            value(cfg, "goodThreshold"),
-        );
-        if !release {
-            series.push(series::Observation {
-                label,
-                sample,
-                breached: sample.is_some_and(|v| breach(op, v, threshold)),
-            });
-            continue;
-        }
-        let Some(v) = sample else {
-            continue;
-        };
-        if release {
-            let new = new.clone();
-            let Some(baseline) = versions
-                .iter_mut()
-                .skip(1)
-                .find_map(|(_, s)| s.aggregate(agg, min, 0.))
-            else {
-                continue;
-            };
-            let change = (v / baseline - 1.) * 100.;
-            let mut limit = value(cfg, "thresholdPercent");
-            if limit <= 0. {
-                limit = 20.
-            }
-            if baseline > 0. && change > limit {
-                messages.push((
-                    change,
-                    r.message(
-                        format!("Release {new} regressed {label} by {change:.0}%"),
-                        "/dashboards",
-                        &format!("{name}:release:{new}:{label}"),
-                        change > limit * 2.,
-                    ),
-                ))
-            }
-        }
-    }
-    if !release {
-        return series::evaluate(app, r, series, truncated);
-    }
-    messages.sort_by(|a, b| b.0.total_cmp(&a.0));
-    if messages.len() > 50 {
-        let n = messages.len() - 50;
-        r.fire(
-            app,
-            r.message(
-                format!(
-                    "Metric {name}: {n} more series breach the threshold ({op} {threshold:.2})"
-                ),
-                "/dashboards?preset=60m",
-                &format!("{name}:overflow"),
-                false,
-            ),
+    let observe = |label, sample: Option<f64>| series::Observation {
+        label,
+        sample,
+        breached: sample.is_some_and(|v| breach(text(cfg, "operator"), v, threshold)),
+    };
+    if agg != "last" {
+        let step = (to - from).num_seconds() + 60;
+        let range = (from - LAG, to - LAG);
+        let (groups, truncated) = histogram::groups(
+            &*app.store()?,
+            &r.project,
+            name,
+            range,
+            step,
+            SCANNED,
+            |dims| Ok(label(dims)),
         )?;
+        // Nothing stored is a distribution without traffic or a metric of points; only the
+        // first has nothing to evaluate.
+        if !groups.is_empty() || agg == "good_ratio" || client_metrics::distribution(name) {
+            let series = groups.into_iter().map(|(label, points)| {
+                let mut all = Histogram::default();
+                points.into_values().for_each(|(h, _)| all.merge(h));
+                observe(label, judge(cfg, agg, &all))
+            });
+            return series::evaluate(app, r, series.collect(), truncated);
+        }
     }
-    for (_, msg) in messages.into_iter().take(50) {
+    let mut data = BTreeMap::<String, Vec<f64>>::new();
+    let mut truncated = false;
+    {
+        let db = app.store()?;
+        let mut stmt = db.prepare("SELECT tags,value FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at")?;
+        let mut rows = stmt.query(telemetry::params![r.project, name, stamp(from), stamp(to)])?;
+        while let Some(row) = rows.next()? {
+            let tags = crate::go_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
+            let Some(label) = label(&tags) else {
+                continue;
+            };
+            if !data.contains_key(&label) && data.len() >= SCANNED {
+                truncated = true;
+                if data
+                    .last_key_value()
+                    .is_some_and(|(last, _)| last <= &label)
+                {
+                    continue;
+                }
+                data.pop_last();
+            }
+            data.entry(label).or_default().push(row.get(1)?);
+        }
+    }
+    let series = data
+        .into_iter()
+        .map(|(label, mut values)| observe(label, points(&mut values, agg)));
+    series::evaluate(app, r, series.collect(), truncated)
+}
+fn kept(cfg: &Value, dims: &Dims) -> bool {
+    let tags = cfg["tags"].as_object().into_iter().flatten();
+    tags.into_iter()
+        .all(|(k, v)| histogram::matches(dims, k, v.as_str().unwrap_or_default()))
+}
+
+/// What one release reported lately, by segment: the rule's groups, or the device mix.
+struct Version {
+    name: String,
+    first: i64,
+    recent: BTreeMap<String, Histogram>,
+}
+impl Version {
+    fn total(&self) -> Histogram {
+        let mut all = Histogram::default();
+        self.recent.values().for_each(|h| all.merge(h.clone()));
+        all
+    }
+    /// First appearances are read by the hour, so two releases of one hour are told apart by
+    /// their version numbers.
+    fn newer(&self, other: &Self) -> bool {
+        let version = || crate::sdk::compare_versions(&self.name, &other.name);
+        let by_version = || version().unwrap_or(std::cmp::Ordering::Equal);
+        self.first
+            .cmp(&other.first)
+            .then_with(by_version)
+            .then_with(|| other.name.cmp(&self.name))
+            .is_gt()
+    }
+}
+/// The recent observations of the new release and of the busiest one before it. With `mix`, each
+/// stratum of the old release weighs what it weighs in the new one, so a rollout that reached
+/// phones first is compared with the old release on phones. Strata that cover less than half of the
+/// new release say little about it, and the releases are then compared as they are.
+fn mixed(new: &Version, old: &Version) -> (Histogram, Histogram, bool) {
+    let (mut a, mut b) = (Histogram::default(), Histogram::default());
+    for (segment, h) in &new.recent {
+        if let Some(before) = old.recent.get(segment) {
+            let mut before = before.clone();
+            before.scale(h.count / before.count);
+            a.merge(h.clone());
+            b.merge(before);
+        }
+    }
+    let total = new.total();
+    if a.count >= total.count * 0.5 && new.recent.len() > 1 {
+        return (a, b, true);
+    }
+    let mut before = Histogram::default();
+    let shared = old
+        .recent
+        .iter()
+        .filter(|(k, _)| new.recent.contains_key(*k));
+    shared.for_each(|(_, h)| before.merge(h.clone()));
+    (total, before, false)
+}
+/// Worse by more than the rule allows and, for a percentile, by more than chance explains.
+fn regressed(
+    new: &Histogram,
+    old: &Histogram,
+    agg: &str,
+    min: f64,
+    limit: f64,
+) -> Option<(f64, f64)> {
+    if new.effective() < min || old.effective() < min {
+        return None;
+    }
+    let (current, baseline) = (new.aggregate(agg, 0.), old.aggregate(agg, 0.));
+    if baseline <= 0. || current <= baseline * (1. + limit / 100.) {
+        return None;
+    }
+    if let Some(q) = agg.strip_prefix('p').and_then(|q| q.parse::<f64>().ok())
+        && new.interval(q / 100.).0 <= old.interval(q / 100.).1
+    {
+        return None;
+    }
+    Some((current, baseline))
+}
+
+fn release(app: &App, r: &Rule, to: DateTime<Utc>, lookback: i64) -> Result<()> {
+    let cfg = &r.cfg;
+    let name = text(cfg, "metricName");
+    let agg = match text(cfg, "aggregation") {
+        "" => "p75",
+        agg => agg,
+    };
+    let limit = Some(value(cfg, "thresholdPercent")).filter(|n| *n > 0.);
+    let limit = limit.unwrap_or(20.);
+    let min = positive(cfg, "minCount", 100) as f64;
+    let groups: Vec<_> = array(cfg, "groupBy")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let keys = if groups.is_empty() { &MIX[..] } else { &groups };
+    let (series, _) = histogram::groups(
+        &*app.store()?,
+        &r.project,
+        name,
+        (to - Delta::days(7), to),
+        3600,
+        SCANNED,
+        |dims| {
+            let value = |key: &str| dims.get(key).cloned().unwrap_or_default();
+            let version = value(RELEASE);
+            if !kept(cfg, dims) {
+                return Ok(None);
+            }
+            let segment: Vec<_> = keys.iter().map(|k| value(k)).collect();
+            Ok(Some((version, segment.join(SEPARATOR))))
+        },
+    )?;
+    let recent = (to - Delta::minutes(lookback)).timestamp().div_euclid(3600) * 3600;
+    let mut versions = BTreeMap::<String, Version>::new();
+    for ((version, segment), points) in series {
+        let Some((&first, _)) = points.first_key_value() else {
+            continue;
+        };
+        if matches!(version.as_str(), "" | "other") {
+            continue;
+        }
+        let v = versions.entry(version.clone()).or_insert(Version {
+            name: version,
+            first,
+            recent: BTreeMap::new(),
+        });
+        v.first = v.first.min(first);
+        for (_, (h, _)) in points.into_iter().filter(|(at, _)| *at >= recent) {
+            v.recent.entry(segment.clone()).or_default().merge(h)
+        }
+    }
+    let versions: Vec<_> = versions.into_values().collect();
+    let enough = |v: &&Version| v.total().effective() >= min;
+    let Some(new) = versions
+        .iter()
+        .reduce(|a, b| if b.newer(a) { b } else { a })
+        .filter(enough)
+    else {
+        return Ok(());
+    };
+    let Some(old) = versions
+        .iter()
+        .filter(|v| v.name != new.name && enough(v))
+        .reduce(|a, b| {
+            let busier = b.total().count.total_cmp(&a.total().count);
+            if busier.then_with(|| b.newer(a).cmp(&a.newer(b))).is_gt() {
+                b
+            } else {
+                a
+            }
+        })
+    else {
+        return Ok(());
+    };
+    let mut adjusted = false;
+    let mut findings = vec![];
+    if groups.is_empty() {
+        let (a, b, mix) = mixed(new, old);
+        adjusted = mix;
+        findings.extend(regressed(&a, &b, agg, min, limit).map(|found| (String::new(), found)));
+    } else {
+        for (segment, a) in &new.recent {
+            let found = old.recent.get(segment);
+            let found = found.and_then(|b| regressed(a, b, agg, min, limit));
+            findings.extend(found.map(|found| (segment.clone(), found)));
+        }
+    }
+    let mut findings = unreported(app, r.id, &new.name, findings)?;
+    let ratio = |(_, (current, baseline)): &(String, (f64, f64))| current / baseline;
+    findings.sort_by(|a, b| ratio(b).total_cmp(&ratio(a)));
+    for (segment, (current, baseline)) in findings.into_iter().take(NOTIFIED) {
+        let change = 100. * (current - baseline) / baseline;
+        let mut values = segment.split(SEPARATOR);
+        let label = if groups.is_empty() {
+            String::new()
+        } else {
+            let pairs: Vec<_> = groups
+                .iter()
+                .map(|k| (*k, values.next().unwrap_or("")))
+                .collect();
+            series_label(&groups, |key| {
+                let pair = pairs.iter().find(|p| p.0 == key);
+                pair.map_or("", |p| p.1).into()
+            })
+        };
+        let (mut place, mut scope) = (String::new(), new.name.clone());
+        if !label.is_empty() {
+            place = format!(" for {label}");
+            scope += &format!(" {label}");
+        }
+        let (new, old) = (&new.name, &old.name);
+        let mut headline = format!(
+            "Release {new} has a {name} {agg} of {current:.2}{place}, {change:.0}% worse than release {old} ({baseline:.2}) over the last {}.",
+            poll::phrase(lookback)
+        );
+        if adjusted {
+            headline +=
+                " The older release is weighted to the same mix of devices and operating systems.";
+        }
+        let msg = r.alert(
+            format!("Release {new} regressed {name}{place} by {change:.0}%"),
+            headline,
+            if change > 2. * limit { "critical" } else { "warning" },
+            "/dashboards?preset=24h",
+            &format!("{name}:release:{new}:{label}"),
+            json!({"ScopeLabel":"Release","Scope":scope,"Observed":format!("{agg} {current:.2}"),
+                "Threshold":format!("at most {limit:.0}% above {baseline:.2} (release {old})"),"WindowMins":lookback}),
+        );
         r.fire(app, msg)?
     }
     Ok(())
+}
+const SEPARATOR: &str = "\u{1f}";
+type Finding = (String, (f64, f64));
+
+/// The findings not yet reported for this release, recorded as reported. The next evaluation
+/// compares the same two releases, so the record is what notifies once per release and segment:
+/// after a restart too, and of several replicas only the one whose write applies.
+fn unreported(
+    app: &App,
+    rule: i64,
+    release: &str,
+    mut findings: Vec<Finding>,
+) -> Result<Vec<Finding>> {
+    if findings.is_empty() {
+        return Ok(findings);
+    }
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let before: String = tx
+        .query_row(
+            "SELECT detail FROM notification_rule_states WHERE rule_id=?",
+            [rule],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let mut segments = BTreeSet::<String>::new();
+    if let Ok(known) = serde_json::from_str::<Value>(&before)
+        && known["release"] == release
+    {
+        let known = array(&known, "segments").iter().filter_map(Value::as_str);
+        segments.extend(known.map(String::from));
+    }
+    findings.retain(|(segment, _)| !segments.contains(segment));
+    if findings.is_empty() {
+        return Ok(findings);
+    }
+    segments.extend(findings.iter().map(|(segment, _)| segment.clone()));
+    let segments: Vec<_> = segments.into_iter().take(1000).collect();
+    let detail = json!({"release":release,"segments":segments}).to_string();
+    let mut changed = tx.execute(
+        "UPDATE notification_rule_states SET detail=?,updated_at=? WHERE rule_id=? AND detail=?",
+        params![detail, now(), rule, before],
+    )?;
+    if changed == 0 && before.is_empty() {
+        changed = tx.execute("INSERT INTO notification_rule_states(rule_id,firing,updated_at,detail) VALUES(?,false,?,?) ON CONFLICT(rule_id) DO NOTHING", params![rule, now(), detail])?;
+    }
+    tx.commit()?;
+    if changed == 0 {
+        findings.clear()
+    }
+    Ok(findings)
 }

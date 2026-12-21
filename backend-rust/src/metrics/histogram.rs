@@ -1,5 +1,6 @@
 use super::*;
 use opentelemetry_proto::tonic::metrics::v1::{ExponentialHistogramDataPoint, HistogramDataPoint};
+use std::sync::LazyLock;
 
 #[derive(Default, Clone)]
 pub struct Histogram {
@@ -8,6 +9,8 @@ pub struct Histogram {
     pub(crate) min: f64,
     pub(crate) max: f64,
     pub(crate) zero: f64,
+    /// The sum of the squared sample weights, which says how much evidence the count is.
+    pub(crate) squares: f64,
     pub(crate) buckets: BTreeMap<i32, f64>,
 }
 
@@ -18,6 +21,7 @@ fn bound(i: i32) -> f64 {
 impl Histogram {
     fn finish(&mut self, sum: Option<f64>, min: Option<f64>, max: Option<f64>) {
         self.count = self.zero + self.buckets.values().sum::<f64>();
+        self.squares = self.count;
         self.total = sum.unwrap_or_else(|| {
             self.buckets
                 .iter()
@@ -111,6 +115,7 @@ impl Histogram {
         self.count -= old.count;
         self.total -= old.total;
         self.zero -= old.zero;
+        self.squares = (self.squares - old.squares).max(0.);
         self.buckets.retain(|i, n| {
             *n -= old.buckets.get(i).copied().unwrap_or_default();
             *n > 0.
@@ -124,10 +129,47 @@ impl Histogram {
         self.count += row.count;
         self.total += row.total;
         self.zero += row.zero;
+        self.squares += row.squares;
         self.min = self.min.min(row.min);
         self.max = self.max.max(row.max);
         for (i, n) in row.buckets {
             *self.buckets.entry(i).or_default() += n;
+        }
+    }
+    pub(crate) fn scale(&mut self, k: f64) {
+        self.count *= k;
+        self.total *= k;
+        self.zero *= k;
+        self.squares *= k * k;
+        for n in self.buckets.values_mut() {
+            *n *= k
+        }
+    }
+    /// How many unweighted samples are as much evidence: weighting must not manufacture any.
+    pub(crate) fn effective(&self) -> f64 {
+        if self.squares > 0. {
+            self.count * self.count / self.squares
+        } else {
+            self.count
+        }
+    }
+    /// Where the percentile of the whole population lies with about 95% confidence.
+    pub(crate) fn interval(&self, q: f64) -> (f64, f64) {
+        let spread = 1.96 * (q * (1. - q) / self.effective()).sqrt();
+        (
+            self.percentile((q - spread).max(0.)),
+            self.percentile((q + spread).min(1.)),
+        )
+    }
+    pub(crate) fn aggregate(&self, agg: &str, threshold: f64) -> f64 {
+        match agg {
+            "count" => self.count,
+            "sum" => self.total,
+            "min" => self.min,
+            "max" => self.max,
+            "good_ratio" => self.ratio(threshold),
+            "" | "avg" => self.total / self.count,
+            _ => self.percentile(agg[1..].parse::<f64>().unwrap_or_default() / 100.),
         }
     }
     pub(crate) fn percentile(&self, q: f64) -> f64 {
@@ -206,8 +248,7 @@ impl Batch {
                 return Ok(());
             }
         }
-        let squares = h.count;
-        write(db, s, h, squares)
+        write(db, s, h)
     }
     pub fn commit(self, cache: &mut Cache) -> Undo {
         let mut undo = Undo(Vec::new());
@@ -246,12 +287,206 @@ impl Undo {
     }
 }
 
-pub fn dimensions() -> &'static str {
-    if cfg!(feature = "pgch") {
-        "mapUpdate(tags,mapFilter((k,v)->v!='',map('release',release,'env',env,'os',os,'os_major',os_major,'client',client,'client_major',client_major,'form_factor',form_factor,'device_class',device_class,'network',network,'country',country,'view',view)))"
-    } else {
-        "dims"
+/// The dimensions ClickHouse keeps in columns of their own; the others stay in the tags map.
+const COLUMNS: [(&str, &str); 11] = [
+    ("service.version", "release"),
+    ("deployment.environment.name", "env"),
+    ("os.name", "os"),
+    ("os.major", "os_major"),
+    ("browser.name", "client"),
+    ("browser.major", "client_major"),
+    ("device.form_factor", "form_factor"),
+    ("device.class", "device_class"),
+    ("network.type", "network"),
+    ("country", "country"),
+    ("url.path", "view"),
+];
+pub(crate) static DIMENSIONS: LazyLock<String> = LazyLock::new(|| {
+    if !cfg!(feature = "pgch") {
+        return "dims".into();
     }
+    let columns = COLUMNS.map(|(key, column)| format!("'{key}',{column}"));
+    format!(
+        "mapUpdate(tags,CAST(mapFilter((k,v)->v!='',map({})) AS Map(LowCardinality(String),String)))",
+        columns.join(",")
+    )
+});
+
+/// The finest ClickHouse table that still holds a range, and the seconds a row of it covers.
+fn table(from: DateTime<Utc>, to: DateTime<Utc>) -> (&'static str, i64) {
+    let day = chrono::Duration::days;
+    let (span, age) = (to - from, Utc::now() - from);
+    if span <= day(3) && age < day(7) {
+        ("metric_histograms", 60)
+    } else if span <= day(60) && age < day(90) {
+        ("metric_histograms_1h", 3600)
+    } else {
+        ("metric_histograms_1d", 86400)
+    }
+}
+/// Where to look up which distributions and dimensions a range has.
+pub(crate) fn discovery(from: DateTime<Utc>) -> (&'static str, DateTime<Utc>) {
+    if cfg!(feature = "pgch") {
+        let hour = from.timestamp().div_euclid(3600) * 3600;
+        let from = DateTime::from_timestamp(hour, 0).unwrap_or(from);
+        ("metric_histograms_1h", from)
+    } else {
+        ("metric_histograms", from)
+    }
+}
+
+pub(crate) type Dims = BTreeMap<String, String>;
+/// The stored series of the metrics that have at least `least` of them since `from`, by project and name.
+pub(crate) fn busy(
+    db: &telemetry::Connection,
+    from: DateTime<Utc>,
+    least: usize,
+    limit: usize,
+) -> Result<Vec<(String, String, Vec<Dims>)>> {
+    let (table, from) = discovery(from);
+    // The grain lets SQLite use its (grain_seconds, recorded_at) index.
+    let (series, grain) = if cfg!(feature = "pgch") {
+        (format!("mapSort({})", *DIMENSIONS), "")
+    } else {
+        ("dims".into(), "grain_seconds IN (60,3600) AND ")
+    };
+    let mut stmt = db.prepare(&format!("SELECT CAST(project_id AS TEXT),name FROM {table} WHERE {grain}recorded_at>=? GROUP BY project_id,name HAVING COUNT(DISTINCT {series})>=? LIMIT 200"))?;
+    let metrics = stmt
+        .query_map(telemetry::params![stamp(from), least as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<telemetry::Result<Vec<(String, String)>>>()?;
+    let mut stmt = db.prepare(&format!("SELECT DISTINCT {series} FROM {table} WHERE project_id=? AND name=? AND recorded_at>=? LIMIT {limit}"))?;
+    let mut out = vec![];
+    for (project, name) in metrics {
+        let mut dims = vec![];
+        let mut rows = stmt.query(telemetry::params![project, name, stamp(from)])?;
+        while let Some(row) = rows.next()? {
+            let json: String = row.get(0)?;
+            dims.push(crate::go_json::from_str(&json).map_err(internal)?)
+        }
+        drop(rows);
+        out.push((project, name, dims));
+    }
+    Ok(out)
+}
+pub(crate) struct Row {
+    pub at: i64,
+    /// The seconds the row covers: the embedded stores fold old minutes into hours.
+    pub grain: i64,
+    pub dims: Dims,
+    pub h: Histogram,
+}
+pub(crate) fn rows(
+    db: &telemetry::Connection,
+    id: &str,
+    name: &str,
+    (from, to): (DateTime<Utc>, DateTime<Utc>),
+    mut each: impl FnMut(Row) -> Result<()>,
+) -> Result<()> {
+    let (table, grain, buckets) = if cfg!(feature = "pgch") {
+        let (table, grain) = table(from, to);
+        let buckets =
+            "toJSONString(mapFromArrays(tupleElement(buckets,1),tupleElement(buckets,2)))";
+        (table, grain.to_string(), buckets)
+    } else {
+        ("metric_histograms", "grain_seconds".into(), "buckets")
+    };
+    let mut stmt = db.prepare(&format!(
+        "SELECT {},{grain},{},cnt,total,min_val,max_val,zero_cnt,CASE WHEN weight_squares>0 THEN weight_squares ELSE cnt*1000 END,{buckets} FROM {table} WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
+        telemetry::epoch("recorded_at"),
+        *DIMENSIONS
+    ))?;
+    let mut rows = stmt.query(telemetry::params![id, name, stamp(from), stamp(to)])?;
+    while let Some(row) = rows.next()? {
+        let json = |i| -> Result<String> { Ok(row.get(i)?) };
+        let h = Histogram {
+            count: row.get(3)?,
+            total: row.get(4)?,
+            min: row.get(5)?,
+            max: row.get(6)?,
+            zero: row.get(7)?,
+            squares: row.get(8)?,
+            buckets: crate::go_json::from_str(&json(9)?).map_err(internal)?,
+        };
+        if h.count > 0. {
+            each(Row {
+                at: row.get(0)?,
+                grain: row.get(1)?,
+                dims: crate::go_json::from_str(&json(2)?).map_err(internal)?,
+                h,
+            })?
+        }
+    }
+    Ok(())
+}
+pub(crate) fn matches(dims: &Dims, key: &str, value: &str) -> bool {
+    dims.get(key).map_or("", String::as_str) == value
+}
+
+/// The histogram of each step, with the seconds the coarsest row in it covers.
+pub(crate) type Points = BTreeMap<i64, (Histogram, i64)>;
+/// Merges rows by group and step. `group` names a row's group, or leaves the row out. Past `max`
+/// groups the busiest are kept, and the answer says so.
+pub(crate) fn groups<K: Ord>(
+    db: &telemetry::Connection,
+    id: &str,
+    name: &str,
+    range: (DateTime<Utc>, DateTime<Utc>),
+    step: i64,
+    max: usize,
+    mut group: impl FnMut(&Dims) -> Result<Option<K>>,
+) -> Result<(BTreeMap<K, Points>, bool)> {
+    let mut groups = BTreeMap::<K, (f64, Points)>::new();
+    let mut truncated = false;
+    rows(db, id, name, range, |row| {
+        let Some(key) = group(&row.dims)? else {
+            return Ok(());
+        };
+        if groups.len() >= max.saturating_mul(2).max(max.saturating_add(2000))
+            && !groups.contains_key(&key)
+        {
+            truncated = true;
+            return Ok(());
+        }
+        let (count, points) = groups.entry(key).or_default();
+        *count += row.h.count;
+        let point = points.entry(row.at.div_euclid(step) * step).or_default();
+        point.0.merge(row.h);
+        point.1 = point.1.max(row.grain);
+        Ok(())
+    })?;
+    let mut busiest: Vec<_> = groups.into_iter().collect();
+    if busiest.len() > max {
+        truncated = true;
+        busiest.sort_by(|a, b| b.1.0.total_cmp(&a.1.0));
+        busiest.truncate(max);
+    }
+    let groups = busiest.into_iter().map(|(key, (_, points))| (key, points));
+    Ok((groups.collect(), truncated))
+}
+
+/// Divides what covers more than a step evenly over the steps it covers inside the range, or an
+/// hour would stand in the :00 bucket of a 15 minute chart. Only for charts and PromQL's running
+/// totals: what counts events (SLOs, alerts) reads the points as stored.
+pub(crate) fn spread(points: Points, step: i64, from: i64, to: i64) -> BTreeMap<i64, Histogram> {
+    let mut out = BTreeMap::<i64, Histogram>::new();
+    let range = from.div_euclid(step) * step..=to;
+    for (at, (mut h, grain)) in points {
+        let mut steps = vec![at];
+        if grain > step {
+            steps = (at..at + grain).step_by(step as usize).collect();
+            steps.retain(|t| range.contains(t));
+            if steps.is_empty() {
+                steps.push(at)
+            }
+            h.scale(1. / steps.len() as f64);
+        }
+        for t in steps {
+            out.entry(t).or_default().merge(h.clone())
+        }
+    }
+    out
 }
 
 pub(super) fn query(
@@ -264,10 +499,11 @@ pub(super) fn query(
     deadline: Instant,
 ) -> Result {
     let agg = item.aggregation.as_str();
+    let good = item.threshold.or(client_metrics::good(&item.name));
     let unit = match agg {
         "count" => "count",
         "rate" => "count/s",
-        "good_ratio" if item.threshold.is_some() => "1",
+        "good_ratio" if good.is_some() => "1",
         "good_ratio" => {
             return Err(validation(
                 "good_ratio needs a threshold: the share of observations at or under it",
@@ -283,96 +519,60 @@ pub(super) fn query(
         _ => return Err(validation("unknown aggregation")),
     };
     let step = interval * 60;
-    let buckets = if cfg!(feature = "pgch") {
-        "toJSONString(mapFromArrays(tupleElement(buckets,1),tupleElement(buckets,2)))"
-    } else {
-        "buckets"
-    };
-    let sql = format!(
-        "SELECT {},{},cnt,total,min_val,max_val,zero_cnt,{buckets} FROM metric_histograms WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
-        telemetry::bucket(step),
-        dimensions()
-    );
-    let mut stmt = db.prepare(&sql)?;
-    let mut rows = stmt.query(telemetry::params![
+    let filters = item.tag_filters.as_ref();
+    let (data, truncated) = groups(
+        db,
         id,
-        item.name,
-        stamp(q.from),
-        stamp(q.to)
-    ])?;
-    let mut data = BTreeMap::<String, BTreeMap<i64, Histogram>>::new();
-    let mut truncated = false;
-    while let Some(row) = rows.next()? {
-        timed_out(deadline)?;
-        let tags: Value = row.get::<_, crate::go_json::Column>(1)?.0;
-        if item
-            .tag_filters
-            .iter()
-            .flatten()
-            .any(|(k, v)| tags[k] != *v)
-        {
-            continue;
-        }
-        let label = if item.group_by.is_empty() {
-            "__all__"
-        } else {
-            tags[&item.group_by]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("(empty)")
-        };
-        if data.len() >= MAX_GROUPS && !data.contains_key(label) {
-            truncated = true;
-            continue;
-        }
-        let time: i64 = row.get(0)?;
-        let h = Histogram {
-            count: row.get(2)?,
-            total: row.get(3)?,
-            min: row.get(4)?,
-            max: row.get(5)?,
-            zero: row.get(6)?,
-            buckets: crate::go_json::from_str(&row.get::<_, String>(7)?).map_err(internal)?,
-        };
-        if h.count > 0. {
-            data.entry(label.into())
-                .or_default()
-                .entry(time)
-                .or_default()
-                .merge(h)
-        }
-    }
+        &item.name,
+        (q.from, q.to),
+        step,
+        MAX_GROUPS,
+        |dims| {
+            timed_out(deadline)?;
+            if !filters
+                .into_iter()
+                .flatten()
+                .all(|(k, v)| matches(dims, k, v))
+            {
+                return Ok(None);
+            }
+            Ok(Some(if item.group_by.is_empty() {
+                "__all__".into()
+            } else {
+                let value = dims.get(&item.group_by).filter(|v| !v.is_empty());
+                value.cloned().unwrap_or("(empty)".into())
+            }))
+        },
+    )?;
     let mut series = BTreeMap::<String, Vec<Value>>::new();
     for (label, mut points) in data {
         // Like Go, a whole-range series of one bucket keeps that bucket's time; more are merged at `from`.
         let mut merged = None;
         if q.whole_range && points.len() > 1 {
             let mut all = Histogram::default();
-            for h in std::mem::take(&mut points).into_values() {
+            for (h, _) in std::mem::take(&mut points).into_values() {
                 all.merge(h)
             }
             merged = Some(all);
         }
+        let points = if q.whole_range {
+            points.into_iter().map(|(t, (h, _))| (t, h)).collect()
+        } else {
+            spread(points, step, q.from.timestamp(), q.to.timestamp())
+        };
         let points = points
             .into_iter()
             .map(|(t, h)| (DateTime::<Utc>::from_timestamp(t, 0), h))
-            .chain(merged.map(|h| (Some(q.from), h)));
-        for (t, h) in points {
-            let value = match agg {
-                "count" => h.count,
-                "sum" => h.total,
-                "min" => h.min,
-                "max" => h.max,
-                "rate" => h.count / step as f64,
-                "good_ratio" => h.ratio(item.threshold.unwrap()),
-                "" | "avg" => h.total / h.count,
-                _ => h.percentile(agg[1..].parse::<f64>().unwrap() / 100.),
-            };
-            series
-                .entry(label.clone())
-                .or_default()
-                .push(json!({"timestamp":t,"value":value}));
-        }
+            .chain(merged.map(|h| (Some(q.from), h)))
+            .map(|(t, h)| {
+                let value = if agg == "rate" {
+                    h.count / step as f64
+                } else {
+                    h.aggregate(agg, good.unwrap_or_default())
+                };
+                json!({"timestamp":t,"value":value})
+            });
+        series.insert(label, points.collect());
     }
     let mut res = json!({"name":item.name,"unit":unit,"series":series});
     if truncated {
@@ -381,36 +581,42 @@ pub(super) fn query(
     Ok(res)
 }
 
-pub(crate) fn write(
-    db: &telemetry::Connection,
-    s: Sample<'_>,
-    h: Histogram,
-    squares: f64,
-) -> Result<()> {
-    let dims = json!(s.tags).to_string();
+pub(crate) fn write(db: &telemetry::Connection, s: Sample<'_>, h: Histogram) -> Result<()> {
     let seconds = if s.time == 0 {
         Utc::now().timestamp()
     } else {
         (s.time / 1_000_000_000) as i64
     };
     let at = DateTime::from_timestamp(seconds.div_euclid(60) * 60, 0).ok_or_else(invalid)?;
-    let (col, buckets, timestamp) = if cfg!(feature = "pgch") {
-        (
-            "tags",
-            format!(
-                "({:?},{:?})",
-                h.buckets.keys().collect::<Vec<_>>(),
-                h.buckets.values().collect::<Vec<_>>()
-            ),
-            at.format("%Y-%m-%d %H:%M:%S").to_string(),
+    let mut fields = "project_id,name,recorded_at".to_owned();
+    let mut values = vec![s.project.to_owned(), s.name.to_owned()];
+    let buckets = if cfg!(feature = "pgch") {
+        values.push(at.format("%Y-%m-%d %H:%M:%S").to_string());
+        let mut tags = s.tags.clone();
+        for (key, column) in COLUMNS {
+            fields += &format!(",{column}");
+            values.push(tags.remove(key).unwrap_or_default());
+        }
+        fields += ",tags";
+        values.push(json!(tags).to_string());
+        format!(
+            "({:?},{:?})",
+            h.buckets.keys().collect::<Vec<_>>(),
+            h.buckets.values().collect::<Vec<_>>()
         )
     } else {
-        ("dims", json!(h.buckets).to_string(), stamp(at))
+        fields += ",dims";
+        values.extend([stamp(at), json!(s.tags).to_string()]);
+        json!(h.buckets).to_string()
     };
-    db.prepare_cached(&format!("INSERT INTO metric_histograms(project_id,name,recorded_at,{col},cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares) VALUES(?,?,?,?,?,?,?,?,?,?,?)"))?.execute(telemetry::params![s.project,s.name,timestamp,dims,h.count,h.total,h.min,h.max,h.zero,buckets,squares])?;
+    values.push(buckets);
+    let numbers = [h.count, h.total, h.min, h.max, h.zero, h.squares];
+    let marks = vec!["?"; values.len() + numbers.len()].join(",");
+    let args = values.iter().map(|v| v as &dyn telemetry::ToSql);
+    let args = args.chain(numbers.iter().map(|n| n as &dyn telemetry::ToSql));
+    db.prepare_cached(&format!("INSERT INTO metric_histograms({fields},buckets,cnt,total,min_val,max_val,zero_cnt,weight_squares) VALUES({marks})"))?.execute(telemetry::params_from_iter(args))?;
     Ok(())
 }
-// Advance cumulative baselines only after the telemetry commit succeeds.
 
 #[cfg(test)]
 mod tests {

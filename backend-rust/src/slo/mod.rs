@@ -9,6 +9,12 @@ use remote::Row;
 #[cfg(not(feature = "pgch"))]
 use rusqlite::Row;
 
+/// The live replicas, as the shard leases count them: 1 until the first pass and on the embedded stores.
+static INSTANCES: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+pub fn instances() -> i64 {
+    INSTANCES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
     match (
         c.method.as_str(),
@@ -413,7 +419,9 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
         )?;
         tx.commit()?;
         drop(db);
-        compute::clear(app, p, id)?;
+        if let Err(e) = compute::clear(app, p, id) {
+            monitoring::capture_error("failed to delete buckets of a deleted SLO", &e.1)
+        }
         return Ok(json!({"deleted":true}));
     }
     let name = text(&req, "name").trim();
@@ -470,9 +478,6 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
     let result = item(&tx, p, id)?;
     tx.commit()?;
     drop(db);
-    if changed {
-        compute::clear(app, p, id)?;
-    }
     let _ = app.slo_wake.try_send(());
     Ok(result)
 }

@@ -7,10 +7,11 @@ use opentelemetry_proto::tonic::{
     },
 };
 use std::collections::{BTreeMap, HashSet};
-use std::sync::LazyLock;
+use std::hash::BuildHasher;
+use std::sync::{LazyLock, RwLock};
 mod dims;
 use dims::Guard;
-pub(crate) use dims::catalog;
+pub(crate) use dims::{catalog, distribution, good};
 type Fields = BTreeMap<String, String>;
 #[derive(Hash, Eq, PartialEq)]
 struct Key {
@@ -23,7 +24,6 @@ struct Key {
 struct Cell {
     count: f64,
     histogram: Histogram,
-    weight_squares: f64,
     example: Option<(f64, String, String)>,
 }
 struct Source<'a> {
@@ -42,7 +42,7 @@ impl Source<'_> {
 pub struct Pipeline {
     cells: HashMap<Key, Cell>,
     guards: HashMap<String, Guard>,
-    batches: HashMap<(String, String), i64>,
+    batches: Seen,
     limits: HashMap<(String, IpAddr), f64>,
     minute: i64,
     requests: u64,
@@ -53,7 +53,43 @@ pub struct Pipeline {
     flush_ms: u128,
     flush_rows: usize,
     dropped: HashMap<&'static str, usize>,
+    unsaved: Vec<(String, dims::Entry)>,
+    synced: Option<DateTime<Utc>>,
+    counted: Option<DateTime<Utc>>,
 }
+/// The payloads of the last 24 to 48 hours: a Bloom filter in two generations of a day each, so its
+/// memory is fixed. Only a resend is checked against it, so a false positive never drops a first upload.
+#[derive(Default)]
+struct Seen {
+    current: Vec<u64>,
+    old: Vec<u64>,
+    rotated: i64,
+}
+impl Seen {
+    fn insert(&mut self, project: &str, id: &str, now: i64) -> bool {
+        if now - self.rotated >= DAY {
+            let words = setting("CLIENT_METRICS_DEDUP_MB", 16) << 16;
+            self.old = std::mem::replace(&mut self.current, vec![0; words]);
+            self.rotated = now;
+        }
+        let hash = |seed: u8| {
+            let hasher = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default();
+            hasher.hash_one((seed, project, id))
+        };
+        let (a, b, bits) = (hash(0), hash(1) | 1, self.current.len() as u64 * 64);
+        let places = [0, 1, 2, 3].map(|i: u64| a.wrapping_add(i.wrapping_mul(b)) % bits);
+        let has = |words: &[u64], p: u64| {
+            let word = words.get(p as usize / 64);
+            word.is_some_and(|w| w >> (p % 64) & 1 == 1)
+        };
+        let seen = [&self.current, &self.old].map(|words| places.iter().all(|p| has(words, *p)));
+        for p in places {
+            self.current[p as usize / 64] |= 1 << (p % 64)
+        }
+        seen[0] || seen[1]
+    }
+}
+const DAY: i64 = 86_400_000;
 fn setting(name: &str, default: usize) -> usize {
     env::var(name)
         .ok()
@@ -164,13 +200,13 @@ impl Pipeline {
             self.limits.clear();
         }
         let used = self.limits.entry((src.project.into(), src.ip)).or_default();
-        if *used + cost > 6000. {
+        // A balancer spreads one address over every replica.
+        if *used + cost > 6000. / slo::instances() as f64 {
             return self.drop_n("rate_limit", 1);
         }
         *used += cost;
         let guard = self.guards.entry(src.project.into()).or_default();
-        let Some(dims) =
-            guard.resolve(name, src.resource, &attributes, src.country, now / 86400000)
+        let Some(dims) = guard.resolve(name, src.resource, &attributes, src.country, now / DAY)
         else {
             return self.drop_n(
                 if spec.is_some() {
@@ -203,6 +239,7 @@ impl Pipeline {
                     min: x,
                     max: x,
                     count: 1.,
+                    squares: 1.,
                     total: x,
                     ..Default::default()
                 };
@@ -212,18 +249,12 @@ impl Pipeline {
                     h.buckets.insert(bucket(x), 1.);
                 }
                 cell.histogram.merge(h);
-                cell.weight_squares += 1.;
             }
             Measurement::Distribution(mut h, examples) => {
-                cell.weight_squares += h.count * weight * weight;
-                h.count *= weight;
-                h.total = (h.total * weight).min(h.count * limit);
-                h.zero *= weight;
+                h.scale(weight);
+                h.total = h.total.min(h.count * limit);
                 h.min = h.min.min(limit);
                 h.max = h.max.min(limit);
-                for n in h.buckets.values_mut() {
-                    *n *= weight
-                }
                 let top = bucket(limit);
                 let moved = h.buckets.split_off(&(top + 1)).into_values().sum::<f64>();
                 if moved > 0. {
@@ -278,15 +309,7 @@ impl Pipeline {
             };
             let id = src.get("traceway.batch_id");
             if (1..=64).contains(&id.len()) {
-                let capacity = setting("CLIENT_METRICS_DEDUP_MB", 16).saturating_mul(8192);
-                if self.batches.len() >= capacity {
-                    self.batches.retain(|_, t| *t > now - 86400000)
-                }
-                let key = (project.into(), id.to_owned());
-                let seen = self.batches.get(&key).is_some_and(|t| *t > now - 86400000);
-                if self.batches.len() < capacity {
-                    self.batches.insert(key, now);
-                }
+                let seen = self.batches.insert(project, id, now);
                 if seen && src.get("traceway.retry") == "true" {
                     self.duplicates += 1;
                     self.drop_n("duplicate", 1);
@@ -348,126 +371,177 @@ impl Pipeline {
     }
 }
 
-/// The escaped path of a page URL, without its query and fragment, as url.Parse(raw).EscapedPath() reads it.
-fn url_path(raw: &str) -> &str {
-    let raw = &raw[..raw.find(['?', '#']).unwrap_or(raw.len())];
-    let scheme = raw.find(':').filter(|&i| {
-        i > 0
-            && raw.as_bytes()[0].is_ascii_alphabetic()
-            && raw[..i]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    });
-    let rest = match scheme {
-        Some(i) => &raw[i + 1..],
-        None => raw,
-    };
-    match rest.strip_prefix("//") {
-        Some(authority) => authority.find('/').map_or("", |i| &authority[i..]),
-        None if scheme.is_some() && !rest.starts_with('/') => "",
-        None => rest,
+/// The path of a page URL as url.Parse(raw).EscapedPath() reads it: its query and fragment would make
+/// every visit its own series.
+fn url_path(raw: &str) -> String {
+    use http1::url::{PATH, parse, unescape};
+    let (page, fragment) = raw.split_once('#').unwrap_or((raw, ""));
+    let path = parse(page.as_bytes(), false).map(|url| url.escaped_path());
+    if unescape(fragment.as_bytes(), PATH).is_none() {
+        return String::new();
     }
+    path.unwrap_or_default()
 }
 
-/// The country a trusted proxy names in GEOIP_COUNTRY_HEADER. A MaxMind database (GEOIP_DB_PATH) is not read.
-pub fn country<'a>(header: impl Fn(&str) -> &'a str) -> String {
+type Countries = maxminddb::Reader<Vec<u8>>;
+/// The country database, read into memory because an operator replaces the file in place.
+struct Database {
+    path: String,
+    reader: RwLock<Option<Arc<Countries>>>,
+    read: Mutex<(Option<std::time::SystemTime>, Instant)>,
+}
+impl Database {
+    fn load(
+        &self,
+        modified: &mut Option<std::time::SystemTime>,
+    ) -> std::result::Result<(), String> {
+        let text = |e: std::io::Error| format!("GEOIP_DB_PATH: {e}");
+        let changed = std::fs::metadata(&self.path).and_then(|m| m.modified());
+        let changed = Some(changed.map_err(text)?);
+        if *modified != changed {
+            let reader = Countries::from_source(std::fs::read(&self.path).map_err(text)?);
+            let reader = reader.map_err(|e| {
+                format!("GEOIP_DB_PATH {} is not a MaxMind DB file: {e}", self.path)
+            })?;
+            *self.reader.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(reader));
+            *modified = changed;
+        }
+        Ok(())
+    }
+    fn country(&self, ip: IpAddr) -> Option<String> {
+        // One request an hour looks whether the file was replaced; the others keep their reader.
+        if let Ok(mut read) = self.read.try_lock()
+            && read.0.is_some()
+            && read.1.elapsed() >= Duration::from_secs(3600)
+        {
+            read.1 = Instant::now();
+            if let Err(e) = self.load(&mut read.0) {
+                monitoring::capture_error("geoip: reloading the country database", &e)
+            }
+        }
+        let reader = self
+            .reader
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        let path = maxminddb::path!["country", "iso_code"];
+        let found = reader.lookup(ip.to_canonical()).ok()?;
+        found.decode_path::<String>(&path).ok()?
+    }
+}
+static COUNTRIES: LazyLock<Database> = LazyLock::new(|| {
+    let database = Database {
+        path: env::var("GEOIP_DB_PATH").unwrap_or_default().trim().into(),
+        reader: RwLock::default(),
+        read: Mutex::new((None, Instant::now())),
+    };
+    if !database.path.is_empty()
+        && let Err(e) = database.load(&mut database.read.guard().0)
+    {
+        monitoring::capture_error("country lookup is off", &e)
+    }
+    database
+});
+
+/// The country a trusted proxy names in GEOIP_COUNTRY_HEADER, else the one GEOIP_DB_PATH has for the address.
+pub fn country<'a>(header: impl Fn(&str) -> &'a str, ip: IpAddr) -> String {
     static NAME: LazyLock<String> = LazyLock::new(|| {
         env::var("GEOIP_COUNTRY_HEADER")
             .unwrap_or_default()
             .trim()
             .to_owned()
     });
-    if NAME.is_empty() {
-        return String::new();
-    }
-    let code = header(NAME.as_str()).trim().to_ascii_uppercase();
-    if code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase()) && code != "XX" {
-        code
+    let known = |code: &str| {
+        let code = code.trim().to_ascii_uppercase();
+        let letters = code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase());
+        (letters && code != "XX").then_some(code)
+    };
+    let named = if NAME.is_empty() {
+        None
     } else {
-        String::new()
-    }
+        known(header(&NAME))
+    };
+    named
+        .or_else(|| known(&COUNTRIES.country(ip)?))
+        .unwrap_or_default()
 }
 
-#[allow(clippy::too_many_arguments)]
+/// One number a browser SDK event carries.
+pub struct Vital {
+    name: String,
+    value: f64,
+    ts: u64,
+    fields: Fields,
+}
+pub fn vitals(event: &str, ts: u64, res: &Fields, attrs: &Fields) -> Vec<Vital> {
+    let aggregated = res.get("traceway.metrics").map(String::as_str) == Some("aggregated");
+    let measure = |name: &str, attr: &str, keys: &[&str]| -> Option<Vital> {
+        let value = attrs.get(&format!("{event}.{attr}"))?.parse::<f64>().ok()?;
+        let mut fields = Fields::new();
+        for key in keys {
+            if let Some(val) = attrs.get(&format!("{event}.{key}")) {
+                fields.insert(key.to_string(), val.clone());
+            }
+        }
+        if let Some(path) = attrs.get("url.full").map(|u| url_path(u)) {
+            fields.insert("url.path".into(), path);
+        }
+        fields.retain(|_, v| !v.is_empty());
+        (value.is_finite() && value >= 0.).then(|| Vital {
+            name: name.into(),
+            value,
+            ts,
+            fields,
+        })
+    };
+    let found = match event {
+        _ if aggregated => vec![],
+        "browser.web_vital" => attrs.get("browser.web_vital.name").map_or(vec![], |v| {
+            let name = format!("browser.web_vital.{}", v.to_lowercase());
+            vec![measure(&name, "value", &["rating", "navigation_type"])]
+        }),
+        "browser.long_task" => vec![measure("browser.long_task.duration", "duration", &["type"])],
+        "browser.route_timing" => vec![measure(
+            "browser.route_timing.duration",
+            "duration",
+            &["outcome", "type"],
+        )],
+        "browser.navigation_timing" => vec![
+            measure("browser.page_load.duration", "load_event_end", &[]),
+            measure(
+                "browser.page_load.dom_content_loaded",
+                "dom_content_loaded_event_end",
+                &[],
+            ),
+        ],
+        _ => vec![],
+    };
+    found.into_iter().flatten().collect()
+}
+/// Records the vitals of an upload whose log records are stored, by resource.
 pub fn observe(
     app: &App,
     project: &str,
     ip: IpAddr,
     country: &str,
-    event: &str,
-    ts: u64,
-    res: &Fields,
-    attrs: &Fields,
-) -> Result<()> {
-    if res
-        .get("traceway.metrics")
-        .is_some_and(|s| s == "aggregated")
-    {
-        return Ok(());
+    vitals: Vec<(Fields, Vec<Vital>)>,
+) {
+    if vitals.is_empty() {
+        return;
     }
-    let src = Source {
-        project,
-        resource: res,
-        now: Utc::now().timestamp_millis(),
-        ip,
-        country,
-    };
-    let add = |name: &str, attr: &str, keys: &[&str]| -> Result<()> {
-        let Some(v) = attrs
-            .get(&format!("{event}.{attr}"))
-            .and_then(|v| v.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v >= 0.)
-        else {
-            return Ok(());
+    let mut pipeline = app.client_metrics.guard();
+    for (resource, found) in vitals {
+        let src = Source {
+            project,
+            resource: &resource,
+            now: Utc::now().timestamp_millis(),
+            ip,
+            country,
         };
-        let mut fields = Fields::new();
-        for key in keys {
-            if let Some(val) = attrs
-                .get(&format!("{event}.{key}"))
-                .filter(|v| !v.is_empty())
-            {
-                fields.insert(key.to_string(), val.clone());
-            }
+        for v in found {
+            pipeline.add(&src, &v.name, v.ts, v.fields, Measurement::Event(v.value))
         }
-        if let Some(path) = attrs
-            .get("url.full")
-            .map(|u| url_path(u))
-            .filter(|p| !p.is_empty())
-        {
-            fields.insert("url.path".into(), path.into());
-        }
-        app.client_metrics
-            .guard()
-            .add(&src, name, ts, fields, Measurement::Event(v));
-        Ok(())
-    };
-    match event {
-        "browser.web_vital" => {
-            if let Some(v) = attrs.get("browser.web_vital.name") {
-                add(
-                    &format!("browser.web_vital.{}", v.to_lowercase()),
-                    "value",
-                    &["rating", "navigation_type"],
-                )?;
-            }
-        }
-        "browser.long_task" => add("browser.long_task.duration", "duration", &["type"])?,
-        "browser.route_timing" => add(
-            "browser.route_timing.duration",
-            "duration",
-            &["outcome", "type"],
-        )?,
-        "browser.navigation_timing" => {
-            add("browser.page_load.duration", "load_event_end", &[])?;
-            add(
-                "browser.page_load.dom_content_loaded",
-                "dom_content_loaded_event_end",
-                &[],
-            )?;
-        }
-        _ => {}
     }
-    Ok(())
 }
 
 fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
@@ -505,7 +579,6 @@ fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
                     cumulative: false,
                 },
                 cell.histogram,
-                cell.weight_squares,
             )?;
         }
         if let Some((value, sid, target)) = cell.example {
@@ -568,7 +641,92 @@ pub fn flush(app: &App) -> Result<()> {
     }
     result
 }
+
+/// Saves what the guards admitted and reads what the other replicas did, so a cap is one number for
+/// the deployment and a restart does not start it again.
+fn sync(app: &App) -> Result<()> {
+    let _flushing = app.client_flush.guard();
+    let now = Utc::now();
+    let day = now.timestamp_millis() / DAY;
+    let (unsaved, synced, counted) = {
+        let state = &mut *app.client_metrics.guard();
+        for (project, guard) in &mut state.guards {
+            let admitted = guard.take_pending().into_iter();
+            state.unsaved.extend(admitted.map(|e| (project.clone(), e)))
+        }
+        (
+            std::mem::take(&mut state.unsaved),
+            state.synced,
+            state.counted,
+        )
+    };
+    let today = synced.is_some_and(|at| at.timestamp_millis() / DAY == day);
+    let since = synced.filter(|_| today).unwrap_or_default();
+    let share = || -> Result<Vec<(String, String, String)>> {
+        let mut db = app.db()?;
+        let tx = db.transaction()?;
+        for (project, (day, scope, value)) in &unsaved {
+            tx.execute("INSERT INTO client_metric_guard_entries(project_id,day,scope,value,created_at) VALUES(?,?,?,?,?) ON CONFLICT(project_id,day,scope,value) DO NOTHING", params![project, day, scope, value, stamp(now)])?;
+        }
+        if synced.is_some() && !today {
+            tx.execute(
+                "DELETE FROM client_metric_guard_entries WHERE day>0 AND day<?",
+                [day - 1],
+            )?;
+        }
+        let entries = tx
+            .prepare("SELECT project_id,scope,value FROM client_metric_guard_entries WHERE day IN (0,?) AND created_at>?")?
+            .query_map(params![day, stamp(since - chrono::Duration::minutes(2))], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        tx.commit()?;
+        Ok(entries)
+    };
+    match share() {
+        Ok(entries) => {
+            let mut state = app.client_metrics.guard();
+            state.synced = Some(now);
+            for (project, scope, value) in entries {
+                state
+                    .guards
+                    .entry(project)
+                    .or_default()
+                    .merge(day, &scope, value)
+            }
+        }
+        Err(e) => {
+            let mut unsaved = unsaved;
+            let excess = unsaved.len().saturating_sub(20_000);
+            unsaved.drain(..excess);
+            app.client_metrics.guard().unsaved.splice(0..0, unsaved);
+            return Err(e);
+        }
+    }
+    if counted.is_none_or(|at| (now - at).num_seconds() >= 60) {
+        app.client_metrics.guard().counted = Some(now);
+        let midnight = DateTime::from_timestamp_millis(day * DAY).ok_or_else(invalid)?;
+        let budget = dims::SERIES_BUDGET;
+        let stored = metrics::histogram::busy(&*app.store()?, midnight, budget / 2, budget * 2)?;
+        let mut state = app.client_metrics.guard();
+        for (project, name, series) in stored {
+            state
+                .guards
+                .entry(project)
+                .or_default()
+                .count(day, name, &series)
+        }
+    }
+    Ok(())
+}
 pub fn start(app: &Arc<App>) {
+    LazyLock::force(&COUNTRIES);
+    let sync = |app: &App| {
+        if let Some(Err(e)) = crate::unwind::tick(|| sync(app)) {
+            monitoring::capture_error("client metrics caps could not be shared", &e.1)
+        }
+    };
+    sync(app);
     let weak = Arc::downgrade(app);
     let period = Duration::from_secs(setting("CLIENT_METRICS_FLUSH_SECONDS", 10) as u64);
     std::thread::spawn(move || {
@@ -578,6 +736,7 @@ pub fn start(app: &Arc<App>) {
             if let Some(Err(e)) = crate::unwind::tick(|| flush(&app)) {
                 monitoring::capture_error("client metrics flush failed", &e.1)
             }
+            sync(&app)
         }
     });
 }
@@ -592,8 +751,31 @@ mod tests {
             ("/checkout?step=2", "/checkout"),
             ("https://x.io/a%20b", "/a%20b"),
             ("mailto:me@x.io", ""),
+            ("https://x.io/café/a b", "/caf%C3%A9/a%20b"),
+            ("https://x.io/a%2Fb", "/a%2Fb"),
+            ("https://x.io/a%2Fé", "/a/%C3%A9"),
+            ("https://x.io/[id]", "/[id]"),
+            ("https://x.io/50%", ""),
+            ("https://x.io/a#%zz", ""),
+            ("//x.io/a", "/a"),
+            ("a/b?c", "a/b"),
         ] {
             assert_eq!(super::url_path(raw), want, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_resend_is_known_for_a_day_and_forgotten_after_two() {
+        let mut seen = super::Seen::default();
+        let at = |hours: i64| 1_800_000_000_000 + hours * 3_600_000;
+        assert!(!seen.insert("p", "one", at(0)));
+        assert!(seen.insert("p", "one", at(1)));
+        assert!(!seen.insert("q", "one", at(1)));
+        assert!(seen.insert("p", "one", at(25)));
+        assert!(!seen.insert("p", "two", at(26)));
+        assert!(!seen.insert("p", "three", at(50)));
+        assert!(!seen.insert("p", "one", at(75)));
+        let fresh = (0..100_000).filter(|i| seen.insert("p", &i.to_string(), at(76)));
+        assert_eq!(fresh.count(), 0);
     }
 }

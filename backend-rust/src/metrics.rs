@@ -132,6 +132,18 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
     }
     interval = interval.max((seconds + 119939) / 119940);
     let meta = registry(app, id)?;
+    // The release before distributions registered them as gauges, and only the next client that
+    // reports one upgrades its row.
+    let stale = |i: &Item| {
+        client_metrics::distribution(&i.name)
+            && meta.get(&i.name).is_some_and(|m| m.0 != "histogram")
+    };
+    let client = q.queries.iter().any(stale)
+        && app.read()?.query_row(
+            "SELECT framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android') FROM projects WHERE id=?",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )?;
     let db = app.store()?;
     let mut results = vec![];
     for item in &q.queries {
@@ -193,8 +205,24 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
             name += &format!(" filters={}", filters.len());
         }
         let _span = monitoring::span(&name);
-        let (kind, mut unit) = meta.get(&item.name).cloned().unwrap_or_default();
-        if kind == "histogram" {
+        let known = client_metrics::distribution(&item.name);
+        let registered = meta.get(&item.name);
+        let (kind, mut unit) = registered.cloned().unwrap_or_default();
+        // A percentile of a metric nothing has reported yet is an empty chart, not a mistake: a
+        // dashboard is installed before its data.
+        let percentile = matches!(
+            item.aggregation.as_str(),
+            "p50" | "p75" | "p90" | "p95" | "p99" | "good_ratio"
+        );
+        if kind == "histogram"
+            || known && (client || registered.is_none())
+            || percentile && registered.is_none()
+        {
+            if unit.is_empty() {
+                unit = client_metrics::catalog(&item.name)
+                    .map_or("", |m| m.0)
+                    .into()
+            }
             results.push(histogram::query(
                 &db, id, &q, item, interval, &unit, deadline,
             )?);
@@ -390,13 +418,7 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
             );
         }
     }
-    for (table, col) in [
-        ("metric_points", "tags"),
-        ("metric_histograms", histogram::dimensions()),
-    ] {
-        if store_order && table == "metric_points" {
-            continue;
-        }
+    let mut read = |table: &str, col: &str, from: DateTime<Utc>, histogram: bool| -> Result<()> {
         let mut stmt=db.prepare(&format!("SELECT DISTINCT name,{col} FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ?"))?;
         let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
         while let Some(row) = rows.next()? {
@@ -410,7 +432,6 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
                     values.insert(v.to_string());
                 }
             } else if let Some(fields) = fields.as_object() {
-                let histogram = table == "metric_histograms";
                 let entry = names.entry(metric).or_default();
                 // mergeDiscovered: a distribution replaces a point metric of the same name.
                 if histogram && !entry.0 {
@@ -425,6 +446,20 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
                 }
             }
         }
+        Ok(())
+    };
+    if !store_order {
+        read("metric_points", "tags", from, false)?
+    }
+    let (table, start) = histogram::discovery(from);
+    if let Err(e) = read(table, &histogram::DIMENSIONS, start, true) {
+        if c.path != "metrics/discover/org" {
+            return Err(e);
+        }
+        monitoring::capture_error(
+            &format!("failed to discover distribution metrics for project {id}"),
+            &e.1,
+        )
     }
     drop(discovering);
     if instances {
@@ -475,7 +510,14 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     };
     let mut merged = indexmap::IndexMap::<String, Value>::new();
     for id in ids.iter().take(25) {
-        let response = discover(app, c, id)?;
+        let response = match discover(app, c, id) {
+            Ok(response) => response,
+            Err(e) => {
+                let context = format!("failed to discover metrics for project {id}");
+                monitoring::capture_error(&context, &e.1);
+                continue;
+            }
+        };
         for m in response["metrics"].as_array().into_iter().flatten() {
             let name = m["name"].as_str().unwrap_or_default();
             let entry = merged

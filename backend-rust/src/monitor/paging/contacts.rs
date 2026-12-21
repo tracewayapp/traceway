@@ -39,9 +39,7 @@ pub fn handle(
             }
             for (method, delay) in chains.iter().flat_map(|(_, steps)| steps) {
                 if !(0..=120).contains(delay) {
-                    return Err(validation(
-                        "Step delays must be between 0 and 120 minutes.",
-                    ));
+                    return Err(validation("Step delays must be between 0 and 120 minutes."));
                 }
                 if !existing.iter().any(|m| m["id"] == *method) {
                     return Err(validation(

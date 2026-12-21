@@ -163,7 +163,10 @@ fn member(db: &Connection, org: i64, user: i64, admin: bool) -> Result<()> {
 pub(super) struct Body(Option<Value>);
 impl Body {
     fn get(&self) -> Result<&Value> {
-        self.0.as_ref().filter(|v| v.is_object() || v.is_null()).ok_or_else(invalid)
+        self.0
+            .as_ref()
+            .filter(|v| v.is_object() || v.is_null())
+            .ok_or_else(invalid)
     }
 }
 fn id(s: &str, message: &str) -> Result<i64> {
@@ -202,7 +205,13 @@ fn integers(v: &Value, k: &str) -> Result<Option<Vec<i64>>> {
     };
     items
         .iter()
-        .map(|n| if n.is_null() { Ok(0) } else { n.as_i64().ok_or_else(invalid) })
+        .map(|n| {
+            if n.is_null() {
+                Ok(0)
+            } else {
+                n.as_i64().ok_or_else(invalid)
+            }
+        })
         .collect::<Result<_>>()
         .map(Some)
 }
@@ -214,7 +223,9 @@ fn uuids(v: &Value, k: &str) -> Result<Option<Vec<String>>> {
         .iter()
         .map(|n| match n {
             Value::Null => Ok(Uuid::nil().to_string()),
-            Value::String(s) => Uuid::parse_str(s).map(|u| u.to_string()).map_err(|_| invalid()),
+            Value::String(s) => Uuid::parse_str(s)
+                .map(|u| u.to_string())
+                .map_err(|_| invalid()),
             _ => Err(invalid()),
         })
         .collect::<Result<_>>()
@@ -229,14 +240,20 @@ pub(crate) fn instant(v: &Value, k: &str) -> Result<Option<DateTime<Utc>>> {
     match &v[k] {
         Value::Null => Ok(None),
         Value::String(s) if s.as_bytes().get(10) == Some(&b'T') && !s.ends_with('z') => {
-            DateTime::parse_from_rfc3339(s).map(|t| Some(t.to_utc())).map_err(|_| invalid())
+            DateTime::parse_from_rfc3339(s)
+                .map(|t| Some(t.to_utc()))
+                .map_err(|_| invalid())
         }
         _ => Err(invalid()),
     }
 }
 /// A nested value of a stored definition: Go leaves a struct at its zero value for null.
 fn object(v: &Value) -> Result<&Value> {
-    if v.is_object() || v.is_null() { Ok(v) } else { Err(invalid()) }
+    if v.is_object() || v.is_null() {
+        Ok(v)
+    } else {
+        Err(invalid())
+    }
 }
 /// Go's strconv.Quote.
 fn quote(s: &str) -> String {
@@ -264,18 +281,29 @@ fn name_length(name: &str, kind: &str) -> Result<()> {
         return Err(validation(&format!("A {kind} name is required.")));
     }
     if name.len() > 100 {
-        return Err(validation(&format!("The {kind} name can be at most 100 characters.")));
+        return Err(validation(&format!(
+            "The {kind} name can be at most 100 characters."
+        )));
     }
     Ok(())
 }
-fn name_free(db: &Connection, table: &str, org: i64, key: Option<i64>, name: &str, kind: &str) -> Result<()> {
+fn name_free(
+    db: &Connection,
+    table: &str,
+    org: i64,
+    key: Option<i64>,
+    name: &str,
+    kind: &str,
+) -> Result<()> {
     if db
         .prepare(&format!(
             "SELECT 1 FROM {table} WHERE organization_id=? AND lower(name)=lower(?) AND id<>?"
         ))?
         .exists(params![org, name, key.unwrap_or(0)])?
     {
-        return Err(validation(&format!("{kind} with this name already exists.")));
+        return Err(validation(&format!(
+            "{kind} with this name already exists."
+        )));
     }
     Ok(())
 }
@@ -303,7 +331,9 @@ fn policy_definition(db: &Connection, org: i64, raw: &Value) -> Result {
         .map_err(|_| validation("The escalation policy definition is not valid JSON."))?;
     let version = number(&def, "schemaVersion");
     if version != 0 && version != 1 {
-        return Err(validation(&format!("Unsupported escalation policy schemaVersion {version}, this server supports schemaVersion 1.")));
+        return Err(validation(&format!(
+            "Unsupported escalation policy schemaVersion {version}, this server supports schemaVersion 1."
+        )));
     }
     def["schemaVersion"] = json!(1);
     let steps = def["steps"].as_array().unwrap();
@@ -311,7 +341,9 @@ fn policy_definition(db: &Connection, org: i64, raw: &Value) -> Result {
         return Err(validation("An escalation policy needs at least one step."));
     }
     if steps.len() > 10 {
-        return Err(validation("An escalation policy can have at most 10 steps."));
+        return Err(validation(
+            "An escalation policy can have at most 10 steps.",
+        ));
     }
     if !(0..=5).contains(&number(&def, "repeatCount")) {
         return Err(validation("The repeat count must be between 0 and 5."));
@@ -326,31 +358,55 @@ fn policy_definition(db: &Connection, org: i64, raw: &Value) -> Result {
             return Err(validation(&format!("Step {n} needs at least one target.")));
         }
         if targets.len() > 10 {
-            return Err(validation(&format!("Step {n} can have at most 10 targets.")));
+            return Err(validation(&format!(
+                "Step {n} can have at most 10 targets."
+            )));
         }
         if !(1..=1440).contains(&number(step, "delayMinutes")) {
-            return Err(validation(&format!("Step {n} needs a delay between 1 and 1440 minutes.")));
+            return Err(validation(&format!(
+                "Step {n} needs a delay between 1 and 1440 minutes."
+            )));
         }
         for target in targets {
             let target_id = number(target, "id");
             let (sql, problem) = match text(target, "type") {
-                "schedule" => ("SELECT 1 FROM oncall_schedules WHERE organization_id=? AND id=?", "a schedule that does not exist in this organization"),
-                "team" => ("SELECT 1 FROM teams WHERE organization_id=? AND id=?", "a team that does not exist in this organization"),
-                "user" => ("SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=?", "a user who is not a member of this organization"),
+                "schedule" => (
+                    "SELECT 1 FROM oncall_schedules WHERE organization_id=? AND id=?",
+                    "a schedule that does not exist in this organization",
+                ),
+                "team" => (
+                    "SELECT 1 FROM teams WHERE organization_id=? AND id=?",
+                    "a team that does not exist in this organization",
+                ),
+                "user" => (
+                    "SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=?",
+                    "a user who is not a member of this organization",
+                ),
                 "channel" => {
                     let channel = db.query_row("SELECT c.channel_type,p.organization_id FROM notification_channels c LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?", [target_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))).optional()?;
                     let Some((kind, owner)) = channel else {
-                        return Err(validation(&format!("Step {n} references a notification channel that does not exist.")));
+                        return Err(validation(&format!(
+                            "Step {n} references a notification channel that does not exist."
+                        )));
                     };
                     if kind == "escalation" {
-                        return Err(validation(&format!("Step {n} cannot target an escalation channel.")));
+                        return Err(validation(&format!(
+                            "Step {n} cannot target an escalation channel."
+                        )));
                     }
                     if owner != Some(org) {
-                        return Err(validation(&format!("Step {n} references a notification channel outside this organization.")));
+                        return Err(validation(&format!(
+                            "Step {n} references a notification channel outside this organization."
+                        )));
                     }
                     continue;
                 }
-                other => return Err(validation(&format!("Step {n} has an unknown target type {}.", quote(other)))),
+                other => {
+                    return Err(validation(&format!(
+                        "Step {n} has an unknown target type {}.",
+                        quote(other)
+                    )));
+                }
             };
             if !db.prepare(sql)?.exists([org, target_id])? {
                 return Err(validation(&format!("Step {n} references {problem}.")));
@@ -360,7 +416,10 @@ fn policy_definition(db: &Connection, org: i64, raw: &Value) -> Result {
     Ok(def)
 }
 fn policies(db: &Connection, c: &Call, path: &[&str], org: i64, user: i64, body: &Body) -> Result {
-    let mut key = path.get(1).map(|s| id(s, "Invalid policy ID")).transpose()?;
+    let mut key = path
+        .get(1)
+        .map(|s| id(s, "Invalid policy ID"))
+        .transpose()?;
     if let Some(key) = key
         && !db
             .prepare("SELECT 1 FROM escalation_policies WHERE id=? AND organization_id=?")?
@@ -389,7 +448,14 @@ fn policies(db: &Connection, c: &Call, path: &[&str], org: i64, user: i64, body:
         let data = body.get()?;
         let name = string(data, "name")?.trim();
         name_length(name, "policy")?;
-        name_free(db, "escalation_policies", org, key, name, "An escalation policy")?;
+        name_free(
+            db,
+            "escalation_policies",
+            org,
+            key,
+            name,
+            "An escalation policy",
+        )?;
         let def = policy_definition(db, org, &data["definition"])?;
         if let Some(key) = key {
             db.execute(
@@ -488,9 +554,8 @@ fn check_policy_references(
 fn team_members(db: &Connection, org: i64, ids: &[i64]) -> Result<()> {
     let mut seen = std::collections::BTreeSet::new();
     for uid in ids {
-        member(db, org, *uid, false).map_err(|_| {
-            validation("Every team member must be a member of the organization.")
-        })?;
+        member(db, org, *uid, false)
+            .map_err(|_| validation("Every team member must be a member of the organization."))?;
         if !seen.insert(uid) {
             return Err(validation("The same member is listed twice."));
         }

@@ -220,9 +220,7 @@ pub fn handle(
         let hashes: Vec<String> =
             serde_json::from_value(body.get()?["hashes"].clone()).map_err(|_| invalid())?;
         if hashes.len() > 100 {
-            return Err(validation(
-                "a maximum of 100 issues can be checked at once",
-            ));
+            return Err(validation("a maximum of 100 issues can be checked at once"));
         }
         let mut count = 0;
         for h in hashes.into_iter().collect::<BTreeSet<_>>() {
@@ -236,9 +234,7 @@ pub fn handle(
     let keys = if bulk {
         let required = |_| err(400, "ids array is required");
         let data = body.get().map_err(required)?;
-        let ids = integers(data, "ids")
-            .map_err(required)?
-            .unwrap_or_default();
+        let ids = integers(data, "ids").map_err(required)?.unwrap_or_default();
         if resolve {
             archive = flag(data, "archiveIssues")
                 .map_err(required)?

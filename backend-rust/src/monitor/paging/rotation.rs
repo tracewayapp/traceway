@@ -25,13 +25,21 @@ fn clock(s: &str) -> Option<NaiveTime> {
 }
 fn day(s: &str) -> Option<NaiveDate> {
     let shaped = s.len() == 10
-        && s.bytes()
-            .enumerate()
-            .all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+        && s.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
     if !shaped {
         return None;
     }
-    NaiveDate::from_ymd_opt(s[..4].parse().ok()?, s[5..7].parse().ok()?, s[8..].parse().ok()?)
+    NaiveDate::from_ymd_opt(
+        s[..4].parse().ok()?,
+        s[5..7].parse().ok()?,
+        s[8..].parse().ok()?,
+    )
 }
 pub fn timezone(s: &str) -> Result<Tz> {
     match s {
@@ -117,10 +125,7 @@ fn layer(layer: &mut Value, index: usize) -> Result<()> {
             }
         }
         other => {
-            return fail(&format!(
-                "has an unknown rotation type {}.",
-                quote(other)
-            ));
+            return fail(&format!("has an unknown rotation type {}.", quote(other)));
         }
     }
     if clock(text(layer, "handoffTime")).is_none() {
@@ -129,7 +134,10 @@ fn layer(layer: &mut Value, index: usize) -> Result<()> {
     if day(text(layer, "rotationStart")).is_none() {
         return fail("needs a rotation start date in YYYY-MM-DD format.");
     }
-    let users = layer["userIds"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let users = layer["userIds"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     if users.is_empty() {
         return fail("needs at least one member.");
     }

@@ -56,7 +56,7 @@ class Mcp(unittest.TestCase):
             self.assertEqual(hello["serverInfo"],dict(name="traceway",title="Traceway",version="dev"))
             f("notifications/initialized")
             tools={t["name"] for t in f("tools/list")["tools"]}
-            self.assertEqual(len(tools),96 if write else 45)
+            self.assertEqual(len(tools),100 if write else 46)
             self.assertEqual("create_team" in tools,write)
             skills=f("skills/list")["skills"]
             self.assertEqual(len(skills),4 if write else 3)
@@ -100,7 +100,7 @@ class Mcp(unittest.TestCase):
         sid,hello=send("initialize",init())
         self.assertTrue(sid)
         self.assertEqual(hello["serverInfo"],dict(name="traceway",title="Traceway",version="0.0.1"))
-        self.assertEqual(len(send("tools/list",{},sid)[1]["tools"]),45)
+        self.assertEqual(len(send("tools/list",{},sid)[1]["tools"]),46)
         result=send("tools/call",dict(name="list_projects",arguments={}),sid)[1]
         self.assertEqual(result["structuredContent"]["projects"][0]["name"],"Orders")
         self.c.conn.request("DELETE","/mcp",headers={"Mcp-Session-Id":sid,"Authorization":"Bearer "+self.c.token})

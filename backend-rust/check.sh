@@ -46,6 +46,7 @@ SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/contra
 SERVER="$release/traceway-rust" RESTART="$reference/server" python3 tests/series.py Grouped.test_restart
 python3 tests/cli_surface.py "$reference" "$release"
 python3 tests/mcp_inputs.py "$reference" "$release"
+python3 tests/mcp_texts.py "$reference" "$release"
 python3 tests/prom_compare.py "$reference/server" "$release/traceway-rust"
 CLI="$release/traceway" SERVER="$release/traceway-rust" python3 tests/go_contract.py
 python3 tests/inventory.py "$reference" "$release" "$@"

@@ -435,6 +435,10 @@ pub fn login(app: &App, c: &Call) -> Result {
         &["token", "refreshToken", "expiresIn", "user", "project"],
     );
     tx.commit()?;
+    drop(db);
+    if register {
+        companion::organization_ready();
+    }
     Ok(result)
 }
 

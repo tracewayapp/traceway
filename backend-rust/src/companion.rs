@@ -188,7 +188,7 @@ impl Companion {
     }
 
     /// Answers a client's request with the companion's response, both streamed.
-    pub async fn forward(&self, ip: IpAddr, req: Request) -> Result<Response> {
+    pub async fn forward(&self, local: &str, ip: IpAddr, req: Request) -> Result<Response> {
         let (parts, body) = req.into_parts();
         let missing = || err(404, "Not found");
         let target = parts
@@ -218,6 +218,8 @@ impl Companion {
             headers.remove(name);
         }
         headers.insert("x-forwarded-for", ip.to_string().parse().map_err(internal)?);
+        let local = local.strip_prefix("http://").unwrap_or(local);
+        headers.insert("x-traceway-server", local.parse().map_err(internal)?);
         let mut request = self.http.request(parts.method, url).headers(headers);
         if has_body {
             // The companion guards the body's progress. This only keeps the client's connection
@@ -351,6 +353,19 @@ impl Companion {
                 );
                 Err(err(503, BUSY))
             }
+        }
+    }
+
+    fn run_events(&self) {
+        let request = self.http.post(format!("{}/internal/events", self.base));
+        if let Err(e) = self
+            .runtime
+            .block_on(self.call(request, Duration::from_secs(5)))
+        {
+            monitoring::log(&format!(
+                "WARNING: a new organization is set up later: {}",
+                describe(&e.without_url())
+            ));
         }
     }
 
@@ -535,6 +550,14 @@ pub fn organization_created(tx: &Connection, org: i64, user: i64, cookie: &str) 
         "organization.created",
         json!({"organizationId":org,"userId":user,"cookie":cookie}),
     )
+}
+
+/// Waits until those hooks ran, for the page that follows a registration. Call it after the commit and
+/// without the main DB. A companion that is down or slow runs them later and fails nothing.
+pub fn organization_ready() {
+    if let Some(companion) = get() {
+        companion.run_events()
+    }
 }
 
 /// Go's hooks.AlertFired for a notification that is not a recovery.

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -145,6 +146,23 @@ func routes(api *gin.RouterGroup) {
 		c.Writer.Header().Add("Set-Cookie", "b=2")
 		c.JSON(http.StatusTeapot, gin.H{"method": c.Request.Method, "uri": c.Request.RequestURI, "host": c.Request.Host,
 			"ip": c.ClientIP(), "headers": c.Request.Header, "body": string(body), "length": c.Request.ContentLength})
+	})
+	// The core's own API, over the listener this request came in at.
+	example.GET("/core", func(c *gin.Context) {
+		local := c.Request.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+		request, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/projects", local.Port), nil)
+		if err != nil {
+			c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+		request.Header.Set("Authorization", c.GetHeader("Authorization"))
+		answer, err := http.DefaultClient.Do(request)
+		if err != nil {
+			c.AbortWithError(http.StatusBadGateway, err)
+			return
+		}
+		defer answer.Body.Close()
+		c.DataFromReader(answer.StatusCode, answer.ContentLength, answer.Header.Get("Content-Type"), answer.Body, nil)
 	})
 	example.GET("/large", func(c *gin.Context) {
 		c.String(http.StatusOK, strings.Repeat("traceway ", 100_000))

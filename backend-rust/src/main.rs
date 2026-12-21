@@ -884,7 +884,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let Some(route) = routes::pattern(req.method().as_str(), decoded.get(4..).unwrap_or_default())
     else {
         return match extension {
-            Some(companion) => companion.forward(ip, req).await,
+            Some(companion) => companion.forward(&app.local, ip, req).await,
             None => routes::redirect_or_missing(&req),
         };
     };

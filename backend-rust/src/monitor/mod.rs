@@ -558,7 +558,7 @@ fn edit(
         save_check(&tx, id, project, &input, &old, named(&input)?)?;
     } else if base == CHANNELS {
         let input = bind(
-            &c.body,
+            &gobind::finite(&c.body).unwrap_or_else(|| c.body.to_vec()),
             &[
                 ("name", Go::Text),
                 ("enabled", Go::Flag),
@@ -567,7 +567,11 @@ fn edit(
         )?;
         let name = named(&input)?;
         let kind = text(&input, "channelType");
-        let cfg = &input["config"];
+        let raw = gobind::member(&c.body, "config");
+        let cfg = &raw
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
         if kind == "escalation" {
             let policy = number(cfg, "policyId");
             if policy == 0 {
@@ -577,8 +581,7 @@ fn edit(
                 return Err(validation("Escalation policy not found in this project's organization."))
             }
         } else {
-            adapters::decode(kind, input.get("config"))?;
-            adapters::validate(kind, cfg)?;
+            adapters::validate(kind, &adapters::decode(kind, raw.as_deref())?)?;
         }
         if at.is_none() {
             let enabled = input["enabled"].as_bool().unwrap_or(true);

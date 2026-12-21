@@ -97,7 +97,11 @@ pub fn handle(
 
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let data = &Body(decode(&c.body).ok());
+    let data = &Body(
+        decode(&c.body)
+            .ok()
+            .or_else(|| gobind::finite(&c.body).and_then(|b| decode(&b).ok())),
+    );
     let result = if own {
         let result = contacts::handle(app, &tx, c, &parts, user.id, data);
         if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, ..))) {

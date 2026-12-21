@@ -113,13 +113,16 @@ pub fn handle(
     let data = body.get()?;
     let kind = string(data, "methodType")?;
     let enabled = flag(data, "enabled")?;
-    let given = data.get("config").cloned();
+    let raw = gobind::member(&c.body, "config");
+    let given = raw
+        .as_deref()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap_or_default());
     let old = row.clone();
     if path_key.is_none() {
         if kind == "sms" && !sms::enabled() {
             return Err(validation(sms::UNAVAILABLE));
         }
-        validate(kind, given.as_ref())?;
+        let view = validate(kind, raw.as_deref())?;
         if let Some(cfg) = &given
             && existing
                 .iter()
@@ -131,7 +134,7 @@ pub fn handle(
         let enabled = enabled.unwrap_or(true);
         key=db.query_row("INSERT INTO user_contact_methods(user_id,method_type,config,enabled,created_at,verified) VALUES(?,?,?,?,?,true) RETURNING id",params![user,kind,cfg.to_string(),enabled,now()],|r|r.get(0))?;
         if kind == "sms" {
-            sms::begin(app, db, key, &cfg)?;
+            sms::begin(app, db, key, &view)?;
         }
     } else {
         let kind = if kind.is_empty() {
@@ -140,11 +143,13 @@ pub fn handle(
             kind
         };
         let changed = kind != old["methodType"];
-        if given.is_some() || changed {
-            validate(kind, Some(given.as_ref().unwrap_or(&old["config"])))?;
+        let stored = old["config"].to_string();
+        let source = raw.as_deref().unwrap_or(&stored);
+        if raw.is_some() || changed {
+            validate(kind, Some(source))?;
         }
         let cfg = given.as_ref().unwrap_or(&old["config"]);
-        let reverify = kind == "sms" && (changed || phone(cfg) != phone(&old["config"]));
+        let reverify = kind == "sms" && (changed || phone(source) != phone(&stored));
         if reverify && !sms::enabled() {
             return Err(validation(sms::UNAVAILABLE));
         }
@@ -155,7 +160,7 @@ pub fn handle(
             sms::cancel(db, key)?;
         }
         if reverify {
-            sms::begin(app, db, key, cfg)?;
+            sms::begin(app, db, key, &json!({ "phoneNumber": phone(source) }))?;
         }
     }
     let mut method = methods(db, user)?
@@ -168,11 +173,16 @@ pub fn handle(
     Ok(method)
 }
 
-fn phone(cfg: &Value) -> &str {
-    match cfg {
-        Value::Object(_) => text(cfg, "phoneNumber"),
-        _ => "",
-    }
+fn field(raw: &str, key: &'static str) -> String {
+    let fields: gobind::Fields = match key {
+        "email" => &[("email", gobind::Go::Text)],
+        _ => &[("phoneNumber", gobind::Go::Text)],
+    };
+    let view = gobind::unmarshal(raw.as_bytes(), "", "", fields).unwrap_or_default();
+    text(&view, key).into()
+}
+fn phone(raw: &str) -> String {
+    field(raw, "phoneNumber")
 }
 
 // Go compares configs after a round trip through `any`, where every number is a float64.
@@ -185,40 +195,37 @@ fn normal(v: &Value) -> Value {
     }
 }
 
-fn validate(kind: &str, cfg: Option<&Value>) -> Result<()> {
+fn validate(kind: &str, raw: Option<&str>) -> Result {
     if !matches!(kind, "email" | "slack" | "pushover" | "telegram" | "sms") {
         return Err(validation(
             "Method type must be one of: email, slack, pushover, telegram, sms.",
         ));
     }
     if kind == "email" {
-        let addr = match cfg {
-            None | Some(Value::Null) => "",
-            Some(cfg @ Value::Object(_)) => match &cfg["email"] {
-                Value::Null => "",
-                Value::String(s) => s,
-                _ => return Err(validation("Invalid email configuration.")),
-            },
-            _ => return Err(validation("Invalid email configuration.")),
+        let view = match raw {
+            None => json!({}),
+            Some(raw) => gobind::unmarshal(raw.as_bytes(), "", "", &[("email", gobind::Go::Text)])
+                .map_err(|_| validation("Invalid email configuration."))?,
         };
+        let addr = text(&view, "email");
         if !addr.is_empty() && !address(addr) {
             return Err(validation("The email address is not valid."));
         }
         if addr.len() > 254 {
             return Err(validation("The email address is too long."));
         }
-        return Ok(());
+        return Ok(view);
     }
-    adapters::decode(kind, cfg)?;
-    let cfg = cfg.unwrap_or(&Value::Null);
+    let view = adapters::decode(kind, raw)?;
     if kind == "sms" {
-        return sms::validate(cfg);
+        sms::validate(&view)?;
+        return Ok(view);
     }
-    adapters::validate(kind, cfg)?;
+    adapters::validate(kind, &view)?;
     if kind == "slack" {
-        network::outbound(text(cfg, "webhookUrl"))?;
+        network::outbound(text(&view, "webhookUrl"))?;
     }
-    Ok(())
+    Ok(view)
 }
 
 // Go's net/mail sets no length limits, so a plain dot-atom address passes at any length.
@@ -237,7 +244,7 @@ fn address(s: &str) -> bool {
 
 pub fn prepare(method: &mut Value, account: &str) {
     if method["methodType"] == "email" {
-        let addr = text(&method["config"], "email");
-        method["config"] = json!({"recipients":[if addr.is_empty(){account}else{addr}]});
+        let addr = field(&method["config"].to_string(), "email");
+        method["config"] = json!({"recipients":[if addr.is_empty(){account}else{&addr}]});
     }
 }

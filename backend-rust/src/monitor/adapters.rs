@@ -72,10 +72,9 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
     }
     Ok(())
 }
-// What Go's NewAdapter answers for a channel config its adapter struct cannot hold.
-pub fn decode(kind: &str, cfg: Option<&Value>) -> Result<()> {
-    use Go::{Dict, Flag, Int, Text, Texts};
-    let (owner, fields): (&str, &[(&str, Go)]) = match kind {
+fn fields(kind: &str) -> Option<(&'static str, gobind::Fields)> {
+    use gobind::Go::{Dict, Flag, Int, Text, Texts};
+    Some(match kind {
         "email" => ("EmailAdapter", &[("recipients", Texts)]),
         "webhook" => (
             "WebhookAdapter",
@@ -116,21 +115,36 @@ pub fn decode(kind: &str, cfg: Option<&Value>) -> Result<()> {
         ),
         "telegram" => ("TelegramAdapter", &[("botToken", Text), ("chatId", Text)]),
         "sms" => ("SmsAdapter", &[("phoneNumber", Text)]),
-        _ => return Ok(()),
+        _ => return None,
+    })
+}
+/// The adapter struct Go's NewAdapter decodes from the config as sent, or its 422.
+pub fn decode(kind: &str, raw: Option<&str>) -> Result {
+    let Some((owner, fields)) = fields(kind) else {
+        return Ok(Value::Null);
     };
-    let reason = match cfg {
+    let reason = match raw {
         None => "unexpected end of JSON input".into(),
-        Some(Value::Null) => return Ok(()),
-        Some(cfg @ Value::Object(_)) => match unfit(cfg, fields, owner) {
-            Some(reason) => reason,
-            None => return Ok(()),
-        },
-        Some(cfg) => format!(
-            "json: cannot unmarshal {} into Go value of type notifications.{owner}",
-            json_kind(cfg)
-        ),
+        Some(raw) => {
+            match gobind::unmarshal(
+                raw.as_bytes(),
+                owner,
+                &format!("notifications.{owner}"),
+                fields,
+            ) {
+                Ok(view) => return Ok(view),
+                Err(reason) => reason,
+            }
+        }
     };
     Err(validation(&format!("invalid {kind} config: {reason}")))
+}
+// A stored config read the way Go decodes it before sending.
+fn view(kind: &str, cfg: &Value) -> Value {
+    match decode(kind, Some(&cfg.to_string())) {
+        Ok(view) if view.is_object() => view,
+        _ => cfg.clone(),
+    }
 }
 fn limit(s: &str, n: usize) -> String {
     if s.chars().count() > n {
@@ -278,6 +292,7 @@ impl From<String> for Failure {
 }
 
 pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Failure> {
+    let cfg = &view(kind, cfg);
     match kind {
         "email" => return mail::send(cfg, msg).map_err(|e| Failure(e.to_string(), false)),
         "webhook" => return delivery::webhook(cfg, msg).map_err(Failure::from),

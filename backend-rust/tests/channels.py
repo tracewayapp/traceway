@@ -68,6 +68,39 @@ class Channels(unittest.TestCase):
             ("pushover",dict(appToken="fake",userKey="lab",priority=2,retry=30,expire=60))]:
             self.assertEqual(self.create(kind,config)["config"],config)
 
+    def raw(self, path, kind, config, status):
+        body = ('{"name":"n","%s":"%s","config":%s}' % ("channelType" if path.startswith("notification") else "methodType", kind, config)).encode()
+        return self.c.call("POST", path, body, scoped=True, status=status)
+
+    def test_config_decoding(self):
+        for kind, config, reason in [
+            ("slack", '{"channel":[1],"webhookUrl":5}', "json: cannot unmarshal array into Go struct field SlackAdapter.channel of type string"),
+            ("slack", '{"webhookUrl":5,"channel":[1]}', "json: cannot unmarshal number into Go struct field SlackAdapter.webhookUrl of type string"),
+            ("pushover", '{"ttl":"x","priority":"y"}', "json: cannot unmarshal string into Go struct field PushoverAdapter.ttl of type int"),
+            ("pushover", '{"priority":99999999999999999999}', "json: cannot unmarshal number 99999999999999999999 into Go struct field PushoverAdapter.priority of type int"),
+            ("pushover", '{"priority":1.5e2}', "json: cannot unmarshal number 1.5e2 into Go struct field PushoverAdapter.priority of type int"),
+            ("pushover", '{"ttl":1E400}', "json: cannot unmarshal number 1E400 into Go struct field PushoverAdapter.ttl of type int"),
+            ("pushover", '{"USERKEY":"a","APPTOKEN":"b","HTML":"x"}', "json: cannot unmarshal string into Go struct field PushoverAdapter.HTML of type bool"),
+            ("github", '{"Token":"t","OWNER":"o","repo":"r","LABELS":[1]}', "json: cannot unmarshal number into GitHubAdapter.LABELS.0 of type string"),
+            ("telegram", '{"chatId":7,"botToken":8}', "json: cannot unmarshal number into Go struct field TelegramAdapter.chatId of type string"),
+            ("webhook", '{"URL":"https://example.com/x","Headers":{"a":1}}', "json: cannot unmarshal number into Go struct field WebhookAdapter.Headers.a of type string"),
+            ("email", '{"recipients":["a@example.com",5]}', "json: cannot unmarshal number into EmailAdapter.recipients.1 of type string")]:
+            for path in ("notification-channels", "contact-methods"):
+                if path == "contact-methods" and kind not in ("slack", "pushover", "telegram"):
+                    continue
+                with self.subTest(kind=kind, config=config, path=path):
+                    self.assertEqual(self.raw(path, kind, config, 422)["error"], f"invalid {kind} config: {reason}")
+        self.assertEqual(self.raw("notification-channels", "pushover", '{"USERKEY":"a","APPTOKEN":"b","PRIORITY":2,"Retry":10,"expire":60}', 422)["error"],
+                         "Pushover retry must be at least 30 seconds")
+        self.assertEqual(self.raw("contact-methods", "email", '{"EMAIL":"bad"}', 422)["error"], "The email address is not valid.")
+        self.raw("contact-methods", "telegram", '{"BOTTOKEN":"1:secret","CHATID":"42"}', 201)
+        slack = self.raw("notification-channels", "slack", '{"WEBHOOKURL":"%s","Username":"Alarm"}' % self.url, 201)
+        mail = self.raw("notification-channels", "email", '{"Recipients":["sink@example.com"]}', 201)
+        for channel in (slack, mail):
+            self.c.call("POST", f'notification-channels/{channel["id"]}/test', {}, scoped=True)
+        self.assertEqual(self.sink.messages.get(timeout=8)[0]["username"], "Alarm")
+        self.assertEqual(str(self.mail.messages.get(timeout=8)["To"]), "sink@example.com")
+
     def test_ack_link(self):
         import re
         import paging

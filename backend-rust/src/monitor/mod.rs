@@ -337,6 +337,9 @@ fn save_check(
     let interval = number(input, "intervalSeconds");
     let timeout = number(input, "timeoutSeconds");
     let threshold = number(input, "failureThreshold");
+    if !matches!(kind, "http" | "tcp" | "browser") {
+        return Err(validation("Check type must be one of: http, tcp, browser."));
+    }
     if !(30..=86400).contains(&interval) {
         return Err(validation(
             "Interval must be between 30 seconds and 24 hours.",
@@ -347,6 +350,9 @@ fn save_check(
     }
     if !(1..=10).contains(&threshold) {
         return Err(validation("Failure threshold must be between 1 and 10."));
+    }
+    if id == 0 && input.get("config").is_none() {
+        return Err(validation("Check configuration is required."));
     }
     let config = input.get("config").unwrap_or(&old["config"]);
     // A saved probe can predate Host validation: settings edits and pausing keep it.

@@ -161,6 +161,12 @@ class Monitors(unittest.TestCase):
         for key,val in [("intervalSeconds",29),("timeoutSeconds",121),("failureThreshold",0),
                         ("name"," "),("config",dict(url="invalid"))]:
             self.api(self.path,{**self.check,key:val},422)
+        for body,reason in [(dict(name="x"),"Check type must be one of: http, tcp, browser."),
+                            (dict(name="x",checkType="ftp",intervalSeconds=5),"Check type must be one of: http, tcp, browser."),
+                            ({**self.check,"config":None,"intervalSeconds":None},"Interval must be between 30 seconds and 24 hours."),
+                            ({k:v for k,v in self.check.items() if k!="config"},"Check configuration is required."),
+                            ({**self.check,"config":None},"URL is required.")]:
+            self.assertEqual(self.api(self.path,body,422)["error"],reason)
         self.api(self.path,{**self.check,"enabled":False},201)
         self.api(self.path+"/1/run",{})
         self.api(self.path+"/1/run",{},422)

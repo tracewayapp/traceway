@@ -287,7 +287,10 @@ impl<'a> Store<'a> {
         if let Some(found) = self.cache.borrow().get(&key) {
             return Ok(found.clone());
         }
-        let selected = Rc::new(self.read(all, pick)?);
+        let selected = Rc::new(self.read(all, pick).map_err(|e| match e.0 {
+            422 if !self.series_only => Error(422, format!("expanding series: {}", e.1), e.2),
+            _ => e,
+        })?);
         self.cache.borrow_mut().insert(key, selected.clone());
         Ok(selected)
     }

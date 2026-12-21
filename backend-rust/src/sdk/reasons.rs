@@ -68,7 +68,7 @@ pub fn record(
     let trigger =
         json!({"id":id,"steps":steps,"actions":[{"type":"startReplay","durationSeconds":1}]});
     if array(&steps).is_empty()
-        || policy::settings(json!({"schemaVersion":1,"triggers":[trigger]})).is_err()
+        || doc::settings_value(&json!({"schemaVersion":1,"triggers":[trigger]})).is_err()
     {
         return Ok(());
     }

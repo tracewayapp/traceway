@@ -22,6 +22,20 @@ class Device(unittest.TestCase):
             device_code=request["device_code"])).encode(), status=status, token="",
             headers={"Content-Type":"application/x-www-form-urlencoded"})
 
+    def test_register(self):
+        def refused(description,body):
+            self.assertEqual(self.c.call("POST","oauth/register",body,token="",status=400),
+                             dict(error="invalid_client_metadata",error_description=description))
+        refused("body must be a JSON object with client_name and redirect_uris",b"[]")
+        refused("client_name is required and must be at most 100 characters",dict(client_name=" ",redirect_uris=["https://a/cb"]))
+        refused("redirect_uris must contain between 1 and 10 entries",dict(client_name="x",redirect_uris=None))
+        refused('redirect_uri "https://a:1:2/cb" is not a valid URL',dict(client_name="x",redirect_uris=["https://a:1:2/cb"]))
+        refused('redirect_uri "https:///cb" must have a host',dict(client_name="x",redirect_uris=["https:///cb"]))
+        refused('redirect_uri "DATA:x": scheme "data" is not allowed',dict(client_name="x",redirect_uris=["DATA:x"]))
+        refused('redirect_uri "x/a:b" must be absolute',dict(client_name="x",redirect_uris=["x/a:b"]))
+        made=self.c.call("POST","oauth/register",dict(Client_Name="x",Redirect_Uris=["https://u:p@a/cb#","myapp:/cb"]),token="",status=201)
+        self.assertEqual(made["redirect_uris"],["https://u:p@a/cb#","myapp:/cb"])
+
     def test_pkce(self):
         import base64
         import hashlib

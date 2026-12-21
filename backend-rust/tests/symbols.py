@@ -43,6 +43,40 @@ class Symbols(unittest.TestCase):
         rows = self.c.call("POST","exception-stack-traces", {**PAGE,**WINDOW}, scoped=True)["data"]
         self.assertEqual([(r["stackTrace"], r["count"]) for r in rows], [(RESOLVED,count)])
 
+    def test_upload_failures(self):
+        import struct
+
+        def part(name, data=b"x", filename=None):
+            extra = f'; filename="{filename}"'.encode() if filename is not None else b""
+            return b'--test\r\nContent-Disposition: form-data; name="' + name.encode() + b'"' + extra + b"\r\n\r\n" + data + b"\r\n"
+
+        def send(path, body, status, error=None, ctype="multipart/form-data; boundary=test"):
+            answer = self.c.call("POST", path, body, token=self.token, status=status, headers={"Content-Type": ctype})
+            if error is not None:
+                self.assertEqual(answer, dict(error=error))
+            return answer
+        end = b"--test--\r\n"
+        many = "Too many files in one request; split the upload into smaller batches"
+        send("sourcemaps/upload", b"".join(part("files", b"x", f"a{i}.js") for i in range(1001)) + end, 422, many)
+        send("sourcemaps/upload", b"--test\r\n" + b"".join(b"X-H%d: v\r\n" % i for i in range(10001)) + b"\r\n" + end, 422, many)
+        send("sourcemaps/upload", part("files", b"x", "/") + end, 200)
+        self.assertEqual(send("sourcemaps/upload", (b"pre\r\n" + part("files", b"x", "dir/a.js") + end).replace(b"\r\n", b"\n"), 200), dict(uploaded=1))
+        send("sourcemaps/upload", part("files", b"x", "a.js") + end, 400, "Failed to parse multipart form", "multipart/mixed; boundary=test")
+        uuid = struct.pack("<II", 0x1b, 24) + bytes(16)
+        header = struct.pack("<IiiIIIII", 0xfeedfacf, 0x0100000c, 0, 0xa, 1, 8, 0, 0)
+        for name, data, error in [
+                ("bad", b"\xfe\xed\xfa\xce", "bad is not a valid dSYM: not a Mach-O file: unexpected EOF"),
+                ("short", header[:28] + struct.pack("<I", 0) + struct.pack("<II", 0x1b, 4),
+                 "short is not a valid dSYM: not a Mach-O file: invalid command block size in record at byte 0x20"),
+                ("fat", struct.pack(">II", 0xcafebabe, 0), "fat is not a valid dSYM: reading fat Mach-O: file contains no images in record at byte 0x8"),
+                ("none.dSYM", header[:16] + struct.pack("<IIII", 0, 0, 0, 0), "none.dSYM is not a valid dSYM: no Mach-O slice with an LC_UUID"),
+                ("app-arm64.symbols", b"abcdefgh", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file: cannot read ELF identifier 'EOF' in record at byte 0x0"),
+                ("app-arm64.symbols", b"abcdefghijklmnopq", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file: bad magic number '[97 98 99 100]' in record at byte 0x0")]:
+            send("symbols/upload", part("files", data, name) + end, 422, error)
+        self.assertEqual(send("symbols/upload", part("files", header[:16] + struct.pack("<IIII", 1, 24, 0, 0) + uuid, "app.dSYM") + end, 200), dict(uploaded=1))
+        send("symbols/upload", part("arch", b"arm64") + part("arch", b"!") + part("files", b"x", "app.symbols") + end, 422,
+             "app.symbols is not a valid Dart symbols file: not an ELF file: cannot read ELF identifier 'EOF' in record at byte 0x0")
+
     def test_debug_id_and_rotation(self):
         old = self.token
         self.token = self.rotate()

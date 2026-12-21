@@ -60,20 +60,28 @@ class Sso(unittest.TestCase):
                                                               passwordLoginEnabled=True))
         c.conn.request('GET','/api/auth/start/oidc')
         r = c.conn.getresponse()
-        r.read()
-        self.assertIn(r.status,[302,307])
+        body = r.read()
+        self.assertEqual(r.status,307)
         cookie = r.getheader('Set-Cookie').split(';')[0]
-        state = parse_qs(urlsplit(r.getheader('Location')).query)['state'][0]
+        location = r.getheader('Location')
+        state = parse_qs(urlsplit(location).query)['state'][0]
+        self.assertEqual(len(state),88)
+        self.assertTrue(location.endswith('%3D%3D'))
+        self.assertEqual([k.split('=')[0] for k in urlsplit(location).query.split('&')],
+                         ['client_id','redirect_uri','response_type','scope','state'])
+        self.assertEqual(r.getheader('Content-Type'),'text/html; charset=utf-8')
+        self.assertEqual(body,('<a href="'+location.replace('&','&amp;')+'">Temporary Redirect</a>.\n\n').encode())
         path = '/api/auth/callback/oidc?'+urlencode(dict(state=state,code='example'))
         def callback():
             c.conn.request('GET',path,headers={'Cookie':cookie})
             r = c.conn.getresponse()
-            r.read()
+            self.body = r.read()
             self.assertEqual(r.status,303)
             return urlsplit(r.getheader('Location'))
         result = callback()
         self.assertEqual(result.path,'/auth/callback',result.query)
         self.assertEqual(callback().path,'/login')
+        self.assertEqual(self.body,('<a href="http://127.0.0.1:'+str(c.conn.port)+'/login?error=oauth_failed">See Other</a>.\n\n').encode())
         args = parse_qs(result.fragment)
         self.assertEqual(args['needsSetup'],['true'])
         if report := os.getenv("TEST_ROUTE_FILE"):
@@ -92,6 +100,8 @@ class Sso(unittest.TestCase):
         req = dict(organizationName='Lab',timezone='UTC',framework='opentelemetry',projectName='Store')
         data = c.call('POST','auth/finish-setup',req,status=201)
         self.assertEqual(data['project']['name'],'Store')
+        self.assertEqual((data['project']['healthcheckPaths'],data['project']['role']),(None,''))
+        self.assertEqual(data['projects'][0]['role'],'owner')
         self.assertEqual(data['organizations'][0]['role'],'owner')
         c.call('POST','auth/finish-setup',req,status=409)
         c.call('POST','organizations',dict(name='New'),status=422)

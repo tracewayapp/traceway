@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::HashSet;
 const SIGNALS: &str = "errors messages network console navigation userActions webVitals resourceTiming longTasks routeTiming custom";
 fn fields(name: &str) -> &'static str {
     match name {
@@ -91,7 +90,7 @@ pub fn overlay(dst: &mut Value, src: &Value) {
     if let Some(obj) = src.as_object() {
         for (k, v) in obj {
             if k == "triggers" {
-                if dst[k].is_null() {
+                if dst[k].is_null() && !array(v).is_empty() {
                     dst[k] = json!([])
                 }
                 if let Some(items) = dst[k].as_array_mut() {
@@ -111,223 +110,8 @@ pub fn overlay(dst: &mut Value, src: &Value) {
         *dst = src.clone()
     }
 }
-fn bad() -> Error {
-    validation("Invalid SDK settings or conditions")
-}
-fn only(v: &Value, keys: &str) -> Result<()> {
-    if v.as_object()
-        .is_none_or(|o| o.keys().any(|k| !keys.split_whitespace().any(|f| f == k)))
-    {
-        return Err(bad());
-    }
-    Ok(())
-}
 fn number(v: &Value) -> Option<f64> {
-    v.as_f64()
-        .or_else(|| v.as_str()?.parse().ok())
-        .filter(|n| n.is_finite())
-}
-fn condition(c: &Value) -> Result<()> {
-    let key = text(c, "key");
-    let op = text(c, "op");
-    let values = array(&c["values"]);
-    if key.is_empty() || key.len() > 128 || values.len() > 100 || values.iter().any(Value::is_null)
-    {
-        return Err(bad());
-    }
-    for v in values.iter().chain([&c["value"]]) {
-        if v.is_object() || v.is_array() || v.as_str().is_some_and(|s| s.len() > 256) {
-            return Err(bad());
-        }
-    }
-    let valid = match op {
-        "in" | "not_in" => !values.is_empty(),
-        "exists" | "not_exists" => true,
-        "gt" | "gte" | "lt" | "lte" => number(&c["value"]).is_some(),
-        "eq" | "neq" | "contains" | "icontains" | "starts_with" | "glob" | "version" => {
-            !c["value"].is_null()
-        }
-        _ => false,
-    };
-    if !valid {
-        return Err(bad());
-    }
-    Ok(())
-}
-pub fn conditions(mut v: Value) -> Result<Value> {
-    if v.is_null() {
-        return Ok(json!({}));
-    }
-    only(&v, "all rollout")?;
-    if let Some(conditions) = v.get_mut("all") {
-        let list = conditions
-            .as_array_mut()
-            .filter(|a| a.len() <= 20)
-            .ok_or_else(bad)?;
-        for c in list.iter_mut() {
-            only(c, "key op value values")?;
-            condition(c)?;
-            if matches!(text(c, "op"), "gt" | "gte" | "lt" | "lte") {
-                c["value"] = json!(number(&c["value"]).ok_or_else(bad)?)
-            }
-        }
-        if list.is_empty() {
-            v.as_object_mut().unwrap().remove("all");
-        }
-    }
-    if let Some(r) = v.get("rollout") {
-        only(r, "by percent")?;
-        if !r["percent"]
-            .as_f64()
-            .is_some_and(|v| (0.0..=100.0).contains(&v))
-            || text(r, "by").len() > 128
-        {
-            return Err(bad());
-        }
-    }
-    Ok(v)
-}
-fn matcher(v: &Value, depth: usize, n: &mut usize) -> Result<()> {
-    *n += 1;
-    if depth > 8 || *n > 50 {
-        return Err(bad());
-    }
-    only(v, fields("match"))?;
-    if ["event", "key", "all", "any", "not"]
-        .iter()
-        .filter(|k| !v[**k].is_null())
-        .count()
-        != 1
-    {
-        return Err(bad());
-    }
-    if !v["key"].is_null() {
-        return condition(v);
-    }
-    if !v["event"].is_null() {
-        only(&v["event"], fields("event"))?;
-        return Ok(());
-    }
-    if !v["not"].is_null() {
-        return matcher(&v["not"], depth + 1, n);
-    }
-    let items = if v["all"].is_array() {
-        array(&v["all"])
-    } else {
-        array(&v["any"])
-    };
-    if items.is_empty() {
-        return Err(bad());
-    }
-    for m in items {
-        matcher(m, depth + 1, n)?
-    }
-    Ok(())
-}
-fn check(key: &str, v: &Value) -> Result<()> {
-    only(v, fields(key))?;
-    for (field, val) in v.as_object().unwrap() {
-        let one = |list: &str| list.split_whitespace().any(|x| val == x);
-        let range = |a: f64, b: f64| val.as_f64().is_some_and(|f| (a..=b).contains(&f));
-        let valid = match field.as_str() {
-            "schemaVersion" => val == 1,
-            "enabled" | "maskAllInputs" | "persist" => val.is_boolean(),
-            "mode" => one("stream buffer off"),
-            "captureMode" => one("video wireframe"),
-            "images" => one("off wifi always"),
-            "minSeverity" => one("trace debug info warn error fatal"),
-            "sampleRate" if key == "metrics" => range(0., 0.) || range(0.001, 1.),
-            "baselineSampleRate" | "sampleRate" | "sessionSampleRate" => range(0., 1.),
-            "flushSeconds" => val.is_i64() && range(30., 3600.),
-            "maxBytes" | "replayMaxBytes" => val.is_i64() && range(1., 67108864.),
-            "maxAgeSeconds" | "withinSeconds" | "periodSeconds" => range(1., 86400.),
-            "maxPerSession" => val.is_u64(),
-            "cooldownSeconds" => range(0., 86400.),
-            "count" => val.is_u64() && range(1., 1000.),
-            "steps" | "actions" | "triggers" => {
-                let list = val.as_array().ok_or_else(bad)?;
-                if list.len() > if field == "triggers" { 20 } else { 5 } {
-                    return Err(bad());
-                }
-                let mut ids = HashSet::new();
-                for item in list {
-                    check(field, item)?;
-                    if field == "triggers" {
-                        let id = text(item, "id");
-                        if !ids.insert(id)
-                            || id.is_empty()
-                            || id.len() > 64
-                            || !id.bytes().all(|b| {
-                                b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')
-                            })
-                            || array(&item["steps"]).is_empty()
-                                != array(&item["actions"]).is_empty()
-                        {
-                            return Err(bad());
-                        }
-                    }
-                    if field == "steps"
-                        && (item["match"].is_null()
-                            || (!item["periodSeconds"].is_null() && item["count"].is_null()))
-                    {
-                        return Err(bad());
-                    }
-                    if field == "actions" {
-                        let seconds = |k: &str| {
-                            item[k]
-                                .as_f64()
-                                .is_some_and(|n| (1.0..=86400.).contains(&n))
-                        };
-                        match text(item, "type") {
-                            "stream" | "startReplay" if seconds("durationSeconds") => {}
-                            "capture"
-                                if seconds("durationSeconds")
-                                    && (item["lookbackSeconds"].is_null()
-                                        || seconds("lookbackSeconds")) => {}
-                            "flush" if seconds("lookbackSeconds") => {}
-                            "emit" if !text(item, "eventName").is_empty() => {}
-                            _ => return Err(bad()),
-                        }
-                    }
-                }
-                true
-            }
-            "id" | "name" | "eventName" | "type" => val.is_string(),
-            "match" => {
-                matcher(val, 1, &mut 0)?;
-                true
-            }
-            "signals" if key == "actions" => val.as_array().is_some_and(|a| {
-                a.iter()
-                    .all(|s| s == "*" || SIGNALS.split_whitespace().any(|n| s == n))
-            }),
-            "replay" if key == "actions" => val.is_boolean(),
-            "attributes" => val.is_object(),
-            "durationSeconds" | "lookbackSeconds" => range(0., 86400.),
-            "captures" | "limits" => false,
-            _ => {
-                check(field, val)?;
-                true
-            }
-        };
-        if !valid {
-            return Err(validation(&format!("Invalid {key}.{field}")));
-        }
-    }
-    Ok(())
-}
-pub fn settings(mut v: Value) -> Result {
-    if v.is_null() {
-        v = json!({})
-    }
-    if !v.is_object() || v.to_string().len() > 16384 {
-        return Err(bad());
-    }
-    if v["schemaVersion"].is_null() || v["schemaVersion"] == 0 {
-        v["schemaVersion"] = json!(1)
-    }
-    check("settings", &v)?;
-    Ok(v)
+    doc::number_value(v)
 }
 fn version_parts(v: &str) -> Option<Vec<i64>> {
     let v = v.trim();
@@ -385,7 +169,7 @@ fn test(c: &Value, attrs: &Query) -> bool {
     }
     let same = |v: &Value| {
         if v.is_number() {
-            actual.parse::<f64>().ok() == v.as_f64()
+            doc::parse_float(actual.trim()).is_some_and(|a| Some(a) == v.as_f64())
         } else {
             v.as_str().map_or_else(
                 || {
@@ -416,9 +200,7 @@ fn test(c: &Value, attrs: &Query) -> bool {
         ))
         .is_ok_and(|r| r.is_match(actual)),
         "version" => version(actual, &pattern),
-        _ => actual
-            .parse::<f64>()
-            .ok()
+        _ => doc::parse_float(actual.trim())
             .zip(number(v))
             .is_some_and(|(a, b)| match op {
                 "gt" => a > b,

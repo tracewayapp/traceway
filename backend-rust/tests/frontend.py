@@ -54,7 +54,13 @@ class Frontend(unittest.TestCase):
             self.assertEqual(response.headers['Access-Control-Allow-Origin'],'*')
             self.assertEqual(response.headers['Access-Control-Allow-Methods'],methods)
         self.c.call('POST','has-organizations',status=404)
-        self.assertEqual(self.request('/api/projects/?a=1',301)[0]['Location'],'/api/projects?a=1')
+        h,body=self.request('/api/projects/?a=1',301)
+        self.assertEqual(h['Location'],'/api/projects?a=1')
+        self.assertEqual(h['Content-Type'],'text/html; charset=utf-8')
+        self.assertEqual(body,b'<a href="/api/projects?a=1">Moved Permanently</a>.\n\n')
+        h,body=self.request('/api/projects/',301,**{'X-Forwarded-Prefix':'/pre fix//x'})
+        self.assertEqual((h['Location'],body),('/prefix/x/api/projects',b'<a href="/prefix/x/api/projects">Moved Permanently</a>.\n\n'))
+        self.assertEqual(self.request('/api/projects/',301,**{'X-Forwarded-Prefix':'/'})[0]['Location'],'/api/projects')
 
     def test_domain(self):
         c=self.c
@@ -69,8 +75,9 @@ class Frontend(unittest.TestCase):
         self.assertIn(b'<title>Shop &amp; Co status</title>',body)
         self.assertIn(b'content="Check &lt;all&gt;"',body)
         self.assertIn(b'<meta name="traceway-status-slug" content="service">',body)
-        h,_=self.request('/login',302,Host=domain)
+        h,body=self.request('/login',302,Host=domain)
         self.assertEqual(h['Location'],'/')
+        self.assertEqual((h['Content-Type'],body),('text/html; charset=utf-8',b'<a href="/">Found</a>.\n\n'))
         self.assertNotIn(b'traceway-status-slug',self.request('/')[1])
 
 

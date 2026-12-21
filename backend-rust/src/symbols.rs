@@ -1,7 +1,8 @@
 use super::*;
 pub mod dwarf;
+mod form;
 mod jsstack;
-use axum::extract::{FromRequest, Multipart};
+mod macho;
 pub use jsstack::canonicalize;
 use opentelemetry_proto::tonic::common::v1::KeyValue;
 use regex::Regex;
@@ -131,6 +132,45 @@ pub fn check_settings() -> anyhow::Result<()> {
         ),
     }
 }
+const UPLOAD_LIMIT: usize = 250 << 20;
+enum Cut {
+    Overflow,
+    Slow,
+    Broken,
+}
+/// The upload body as Go's parseMultipartCapped reads it: at most 250 MiB, 30 seconds idle,
+/// 30 minutes in all, and no slower than 1 KB/s after 20 seconds.
+async fn read_upload(body: axum::body::Body) -> (Vec<u8>, Option<Cut>) {
+    use futures_util::StreamExt;
+    let mut frames = body.into_data_stream();
+    let start = tokio::time::Instant::now();
+    let stop = start + Duration::from_secs(1800);
+    let mut buffer = vec![];
+    loop {
+        let next = tokio::time::timeout_at(
+            (tokio::time::Instant::now() + Duration::from_secs(30)).min(stop),
+            frames.next(),
+        );
+        let data = match next.await {
+            Err(_) => return (buffer, Some(Cut::Slow)),
+            Ok(None) => return (buffer, None),
+            Ok(Some(Err(_))) => return (buffer, Some(Cut::Broken)),
+            Ok(Some(Ok(data))) => data,
+        };
+        if data.len() > UPLOAD_LIMIT - buffer.len() {
+            let room = UPLOAD_LIMIT - buffer.len();
+            buffer.extend_from_slice(&data[..room]);
+            return (buffer, Some(Cut::Overflow));
+        }
+        buffer.extend_from_slice(&data);
+        let elapsed = start.elapsed();
+        if elapsed > Duration::from_secs(20)
+            && (buffer.len() as f64) < 1024. * elapsed.as_secs_f64()
+        {
+            return (buffer, Some(Cut::Slow));
+        }
+    }
+}
 pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Response> {
     if token.is_empty() {
         return Ok(reject_unread(err(401, "")));
@@ -158,69 +198,78 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         Err(error) => return Ok(reject_unread(error)),
     };
     let native = req.uri().path() == "/api/symbols/upload";
-    let mut symbols = dwarf::Upload::default();
-    let mut build = String::new();
-    let base = directory(&project);
-    let mut form = Multipart::from_request(req, &())
-        .await
-        .map_err(|_| err(400, "Failed to parse multipart form"))?;
-    let mut present = false;
-    let mut files = vec![];
-    let parse_error = |e: axum::extract::multipart::MultipartError| match e.status().as_u16() {
-        400 => err(400, "Failed to parse multipart form"),
-        status => err(status, "Invalid multipart data"),
+    let (parts, body) = req.into_parts();
+    let header = |name| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
     };
-    while let Some(field) = form.next_field().await.map_err(parse_error)? {
-        if native && field.name() == Some("arch") {
-            symbols.arch = field.text().await.map_err(parse_error)?;
-            continue;
-        }
-        if native && field.name() == Some("debug_id") {
-            symbols.debug_id = field.text().await.map_err(parse_error)?;
-            continue;
-        }
-        if native && field.name() == Some("proguard_uuid") {
-            build = field.text().await.map_err(parse_error)?;
-            continue;
-        }
-        if field.name() != Some("files") {
-            continue;
-        }
-        let Some(file) = field
-            .file_name()
-            .and_then(|n| Path::new(n).file_name())
-            .and_then(|n| n.to_str())
-            .map(String::from)
-        else {
-            continue;
-        };
-        present = true;
-        if !native
-            && !matches!(
-                file.rsplit_once('.').map(|p| p.1),
-                Some("map" | "js" | "cjs" | "mjs")
-            )
-        {
-            continue;
-        }
-        let bytes = field.bytes().await.map_err(parse_error)?;
-        if native {
-            if bytes.len() > 200 << 20 {
-                return Err(err(400, &format!("File {file} exceeds 200MB limit")));
-            }
-        } else if bytes.len() > 50 << 20 {
-            return Err(err(400, &format!("File {file} exceeds 50MB limit")));
-        }
-        files.push((file, bytes));
+    let content_type = header(axum::http::header::CONTENT_TYPE);
+    let total = || err(413, "Total upload size exceeds 250MB");
+    if header(axum::http::header::CONTENT_LENGTH)
+        .parse::<u64>()
+        .is_ok_and(|n| n > UPLOAD_LIMIT as u64)
+    {
+        return Ok(reject_unread(total()));
     }
-    if !present {
+    let (body, cut) = read_upload(body).await;
+    let form = match (form::parse(&content_type, &body), cut) {
+        (Err(form::Fail::TooLarge), _) => {
+            return Err(validation(
+                "Too many files in one request; split the upload into smaller batches",
+            ));
+        }
+        (Err(form::Fail::Invalid), _) | (Err(form::Fail::Short), None) => {
+            return Err(err(400, "Failed to parse multipart form"));
+        }
+        (_, Some(Cut::Overflow)) => return Ok(reject_unread(total())),
+        (_, Some(Cut::Slow)) => return Err(err(408, "Request body arrived too slowly")),
+        (_, Some(Cut::Broken)) => return Err(err(400, "Failed to parse multipart form")),
+        (Ok(form), None) => form,
+    };
+    let symbols = dwarf::Upload {
+        arch: form.value("arch"),
+        debug_id: form.value("debug_id"),
+    };
+    let build = form.value("proguard_uuid");
+    let base = directory(&project);
+    let files: Vec<(String, Vec<u8>)> = form
+        .files
+        .into_iter()
+        .filter(|(name, ..)| name == "files")
+        .map(|(_, file, data)| (file, data))
+        .collect();
+    if files.is_empty() {
         return Err(err(400, "No files uploaded"));
     }
+    let files: Vec<(String, Vec<u8>)> = if native {
+        files
+    } else {
+        let accepted: Vec<_> = files
+            .into_iter()
+            .filter(|(file, _)| {
+                matches!(
+                    file.rsplit_once('.').map(|p| p.1),
+                    Some("map" | "js" | "cjs" | "mjs")
+                )
+            })
+            .collect();
+        if let Some((file, _)) = accepted.iter().find(|(_, d)| d.len() > 50 << 20) {
+            return Err(err(400, &format!("File {file} exceeds 50MB limit")));
+        }
+        accepted
+    };
     tokio::task::spawn_blocking(move || {
         let _permit=permit;
         let mut uploaded = 0;
         for (file, bytes) in files {
             if native {
+                if bytes.len() > 200 << 20 {
+                    return Err(err(400, &format!("File {file} exceeds 200MB limit")));
+                }
                 if dwarf::macho(&bytes){dwarf::ios(&project,&file,&bytes)?; uploaded+=1; continue;}
                 let looks=String::from_utf8_lossy(&bytes[..bytes.len().min(65536)]).lines().take(401)
                   .any(|l|l.starts_with("# compiler: R8") || class_line(l));

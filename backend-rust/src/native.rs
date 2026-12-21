@@ -410,9 +410,15 @@ fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8], go_type: &str)
         return Err(refusal(data, go_type));
     }
     crate::go_json::reader(data)
-        .and_then(|mut decoder| Option::<T>::deserialize(&mut decoder))
+        .and_then(|mut decoder| Option::<T>::deserialize(crate::fold::Fold(&mut decoder)))
         .map(Option::unwrap_or_default)
-        .map_err(|_| refusal(data, go_type))
+        .or_else(|_| match refusal(data, go_type) {
+            // Go reads it, as with keys that fold to one field: the last of them wins.
+            Error(400, ref m, _) if m == "Invalid request body" => decode::<Option<T>>(data)
+                .map(Option::unwrap_or_default)
+                .map_err(|_| invalid()),
+            e => Err(e),
+        })
 }
 use gobind::Go::{self, Dict, Duration, Flag, Float, Int, Int32, Raw, Text, Time};
 const EXCEPTION: gobind::Fields = &[

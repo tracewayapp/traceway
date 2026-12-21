@@ -43,6 +43,18 @@ class Native(unittest.TestCase):
     def send(self, data, status=200):
         return self.c.call("POST", "report", data, token=self.c.ingest, status=status)
 
+    def test_key_case(self):
+        """Go matches a report's keys to its fields ignoring case; of two that fold to one field the last wins."""
+        at = iso(AT)
+        self.send({"COLLECTIONFRAMES": [{"Metrics": [{"NAME": "folded.metric", "value": 1, "RecordedAt": at}]}]})
+        self.send(json.dumps({"collectionFrames": [{"metrics": [{"name": "first.metric", "recordedAt": at}]}]})
+                  .replace('"name": "first.metric"', '"name": "first.metric", "NAME": "last.metric"').encode())
+        names = {m["name"] for m in self.c.call("GET", f"metrics/discover?fromDate={iso(AT - 600)}&toDate={iso(AT + 600)}",
+                                               scoped=True)["metrics"]}
+        self.assertIn("folded.metric", names)
+        self.assertIn("last.metric", names)
+        self.assertNotIn("first.metric", names)
+
     def test_typed_refusals(self):
         """A report or recording whose field has the wrong type answers Go's decoder message."""
         field = "json: cannot unmarshal {} into Go struct field {} of type {}"

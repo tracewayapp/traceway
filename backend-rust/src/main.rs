@@ -16,6 +16,7 @@ mod device;
 mod documents;
 mod filters;
 mod fingerprint;
+mod fold;
 mod frontend;
 mod go_json;
 mod gobind;

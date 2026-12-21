@@ -112,6 +112,28 @@ class Paging(unittest.TestCase):
         self.api("contact-methods/1",method="DELETE")
         self.assertEqual(self.api("user-notification-rules")["high"],[])
 
+    def test_contact_config(self):
+        for kind,config,reason in [
+            ("email","x","Invalid email configuration."),
+            ("email",dict(email=5),"Invalid email configuration."),
+            ("email",dict(email="bad"),"The email address is not valid."),
+            ("email",dict(email="a"*250+"@example.com"),"The email address is too long."),
+            ("slack",None,"Slack webhook URL is required"),
+            ("slack",[],"invalid slack config: json: cannot unmarshal array into Go value of type notifications.SlackAdapter"),
+            ("telegram",dict(botToken=1),"invalid telegram config: json: cannot unmarshal number into Go struct field TelegramAdapter.botToken of type string"),
+            ("pushover",dict(priority=1.5),"invalid pushover config: json: cannot unmarshal number 1.5 into Go struct field PushoverAdapter.priority of type int"),
+            ("webhook",{},"Method type must be one of: email, slack, pushover, telegram, sms.")]:
+            with self.subTest(kind=kind,config=config):
+                self.assertEqual(self.api("contact-methods",dict(methodType=kind,config=config),status=422)["error"],reason)
+        self.assertEqual(self.api("contact-methods",dict(methodType="slack"),status=422)["error"],
+                         "invalid slack config: unexpected end of JSON input")
+        self.assertEqual(self.api("contact-methods",dict(methodType="email",config=None,enabled=None),status=201)["config"],None)
+        self.assertEqual(self.api("contact-methods",dict(methodType="email"),status=201)["config"],None)
+        self.assertEqual([m["config"] for m in self.api("contact-methods")["methods"]],[None,{}])
+        self.assertEqual(self.api("contact-methods/2",dict(methodType="slack"),"PUT",422)["error"],"Slack webhook URL is required")
+        self.assertEqual(self.api("contact-methods/2",dict(config="x"),"PUT",422)["error"],"Invalid email configuration.")
+        self.assertEqual(self.api("contact-methods/2",dict(methodType=None,config=None),"PUT")["config"],None)
+
     def test_pages(self):
         setup(self.c,self.org)
         self.api(self.root+"escalation-policies/1",method="DELETE",status=422)
@@ -133,6 +155,10 @@ class Paging(unittest.TestCase):
         self.assertTrue(self.api("pages/1/resolve",dict(archiveIssue=True))["archivedIssue"])
         self.assertEqual(self.api("pages/bulk-resolve",dict(ids=[1]))["resolved"],0)
         self.assertEqual(self.api("pages/open-count")["count"],0)
+        self.assertEqual(self.api(self.root+"overview/pages",dict(PAGE,status=""))["data"],[])
+        self.assertEqual(len(self.api(self.root+"overview/pages",dict(PAGE,status=None,search=None,fromDate=None))["data"]),0)
+        self.assertEqual(len(self.api(self.root+"overview/pages",dict(PAGE,status="resolved"))["data"]),1)
+        self.assertEqual(len(self.api("pages",PAGE)["data"]),1)
 
 
 if __name__=="__main__":

@@ -71,8 +71,9 @@ pub fn handle(
         json!({"enabled":true})
     } else {
         existing
-            .into_iter()
+            .iter()
             .find(|m| m["id"] == key)
+            .cloned()
             .ok_or(err(404, "Contact method not found"))?
     };
     if c.method == "DELETE" {
@@ -112,64 +113,126 @@ pub fn handle(
     let data = body.get()?;
     let kind = string(data, "methodType")?;
     let enabled = flag(data, "enabled")?;
+    let given = data.get("config").cloned();
     let old = row.clone();
-    if !data["config"].is_null() {
-        row["config"] = data["config"].clone()
+    if path_key.is_none() {
+        if kind == "sms" && !sms::enabled() {
+            return Err(validation(sms::UNAVAILABLE));
+        }
+        validate(kind, given.as_ref())?;
+        if let Some(cfg) = &given
+            && existing
+                .iter()
+                .any(|m| m["methodType"] == kind && normal(&m["config"]) == normal(cfg))
+        {
+            return Err(validation("You already have this contact method."));
+        }
+        let cfg = given.clone().unwrap_or_else(|| json!({}));
+        let enabled = enabled.unwrap_or(true);
+        key=db.query_row("INSERT INTO user_contact_methods(user_id,method_type,config,enabled,created_at,verified) VALUES(?,?,?,?,?,true) RETURNING id",params![user,kind,cfg.to_string(),enabled,now()],|r|r.get(0))?;
+        if kind == "sms" {
+            sms::begin(app, db, key, &cfg)?;
+        }
+    } else {
+        let kind = if kind.is_empty() {
+            text(&old, "methodType")
+        } else {
+            kind
+        };
+        let changed = kind != old["methodType"];
+        if given.is_some() || changed {
+            validate(kind, Some(given.as_ref().unwrap_or(&old["config"])))?;
+        }
+        let cfg = given.as_ref().unwrap_or(&old["config"]);
+        let reverify = kind == "sms" && (changed || phone(cfg) != phone(&old["config"]));
+        if reverify && !sms::enabled() {
+            return Err(validation(sms::UNAVAILABLE));
+        }
+        let enabled = enabled.or(old["enabled"].as_bool()).unwrap_or(true);
+        let verified = kind != "sms" || (!reverify && old["verified"] == true);
+        db.execute("UPDATE user_contact_methods SET method_type=?,config=?,enabled=?,verified=? WHERE id=? AND user_id=?",params![kind,cfg.to_string(),enabled,verified,key,user])?;
+        if kind != "sms" && old["methodType"] == "sms" {
+            sms::cancel(db, key)?;
+        }
+        if reverify {
+            sms::begin(app, db, key, cfg)?;
+        }
     }
-    if !kind.is_empty() {
-        row["methodType"] = json!(kind)
+    let mut method = methods(db, user)?
+        .into_iter()
+        .find(|m| m["id"] == key)
+        .ok_or_else(invalid)?;
+    if path_key.is_none() {
+        method["config"] = given.unwrap_or_default();
     }
-    if let Some(enabled) = enabled {
-        row["enabled"] = json!(enabled)
+    Ok(method)
+}
+
+fn phone(cfg: &Value) -> &str {
+    match cfg {
+        Value::Object(_) => text(cfg, "phoneNumber"),
+        _ => "",
     }
-    let kind = text(&row, "methodType");
+}
+
+// Go compares configs after a round trip through `any`, where every number is a float64.
+fn normal(v: &Value) -> Value {
+    match v {
+        Value::Number(n) => json!(n.as_f64()),
+        Value::Array(a) => a.iter().map(normal).collect(),
+        Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), normal(v))).collect(),
+        v => v.clone(),
+    }
+}
+
+fn validate(kind: &str, cfg: Option<&Value>) -> Result<()> {
     if !matches!(kind, "email" | "slack" | "pushover" | "telegram" | "sms") {
         return Err(validation(
             "Method type must be one of: email, slack, pushover, telegram, sms.",
         ));
     }
-    let cfg = &row["config"];
-    let reverify = kind == "sms"
-        && (old["methodType"] != "sms" || cfg["phoneNumber"] != old["config"]["phoneNumber"]);
+    if kind == "email" {
+        let addr = match cfg {
+            None | Some(Value::Null) => "",
+            Some(cfg @ Value::Object(_)) => match &cfg["email"] {
+                Value::Null => "",
+                Value::String(s) => s,
+                _ => return Err(validation("Invalid email configuration.")),
+            },
+            _ => return Err(validation("Invalid email configuration.")),
+        };
+        if !addr.is_empty() && !address(addr) {
+            return Err(validation("The email address is not valid."));
+        }
+        if addr.len() > 254 {
+            return Err(validation("The email address is too long."));
+        }
+        return Ok(());
+    }
+    adapters::decode(kind, cfg)?;
+    let cfg = cfg.unwrap_or(&Value::Null);
     if kind == "sms" {
-        if reverify && !sms::enabled() {
-            return Err(validation(sms::UNAVAILABLE));
-        }
-        sms::validate(cfg)?;
-    } else if kind == "email" {
-        let addr = text(cfg, "email");
-        if !addr.is_empty() {
-            adapters::validate(kind, &json!({"recipients":[addr]}))?
-        }
-    } else {
-        adapters::validate(kind, cfg)?;
-        if kind == "slack" && (!data["config"].is_null() || old["methodType"] != kind) {
-            network::outbound(text(cfg, "webhookUrl"))?;
-        }
+        return sms::validate(cfg);
     }
-    let enabled = row["enabled"].as_bool().ok_or_else(invalid)?;
-    if path_key.is_none() {
-        if methods(db, user)?
-            .iter()
-            .any(|m| m["methodType"] == kind && m["config"] == *cfg)
-        {
-            return Err(validation("You already have this contact method."));
-        }
-        key=db.query_row("INSERT INTO user_contact_methods(user_id,method_type,config,enabled,created_at,verified) VALUES(?,?,?,?,?,true) RETURNING id",params![user,kind,cfg,enabled,now()],|r|r.get(0))?;
-    } else {
-        let verified = kind != "sms" || (!reverify && old["verified"] == true);
-        db.execute("UPDATE user_contact_methods SET method_type=?,config=?,enabled=?,verified=? WHERE id=? AND user_id=?",params![kind,cfg,enabled,verified,key,user])?;
-        if kind != "sms" && old["methodType"] == "sms" {
-            sms::cancel(db, key)?;
-        }
+    adapters::validate(kind, cfg)?;
+    if kind == "slack" {
+        network::outbound(text(cfg, "webhookUrl"))?;
     }
-    if reverify {
-        sms::begin(app, db, key, cfg)?;
-    }
-    methods(db, user)?
-        .into_iter()
-        .find(|m| m["id"] == key)
-        .ok_or_else(invalid)
+    Ok(())
+}
+
+// Go's net/mail sets no length limits, so a plain dot-atom address passes at any length.
+fn address(s: &str) -> bool {
+    let atom = |part: &str| {
+        part.split('.').all(|a| {
+            !a.is_empty()
+                && a.chars().all(|c| {
+                    !c.is_ascii() || c.is_ascii_graphic() && !"()<>[]:;@\\,\".".contains(c)
+                })
+        })
+    };
+    mail::recipients(&json!({ "recipients": [s] })).is_ok()
+        || s.split_once('@').is_some_and(|(l, d)| atom(l) && atom(d))
 }
 
 pub fn prepare(method: &mut Value, account: &str) {

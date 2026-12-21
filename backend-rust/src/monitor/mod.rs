@@ -169,9 +169,9 @@ pub(crate) fn list(db: &Connection, base: &str, project: &str) -> Result {
 }
 fn get_check(db: &Connection, project: &str, id: i64) -> Result {
     let check = one(db, CHECKS, project, id)?;
-    let mut statement=db.prepare("SELECT i.*, (SELECT id FROM post_mortems p WHERE p.incident_id=i.id AND p.project_id=i.project_id) pm, (SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id) n FROM check_incidents i WHERE project_id=? AND check_id=? ORDER BY started_at DESC LIMIT 100")?;
-    let incidents=statement.query_map(params![project,id],|r|Ok(json!({
-        "id":r.get::<_,i64>("id")?,"checkId":id,"projectId":project,
+    let mut statement=db.prepare("SELECT i.*, (SELECT id FROM post_mortems p WHERE p.incident_id=i.id) pm, (SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id) n FROM check_incidents i WHERE check_id=? ORDER BY started_at DESC,id DESC LIMIT 20")?;
+    let incidents=statement.query_map(params![id],|r|Ok(json!({
+        "id":r.get::<_,i64>("id")?,"checkId":id,"projectId":r.get::<_,Option<String>>("project_id")?,"statusPageId":r.get::<_,Option<i64>>("status_page_id")?,
         "startedAt":display_date(r.get("started_at")?),"resolvedAt":r.get::<_,Option<String>>("resolved_at")?.map(display_date),
         "errorMessage":r.get::<_,String>("error_message")?,"title":r.get::<_,String>("title")?,
         "updatesCount":r.get::<_,i64>("n")?,"postMortemId":r.get::<_,Option<i64>>("pm")?
@@ -337,6 +337,9 @@ fn save_check(
     let interval = number(input, "intervalSeconds");
     let timeout = number(input, "timeoutSeconds");
     let threshold = number(input, "failureThreshold");
+    if !matches!(kind, "http" | "tcp" | "browser") {
+        return Err(validation("Check type must be one of: http, tcp, browser."));
+    }
     if !(30..=86400).contains(&interval) {
         return Err(validation(
             "Interval must be between 30 seconds and 24 hours.",
@@ -347,6 +350,9 @@ fn save_check(
     }
     if !(1..=10).contains(&threshold) {
         return Err(validation("Failure threshold must be between 1 and 10."));
+    }
+    if id == 0 && input.get("config").is_none() {
+        return Err(validation("Check configuration is required."));
     }
     let config = input.get("config").unwrap_or(&old["config"]);
     // A saved probe can predate Host validation: settings edits and pausing keep it.
@@ -486,8 +492,9 @@ fn edit(
         return delivery::test(&old);
     }
     let stored = |tx: &Connection| at.map_or(Ok(Value::Null), |id| one(tx, base, project, id));
+    let mut answer = None;
     if action == "toggle" {
-        let old = stored(&tx)?;
+        let mut old = stored(&tx)?;
         let input = if c.body.trim_ascii().is_empty() {
             Value::Null
         } else {
@@ -502,9 +509,11 @@ fn edit(
             "UPDATE notification_rules SET enabled=?,updated_at=? WHERE id=?",
             params![enabled, now(), id],
         )?;
+        old["enabled"] = json!(enabled);
+        answer = Some(old);
     } else if action == "snooze" {
         let input = bind(&c.body, &[("durationMinutes", Go::Int)])?;
-        stored(&tx)?;
+        let mut old = stored(&tx)?;
         let mins = number(&input, "durationMinutes");
         let until = if mins <= 0 {
             None
@@ -519,6 +528,8 @@ fn edit(
             "UPDATE notification_rules SET snoozed_until=?,updated_at=? WHERE id=?",
             params![until, now(), id],
         )?;
+        old["snoozedUntil"] = json!(until.map(display_date));
+        answer = Some(old);
     } else if base == CHECKS {
         let input = bind(
             &c.body,
@@ -621,12 +632,15 @@ fn edit(
             tx.execute("UPDATE notification_rules SET name=?,channel_id=?,rule_type=?,config=?,severity=?,cooldown_minutes=?,updated_at=? WHERE id=? AND project_id=?",params![name,channel,kind,notification_config(cfg),severity,cooldown,now(),id,project])?;
         }
     }
-    let result = one(
-        &tx,
-        base,
-        project,
-        at.unwrap_or_else(|| tx.last_insert_rowid()),
-    )?;
+    let result = match answer {
+        Some(old) => old,
+        None => one(
+            &tx,
+            base,
+            project,
+            at.unwrap_or_else(|| tx.last_insert_rowid()),
+        )?,
+    };
     tx.commit()?;
     drop(db);
     if reset {

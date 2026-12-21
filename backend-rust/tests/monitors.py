@@ -127,6 +127,9 @@ class Monitors(unittest.TestCase):
                 self.assertIn("recovered",self.message("check_down","info")["subject"])
                 self.assertEqual(len(detail["incidents"]),1)
                 self.assertIsNotNone(detail["incidents"][0]["resolvedAt"])
+                self.assertEqual(sorted(detail["incidents"][0]),["checkId","errorMessage","id","postMortemId","projectId",
+                    "resolvedAt","startedAt","statusPageId","title","updatesCount"])
+                self.assertIsNone(detail["incidents"][0]["statusPageId"])
         for _ in range(100):
             history=self.api("notification-history",window)["data"]
             if len(history)>=2:
@@ -148,6 +151,12 @@ class Monitors(unittest.TestCase):
         self.api("synthetics/overview",dict(fromDate="bad"),400)
         self.assertFalse(self.api("notification-rules/1/toggle",{"enabled":False})["enabled"])
         self.assertIsNotNone(self.api("notification-rules/1/snooze",{"durationMinutes":30})["snoozedUntil"])
+        stored=self.api("notification-rules")["rules"][0]["updatedAt"]
+        time.sleep(.01)
+        self.assertEqual(self.api("notification-rules/1/toggle",{})["updatedAt"],stored)
+        stored=self.api("notification-rules")["rules"][0]["updatedAt"]
+        time.sleep(.01)
+        self.assertEqual(self.api("notification-rules/1/snooze",{"durationMinutes":0})["updatedAt"],stored)
         for resource in ["notification-rules/1","notification-channels/1",path]:
             self.assertEqual(self.api(resource,method="DELETE"),{"deleted":True})
 
@@ -155,6 +164,12 @@ class Monitors(unittest.TestCase):
         for key,val in [("intervalSeconds",29),("timeoutSeconds",121),("failureThreshold",0),
                         ("name"," "),("config",dict(url="invalid"))]:
             self.api(self.path,{**self.check,key:val},422)
+        for body,reason in [(dict(name="x"),"Check type must be one of: http, tcp, browser."),
+                            (dict(name="x",checkType="ftp",intervalSeconds=5),"Check type must be one of: http, tcp, browser."),
+                            ({**self.check,"config":None,"intervalSeconds":None},"Interval must be between 30 seconds and 24 hours."),
+                            ({k:v for k,v in self.check.items() if k!="config"},"Check configuration is required."),
+                            ({**self.check,"config":None},"URL is required.")]:
+            self.assertEqual(self.api(self.path,body,422)["error"],reason)
         self.api(self.path,{**self.check,"enabled":False},201)
         self.api(self.path+"/1/run",{})
         self.api(self.path+"/1/run",{},422)

@@ -375,9 +375,21 @@ fn edit(db: &Connection, org: i64, user: i64, req: &Value, old: &Value, page_id:
 fn listing(db: &Connection, org: i64, c: &Call, pg: Option<&Value>) -> Result {
     let mut list = history(db, org, pg, false)?;
     let pagination = if pg.is_some() {
+        let at = |k: &str, fallback: &str| {
+            c.query
+                .get(k)
+                .map_or(fallback, String::as_str)
+                .parse::<i64>()
+                .unwrap_or(0)
+        };
+        let page_size = match at("pageSize", "25") {
+            ..1 => 25,
+            101.. => 100,
+            n => n as usize,
+        };
         groups::Page {
-            page: get(&c.query, "page").parse().unwrap_or(1),
-            page_size: get(&c.query, "pageSize").parse().unwrap_or(25),
+            page: at("page", "1").max(1) as usize,
+            page_size,
         }
     } else {
         let req: Value = parse(&c.body)?;
@@ -578,26 +590,30 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
 pub fn public(app: &App, c: &Call) -> Result<Response> {
     let parts = c.path.split('/').collect::<Vec<_>>();
     let (slug, logo) = match parts.as_slice() {
-        ["status", slug] => (*slug, false),
-        ["status", slug, "logo"] => (*slug, true),
+        ["status", slug] => (slug.to_lowercase(), false),
+        ["status", slug, "logo"] => (slug.to_lowercase(), true),
         _ => return Err(err(404, "Status page not found")),
+    };
+    let missing = if logo {
+        "Not found"
+    } else {
+        "Status page not found"
     };
     let db = app.db()?;
     let page = db
         .query_row(
             "SELECT * FROM status_pages WHERE slug=? AND is_public=true",
-            [slug],
+            [&slug],
             page,
         )
         .optional()?
-        .ok_or_else(|| err(404, "Status page not found"))?;
+        .ok_or_else(|| err(404, missing))?;
     let has_logo = !text(&page, "logoKey").is_empty();
     if logo {
         if !has_logo {
-            return Err(err(404, "Logo not found"));
+            return Err(err(404, missing));
         }
-        let data =
-            storage::read(path(number(&page, "id"))).map_err(|_| err(404, "Logo not found"))?;
+        let data = storage::read(path(number(&page, "id"))).map_err(|_| err(404, missing))?;
         return Ok((
             [
                 ("content-type", image(&data)?),

@@ -5,7 +5,7 @@ use opentelemetry_proto::tonic::{
     trace::v1::{ResourceSpans, ScopeSpans, Span, Status},
 };
 use prost::Message;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 type Fields = BTreeMap<String, String>;
 #[derive(Default, Deserialize)]
@@ -536,6 +536,7 @@ pub fn ingest(
         version: &input.app_version,
     };
     let mut clips = HashMap::new();
+    let mut names = BTreeSet::new();
     for frame in frames {
         for run in frame.traces.into_iter().flatten().flatten() {
             let trace = id(&run.id).unwrap_or_else(Uuid::new_v4);
@@ -566,6 +567,7 @@ pub fn ingest(
             }
             tx.prepare_cached("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)")?
                 .execute(telemetry::params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
+            names.insert(m.name);
         }
         for segment in frame.session_recordings.into_iter().flatten().flatten() {
             let key = if recordings {
@@ -583,6 +585,28 @@ pub fn ingest(
     }
     tx.commit()?;
     drop(db);
+    register(app, project, names);
     events.publish(app, project);
     Ok(Json(json!({})).into_response())
+}
+
+/// AutoRegisterMetrics: a metric seen for the first time gets a registry entry with its default
+/// type and unit. Like Go's background registration, a failure only goes unreported.
+fn register(app: &App, project: &str, names: BTreeSet<String>) {
+    let defaults = |name: &str| match name {
+        "go.num_gc" => ("counter", "count"),
+        "go.gc_pause" => ("counter", "ns"),
+        "cpu.used_pcnt" => ("gauge", "%"),
+        "mem.used" | "mem.total" => ("gauge", "MB"),
+        "go.go_routines" | "go.heap_objects" => ("gauge", "count"),
+        _ => ("gauge", ""),
+    };
+    let Ok(db) = app.db() else { return };
+    for name in names {
+        let (kind, unit) = defaults(&name);
+        let _ = db.execute(
+            "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+            params![project, name, kind, unit, now()],
+        );
+    }
 }

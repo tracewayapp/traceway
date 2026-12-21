@@ -170,7 +170,7 @@ pub fn home(app: &App, p: &str) -> Result {
     let body=json!({"fromDate":from,"toDate":to,"pagination":{"page":1,"pageSize":10},"orderBy":"last_seen","searchType":"issues"}).to_string();
     let mut recent =
         issues::list(app, "exception-stack-traces", body.as_bytes(), p, false)?["data"].take();
-    for item in recent.as_array_mut().unwrap() {
+    for item in recent.as_array_mut().into_iter().flatten() {
         item.as_object_mut().unwrap().remove("hourlyTrend");
     }
     let mut endpoints = groups::grouped(app, false, body.as_bytes(), p)?["data"].take();
@@ -178,7 +178,7 @@ pub fn home(app: &App, p: &str) -> Result {
         item["hasRoot"] = json!(false);
         item["hasNonRoot"] = json!(false)
     }
-    let mut has_data = recent != json!([]) || !endpoints.is_null();
+    let mut has_data = recent.as_array().is_some_and(|r| !r.is_empty()) || !endpoints.is_null();
     if !has_data {
         let created=app.db()?.query_row("SELECT o.created_at FROM organizations o JOIN projects p ON p.organization_id=o.id WHERE p.id=?",[p],|r|r.get::<_,String>(0))?;
         has_data = date(&display_date(created))? <= to - chrono::Duration::hours(72);
@@ -454,7 +454,7 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
     }
     let mut result = json!({"metrics":metrics,"lastUpdated":now});
     if c.path != "metrics/stats" {
-        result["availableServers"] = json!(current.servers)
+        result["availableServers"] = go_list(current.servers.into_iter().map(Value::from).collect())
     }
     Ok(result)
 }
@@ -562,7 +562,8 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         match issues::list(app, "exception-stack-traces", body.as_bytes(), &p, true) {
             Ok(mut result) => {
                 total += result["pagination"]["total"].as_u64().unwrap_or_default() as usize;
-                for mut item in result["data"].as_array_mut().unwrap().drain(..) {
+                let rows = result["data"].as_array_mut().map(std::mem::take);
+                for mut item in rows.unwrap_or_default() {
                     item["projectId"] = json!(p);
                     item["projectName"] = json!(name);
                     data.push(item)

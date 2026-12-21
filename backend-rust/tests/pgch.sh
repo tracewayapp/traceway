@@ -36,6 +36,18 @@ for test in client_logs.Quotas.test_log_budget gates.Gates.test_{clients,ingest,
             search_literals.Literals.test_{history,pages,logs} ch_monitor.Reporter.test_disks; do
     case_test "$test"
 done
+# Query paths: TraceQL, PromQL, LogQL and the lists read from ClickHouse.
+for test in traceql.Engine.test_{filters,long_predicate,metrics,missing_buckets_and_boundaries} \
+            traceql.Grafana.test_{mixed_targets,mode_and_missing_datasource,round_trip,tempo_panels,variable_bounds,wrapped_and_invalid_roots} \
+            traceql.SharedDashboard.test_shared_dashboard_scope_and_labels traceql.Validation.test_{slo_refuses_traceql,widgets} \
+            traceql.Storage.test_{conditions_and_retries,duplicate_attribute_and_large_average,native_identity_and_debug_ids,retry_window,scope} \
+            traceql.WidgetSource.test_{instant_and_interval_alignment,query_errors,typed_labels_and_scopes,widget_source} parity_promql.MetadataCut parity_promql.Parity parity_loki.Loki \
+            traces.Traces.test_order queries.Queries.test_{loki_drilldown,promql_infos} log_templates.Templates.test_characters \
+            contract.Contract.test_query_errors details.Details.test_lists_and_series \
+            parity_dash.Dashboards.test_{copy,embed_ignores_saved_filters_of_query_sources,grafana_mixed_sources_and_variables,logql_sources,populate_defaults_without_template,widget_update_keeps_config} \
+            parity_dash.Objectives.test_{counters_must_stay_distinct,query_problems,validation,worker_scores_query_slices}; do
+    case_test "$test"
+done
 python3 tests/storage.py load --clients 16 --batch 256 --requests 64 --audit --require-all
 if [[ -n ${PEER:-} ]]; then
     python3 tests/prom_compare.py --pgch "$PEER" "$SERVER"

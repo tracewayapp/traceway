@@ -338,12 +338,32 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
     };
     let meta = registry(app, id)?;
     let db = app.store()?;
-    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut names: BTreeMap<String, (bool, Vec<String>)> = BTreeMap::new();
     let mut values = BTreeSet::new();
+    // ClickHouse lists a point metric's keys in groupUniqArrayArray's order, as Go reads them.
+    let store_order = cfg!(feature = "pgch") && !tags && !instances;
+    if store_order {
+        let mut stmt = db.prepare("SELECT name,groupUniqArrayArray(mapKeys(tags)) FROM metric_points WHERE project_id=? AND recorded_at>=? AND recorded_at<=? GROUP BY name")?;
+        let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
+        while let Some(row) = rows.next()? {
+            let keys: Value = row.get(1)?;
+            let keys = keys.as_array().into_iter().flatten();
+            names.insert(
+                row.get(0)?,
+                (
+                    false,
+                    keys.filter_map(|k| k.as_str().map(String::from)).collect(),
+                ),
+            );
+        }
+    }
     for (table, col) in [
         ("metric_points", "tags"),
         ("metric_histograms", histogram::dimensions()),
     ] {
+        if store_order && table == "metric_points" {
+            continue;
+        }
         let mut stmt=db.prepare(&format!("SELECT DISTINCT name,{col} FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ?"))?;
         let mut rows = stmt.query(telemetry::params![id, stamp(from), stamp(to)])?;
         while let Some(row) = rows.next()? {
@@ -357,10 +377,19 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
                     values.insert(v.to_string());
                 }
             } else if let Some(fields) = fields.as_object() {
-                names
-                    .entry(metric)
-                    .or_default()
-                    .extend(fields.keys().cloned())
+                let histogram = table == "metric_histograms";
+                let entry = names.entry(metric).or_default();
+                // mergeDiscovered: a distribution replaces a point metric of the same name.
+                if histogram && !entry.0 {
+                    *entry = (true, vec![]);
+                }
+                if histogram == entry.0 {
+                    for k in fields.keys() {
+                        if !entry.1.contains(k) {
+                            entry.1.push(k.clone())
+                        }
+                    }
+                }
             }
         }
     }
@@ -368,19 +397,30 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
         return Ok(json!({"instances":values}));
     }
     if tags {
-        return Ok(json!({"values":values}));
+        return Ok(json!({"values":go_list(values.into_iter().map(Value::from).collect())}));
     }
     let metrics = names
         .into_iter()
-        .map(|(name, keys)| {
+        .map(|(name, (histogram, mut keys))| {
+            if histogram || !store_order {
+                keys.sort()
+            }
+            let found = if histogram { "histogram" } else { "" };
             let (kind, unit) = meta
                 .get(&name)
                 .cloned()
-                .unwrap_or(("gauge".into(), String::new()));
-            json!({"name":name,"tagKeys":keys,"metricType":kind,"unit":unit})
+                .unwrap_or((found.into(), String::new()));
+            let mut metric = json!({"name":name,"tagKeys":keys});
+            if !kind.is_empty() {
+                metric["metricType"] = json!(kind)
+            }
+            if !unit.is_empty() {
+                metric["unit"] = json!(unit)
+            }
+            metric
         })
         .collect::<Vec<_>>();
-    Ok(json!({"metrics":metrics}))
+    Ok(json!({"metrics":go_list(metrics)}))
 }
 
 pub fn organization(app: &App, c: &Call, user: i64) -> Result {

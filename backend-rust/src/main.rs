@@ -166,6 +166,14 @@ fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> 
 fn parse<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
     decode(data).map_err(|_| invalid())
 }
+/// Go's ClickHouse repositories build their lists with append, so an empty one encodes as null.
+fn go_list(rows: Vec<Value>) -> Value {
+    if cfg!(feature = "pgch") && rows.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(rows)
+    }
+}
 fn stamp(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }

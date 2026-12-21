@@ -277,7 +277,12 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
             } else {
                 result["thresholds"] = json!({"p95Cost":percentile(&rows,"totalCost",0.95),"p95Turns":percentile(&rows,"turns",0.95)});
                 let models = collect(&rows, "models");
-                result["facets"] = json!({"models":if models.is_null() {json!([])} else {models},"tools":collect(&rows,"toolNames")});
+                let models = if models.is_null() {
+                    go_list(vec![])
+                } else {
+                    models
+                };
+                result["facets"] = json!({"models":models,"tools":collect(&rows,"toolNames")});
                 rows.retain(|v| matches(v, &req))
             }
             "lastSeen"
@@ -313,17 +318,20 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         }
     });
     result["pagination"] = q.pagination.response(rows.len());
-    // Go's grouped trace list is a nil slice when nothing is left past the offset.
+    // Go's grouped trace list, and every list read from ClickHouse, is a nil slice when nothing
+    // is left past the offset.
     let past_end = offset > rows.len() || rows.is_empty();
-    result["data"] = if path == "ai-traces/grouped" && past_end {
-        Value::Null
-    } else {
-        json!(
-            rows.into_iter()
-                .skip(offset)
-                .take(q.pagination.page_size)
-                .collect::<Vec<_>>()
-        )
-    };
+    let page_empty = offset >= rows.len();
+    result["data"] =
+        if (path == "ai-traces/grouped" && past_end) || (cfg!(feature = "pgch") && page_empty) {
+            Value::Null
+        } else {
+            json!(
+                rows.into_iter()
+                    .skip(offset)
+                    .take(q.pagination.page_size)
+                    .collect::<Vec<_>>()
+            )
+        };
     Ok(result)
 }

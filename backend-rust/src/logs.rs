@@ -88,7 +88,12 @@ fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
     let attrs = |name: &str| -> telemetry::Result<Value> {
         let v: Value = r.get(name)?;
-        Ok(if v == json!({}) { Value::Null } else { v })
+        // clickhouse-go scans an empty Map into an empty Go map, never nil.
+        Ok(if v == json!({}) && !cfg!(feature = "pgch") {
+            Value::Null
+        } else {
+            v
+        })
     };
     Ok(
         json!({"id":s("id")?,"projectId":s("project_id")?,"timestamp":display_date(s("timestamp")?),

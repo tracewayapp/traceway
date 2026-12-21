@@ -3,6 +3,13 @@ pub(super) mod hist;
 mod rollup;
 pub(super) mod store;
 use super::*;
+use std::cell::RefCell;
+
+thread_local! {
+    /// Metrics without a counter suffix that `rate` or `increase` read samples of, for
+    /// Prometheus' info annotation.
+    pub(super) static NON_COUNTERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 fn aggregate(op: &str, values: &[f64]) -> Result<f64> {
     let n = values.len() as f64;

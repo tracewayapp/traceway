@@ -58,6 +58,18 @@ class Queries(unittest.TestCase):
         self.assertEqual(self.widget(q), {'{room="A"}':[dict(timestamp=iso(AT+3),value=2)]})
         self.api("query", "sum(", status=400)
 
+    def test_promql_infos(self):
+        self.kind = "promql"
+        info = 'PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: "temp" ({})'
+        for query, position in [("rate(temp[1m])", "1:6"), ("sum(increase(temp[1m]))", "1:14"),
+                                ("rate(temp[1m]) + increase(temp[1m])", "1:27"), ("1 +\n\n rate( temp[1m] )", "3:5"),
+                                ("1 +\r\nrate(temp[1m])", "2:5"), ("irate(temp[1m])", None), ("rate(missing[1m])", None)]:
+            for endpoint in ["query", "query_range"]:
+                args = dict(start=AT, end=AT+3, step=1, time=AT+2, query=query)
+                reply = self.c.call("GET", f"prometheus/{self.c.project}/api/v1/{endpoint}?"+urlencode(args))
+                with self.subTest(query=query, endpoint=endpoint):
+                    self.assertEqual(reply.get("infos"), position and [info.format(position)])
+
     def test_promql_operators(self):
         self.kind = "promql"
         labels = dict(__name__="temp", room="A", server_name="orders")

@@ -399,7 +399,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             .query_map([org], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let mut merged = BTreeMap::new();
+    let mut merged = indexmap::IndexMap::<String, Value>::new();
     for id in ids.iter().take(25) {
         let response = discover(app, c, id)?;
         for m in response["metrics"].as_array().into_iter().flatten() {
@@ -408,6 +408,11 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                 .entry(name.to_string())
                 .or_insert_with(|| json!({"name":name,"tagKeys":m["tagKeys"],"projectIds":[]}));
             entry["projectIds"].as_array_mut().unwrap().push(json!(id));
+            for key in ["metricType", "unit"] {
+                if entry.get(key).is_none() && m[key].as_str().is_some_and(|v| !v.is_empty()) {
+                    entry[key] = m[key].clone()
+                }
+            }
         }
     }
     Ok(json!({"metrics":merged.into_values().collect::<Vec<_>>(),"truncated":ids.len()>25}))

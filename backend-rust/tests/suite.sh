@@ -18,7 +18,7 @@ if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
     done
 fi
 python3 tests/channels.py
-python3 tests/queries.py Queries.test_promql Queries.test_promql_operators
+python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queries.test_promql_infos
 python3 tests/issues.py
 python3 tests/archive.py
 python3 tests/tokens.py

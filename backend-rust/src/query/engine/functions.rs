@@ -170,7 +170,27 @@ impl Eval<'_> {
                 });
             }
             let mut result = vec![];
+            let first = series
+                .iter()
+                .next()
+                .and_then(|(labels, _)| labels.get("__name__").cloned())
+                .filter(|name| {
+                    !self.log
+                        && matches!(op, "rate" | "increase")
+                        && !["_total", "_sum", "_count", "_bucket"]
+                            .iter()
+                            .any(|suffix| name.ends_with(suffix))
+                });
             for (mut labels, points) in series {
+                if let Some(name) = &first
+                    && !points.is_empty()
+                {
+                    super::NON_COUNTERS.with_borrow_mut(|names| {
+                        if !names.contains(name) {
+                            names.push(name.clone())
+                        }
+                    });
+                }
                 if self.log || !matches!(op, "first_over_time" | "last_over_time") {
                     labels.remove("__name__");
                 }

@@ -149,6 +149,48 @@ fn answer(data: Value, warnings: Vec<String>) -> Result {
     }
     Ok(reply)
 }
+fn annotated(data: Value, warnings: Vec<String>, infos: Vec<String>) -> Result {
+    let mut reply = answer(data, warnings)?;
+    if !infos.is_empty() {
+        reply["infos"] = json!(infos);
+    }
+    Ok(reply)
+}
+/// Prometheus' info for `rate` or `increase` over a metric whose name has no counter suffix. The
+/// engine places it at the last such call's argument in the printed query and counts its line and
+/// column in the query as sent.
+fn non_counter_infos(query: &str, printed: &str, names: Vec<String>) -> Vec<String> {
+    let calls = regex::Regex::new(r"\b(?:rate|increase)\(").unwrap();
+    let starts: Vec<usize> = calls.find_iter(printed).map(|m| m.end()).collect();
+    names
+        .into_iter()
+        .map(|name| {
+            let start = starts
+                .iter()
+                .rev()
+                .copied()
+                .find(|&at| {
+                    printed[at..].starts_with('{')
+                        || printed[at..].strip_prefix(name.as_str()).is_some_and(|rest| {
+                            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':')
+                        })
+                })
+                .or(starts.last().copied())
+                .unwrap_or(0);
+            let position = match query.get(..start) {
+                Some(before) => format!(
+                    "{}:{}",
+                    before.matches('\n').count() + 1,
+                    start as isize - before.rfind('\n').map_or(-1, |i| i as isize)
+                ),
+                None => "invalid position".into(),
+            };
+            format!(
+                "PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: {name:?} ({position})"
+            )
+        })
+        .collect()
+}
 
 fn parameter(name: &str, e: impl std::fmt::Display) -> Error {
     err(400, &format!("invalid parameter \"{name}\": {e}"))
@@ -448,16 +490,19 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
         timeout: left,
     };
     let db = app.store()?;
+    engine::NON_COUNTERS.with_borrow_mut(Vec::clear);
     let (data, hist, note) =
         engine::evaluate(&db, project, &expr, None, &w, &Query::new(), &registry)?;
+    let infos = non_counter_infos(query, &expr.to_string(), engine::NON_COUNTERS.take());
     let mut warnings: Vec<String> = note.into_iter().collect();
     if instant
         && kind == ValueType::Scalar
         && let Some(&(_, v)) = data.values().flatten().next()
     {
-        return answer(
+        return annotated(
             json!({"resultType":"scalar","result":sample(end,v)}),
             warnings,
+            infos,
         );
     }
     let instant = instant && kind != ValueType::Matrix;
@@ -482,9 +527,10 @@ fn run(app: &App, project: &str, form: &params::Form, instant: bool) -> Result {
         result.truncate(limit);
         warnings.push(TRUNCATED.into());
     }
-    answer(
+    annotated(
         json!({"resultType":if instant{"vector"}else{"matrix"},"result":result}),
         warnings,
+        infos,
     )
 }
 
@@ -589,11 +635,13 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         })?;
     if !hist.is_empty() {
         return Err(validation(
-            "PromQL returned histograms. Use histogram_quantile or histogram_avg to return numbers.",
+            "the query returns native histograms; reduce them to numbers, for example with histogram_quantile(0.95, sum(rate(metric[$__rate_interval])))",
         ));
     }
     if ty == parser::value::ValueType::Matrix {
-        return Err(validation("expected scalar or instant vector"));
+        return Err(validation(
+            "the query returns a matrix; a widget needs a number per series",
+        ));
     }
     let name = match (hidden, log) {
         (true, true) => "LogQL",

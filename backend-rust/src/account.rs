@@ -266,6 +266,7 @@ pub fn slow(app: &App, c: &Call, p: &Project) -> Result {
         if endpoint.is_empty() {
             return Err(err(400, "endpoint is required"));
         }
+        let endpoint = &gobind::unescape(endpoint);
         return Ok(app
             .store()?
             .query_row(
@@ -287,9 +288,20 @@ pub fn slow(app: &App, c: &Call, p: &Project) -> Result {
         offset_ms: u32,
         reason: String,
     }
-    let mark: Mark = parse(&c.body)?;
+    let mark: Mark = gobind::read(
+        &c.body,
+        "SetSlowEndpointRequest",
+        &[
+            ("endpoint", gobind::Go::Text),
+            ("offsetMs", gobind::Go::Uint32),
+            ("reason", gobind::Go::Text),
+        ],
+    )?;
     if mark.endpoint.is_empty() {
-        return Err(invalid());
+        return Err(err(
+            400,
+            "Key: 'SetSlowEndpointRequest.Endpoint' Error:Field validation for 'Endpoint' failed on the 'required' tag",
+        ));
     }
     app.store()?.execute("INSERT OR REPLACE INTO slow_endpoints(project_id,endpoint,offset_ms,reason) VALUES(?,?,?,?)",telemetry::params![p.id,mark.endpoint,mark.offset_ms,mark.reason])?;
     Ok(json!({"offsetMs":mark.offset_ms}))

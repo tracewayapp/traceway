@@ -23,6 +23,7 @@ pub enum Column {
 }
 
 impl Column {
+    #[cfg(test)]
     pub fn as_str(self) -> &'static str {
         match self {
             Column::Name => "name",

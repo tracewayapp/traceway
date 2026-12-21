@@ -1,7 +1,7 @@
 use super::*;
-/// A source holding a PromQL or LogQL query instead of a metric name.
+/// A source holding a PromQL, LogQL or TraceQL query instead of a metric name.
 pub(super) fn is_query(source: &Value) -> bool {
-    matches!(source["type"].as_str(), Some("promql" | "logql"))
+    matches!(source["type"].as_str(), Some("promql" | "logql" | "traceql"))
 }
 fn allowed(widget_type: &str) -> Result<()> {
     if !matches!(
@@ -58,10 +58,10 @@ fn check_config(widget_type: &str, config: &Value) -> Result<()> {
                 ));
             }
             let text = s["query"].as_str().unwrap_or_default();
-            if s["type"] == "logql" {
-                query::validate_logql_widget(text)?;
-            } else {
-                query::validate_widget(text)?;
+            match s["type"].as_str() {
+                Some("logql") => query::validate_logql_widget(text)?,
+                Some("traceql") => query::validate_traceql_widget(text)?,
+                _ => query::validate_widget(text)?,
             }
             valid = true;
         } else if s["name"].as_str().is_some_and(|s| !s.trim().is_empty()) {

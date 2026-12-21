@@ -90,7 +90,6 @@ pub(super) fn otel_duration(start: u64, end: u64) -> i64 {
 /// The spans of one trace in start order: a span's position is its order.
 #[derive(Clone, Debug, Default)]
 pub struct Trace {
-    pub id: String,
     pub spans: Vec<Span>,
     pub root: Option<usize>,
     pub start: u64,
@@ -187,10 +186,7 @@ impl TraceBuilder {
     }
 
     pub fn build(self, ctx: &Ctx, filters: &HashMap<String, String>) -> Result<Trace, Error> {
-        let mut t = Trace {
-            id: self.id,
-            ..Trace::default()
-        };
+        let mut t = Trace::default();
         for row in self.rows.values() {
             ctx.check()?;
             let s = decode_span(row)?;

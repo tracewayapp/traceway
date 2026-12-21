@@ -6,7 +6,6 @@ mod binary;
 mod engine;
 mod loki;
 mod modifiers;
-#[allow(dead_code, unused_imports)]
 mod trace;
 pub use loki::validate_widget as validate_logql_widget;
 
@@ -572,13 +571,31 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     if ty == parser::value::ValueType::Matrix {
         return Err(validation("expected scalar or instant vector"));
     }
+    let name = match (hidden, log) {
+        (true, true) => "LogQL",
+        (true, false) => "PromQL",
+        _ => query,
+    };
+    let truncate = if log && !instant { step } else { 0 };
+    widget_result(data, truncate, hidden, name)
+}
+
+/// The response of a query source: finite points only, timestamps cut to
+/// `truncate` milliseconds when it is set, at most `MAX_GROUPS` series, and
+/// on a shared dashboard keyed by the labels that differ between them.
+fn widget_result(
+    data: impl IntoIterator<Item = (Labels, Vec<(i64, f64)>)>,
+    truncate: i64,
+    hidden: bool,
+    name: &str,
+) -> Result {
     let mut rows = BTreeMap::new();
     for (labels, values) in data {
         let points = values
             .into_iter()
             .filter(|(_, v)| v.is_finite())
             .map(|(t, v)| {
-                let t = if log && !instant { t / step * step } else { t };
+                let t = if truncate > 0 { t / truncate * truncate } else { t };
                 Ok(json!({"timestamp":display_date(timestamp(t)?),"value":v}))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -600,16 +617,99 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
         labels.retain(|k, _| !common.contains_key(k));
         series.insert(series_key(&labels), points);
     }
-    let name = match (hidden, log) {
-        (true, true) => "LogQL",
-        (true, false) => "PromQL",
-        _ => query,
-    };
     let mut result = json!({"name":name,"unit":"","series":series});
     if truncated {
         result["truncatedGroups"] = json!(true)
     }
     Ok(result)
+}
+
+/// Whether a TraceQL query parses into a metrics query, or why it does not parse.
+pub fn traceql_metrics(query: &str) -> std::result::Result<bool, String> {
+    trace::parse(query)
+        .map(|q| q.metrics.is_some())
+        .map_err(|e| e.message)
+}
+
+pub fn validate_traceql_widget(query: &str) -> Result<()> {
+    if query.trim().is_empty() {
+        return Err(validation("a TraceQL source needs a query"));
+    }
+    let q = trace::parse(query).map_err(|e| validation(&format!("TraceQL: {}", e.message)))?;
+    if q.metrics.is_none() {
+        return Err(validation(
+            "TraceQL: a widget needs a metrics query, such as { } | rate() by (resource.service.name)",
+        ));
+    }
+    Ok(())
+}
+
+/// A widget's TraceQL source. The tag filters limit which spans contribute to
+/// a trace; `options.from` and `options.to` are ignored for the exact times.
+pub fn traceql_widget(
+    db: &telemetry::Connection,
+    id: &str,
+    query: &str,
+    (from, to): (DateTime<Utc>, DateTime<Utc>),
+    options: Widget<'_>,
+) -> Result {
+    validate_traceql_widget(query)?;
+    let rng = to - from;
+    if rng > trace::MAX_RANGE {
+        return Err(validation("TraceQL: the query range exceeds 721 hours"));
+    }
+    let parsed = trace::parse(query)
+        .map_err(|e| validation(&format!("TraceQL: {}", e.message)))?
+        .with_tag_filters(options.filters);
+    let project_id = uuid::Uuid::parse_str(id).map_err(internal)?;
+    let interval = chrono::TimeDelta::minutes(options.minutes);
+    let mut req = trace::MetricsRequest {
+        project_id,
+        query: &parsed,
+        start: from,
+        end: to,
+        step: chrono::TimeDelta::zero(),
+    };
+    if !options.instant {
+        req.step = interval;
+        // Samples look backwards, as LogQL's do: end at the requested time so
+        // the latest spans appear before the next aligned chart tick.
+        let (rng_ns, step_ns) = (
+            rng.num_nanoseconds().unwrap_or(i64::MAX),
+            interval.num_nanoseconds().unwrap_or(i64::MAX),
+        );
+        req.start = to - chrono::TimeDelta::nanoseconds(rng_ns - rng_ns % step_ns);
+    }
+    let ctx = trace::Ctx::with_timeout(options.timeout.min(trace::QUERY_TIMEOUT));
+    let result = trace::evaluate(db, &ctx, req, trace::MAX_SPANS_READ).map_err(|e| {
+        use trace::ErrorType::*;
+        match e.kind {
+            BadData | Execution => validation(&format!("TraceQL: {}", e.message)),
+            Timeout => err(504, &e.message),
+            Canceled => err(499, "the request was canceled"),
+            Internal => internal(e.message),
+        }
+    })?;
+    let data = result.series.iter().filter_map(|s| {
+        let labels: Labels = s.prom_labels().into_iter().collect();
+        let points = if result.instant {
+            let last = s.samples.last()?;
+            vec![(last.t.timestamp_millis(), last.v)]
+        } else {
+            s.samples
+                .iter()
+                .map(|p| (p.t.timestamp_millis(), p.v))
+                .collect()
+        };
+        Some((labels, points))
+    });
+    let truncate = if options.instant {
+        0
+    } else {
+        options.minutes * 60000
+    };
+    let name = if options.hidden { "TraceQL" } else { query };
+    widget_result(data, truncate, options.hidden, name)
 }
 
 /// Prometheus' duration format, to the millisecond: 90.5s is 1m30s500ms.

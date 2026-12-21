@@ -13,6 +13,7 @@ struct Item {
     group_by: String,
     r#type: String,
     query: String,
+    instant: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,25 +142,34 @@ fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
                 "a maximum of 20 tag filters can be applied per query",
             ));
         }
-        if matches!(item.r#type.as_str(), "promql" | "logql") {
-            results.push(
-                query::widget(
+        if matches!(item.r#type.as_str(), "promql" | "logql" | "traceql") {
+            let options = query::Widget {
+                from: q.from.timestamp_millis(),
+                to: q.to.timestamp_millis(),
+                minutes: interval,
+                instant: q.whole_range,
+                hidden,
+                log: item.r#type == "logql",
+                filters: &filters,
+                registry: &meta,
+                timeout: deadline.saturating_duration_since(Instant::now()),
+            };
+            if item.r#type == "traceql" {
+                results.push(query::traceql_widget(
                     &db,
                     id,
                     &item.query,
+                    (q.from, q.to),
                     query::Widget {
-                        from: q.from.timestamp_millis(),
-                        to: q.to.timestamp_millis(),
-                        minutes: interval,
-                        instant: q.whole_range,
-                        hidden,
-                        log: item.r#type == "logql",
-                        filters: &filters,
-                        registry: &meta,
-                        timeout: deadline.saturating_duration_since(Instant::now()),
+                        instant: q.whole_range || item.instant,
+                        ..options
                     },
-                )
-                .map_err(|e| if e.0 == 503 { Error(504, e.1, e.2) } else { e })?,
+                )?);
+                continue;
+            }
+            results.push(
+                query::widget(&db, id, &item.query, options)
+                    .map_err(|e| if e.0 == 503 { Error(504, e.1, e.2) } else { e })?,
             );
             continue;
         }

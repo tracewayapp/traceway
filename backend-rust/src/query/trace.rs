@@ -9,6 +9,7 @@ mod metrics;
 mod parse;
 mod plan;
 mod spans;
+mod storage;
 mod value;
 
 #[cfg(test)]
@@ -24,7 +25,7 @@ use opentelemetry_proto::tonic::common::v1::{
     AnyValue, InstrumentationScope, KeyValue, any_value::Value as Field,
 };
 use opentelemetry_proto::tonic::trace::v1 as pb;
-use parse::{COMPARISON_OPS, go_regex, normalize_trace_id, walk_attributes};
+use parse::{COMPARISON_OPS, walk_attributes};
 use regex::Regex;
 use spans::*;
 use std::cmp::Ordering;
@@ -35,10 +36,11 @@ use std::time::{Duration, Instant};
 
 pub use ast::*;
 pub use eval::{Bound, Selected};
-pub use metrics::{Label, Metrics, MetricsRequest, MetricsResult, Sample, Series, validate_range};
+pub use metrics::{Label, Metrics, MetricsRequest, MetricsResult};
 pub use parse::parse;
 pub use plan::*;
 pub use spans::{Span, SpanRow, Trace, TraceBuilder};
+pub use storage::evaluate;
 pub use value::*;
 
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,18 +73,6 @@ pub enum ErrorType {
     Timeout,
     Canceled,
     Internal,
-}
-
-impl ErrorType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ErrorType::BadData => "bad_data",
-            ErrorType::Execution => "execution",
-            ErrorType::Timeout => "timeout",
-            ErrorType::Canceled => "canceled",
-            ErrorType::Internal => "internal",
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -120,6 +110,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    #[cfg(test)]
     pub fn background() -> Ctx {
         Ctx::default()
     }
@@ -132,6 +123,7 @@ impl Ctx {
     }
 
     /// A context that ends when `canceled` is set.
+    #[cfg(test)]
     pub fn with_cancel(mut self, canceled: Arc<AtomicBool>) -> Ctx {
         self.canceled = Some(canceled);
         self

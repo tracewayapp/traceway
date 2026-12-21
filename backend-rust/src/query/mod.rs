@@ -901,7 +901,7 @@ fn distinct_counters(
             labels.retain(|_, v| !v.is_empty());
             if !seen.insert(labels) {
                 return Err(validation(
-                    "multiple counters map to the same PromQL labels; use distinct, nonempty labels for each counter",
+                    "expanding series: multiple counters map to the same PromQL labels; use distinct, nonempty labels for each counter",
                 ));
             }
         }

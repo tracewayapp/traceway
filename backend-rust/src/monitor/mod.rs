@@ -760,11 +760,6 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
         }
         args.push(pattern);
     }
-    let total: i64 = db.query_row(
-        &format!("SELECT count(*) FROM {condition}"),
-        args.as_slice(),
-        |r| r.get(0),
-    )?;
     let n = args.len();
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM {condition} ORDER BY {time} DESC LIMIT ?{} OFFSET ?{}",
@@ -773,12 +768,20 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
     ))?;
     let offset = (page - 1) * size;
     args.extend([&size as &dyn telemetry::ToSql, &offset]);
-    let data=stmt.query_map(args.as_slice(),|r|{
+    let data: Vec<Value> = stmt.query_map(args.as_slice(),|r|{
         let s=|k:&str|r.get::<_,String>(k);
         let n=|k:&str|r.get::<_,i64>(k);
         Ok(if id>0{json!({"runId":n("run_id")?,"checkType":s("check_type")?,"recordedAt":display_date(s("recorded_at")?),"executedAt":display_date(s("executed_at")?),"status":s("status")?,"latencyMs":r.get::<_,f64>("latency_ms")?,"statusCode":n("status_code")?,"errorMessage":s("error_message")?,"executedBy":s("executed_by")?,"screenshotKey":s("screenshot_key")?,"outputKey":s("output_key")?,"tlsDaysRemaining":n("tls_days_remaining")?})}
         else{json!({"ruleId":n("rule_id")?,"ruleType":s("rule_type")?,"ruleName":s("rule_name")?,"channelType":s("channel_type")?,"channelName":s("channel_name")?,"severity":s("severity")?,"subject":s("subject")?,"body":s("body")?,"status":s("status")?,"errorMessage":s("error_message")?,"url":s("url")?,"createdAt":display_date(s("fired_at")?)})})
-    })?.collect::<telemetry::Result<Vec<_>>>()?;
+    })?.collect::<telemetry::Result<_>>()?;
+    let found = data.len() as i64;
+    // The last page tells the total, which a count of its own can miss by the rows arriving meanwhile.
+    let total = if (found > 0 || page == 1) && found < size {
+        offset + found
+    } else {
+        let count = format!("SELECT count(*) FROM {condition}");
+        db.query_row(&count, &args[..n], |r| r.get::<_, i64>(0))?
+    };
     Ok(
         json!({"data":data,"pagination":{"page":page,"pageSize":size,"total":total,"totalPages":(total+size-1)/size}}),
     )

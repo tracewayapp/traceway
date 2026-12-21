@@ -20,6 +20,7 @@ struct Window<'a> {
     from: i64,
     to: i64,
     since: i64,
+    until: Option<Instant>,
 }
 impl Window<'_> {
     fn compute(&self, app: &App) -> Result<Counts> {
@@ -116,7 +117,7 @@ impl Window<'_> {
                 for a in v["attributes"].as_array().into_iter().flatten() {
                     scope.push_str(&format!(
                         " AND {}=?",
-                        telemetry::json_string("span_attributes")
+                        telemetry::json_value("span_attributes")
                     ));
                     args.extend([format!("$.{}", a["key"]), text(a, "value").into()]);
                 }
@@ -152,7 +153,7 @@ impl Window<'_> {
         }
         let bucket = telemetry::bucket(step).replace("recorded_at", time);
         let sql = format!("SELECT {bucket} AS slot,{counts} FROM {source} GROUP BY slot");
-        let db = app.store()?;
+        let db = app.view(self.until)?;
         let mut stmt = db.prepare(&sql)?;
         let mut rows = stmt.query(params_from_iter(args.iter()))?;
         let mut points = Counts::new();
@@ -184,14 +185,17 @@ impl Window<'_> {
         let mut t = from;
         while t < to {
             let end = (t + 1440 * step).min(to);
+            let mut until = Instant::now() + query::TIMEOUT;
+            until = self.until.map_or(until, |u| u.min(until));
             let series = query::slo(
-                &*app.store()?,
+                &*app.view(Some(until))?,
                 p,
                 text(v, "query"),
                 log,
                 ((t + step) * 1000, end * 1000, step * 1000),
                 &registry,
             )
+            .map_err(|e| overdue(e, until, err(504, "the SLO query timed out")))
             .map_err(|e| if e.0 == 400 { validation(&e.1) } else { e })?;
             for points in series {
                 for (ms, value) in points {
@@ -224,7 +228,7 @@ impl Window<'_> {
         }
         let filters: Vec<_> = v["tags"].as_object().into_iter().flatten().collect();
         let (groups, _) = metrics::histogram::groups(
-            &*app.store()?,
+            &*app.view(self.until)?,
             p,
             text(v, "metricName"),
             (instant(from), instant(to)),
@@ -336,6 +340,7 @@ pub fn preview(app: &App, p: &str, kind: &str, cfg: &Value, step: i64) -> Result
         from,
         to,
         since: to,
+        until: None,
     }
     .compute(app)
     .map_err(|e| {
@@ -350,13 +355,19 @@ pub fn preview(app: &App, p: &str, kind: &str, cfg: &Value, step: i64) -> Result
         json!({"from":instant(from),"good":g,"sli":(n>0).then(||100.*g as f64/n as f64),"to":instant(to),"total":n}),
     )
 }
-fn stored(app: &App, p: &str, id: i64, from: i64, to: i64, step: i64) -> Result<Counts> {
+fn stored(
+    app: &App,
+    (p, id): (&str, i64),
+    (from, to): (i64, i64),
+    step: i64,
+    until: Option<Instant>,
+) -> Result<Counts> {
     let table = if cfg!(feature = "pgch") {
         "slo_buckets FINAL"
     } else {
         "slo_buckets"
     };
-    let db = app.store()?;
+    let db = app.view(until)?;
     let mut stmt=db.prepare(&format!("SELECT {},good,total FROM {table} WHERE project_id=? AND slo_id=? AND bucket_start BETWEEN ? AND ?",telemetry::epoch("bucket_start")))?;
     let mut rows = stmt.query(bind![p, id, stamp(instant(from)), stamp(instant(to))])?;
     let mut points = Counts::new();
@@ -398,7 +409,7 @@ pub fn series(app: &App, p: &str, id: i64, req: &Value) -> Result {
     let interval = num(req, "intervalMinutes");
     let step =
         if interval < 1 { 60 } else { interval.min(1440) }.max((to - from + 119999) / 120000) * 60;
-    let points = stored(app, p, id, from, to, step)?
+    let points = stored(app, (p, id), (from, to), step, None)?
         .into_iter()
         .map(|(at, (g, n))| json!({"bucket":instant(at),"good":g,"total":n}))
         .collect::<Vec<_>>();
@@ -465,8 +476,11 @@ fn horizon(kind: &str, id: i64, last: Option<i64>, now: i64) -> i64 {
 /// continues on the next tick.
 fn update(app: &App, obj: &Value, timeout: Duration, deadline: Instant) -> Result<Pass> {
     let started = Instant::now();
+    let until = started + timeout;
     let p = text(obj, "projectId");
     let id = num(obj, "id");
+    // A timed-out SLO keeps its old snapshot and resumes from last_bucket_at next tick.
+    let late = || err(504, &format!("SLO {id} timed out after {timeout:?}"));
     let revision = num(obj, "revision");
     let step = 60 * num(obj, "bucketMinutes");
     let kind = text(obj, "sliKind");
@@ -490,8 +504,10 @@ fn update(app: &App, obj: &Value, timeout: Duration, deadline: Instant) -> Resul
             from,
             to,
             since,
+            until: Some(until),
         }
         .compute(app)
+        .map_err(|e| overdue(e, until, late()))
     };
     let mut start = align(to - DAY, step);
     let mut gap = time("gapFrom").zip(time("gapTo"));
@@ -506,9 +522,8 @@ fn update(app: &App, obj: &Value, timeout: Duration, deadline: Instant) -> Resul
     let mut fresh = Counts::new();
     for at in (start..to).step_by(6 * HOUR as usize) {
         fresh.extend(compute(at, to.min(at + 6 * HOUR))?);
-        // A timed-out SLO keeps its old snapshot and resumes from last_bucket_at next tick.
-        if started.elapsed() > timeout {
-            return Err(err(504, &format!("SLO {id} timed out after {timeout:?}")));
+        if Instant::now() > until {
+            return Err(late());
         }
     }
     let chunk = if kind == "metric" { DAY } else { 6 * HOUR };
@@ -553,7 +568,9 @@ fn update(app: &App, obj: &Value, timeout: Duration, deadline: Instant) -> Resul
         return Ok(pass);
     }
     let phase = Instant::now();
-    let mut points = stored(app, p, id, from, to, step)?;
+    let until = phase + timeout;
+    let mut points = stored(app, (p, id), (from, to), step, Some(until))
+        .map_err(|e| overdue(e, until, late()))?;
     pass.ms[2] = millis(phase);
     let phase = Instant::now();
     if !fresh.is_empty() {

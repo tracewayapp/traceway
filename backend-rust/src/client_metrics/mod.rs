@@ -1,9 +1,9 @@
 use super::*;
-use metrics::histogram::{Histogram, Sample};
+use metrics::histogram::{self, Histogram};
 use opentelemetry_proto::tonic::{
     collector::metrics::v1::ExportMetricsServiceRequest,
     metrics::v1::{
-        Exemplar, exemplar::Value as Example, metric::Data, number_data_point::Value as Number,
+        Exemplar, exemplar::Value as Observed, metric::Data, number_data_point::Value as Number,
     },
 };
 use std::collections::{BTreeMap, HashSet};
@@ -13,7 +13,7 @@ mod dims;
 use dims::Guard;
 pub(crate) use dims::{catalog, distribution, good};
 type Fields = BTreeMap<String, String>;
-#[derive(Hash, Eq, PartialEq)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 struct Key {
     project: String,
     name: String,
@@ -24,8 +24,19 @@ struct Key {
 struct Cell {
     count: f64,
     histogram: Histogram,
-    example: Option<(f64, String, String)>,
 }
+/// A session to open from a bad percentile. A series keeps a few an hour, never a list of everyone
+/// who had a bad time.
+struct Example {
+    project: String,
+    name: String,
+    dims: Fields,
+    nanos: i64,
+    value: f64,
+    session: String,
+    target: String,
+}
+const EXAMPLES: u8 = 3;
 struct Source<'a> {
     project: &'a str,
     ip: IpAddr,
@@ -41,6 +52,9 @@ impl Source<'_> {
 #[derive(Default)]
 pub struct Pipeline {
     cells: HashMap<Key, Cell>,
+    examples: Vec<Example>,
+    /// How many examples each series has in an hour, named by its first minute.
+    kept: HashMap<Key, u8>,
     guards: HashMap<String, Guard>,
     batches: Seen,
     limits: HashMap<(String, IpAddr), f64>,
@@ -229,6 +243,10 @@ impl Pipeline {
         {
             return self.drop_n("memory", 1);
         }
+        let hour = Key {
+            minute: at.div_euclid(3_600_000) * 60,
+            ..key.clone()
+        };
         let cell = self.cells.entry(key).or_default();
         self.observed += 1;
         match data {
@@ -270,19 +288,30 @@ impl Pipeline {
                         continue;
                     };
                     let value = match e.value {
-                        Some(Example::AsDouble(x)) => x,
-                        Some(Example::AsInt(x)) => x as f64,
+                        Some(Observed::AsDouble(x)) => x,
+                        Some(Observed::AsInt(x)) => x as f64,
                         _ => continue,
                     }
                     .min(limit);
-                    if cell.example.as_ref().is_none_or(|ex| ex.0 < value) {
-                        let target = fields.get("traceway.target").map_or("", String::as_str);
-                        cell.example = Some((
-                            value,
-                            session.clone(),
-                            target[..target.floor_char_boundary(100)].into(),
-                        ));
+                    let kept = self.kept.entry(hour.clone()).or_default();
+                    if *kept == EXAMPLES {
+                        break;
                     }
+                    *kept += 1;
+                    let target = fields.get("traceway.target").map_or("", String::as_str);
+                    self.examples.push(Example {
+                        project: hour.project.clone(),
+                        name: hour.name.clone(),
+                        dims: hour.dims.clone(),
+                        nanos: if ts == 0 {
+                            now * 1_000_000
+                        } else {
+                            ts as i64 + offset * 1_000_000
+                        },
+                        value,
+                        session: session.clone(),
+                        target: target[..target.floor_char_boundary(100)].into(),
+                    });
                 }
             }
         }
@@ -544,47 +573,71 @@ pub fn observe(
     }
 }
 
-fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
+fn store(app: &App, cells: HashMap<Key, Cell>, examples: Vec<Example>) -> Result<()> {
     let mut names = BTreeMap::new();
     let mut db = app.store()?;
     let tx = db.transaction()?;
+    let mut points = telemetry::Inserter::new(
+        &tx,
+        "metric_points",
+        "project_id,name,value,tags,recorded_at",
+    );
+    let mut distributions = vec![];
     for (key, cell) in cells {
-        let Key {
-            project,
-            name,
-            minute,
-            dims,
-        } = key;
         let distribution = cell.histogram.count > 0.;
         let kind = if distribution { "histogram" } else { "counter" };
         names
-            .entry((project.clone(), name.clone()))
+            .entry((key.project.clone(), key.name.clone()))
             .or_insert_with(|| {
-                let unit = catalog(&name).map_or(if distribution { "" } else { "count" }, |m| m.0);
+                let unit =
+                    catalog(&key.name).map_or(if distribution { "" } else { "count" }, |m| m.0);
                 (kind, unit)
             });
-        let seconds = minute * 60;
-        let at = stamp(DateTime::from_timestamp(seconds, 0).ok_or_else(invalid)?);
         if cell.count > 0. {
-            tx.execute("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)",telemetry::params![project,name,cell.count,json!(dims),at])?;
+            let at = stamp(DateTime::from_timestamp(key.minute * 60, 0).ok_or_else(invalid)?);
+            points.add(telemetry::params![
+                key.project,
+                key.name,
+                cell.count,
+                json!(key.dims),
+                at
+            ])?;
         }
         if distribution {
-            metrics::histogram::write(
-                &tx,
-                Sample {
-                    project: &project,
-                    name: &name,
-                    time: seconds as u64 * 1_000_000_000,
-                    tags: &dims,
-                    cumulative: false,
-                },
-                cell.histogram,
-            )?;
-        }
-        if let Some((value, sid, target)) = cell.example {
-            tx.execute("INSERT INTO metric_exemplars(project_id,name,recorded_at,dims,value,session_id,target) VALUES(?,?,?,?,?,?,?)",telemetry::params![project,name,at,json!(dims),value,sid,target])?;
+            distributions.push((key, cell.histogram))
         }
     }
+    points.finish()?;
+    let mut rows = histogram::Writer::new(&tx);
+    for (key, h) in distributions {
+        let time = key.minute as u64 * 60_000_000_000;
+        rows.add(&key.project, &key.name, &key.dims, time, h)?;
+    }
+    rows.finish()?;
+    let mut rows = telemetry::Inserter::new(
+        &tx,
+        "metric_exemplars",
+        "project_id,name,recorded_at,dims,value,session_id,target",
+    );
+    for e in examples {
+        // ClickHouse keeps the second alone.
+        let grain = if cfg!(feature = "pgch") {
+            1_000_000_000
+        } else {
+            1
+        };
+        let at = DateTime::from_timestamp_nanos(e.nanos / grain * grain);
+        rows.add(telemetry::params![
+            e.project,
+            e.name,
+            stamp(at),
+            json!(e.dims),
+            e.value,
+            e.session,
+            e.target
+        ])?;
+    }
+    rows.finish()?;
     tx.commit()?;
     drop(db);
     // The cells are stored: a registry that cannot be written now is written by a later flush.
@@ -626,12 +679,20 @@ fn register(app: &App, names: BTreeMap<(String, String), (&str, &str)>) -> Resul
 pub fn flush(app: &App) -> Result<()> {
     let _flushing = app.client_flush.guard();
     let start = Instant::now();
-    let cells = std::mem::take(&mut app.client_metrics.guard().cells);
+    let (cells, examples) = {
+        let state = &mut *app.client_metrics.guard();
+        let hour = Utc::now().timestamp().div_euclid(3600);
+        state.kept.retain(|k, _| k.minute >= (hour - 1) * 60);
+        (
+            std::mem::take(&mut state.cells),
+            std::mem::take(&mut state.examples),
+        )
+    };
     if cells.is_empty() {
         return Ok(());
     }
     let n = cells.len();
-    let result = store(app, cells);
+    let result = store(app, cells, examples);
     let mut state = app.client_metrics.guard();
     state.flushes += 1;
     state.flush_ms = start.elapsed().as_millis();
@@ -707,7 +768,7 @@ fn sync(app: &App) -> Result<()> {
         app.client_metrics.guard().counted = Some(now);
         let midnight = DateTime::from_timestamp_millis(day * DAY).ok_or_else(invalid)?;
         let budget = dims::SERIES_BUDGET;
-        let stored = metrics::histogram::busy(&*app.store()?, midnight, budget / 2, budget * 2)?;
+        let stored = metrics::histogram::busy(&*app.view(None)?, midnight, budget / 2, budget * 2)?;
         let mut state = app.client_metrics.guard();
         for (project, name, series) in stored {
             state

@@ -63,7 +63,7 @@ fn one(app: &App, p: &str, c: &Call) -> Result {
     let id = Uuid::parse_str(&gobind::unescape(&c.path[10..]))
         .map_err(|_| err(400, "Invalid traceId"))?
         .to_string();
-    let db = app.store()?;
+    let db = app.view(None)?;
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM ai_traces_v2 WHERE project_id=? AND id=? {} LIMIT 1",
         details::bounds(c).unwrap_or_default()
@@ -509,7 +509,7 @@ fn turns(app: &App, p: &str, id: &str, q: &details::Search) -> Result {
     }
     sql += " ORDER BY recorded_at LIMIT 1000";
     let mut rows = app
-        .store()?
+        .view(None)?
         .prepare(&sql)?
         .query_map(telemetry::params_from_iter(args.iter()), row)?
         .collect::<telemetry::Result<Vec<_>>>()?;
@@ -582,7 +582,7 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     let (from, to) = q.times()?;
     let mut scope = groups::Scope::new("ai_traces_v2", p, from, to);
     let offset = q.pagination.offset()?;
-    let db = app.store()?;
+    let db = app.view(None)?;
     if path == "ai-traces/trace" {
         scope.and("e.trace_name=?", [name.clone()]);
         let orders = [

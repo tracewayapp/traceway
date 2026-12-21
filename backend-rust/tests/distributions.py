@@ -56,6 +56,29 @@ class Distributions(unittest.TestCase):
             time.sleep(.2)
         self.assertEqual(result,8)
 
+    def test_large_batch(self):
+        def point(i,**fields):
+            return dict(timeUnixNano=str((AT+i%60)*10**9),attributes=[dict(key="room",value=dict(stringValue=str(i%50)))],**fields)
+        rows=[dict(name="temp",gauge=dict(dataPoints=[point(i,asDouble=i) for i in range(10000)])),
+              dict(name="wait",histogram=dict(aggregationTemporality=1,dataPoints=[
+                  point(i,count="2",sum=3,min=1,max=2,explicitBounds=[1],bucketCounts=["1","1"]) for i in range(2000)]))]
+        body=dict(resourceMetrics=[dict(scopeMetrics=[dict(metrics=rows)])])
+        start=time.time()
+        self.c.call("POST","otel/v1/metrics",body,token=self.c.ingest)
+        # Written row by row this takes DuckDB five seconds.
+        self.assertLess(time.time()-start,2.5)
+        def query(name,agg):
+            return self.c.call("POST","metrics/query",{"from":iso(AT-120),"to":iso(AT+120),"wholeRange":True,
+                    "queries":[dict(name=name,aggregation=agg,groupBy="room")]},scoped=True)["results"][0]["series"]
+        for _ in range(60):
+            if query("wait","count"):
+                break
+            time.sleep(.2)
+        for name,agg,total in [("temp","count",10000),("temp","sum",49995000),("wait.count","count",2000),("wait.avg","max",75),
+                               ("wait","count",4000),("wait","sum",6000)]:
+            series=query(name,agg)
+            self.assertEqual((len(series),sum(s[0]["value"] for s in series.values())),(50,total))
+
 
 if __name__=="__main__":
     unittest.main()

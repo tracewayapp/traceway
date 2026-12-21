@@ -68,7 +68,7 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
         if rules.is_empty() {
             continue;
         }
-        let store = app.store()?;
+        let store = app.view(None)?;
         let archived: i64 = store.query_row(
             "SELECT count(*) FROM archived_exceptions WHERE project_id=? AND exception_hash=?",
             telemetry::params![project, hash],

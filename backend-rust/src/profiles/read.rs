@@ -250,7 +250,8 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
     let mut stacks = Stacks::new();
     // A gauge counts what is there now: the last profile of each server.
     let mut latest = HashMap::<String, String>::new();
-    let db = app.view(None)?;
+    let until = (op == "labels").then(|| Instant::now() + Duration::from_secs(10));
+    let db = app.view(until)?;
     let graph = matches!(op, "top" | "flamegraph" | "pprof");
     let frame = if graph { "st.stack" } else { "'[]'" };
     let join = if !graph {

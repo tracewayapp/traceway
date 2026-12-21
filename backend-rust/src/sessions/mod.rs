@@ -213,7 +213,7 @@ pub fn clip(app: &App, p: &str, id: &str) -> Result<Option<Value>> {
     let mut seen = std::collections::HashSet::new();
     let mut legacy = None;
     {
-        let db = app.store()?;
+        let db = app.view(None)?;
         let mut stmt=db.prepare("SELECT file_path,session_id,segment_index FROM session_recordings WHERE project_id=? AND exception_id=? ORDER BY recorded_at DESC")?;
         let mut rows = stmt.query(telemetry::params![p, id])?;
         while let Some(row) = rows.next()? {
@@ -382,7 +382,7 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     if c.method == "POST" && parts.len() == 1 {
         return list::read(app, c, p, table);
     }
-    let db = app.store()?;
+    let db = app.view(None)?;
     let (raw, action) = match (c.method.as_str(), parts.as_slice()) {
         ("GET", [_, "recording-reasons"]) => return Ok(json!({"reasons":reasons(&db,p)?})),
         ("POST", [_, id]) => (*id, "detail"),

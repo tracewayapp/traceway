@@ -103,7 +103,10 @@ impl Form {
 }
 
 pub fn api(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
-    run(app, c, project, endpoint).map_err(|e| match e.0 {
+    let until = Instant::now() + TIMEOUT;
+    let result = run(app, c, project, endpoint, until);
+    let result = result.map_err(|e| overdue(e, until, err(504, TIMED_OUT)));
+    result.map_err(|e| match e.0 {
         500 => err(500, "the logs could not be read"),
         422 => err(400, &e.1),
         503 => err(504, TIMED_OUT),
@@ -112,7 +115,7 @@ pub fn api(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
     })
 }
 
-fn run(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
+fn run(app: &App, c: &Call, project: &str, endpoint: &str, until: Instant) -> Result {
     let values =
         params::Form::read(c).map_err(|e| err(400, &format!("invalid parameters: {e}")))?;
     let form = Form {
@@ -143,13 +146,13 @@ fn run(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
                 json!({"status":"success","data":{"resultType":kind,"result":[],"stats":{"summary":{"bytesProcessedPerSecond":0,"linesProcessedPerSecond":0,"totalBytesProcessed":0,"totalLinesProcessed":0,"execTime":0,"totalEntriesReturned":0}}}}),
             )
         }
-        "query_range" => query_range(app, &form, project),
-        "query" => query(app, &form, project),
+        "query_range" => query_range(app, &form, project, until),
+        "query" => query(app, &form, project, until),
         "series" | "labels" | "label" | "detected_fields" | "index/stats" => {
-            metadata(app, &form, project, endpoint)
+            metadata(app, &form, project, endpoint, until)
         }
         x if x.starts_with("label/") && x.ends_with("/values") => {
-            metadata(app, &form, project, endpoint)
+            metadata(app, &form, project, endpoint, until)
         }
         _ => Err(err(404, "")),
     }
@@ -164,7 +167,7 @@ fn text(form: &Form) -> Result<(&str, bool)> {
     Ok((query, syntax::check(query)?))
 }
 
-fn query_range(app: &App, form: &Form, project: &str) -> Result {
+fn query_range(app: &App, form: &Form, project: &str, until: Instant) -> Result {
     let (start, end) = form.bounds(DEFAULT_QUERY_RANGE)?;
     let range = end.saturating_sub(start);
     if range > MAX_RANGE {
@@ -178,7 +181,7 @@ fn query_range(app: &App, form: &Form, project: &str) -> Result {
         ));
     }
     let (query, log) = text(form)?;
-    let db = app.store()?;
+    let db = app.view(Some(until))?;
     let started = Instant::now();
     let mut stats = Stats::default();
     if log {
@@ -254,7 +257,7 @@ fn query_range(app: &App, form: &Form, project: &str) -> Result {
     metric(&db, project, query, start, end, step, started, &mut stats)
 }
 
-fn query(app: &App, form: &Form, project: &str) -> Result {
+fn query(app: &App, form: &Form, project: &str, until: Instant) -> Result {
     let now = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
     let at = form.time("time", now)?;
     let (query, log) = text(form)?;
@@ -264,7 +267,7 @@ fn query(app: &App, form: &Form, project: &str) -> Result {
             "log queries are not supported as an instant query type, please change your query to a range query type",
         ));
     }
-    let db = app.store()?;
+    let db = app.view(Some(until))?;
     let mut stats = Stats::default();
     metric(&db, project, query, at, at, 0, Instant::now(), &mut stats)
 }
@@ -331,7 +334,7 @@ fn metric(
     Ok(json!({"status":"success","data":data}))
 }
 
-fn metadata(app: &App, form: &Form, project: &str, endpoint: &str) -> Result {
+fn metadata(app: &App, form: &Form, project: &str, endpoint: &str, until: Instant) -> Result {
     let (mut start, end) = form.bounds(DEFAULT_METADATA_RANGE)?;
     if end.saturating_sub(start) > MAX_RANGE {
         start = end - MAX_RANGE;
@@ -362,7 +365,7 @@ fn metadata(app: &App, form: &Form, project: &str, endpoint: &str) -> Result {
         });
         selectors.extend(parsed.map_err(|e| err(400, &format!("invalid {param}: {}", e.1)))?);
     }
-    let db = app.store()?;
+    let db = app.view(Some(until))?;
     Metadata {
         selectors,
         start,

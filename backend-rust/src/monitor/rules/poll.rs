@@ -179,7 +179,7 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
     let threshold = value(cfg, "thresholdPercent");
     let ms = value(cfg, "thresholdMs");
     let count = |table: &str, a: DateTime<Utc>, b: DateTime<Utc>, filter: &str| -> Result<i64> {
-        Ok(app.store()?.query_row(&format!("SELECT count(*) FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? {filter}"),bind![p,stamp(a),stamp(b)],|r|r.get(0))?)
+        Ok(app.view(None)?.query_row(&format!("SELECT count(*) FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? {filter}"),bind![p,stamp(a),stamp(b)],|r|r.get(0))?)
     };
     let message = match kind {
         "metric_threshold" | "metric_release_regression" => {
@@ -256,7 +256,7 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
         "task_duration_threshold" | "task_failure_rate" => {
             let mut timings = vec![];
             let mut runs = BTreeSet::new();
-            let db = app.store()?;
+            let db = app.view(None)?;
             let mut stmt=db.prepare("SELECT task_name,duration,trace_id,span_id FROM tasks_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?")?;
             let mut rows = stmt.query(bind![p, stamp(from), stamp(now)])?;
             while let Some(row) = rows.next()? {
@@ -320,7 +320,7 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
         | "apdex_drop"
         | "endpoint_p95_threshold"
         | "endpoint_p99_threshold" => {
-            let db = app.store()?;
+            let db = app.view(None)?;
             let mut stmt=db.prepare("SELECT endpoint,status_code,duration,is_stream FROM endpoints_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?")?;
             let mut rows = stmt.query(bind![p, stamp(from), stamp(now)])?;
             let mut durations = vec![];

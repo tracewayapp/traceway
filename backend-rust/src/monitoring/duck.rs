@@ -163,6 +163,18 @@ impl Connection {
             _timed: timed,
         })
     }
+    /// An appender of some columns; the others take their defaults.
+    pub fn appender_with_columns(&self, table: &str, columns: &[&str]) -> Result<Appender<'_>> {
+        let timed = Timed::new(&format!("INSERT INTO {table}"));
+        let inner = self
+            .0
+            .appender_with_columns(table, columns)
+            .inspect_err(failed)?;
+        Ok(Appender {
+            inner,
+            _timed: timed,
+        })
+    }
     pub fn transaction(&mut self) -> Result<Transaction<'_>> {
         self.0.execute_batch("BEGIN TRANSACTION")?;
         begin(SYSTEM, NAMESPACE);

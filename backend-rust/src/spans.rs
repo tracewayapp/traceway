@@ -616,6 +616,16 @@ const CHART: gobind::Fields = filter![
     ("maxBuckets", Go::Int),
     ("bins", Go::Int)
 ];
+const PATIENCE: Duration = Duration::from_secs(20);
+pub fn too_slow() -> Error {
+    validation("The search took too long. Narrow the time range or add a filter.")
+}
+/// A search or chart answers its reader even when the store gave up on it.
+pub fn unread(e: telemetry::Error, until: Instant) -> Error {
+    let slow = Instant::now() >= until || details::graph::over_limit(&e.to_string());
+    monitoring::attr("spans.read_limit_hit", &slow.to_string());
+    if slow { too_slow() } else { e.into() }
+}
 pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
     let req = if c.path == "spans/search" {
         gobind::bind(&c.body, "SpanSearchRequest", SEARCH)?
@@ -734,9 +744,9 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         }
         args.push(format!("$.{}", json!(f.key)));
         sql += if f.exclude { " AND NOT (" } else { " AND (" };
-        let attr = telemetry::json_string("span_attributes");
+        let attr = telemetry::json_value("span_attributes");
         if f.exists {
-            sql += &format!("{attr} IS NOT NULL)")
+            sql += &format!("{})", telemetry::json_has("span_attributes"))
         } else {
             args.push(f.value);
             sql += &if f.contains {
@@ -746,7 +756,8 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
             };
         }
     }
-    let db = app.store()?;
+    let until = Instant::now() + PATIENCE;
+    let db = app.view(Some(until))?;
     let traced: Vec<(&str, &str)> = traced.iter().map(|(k, v)| (*k, v.as_str())).collect();
     if c.path != "spans/search" {
         let _failing = monitoring::error_context("error charting spans");
@@ -762,11 +773,11 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
             .to_string();
             attrs.push(("spans.chart_step_seconds", &step));
             return monitoring::spanned("charting spans", &attrs, || {
-                charts::query(&db, c, &req, &sql, args, from, to)
+                charts::query(&db, c, &req, &sql, args, (from, to), until)
             });
         }
         return monitoring::spanned("charting span distribution", &attrs, || {
-            charts::query(&db, c, &req, &sql, args, from, to)
+            charts::query(&db, c, &req, &sql, args, (from, to), until)
         });
     }
     let (page, page_size) = (
@@ -785,28 +796,43 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         monitoring::attr(k, v);
     }
     let offset = q.pagination.offset()?;
-    let services=db.prepare("SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT 100")?
-        .query_map(params_from_iter(&args[..3]),|r|r.get::<_,String>(0))?.collect::<telemetry::Result<Vec<_>>>()?;
-    let count = db.query_row(
-        &format!("SELECT count(*) FROM {sql}"),
-        params_from_iter(&args),
-        |r| r.get::<_, usize>(0),
-    )?;
+    let count = db
+        .query_row(
+            &format!("SELECT count(*) FROM {sql}"),
+            params_from_iter(&args),
+            |r| r.get::<_, usize>(0),
+        )
+        .map_err(|e| unread(e, until))?;
     let order = match q.order_by.as_str() {
         "duration desc" => "duration DESC,recorded_at DESC",
         "duration asc" => "duration,recorded_at DESC",
         "start_time asc" => "recorded_at,span_id",
         _ => "recorded_at DESC,span_id DESC",
     };
-    let data = db
-        .prepare(&format!(
+    let read = || {
+        db.prepare(&format!(
             "SELECT * FROM {sql} ORDER BY {order},trace_id,span_id LIMIT {} OFFSET {offset}",
             q.pagination.page_size
         ))?
-        .query_map(params_from_iter(args), |r| topology(r, false))?
-        .collect::<telemetry::Result<Vec<_>>>()?;
+        .query_map(params_from_iter(&args), |r| topology(r, false))?
+        .collect::<telemetry::Result<Vec<_>>>()
+    };
+    let data = read().map_err(|e| unread(e, until))?;
     monitoring::attr("spans.total", &count.to_string());
     drop(searching);
+    let list = || {
+        db.prepare("SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT 100")?
+            .query_map(params_from_iter(&args[..3]), |r| r.get::<_, String>(0))?
+            .collect::<telemetry::Result<Vec<_>>>()
+    };
+    // The page can do without the names its filter offers.
+    let services = list().unwrap_or_else(|e| {
+        let e = e.to_string();
+        if Instant::now() < until && !details::graph::over_limit(&e) {
+            monitoring::capture_error("error listing span services", &e);
+        }
+        vec![]
+    });
     Ok(json!({"data":data,"pagination":q.pagination.response(count),"services":services}))
 }
 pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
@@ -834,8 +860,10 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     }
     let (from, to) = window(c).map_err(|_| bad())?;
     if let Some(span) = span {
+        let db = app.view(None)?;
+        let _clock = details::graph::clock(&db);
         let read = details::graph::attributes(
-            &*app.store()?,
+            &db,
             [&p.id, &trace, &from, &to],
             std::iter::once(span.as_str()),
             32 << 20,
@@ -857,7 +885,8 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let db = app.store()?;
+    let db = app.view(None)?;
+    let _clock = details::graph::clock(&db);
     let loading = monitoring::span("loading trace spans");
     let _failing = monitoring::error_context("error loading trace spans");
     let marks = vec!["?"; projects.len()].join(",");
@@ -959,7 +988,7 @@ pub fn raw(app: &App, c: &Call, project: &str) -> Result<Response> {
     let (from, to) = window(c)?;
     let sql = winning("project_id=? AND trace_id=? AND span_id=? AND recorded_at BETWEEN ? AND ?");
     let payload: Vec<u8> = app
-        .store()?
+        .view(Some(Instant::now() + Duration::from_secs(10)))?
         .query_row(
             &format!("SELECT otlp FROM {sql}"),
             telemetry::params![

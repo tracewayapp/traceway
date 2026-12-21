@@ -70,9 +70,10 @@ static WATCH: Mutex<Watch> = Mutex::new(Watch {
 });
 static ADDED: Condvar = Condvar::new();
 
-struct Limit(u64);
+/// Ends what `db` reads past `until`, for as long as it is held.
+pub struct Limit(u64);
 impl Limit {
-    fn new(until: Instant, db: &telemetry::Connection) -> Self {
+    pub fn new(until: Instant, db: &telemetry::Connection) -> Self {
         static WATCHER: Once = Once::new();
         WATCHER.call_once(|| {
             std::thread::Builder::new()

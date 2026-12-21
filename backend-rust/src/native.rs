@@ -691,6 +691,11 @@ pub fn ingest(
         writes[kind].0 += t.elapsed();
         writes[kind].1 = true;
     };
+    let mut points = telemetry::Inserter::new(
+        &tx,
+        "metric_points",
+        "project_id,name,value,tags,recorded_at",
+    );
     for frame in frames {
         for run in frame.traces.into_iter().flatten().flatten() {
             let trace = id(&run.id).unwrap_or_else(Uuid::new_v4);
@@ -755,8 +760,13 @@ pub fn ingest(
             }
             let t = Instant::now();
             let _failing = monitoring::error_context("error inserting metricPointsToInsert");
-            tx.prepare_cached("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)")?
-                .execute(telemetry::params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
+            points.add(telemetry::params![
+                project,
+                m.name,
+                m.value,
+                json!(tags),
+                recorded(m.recorded_at)
+            ])?;
             timed(5, t);
             names.insert(m.name);
             rows += 1;
@@ -777,6 +787,10 @@ pub fn ingest(
                 replays.push(job);
             }
         }
+    }
+    {
+        let _failing = monitoring::error_context("error inserting metricPointsToInsert");
+        points.finish()?;
     }
     // Go writes each kind after converting every frame: the conversion span ends where the
     // write time starts, and each kind's writes follow in Go's order.

@@ -118,10 +118,9 @@ pub fn query(
     req: &Value,
     source: &str,
     mut args: Vec<String>,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    (from, to): (DateTime<Utc>, DateTime<Utc>),
+    until: Instant,
 ) -> Result {
-    let started = Instant::now();
     let span = c.path.starts_with("spans/");
     let series = c.path.ends_with("series");
     let (ts, key, column) = if span {
@@ -148,24 +147,33 @@ pub fn query(
         to.timestamp(),
         req["maxBuckets"].as_i64().unwrap_or_default(),
     );
-    let mut stmt = db.prepare(&format!(
-        "SELECT {},{value} FROM {source}",
-        telemetry::epoch(ts)
-    ))?;
-    let mut rows = stmt.query(telemetry::params_from_iter(args))?;
+    let late = || {
+        err(
+            504,
+            "Charting this attribute took too long. Narrow the time range or add a filter.",
+        )
+    };
+    let unread = |e: telemetry::Error| {
+        if span {
+            spans::unread(e, until)
+        } else {
+            overdue(e.into(), until, late())
+        }
+    };
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT {},{value} FROM {source}",
+            telemetry::epoch(ts)
+        ))
+        .map_err(unread)?;
+    let mut rows = stmt
+        .query(telemetry::params_from_iter(args))
+        .map_err(unread)?;
     let mut groups = BTreeMap::<i64, Vec<f64>>::new();
     let (mut present, mut numeric) = (0usize, 0usize);
-    while let Some(row) = rows.next()? {
-        if span && started.elapsed() > Duration::from_secs(20) {
-            return Err(validation(
-                "The search took too long. Narrow the time range or add a filter.",
-            ));
-        }
-        if started.elapsed() > LIMIT {
-            return Err(err(
-                504,
-                "Charting this attribute took too long. Narrow the time range or add a filter.",
-            ));
+    while let Some(row) = rows.next().map_err(unread)? {
+        if Instant::now() > until {
+            return Err(if span { spans::too_slow() } else { late() });
         }
         let v = if duration {
             row.get::<_, i64>(1)? as f64 / 1e6

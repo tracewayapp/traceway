@@ -917,9 +917,11 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
     let mut cache = app.histograms.guard();
     let mut histograms = Batch::default();
     let tx = db.transaction()?;
-    let mut stmt = tx.prepare_cached(
-        "INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)",
-    )?;
+    let mut stored = telemetry::Inserter::new(
+        &tx,
+        "metric_points",
+        "project_id,name,value,tags,recorded_at",
+    );
     for resource in batch.resource_metrics {
         let scopes = resource.scope_metrics;
         let resource = resource.resource.unwrap_or_default().attributes;
@@ -954,7 +956,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                             if p.count > 0
                                 && let Some(sum) = p.sum.filter(|s| s.is_finite())
                             {
-                                stmt.execute(telemetry::params![
+                                stored.add(telemetry::params![
                                     id,
                                     avg,
                                     sum / p.count as f64,
@@ -962,15 +964,14 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                                     ts
                                 ])?;
                             }
-                            stmt.execute(telemetry::params![
+                            stored.add(telemetry::params![
                                 id,
                                 count,
                                 p.count as f64,
                                 json!(tags),
                                 ts
                             ])?;
-                            histograms.insert(
-                                &tx,
+                            histograms.add(
                                 &cache,
                                 Sample {
                                     project: id,
@@ -980,7 +981,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                                     cumulative: h.aggregation_temporality != 1,
                                 },
                                 Histogram::explicit(&p),
-                            )?;
+                            );
                         }
                         continue;
                     }
@@ -988,8 +989,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                         register(&m.name, "histogram", &m.unit);
                         for p in h.data_points {
                             let tags = tags_of(&p.attributes);
-                            histograms.insert(
-                                &tx,
+                            histograms.add(
                                 &cache,
                                 Sample {
                                     project: id,
@@ -999,7 +999,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                                     cumulative: h.aggregation_temporality != 1,
                                 },
                                 Histogram::exponential(&p),
-                            )?;
+                            );
                         }
                         continue;
                     }
@@ -1016,7 +1016,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                         continue;
                     }
                     let tags = tags_of(&point.attributes);
-                    stmt.execute(telemetry::params![
+                    stored.add(telemetry::params![
                         id,
                         m.name,
                         n,
@@ -1027,7 +1027,8 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
             }
         }
     }
-    drop(stmt);
+    stored.finish()?;
+    histograms.store(&tx, id)?;
     // The next upload of a cumulative series is differenced against this one, so it is remembered
     // before the write, which may take a while, and forgotten again if the write fails.
     let undo = histograms.commit(&mut cache);

@@ -3,11 +3,11 @@ pub use super::monitoring::duck::Connection;
 #[cfg(feature = "pgch")]
 pub use super::remote::{Connection, Row, params_from_iter};
 #[cfg(feature = "duckdb")]
-pub use duckdb::{Result, Row, ToSql, params, params_from_iter};
+pub use duckdb::{Error, Result, Row, ToSql, params, params_from_iter};
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
-pub use rusqlite::{Connection, Result, Row, ToSql, params, params_from_iter};
+pub use rusqlite::{Connection, Error, Result, Row, ToSql, params, params_from_iter};
 #[cfg(feature = "pgch")]
-pub use rusqlite::{Result, ToSql, params};
+pub use rusqlite::{Error, Result, ToSql, params};
 
 #[cfg(not(feature = "pgch"))]
 #[cfg_attr(any(not(test), feature = "duckdb"), allow(dead_code))]
@@ -117,9 +117,10 @@ pub fn like_pattern(text: &str) -> String {
     format!("%{text}%")
 }
 
+/// The text at the JSON path it binds. ClickHouse has maps and no such functions: its client writes
+/// the lookup out (`remote::clickhouse::bind`).
 pub fn json_string(column: &str) -> String {
     if cfg!(feature = "pgch") {
-        // No such function: the ClickHouse client writes the lookup out (`remote::clickhouse::bind`).
         return format!("mapValueOrNull({column},?)");
     }
     let function = if cfg!(feature = "duckdb") {
@@ -128,6 +129,20 @@ pub fn json_string(column: &str) -> String {
         "json_extract"
     };
     format!("{function}({column},?)")
+}
+/// `json_string` to compare with a value: a missing key reads '' on ClickHouse, whose bloom filters
+/// only know this form.
+pub fn json_value(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        return format!("mapValue({column},?)");
+    }
+    json_string(column)
+}
+pub fn json_has(column: &str) -> String {
+    if cfg!(feature = "pgch") {
+        return format!("mapHas({column},?)");
+    }
+    format!("({} IS NOT NULL)", json_string(column))
 }
 pub fn epoch(column: &str) -> String {
     if cfg!(feature = "pgch") {
@@ -158,5 +173,61 @@ pub fn bucket(step: i64) -> String {
     } else {
         // Bundled SQLite lacks floor(). Also align times before the Unix epoch.
         format!("({seconds}-(({seconds}%{step}+{step})%{step}))")
+    }
+}
+
+#[cfg(feature = "duckdb")]
+type Writer<'a> = super::monitoring::duck::Appender<'a>;
+#[cfg(feature = "pgch")]
+type Writer<'a> = super::remote::Statement<'a>;
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+type Writer<'a> = rusqlite::CachedStatement<'a>;
+
+/// Inserts many rows into one table. DuckDB appends them: a statement a row takes it a hundred times
+/// as long.
+pub struct Inserter<'a> {
+    db: &'a Connection,
+    table: &'static str,
+    columns: &'static str,
+    writer: Option<Writer<'a>>,
+}
+impl<'a> Inserter<'a> {
+    pub fn new(db: &'a Connection, table: &'static str, columns: &'static str) -> Self {
+        Self {
+            db,
+            table,
+            columns,
+            writer: None,
+        }
+    }
+    fn open(&self) -> Result<Writer<'a>> {
+        let columns = self.columns.split(',').collect::<Vec<_>>();
+        #[cfg(feature = "duckdb")]
+        return self.db.appender_with_columns(self.table, &columns);
+        #[cfg(not(feature = "duckdb"))]
+        self.db.prepare_cached(&format!(
+            "INSERT INTO {}({}) VALUES({})",
+            self.table,
+            self.columns,
+            vec!["?"; columns.len()].join(",")
+        ))
+    }
+    pub fn add(&mut self, row: &[&dyn ToSql]) -> Result<()> {
+        if self.writer.is_none() {
+            self.writer = Some(self.open()?);
+        }
+        let writer = self.writer.as_mut().expect("it was just opened");
+        #[cfg(feature = "duckdb")]
+        return writer.append_row(row);
+        #[cfg(not(feature = "duckdb"))]
+        writer.execute(row).map(drop)
+    }
+    /// Before the transaction commits: what is dropped instead may fail unseen.
+    pub fn finish(self) -> Result<()> {
+        #[cfg(feature = "duckdb")]
+        if let Some(mut writer) = self.writer {
+            writer.flush()?;
+        }
+        Ok(())
     }
 }

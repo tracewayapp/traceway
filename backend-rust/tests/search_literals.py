@@ -59,6 +59,11 @@ class Literals(unittest.TestCase):
                 break
             time.sleep(.1)
         self.assertEqual(found(""), sorted(RULES))
+        for page, size, rows in [(1, 3, 3), (3, 3, 2), (4, 3, 0), (1, 8, 8), (2, 8, 0), (2, 4, 4), (1, 100, 8)]:
+            body = dict(pagination=dict(page=page, pageSize=size), search="")
+            got = self.c.call("POST", "notification-history", body, scoped=True)
+            self.assertEqual((len(got["data"] or []), got["pagination"]),
+                             (rows, dict(page=page, pageSize=size, total=8, totalPages=-(-8 // size))))
         accents = ["ÉCART type", "écart type"]
         for search, names in [
                 ("100%", ["Disk 100% full"]), ("%", ["Disk 100% full"]), ("0% F", ["Disk 100% full"]),

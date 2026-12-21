@@ -340,7 +340,7 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     let (base, tail) = c.path.split_once('/').unwrap_or((&c.path, ""));
     let task = base == "tasks";
     let table = if task { "tasks_v2" } else { "endpoints_v2" };
-    let db = app.store()?;
+    let db = app.view(None)?;
     let key = if task { "task" } else { "endpoint" };
     if !(tail.is_empty() || tail == key || (tail == "chart" && !task)) {
         let id = Uuid::parse_str(&gobind::unescape(tail))
@@ -611,7 +611,7 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
     let delta = chrono::Duration::hours(48);
     let from = stamp(at.checked_sub_signed(delta).ok_or_else(invalid)?);
     let to = stamp(at.checked_add_signed(delta).ok_or_else(invalid)?);
-    let db = app.store()?;
+    let db = app.view(None)?;
     let mut nodes = vec![];
     let mut times = vec![];
     let mut exceptions = vec![];

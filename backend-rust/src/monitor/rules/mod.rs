@@ -134,7 +134,7 @@ fn seed(app: &App) -> Result<()> {
         }
     };
     {
-        let store = app.store()?;
+        let store = app.view(None)?;
         let mut stmt = store.prepare(
             "SELECT rule_id,max(fired_at) FROM fired_notifications WHERE status='sent' GROUP BY rule_id",
         )?;
@@ -395,7 +395,7 @@ pub fn ai(app: &App, p: &str, calls: Vec<Value>) -> Result<()> {
                     )
                 }
                 "ai_conversation_cost" if threshold > 0. && !id.is_empty() && seen.insert(id) => {
-                    let cost:f64=app.store()?.query_row("SELECT COALESCE(SUM(total_cost),0) FROM ai_traces_v2 WHERE project_id=? AND conversation_id=? AND recorded_at BETWEEN ? AND ?",telemetry::params![p,id,stamp(Utc::now()-Delta::days(1)),now()],|row|row.get(0))?;
+                    let cost:f64=app.view(None)?.query_row("SELECT COALESCE(SUM(total_cost),0) FROM ai_traces_v2 WHERE project_id=? AND conversation_id=? AND recorded_at BETWEEN ? AND ?",telemetry::params![p,id,stamp(Utc::now()-Delta::days(1)),now()],|row|row.get(0))?;
                     if cost < threshold {
                         continue;
                     }

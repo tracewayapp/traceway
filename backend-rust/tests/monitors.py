@@ -127,6 +127,9 @@ class Monitors(unittest.TestCase):
                 self.assertIn("recovered",self.message("check_down","info")["subject"])
                 self.assertEqual(len(detail["incidents"]),1)
                 self.assertIsNotNone(detail["incidents"][0]["resolvedAt"])
+                self.assertEqual(sorted(detail["incidents"][0]),["checkId","errorMessage","id","postMortemId","projectId",
+                    "resolvedAt","startedAt","statusPageId","title","updatesCount"])
+                self.assertIsNone(detail["incidents"][0]["statusPageId"])
         for _ in range(100):
             history=self.api("notification-history",window)["data"]
             if len(history)>=2:

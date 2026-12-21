@@ -169,9 +169,9 @@ pub(crate) fn list(db: &Connection, base: &str, project: &str) -> Result {
 }
 fn get_check(db: &Connection, project: &str, id: i64) -> Result {
     let check = one(db, CHECKS, project, id)?;
-    let mut statement=db.prepare("SELECT i.*, (SELECT id FROM post_mortems p WHERE p.incident_id=i.id AND p.project_id=i.project_id) pm, (SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id) n FROM check_incidents i WHERE project_id=? AND check_id=? ORDER BY started_at DESC LIMIT 100")?;
-    let incidents=statement.query_map(params![project,id],|r|Ok(json!({
-        "id":r.get::<_,i64>("id")?,"checkId":id,"projectId":project,
+    let mut statement=db.prepare("SELECT i.*, (SELECT id FROM post_mortems p WHERE p.incident_id=i.id) pm, (SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id) n FROM check_incidents i WHERE check_id=? ORDER BY started_at DESC,id DESC LIMIT 20")?;
+    let incidents=statement.query_map(params![id],|r|Ok(json!({
+        "id":r.get::<_,i64>("id")?,"checkId":id,"projectId":r.get::<_,Option<String>>("project_id")?,"statusPageId":r.get::<_,Option<i64>>("status_page_id")?,
         "startedAt":display_date(r.get("started_at")?),"resolvedAt":r.get::<_,Option<String>>("resolved_at")?.map(display_date),
         "errorMessage":r.get::<_,String>("error_message")?,"title":r.get::<_,String>("title")?,
         "updatesCount":r.get::<_,i64>("n")?,"postMortemId":r.get::<_,Option<i64>>("pm")?

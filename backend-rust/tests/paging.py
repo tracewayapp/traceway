@@ -155,6 +155,10 @@ class Paging(unittest.TestCase):
         self.assertTrue(self.api("pages/1/resolve",dict(archiveIssue=True))["archivedIssue"])
         self.assertEqual(self.api("pages/bulk-resolve",dict(ids=[1]))["resolved"],0)
         self.assertEqual(self.api("pages/open-count")["count"],0)
+        self.assertEqual(self.api(self.root+"overview/pages",dict(PAGE,status=""))["data"],[])
+        self.assertEqual(len(self.api(self.root+"overview/pages",dict(PAGE,status=None,search=None,fromDate=None))["data"]),0)
+        self.assertEqual(len(self.api(self.root+"overview/pages",dict(PAGE,status="resolved"))["data"]),1)
+        self.assertEqual(len(self.api("pages",PAGE)["data"]),1)
 
 
 if __name__=="__main__":

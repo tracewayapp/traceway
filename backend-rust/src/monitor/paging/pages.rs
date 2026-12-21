@@ -114,7 +114,10 @@ pub fn ack_link(app: &App, c: &Call, token: &str) -> Result {
 
 fn list(db: &Connection, org: i64, project: Option<&account::Project>, body: &Body) -> Result {
     let data = body.get()?;
-    let status = string(data, "status")?;
+    let status = match string(data, "status")? {
+        "" if project.is_none() => "active",
+        status => status,
+    };
     let (search, from, to) = if project.is_none() {
         (
             string(data, "search")?,

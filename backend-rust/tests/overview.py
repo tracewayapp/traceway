@@ -33,6 +33,25 @@ class Overview(unittest.TestCase):
         self.assertEqual(health["droppedRowsTotal"],0)
         self.assertEqual(health["chReachable"],health["telemetryBackend"]=="clickhouse")
         self.assertEqual(health["ingestRejected"],0)
+        def check(row, order):
+            self.assertEqual(list(row), [k for k in order if k in row])
+            self.assertLessEqual(set(row), set(order))
+        check(health, ["chReachable","chUptimeSec","partsCount","partsByTable","activeMerges","longestMergeSec",
+            "errorsRecent","memoryUsageBytes","memoryTotalBytes","telemetryBackend","droppedRows","droppedRowsTotal",
+            "insertFailures","ingestRejected","spanPartitionTimeFallbacks","engine","outbox","synthetics","slo",
+            "clientMetrics"])
+        check(health["outbox"], ["pending","sending","oldestPendingAgeSec","failedRows","sentTotal",
+                                  "terminalFailuresTotal"])
+        check(health["synthetics"], ["browserMode","queuedRuns","claimedRuns","oldestQueuedAgeSec","checksDown",
+                                      "runnersOnline","executedTotal","missedTotal"])
+        check(health["slo"], ["computedTotal","errorsTotal","timeoutsTotal","lastTickAt","runningForSec",
+                               "ownedShards","instances","lastTick","freshness"])
+        self.assertEqual(list(health["slo"]["freshness"]), ["enabled","stale","maxStalenessSec","backfillPending"])
+        metrics = health["clientMetrics"]
+        self.assertEqual(list(metrics), ["requests","observations","cells","maxCells","foldedDimensions","flushes",
+            "lastFlushMs","lastFlushRows","duplicatePayloads","dropped","droppedTotal"])
+        self.assertEqual(list(metrics["dropped"]), sorted(metrics["dropped"]))
+        self.assertEqual(list(health["droppedRows"]), sorted(health["droppedRows"]))
 
 
 if __name__ == "__main__":

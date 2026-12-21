@@ -71,7 +71,8 @@ fn bucket(x: f64) -> i32 {
 }
 impl Pipeline {
     pub fn health(&self) -> Value {
-        let mut dropped = self.dropped.clone();
+        let mut dropped: std::collections::BTreeMap<_, _> =
+            self.dropped.iter().map(|(k, v)| (*k, *v)).collect();
         for reason in [
             "unknown_metric",
             "cardinality",
@@ -86,9 +87,9 @@ impl Pipeline {
         ] {
             dropped.entry(reason).or_default();
         }
-        json!({"requests":self.requests,"observations":self.observed,"duplicatePayloads":self.duplicates,"foldedDimensions":self.folded,
-        "flushes":self.flushes,"lastFlushMs":self.flush_ms,"lastFlushRows":self.flush_rows,"cells":self.cells.len(),
-        "maxCells":setting("CLIENT_METRICS_MAX_CELLS",500000),"dropped":dropped,"droppedTotal":self.dropped.values().sum::<usize>()})
+        json!({"requests":self.requests,"observations":self.observed,"cells":self.cells.len(),
+        "maxCells":setting("CLIENT_METRICS_MAX_CELLS",500000),"foldedDimensions":self.folded,"flushes":self.flushes,
+        "lastFlushMs":self.flush_ms,"lastFlushRows":self.flush_rows,"duplicatePayloads":self.duplicates,"dropped":dropped,"droppedTotal":self.dropped.values().sum::<usize>()})
     }
     fn drop_n(&mut self, reason: &'static str, n: usize) {
         *self.dropped.entry(reason).or_default() += n;

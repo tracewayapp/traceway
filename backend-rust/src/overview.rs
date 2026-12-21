@@ -162,6 +162,80 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         data["slo"]["lastTick"] = tick.unwrap_or(Value::Null);
     }
     data["clientMetrics"] = app.client_metrics.lock().map_err(internal)?.health();
+    use crate::go_json::order;
+    order(
+        &mut data,
+        &[
+            "chReachable",
+            "chUptimeSec",
+            "partsCount",
+            "partsByTable",
+            "activeMerges",
+            "longestMergeSec",
+            "errorsRecent",
+            "memoryUsageBytes",
+            "memoryTotalBytes",
+            "telemetryBackend",
+            "droppedRows",
+            "droppedRowsTotal",
+            "insertFailures",
+            "ingestRejected",
+            "spanPartitionTimeFallbacks",
+            "engine",
+            "outbox",
+            "synthetics",
+            "slo",
+            "clientMetrics",
+        ],
+    );
+    if let Some(outbox) = data.get_mut("outbox") {
+        order(
+            outbox,
+            &[
+                "pending",
+                "sending",
+                "oldestPendingAgeSec",
+                "failedRows",
+                "sentTotal",
+                "terminalFailuresTotal",
+            ],
+        );
+    }
+    if let Some(synthetics) = data.get_mut("synthetics") {
+        order(
+            synthetics,
+            &[
+                "browserMode",
+                "queuedRuns",
+                "claimedRuns",
+                "oldestQueuedAgeSec",
+                "checksDown",
+                "runnersOnline",
+                "executedTotal",
+                "missedTotal",
+            ],
+        );
+    }
+    if let Some(slo) = data.get_mut("slo") {
+        order(
+            slo,
+            &[
+                "computedTotal",
+                "errorsTotal",
+                "timeoutsTotal",
+                "lastTickAt",
+                "runningForSec",
+                "ownedShards",
+                "instances",
+                "lastTick",
+                "freshness",
+            ],
+        );
+        order(
+            &mut slo["freshness"],
+            &["enabled", "stale", "maxStalenessSec", "backfillPending"],
+        );
+    }
     Ok((status, Json(data)))
 }
 pub fn home(app: &App, p: &str) -> Result {

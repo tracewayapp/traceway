@@ -37,6 +37,48 @@ pub fn encode<T: Serialize>(value: &T) -> serde_json::Result<Vec<u8>> {
     Ok(body)
 }
 
+/// Puts an object's keys in the order Go declares its struct's fields; keys `keys` does not name
+/// follow in the order they had.
+pub fn order(value: &mut serde_json::Value, keys: &[&str]) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let mut rest = std::mem::take(map);
+    for key in keys {
+        if let Some((key, item)) = rest.shift_remove_entry(*key) {
+            map.insert(key, item);
+        }
+    }
+    map.extend(rest);
+}
+
+/// Sorts an object's keys, as Go writes a map (gin.H).
+pub fn sorted(mut value: serde_json::Value) -> serde_json::Value {
+    if let Some(map) = value.as_object_mut() {
+        map.sort_keys()
+    }
+    value
+}
+
+/// Sorts every object's keys, as Go writes a decoded `map[string]any`.
+pub fn sorted_all(mut value: serde_json::Value) -> serde_json::Value {
+    match &mut value {
+        serde_json::Value::Object(map) => {
+            map.sort_keys();
+            for item in map.values_mut() {
+                *item = sorted_all(std::mem::take(item))
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                *item = sorted_all(std::mem::take(item))
+            }
+        }
+        _ => {}
+    }
+    value
+}
+
 struct GoFormatter;
 
 fn float(text: String, exponent: String) -> String {
@@ -113,6 +155,23 @@ mod tests {
         assert_eq!(text(1e-7_f32), "1e-7");
         assert_eq!(text(f64::NAN), "null");
         assert_eq!(text(json!({"a":[1.0,2,3.25]})), r#"{"a":[1,2,3.25]}"#);
+    }
+
+    #[test]
+    fn keys_follow_go() {
+        let mut row = json!({"b":1,"x":2,"a":3,"y":4});
+        super::order(&mut row, &["a", "missing", "b"]);
+        assert_eq!(text(&row), r#"{"a":3,"b":1,"x":2,"y":4}"#);
+        assert_eq!(
+            text(super::sorted(json!({"z":1,"a":{"y":1,"b":2}}))),
+            r#"{"a":{"y":1,"b":2},"z":1}"#
+        );
+        assert_eq!(
+            text(super::sorted_all(
+                json!({"z":[{"y":1,"b":2}],"a":{"y":1,"b":2}})
+            )),
+            r#"{"a":{"b":2,"y":1},"z":[{"b":2,"y":1}]}"#
+        );
     }
 
     #[test]

@@ -10,7 +10,8 @@ class Accounts(unittest.TestCase):
         self.mail = self.receiver(channels.TCPServer, channels.Mail)
         self.c = self.enterContext(fresh(SMTP_ENABLED="true", SMTP_HOST="127.0.0.1",
             SMTP_PORT=str(self.mail.server_address[1]),SMTP_FROM="test@example.com"))
-        self.org = self.c.register()["organizations"][0]["id"]
+        self.bundle = self.c.register()
+        self.org = self.bundle["organizations"][0]["id"]
 
     def link(self, path):
         msg = self.mail.messages.get(timeout=5)
@@ -86,6 +87,72 @@ class Accounts(unittest.TestCase):
         project("DELETE",dict(name="Wrong"),422)
         project("DELETE",dict(name="Shop"))
         self.assertEqual(self.c.call("GET","projects"),[])
+
+    def test_key_order(self):
+        """Account objects carry Go's struct field order, and gin.H maps are sorted."""
+        c = self.c
+        project = ["id", "name", "token", "framework", "organizationId", "createdAt", "sourceMapToken",
+                   "dropHealthyHealthchecks", "healthcheckPaths", "profileLabelAllowlist", "aiFlaggedTerms",
+                   "aiFlaggedLanguages", "backendUrl", "role"]
+        def check(row, order):
+            self.assertEqual(list(row), [k for k in order if k in row])
+            self.assertLessEqual(set(row), set(order))
+        created = c.call("POST", "projects", dict(name="Web", framework="react"), status=201, scoped=True)
+        self.assertIn("sourceMapToken", created)
+        check(created, project)
+        for row in c.call("GET", "projects"):
+            check(row, project)
+        check(c.call("PUT", "projects", dict(name="Orders", framework="opentelemetry"), scoped=True), project)
+        organization = ["id", "name", "role", "timezone"]
+        login = c.call("POST", "login", dict(email=REGISTRATION["email"], password=REGISTRATION["password"]))
+        self.assertEqual(list(login), ["token", "user", "projects", "organizations"])
+        scoped = c.call("POST", "login", dict(email=REGISTRATION["email"], password=REGISTRATION["password"],
+                                              scope="traceway:read"))
+        self.assertEqual(list(scoped), ["token", "refreshToken", "expiresIn", "user", "projects", "organizations"])
+        bundle = c.call("GET", "me/login-bundle")
+        self.assertEqual(list(bundle), ["token", "user", "projects", "organizations"])
+        self.assertEqual(list(bundle["user"]), ["id", "email", "name", "createdAt"])
+        for row in bundle["projects"]:
+            check(row, project)
+        check(bundle["organizations"][0], organization)
+        viewer = ["layout", "selfTime", "breakdown", "parentBox"]
+        self.assertEqual(list(c.call("GET", "me/preferences")["spanViewer"]), viewer)
+        self.assertEqual(list(c.call("PUT", "me/preferences/span-viewer", dict(layout="flame"))), viewer)
+        self.assertEqual(list(self.bundle), ["token", "user", "project", "projects", "organizations"])
+        check(self.bundle["project"], project)
+        check(self.bundle["organizations"][0], organization)
+        root = f"organizations/{self.org}/"
+        def invite():
+            c.call("POST", root+"invitations", dict(email="new@example.com", role="user"), status=201)
+            return "invitations/"+self.link("accept-invitation")
+        link = invite()
+        pending, = c.call("GET", root+"invitations")
+        check(pending, ["id", "organizationId", "email", "role", "invitedBy", "inviterName", "status", "expiresAt",
+                        "acceptedAt", "createdAt"])
+        self.assertEqual(list(c.call("GET", link)), ["email", "organizationName", "inviterName", "existsAsUser",
+                                                     "role"])
+        account = c.call("POST", link+"/accept", dict(name="Jo", password="sample-passphrase"), status=201)
+        self.assertEqual(list(account), ["token", "user", "projects", "organizations"])
+        for row in account["projects"]:
+            check(row, project)
+        member = root+"members/"+str(account["user"]["id"])
+        c.call("DELETE", member)
+        link = invite()
+        joined = c.call("POST", link+"/accept-existing", token=account["token"])
+        self.assertEqual(list(joined), ["message", "projects"])
+        for row in joined["projects"]:
+            check(row, project)
+        c.call("DELETE", member)
+        invite()
+        mine = c.call("GET", "me/invitations", token=account["token"])
+        self.assertEqual(list(mine), ["canCreateOrganization", "invitations"])
+        check(mine["invitations"][0], ["id", "organizationId", "organizationName", "inviterName", "role",
+                                       "expiresAt", "createdAt"])
+        joined = c.call("POST", "me/invitations/"+str(mine["invitations"][0]["id"])+"/accept", token=account["token"])
+        self.assertEqual(list(joined), ["organizationId", "organizations", "projects"])
+        check(joined["organizations"][0], organization)
+        for row in joined["projects"]:
+            check(row, project)
 
 
 if __name__ == "__main__":

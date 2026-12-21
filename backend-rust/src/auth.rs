@@ -244,7 +244,7 @@ pub fn issue(
     db.execute("INSERT INTO refresh_tokens(token_hash,family_id,user_id,client_id,scope,expires_at,created_at) VALUES (?,?,?,?,?,?,?)",
         params![hash(&refresh),family,id,cid,scope,stamp(Utc::now()+chrono::Duration::days(90)),now()])?;
     Ok(
-        json!({"access_token":token,"refresh_token":refresh,"token_type":"Bearer","expires_in":ttl,"scope":scope,"email":email}),
+        json!({"access_token":token,"refresh_token":refresh,"token_type":"Bearer","expires_in":ttl,"email":email,"scope":scope}),
     )
 }
 
@@ -414,6 +414,10 @@ pub fn login(app: &App, c: &Call) -> Result {
         result["project"]["role"] = json!("");
         result["project"]["healthcheckPaths"] = Value::Null;
     }
+    crate::go_json::order(
+        &mut result,
+        &["token", "refreshToken", "expiresIn", "user", "project"],
+    );
     tx.commit()?;
     Ok(result)
 }

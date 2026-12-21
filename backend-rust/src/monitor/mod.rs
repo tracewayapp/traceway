@@ -463,6 +463,23 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
     }
 }
 
+// SQLite folds only ASCII in LIKE and lower(), so an accented search is also tried as it was typed.
+fn like_patterns(search: &str) -> Vec<String> {
+    if search.is_empty() {
+        return vec![];
+    }
+    let pattern = telemetry::like_pattern;
+    if cfg!(any(feature = "pgch", feature = "duckdb")) {
+        return vec![pattern(search)];
+    }
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let mut patterns = vec![pattern(&search.chars().map(lower).collect::<String>())];
+    if search.chars().any(|c| !c.is_ascii() && lower(c) != c) {
+        patterns.push(pattern(search));
+    }
+    patterns
+}
+
 fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
     let input: Value = parse(&c.body)?;
     let page = number(&input["pagination"], "page");
@@ -471,14 +488,14 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
         return Err(invalid());
     }
     let (from, to) = range(&input, id == 0)?;
-    let filter = if id > 0 {
-        let status = text(&input, "status");
-        if !matches!(status, "" | "up" | "down" | "missed") {
-            return Err(err(400, "Invalid status filter"));
-        }
-        status.to_owned()
+    let status = text(&input, "status");
+    if id > 0 && !matches!(status, "" | "up" | "down" | "missed") {
+        return Err(err(400, "Invalid status filter"));
+    }
+    let patterns = if id > 0 {
+        vec![]
     } else {
-        format!("%{}%", text(&input, "search").to_lowercase())
+        like_patterns(text(&input, "search"))
     };
     let db = app.store()?;
     let (table, time) = if id > 0 {
@@ -487,20 +504,43 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
         ("fired_notifications", "fired_at")
     };
     let mut condition = format!("{table} WHERE project_id=?1 AND {time} BETWEEN ?2 AND ?3");
+    let mut args: Vec<&dyn telemetry::ToSql> = vec![&project, &from, &to];
     if id > 0 {
-        condition.push_str(" AND (?4='' OR status=?4) AND check_id=?5")
-    } else {
-        condition.push_str(" AND (lower(rule_name) LIKE ?4 OR lower(channel_name) LIKE ?4 OR lower(subject) LIKE ?4) AND ?5=0")
+        condition.push_str(" AND (?4='' OR status=?4) AND check_id=?5");
+        args.extend([&status as &dyn telemetry::ToSql, &id]);
+    }
+    for (i, pattern) in patterns.iter().enumerate() {
+        let n = i + 4;
+        let columns = ["rule_name", "channel_name", "subject"].map(|column| {
+            if cfg!(feature = "pgch") {
+                format!("{column} ILIKE ?{n}")
+            } else if cfg!(feature = "duckdb") {
+                format!("lower({column}) LIKE lower(?{n}) ESCAPE '\\'")
+            } else {
+                format!("lower({column}) LIKE ?{n} ESCAPE '\\'")
+            }
+        });
+        condition += if i == 0 { " AND (" } else { " OR " };
+        condition += &columns.join(" OR ");
+        if i + 1 == patterns.len() {
+            condition.push(')');
+        }
+        args.push(pattern);
     }
     let total: i64 = db.query_row(
         &format!("SELECT count(*) FROM {condition}"),
-        telemetry::params![project, from, to, filter, id],
+        args.as_slice(),
         |r| r.get(0),
     )?;
+    let n = args.len();
     let mut stmt = db.prepare(&format!(
-        "SELECT * FROM {condition} ORDER BY {time} DESC LIMIT ?6 OFFSET ?7"
+        "SELECT * FROM {condition} ORDER BY {time} DESC LIMIT ?{} OFFSET ?{}",
+        n + 1,
+        n + 2
     ))?;
-    let data=stmt.query_map(telemetry::params![project,from,to,filter,id,size,(page-1)*size],|r|{
+    let offset = (page - 1) * size;
+    args.extend([&size as &dyn telemetry::ToSql, &offset]);
+    let data=stmt.query_map(args.as_slice(),|r|{
         let s=|k:&str|r.get::<_,String>(k);
         let n=|k:&str|r.get::<_,i64>(k);
         Ok(if id>0{json!({"runId":n("run_id")?,"checkType":s("check_type")?,"recordedAt":display_date(s("recorded_at")?),"executedAt":display_date(s("executed_at")?),"status":s("status")?,"latencyMs":r.get::<_,f64>("latency_ms")?,"statusCode":n("status_code")?,"errorMessage":s("error_message")?,"executedBy":s("executed_by")?,"screenshotKey":s("screenshot_key")?,"outputKey":s("output_key")?,"tlsDaysRemaining":n("tls_days_remaining")?})}

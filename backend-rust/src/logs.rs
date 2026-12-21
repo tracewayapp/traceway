@@ -143,19 +143,33 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         }
     }
     if !q.search.is_empty() && !(q.search_type == "trace" && !q.trace_id.is_empty()) {
+        let token = q.search.bytes().all(|b| b.is_ascii_alphanumeric());
+        let mut search = q.search;
+        let mut like = |column: &str| {
+            if cfg!(feature = "pgch") {
+                search = telemetry::like_pattern(&search);
+                format!(" AND {column} ILIKE ?")
+            } else {
+                format!(" AND instr(lower({column}),lower(?))>0")
+            }
+        };
         match q.search_type.as_str() {
             "trace" => sql += " AND trace_id=?",
-            "service" => sql += " AND instr(lower(service_name),lower(?))>0",
+            "service" => sql += &like("service_name"),
             _ => {
                 if args.len() == 3 && to - from > chrono::Duration::minutes(1445) {
                     return Err(validation(
                         "Body search over more than 24 hours requires a filter (service, severity, trace, or attribute). Narrow the time range or add a filter to continue.",
                     ));
                 }
-                sql += " AND instr(lower(body),lower(?))>0";
+                sql += &if cfg!(feature = "pgch") && token {
+                    " AND hasToken(body, ?)".into()
+                } else {
+                    like("body")
+                };
             }
         }
-        args.push(q.search);
+        args.push(search);
     }
     let db = app.store()?;
     if chart {

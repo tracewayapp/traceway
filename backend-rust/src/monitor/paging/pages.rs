@@ -134,8 +134,8 @@ fn list(db: &Connection, org: i64, project: Option<&account::Project>, data: &Va
         let search = text(data, "search").to_lowercase();
         if !search.is_empty() {
             add(
-                "lower(p.subject || ' ' || p.rule_name) LIKE ?",
-                format!("%{search}%"),
+                "(lower(p.subject) LIKE ?2 ESCAPE '\\' OR lower(p.rule_name) LIKE ?2 ESCAPE '\\')",
+                telemetry::like_pattern(&search),
             )
         }
         for (k, cond) in [

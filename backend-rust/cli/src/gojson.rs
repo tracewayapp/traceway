@@ -208,3 +208,12 @@ pub fn document(data: &[u8]) -> std::result::Result<Value, String> {
     }
     serde_json::from_slice(data).map_err(|e| e.to_string())
 }
+
+/// The length of the first JSON value in `data`, which starts at the value, as Go's stream
+/// decoder frames it. `Err(None)` when more input is needed.
+pub fn frame(data: &[u8]) -> std::result::Result<usize, Option<String>> {
+    let mut scan = Scan { b: data, i: 0 };
+    let first = scan.token()?;
+    scan.value(first)?;
+    Ok(scan.i)
+}

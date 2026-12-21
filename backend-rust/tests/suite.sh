@@ -35,6 +35,7 @@ python3 tests/client_logs.py
 python3 tests/parity_ingest.py
 python3 tests/setup_flow.py
 python3 tests/mcp.py Mcp.test_http
+GO_CLI="$reference/traceway" GO_WRITE="$reference/traceway-write" CLI="$release/traceway" WRITE_CLI="$release/traceway-write" python3 tests/mcp.py Mcp.test_wire
 GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3 tests/mcp_writes.py
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/mcp_reads.py
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/cli_tables.py

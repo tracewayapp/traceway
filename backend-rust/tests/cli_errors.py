@@ -241,8 +241,12 @@ class Errors(unittest.TestCase):
             for output in [[], ["--output", "table"]]:
                 self.same(True, *args, *output)
         for args in [["teams", "validate", "update", "0", "--file", team], ["teams", "update", "0", *org, "--file", team],
-                     ["slos", "show", "0"]]:
-            self.same(False, *args)
+                     ["slos", "show", "0"], *[["logs", "query", *r] for r in [
+                         ["--since", "1w"], ["--since", "7d2h"], ["--since", "0d"], ["--since", "x"], ["--since", "-1h"],
+                         ["--from", "x", "--to", "y"], ["--from", iso(AT)], ["--since", "1h", "--from", iso(AT)],
+                         ["--from", iso(AT + 60), "--to", iso(AT)], ["--since", "1h30m", "--search", "missing"]]]]:
+            for output in [[], ["--output", "table"]]:
+                self.same(False, *args, *output)
         self.mcp(True, [
             ("acknowledge_page", dict(id=0)), ("acknowledge_page", {}), ("resolve_page", dict(id=-1)),
             ("set_notification_rule_enabled", dict(id=0, enabled=True)),

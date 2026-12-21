@@ -1,6 +1,8 @@
 """MCP stdio and HTTP contracts. Tool calls use temporary local instances only."""
 import json
 import os
+import select
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -82,6 +84,115 @@ class Mcp(unittest.TestCase):
                 self.assertEqual(tool("list_teams",organization_id=self.org)["teams"][0]["name"],team["name"])
             else:
                 self.assertEqual(f("tools/call",name="create_team",arguments={})["error"]["code"],-32602)
+
+    def wire(self,binary,url,lines):
+        """Send each line to a fresh stdio server and keep the bytes it answers before the next one."""
+        home=self.enterContext(tempfile.TemporaryDirectory())
+        p=subprocess.Popen([binary,"mcp"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                env=dict(PATH=os.environ["PATH"],HOME=home,TRACEWAY_URL=url,TRACEWAY_TOKEN=self.c.token,TRACEWAY_PROJECT=self.c.project))
+        fd,answers=p.stdout.fileno(),[]
+        for line in lines:
+            try:
+                msg=json.loads(line)
+            except ValueError:
+                msg=None
+            calls=[m for m in (msg if isinstance(msg,list) else [msg]) if isinstance(m,dict) and m.get("id") is not None and "method" in m]
+            done=(lambda b:b.rstrip().endswith(b"]")) if isinstance(msg,list) and calls else \
+                (lambda b,i=json.dumps(calls[0]["id"]).encode():(b'"id":%s,"result"'%i in b or b'"id":%s,"error"'%i in b) and b.endswith(b"\n")) if calls else None
+            try:
+                p.stdin.write(line.encode()+b"\n")
+                p.stdin.flush()
+            except BrokenPipeError:
+                break
+            got=b""
+            while select.select([fd],[],[],10 if done else 0.3)[0]:
+                chunk=os.read(fd,1<<20)
+                got+=chunk
+                if not chunk or done and done(got):
+                    break
+            answers.append((line[:120],got.decode()))
+        try:
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        answers.append(("end",p.stdout.read().decode(),p.wait(10),p.stderr.read().decode()))
+        p.stdout.close()
+        p.stderr.close()
+        return answers
+
+    def test_wire(self):
+        """Every JSON-RPC method's answers and failures, byte for byte as Go's stdio server writes them."""
+        url=f"http://127.0.0.1:{self.c.conn.port}"
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            closed=f"http://127.0.0.1:{sock.getsockname()[1]}"
+        def rpc(i,method,params=None,raw=None):
+            msg='{"jsonrpc":"2.0","id":%s,"method":"%s"'%(json.dumps(i),method)
+            if raw is not None:
+                msg+=',"params":'+raw
+            elif params is not None:
+                msg+=',"params":'+json.dumps(params,separators=(",",":"))
+            return msg+"}"
+        def start(version="2025-11-25"):
+            return [rpc(0,"initialize",dict(init(),protocolVersion=version)),'{"jsonrpc":"2.0","method":"notifications/initialized"}']
+        bad=["null","[]","1",'"x"',"{}",'{"cursor":1}','{"_meta":1}','{"name":1}','{"uri":1}','{"level":1}','{"cursor":"x"}',
+             '{"name":"list_projects","arguments":"x"}','{"cursor":1,"_meta":2}']
+        methods=["ping","tools/list","prompts/list","resources/list","resources/templates/list","skills/list","skills/get",
+                 "tools/call","prompts/get","resources/read","logging/setLevel","completion/complete","resources/subscribe",
+                 "resources/unsubscribe","server/discover","subscriptions/listen","notifications/initialized",
+                 "notifications/cancelled","roots/list","nope"]
+        matrix=start()+[rpc(i,m,raw=p) for i,(m,p) in enumerate(((m,p) for m in methods for p in [None,*bad]),10)]
+        deep="["*150+"]"*150
+        calls=start()+[rpc(i,m,p) for i,(m,p) in enumerate([
+            ("tools/call",dict(name="list_projects",arguments={})),("tools/call",dict(name="list_slos")),
+            ("tools/call",dict(name="list_projects",arguments={"x":1})),("tools/call",dict(name="get_slo",arguments={})),
+            ("tools/call",dict(name="get_slo",arguments=dict(id="x"))),("tools/call",dict(name="get_slo",arguments=dict(id=999))),
+            ("tools/call",dict(name="list_slos",arguments=dict(project_id=1))),("tools/call",dict(name="nope",arguments={})),
+            ("tools/call",dict(name="list_projects",arguments=[])),("tools/call",dict(name="list_projects",arguments=True)),
+            ("tools/call",dict(name="list_projects",arguments=json.loads(deep))),
+            ("tools/call",dict(name="list_slos",arguments=dict(project_id=json.loads(deep)))),
+            ("tools/call",dict(name="query_logs",arguments=dict(since="1w"))),("tools/call",dict(name="query_logs",arguments={})),
+            *[("tools/call",dict(name="query_logs",arguments=a)) for a in [dict(since="7d2h"),dict(since="0d"),dict(since="1.5d"),
+              dict(since="-1h"),dict(since="1h30m"),dict(since="x"),dict(since="1"),dict(since=".h"),dict(since="1µs"),
+              dict(since="99999999999999999999h"),{"from":"x","to":"y"},{"from":"2026-01-01T00:00:00Z"},
+              {"from":"2026-01-02T00:00:00Z","to":"2026-01-01T00:00:00Z"},{"since":"1h","from":"2026-01-01T00:00:00Z"},
+              {"from":"2026-13-01T00:00:00Z","to":"2026-01-01T00:00:00Z"},{"from":"2026-01-01t00:00:00z","to":"2026-01-01T00:00:00Z"}]],
+            ("tools/call",dict(name="list_exceptions",arguments=dict(page_size=0))),
+            ("tools/call",dict(name="query_metrics",arguments=dict(queries=[dict(name=1)]))),
+            ("tools/call",dict(name="query_metrics",arguments=dict(queries="x"))),("tools/call",dict(name="list_projects",arguments=None)),
+            ("prompts/get",dict(name="debug_issue",arguments=dict(reference="<a&b> \u2028\"x"))),
+            ("prompts/get",dict(name="debug_issue",arguments=dict(reference=None))),("prompts/get",dict(name="debug_issue")),
+            ("prompts/get",dict(name="whats_broken",arguments=dict(window=""))),("prompts/get",dict(name="nope")),
+            ("skills/get",dict(uri="skill://traceway/SKILL.md")),("skills/get",dict(uri="nope")),("skills/get",dict(uri="")),
+            ("resources/read",dict(uri="traceway://knowledge/debug-flow")),("resources/read",dict(uri="<nope>")),
+            ("completion/complete",dict(ref=1)),("completion/complete",dict(ref=dict(type=1))),("completion/complete",dict(ref={})),
+            ("completion/complete",dict(ref=dict(type="ref/prompt",name="debug_issue"))),
+            ("completion/complete",dict(ref=dict(type="ref/prompt",name="debug_issue"),argument=dict(name="reference",value="a"))),
+            ("tools/list",dict(_meta={"io.modelcontextprotocol/protocolVersion":"x"})),("ping",dict(_meta={"progressToken":"t"})),
+            ("initialize",init()),("subscriptions/listen",dict(notifications=dict(toolsListChanged=True))),("ping",None)])]
+        calls+=['{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":33}}',rpc(99,"ping"),
+                '{"jsonrpc":"2.0","method":"nope"}','{"jsonrpc":"2.0","id":5,"result":{}}',rpc(1.5,"ping"),rpc("s","ping"),
+                rpc(None,"ping"),'[{"jsonrpc":"2.0","id":1,"method":"ping"}]']
+        groups=[
+            [rpc(1,"nope"),rpc(2,"tools/call"),rpc(3,"notifications/initialized"),rpc(4,"tools/list"),rpc(5,"ping",raw="[]"),
+             rpc(6,"initialize"),rpc(7,"initialize",raw="null"),rpc(8,"initialize",raw='{"protocolVersion":1}'),
+             rpc(9,"initialize",raw='{"clientInfo":{"name":1}}'),rpc(10,"initialize",raw='{"protocolVersion":"1999"}'),rpc(11,"tools/list")],
+            [rpc(1,"ping"),'[{"jsonrpc":"2.0","id":2,"method":"ping"},%s,{"jsonrpc":"2.0","id":3,"method":"nope"}]'%start("2024-11-05")[0],
+             '[{"jsonrpc":"2.0","method":"notifications/initialized"}]','[{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{"cursor":"x"}},{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"<x>"}}]'],
+            matrix,calls,
+            ['{"jsonrpc":"2.0","id":1,','"method":"ping"}',rpc(2,"ping")+" "+rpc(3,"ping")],
+            ['{"jsonrpc":"2.0","id":1,"method":"ping"'],["not json"],['{"jsonrpc":"1.0","id":1,"method":"ping"}'],
+            ['{"id":1,"method":"ping"}'],['{"jsonrpc":2,"id":1,"method":"ping"}'],['{"jsonrpc":"2.0","id":true,"method":"ping"}'],
+            ['{"jsonrpc":"2.0","id":{},"method":"ping"}'],['{"jsonrpc":"2.0","id":1e400,"method":"ping"}'],
+            ['{"jsonrpc":"2.0","id":1,"method":5}'],['{"jsonrpc":"2.0"}'],["[]"],["5"],
+            [rpc(1,"ping",dict(x=json.loads("["*1001+"]"*1001)))],start()+['[{"jsonrpc":"2.0","id":1,"method":"ping"}]'],
+        ]
+        for write,keys in [(False,("GO_CLI","CLI")),(True,("GO_WRITE","WRITE_CLI"))]:
+            for n,group in enumerate(groups+[start()+[rpc(1,"tools/call",dict(name="list_projects",arguments={}))]]):
+                with self.subTest(write=write,group=n):
+                    go,rust=[self.wire(os.environ[k],closed if n==len(groups) else url,group) for k in keys]
+                    for a,b in zip(go,rust):
+                        self.assertEqual(a,b)
 
     def test_http(self):
         def send(method,params,session=None,path="/mcp",token=None,status=200):

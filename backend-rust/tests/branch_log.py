@@ -12,6 +12,8 @@ NOISE = [(re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
          (re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)"), "<time>"),
          (re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):\d+"), "<host>"),
          (re.compile(r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}\b"), "<token>"),
+         # A range from the epoch to now: its minutes and seconds depend on when the request ran.
+         (re.compile(r"\d{5,}h\d+m\d+(?:\.\d+)?s"), "<epoch range>"),
          (re.compile(r"\d{5,}"), "<n>")]
 HEADERS = ("Content-Type", "Location", "WWW-Authenticate", "Cache-Control", "Content-Disposition",
            "Content-Encoding")

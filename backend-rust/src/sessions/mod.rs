@@ -330,7 +330,18 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         ("GET", [_, id, act @ ("timeline" | "recording")]) => (*id, *act),
         _ => return Err(err(404, "")),
     };
-    let id = Uuid::parse_str(raw).map_err(|_| invalid())?.to_string();
+    let id = Uuid::parse_str(&gobind::unescape(raw))
+        .map_err(|_| {
+            err(
+                400,
+                if action == "timeline" {
+                    "Invalid session id"
+                } else {
+                    "Invalid sessionId"
+                },
+            )
+        })?
+        .to_string();
     if action == "timeline" {
         return timeline::load(&db, p, &id, &c.query);
     }

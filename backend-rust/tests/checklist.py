@@ -16,7 +16,7 @@ GROUPS = {
     "sessions/visitor": "getVisitorPaths", "sessions/mod": "Session SessionDetail",
     "sessions/timeline": "SessionTimeline", "ai/mod": "AiTrace", "spans": "GetOtelSpan SpanExplorer",
     "logs": "Log", "issues": "ExceptionStackTrace", "auth": "Auth", "recovery": "Invitation PasswordReset",
-    "sso": "OAuth", "device": "DeviceAuth", "oauth": "OauthAuthorize", "tokens": "PAT",
+    "sso": "OAuth", "device": "DeviceAuth", "oauth": "OauthAuthorize", "tokens": "PAT AgentConnection",
     "setup": "SetupToken Setup", "members": "Organization Member", "symbols": "SourceMap Symbols",
     "monitor/mod": "NotificationChannel NotificationRule NotificationHistory SyntheticCheck",
     "slo/mod": "SLO", "monitor/runner": "SyntheticRunner", "monitor/status": "StatusPage Incident",

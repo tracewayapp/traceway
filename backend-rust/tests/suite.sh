@@ -22,6 +22,7 @@ python3 tests/issues.py
 python3 tests/archive.py
 python3 tests/tokens.py
 python3 tests/device.py
+python3 tests/agent_connections.py
 python3 tests/members.py
 python3 tests/documents.py
 python3 tests/details.py

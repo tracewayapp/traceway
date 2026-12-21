@@ -47,6 +47,7 @@ Read/Project GET /api/loki/:projectId/loki/api/v1/query
 Read/Project GET /api/loki/:projectId/loki/api/v1/query_range
 Read/Project GET /api/loki/:projectId/loki/api/v1/series
 Read/Project GET /api/loki/:projectId/loki/api/v1/status/buildinfo
+Dashboard/User GET /api/me/agent-connections
 Dashboard/User GET /api/me/invitations
 Dashboard/User GET /api/me/login-bundle
 Dashboard/User GET /api/me/preferences

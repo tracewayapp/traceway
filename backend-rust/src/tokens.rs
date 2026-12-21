@@ -76,6 +76,34 @@ pub fn list(app: &App, user: i64) -> Result {
     Ok(Value::Array(rows))
 }
 
+pub fn connections(app: &App, user: i64) -> Result {
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = vec![];
+    for row in app
+        .db()?
+        .prepare_cached(
+            "SELECT rt.family_id,rt.client_id,COALESCE(oc.name,''),rt.scope,rt.created_at
+            FROM refresh_tokens rt LEFT JOIN oauth_clients oc ON oc.id=rt.client_id
+            WHERE rt.user_id=? AND rt.revoked=false AND rt.used=false AND rt.expires_at>?
+            ORDER BY rt.created_at DESC",
+        )?
+        .query_map(params![user, now()], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                json!({"id":r.get::<_,String>(0)?,"clientId":r.get::<_,String>(1)?,
+                    "clientName":r.get::<_,String>(2)?,"scope":r.get::<_,String>(3)?,
+                    "lastActiveAt":display_date(r.get(4)?)}),
+            ))
+        })?
+    {
+        let (family, row) = row?;
+        if seen.insert(family) {
+            rows.push(row);
+        }
+    }
+    Ok(Value::Array(rows))
+}
+
 pub fn revoke(app: &App, c: &Call, user: i64) -> Result {
     let id = c
         .path

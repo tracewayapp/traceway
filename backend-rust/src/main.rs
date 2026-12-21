@@ -160,7 +160,10 @@ fn display_date(s: String) -> String {
         s
     };
     date(&s)
-        .map(|d| d.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        .map(|d| {
+            let t = d.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+            format!("{}Z", t.trim_end_matches('0').trim_end_matches('.'))
+        })
         .unwrap_or(s)
 }
 fn get<'a>(q: &'a Query, key: &str) -> &'a str {
@@ -433,6 +436,7 @@ impl Call {
                     _ if overview::org_path(self) => overview::organization(app, self, user.id)?,
                     ("GET", "metrics/discover/org") => metrics::organization(app, self, user.id)?,
                     ("GET", "personal-access-tokens") => tokens::list(app, user.id)?,
+                    ("GET", "me/agent-connections") => tokens::connections(app, user.id)?,
                     ("POST", "personal-access-tokens") if user.kind == "session" => {
                         tokens::create(app, self, user)?
                     }

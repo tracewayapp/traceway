@@ -45,6 +45,7 @@ GET /escalation-policies
 GET /has-organizations
 GET /health/deep
 GET /invitations/:token
+GET /me/agent-connections
 GET /me/invitations
 GET /me/login-bundle
 GET /me/preferences

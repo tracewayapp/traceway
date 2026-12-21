@@ -49,7 +49,13 @@ const TCP: &[(&str, Go)] = &[
 ];
 const BROWSER: &[(&str, Go)] = &[("script", Go::Text), ("env", Go::Dict)];
 
-pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
+pub fn same_probe(saved: &Value, cfg: &Value) -> bool {
+    (saved.is_null() || saved.is_object())
+        && unfit(saved, HTTP, "").is_none()
+        && decoded(saved, HTTP) == decoded(cfg, HTTP)
+}
+
+pub fn validate(kind: &str, cfg: &Value, check_host: bool) -> Result<()> {
     let fields = match kind {
         "http" => HTTP,
         "tcp" => TCP,
@@ -58,6 +64,12 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
     };
     if !(cfg.is_null() || cfg.is_object()) || unfit(cfg, fields, "").is_some() {
         return Err(validation("The check configuration is not valid JSON."));
+    }
+    if kind == "http"
+        && check_host
+        && let Err(message) = host::probe_host(cfg)
+    {
+        return Err(validation(message));
     }
     if kind == "tcp" {
         if text(cfg, "host").trim().is_empty() {
@@ -244,7 +256,7 @@ fn exchange(
 fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(), String> {
     let cfg = &check["config"];
     let kind = text(check, "checkType");
-    validate(kind, cfg).map_err(|e| e.1)?;
+    validate(kind, cfg, false).map_err(|e| e.1)?;
     let timeout = Duration::from_secs(number(check, "timeoutSeconds").clamp(1, 120) as u64);
     let start = Instant::now();
     if kind == "tcp" {
@@ -291,11 +303,14 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
     }
     let method = text(cfg, "method").to_uppercase();
     let method = if method.is_empty() { "GET" } else { &method };
+    let host = host::probe_host(cfg).map_err(str::to_owned)?;
+    let follow = cfg["followRedirects"] == true;
+    // With a Host override the probe follows redirects itself, hop by hop.
     let mut builder = Client::builder()
         .tls_info(true)
         .no_proxy()
         .timeout(timeout)
-        .redirect(if cfg["followRedirects"] == true {
+        .redirect(if follow && host.is_none() {
             Policy::limited(10)
         } else {
             Policy::none()
@@ -303,9 +318,14 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
         .danger_accept_invalid_certs(cfg["skipTlsVerify"] == true);
     if network::restricted() {
         builder = builder.dns_resolver(Arc::new(network::PublicDns));
-        if cfg["followRedirects"] == true {
+        if follow && host.is_none() {
             builder = builder.redirect(network::redirects())
         }
+    } else {
+        // Honor HTTP(S)_PROXY like Go's transport, so probes work where egress needs a proxy.
+        builder = builder.proxy(reqwest::Proxy::custom(|url| {
+            host::env_proxy(url).filter(|p| matches!(p.scheme(), "http" | "https"))
+        }));
     }
     if let Some(path) = env::var_os("SSL_CERT_FILE")
         && let Ok(pem) = std::fs::read(path)
@@ -320,16 +340,21 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
         method.parse().map_err(|_| "invalid method")?,
         text(cfg, "url").trim(),
     );
+    let overridden = |name: &str| host.is_some() && name.eq_ignore_ascii_case("host");
     if let Some(headers) = cfg["headers"].as_object() {
         for (k, v) in headers {
-            req = req.header(k, v.as_str().unwrap_or_default());
+            if !overridden(k) {
+                req = req.header(k, v.as_str().unwrap_or_default());
+            }
         }
     }
     let auth = &cfg["auth"];
     req = match text(auth, "type") {
         "basic" => req.basic_auth(text(auth, "username"), Some(text(auth, "password"))),
         "bearer" => req.bearer_auth(text(auth, "token")),
-        "header" => req.header(text(auth, "headerName"), text(auth, "headerValue")),
+        "header" if !overridden(text(auth, "headerName")) => {
+            req.header(text(auth, "headerName"), text(auth, "headerValue"))
+        }
         _ => req,
     };
     if let Some(body) = cfg["body"].as_str() {
@@ -338,7 +363,14 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
             req = req.header("Content-Type", ct)
         }
     }
-    let response = req.send().map_err(|e| e.without_url().to_string())?;
+    let response = match &host {
+        None => req.send().map_err(|e| e.without_url().to_string())?,
+        Some(host) => {
+            let base = req.build().map_err(|e| e.without_url().to_string())?;
+            let skip = cfg["skipTlsVerify"] == true;
+            host::send(&client, base, host, follow, skip, start + timeout)?
+        }
+    };
     *code = response.status().as_u16();
     if let Some(der) = response
         .extensions()

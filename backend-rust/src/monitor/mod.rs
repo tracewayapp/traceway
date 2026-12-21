@@ -8,6 +8,7 @@ use rusqlite::Row;
 mod adapters;
 mod delivery;
 mod events;
+mod host;
 pub(crate) mod mail;
 mod network;
 pub mod paging;
@@ -272,6 +273,32 @@ fn unfit(cfg: &Value, fields: &[(&str, Go)], owner: &str) -> Option<String> {
         }
     })
 }
+// What json.Unmarshal leaves in the Go struct, compared as reflect.DeepEqual would.
+fn decoded(cfg: &Value, fields: &[(&str, Go)]) -> Value {
+    let list = |v: &Value, item: fn(&Value) -> Value| {
+        v.as_array()
+            .map_or(Value::Null, |a| a.iter().map(item).collect())
+    };
+    let fields = fields.iter().map(|&(key, kind)| {
+        let v = &cfg[key];
+        let value = match kind {
+            Go::Text => json!(v.as_str().unwrap_or_default()),
+            Go::Int => json!(v.as_i64().unwrap_or_default()),
+            Go::Float => json!(v.as_f64().unwrap_or_default()),
+            Go::Flag => json!(v.as_bool().unwrap_or_default()),
+            Go::Texts => list(v, |x| json!(x.as_str().unwrap_or_default())),
+            Go::Ints => list(v, |x| json!(x.as_i64().unwrap_or_default())),
+            Go::Dict => v.as_object().map_or(Value::Null, |o| {
+                o.iter()
+                    .map(|(k, x)| (k.clone(), json!(x.as_str().unwrap_or_default())))
+                    .collect()
+            }),
+            Go::Nested(inner) => decoded(v, inner),
+        };
+        (key.to_owned(), value)
+    });
+    Value::Object(fields.collect())
+}
 // Gin answers 400 for a body that is not an object of these fields in their Go types.
 fn bind(data: &[u8], fields: &[(&str, Go)]) -> Result<Value> {
     let input = match parse(data)? {
@@ -322,7 +349,10 @@ fn save_check(
         return Err(validation("Failure threshold must be between 1 and 10."));
     }
     let config = input.get("config").unwrap_or(&old["config"]);
-    worker::validate(kind, config)?;
+    // A saved probe can predate Host validation: settings edits and pausing keep it.
+    let resuming = old["enabled"] == false && input["enabled"] == true;
+    let host = id == 0 || resuming || !worker::same_probe(&old["config"], config);
+    worker::validate(kind, config, host)?;
     if kind == "browser" && id == 0 {
         runner::require_browser()?;
     }

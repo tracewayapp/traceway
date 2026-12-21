@@ -194,6 +194,27 @@ class Mcp(unittest.TestCase):
                     for a,b in zip(go,rust):
                         self.assertEqual(a,b)
 
+    def test_mounts(self):
+        """Every mount answers a GET the SDK's way before any session exists."""
+        port = self.c.conn.port
+        scope = (f'Bearer error="insufficient_scope", resource_metadata="http://127.0.0.1:{port}'
+                 '/.well-known/oauth-protected-resource/mcp/write", scope="traceway:write"')
+        for path in ["/mcp", "/mcp/", "/mcp/write", "/mcp/write/"]:
+            write = path.startswith("/mcp/write")
+            for accept, status, body in [(None, 403, "insufficient scope\n") if write else
+                                         (None, 400, "Accept must contain 'text/event-stream' for GET requests\n"),
+                                         ("text/event-stream", 403, "insufficient scope\n") if write else
+                                         ("text/event-stream", 400, "Bad Request: GET requires an Mcp-Session-Id header\n")]:
+                headers = {"Authorization": "Bearer "+self.c.token}
+                if accept:
+                    headers["Accept"] = accept
+                self.c.conn.request("GET", path, headers=headers)
+                r = self.c.conn.getresponse()
+                with self.subTest(path=path, accept=accept):
+                    self.assertEqual((r.status, r.read().decode()), (status, body))
+                    self.assertEqual(r.getheader("Content-Type"), "text/plain; charset=utf-8")
+                    self.assertEqual(r.getheader("WWW-Authenticate"), scope if write else None)
+
     def test_http(self):
         def send(method,params,session=None,path="/mcp",token=None,status=200):
             headers={"Authorization":"Bearer "+(token or self.c.token),"Accept":"application/json, text/event-stream","Content-Type":"application/json"}

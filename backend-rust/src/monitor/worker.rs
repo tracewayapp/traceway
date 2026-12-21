@@ -253,53 +253,26 @@ fn exchange(
     ))
 }
 
-fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(), String> {
+fn millis(since: Instant) -> f64 {
+    since.elapsed().as_micros() as f64 / 1000.
+}
+/// Runs a probe. Like Go, the latency is timed from the dial or the request to the end of the
+/// response, and stays 0 when the probe stops before it sends anything.
+fn probe(
+    check: &Value,
+    code: &mut u16,
+    days: &mut i64,
+    latency: &mut f64,
+) -> std::result::Result<(), String> {
     let cfg = &check["config"];
     let kind = text(check, "checkType");
     validate(kind, cfg, false).map_err(|e| e.1)?;
     let timeout = Duration::from_secs(number(check, "timeoutSeconds").clamp(1, 120) as u64);
     let start = Instant::now();
     if kind == "tcp" {
-        let host = (text(cfg, "host"), number(cfg, "port") as u16);
-        let addresses = host
-            .to_socket_addrs()
-            .map_err(|e| e.to_string())?
-            .collect::<Vec<_>>();
-        if network::restricted() && addresses.iter().any(|addr| network::private(addr.ip())) {
-            return Err(format!(
-                "destination {:?} resolves to a private address",
-                host.0
-            ));
-        }
-        let sock = addresses
-            .into_iter()
-            .find_map(|addr| {
-                TcpStream::connect_timeout(&addr, timeout.saturating_sub(start.elapsed())).ok()
-            })
-            .ok_or("connection failed")?;
-        sock.set_read_timeout(Some(timeout))
-            .map_err(|e| e.to_string())?;
-        sock.set_write_timeout(Some(timeout))
-            .map_err(|e| e.to_string())?;
-        let deadline = start + timeout;
-        if cfg["useTls"] == true {
-            let tls = SslConnector::builder(SslMethod::tls_client())
-                .map_err(|e| e.to_string())?
-                .build();
-            let stream = tls
-                .connect(host.0, sock)
-                .map_err(|e| format!("TLS handshake failed: {e}"))?;
-            if let Some(cert) = stream.ssl().peer_certificate() {
-                *days = remaining(&cert)
-            }
-            exchange(stream, cfg, deadline)?;
-        } else {
-            exchange(sock, cfg, deadline)?;
-        }
-        if let Some(error) = expiry(*days, number(cfg, "tlsMinDaysRemaining"), true) {
-            return Err(error);
-        }
-        return Ok(());
+        let result = tcp(cfg, timeout, start, days);
+        *latency = millis(start);
+        return result;
     }
     let method = text(cfg, "method").to_uppercase();
     let method = if method.is_empty() { "GET" } else { &method };
@@ -363,14 +336,18 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
             req = req.header("Content-Type", ct)
         }
     }
+    let sent = Instant::now();
     let response = match &host {
-        None => req.send().map_err(|e| e.without_url().to_string())?,
-        Some(host) => {
-            let base = req.build().map_err(|e| e.without_url().to_string())?;
-            let skip = cfg["skipTlsVerify"] == true;
-            host::send(&client, base, host, follow, skip, start + timeout)?
-        }
-    };
+        None => req.send().map_err(|e| e.without_url().to_string()),
+        Some(host) => req
+            .build()
+            .map_err(|e| e.without_url().to_string())
+            .and_then(|base| {
+                let skip = cfg["skipTlsVerify"] == true;
+                host::send(&client, base, host, follow, skip, start + timeout)
+            }),
+    }
+    .inspect_err(|_| *latency = millis(sent))?;
     *code = response.status().as_u16();
     if let Some(der) = response
         .extensions()
@@ -386,7 +363,9 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
         reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11
     ) && !response.headers().contains_key("transfer-encoding")
         && !response.headers().contains_key("content-length");
-    if let Err(e) = response.take(1 << 20).read_to_end(&mut bytes) {
+    let read = response.take(1 << 20).read_to_end(&mut bytes);
+    *latency = millis(sent);
+    if let Err(e) = read {
         // Go treats a TLS close without close_notify as EOF on a close-delimited body.
         // Never accept a short fixed-length body or a truncated chunked transfer.
         let error = anyhow::Error::new(e);
@@ -420,7 +399,7 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
     if !pattern.is_empty() && !regex::Regex::new(pattern).is_ok_and(|r| r.is_match(&body)) {
         failures.push(format!("body does not match regex {pattern:?}"))
     }
-    let elapsed = start.elapsed().as_micros() as f64 / 1000.;
+    let elapsed = *latency;
     let limit = number(a, "maxResponseTimeMs");
     if limit > 0 && elapsed > limit as f64 {
         failures.push(format!("response time {elapsed:.0}ms exceeds {limit}ms"))
@@ -433,6 +412,53 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
     } else {
         Err(failures.join("; "))
     }
+}
+fn tcp(
+    cfg: &Value,
+    timeout: Duration,
+    start: Instant,
+    days: &mut i64,
+) -> std::result::Result<(), String> {
+    let host = (text(cfg, "host"), number(cfg, "port") as u16);
+    let addresses = host
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .collect::<Vec<_>>();
+    if network::restricted() && addresses.iter().any(|addr| network::private(addr.ip())) {
+        return Err(format!(
+            "destination {:?} resolves to a private address",
+            host.0
+        ));
+    }
+    let sock = addresses
+        .into_iter()
+        .find_map(|addr| {
+            TcpStream::connect_timeout(&addr, timeout.saturating_sub(start.elapsed())).ok()
+        })
+        .ok_or("connection failed")?;
+    sock.set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    sock.set_write_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    let deadline = start + timeout;
+    if cfg["useTls"] == true {
+        let tls = SslConnector::builder(SslMethod::tls_client())
+            .map_err(|e| e.to_string())?
+            .build();
+        let stream = tls
+            .connect(host.0, sock)
+            .map_err(|e| format!("TLS handshake failed: {e}"))?;
+        if let Some(cert) = stream.ssl().peer_certificate() {
+            *days = remaining(&cert)
+        }
+        exchange(stream, cfg, deadline)?;
+    } else {
+        exchange(sock, cfg, deadline)?;
+    }
+    if let Some(error) = expiry(*days, number(cfg, "tlsMinDaysRemaining"), true) {
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn execute(app: &App, owner: &str) -> Result<bool> {
@@ -453,14 +479,13 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
     };
     let id = number(&check, "id");
     let project = text(&check, "projectId");
-    let started = Instant::now();
     let mut code = 0;
     let mut days = -1;
-    let err = probe(&check, &mut code, &mut days)
+    let mut latency = 0.;
+    let err = probe(&check, &mut code, &mut days, &mut latency)
         .err()
         .unwrap_or_default();
     let ok = err.is_empty();
-    let latency = started.elapsed().as_micros() as f64 / 1000.;
     finish(
         app,
         Outcome {

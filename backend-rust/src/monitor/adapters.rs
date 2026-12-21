@@ -115,6 +115,7 @@ pub fn decode(kind: &str, cfg: Option<&Value>) -> Result<()> {
             ],
         ),
         "telegram" => ("TelegramAdapter", &[("botToken", Text), ("chatId", Text)]),
+        "sms" => ("SmsAdapter", &[("phoneNumber", Text)]),
         _ => return Ok(()),
     };
     let reason = match cfg {

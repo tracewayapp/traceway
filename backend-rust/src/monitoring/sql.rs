@@ -301,7 +301,7 @@ pub fn traced<T, E: std::fmt::Display>(
 }
 
 #[cfg(not(feature = "pgch"))]
-pub use sqlite::{before_open, hook, namespace};
+pub use sqlite::{before_open, failure_text, hook, namespace};
 #[cfg(not(feature = "pgch"))]
 mod sqlite {
     use super::*;
@@ -329,6 +329,16 @@ mod sqlite {
     // Go's modernc driver writes a failure as "<description>: <message> (<code>)".
     fn failure(code: i32, message: &str) -> String {
         format!("{}: {message} ({code})", errstr(code))
+    }
+    /// A SQLite error as Go's driver words it.
+    pub fn failure_text(e: &rusqlite::Error) -> String {
+        match e {
+            rusqlite::Error::SqliteFailure(f, Some(message)) => failure(f.extended_code, message),
+            rusqlite::Error::SqliteFailure(f, None) => {
+                format!("{} ({})", errstr(f.extended_code), f.extended_code)
+            }
+            other => other.to_string(),
+        }
     }
     fn on_log(code: i32, msg: &str) {
         if matches!(code & 0xff, 0 | 17 | 27 | 28 | 100 | 101) || current().is_none() {

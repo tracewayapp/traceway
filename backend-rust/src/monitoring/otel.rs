@@ -1245,7 +1245,11 @@ pub fn record_error(message: &str) {
     if !enabled() {
         return;
     }
-    let entry = (message.to_owned(), frames(&Backtrace::force_capture()));
+    let message = match CONTEXTS.with(|c| c.borrow().last().copied()) {
+        Some(prefix) => format!("{prefix}: {message}"),
+        None => message.to_owned(),
+    };
+    let entry = (message, frames(&Backtrace::force_capture()));
     LAST_ERROR.with(|l| l.replace(Some(entry.clone())));
     if let Some(ctx) = current() {
         let target = ctx.0.root.clone().unwrap_or(ctx);
@@ -1256,6 +1260,19 @@ pub fn record_error(message: &str) {
 }
 thread_local! {
     static LAST_ERROR: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static CONTEXTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+/// Go's `NewStackTraceErrorf("<prefix>: %w", err)` around a handler's step: an internal error
+/// made while the guard lives is reported as `<prefix>: <cause>`.
+pub struct ErrorContext(());
+pub fn error_context(prefix: &'static str) -> ErrorContext {
+    CONTEXTS.with(|c| c.borrow_mut().push(prefix));
+    ErrorContext(())
+}
+impl Drop for ErrorContext {
+    fn drop(&mut self) {
+        CONTEXTS.with(|c| c.borrow_mut().pop());
+    }
 }
 /// The text and frames of an error answered without text (internal() keeps its cause here).
 pub fn describe(text: &str) -> (String, String) {

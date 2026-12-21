@@ -251,6 +251,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     let db = app.store()?;
     if chart {
         let source = format!("log_records WHERE {sql}");
+        let _failing = monitoring::error_context("error charting log attribute");
         if c.path.ends_with("series") {
             let step = interval(
                 from.timestamp(),
@@ -277,6 +278,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         );
     }
     if histogram {
+        let _failing = monitoring::error_context("error loading log histogram");
         let step = interval(from.timestamp(), to.timestamp(), q.max_buckets);
         return monitoring::spanned(
             "loading log histogram",
@@ -298,6 +300,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         );
     }
     let _loading = monitoring::span("loading logs");
+    let _failing = monitoring::error_context("error loading logs");
     for (key, value) in [
         ("logs.range_seconds", range),
         ("logs.trace_filter", trace_filter.to_string()),

@@ -255,6 +255,11 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         } else {
             "loading endpoint"
         });
+        let failing = monitoring::error_context(if task {
+            "error loading task"
+        } else {
+            "error loading endpoint"
+        });
         let mut stmt = db.prepare(&sql)?;
         let mut rows = stmt.query(telemetry::params![p, id])?;
         let row = run(
@@ -272,6 +277,7 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         drop(rows);
         drop(stmt);
         drop(loading);
+        drop(failing);
         return detail(&db, row, task, true);
     }
     let field = if task { "taskName" } else { "endpoint" };
@@ -291,6 +297,13 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         q.method_filter = method(&q.method_filter)?
     }
     let (from, to) = q.times()?;
+    let _failing = monitoring::error_context(match (tail, task) {
+        ("", true) => "error loading tasks",
+        ("", false) => "error loading endpoints",
+        ("chart", _) => "error loading stacked chart data",
+        (_, true) => "error loading tasks by name",
+        _ => "error loading endpoints",
+    });
     let loading = monitoring::span(match (tail, task) {
         ("", true) => "loading tasks",
         ("", false) => "loading endpoints",
@@ -421,10 +434,19 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool, traced:
     let from = stamp(at - chrono::Duration::hours(24));
     let to = stamp(at + chrono::Duration::hours(24));
     let (id, trace, root) = (text("projectId"), text("traceId"), text("spanId"));
+    let failing = traced.then(|| monitoring::error_context("error loading spans"));
     let mut result = monitoring::spanned(name("loading spans"), &[], || {
         graph::Graphs::new(db).read(id, trace, root, at)
     })?;
+    drop(failing);
     let loading = traced.then(|| monitoring::span("loading exceptions"));
+    let _failing = traced.then(|| {
+        monitoring::error_context(if task {
+            "error loading allExceptions"
+        } else {
+            "error loading all exceptions"
+        })
+    });
     let spans = result["spans"].as_array().unwrap();
     let mut subtree = HashSet::from([root]);
     subtree.extend(spans.iter().filter_map(|s| s["spanId"].as_str()));

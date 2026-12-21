@@ -135,7 +135,9 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertEqual(len(events), 1)
         event = events[0]
         self.assertEqual(event["exception.type"], "*traceway.StackTraceError")
-        self.assertIn("saved_filters", event["exception.message"])
+        self.assertEqual(event["exception.message"],
+                         "failed to list saved filters: SQL logic error: no such table: saved_filters (1)")
+        self.assertEqual(status["message"], "Error #01: " + event["exception.message"] + "\n")
         self.assertTrue(FRAMES.fullmatch(event["exception.stacktrace"]), event["exception.stacktrace"])
 
     def test_statement_spans(self):
@@ -351,6 +353,68 @@ class Runner(unittest.TestCase):
 
     def sink_requests(self, sink):
         return sink.requests
+
+
+def drop_table(c, table, telemetry):
+    """Breaks a store under a running server, so its next read fails."""
+    import subprocess
+    import urllib.request
+    db = json.loads(os.getenv("TEST_DATABASES", "{}"))
+    if db.get("DB_TYPE") == "postgres":
+        if telemetry:
+            request = urllib.request.Request(db["CLICKHOUSE_HTTP_URL"] + "/?database=" + db["CLICKHOUSE_DATABASE"],
+                                             data=f"DROP TABLE {table}".encode())
+            request.add_header("X-ClickHouse-User", db["CLICKHOUSE_USERNAME"])
+            request.add_header("X-ClickHouse-Key", db["CLICKHOUSE_PASSWORD"])
+            urllib.request.urlopen(request).read()
+        else:
+            subprocess.run(["psql", "-q", "-h", db["POSTGRES_HOST"], "-p", db["POSTGRES_PORT"], "-U", db["POSTGRES_USERNAME"],
+                            "-d", db["POSTGRES_DATABASE"], "-c", f"DROP TABLE {table} CASCADE"],
+                           env=dict(os.environ, PGPASSWORD=db["POSTGRES_PASSWORD"]), check=True)
+        return True
+    if telemetry and not SQLITE_TELEMETRY:
+        return False
+    with closing(sqlite3.connect(c.directory / ("traceway_telemetry.db" if telemetry else "traceway.db"))) as conn:
+        conn.execute(f"DROP TABLE {table}")
+        conn.commit()
+    return True
+
+
+class StoreErrors(unittest.TestCase):
+    """A failed read is reported with Go's message: the handler's context and the driver's words."""
+
+    def test_messages(self):
+        sink = Sink()
+        from server import PAGE, WINDOW
+        with fresh(MONITORING_TRACEWAY_URL=f"tok-123@127.0.0.1:{sink.port}") as c:
+            c.register()
+            drop_table(c, "saved_filters", False)
+            c.call("GET", "saved-filters?page=logs", scoped=True, status=500)
+            telemetry = drop_table(c, "log_records", True)
+            if telemetry:
+                c.call("POST", "logs", dict(WINDOW, **PAGE), scoped=True, status=500)
+            time.sleep(1)
+        sink.close()
+        found = {}
+        for _, _, sp in sink.spans:
+            for e in sp.get("events", []):
+                found[sp["name"]] = attrs(e["attributes"])["exception.message"]
+        if os.getenv("DUMP_EXPECTED"):
+            print(json.dumps(found, indent=1))
+        expected = STORE_ERRORS["postgres" if json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres"
+                                else "sqlite"]
+        self.assertEqual(found.get("GET /api/saved-filters"), expected[0])
+        if telemetry:
+            # A ClickHouse message quotes the statement, which each server words its own way.
+            self.assertTrue(found.get("POST /api/logs", "").startswith(expected[1]), found.get("POST /api/logs"))
+
+
+STORE_ERRORS = {
+    "sqlite": ["failed to list saved filters: SQL logic error: no such table: saved_filters (1)",
+               "error loading logs: SQL logic error: no such table: log_records (1)"],
+    "postgres": ['failed to list saved filters: pq: relation "saved_filters" does not exist',
+                 "error loading logs: code: 60, message: Unknown table expression identifier 'log_records' in scope SELECT "],
+}
 
 
 class Stores(unittest.TestCase):

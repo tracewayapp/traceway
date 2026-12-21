@@ -524,6 +524,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
         });
         let db = app.store()?;
         let loading = traced.then(|| monitoring::span("loading exception by id"));
+        let _failing = traced.then(|| monitoring::error_context("error loading the exception"));
         let item = db
             .query_row(
                 "SELECT * FROM exceptions_v2 WHERE project_id=? AND id=?
@@ -551,6 +552,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
         let (size, offset) = (q.pagination.page_size, q.pagination.offset()?);
         let db = app.store()?;
         let loading = traced.then(|| monitoring::span("loading exception by hash"));
+        let _failing = traced.then(|| monitoring::error_context("error loading the group"));
         let group=db.query_row(&format!("SELECT {STACK}, MAX(recorded_at), MIN(recorded_at), COUNT(*)
             FROM exceptions_v2 WHERE project_id=? AND exception_hash=? GROUP BY exception_hash"),
             [project,hash], |r| Ok(json!({"exceptionHash":hash,"stackTrace":r.get::<_,String>(0)?,
@@ -613,6 +615,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
             WHERE a.project_id=?1 AND a.exception_hash=e.exception_hash),'0001-01-01')"
     };
     let loading = traced.then(|| monitoring::span("loading grouped exceptions"));
+    let failing = traced.then(|| monitoring::error_context("error loading exceptions"));
     let total: usize = db.query_row(
         &format!("SELECT COUNT(*) FROM (SELECT 1 {grouped})"),
         telemetry::params![project, from, to, q.search, kind, q.include_archived],
@@ -644,7 +647,9 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
     drop(rows);
     drop(stmt);
     drop(loading);
+    drop(failing);
     let trends = (traced && !groups.is_empty()).then(|| monitoring::span("loading hourly trends"));
+    let _failing = traced.then(|| monitoring::error_context("error loading trends"));
     let points = if org {
         HashMap::new()
     } else {

@@ -69,6 +69,7 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {
         if !page(target) {
             return Err(err(400, "page must be logs or spans"));
         }
+        let _failing = monitoring::error_context("failed to list saved filters");
         let rows=tx.prepare("SELECT f.*,u.name AS creator FROM saved_filters f LEFT JOIN users u ON u.id=f.created_by WHERE project_id=? AND page=? ORDER BY f.name,f.id")?.query_map([&p.id,target],|r|{
             let mut item=row(r)?;
             item["createdByName"]=json!(r.get::<_,Option<String>>("creator")?);

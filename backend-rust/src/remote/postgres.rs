@@ -53,13 +53,19 @@ impl Store {
         if matches!(result.status(), Status::CommandOk | Status::TuplesOk) {
             Ok(result)
         } else {
-            Err(failure(
+            // lib/pq, Go's driver, writes an error as its primary message after "pq: ".
+            let primary = result
+                .error_field(libpq::result::ErrorField::MessagePrimary)
+                .ok()
+                .flatten()
+                .map(|m| format!("pq: {m}"));
+            Err(failure(primary.unwrap_or_else(|| {
                 result
                     .error_message()
                     .ok()
                     .flatten()
-                    .unwrap_or_else(|| "Postgres query failed".into()),
-            ))
+                    .unwrap_or_else(|| "Postgres query failed".into())
+            })))
         }
     }
     pub fn command(&self, sql: &str) -> Result<()> {

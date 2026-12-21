@@ -114,6 +114,8 @@ fn storage_error(e: impl std::fmt::Display, transient: &[&str]) -> Error {
 }
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
+        #[cfg(not(feature = "pgch"))]
+        let e = monitoring::sql::failure_text(&e);
         storage_error(
             e,
             &[

@@ -576,11 +576,17 @@ pub fn ingest(
             }
             rows += 2 + run.spans.as_ref().map_or(0, |s| s.iter().flatten().count());
             let (t, task) = (Instant::now(), run.is_task);
+            let _failing = monitoring::error_context(if task {
+                "error inserting tasksToInsert"
+            } else {
+                "error inserting endpointsToInsert"
+            });
             batch.run(run, trace)?;
             timed(if task { 2 } else { 1 }, t);
         }
         for session in frame.sessions.into_iter().flatten() {
             let t = Instant::now();
+            let _failing = monitoring::error_context("error upserting sessions");
             batch.session(session, client)?;
             timed(3, t);
         }
@@ -589,6 +595,7 @@ pub fn ingest(
             rows += 1;
             let clip = e.session_recording_id.clone();
             let t = Instant::now();
+            let _failing = monitoring::error_context("error inserting exceptionStackTraceToInsert");
             let key = batch.exception(e)?;
             timed(4, t);
             if let Some(clip) = clip {
@@ -602,6 +609,7 @@ pub fn ingest(
                 tags.insert("server_name".into(), batch.server.to_owned());
             }
             let t = Instant::now();
+            let _failing = monitoring::error_context("error inserting metricPointsToInsert");
             tx.prepare_cached("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)")?
                 .execute(telemetry::params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
             timed(5, t);

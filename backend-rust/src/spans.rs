@@ -675,6 +675,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
     let db = app.store()?;
     let traced: Vec<(&str, &str)> = traced.iter().map(|(k, v)| (*k, v.as_str())).collect();
     if c.path != "spans/search" {
+        let _failing = monitoring::error_context("error charting spans");
         let attribute = (!req["attribute"].as_str().unwrap_or_default().is_empty()).to_string();
         let mut attrs = traced.clone();
         attrs.push(("spans.chart_attribute", &attribute));
@@ -705,6 +706,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         ("spans.page_size", page_size.as_str()),
     ]);
     let searching = monitoring::span("searching spans");
+    let _failing = monitoring::error_context("error searching spans");
     for (k, v) in &attrs {
         monitoring::attr(k, v);
     }
@@ -782,6 +784,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     let mut spans = Vec::new();
     let db = app.store()?;
     let loading = monitoring::span("loading trace spans");
+    let _failing = monitoring::error_context("error loading trace spans");
     let marks = vec!["?"; projects.len()].join(",");
     let sql = winning(&format!(
         "project_id IN ({marks}) AND trace_id=? AND recorded_at BETWEEN ? AND ?"

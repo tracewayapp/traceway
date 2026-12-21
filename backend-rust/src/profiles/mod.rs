@@ -154,6 +154,11 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
         .map(|b| b.series.values().map(|s| s.samples.len()).sum::<usize>())
         .sum();
     let converted = started.elapsed();
+    let _failing = monitoring::error_context(if native {
+        "error inserting profiling samples"
+    } else {
+        "error inserting OTEL profiling samples"
+    });
     let mut db = app.store()?;
     let tx = db.transaction()?;
     for b in batches {

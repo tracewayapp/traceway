@@ -277,6 +277,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             .map(|s| s.spans.len())
             .sum();
         let decoded = started.elapsed();
+        let _failing = monitoring::error_context("error inserting OTEL spans");
         let answer = spans::export(app, id, batch, c.protobuf, *enabled, *client)
             .map(|answer| plain(answer, c.protobuf))
             .map_err(retry)?;
@@ -299,7 +300,10 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         } else {
             client_logs::Outcome::default()
         };
-        logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
+        {
+            let _failing = monitoring::error_context("error inserting OTEL log records");
+            logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
+        }
         monitoring::ingest_batch(
             "logs",
             "log_records",
@@ -332,7 +336,10 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         let batch: ExportMetricsServiceRequest = decode(data, c)?;
         let rows = metric_points(&batch);
         let decoded = started.elapsed();
-        metrics(app, id, batch).map_err(retry)?;
+        {
+            let _failing = monitoring::error_context("error inserting OTEL metric points");
+            metrics(app, id, batch).map_err(retry)?;
+        }
         monitoring::ingest_batch(
             "metrics",
             "metric_points",

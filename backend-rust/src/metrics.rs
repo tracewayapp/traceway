@@ -355,6 +355,13 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
     };
     let meta = registry(app, id)?;
     let db = app.store()?;
+    let _failing = monitoring::error_context(if tags {
+        "failed to discover tag values"
+    } else if instances {
+        "failed to discover instances"
+    } else {
+        "failed to discover metrics"
+    });
     let discovering = monitoring::span(&if tags {
         format!("discover tag values: {name}.{key}")
     } else if instances {

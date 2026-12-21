@@ -13,9 +13,9 @@ pub mod duck;
 mod otel;
 pub mod sql;
 pub use otel::{
-    Ctx, SpanGuard, attr, blocking, capture, capture_ctx, capture_error, count, enabled, fatal,
-    flush, log, log_local, max, now, record_error, record_span, request_attr, scoped, span,
-    spanned, start_span, stop, task,
+    Ctx, SpanGuard, attr, blocking, capture, capture_ctx, capture_error, count, enabled,
+    error_context, fatal, flush, log, log_local, max, now, record_error, record_span, request_attr,
+    scoped, span, spanned, start_span, stop, task,
 };
 #[cfg(feature = "pgch")]
 pub use otel::{Task, log_fields};

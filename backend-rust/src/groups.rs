@@ -255,6 +255,13 @@ pub fn grouped(app: &App, task: bool, body: &[u8], id: &str, traced: bool) -> Re
     };
     let mut groups = BTreeMap::<String, Stats>::new();
     let db = app.store()?;
+    let _failing = traced.then(|| {
+        monitoring::error_context(if task {
+            "error loading stats by name"
+        } else {
+            "error loading stats"
+        })
+    });
     let loading = traced.then(|| {
         monitoring::span(if task {
             "loading grouped tasks"

@@ -169,6 +169,7 @@ pub fn home(app: &App, p: &str) -> Result {
     let from = to - chrono::Duration::days(1);
     let body=json!({"fromDate":from,"toDate":to,"pagination":{"page":1,"pageSize":10},"orderBy":"last_seen","searchType":"issues"}).to_string();
     monitoring::request_attr("project_id", p);
+    let failing = monitoring::error_context("error loading recent issues");
     let mut recent = monitoring::spanned("loading recent issues", &[], || {
         issues::list(app, "exception-stack-traces", body.as_bytes(), p, false)
     })?["data"]
@@ -176,6 +177,8 @@ pub fn home(app: &App, p: &str) -> Result {
     for item in recent.as_array_mut().into_iter().flatten() {
         item.as_object_mut().unwrap().remove("hourlyTrend");
     }
+    drop(failing);
+    let _failing = monitoring::error_context("error loading worst endpoints");
     let mut endpoints = monitoring::spanned("loading worst endpoints", &[], || {
         groups::grouped(app, false, body.as_bytes(), p, false)
     })?["data"]

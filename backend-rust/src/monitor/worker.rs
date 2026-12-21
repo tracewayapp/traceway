@@ -420,7 +420,7 @@ fn probe(check: &Value, code: &mut u16, days: &mut i64) -> std::result::Result<(
     if !pattern.is_empty() && !regex::Regex::new(pattern).is_ok_and(|r| r.is_match(&body)) {
         failures.push(format!("body does not match regex {pattern:?}"))
     }
-    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let elapsed = start.elapsed().as_micros() as f64 / 1000.;
     let limit = number(a, "maxResponseTimeMs");
     if limit > 0 && elapsed > limit as f64 {
         failures.push(format!("response time {elapsed:.0}ms exceeds {limit}ms"))
@@ -460,7 +460,7 @@ fn execute(app: &App, owner: &str) -> Result<bool> {
         .err()
         .unwrap_or_default();
     let ok = err.is_empty();
-    let latency = started.elapsed().as_secs_f64() * 1000.;
+    let latency = started.elapsed().as_micros() as f64 / 1000.;
     finish(
         app,
         Outcome {

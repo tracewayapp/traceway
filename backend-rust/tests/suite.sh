@@ -18,7 +18,7 @@ if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
     done
 fi
 python3 tests/channels.py
-python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queries.test_promql_infos
+python3 tests/queries.py Queries.test_promql Queries.test_promql_operators Queries.test_promql_infos Queries.test_logql Queries.test_logql_pipelines Queries.test_loki_drilldown
 python3 tests/issues.py
 python3 tests/archive.py
 python3 tests/tokens.py
@@ -34,7 +34,7 @@ python3 tests/client_metrics.py
 python3 tests/client_logs.py
 python3 tests/parity_ingest.py
 python3 tests/setup_flow.py
-python3 tests/mcp.py Mcp.test_http
+python3 tests/mcp.py Mcp.test_http Mcp.test_transport
 GO_CLI="$reference/traceway" GO_WRITE="$reference/traceway-write" CLI="$release/traceway" WRITE_CLI="$release/traceway-write" python3 tests/mcp.py Mcp.test_wire
 GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3 tests/mcp_writes.py
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/mcp_reads.py

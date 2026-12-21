@@ -408,10 +408,9 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                 .entry(name.to_string())
                 .or_insert_with(|| json!({"name":name,"tagKeys":m["tagKeys"],"projectIds":[]}));
             entry["projectIds"].as_array_mut().unwrap().push(json!(id));
-            for key in ["metricType", "unit"] {
-                if entry.get(key).is_none() && m[key].as_str().is_some_and(|v| !v.is_empty()) {
-                    entry[key] = m[key].clone()
-                }
+            // Go reads the stores here, not the registry: only a distribution has a type.
+            if m["metricType"] == "histogram" {
+                entry["metricType"] = json!("histogram")
             }
         }
     }

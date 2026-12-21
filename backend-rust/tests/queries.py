@@ -1,4 +1,4 @@
-"""Cross-runtime query tests. The LogQL cases need the separate logql reference."""
+"""Cross-runtime PromQL and LogQL query tests."""
 import base64
 import statistics
 import sys
@@ -57,6 +57,18 @@ class Queries(unittest.TestCase):
         self.assertEqual(self.api("query","rate(temp[1m])")["result"][0]["value"], [AT+2,str(2/60)])
         self.assertEqual(self.widget(q), {'{room="A"}':[dict(timestamp=iso(AT+3),value=2)]})
         self.api("query", "sum(", status=400)
+
+    def test_loki_drilldown(self):
+        """Grafana's Logs Drilldown endpoints answer empty, as Go's do."""
+        stats = {"summary": dict.fromkeys(["bytesProcessedPerSecond", "execTime", "linesProcessedPerSecond",
+                                           "totalBytesProcessed", "totalEntriesReturned", "totalLinesProcessed"], 0)}
+        args = urlencode(dict(query='{service_name=~".+"}', start=AT, end=AT+3, step=1))
+        for endpoint, expected in [("detected_labels", {"detectedLabels": []}),
+                                   ("index/volume", {"status": "success", "data": {"resultType": "vector", "result": [], "stats": stats}}),
+                                   ("index/volume_range", {"status": "success", "data": {"resultType": "matrix", "result": [], "stats": stats}}),
+                                   ("patterns", {"status": "success", "data": []})]:
+            with self.subTest(endpoint=endpoint):
+                self.assertEqual(self.c.call("GET", f"loki/{self.c.project}/loki/api/v1/{endpoint}?{args}"), expected)
 
     def test_promql_infos(self):
         self.kind = "promql"

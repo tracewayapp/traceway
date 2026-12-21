@@ -10,6 +10,9 @@ on:
     paths:
       - "backend-rust/**"
       - "Dockerfile.rust-experimental"
+      # Embedded in the Rust server, and the Go side of its companion protocol.
+      - "backend/app/migrations/**"
+      - "backend/app/companion/**"
       - ".github/workflows/rust-backend.yml"
   pull_request:
     types: [labeled]

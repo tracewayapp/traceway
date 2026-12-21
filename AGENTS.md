@@ -9,6 +9,8 @@ Traceway is an error tracking and monitoring platform consisting of:
 - **Backend**: Go/Gin API server with ClickHouse database
 - **CLI**: Go/Cobra command-line client for the backend HTTP API (`/cli`), built twice from one source: read-only `traceway`, and `traceway-write` (`-tags write`, own config dir and OAuth client, write commands in `cmd/traceway/edition_write.go`). The skills in `skills/` and `plugins/` are generated from `cli/pkg/mcpserver/knowledge` by `just gen-skills` (`skills/traceway-setup` is written by hand; the same command copies it into `cli/pkg/skills/setup`, a generated copy the MCP server embeds, since `go:embed` cannot reach outside the `cli` module). Both MCP servers serve the same skills over the MCP Skills extension (`cli/pkg/mcpserver/skills.go`), in their MCP flavor: the files in `skills/` and `plugins/` are the CLI flavor (`npx skills add`, the plugins), while the MCP flavor of the same sources names tools instead of commands, has no install or login flow, and points at the `traceway://knowledge` resources instead of copying them. The knowledge resources and prompts are served in the MCP flavor too. Chunks and templates mark text only one flavor gets with `<!-- cli -->` / `<!-- mcp -->` / `<!-- end -->` lines, `knowledge.ToMCP` translates the rest through the `knowledge.Commands` dictionary, and the hand-written setup skill gets its MCP flavor from `skills.SetupMCPEdits` plus `ToMCP`, so its published files carry no markers. `go test` fails when served text names a tool, parameter or resource the serving server lacks, or keeps CLI usage; `just gen-skills-mcp DIR` writes the MCP flavor out for review. The agent benchmark lives in `cli/test/evals/` (own Go module; it runs every case through `traceway-sre-agent`), never under `skills/`: anything in a skill directory ships to users and to the agent under test. Skill layout, the two skill flavors, the checklist for changing a skill, the `tracewayapp/skills` mirror and its release: `dev-docs/ci.md`
 
+- **Backend in Rust (experimental)**: `backend-rust/`, a second implementation of the backend, the synthetics runner and both CLI editions. Go is the product and the reference; see "Experimental Rust Backend" below before touching it
+
 Traceway Cloud, the cloud-hosted version, is a separate repository: `../traceway-cloud`.
 
 ---
@@ -43,6 +45,8 @@ Traceway Cloud, the cloud-hosted version, is a separate repository: `../traceway
 | CLI | `cd cli && just eval-run --cases perf-db-n-plus-1 --models astra-6.2` | A benchmark run: every case goes through `traceway-sre-agent` (`../traceway-ai-sre-agent`, its `task` command) and a coding tool logged in on this machine, which pays. Local only (`yes` typed on a terminal, refused without one and in CI) |
 | Any | `nix develop` (or direnv via `.envrc`) | Dev shell with the Go and Node versions read from `backend/go.mod` and `.nvmrc`, plus `just`, `golangci-lint`, `govulncheck` (`flake.nix`; shells `default`, `backend`, `frontend`, `oxc`). Put `JWT_SECRET` in the gitignored `.envrc.local` |
 | Any | `./scripts/check-node-pins.sh` | Asserts every Dockerfile's `ARG NODE_VERSION` default matches `.nvmrc`; run by `release-traceway.yml` before it builds |
+
+| Rust backend (experimental) | `cd backend-rust && ./check.sh` | Builds Go and Rust on SQLite, then fmt, clippy, unit tests and the same black-box suites against both |
 
 **Node's version lives in `.nvmrc`** and nothing else derives it independently. To move Node, edit `.nvmrc` and the `ARG NODE_VERSION` default of each Dockerfile, then run `./scripts/check-node-pins.sh`.
 
@@ -1336,6 +1340,23 @@ Templates: `new_error`, `error_regression`, `check_down`, `check_recovered`, `al
 - **Adding an email**: add `emailtemplates/<name>.gohtml`, add its payload struct, and call `SendEmail` with `Template: "<name>"`. For a new rule type that only needs a sentence and a link, reuse `alert` by filling `models.EmailAlert`.
 - **Extension templates**: `services.RegisterEmailTemplates(fsys, patterns...)` adds templates from another module, named by file name like the core ones; call it from an `init` function, since `html/template` refuses to parse after its first execution. `Email.ReplyTo` sets a `Reply-To` header (sanitized and encoded like `To`).
 - **Preview**: `EMAIL_PREVIEW_ENABLED=true` registers `GET /api/email-preview` (index) and `GET /api/email-preview/:template`, which renders any template with sample data (`?format=text` shows the plaintext alternative). Off by default, so it is never a route in production. Sample data lives in `controllers/email_preview.controller.go`.
+
+---
+
+## Experimental Rust Backend (`/backend-rust`)
+
+**Experimental.** `backend-rust/` reimplements the backend in Rust against the same HTTP API, the same databases and the same environment variables, so a deployment can be switched to it and back without a data migration. It is not a replacement yet: **the Go backend is the product, the default everywhere and the reference for behavior.** Nothing in `backend/` may depend on it.
+
+- **New work goes to Go first.** A feature or fix is done when it is in `backend/` (and `cli/`). Port it to Rust in the same PR only when asked to; otherwise the Rust side is behind, which is expected, not a bug to fix in passing. When Go and Rust differ, Go is right, unless Go has a bug, which is then fixed in Go.
+- **What Rust reuses from Go at build time** (`build.rs`, `include_str!`): `backend/app/migrations/*`, `backend/static/frontend`, the email templates, the flagged-content term lists. A change there reaches Rust on the next build, so **a migration written for Go can break Rust's queries**. `.github/workflows/rust-backend.yml` runs for it on `main`, not on the PR: a red run there does not block Go, but Rust must not be released until it is fixed.
+- **Storage** is a cargo feature, as it is a build tag in Go: none = SQLite, `duckdb` = SQLite + DuckDB, `pgch` = PostgreSQL + ClickHouse (over ClickHouse's HTTP interface, not the native protocol). SQLite and DuckDB are single-instance, as in Go.
+- **Layout**: `src/main.rs` (state, startup, dispatch), one module per area under `src/`, `src/remote/` (Postgres and ClickHouse), `src/http1/` (the HTTP server), `src/companion.rs`, `cli/` (both CLI editions and the MCP server), `tests/` (Python black-box suites that run against either backend: `SERVER=<binary> python3 tests/<suite>.py`).
+- **Tests**: `./check.sh` for SQLite, `tests/duckdb.sh` and `tests/pgch.sh` for the other two (they take prebuilt binaries in `SERVER` and, for the Go comparison, `PEER`). CI is `rust-backend.yml`: on a PR's `ci` label when `backend-rust/` changed, and on `main`.
+- **Image**: `traceway-rust-experimental`, built from `Dockerfile.rust-experimental` with `STORAGE=sqlite|duckdb|pgch` (tags `sqlite`, `duckdb`, `pgch`; `latest` is `sqlite`) and published by hand with `release-rust-experimental.yml`. The regular `traceway` images are Go and never contain it.
+- **Extensions.** An application built on `Run` (Traceway Cloud) is Go code hooked into the Go backend. With the Rust server it runs next to it as a *companion*: `tracewaybackend.RunCompanion(addr)` serves only what the application registered (extension routes, hooks, its migrations, startup hooks), and the Rust server, started with `TRACEWAY_COMPANION_URL`, forwards every `/api` route it does not know to it, asks it for ingest permissions and limits, and reports usage. New organizations and alerts reach their hooks through the `extension_events` table. The protocol is `backend/app/companion` and `backend-rust/src/companion.rs`; **a new hook or extension point in core works on the Rust backend only once both carry it** (`backend/app/companion/example` and `backend-rust/tests/companion.py` are its test). PostgreSQL + ClickHouse only.
+- **Static build** for a host without libpq or OpenSSL: `backend-rust/static-build/build.sh <aarch64|x86_64> OUT`, which is what Traceway Cloud's release uses.
+
+What is measured, known to differ or missing: `backend-rust/README.md`.
 
 ---
 

@@ -40,14 +40,23 @@ struct Edit {
     expected_updated_at: Option<DateTime<Utc>>,
 }
 fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]) -> Result {
-    let id = parts
-        .first()
-        .map(|s| s.parse::<i64>().map_err(|_| invalid()))
-        .transpose()?;
     let method = c.method.as_str();
     if method != "GET" && p.readonly {
         return Err(err(403, "Access denied"));
     }
+    let id = parts
+        .first()
+        .map(|s| {
+            s.parse::<i64>()
+                .ok()
+                .filter(|i| *i > 0)
+                .ok_or_else(|| err(400, "Invalid post-mortem id"))
+        })
+        .transpose()?;
+    let sent: Option<Edit> = match (method, parts) {
+        ("PUT", [_]) => Some(parse(&c.body)?),
+        _ => None,
+    };
     if method == "PUT"
         && let Some(i) = id
     {
@@ -111,18 +120,18 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
             .collect::<Vec<_>>();
         return Ok(json!({"data":data,"pagination":pagination}));
     }
+    if let (Some(i), "GET", [_, "activity"]) = (id, method, parts) {
+        let events=db.prepare("SELECT e.id,e.user_id,e.action,e.changes,e.created_at,u.name FROM post_mortem_events e JOIN post_mortems m ON m.id=e.post_mortem_id LEFT JOIN users u ON u.id=e.user_id WHERE e.post_mortem_id=? AND m.project_id=? ORDER BY e.id DESC")?.query_map(params![i,p.id],|r|{
+            let changes:Vec<String>=serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
+            Ok(json!({"id":r.get::<_,i64>(0)?,"postMortemId":i,"userId":r.get::<_,Option<i64>>(1)?,"action":r.get::<_,String>(2)?,"changes":changes,"createdAt":display_date(r.get(4)?),"userName":r.get::<_,Option<String>>(5)?}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        return Ok(json!({"events":events}));
+    }
     let mut previous = Value::Null;
     if let Some(i) = id {
         previous = load(id)?.pop().ok_or_else(missing)?;
         match (method, parts) {
             ("GET", [_]) => return Ok(previous),
-            ("GET", [_, "activity"]) => {
-                let events=db.prepare("SELECT e.id,e.user_id,e.action,e.changes,e.created_at,u.name FROM post_mortem_events e LEFT JOIN users u ON u.id=e.user_id WHERE e.post_mortem_id=? ORDER BY e.id DESC")?.query_map([i],|r|{
-                    let changes:Vec<String>=serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
-                    Ok(json!({"id":r.get::<_,i64>(0)?,"postMortemId":i,"userId":r.get::<_,Option<i64>>(1)?,"action":r.get::<_,String>(2)?,"changes":changes,"createdAt":display_date(r.get(4)?),"userName":r.get::<_,Option<String>>(5)?}))
-                })?.collect::<rusqlite::Result<Vec<_>>>()?;
-                return Ok(json!({"events":events}));
-            }
             ("DELETE", [_]) => {
                 db.execute(
                     "DELETE FROM post_mortems WHERE project_id=? AND id=?",
@@ -136,7 +145,19 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     } else if method != "POST" {
         return Err(missing());
     }
-    let edit: Edit = parse(&c.body)?;
+    let edit: Edit = match sent {
+        Some(e) => e,
+        None => parse(&c.body)?,
+    };
+    if id.is_some()
+        && let Some(expected) = edit.expected_updated_at
+        && date(previous["updatedAt"].as_str().ok_or_else(invalid)?)? != expected
+    {
+        return Err(err(
+            409,
+            "The post-mortem was changed since it was read. Read it again and reapply the change.",
+        ));
+    }
     let title = edit.title.trim();
     if title.is_empty() {
         return Err(validation("Title is required."));
@@ -160,18 +181,20 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     if tags.len() > 20 {
         return Err(validation("A post-mortem can have at most 20 tags."));
     }
-    if id.is_some()
-        && let Some(expected) = edit.expected_updated_at
-        && date(previous["updatedAt"].as_str().ok_or_else(invalid)?)? != expected
-    {
-        return Err(err(
-            409,
-            "The post-mortem was changed since it was read. Read it again and reapply the change.",
-        ));
-    }
     if let Some(link) = edit.incident_id {
-        if !db.prepare("SELECT 1 FROM check_incidents i LEFT JOIN status_pages s ON i.status_page_id=s.id WHERE i.id=? AND (i.project_id=? OR (i.project_id IS NULL AND s.organization_id=?))")?.exists(params![link,p.id,p.org])?{
-            return Err(validation("Incident is not available for this project."))
+        let owner: Option<Option<String>> = db.query_row("SELECT i.project_id FROM check_incidents i LEFT JOIN synthetic_checks c ON c.id=i.check_id LEFT JOIN projects p ON p.id=c.project_id LEFT JOIN status_pages s ON s.id=i.status_page_id WHERE i.id=? AND (p.organization_id=? OR s.organization_id=?)",params![link,p.org,p.org],|r|r.get(0)).optional()?;
+        match owner {
+            None => {
+                return Err(validation(
+                    "The linked incident does not belong to this organization.",
+                ));
+            }
+            Some(Some(project)) if project != p.id => {
+                return Err(validation(
+                    "The linked incident belongs to a different project.",
+                ));
+            }
+            _ => {}
         }
         if db
             .prepare("SELECT 1 FROM post_mortems WHERE incident_id=? AND id<>?")?

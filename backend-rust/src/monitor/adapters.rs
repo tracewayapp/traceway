@@ -202,6 +202,7 @@ fn request(client: &Client, kind: &str, cfg: &Value, msg: &Value) -> anyhow::Res
             }
             client
                 .post("https://api.pushover.net/1/messages.json")
+                .header("User-Agent", "Traceway/1.0")
                 .form(&form)
         }
         _ => anyhow::bail!("unsupported channel"),
@@ -224,13 +225,22 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
         _ => (),
     }
     let mut builder = Client::builder().user_agent("Traceway").no_proxy();
-    if kind == "sms"
+    if matches!(kind, "sms" | "pushover")
         && let Ok(proxy) = env::var("HTTPS_PROXY")
     {
         builder = builder.proxy(
             reqwest::Proxy::https(proxy)
                 .map_err(|_| Failure("Invalid HTTPS proxy".into(), true))?,
         );
+    }
+    if kind == "pushover"
+        && let Some(path) = env::var_os("SSL_CERT_FILE")
+        && let Ok(pem) = std::fs::read(path)
+        && let Ok(certs) = reqwest::Certificate::from_pem_bundle(&pem)
+    {
+        for cert in certs {
+            builder = builder.add_root_certificate(cert)
+        }
     }
     let client = builder
         .timeout(Duration::from_secs(10))
@@ -245,10 +255,13 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
     let status = response.status().as_u16();
     let mut bytes = Vec::new();
     response
-        .take(4096)
+        .take(if kind == "pushover" { 1 << 20 } else { 4096 })
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     let doc: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    if kind == "pushover" {
+        return pushover(status, &bytes, &doc);
+    }
     let (name, ok, permanent) = match kind {
         "sms" => ("Twilio", (200..300).contains(&status), false),
         "slack" => (
@@ -261,12 +274,11 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
             status == 200 && doc["ok"] == true,
             matches!(status, 400 | 401 | 403 | 404),
         ),
-        "github" => (
+        _ => (
             "GitHub",
             status == 201,
             matches!(status, 400 | 401 | 404 | 410 | 422),
         ),
-        _ => ("Pushover", status == 200 && doc["status"] == 1, false),
     };
     if ok {
         return Ok(());
@@ -282,6 +294,29 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
     }
     Err(Failure(reason, permanent))
 }
+fn pushover(status: u16, bytes: &[u8], doc: &Value) -> std::result::Result<(), Failure> {
+    let texts = |v: &Value| v.is_string() || v.is_null();
+    if status == 200 {
+        if doc["status"] == 1 && texts(&doc["request"]) {
+            return Ok(());
+        }
+        let body = String::from_utf8_lossy(bytes);
+        return Err(format!("Pushover returned unexpected response: {body}").into());
+    }
+    if status == 429 {
+        return Err(String::from("Pushover rate limit exceeded (monthly quota exhausted)").into());
+    }
+    let errors = doc["errors"].as_array().filter(|v| v.iter().all(texts));
+    let reason = match errors {
+        Some(v) if !v.is_empty() => {
+            let v: Vec<_> = v.iter().map(|v| v.as_str().unwrap_or_default()).collect();
+            format!("Pushover returned {status}: {}", v.join("; "))
+        }
+        _ => format!("Pushover returned status {status}"),
+    };
+    Err(Failure(reason, status == 400))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

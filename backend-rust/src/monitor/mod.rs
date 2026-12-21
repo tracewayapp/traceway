@@ -570,7 +570,7 @@ fn edit(
         let raw = gobind::member(&c.body, "config");
         let cfg = &raw
             .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
+            .and_then(|raw| crate::go_json::from_str(raw).ok())
             .unwrap_or_default();
         if kind == "escalation" {
             let policy = number(cfg, "policyId");

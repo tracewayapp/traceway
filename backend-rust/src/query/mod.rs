@@ -97,9 +97,6 @@ fn parse_expr(s: &str) -> Result<Expr> {
     if s.len() > 16384 {
         return Err(err(400, "query too long"));
     }
-    if s.bytes().filter(|b| *b == b'(').count() > 256 {
-        return Err(err(400, "expression too complex"));
-    }
     modifiers::parse(s)
 }
 
@@ -1075,7 +1072,7 @@ fn distinct_counters(
         let mut seen = BTreeSet::new();
         while let Some(row) = rows.next()? {
             let mut labels: Labels =
-                serde_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
+                crate::go_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
             labels.retain(|_, v| !v.is_empty());
             if !seen.insert(labels) {
                 return Err(validation(

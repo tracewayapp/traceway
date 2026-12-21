@@ -333,7 +333,7 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
         .take(if kind == "pushover" { 1 << 20 } else { 4096 })
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    let doc: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let doc: Value = crate::go_json::from_slice(&bytes).unwrap_or_default();
     if kind == "pushover" {
         return pushover(status, &bytes, &doc);
     }
@@ -420,7 +420,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(req.url().path(), "/repos/o/r/issues");
-        let body: Value = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+        let body: Value =
+            crate::go_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
         assert_eq!(text(&body, "title").len(), 256);
         assert!(text(&body, "body").ends_with("[View in Traceway](https://example.test/a)"));
         assert_eq!(body["labels"][0], "urgent");

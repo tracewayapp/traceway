@@ -32,7 +32,7 @@ fn parse_definition(raw: &str) -> anyhow::Result<Definition> {
     let mut def: Definition = if raw.is_empty() {
         Definition::default()
     } else {
-        serde_json::from_str(raw)?
+        crate::go_json::from_str(raw)?
     };
     anyhow::ensure!(
         (0..=1).contains(&def.schema_version),
@@ -210,7 +210,7 @@ fn convert_widget_groups(tx: &Connection) -> anyhow::Result<usize> {
             let config = if config.is_empty() {
                 json!({})
             } else {
-                serde_json::from_str(&config)?
+                crate::go_json::from_str(&config)?
             };
             def.widgets.push(Widget {
                 id: uid,
@@ -439,7 +439,7 @@ fn fix_filesystem_source(
     def: &mut Definition,
     template: &HashMap<String, Value>,
 ) -> anyhow::Result<bool> {
-    let broken = canonical(&serde_json::from_str(BROKEN_FILESYSTEM_SOURCES)?);
+    let broken = canonical(&crate::go_json::from_str(BROKEN_FILESYSTEM_SOURCES)?);
     let Some(replacement) = template.get(FILESYSTEM_METRIC) else {
         return Ok(false);
     };
@@ -605,7 +605,7 @@ fn is_original(w: &Widget) -> bool {
         .any(|(title, kind, config)| {
             *title == w.title
                 && *kind == w.widget_type
-                && serde_json::from_str::<Value>(config).is_ok_and(|c| c == w.config)
+                && crate::go_json::from_str::<Value>(config).is_ok_and(|c| c == w.config)
         })
 }
 fn current_title(title: &str) -> &str {
@@ -772,7 +772,7 @@ mod tests {
             id: widget_id(),
             title: title.into(),
             widget_type: kind.into(),
-            config: serde_json::from_str(config).unwrap(),
+            config: crate::go_json::from_str(config).unwrap(),
         }
     }
 
@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn filesystem_fix_needs_a_fixed_template() {
-        let broken: Value = serde_json::from_str(BROKEN_FILESYSTEM_SOURCES).unwrap();
+        let broken: Value = crate::go_json::from_str(BROKEN_FILESYSTEM_SOURCES).unwrap();
         let mut def = Definition {
             schema_version: 1,
             widgets: vec![Widget {

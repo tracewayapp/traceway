@@ -81,7 +81,24 @@ impl Formatter for GoFormatter {
 #[cfg(test)]
 mod tests {
     use super::encode;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn values_nest_as_deep_as_go_reads() {
+        let nested = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+        let deep = std::thread::Builder::new()
+            .stack_size(crate::STACK)
+            .spawn(move || {
+                let value: Value = super::from_str(&nested(10000)).unwrap();
+                assert_eq!(encode(&value).unwrap(), nested(10000).into_bytes());
+                assert!(super::from_str::<Value>(&nested(10001)).is_err());
+                assert!(super::from_str::<Value>(r#"["[[[[", {"a": "]]]]"}]"#).is_ok());
+            });
+        deep.unwrap().join().unwrap();
+        assert!(super::within_depth(
+            format!("{} {}", nested(3), "[".repeat(20000)).as_bytes()
+        ));
+    }
 
     fn text<T: serde::Serialize>(value: T) -> String {
         String::from_utf8(encode(&value).unwrap()).unwrap()
@@ -122,4 +139,64 @@ mod tests {
         assert_eq!(text("é\"\n\u{1}"), r#""é\"\n\u0001""#);
         assert_eq!(text(json!({"<k>":"v"})), r#"{"\u003ck\u003e":"v"}"#);
     }
+}
+
+/// Go's decoder nests values up to 10000 deep, where serde_json stops at 128.
+const MAX_DEPTH: usize = 10000;
+
+/// Whether no array or object in the first value of `data` nests deeper than Go reads.
+pub fn within_depth(data: &[u8]) -> bool {
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for &b in data {
+        if quoted {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => quoted = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > MAX_DEPTH {
+                    return false;
+                }
+            }
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// A deserializer over the first value of `data` as deep as Go nests, or Go's refusal.
+pub fn reader(
+    data: &[u8],
+) -> serde_json::Result<serde_json::Deserializer<serde_json::de::SliceRead<'_>>> {
+    if !within_depth(data) {
+        return Err(serde::de::Error::custom("exceeded max depth"));
+    }
+    let mut de = serde_json::Deserializer::from_slice(data);
+    de.disable_recursion_limit();
+    Ok(de)
+}
+
+/// `crate::go_json::from_slice` that nests as deep as Go's `json.Unmarshal`.
+pub fn from_slice<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+    let mut de = reader(data)?;
+    let value = T::deserialize(&mut de)?;
+    de.end()?;
+    Ok(value)
+}
+
+pub fn from_str<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    from_slice(text.as_bytes())
 }

@@ -1405,7 +1405,7 @@ impl<'a> Parser<'a> {
             Some(b'-' | b'0'..=b'9') => self
                 .number(i)
                 .ok()
-                .and_then(|end| serde_json::from_slice(&self.b[i..end]).ok())
+                .and_then(|end| crate::go_json::from_slice(&self.b[i..end]).ok())
                 .unwrap_or(Value::Null),
             _ => Value::Null,
         }

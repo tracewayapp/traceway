@@ -61,7 +61,7 @@ pub fn record(
     if sid.is_nil() || raw.len() > 16384 {
         return Ok(());
     }
-    let Ok(steps) = serde_json::from_str::<Value>(raw) else {
+    let Ok(steps) = crate::go_json::from_str::<Value>(raw) else {
         return Ok(());
     };
     let id = field("traceway.trigger.id");

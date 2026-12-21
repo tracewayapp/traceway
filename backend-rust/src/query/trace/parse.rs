@@ -384,8 +384,9 @@ impl Parser {
         }
         let e = self.unary()?;
         if t.text == "-"
-            && let Expr::Static(mut v) = e.clone()
+            && let Expr::Static(v) = &e
         {
+            let mut v = v.clone();
             match v.k {
                 Kind::Int | Kind::Duration => {
                     if v.i == i64::MIN {

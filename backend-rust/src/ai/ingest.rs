@@ -127,7 +127,7 @@ fn tool_calls(output: &str, attrs: &Attributes) -> (i64, String) {
         }
     };
     if !output.is_empty() {
-        if let Ok(v) = serde_json::from_str::<Option<Object>>(output) {
+        if let Ok(v) = crate::go_json::from_str::<Option<Object>>(output) {
             let v = v.unwrap_or(Object {
                 choices: None,
                 content: None,
@@ -147,7 +147,8 @@ fn tool_calls(output: &str, attrs: &Attributes) -> (i64, String) {
                     record(part.name);
                 }
             }
-        } else if let Ok(messages) = serde_json::from_str::<Option<Vec<Option<Parts>>>>(output) {
+        } else if let Ok(messages) = crate::go_json::from_str::<Option<Vec<Option<Parts>>>>(output)
+        {
             for message in messages.into_iter().flatten().flatten() {
                 for part in message.parts.into_iter().flatten() {
                     if matches!(part.kind.as_deref(), Some("tool_call" | "tool_use")) {
@@ -336,7 +337,7 @@ impl<'a> Attributes<'a> {
                     Value::Array(
                         parts
                             .iter()
-                            .map(|p| serde_json::from_str(&encode(p)).unwrap_or_default())
+                            .map(|p| crate::go_json::from_str(&encode(p)).unwrap_or_default())
                             .collect(),
                     )
                 };

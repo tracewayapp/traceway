@@ -691,7 +691,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         if fields.is_empty() {
             return Ok(json!({"attributes":{},"attributesOmitted":true}));
         }
-        let attributes: Value = serde_json::from_str(&fields).map_err(internal)?;
+        let attributes: Value = crate::go_json::from_str(&fields).map_err(internal)?;
         return Ok(json!({"attributes":attributes}));
     }
     let projects = app

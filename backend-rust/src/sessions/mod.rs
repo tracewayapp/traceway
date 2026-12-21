@@ -200,7 +200,7 @@ fn playback(p: &str, keys: Vec<String>, merge: bool) -> Value {
             break;
         }
         budget -= file.len();
-        let Ok(mut v) = serde_json::from_slice::<Value>(&file) else {
+        let Ok(mut v) = crate::go_json::from_slice::<Value>(&file) else {
             continue;
         };
         if v.is_array() {

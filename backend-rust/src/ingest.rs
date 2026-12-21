@@ -18,12 +18,12 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
             ),
         ));
     }
-    serde_json::from_slice(data)
+    crate::go_json::from_slice(data)
         .or_else(|e| {
             if e.is_eof() {
                 return Err(e);
             }
-            let mut doc: Value = serde_json::from_slice(data).map_err(|_| e)?;
+            let mut doc: Value = crate::go_json::from_slice(data).map_err(|_| e)?;
             enum_numbers(&mut doc);
             serde_json::from_value(doc)
         })
@@ -44,7 +44,7 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
 }
 // Go names what its decoder stopped at. serde gives the place, the token is read back from the text.
 pub fn shape<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Error {
-    let Err(e) = serde_json::from_slice::<T>(data) else {
+    let Err(e) = crate::go_json::from_slice::<T>(data) else {
         return invalid();
     };
     let message = e.to_string();

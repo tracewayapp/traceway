@@ -405,8 +405,8 @@ pub fn probe(endpoint: &str, custom: &[String]) -> bool {
         })
 }
 fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8]) -> Result<T> {
-    let mut decoder = serde_json::Deserializer::from_slice(data);
-    Option::<T>::deserialize(&mut decoder)
+    crate::go_json::reader(data)
+        .and_then(|mut decoder| Option::<T>::deserialize(&mut decoder))
         .map(Option::unwrap_or_default)
         .map_err(|_| refusal(data))
 }

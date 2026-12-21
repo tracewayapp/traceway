@@ -54,7 +54,7 @@ fn scalar(v: &Value) -> String {
 
 /// Decodes a line that must hold exactly one JSON object, recording why not.
 fn object(line: &mut Line) -> Option<serde_json::Map<String, Value>> {
-    match serde_json::from_str::<Value>(&line.body) {
+    match crate::go_json::from_str::<Value>(&line.body) {
         Ok(Value::Object(obj)) => Some(obj),
         Ok(_) => {
             line.set_err("JSONParserErr", "the line is not a JSON object");
@@ -185,7 +185,7 @@ fn logfmt_pairs(line: &str, strict: bool) -> (Vec<(String, String)>, Option<Stri
             }
             let quoted = &line[i..=end];
             i = end + 1;
-            match serde_json::from_str::<String>(quoted) {
+            match crate::go_json::from_str::<String>(quoted) {
                 Ok(value) => pairs.push((key.to_string(), value)),
                 Err(_) if strict => {
                     return (pairs, Some(format!("invalid quoted value for {key}")));
@@ -358,10 +358,7 @@ pub(super) enum Condition {
     Pair(Box<Condition>, Box<Condition>, bool),
 }
 impl Condition {
-    pub fn parse(s: &str, depth: usize) -> Result<Self> {
-        if depth > 64 {
-            return Err(invalid());
-        }
+    pub fn parse(s: &str) -> Result<Self> {
         let mut level = 0;
         let mut quote = None;
         let mut escape = false;
@@ -386,8 +383,8 @@ impl Condition {
                     for sep in [" or ", " and ", ","] {
                         if let Some(rest) = s[i..].strip_prefix(sep) {
                             return Ok(Self::Pair(
-                                Box::new(Self::parse(s[..i].trim(), depth + 1)?),
-                                Box::new(Self::parse(rest.trim(), depth + 1)?),
+                                Box::new(Self::parse(s[..i].trim())?),
+                                Box::new(Self::parse(rest.trim())?),
                                 sep != " or ",
                             ));
                         }
@@ -397,7 +394,7 @@ impl Condition {
             }
         }
         if let Some(inner) = s.strip_prefix('(').and_then(|v| v.strip_suffix(')')) {
-            return Self::parse(inner.trim(), depth + 1);
+            return Self::parse(inner.trim());
         }
         static TERM: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^([a-zA-Z_][a-zA-Z_0-9]*)\s*(>=|<=|==|=~|!~|!=|>|<|=)\s*(.+)$").unwrap()

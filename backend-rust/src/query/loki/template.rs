@@ -27,10 +27,7 @@ enum Arg {
 struct ExprList(Vec<(String, Vec<Arg>)>);
 pub(super) struct Template(Vec<Part>);
 
-fn parse(tokens: &[&str], i: &mut usize, depth: u8) -> Result<ExprList> {
-    if depth > 40 {
-        return Err(invalid());
-    }
+fn parse(tokens: &[&str], i: &mut usize) -> Result<ExprList> {
     let mut pipe = vec![];
     loop {
         let mut op = String::new();
@@ -39,7 +36,7 @@ fn parse(tokens: &[&str], i: &mut usize, depth: u8) -> Result<ExprList> {
             let t = tokens[*i];
             *i += 1;
             if t == "(" {
-                let inner = parse(tokens, i, depth + 1)?;
+                let inner = parse(tokens, i)?;
                 if tokens.get(*i) != Some(&")") {
                     return Err(invalid());
                 }
@@ -79,7 +76,7 @@ impl ExprList {
             .map(|m| m.as_str())
             .collect::<Vec<_>>();
         let mut i = 0;
-        let result = parse(&tokens, &mut i, 0)?;
+        let result = parse(&tokens, &mut i)?;
         if i != tokens.len() {
             return Err(invalid());
         }

@@ -47,7 +47,7 @@ impl Reader<'_> {
             }
         }
         self.i += 1;
-        serde_json::from_slice(&self.b[start..self.i]).ok()
+        crate::go_json::from_slice(&self.b[start..self.i]).ok()
     }
     fn items<T>(
         &mut self,

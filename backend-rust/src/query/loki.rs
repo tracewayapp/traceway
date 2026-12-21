@@ -269,7 +269,7 @@ fn attributes(raw: String) -> Result<Labels> {
     if raw.is_empty() {
         return Ok(Labels::new());
     }
-    serde_json::from_str(&raw).map_err(internal)
+    crate::go_json::from_str(&raw).map_err(internal)
 }
 
 /// Hands the records a query reads to `each` one at a time, until it answers false.
@@ -439,7 +439,7 @@ fn compile_stage(s: &str, metric: bool) -> Result<(Apply, Kind)> {
         }
         return Ok((parse::unwrap(label.trim())?, Kind::Unwrap));
     }
-    let condition = parse::Condition::parse(s, 0)?;
+    let condition = parse::Condition::parse(s)?;
     let kind = Kind::LabelFilter(
         condition
             .conjunction()

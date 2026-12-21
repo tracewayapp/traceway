@@ -23,7 +23,7 @@ fn normalize(s: &str) -> Option<String> {
 }
 fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
     if file.ends_with(".map") {
-        let doc: Value = serde_json::from_slice(bytes).ok()?;
+        let doc: Value = crate::go_json::from_slice(bytes).ok()?;
         return ["debugId", "debug_id"]
             .into_iter()
             .find_map(|k| normalize(doc[k].as_str()?));
@@ -306,7 +306,7 @@ pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {
         .find(|kv| kv.key == "traceway.debug_ids")?
         .value
         .as_ref()?;
-    serde_json::from_str(&ingest::text(data)).ok()
+    crate::go_json::from_str(&ingest::text(data)).ok()
 }
 
 pub fn js(language: &str, scope: &str) -> bool {

@@ -131,7 +131,7 @@ pub fn session(app: &App, c: &Call) -> Result {
             v["projects"] = resolve(
                 &tx,
                 org,
-                &serde_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
+                &crate::go_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
                 &app.url,
             )?
         }
@@ -192,7 +192,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                 draft["projects"] = resolve(
                     &tx,
                     org,
-                    &serde_json::from_str(&s).map_err(internal)?,
+                    &crate::go_json::from_str(&s).map_err(internal)?,
                     &app.url,
                 )?
             }

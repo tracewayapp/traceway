@@ -23,7 +23,7 @@ pub(super) fn literal(s: &str) -> Result<String> {
     if let Some(s) = s.strip_prefix('`').and_then(|v| v.strip_suffix('`')) {
         Ok(s.into())
     } else {
-        serde_json::from_str(s).map_err(|_| invalid())
+        crate::go_json::from_str(s).map_err(|_| invalid())
     }
 }
 pub(super) fn list(mut s: &str) -> Result<Vec<&str>> {

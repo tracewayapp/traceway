@@ -245,7 +245,7 @@ fn compact(app: &App) -> Result<bool> {
                 min: row.get(3)?,
                 max: row.get(4)?,
                 zero: row.get(5)?,
-                buckets: serde_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
+                buckets: crate::go_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
             });
             *squares += row.get::<_, f64>(7)?;
         }

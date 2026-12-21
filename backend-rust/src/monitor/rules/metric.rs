@@ -217,7 +217,8 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
                     min: row.get(4)?,
                     max: row.get(5)?,
                     zero: row.get(6)?,
-                    buckets: serde_json::from_str(&row.get::<_, String>(7)?).map_err(internal)?,
+                    buckets: crate::go_json::from_str(&row.get::<_, String>(7)?)
+                        .map_err(internal)?,
                 });
             } else {
                 series.points.push(row.get(2)?)

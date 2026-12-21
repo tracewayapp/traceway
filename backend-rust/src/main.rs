@@ -133,7 +133,7 @@ impl IntoResponse for Error {
         if self.1.is_empty() {
             status.into_response()
         } else if let Some(body) = self.1.strip_prefix('\0') {
-            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            let body: Value = crate::go_json::from_str(body).unwrap_or_default();
             (status, Json(body)).into_response()
         } else {
             let mut response = (status, Json(json!({"error":self.1}))).into_response();
@@ -156,10 +156,10 @@ impl IntoResponse for Error {
 /// of repeated keys, and reads invalid UTF-8 and unpaired surrogates as U+FFFD.
 fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
     let first = |data: &[u8]| {
-        serde_json::Deserializer::from_slice(data)
+        go_json::reader(data)?
             .into_iter::<Value>()
             .next()
-            .unwrap_or_else(|| serde_json::from_slice(data))
+            .unwrap_or_else(|| crate::go_json::from_slice(data))
     };
     let value = first(data).or_else(|e| gobind::readable(data).map_or(Err(e), |b| first(&b)))?;
     serde_json::from_value(value)
@@ -1230,11 +1230,26 @@ fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
     tokio::net::TcpListener::from_std(socket)
 }
 
+// Go's goroutine stacks grow to 1 GB, so nesting Go reads (10000-deep JSON, a 16 KB query of
+// parentheses) never overflows it. Every thread here gets room for the same.
+const STACK: usize = 256 << 20;
+
 fn main() -> anyhow::Result<()> {
     let _ = dotenvy::from_path(".env");
-    run()
+    if env::var("RUST_MIN_STACK")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_none_or(|n| n < STACK)
+    {
+        // Safety: no other thread exists yet.
+        unsafe { env::set_var("RUST_MIN_STACK", STACK.to_string()) }
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(STACK)
+        .build()?
+        .block_on(run())
 }
-#[tokio::main]
 async fn run() -> anyhow::Result<()> {
     let proxies = proxies::Proxies::from_env()?;
     symbols::check_settings()?;

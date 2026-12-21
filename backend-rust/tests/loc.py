@@ -1,7 +1,7 @@
 """Count physical lines in tracked backend sources, including comments and blanks."""
 from collections import Counter
 import subprocess
-from route_catalog import ROOT, LOKI
+from route_catalog import ROOT
 
 
 def count(folder, ext, version=None):
@@ -27,4 +27,3 @@ def count(folder, ext, version=None):
 if __name__=="__main__":
     count("backend",".go")
     count("backend-rust",".rs")
-    count("backend",".go",LOKI)

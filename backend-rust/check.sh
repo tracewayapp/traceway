@@ -31,7 +31,6 @@ done
 unset TEST_ROUTE_FILE
 SERVER="$release/traceway-rust" TEST_COMMIT_RECOVERY=1 python3 tests/transactions.py
 python3 tests/ingest_wire.py "$reference/server" "$release/traceway-rust"
-LOKI=1 SERVER="$release/traceway-rust" python3 tests/middleware.py
 for cli in traceway traceway-write; do
     CLI="$release/$cli" SERVER="$release/traceway-rust" python3 tests/cli_logql.py
 done

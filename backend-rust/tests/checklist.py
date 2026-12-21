@@ -59,13 +59,9 @@ def module(route, handler):
 def read(directory, kind, schema):
     traces = defaultdict(lambda: defaultdict(set))
     tests = defaultdict(set)
-    sources = [directory/(kind+".sql")]
-    if kind == "go":
-        sources.append(directory/"loki/go.sql")
-    for file in sources:
-        for line in file.read_text().splitlines():
-            method, path, status, *names = line.split()
-            traces[method+" "+path][status] |= schema.intersection(names)
+    for line in (directory/(kind+".sql")).read_text().splitlines():
+        method, path, status, *names = line.split()
+        traces[method+" "+path][status] |= schema.intersection(names)
     for line in (directory/(kind+".evidence")).read_text().splitlines():
         method, path, status, test = line.split()
         assert (RUST/"tests"/test).is_file(), test
@@ -128,8 +124,7 @@ def generate(directory, output=RUST/"ENDPOINTS.md"):
     lines = []
     section = None
     for route, handler, chain in routes:
-        group = ("Origin and fallback" if " /api/" not in route else
-                 "Additional Loki API" if " /api/loki/" in route else "Go API and preflights")
+        group = "Origin and fallback" if " /api/" not in route else "Go API and preflights"
         if group != section:
             lines.extend(["","## "+group,""])
             section = group

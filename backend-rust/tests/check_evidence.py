@@ -10,7 +10,7 @@ from checklist import generate
 def verify(reference):
     with tempfile.TemporaryDirectory() as work:
         temp=Path(work)
-        for name in ["loki","go.sql","go.evidence"]:
+        for name in ["go.sql","go.evidence"]:
             (temp/name).symlink_to(reference/name)
         removed={"rust.sql":"POST /api/report","rust.evidence":"GET /health"}
         for name,route in removed.items():

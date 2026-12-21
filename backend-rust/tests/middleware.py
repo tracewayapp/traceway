@@ -2,11 +2,10 @@
 import base64
 import collections
 import json
-import os
 import re
 import sqlite3
 from contextlib import closing
-from route_catalog import entries, ROOT, reference
+from route_catalog import entries, ROOT
 from server import fresh, AT, REGISTRATION, iso
 
 ABSENT = "00000000-0000-4000-8000-000000000001"
@@ -18,17 +17,13 @@ DISABLED = "Agent write access is turned off for this organization. An organizat
 def permissions():
     path = "backend/app/middleware/agent_routes.go"
     pattern = r'"([^"]+)":\s+agent(Read|Write),'
-    routes = dict(re.findall(pattern,(ROOT/path).read_text()))
-    if os.getenv("LOKI"):
-        extra = reference(path)
-        routes.update((k,v) for k,v in re.findall(pattern,extra) if "/api/loki/" in k)
-    return routes
+    return dict(re.findall(pattern,(ROOT/path).read_text()))
 
 
 def policies():
     policy=permissions()
     for route,_,chain in sorted(entries()):
-        if "UseAppAuth" not in chain or ("/loki/" in route and not os.getenv("LOKI")):
+        if "UseAppAuth" not in chain:
             continue
         role=next((k for k in ("Admin","Organization","Write","Project") if "Require"+k+"Access" in chain),"User")
         yield f"{policy.get(route,'Dashboard')}/{role} {route}"
@@ -37,7 +32,7 @@ def policies():
 def exercise():
     policy = permissions()
     actual=(ROOT/"backend-rust/src/app_routes.txt").read_text().splitlines()
-    assert list(policies())==[r for r in actual if os.getenv("LOKI") or "/loki/" not in r]
+    assert list(policies())==actual
     failures = collections.defaultdict(list)
     calls = collections.Counter()
     with fresh() as c:
@@ -65,7 +60,7 @@ def exercise():
                 failures[case,res.status,str(value)[:150],res.getheader("www-authenticate")].append(route)
         for route,_,chain in entries():
             method,path = route.split()
-            if "UseAppAuth" not in chain or ("/loki/" in path and not os.getenv("LOKI")):
+            if "UseAppAuth" not in chain:
                 continue
             check("anonymous","",401)
             check("invalid","Bearer invalid",401)

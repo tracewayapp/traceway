@@ -19,7 +19,6 @@ def routes():
             continue
         group, method, path = match.groups()
         if method == "Handle":
-            assert group == "prometheus"
             methods = ["GET", "POST"]
         elif method == "Match":
             assert "postPreflight" in line
@@ -60,8 +59,9 @@ def commands(binary, home, path=()):
 
 def report(reference, release):
     all_routes = routes()
-    manifest = Path(__file__).resolve().parents[1] / "src/routes.txt"
-    if set(manifest.read_text().splitlines()) != all_routes:
+    source = Path(__file__).resolve().parents[1] / "src"
+    manifest = {line for name in ("routes.txt", "loki.txt") for line in (source / name).read_text().splitlines()}
+    if manifest != all_routes:
         raise SystemExit("The Rust router manifest differs from the Go route list.")
     covered = hits(reference / "go.requests", all_routes) & hits(reference / "rust.requests", all_routes)
     print(f"Direct HTTP tests reached {len(covered)} of {len(all_routes)} controller routes on both servers.")

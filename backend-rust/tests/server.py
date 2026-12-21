@@ -13,6 +13,8 @@ import time
 import sys
 import re
 
+import branch_log  # noqa: F401
+
 REGISTRATION = dict(email="owner@example.com", password="testing-123", name="Owner",
                     organizationName="Labs", timezone="UTC", projectName="Orders",
                     framework="opentelemetry")

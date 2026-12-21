@@ -1,17 +1,8 @@
 """Enumerate the standalone Go server, including preflights and origin-level routes."""
 from pathlib import Path
 import re
-import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-LOKI = "c0f5c3392"
-
-
-def reference(source):
-    result = subprocess.run(["git","show",LOKI+":"+source],cwd=ROOT,text=True,capture_output=True)
-    if result.returncode:
-        return Path(__file__).with_name("loki_go.txt").read_text()
-    return result.stdout
 
 
 def arguments(raw):
@@ -40,10 +31,6 @@ def controllers(source):
 def entries():
     source = "backend/app/controllers/routes.go"
     yield from controllers((ROOT/source).read_text())
-    extra = reference(source)
-    for route in controllers(extra):
-        if " /api/loki/" in route[0]:
-            yield route
     run = (ROOT/"backend/cmd/run.go").read_text()
     for path in ["/health", "/version"]:
         assert f'router.GET("{path}"' in run

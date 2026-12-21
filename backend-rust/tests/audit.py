@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from route_catalog import LOKI
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT.parent/"backend"
@@ -16,14 +15,14 @@ def replace(source, old, new, n=1):
     return source.replace(old,new)
 
 
-def go(tmp, output, backend=BACKEND):
+def go(tmp, output):
     mapping = {}
     def overlay(path, text):
         target = tmp/Path(path).name
         target.write_text(text)
-        mapping[str(backend/path)] = str(target)
+        mapping[str(BACKEND/path)] = str(target)
     run = "cmd/run.go"
-    source = (backend/run).read_text()
+    source = (BACKEND/run).read_text()
     source = replace(source,'import (','import (\n "github.com/tracewayapp/traceway/backend/v2/app/db/dbtrace"')
     key = "router.Use(middleware.GuardBodyReads"
     overlay(run,replace(source,key,'''router.Use(func(c *gin.Context) {
@@ -32,7 +31,7 @@ def go(tmp, output, backend=BACKEND):
     })
     '''+key))
     trace = "app/db/dbtrace/dbtrace.go"
-    source = (backend/trace).read_text()
+    source = (BACKEND/trace).read_text()
     source = replace(source,"!traceway.Enabled()","false",2)
     for typ in ("Rows","Result"):
         key = f"run func() (driver.{typ}, error)) (driver.{typ}, error) {{"
@@ -42,15 +41,7 @@ def go(tmp, output, backend=BACKEND):
         "AUDIT_PATH",json.dumps(str(output/"go.sql"))))
     config = tmp/"overlay.json"
     config.write_text(json.dumps({"Replace":mapping}))
-    subprocess.run(["go","build","-overlay",config,"-o",output/"go-server","./cmd/traceway"],cwd=backend,check=True)
-
-
-def loki(tmp,output):
-    with subprocess.Popen(["git","archive",LOKI,"backend","cli"],stdout=subprocess.PIPE,cwd=ROOT) as proc:
-        subprocess.run(["tar","xf","-","-C",tmp],stdin=proc.stdout,check=True)
-        if proc.wait():
-            raise SystemExit("The additional Go LogQL reference is unavailable")
-    go(tmp,output,tmp/"backend")
+    subprocess.run(["go","build","-overlay",config,"-o",output/"go-server","./cmd/traceway"],cwd=BACKEND,check=True)
 
 
 def rust(tmp,output):
@@ -82,4 +73,4 @@ if __name__=="__main__":
     with tempfile.TemporaryDirectory() as temp:
         dest=Path(sys.argv[2]).resolve()
         dest.mkdir(exist_ok=True)
-        {"rust":rust,"go":go,"loki":loki}[sys.argv[1]](Path(temp),dest)
+        {"rust":rust,"go":go}[sys.argv[1]](Path(temp),dest)

@@ -325,19 +325,19 @@ fn named(input: &Value) -> Result<&str> {
     Ok(name)
 }
 
-fn save_check(
-    db: &Connection,
-    id: i64,
-    project: &str,
-    input: &Value,
-    old: &Value,
-    name: &str,
-) -> Result<()> {
-    let kind = if id == 0 {
-        text(input, "checkType")
-    } else {
-        text(old, "checkType")
-    };
+const CHECK: &[(&str, Go)] = &[
+    ("name", Go::Text),
+    ("checkType", Go::Text),
+    ("enabled", Go::Flag),
+    ("intervalSeconds", Go::Int),
+    ("timeoutSeconds", Go::Int),
+    ("failureThreshold", Go::Int),
+];
+fn check_type<'a>(id: i64, input: &'a Value, old: &'a Value) -> &'a str {
+    text(if id == 0 { input } else { old }, "checkType")
+}
+fn valid_check(id: i64, input: &Value, old: &Value) -> Result<()> {
+    let kind = check_type(id, input, old);
     let interval = number(input, "intervalSeconds");
     let timeout = number(input, "timeoutSeconds");
     let threshold = number(input, "failureThreshold");
@@ -366,6 +366,22 @@ fn save_check(
     if kind == "browser" && id == 0 {
         runner::require_browser()?;
     }
+    Ok(())
+}
+fn save_check(
+    db: &Connection,
+    id: i64,
+    project: &str,
+    input: &Value,
+    old: &Value,
+    name: &str,
+) -> Result<()> {
+    valid_check(id, input, old)?;
+    let kind = check_type(id, input, old);
+    let interval = number(input, "intervalSeconds");
+    let timeout = number(input, "timeoutSeconds");
+    let threshold = number(input, "failureThreshold");
+    let config = input.get("config").unwrap_or(&old["config"]);
     let enabled = input["enabled"]
         .as_bool()
         .or(old["enabled"].as_bool())
@@ -426,12 +442,19 @@ fn resolve_rule(db: &Connection, old: &Value) -> Result<()> {
 fn edit(
     app: &App,
     c: &Call,
-    project: &str,
+    p: &account::Project,
     user: &auth::Identity,
     (base, at, action): (&str, Option<i64>, &str),
 ) -> Result {
+    let project = p.id.as_str();
     let uid = user.id;
     let id = at.unwrap_or(0);
+    if base == CHECKS && at.is_none() && companion::get().is_some() {
+        let input = bind(&c.body, CHECK)?;
+        named(&input)?;
+        valid_check(0, &input, &Value::Null)?;
+        companion::limit("check", p.org, 0)?;
+    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut reset = false;
@@ -536,17 +559,7 @@ fn edit(
         old["snoozedUntil"] = json!(until.map(display_date));
         answer = Some(old);
     } else if base == CHECKS {
-        let input = bind(
-            &c.body,
-            &[
-                ("name", Go::Text),
-                ("checkType", Go::Text),
-                ("enabled", Go::Flag),
-                ("intervalSeconds", Go::Int),
-                ("timeoutSeconds", Go::Int),
-                ("failureThreshold", Go::Int),
-            ],
-        )?;
+        let input = bind(&c.body, CHECK)?;
         let old = stored(&tx)?;
         if user.kind != "session"
             && (if at.is_none() {
@@ -665,7 +678,7 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
     let at = row_id(base, n)?;
     let id = at.unwrap_or(0);
     if write {
-        return edit(app, c, &p.id, user, (base, at, action));
+        return edit(app, c, p, user, (base, at, action));
     }
     if base == "synthetics/overview" || action == "series" {
         return aggregates(app, c, &p.id, id);

@@ -26,16 +26,13 @@ fn deliver(email: &str, msg: Value) {
     });
 }
 pub fn reset(app: &App, c: &Call) -> Result {
-    let mut db = app.db()?;
-    let tx = db.transaction()?;
     if c.path == "forgot-password" {
         let req = parse(&c.body)?;
         let email = field(&req, "email");
         valid_mail(email)?;
         let token = Uuid::new_v4().to_string();
         let t = Utc::now();
-        let changed=tx.execute("UPDATE users SET password_reset_token=?,password_reset_expires_at=?,password_reset_requested_at=? WHERE email=? AND (password_reset_requested_at IS NULL OR password_reset_requested_at<=?)",params![token,stamp(t+chrono::Duration::hours(1)),stamp(t),email,stamp(t-chrono::Duration::hours(1))])?;
-        tx.commit()?;
+        let changed=app.db()?.execute("UPDATE users SET password_reset_token=?,password_reset_expires_at=?,password_reset_requested_at=? WHERE email=? AND (password_reset_requested_at IS NULL OR password_reset_requested_at<=?)",params![token,stamp(t+chrono::Duration::hours(1)),stamp(t),email,stamp(t-chrono::Duration::hours(1))])?;
         if changed > 0 {
             deliver(
                 email,
@@ -48,15 +45,14 @@ pub fn reset(app: &App, c: &Call) -> Result {
     }
     let key = c.path.strip_prefix("password-reset/").ok_or_else(invalid)?;
     if c.method == "GET" {
-        let email=tx.query_row("SELECT email FROM users WHERE password_reset_token=? AND password_reset_expires_at>?",params![key,now()],|r|r.get::<_,String>(0)).optional()?;
+        let email=app.read()?.query_row("SELECT email FROM users WHERE password_reset_token=? AND password_reset_expires_at>?",params![key,now()],|r|r.get::<_,String>(0)).optional()?;
         return Ok(match email {
             Some(email) => json!({"valid":true,"email":email}),
             None => json!({"valid":false}),
         });
     }
     let hash = password(&parse(&c.body)?)?;
-    if tx.execute("UPDATE users SET password=?,password_reset_token=NULL,password_reset_expires_at=NULL,password_reset_requested_at=NULL WHERE password_reset_token=? AND password_reset_expires_at>?",params![hash,key,now()])?==0{return Err(err(400,"Invalid or expired reset token"))}
-    tx.commit()?;
+    if app.db()?.execute("UPDATE users SET password=?,password_reset_token=NULL,password_reset_expires_at=NULL,password_reset_requested_at=NULL WHERE password_reset_token=? AND password_reset_expires_at>?",params![hash,key,now()])?==0{return Err(err(400,"Invalid or expired reset token"))}
     Ok(json!({"message":"Password has been reset successfully"}))
 }
 const SELECT: &str = "SELECT i.id,i.organization_id,i.email,i.role,i.invited_by,i.status,i.expires_at,i.created_at,u.name,o.name FROM invitations i JOIN users u ON u.id=i.invited_by JOIN organizations o ON o.id=i.organization_id";
@@ -79,17 +75,60 @@ pub fn pending(db: &Connection, org: i64) -> Result {
     }
     Ok(Value::Array(items))
 }
-pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
-    let mut db = app.db()?;
-    let tx = db.transaction()?;
-    let parts = c.path.split('/').collect::<Vec<_>>();
-    let org = parts[1].parse::<i64>().map_err(|_| invalid())?;
+fn invitable(db: &Connection, org: i64, email: &str) -> Result<()> {
+    if db.prepare("SELECT 1 FROM organization_users m JOIN users u ON m.user_id=u.id WHERE m.organization_id=? AND lower(u.email)=lower(?)")?.exists(params![org,email])?{return Err(err(409,"User is already a member of this organization"))}
+    if db
+        .prepare(
+            "SELECT 1 FROM invitations WHERE organization_id=? AND email=? AND status='pending'",
+        )?
+        .exists(params![org, email])?
+    {
+        return Err(err(409, "User already has a pending invitation"));
+    }
+    let count=db.query_row("SELECT (SELECT count(*) FROM organization_users WHERE organization_id=?)+(SELECT count(*) FROM invitations WHERE organization_id=? AND status='pending')",[org,org],|r|r.get::<_,i64>(0))?;
+    if count >= 10 {
+        return Err(err(
+            409,
+            "Organization has reached the maximum number of members",
+        ));
+    }
+    Ok(())
+}
+fn invitee(body: &[u8]) -> Result<(String, String)> {
+    let req = parse(body)?;
+    let (email, role) = (field(&req, "email"), field(&req, "role"));
+    valid_mail(email)?;
+    if !matches!(role, "user" | "admin" | "readonly") {
+        return Err(invalid());
+    }
+    Ok((email.into(), role.into()))
+}
+fn administers(db: &Connection, org: i64, user: i64) -> Result<()> {
     if !matches!(
-        members::role(&tx, org, user)?.as_deref(),
+        members::role(db, org, user)?.as_deref(),
         Some("owner" | "admin")
     ) {
         return Err(err(403, "Admin or owner access required"));
     }
+    Ok(())
+}
+pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
+    let parts = c.path.split('/').collect::<Vec<_>>();
+    let org = parts[1].parse::<i64>().map_err(|_| invalid())?;
+    let invited = (c.method == "POST").then(|| invitee(&c.body)).transpose()?;
+    if let Some((email, _)) = &invited
+        && companion::get().is_some()
+    {
+        {
+            let db = app.read()?;
+            administers(&db, org, user)?;
+            invitable(&db, org, email)?;
+        }
+        companion::limit("member", org, 0)?;
+    }
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    administers(&tx, org, user)?;
     match (c.method.as_str(), &parts[3..]) {
         ("GET", []) => Ok(Json(pending(&tx, org)?).into_response()),
         ("DELETE", [id]) => {
@@ -122,22 +161,8 @@ pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
             Ok(Json(json!({"message":"Invitation revoked"})).into_response())
         }
         ("POST", []) => {
-            let req = parse(&c.body)?;
-            let email = field(&req, "email");
-            valid_mail(email)?;
-            let role = field(&req, "role");
-            if !matches!(role, "user" | "admin" | "readonly") {
-                return Err(invalid());
-            }
-            if tx.prepare("SELECT 1 FROM organization_users m JOIN users u ON m.user_id=u.id WHERE m.organization_id=? AND lower(u.email)=lower(?)")?.exists(params![org,email])?{return Err(err(409,"User is already a member of this organization"))}
-            if tx.prepare("SELECT 1 FROM invitations WHERE organization_id=? AND email=? AND status='pending'")?.exists(params![org,email])?{return Err(err(409,"User already has a pending invitation"))}
-            let count=tx.query_row("SELECT (SELECT count(*) FROM organization_users WHERE organization_id=?)+(SELECT count(*) FROM invitations WHERE organization_id=? AND status='pending')",[org,org],|r|r.get::<_,i64>(0))?;
-            if count >= 10 {
-                return Err(err(
-                    409,
-                    "Organization has reached the maximum number of members",
-                ));
-            }
+            let (email, role) = invited.as_ref().ok_or_else(invalid)?;
+            invitable(&tx, org, email)?;
             let token = Uuid::new_v4().to_string();
             tx.execute("INSERT INTO invitations(organization_id,email,role,token,invited_by,status,expires_at,created_at) VALUES(?,?,?,?,?,'pending',?,?)",params![org,email,role,token,user,stamp(Utc::now()+chrono::Duration::days(7)),now()])?;
             let (name, inviter) = tx.query_row(
@@ -190,6 +215,17 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
     } else {
         0
     };
+    // Hashed before the writing session is taken, and only for an invitation there is.
+    let hash = if !signup.is_null()
+        && app
+            .read()?
+            .prepare("SELECT 1 FROM invitations WHERE token=? AND status='pending'")?
+            .exists([key])?
+    {
+        Some(password(&signup))
+    } else {
+        None
+    };
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let (email, verified) = if existing {
@@ -230,7 +266,7 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
                 );
             }
         }
-        return Ok(Json(json!({"canCreateOrganization":!tx.prepare("SELECT 1 FROM organizations")?.exists([])?,"invitations":items})).into_response());
+        return Ok(Json(json!({"canCreateOrganization":cloud_mode()||!tx.prepare("SELECT 1 FROM organizations")?.exists([])?,"invitations":items})).into_response());
     }
     let missing = || err(404, "Invitation not found");
     let v = if mine {
@@ -271,7 +307,7 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
             ));
         }
         let name = field(&signup, "name");
-        let hash = password(&signup)?;
+        let hash = hash.ok_or_else(missing)??;
         user=tx.query_row("INSERT INTO users(name,email,password,created_at,email_verified_at) VALUES(?,?,?,?,?) RETURNING id",params![name,recipient,hash,now(),now()],|r|r.get(0))?;
     }
     let org = v["organizationId"].as_i64().ok_or_else(invalid)?;

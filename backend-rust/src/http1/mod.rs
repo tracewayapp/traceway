@@ -169,6 +169,9 @@ struct Conn {
 #[derive(Clone)]
 pub struct Client(Arc<Conn>);
 impl Client {
+    pub fn set_read_deadline(&self, at: Option<Instant>) {
+        self.0.rd.guard().set_deadline(at)
+    }
     /// Whether the other side hung up, which nothing reads while a request is being answered. Like
     /// Go's background read, which cancels the request then.
     pub fn gone(&self) -> bool {

@@ -11,6 +11,7 @@ mod bootstrap;
 mod charts;
 mod client_logs;
 mod client_metrics;
+mod companion;
 mod dashboards;
 mod details;
 mod device;
@@ -108,6 +109,10 @@ fn validation(msg: &str) -> Error {
 /// An error answered with a whole JSON body instead of `{"error": ...}`.
 fn error_body(status: u16, body: Value) -> Error {
     Error(status, format!("\0{body}"), None)
+}
+/// Traceway Cloud: many organizations on one instance, and nobody trusted with its network.
+fn cloud_mode() -> bool {
+    env::var("CLOUD_MODE").as_deref() == Ok("true")
 }
 fn internal(e: impl std::fmt::Display) -> Error {
     monitoring::record_error(&e.to_string());
@@ -442,6 +447,8 @@ struct Call {
     user: Option<auth::Identity>,
     audit: bool,
     sso_cookie: String,
+    /// The Cookie header without `tw_sso`.
+    cookies: String,
     host: String,
     /// The address this request reached the server at (`origin::issuer`).
     base: String,
@@ -552,6 +559,8 @@ impl Call {
                 ));
             }
             ("GET", "health/deep") => return overview::health(app, self),
+            // Go does not register it there.
+            ("GET", "has-organizations") if cloud_mode() => return Err(err(404, "Not found")),
             ("GET", "has-organizations") => {
                 json!({"hasOrganizations":app.read()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
             }
@@ -848,7 +857,8 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return frontend::handle(app, req).await;
     }
-    if req.method() == "OPTIONS" {
+    let extension = companion::get();
+    if req.method() == "OPTIONS" && extension.is_none() {
         return Err(err(404, "Not found"));
     }
     // gin routes Go's URL.Path, the request path with its escapes decoded, whole.
@@ -858,7 +868,10 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     };
     let Some(route) = routes::pattern(req.method().as_str(), decoded.get(4..).unwrap_or_default())
     else {
-        return routes::redirect_or_missing(&req);
+        return match extension {
+            Some(companion) => companion.forward(ip, req).await,
+            None => routes::redirect_or_missing(&req),
+        };
     };
     let (parts, body) = req.into_parts();
     let path = decoded.strip_prefix("/api/").ok_or(err(404, ""))?;
@@ -1000,6 +1013,12 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .find_map(|s| s.trim().strip_prefix("tw_sso="))
             .unwrap_or_default()
             .into(),
+        cookies: header("cookie")
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.starts_with("tw_sso="))
+            .collect::<Vec<_>>()
+            .join("; "),
         host: header("host").into(),
         base: origin::issuer(&app.url, &parts.headers),
         country: if ingest {
@@ -1513,6 +1532,7 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
             ),
         "JWT_SECRET must be unique and at least 32 bytes"
     );
+    companion::configure(&secret)?;
     #[cfg(not(feature = "pgch"))]
     let path = env::var("SQLITE_PATH").unwrap_or("traceway.db".into());
     let ports = env::var("PORTS")
@@ -1678,6 +1698,7 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
 fn shut_down(app: &Arc<App>, deadline: Instant) {
     type Work = fn(&App);
     let drain: Work = |app| {
+        companion::finish();
         if let Err(e) = client_metrics::flush(app) {
             monitoring::capture_error("client metrics flush failed", &e.1)
         }

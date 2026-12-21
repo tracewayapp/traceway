@@ -376,7 +376,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
         )?;
         id
     } else {
-        if !auto&&tx.prepare("SELECT 1 FROM organizations")?.exists([])?&&(!verified||!tx.prepare("SELECT 1 FROM invitations WHERE lower(email)=lower(?) AND status='pending' AND expires_at>?")?.exists(params![email,now()])?){return Ok(failed(c,"invite_required"))}
+        if !auto&&!cloud_mode()&&tx.prepare("SELECT 1 FROM organizations")?.exists([])?&&(!verified||!tx.prepare("SELECT 1 FROM invitations WHERE lower(email)=lower(?) AND status='pending' AND expires_at>?")?.exists(params![email,now()])?){return Ok(failed(c,"invite_required"))}
         let display = ["name", "nickname", "login"]
             .into_iter()
             .map(|k| field(&info, k))
@@ -392,7 +392,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
         .prepare("SELECT 1 FROM organization_users WHERE user_id=?")?
         .exists([user])?;
     let mapped = if name == "oidc" { role(&info) } else { None };
-    if auto && needs {
+    if auto && needs && !cloud_mode() {
         let org = field(&info, &setting("OIDC_ORG_CLAIM"));
         if let Some(id)=tx.query_row("SELECT id FROM organizations ORDER BY CASE WHEN name=? THEN 0 ELSE 1 END,id LIMIT 1",[org],|r|r.get::<_,i64>(0)).optional()?{
             tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES(?,?,?,?)",params![user,id,mapped.unwrap_or("user"),now()])?;
@@ -449,6 +449,9 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
             "projectName and framework must be provided together",
         ));
     }
+    if !setup {
+        companion::limit("organization", user, 0)?;
+    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     if setup
@@ -465,7 +468,7 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
     {
         return Err(err(409, "Setup already complete"));
     }
-    if tx.prepare("SELECT 1 FROM organizations")?.exists([])? {
+    if !cloud_mode() && tx.prepare("SELECT 1 FROM organizations")?.exists([])? {
         return Err(if setup {
             err(
                 409,
@@ -483,6 +486,7 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
     )?;
     let id = tx.last_insert_rowid();
     tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![user,id,now()])?;
+    companion::organization_created(&tx, id, user, &c.cookies)?;
     let mut result = json!({"id":id,"name":name,"role":"owner","timezone":timezone});
     if setup {
         if !project.is_empty() {

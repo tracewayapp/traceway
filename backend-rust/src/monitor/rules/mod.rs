@@ -280,7 +280,13 @@ impl Rule {
                 error,
             }));
         }
-        db.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![self.adapter,self.config,msg,now(),self.id,self.project,self.channel])?;
+        delivery::notify(
+            db,
+            &self.project,
+            (self.id, &self.channel),
+            (&self.adapter, &self.config),
+            msg,
+        )?;
         Ok(None)
     }
     fn fire(&self, app: &App, mut msg: Value) -> Result<()> {

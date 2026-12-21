@@ -147,7 +147,65 @@ pub fn session(app: &App, c: &Call) -> Result {
     Ok(crate::go_json::sorted(v))
 }
 
+/// The projects a request is about to create, against the plan's limit. What the request gets wrong
+/// is left for the handler to answer.
+fn within_limit(app: &App, c: &Call, user: i64) -> Result<()> {
+    let (org, payload) = if c.path == "projects/batch" {
+        let input = parse(&c.body).unwrap_or_default();
+        let valid = typed(&input, false).and_then(|_| canonical(&input));
+        match (input["organizationId"].as_i64(), valid) {
+            (Some(org), Ok(payload)) => (org, payload),
+            _ => return Ok(()),
+        }
+    } else {
+        let id = c
+            .path
+            .strip_prefix("setup/drafts/")
+            .and_then(|p| p.strip_suffix("/approve"));
+        let Some(id) = id else { return Ok(()) };
+        let plan = app
+            .read()?
+            .query_row(
+                "SELECT organization_id,payload FROM setup_plans WHERE id=? AND status='pending'",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
+                    ))
+                },
+            )
+            .optional()?;
+        match plan {
+            Some(plan) => plan,
+            None => return Ok(()),
+        }
+    };
+    let new = {
+        let db = app.read()?;
+        if writable(&db, user, org).is_err() {
+            return Ok(());
+        }
+        let mut statement =
+            db.prepare("SELECT 1 FROM projects WHERE organization_id=? AND name=?")?;
+        let mut new = 0;
+        for entry in payload["projects"].as_array().into_iter().flatten() {
+            if !statement.exists(params![org, field(entry, "name")])? {
+                new += 1;
+            }
+        }
+        new
+    };
+    if new == 0 {
+        return Ok(());
+    }
+    companion::limit("project", org, new - 1)
+}
+
 pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
+    if companion::get().is_some() {
+        within_limit(app, c, user)?;
+    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let input = if c.body.is_empty() {

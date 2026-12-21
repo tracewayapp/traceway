@@ -139,11 +139,19 @@ pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
     let (name, framework) = (plan::field(&req, "name"), plan::field(&req, "framework"));
     validate_name(name)?;
     let org = req["organizationId"].as_i64().unwrap_or(org);
+    let allowed = |db: &Connection| -> Result<()> {
+        if !db.prepare_cached("SELECT 1 FROM organization_users WHERE user_id=? AND organization_id=? AND role!='readonly'")?.exists([user,org])?{
+            return Err(err(403,"You don't have permission to create projects in this organization"))
+        }
+        Ok(())
+    };
+    if companion::get().is_some() && FRAMEWORKS.split(", ").any(|s| s == framework) {
+        allowed(&*app.read()?)?;
+        companion::limit("project", org, 0)?;
+    }
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    if !tx.prepare_cached("SELECT 1 FROM organization_users WHERE user_id=? AND organization_id=? AND role!='readonly'")?.exists([user,org])?{
-        return Err(err(403,"You don't have permission to create projects in this organization"))
-    }
+    allowed(&tx)?;
     let id = insert_project(&tx, org, name, framework, user, 422)?;
     let mut row = projects(&tx, user, &c.base)?
         .into_iter()

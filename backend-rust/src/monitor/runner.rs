@@ -22,7 +22,7 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
         return Ok(());
     }
     anyhow::ensure!(
-        env::var("CLOUD_MODE").as_deref() != Ok("true"),
+        !cloud_mode(),
         "embedded browser checks are disabled in cloud mode"
     );
     let harness = Arc::new(traceway_rust::browser::Harness::load(

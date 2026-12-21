@@ -19,14 +19,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/controllers"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/hooks"
+	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 	"github.com/tracewayapp/traceway/backend/v2/app/traceway"
 )
@@ -129,15 +132,42 @@ func limits(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": message})
 }
 
+// The batches most recently taken in, oldest first.
+var taken struct {
+	sync.Mutex
+	ids []string
+}
+
+const takenBatches = 256
+
+func alreadyTaken(id string) bool {
+	taken.Lock()
+	defer taken.Unlock()
+	if slices.Contains(taken.ids, id) {
+		return true
+	}
+	if len(taken.ids) == takenBatches {
+		taken.ids = taken.ids[1:]
+	}
+	taken.ids = append(taken.ids, id)
+	return false
+}
+
 // reports replays what the server stored since its last call to the report hooks. The server sends
-// one exception per project and hash in each call; ErrorCount still counts them all.
+// one exception per project and hash in each batch, while ErrorCount counts them all, and leaves
+// AiTraces out. A batch whose answer it missed comes again under the same id and counts once.
 func reports(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxReportBody)
 	var request struct {
+		Id      string              `json:"id" binding:"required"`
 		Reports []hooks.ReportEvent `json:"reports"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		middleware.RejectBindError(c, err, "invalid report")
+		return
+	}
+	if alreadyTaken(request.Id) {
+		c.Status(http.StatusNoContent)
 		return
 	}
 	for _, event := range request.Reports {

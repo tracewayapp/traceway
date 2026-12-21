@@ -3,8 +3,7 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use std::net::ToSocketAddrs;
 
 pub fn restricted() -> bool {
-    env::var("CLOUD_MODE").as_deref() == Ok("true")
-        || env::var("SYNTHETICS_ALLOW_PRIVATE_TARGETS").as_deref() == Ok("false")
+    cloud_mode() || env::var("SYNTHETICS_ALLOW_PRIVATE_TARGETS").as_deref() == Ok("false")
 }
 
 pub fn private(ip: IpAddr) -> bool {

@@ -132,16 +132,18 @@ func TestReportsReachTheHooks(t *testing.T) {
 			panic("a hook that fails")
 		}
 	})
-	body := `{"reports":[
+	body := `{"id":"` + uuid.NewString() + `","reports":[
 		{"OrganizationId":` + jsonInt(org.Id) + `,"ProjectId":"` + project.String() + `","ErrorCount":1},
 		{"OrganizationId":` + jsonInt(org.Id) + `,"ProjectId":"` + project.String() + `","EndpointCount":3,"ErrorCount":2,"TelemetryBytes":512,"ExceptionHashes":["abc"],
 		 "Exceptions":[{"projectId":"` + project.String() + `","exceptionHash":"abc","stackTrace":"boom","isMessage":false,"appVersion":"1.2"}]}]}`
-	response := call(t, router, "POST", "/internal/reports", Secret(), json.RawMessage(body))
-	if response.Code != http.StatusNoContent {
-		t.Fatalf("answered %d %s", response.Code, response.Body)
+	for range 2 {
+		response := call(t, router, "POST", "/internal/reports", Secret(), json.RawMessage(body))
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("answered %d %s", response.Code, response.Body)
+		}
 	}
 	if len(seen) != 2 {
-		t.Fatalf("the hook saw %d events, want 2", len(seen))
+		t.Fatalf("the hook saw %d events of a batch sent twice, want 2", len(seen))
 	}
 	got := seen[1]
 	if got.OrganizationId != org.Id || got.EndpointCount != 3 || got.ErrorCount != 2 || got.TelemetryBytes != 512 || len(got.Exceptions) != 1 ||

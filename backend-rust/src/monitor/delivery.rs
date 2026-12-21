@@ -193,9 +193,22 @@ pub(super) fn queue(
             });
             continue;
         }
-        tx.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![adapter,config,msg,at,rule,project,channel])?;
+        notify(tx, project, (rule, &channel), (&adapter, &config), &msg)?;
     }
     Ok(history)
+}
+
+/// Queues a rule's notification for its channel, in the transaction that found it due.
+pub fn notify(
+    tx: &Connection,
+    project: &str,
+    (rule, channel): (i64, &str),
+    (adapter, config): (&str, &str),
+    msg: &Value,
+) -> Result<()> {
+    tx.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![adapter,config,msg,now(),rule,project,channel])?;
+    let delivery = format!("delivery-{}", tx.last_insert_rowid());
+    companion::alert_fired(tx, project, rule, &delivery, msg)
 }
 
 pub fn drain(app: &App) -> Result<bool> {

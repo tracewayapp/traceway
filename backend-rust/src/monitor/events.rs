@@ -216,7 +216,16 @@ fn alert(app: &App, project: &str, rule: &Rule, msg: Value) -> Result<()> {
             monitoring::capture_error("failed to record fired notification", &e.1)
         }
     } else {
-        app.db()?.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![rule.adapter_type,rule.adapter,msg,now(),rule.id,project,rule.channel])?;
+        let mut db = app.db()?;
+        let tx = db.transaction()?;
+        delivery::notify(
+            &tx,
+            project,
+            (rule.id, &rule.channel),
+            (&rule.adapter_type, &rule.adapter),
+            &msg,
+        )?;
+        tx.commit()?;
     }
     Ok(())
 }

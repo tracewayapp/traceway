@@ -122,7 +122,7 @@ def serve(binary, directory, secret, *, settings=None):
                     output.seek(0)
                     raise RuntimeError(output.read()[-1500:])
                 try:
-                    c.call("GET", "has-organizations")
+                    c.call("GET", "has-organizations", status=404 if env.get("CLOUD_MODE") == "true" else 200)
                     break
                 except ConnectionError:
                     c.conn.close()

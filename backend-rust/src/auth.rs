@@ -298,6 +298,26 @@ fn verify_captcha(secret: &str, token: &str, ip: IpAddr) -> Result<()> {
     Ok(())
 }
 
+fn may_register(db: &Connection, email: &str) -> Result<()> {
+    if !cloud_mode()
+        && db
+            .prepare_cached("SELECT 1 FROM organizations")?
+            .exists([])?
+    {
+        return Err(err(
+            409,
+            "You already have an Organization registered. Please use login.",
+        ));
+    }
+    if db
+        .prepare_cached("SELECT 1 FROM users WHERE email=?")?
+        .exists([email])?
+    {
+        return Err(err(409, "Email already exists"));
+    }
+    Ok(())
+}
+
 pub fn login(app: &App, c: &Call) -> Result {
     let register = c.path == "register";
     let bad = || {
@@ -330,29 +350,34 @@ pub fn login(app: &App, c: &Call) -> Result {
     {
         verify_captcha(&secret, &input.captcha_token, c.ip)?;
     }
+    // bcrypt takes a quarter of a second and PostgreSQL has one writing session, so the password is
+    // dealt with before that is taken.
+    let (known, password) = if register {
+        may_register(&*app.read()?, &input.email)?;
+        if input.password.len() > 72 {
+            return Err(bad());
+        }
+        (0, bcrypt::hash(&input.password, 12).map_err(internal)?)
+    } else {
+        let (id, pass): (i64, String) = app
+            .read()?
+            .query_row(
+                "SELECT id,password FROM users WHERE email=?",
+                [&input.email],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(bad)?;
+        if input.password.len() > 72 || !bcrypt::verify(&input.password, &pass).unwrap_or(false) {
+            return Err(bad());
+        }
+        (id, String::new())
+    };
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut scope = "";
     let id = if register {
-        if tx
-            .prepare_cached("SELECT 1 FROM organizations")?
-            .exists([])?
-        {
-            return Err(err(
-                409,
-                "You already have an Organization registered. Please use login.",
-            ));
-        }
-        if tx
-            .prepare_cached("SELECT 1 FROM users WHERE email=?")?
-            .exists([&input.email])?
-        {
-            return Err(err(409, "Email already exists"));
-        }
-        if input.password.len() > 72 {
-            return Err(bad());
-        }
-        let password = bcrypt::hash(&input.password, 12).map_err(internal)?;
+        may_register(&tx, &input.email)?;
         tx.execute(
             "INSERT INTO users(email,name,password,created_at) VALUES (?,?,?,?)",
             params![input.email, input.name, password, now()],
@@ -364,6 +389,7 @@ pub fn login(app: &App, c: &Call) -> Result {
         )?;
         let org = tx.last_insert_rowid();
         tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![id,org,now()])?;
+        companion::organization_created(&tx, org, id, &c.cookies)?;
         if input.project_name.is_empty() != input.framework.is_empty() {
             return Err(err(
                 400,
@@ -375,19 +401,8 @@ pub fn login(app: &App, c: &Call) -> Result {
         }
         id
     } else {
-        let (id, pass): (i64, String) = tx
-            .query_row(
-                "SELECT id,password FROM users WHERE email=?",
-                [&input.email],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or_else(bad)?;
-        if input.password.len() > 72 || !bcrypt::verify(&input.password, &pass).unwrap_or(false) {
-            return Err(bad());
-        }
         scope = &input.scope;
-        id
+        known
     };
     let cid = match scope {
         "" => "",

@@ -965,6 +965,7 @@ impl Server {
                     return Err(usage("pass incident_id or unlink_incident, not both"));
                 }
                 let mut doc = self.request("GET", &path, &query, None)?;
+                post_mortem(&doc)?;
                 doc["expectedUpdatedAt"] = doc["updatedAt"].clone();
                 for (k, v) in input.as_object().unwrap() {
                     doc[k] = v.clone()

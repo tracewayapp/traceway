@@ -7,7 +7,9 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import closing
 from mcp import Stdio, init
 from server import AT, REGISTRATION, fresh, iso
@@ -179,6 +181,37 @@ class Errors(unittest.TestCase):
             for output in [[], ["--output", "table"]]:
                 self.same(write, "slos", "list", *output)
                 self.same(write, "status-pages", "list", "--organization", "1", *output)
+
+    def test_odd_server_answers(self):
+        answer = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = answer["body"].encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        for folder in ["traceway", "traceway-write"]:
+            for base, data in [(".config", dict(url=url)), (".local/state", dict(jwt="x", credential_kind="pat"))]:
+                os.makedirs(os.path.join(home, base, folder))
+                with open(os.path.join(home, base, folder, ("config" if base == ".config" else "state") + ".json"), "w") as f:
+                    json.dump(dict(profiles=dict(default=data)), f)
+        for body in ["[]", '"x"', "5", "true"]:
+            answer["body"] = body
+            for output in [[], ["--output", "table"]]:
+                self.same(True, "post-mortems", "update", "1", "--title", "x", "--yes", *output, env=dict(HOME=home))
+            self.mcp(True, [("update_post_mortem", dict(id=1, title="x"))], url=url, token="x")
 
     def test_unreadable_profile_files(self):
         for write in EDITIONS:

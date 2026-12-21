@@ -135,6 +135,21 @@ fn project(session: &Session, args: &Args) -> Result<String> {
     }
     Ok(id.into())
 }
+/// decodePostMortem's refusal of a read-back that is not a JSON object.
+fn post_mortem(doc: &Value) -> Result<()> {
+    let kind = match doc {
+        Value::Object(_) | Value::Null => return Ok(()),
+        Value::Array(_) => "array",
+        Value::String(_) => "string",
+        Value::Number(_) => "number",
+        Value::Bool(_) => "bool",
+    };
+    Err(bare(
+        1,
+        "internal",
+        format!("json: cannot unmarshal {kind} into Go value of type client.PostMortem"),
+    ))
+}
 fn select(row: &mut Value, fields: &[&str]) {
     if let Some(obj) = row.as_object_mut() {
         obj.retain(|key, _| fields.contains(&key.as_str()))

@@ -202,7 +202,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         return Ok(reject_unread(err(401, "")));
     }
     let lookup = app.clone();
-    let project = match tokio::task::spawn_blocking(move || -> Result<String> {
+    let project = match monitoring::blocking(move || -> Result<String> {
         lookup
             .db()?
             .query_row(
@@ -288,7 +288,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         accepted
     };
-    tokio::task::spawn_blocking(move || {
+    monitoring::blocking(move || {
         let _permit=permit;
         let mut uploaded = 0;
         for (file, bytes) in files {
@@ -515,6 +515,8 @@ mod cache_tests {
         let mut cache = MapCache {
             entries: HashMap::new(),
             bytes: 0,
+            counts: [0; 5],
+            parse_ms: 0.,
             tick: 0,
             max_entries: 2,
             max_bytes: 100,

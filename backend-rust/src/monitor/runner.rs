@@ -120,7 +120,7 @@ pub async fn handle(
     let version = version.to_string();
     let instance = app.clone();
     let runner = name.clone();
-    if let Err(e)=tokio::task::spawn_blocking(move||->Result<()>{
+    if let Err(e)=monitoring::blocking(move||->Result<()>{
         instance.db()?.execute("INSERT INTO synthetic_runners(name,version,first_seen_at,last_seen_at) VALUES(?,?,?3,?3)
         ON CONFLICT(name) DO UPDATE SET last_seen_at=excluded.last_seen_at,version=COALESCE(NULLIF(excluded.version,''),synthetic_runners.version)",params![runner,version,now()])?;
         Ok(())
@@ -147,7 +147,7 @@ pub async fn handle(
         loop {
             let instance = app.clone();
             let owner = format!("runner:{name}");
-            let jobs = tokio::task::spawn_blocking(move || claim(&instance, &owner, limit))
+            let jobs = monitoring::blocking(move || claim(&instance, &owner, limit))
                 .await
                 .map_err(internal)??;
             if !jobs.is_empty() || tokio::time::Instant::now() >= deadline {
@@ -165,7 +165,7 @@ pub async fn handle(
     if !matches!(result.status.as_str(), "up" | "down") {
         return Err(validation("Status must be up or down."));
     }
-    let accepted = tokio::task::spawn_blocking(move || submit(&app, &name, id, result))
+    let accepted = monitoring::blocking(move || submit(&app, &name, id, result))
         .await
         .map_err(internal)??;
     Ok(Json(json!({"accepted":accepted})).into_response())

@@ -13,10 +13,11 @@ pub mod duck;
 mod otel;
 pub mod sql;
 pub use otel::{
-    Ctx, Task, attr, blocking, capture, capture_ctx, capture_error, count, current, enabled, fatal,
-    flush, log, log_fields, log_local, max, message, record_error, request_attr, scoped, span,
-    start_span, stop, task, within,
+    Ctx, blocking, capture, capture_ctx, capture_error, count, enabled, fatal, flush, log,
+    log_local, max, record_error, request_attr, scoped, start_span, stop, task,
 };
+#[cfg(feature = "pgch")]
+pub use otel::{Task, log_fields};
 
 pub fn metric(name: &str, value: f64) {
     metric_tags(name, value, &[])

@@ -752,36 +752,6 @@ impl Ctx {
         self.set(string(key, value))
     }
 }
-/// An INTERNAL child of the current span (Go's traceway.StartSpan), current until dropped.
-pub struct SpanGuard(Option<(Ctx, Entered)>);
-pub fn span(name: &str) -> SpanGuard {
-    SpanGuard(current().map(|parent| {
-        let ctx = Ctx::new(parent.0.trace, Some(&parent), None, name, INTERNAL, now());
-        let entered = enter(ctx.clone());
-        (ctx, entered)
-    }))
-}
-impl SpanGuard {
-    pub fn set(&self, key: &str, value: &str) {
-        if let Some((ctx, _)) = &self.0 {
-            ctx.set(string(key, value))
-        }
-    }
-}
-impl Drop for SpanGuard {
-    fn drop(&mut self) {
-        if let Some((ctx, entered)) = self.0.take() {
-            drop(entered);
-            ctx.end();
-        }
-    }
-}
-/// Go's traceway.SetAttribute on the current span.
-pub fn attr(key: &str, value: &str) {
-    if let Some(ctx) = current() {
-        ctx.set(string(key, value))
-    }
-}
 /// SetAttribute on the request's own span, as Go's handlers do with their *gin.Context.
 pub fn request_attr(key: &str, value: &str) {
     if let Some(ctx) = current() {
@@ -1000,11 +970,6 @@ impl Task {
             Ok(true) => {}
         }
     }
-    pub fn set(&self, key: &str, value: &str) {
-        if let Some(ctx) = &self.ctx {
-            ctx.set(string(key, value))
-        }
-    }
 }
 pub fn task<T>(name: &str, f: impl FnOnce(&Task) -> T) -> T {
     if !enabled() {
@@ -1189,18 +1154,6 @@ pub fn capture_ctx(e: impl std::fmt::Display) {
         None => standalone(attrs, &message),
     }
 }
-/// Go's CaptureMessage.
-pub fn message(msg: &str) {
-    if enabled() && !msg.is_empty() {
-        standalone(
-            vec![
-                string("exception.message", msg),
-                boolean("traceway.is_message", true),
-            ],
-            msg,
-        );
-    }
-}
 
 /// Reports every panic, on the current request or task span when there is one, and still lets
 /// the previous hook print it.
@@ -1280,6 +1233,7 @@ pub fn log(msg: &str) {
     emit(severity(msg), msg, &[]);
 }
 /// Go's config.LogEvent: the fields become attributes of the exported record.
+#[cfg_attr(not(feature = "pgch"), allow(dead_code))]
 pub fn log_fields(msg: &str, fields: &[(&str, &str)]) {
     print(msg);
     emit(severity(msg), msg, fields);

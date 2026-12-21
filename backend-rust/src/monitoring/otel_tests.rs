@@ -32,7 +32,7 @@ fn spans_follow_gos_task_request_and_panic_rules() {
     spans();
     install_panic_hook();
     task("test.idle", |t| {
-        drop(span("test.idle.child"));
+        start_span("test.idle.child").unwrap().end();
         t.skip();
     });
     task("test.idle_failed", |t| {
@@ -41,7 +41,7 @@ fn spans_follow_gos_task_request_and_panic_rules() {
     });
     task("test.busy", |t| {
         for _ in 0..70 {
-            drop(span("test.busy.step"));
+            start_span("test.busy.step").unwrap().end();
         }
         t.skip();
     });

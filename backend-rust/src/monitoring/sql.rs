@@ -152,42 +152,29 @@ thread_local! {
     static OPEN: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
     static BATCHES: RefCell<Vec<Batch>> = const { RefCell::new(Vec::new()) };
 }
-fn emit(
-    parent: &Ctx,
-    system: &str,
-    namespace: &str,
-    sql: &str,
-    start: u64,
-    end: u64,
-    size: usize,
-    error: Option<String>,
-) {
-    let (operation, collection) = summarize(sql);
+fn end_batch(b: Batch) {
+    let (operation, collection) = summarize(&b.sql);
     let mut attrs = vec![
-        string("db.system.name", system),
-        string("db.namespace", namespace),
+        string("db.system.name", b.system),
+        string("db.namespace", b.namespace.as_str()),
         string("db.operation.name", operation.as_str()),
-        string("db.query.text", truncate(sql)),
+        string("db.query.text", truncate(&b.sql)),
     ];
     let mut name = operation;
     if !collection.is_empty() {
         name = format!("{name} {collection}");
         attrs.push(string("db.collection.name", collection));
     }
-    if size > 1 {
-        attrs.push(int("db.operation.batch.size", size as i64));
+    if b.size > 1 {
+        attrs.push(int("db.operation.batch.size", b.size as i64));
     }
-    finished(parent, &name, CLIENT, start, end, attrs, error);
-}
-fn end_batch(b: Batch) {
-    emit(
+    finished(
         &b.parent,
-        b.system,
-        &b.namespace,
-        &b.sql,
+        &name,
+        CLIENT,
         b.start,
         b.start + b.busy,
-        b.size,
+        attrs,
         b.error,
     );
 }
@@ -239,11 +226,20 @@ pub fn record(
     let Some(parent) = current().filter(Ctx::statements) else {
         return;
     };
+    let busy = end.saturating_sub(start);
     if !in_tx(system, namespace) {
-        emit(&parent, system, namespace, sql, start, end, rows, error);
+        end_batch(Batch {
+            parent,
+            system,
+            namespace: namespace.into(),
+            sql: sql.into(),
+            size: rows,
+            start,
+            busy,
+            error,
+        });
         return;
     }
-    let busy = end.saturating_sub(start);
     let same = BATCHES.with(|b| {
         let mut b = b.borrow_mut();
         match b
@@ -278,7 +274,8 @@ pub fn record(
         })
     });
 }
-/// Runs one statement of a store without hooks of its own (PostgreSQL, ClickHouse, DuckDB).
+/// Runs one statement of a store without hooks of its own (PostgreSQL and ClickHouse).
+#[cfg_attr(not(feature = "pgch"), allow(dead_code))]
 pub fn traced<T, E: std::fmt::Display>(
     system: &'static str,
     namespace: &str,

@@ -16,7 +16,7 @@ import unittest
 from contextlib import closing
 
 from otlp_sink import Sink, attrs
-from server import SQLITE_TELEMETRY, TRACE, logs, serve
+from server import SQLITE_TELEMETRY, TRACE, fresh, logs, serve
 
 FRAMES = re.compile(r"(?:\S+\(\)\n    \S+:\d+\n)+")
 REQUEST_KEYS = {"server.address", "http.request.method", "url.scheme", "server.port", "network.peer.address",
@@ -201,6 +201,35 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         runtime = {n for n, s in shapes.items() if any(x[0] != backend for x in s)}
         self.assertTrue(runtime, "runtime metrics")
         self.assertTrue([n for n in runtime if any(x[1] == "By" for x in shapes[n])], runtime)
+
+
+class Stores(unittest.TestCase):
+    """Statement spans come from whichever stores the server was built for."""
+
+    def test_statements(self):
+        sink = Sink()
+        databases = json.loads(os.getenv("TEST_DATABASES", "{}"))
+        if databases.get("DB_TYPE") == "postgres":
+            expected = {("postgresql", "main"), ("clickhouse", databases["CLICKHOUSE_DATABASE"])}
+        else:
+            expected = {("sqlite", "main"), (os.getenv("TEST_TELEMETRY", "sqlite"), "telemetry")}
+        with fresh(MONITORING_TRACEWAY_URL=f"tok-123@127.0.0.1:{sink.port}") as c:
+            c.register()
+            c.call("POST", "otel/v1/logs", logs(2), token=c.ingest)
+            c.query()
+            time.sleep(1)
+        sink.close()
+        spans = [dict(sp, attrs=attrs(sp.get("attributes"))) for _, _, sp in sink.spans]
+        statements = [s for s in spans if s.get("kind") == 3]
+        self.assertEqual({(s["attrs"]["db.system.name"], s["attrs"]["db.namespace"]) for s in statements}, expected)
+        search = next(s for s in spans if s["name"] == "POST /api/logs")
+        reads = [s for s in statements if s["traceId"] == search["traceId"]]
+        self.assertTrue([s for s in reads if s["attrs"].get("db.collection.name") == "log_records"], reads)
+        ingest = next(s for s in spans if s["name"] == "POST /api/otel/v1/logs")
+        self.assertEqual([s for s in statements if s["traceId"] == ingest["traceId"]], [])
+        for s in statements:
+            op, table = s["attrs"]["db.operation.name"], s["attrs"].get("db.collection.name")
+            self.assertEqual(s["name"], f"{op} {table}" if table else op)
 
 
 if __name__ == "__main__":

@@ -68,6 +68,64 @@ class Dwarf(unittest.TestCase):
                 self.upload(data, "app-arm64.symbols")
                 self.check_stack(fixture)
 
+    def test_compressed(self):
+        """Debug sections compressed the ELF way and the GNU way."""
+        packed = lambda raw: b"ZLIB" + struct.pack(">Q", len(raw)) + zlib.compress(raw)
+        def zstd(raw):
+            blocks = [raw[i:i+(128<<10)] for i in range(0, len(raw), 128<<10)]
+            head = b"\x28\xb5\x2f\xfd\xa0" + struct.pack("<I", len(raw))
+            return head + b"".join((len(b)<<3 | (i == len(blocks)-1)).to_bytes(3, "little") + b for i, b in enumerate(blocks))
+        fixture = FIXTURES/"dart/fixtures/dartaot-macos-arm64-dart3.10.1"
+        good = (fixture/"app.debug.elf").read_bytes()
+        shoff, = struct.unpack_from("<Q", good, 40)
+        shstrndx, = struct.unpack_from("<H", good, 62)
+        def elf(kind):
+            data = bytearray(good)
+            names_at, names_len = struct.unpack_from("<QQ", good, shoff + 64*shstrndx + 24)
+            names = bytearray(good[names_at:names_at+names_len])
+            def place(section, body):
+                struct.pack_into("<QQ", data, shoff + 64*section + 24, len(data), len(body))
+                data.extend(body)
+            for section in range(struct.unpack_from("<H", good, 60)[0]):
+                name_at, = struct.unpack_from("<I", good, shoff + 64*section)
+                name = bytes(names[name_at:names.index(0, name_at)])
+                if not name.startswith(b".debug_"):
+                    continue
+                at, length = struct.unpack_from("<QQ", good, shoff + 64*section + 24)
+                raw = good[at:at+length]
+                if kind == "gnu":
+                    struct.pack_into("<I", data, shoff + 64*section, len(names))
+                    names.extend(b".zdebug_" + name[7:] + b"\0")
+                    place(section, packed(raw))
+                else:
+                    struct.pack_into("<Q", data, shoff + 64*section + 8, 0x800)
+                    body = zstd(raw) if kind == "zstd" else zlib.compress(raw)
+                    place(section, struct.pack("<IIQQ", 2 if kind == "zstd" else 1, 0, length, 1) + body)
+            place(shstrndx, bytes(names))
+            return bytes(data)
+        for kind in ("zlib", "zstd", "gnu"):
+            with self.subTest(kind=kind):
+                self.start("flutter")
+                self.upload(elf(kind), "app-arm64.symbols")
+                self.check_stack(fixture)
+        with self.subTest(kind="mach-o"):
+            good = (IOS/"sample.dsym").read_bytes()
+            data, at, renamed = bytearray(good), 0, 0
+            while (at := good.find(b"__debug_", at)) >= 0:
+                name = good[at:at+16].rstrip(b"\0")
+                if good[at+16:at+23] == b"__DWARF":
+                    size, offset = struct.unpack_from("<QI", good, at + 40)
+                    body = packed(good[offset:offset+size])
+                    data[at:at+16] = (b"__z" + name[2:])[:16].ljust(16, b"\0")
+                    struct.pack_into("<QI", data, at + 40, len(body), len(data))
+                    data.extend(body)
+                    renamed += 1
+                at += 8
+            self.assertGreater(renamed, 3)
+            self.start("ios")
+            self.upload(bytes(data), "sample")
+            self.check_stack(IOS)
+
     def test_malformed_elf(self):
         """debug/elf, debug/dwarf, compress/zlib and internal/zstd refusals of a Dart symbols file."""
         self.start("flutter")

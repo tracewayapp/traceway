@@ -1,6 +1,8 @@
 //! A multipart/form-data body read the way net/http's ParseMultipartForm reads it, with
 //! mime/multipart's limits: 1000 parts, 10000 header lines, and 10 MiB plus the in-memory
 //! budget for values and header bytes.
+use super::spool::{Body, Spool};
+use std::{io, ops::Range};
 
 pub enum Fail {
     /// multipart.ErrMessageTooLarge.
@@ -8,11 +10,25 @@ pub enum Fail {
     /// The body ended before the form did.
     Short,
     Invalid,
+    Spool(io::Error),
+}
+/// A file of the form: where the body holds it, or what its transfer encoding decoded to.
+pub enum Data {
+    At(Range<usize>),
+    Decoded(Body),
+}
+impl Data {
+    pub fn of<'a>(&'a self, body: &'a [u8]) -> &'a [u8] {
+        match self {
+            Self::At(range) => &body[range.clone()],
+            Self::Decoded(data) => data,
+        }
+    }
 }
 #[derive(Default)]
 pub struct Form {
     pub values: Vec<(String, Vec<u8>)>,
-    pub files: Vec<(String, String, Vec<u8>)>,
+    pub files: Vec<(String, String, Data)>,
 }
 impl Form {
     pub fn value(&self, name: &str) -> String {
@@ -145,16 +161,13 @@ fn hex(h: &[u8]) -> Option<u8> {
     }
 }
 /// mime/quotedprintable's Reader over a whole part.
-fn quoted_printable(data: &[u8]) -> Option<Vec<u8>> {
+fn quoted_printable(data: &[u8]) -> Result<Body, Fail> {
     let discard = |b: &u8| matches!(b, b'\n' | b'\r' | b' ' | b'\t');
-    let mut out = vec![];
-    let mut pos = 0;
+    let mut out = Spool::default();
+    let mut lines = Reader { b: data, i: 0 };
     loop {
-        let (whole, eof) = match data[pos..].iter().position(|b| *b == b'\n') {
-            Some(k) => (&data[pos..pos + k + 1], false),
-            None => (&data[pos..], true),
-        };
-        pos += whole.len();
+        let (whole, ended) = lines.line(true)?;
+        let eof = !ended;
         let kept = whole.len() - whole.iter().rev().take_while(|b| discard(b)).count();
         let mut line = whole[..kept].to_vec();
         let mut broken = false;
@@ -183,20 +196,23 @@ fn quoted_printable(data: &[u8]) -> Option<Vec<u8>> {
                         j += 2
                     }
                     None if line.len() - j >= 2 && !matches!(line[j + 1], b'\r' | b'\n') => {}
-                    None => return None,
+                    None => return Err(Fail::Invalid),
                 },
                 b'\t' | b'\r' | b'\n' | 0x80.. => {}
-                b if !(b' '..=b'~').contains(&b) => return None,
+                b if !(b' '..=b'~').contains(&b) => return Err(Fail::Invalid),
                 _ => {}
             }
-            out.push(b);
+            out.extend(&[b]);
             j += 1;
         }
         if broken {
-            return None;
+            return Err(Fail::Invalid);
+        }
+        if out.full() {
+            out.flush().map_err(Fail::Spool)?
         }
         if eof {
-            return Some(out);
+            return out.finish().map_err(Fail::Spool);
         }
     }
 }
@@ -362,10 +378,7 @@ pub fn parse(content_type: &str, body: &[u8]) -> Result<Form, Fail> {
         marker.extend_from_slice(&dash);
         let mut end = None;
         let mut from = 0;
-        while let Some(at) = rest[from..]
-            .windows(marker.len())
-            .position(|w| w == marker.as_slice())
-        {
+        while let Some(at) = memchr::memmem::find(&rest[from..], &marker) {
             let at = from + at;
             let after = &rest[at + marker.len()..];
             let fits = match after {
@@ -394,11 +407,13 @@ pub fn parse(content_type: &str, body: &[u8]) -> Result<Form, Fail> {
                 },
             );
         };
-        let mut data = rest[..at].to_vec();
+        let data = if header("content-transfer-encoding").eq_ignore_ascii_case("quoted-printable") {
+            Data::Decoded(quoted_printable(&rest[..at])?)
+        } else {
+            Data::At(r.i..r.i + at)
+        };
         r.i += at + nl.len();
-        if header("content-transfer-encoding").eq_ignore_ascii_case("quoted-printable") {
-            data = quoted_printable(&data).ok_or(Fail::Invalid)?;
-        }
+        let len = data.of(body).len() as i64;
         if name.is_empty() {
             continue;
         }
@@ -407,11 +422,11 @@ pub fn parse(content_type: &str, body: &[u8]) -> Result<Form, Fail> {
             return Err(Fail::TooLarge);
         }
         if filename.is_empty() {
-            memory -= data.len() as i64;
+            memory -= len;
             if memory < 0 {
                 return Err(Fail::TooLarge);
             }
-            form.values.push((name, data));
+            form.values.push((name, data.of(body).to_vec()));
             continue;
         }
         let size: i64 = 400
@@ -424,9 +439,9 @@ pub fn parse(content_type: &str, body: &[u8]) -> Result<Form, Fail> {
             return Err(Fail::TooLarge);
         }
         max_headers -= headers.len() as i64;
-        if data.len() as i64 <= file_memory {
-            file_memory -= data.len() as i64;
-            memory -= data.len() as i64;
+        if len <= file_memory {
+            file_memory -= len;
+            memory -= len;
         }
         form.files.push((name, filename, data));
     }

@@ -5,11 +5,13 @@ mod elf;
 mod form;
 mod jsstack;
 mod macho;
+mod spool;
 pub use jsstack::canonicalize;
 use opentelemetry_proto::tonic::common::v1::KeyValue;
 use regex::Regex;
+use spool::Spool;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -38,7 +40,26 @@ fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
 fn write(file: &Path, bytes: &[u8]) -> Result<()> {
     storage::write(file, bytes).map_err(internal)?;
     invalidate(file);
+    drop_index(&index(file));
     Ok(())
+}
+/// Where the Go server keeps the index it compiles from an uploaded file.
+fn index(file: &Path) -> PathBuf {
+    let name = file.to_string_lossy();
+    let base = [".map", ".txt", ".symbols", ".dsym"]
+        .iter()
+        .find_map(|kind| name.strip_suffix(kind))
+        .unwrap_or(&name);
+    format!("{base}.tw").into()
+}
+/// Go reads its index before the uploaded file, so an old one would hide this upload from it.
+fn drop_index(index: &Path) {
+    if let Err(e) = storage::delete(index) {
+        monitoring::capture_error(
+            &format!("deleting the stale index {}", index.display()),
+            &e.to_string(),
+        )
+    }
 }
 
 // Decoded source maps shared across requests, bounded like Go's
@@ -166,36 +187,40 @@ enum Cut {
 }
 /// The upload body as Go's parseMultipartCapped reads it: at most 250 MiB, 30 seconds idle,
 /// 30 minutes in all, and no slower than 1 KB/s after 20 seconds.
-async fn read_upload(body: axum::body::Body) -> (Vec<u8>, Option<Cut>) {
+async fn read_upload(body: axum::body::Body) -> Result<(Spool, Option<Cut>)> {
     use futures_util::StreamExt;
     let mut frames = body.into_data_stream();
     let start = tokio::time::Instant::now();
     let stop = start + Duration::from_secs(1800);
-    let mut buffer = vec![];
+    let mut spool = Spool::default();
     loop {
         let deadline = (tokio::time::Instant::now() + Duration::from_secs(30)).min(stop);
         http1::set_read_deadline(Some(deadline));
         let data = match tokio::time::timeout_at(deadline, frames.next()).await {
-            Err(_) => return (buffer, Some(Cut::Slow)),
+            Err(_) => return Ok((spool, Some(Cut::Slow))),
             Ok(None) => {
                 http1::set_read_deadline(None);
-                return (buffer, None);
+                return Ok((spool, None));
             }
-            Ok(Some(Err(e))) if http1::timed_out(&e) => return (buffer, Some(Cut::Slow)),
-            Ok(Some(Err(_))) => return (buffer, Some(Cut::Broken)),
+            Ok(Some(Err(e))) if http1::timed_out(&e) => return Ok((spool, Some(Cut::Slow))),
+            Ok(Some(Err(_))) => return Ok((spool, Some(Cut::Broken))),
             Ok(Some(Ok(data))) => data,
         };
-        if data.len() > UPLOAD_LIMIT - buffer.len() {
-            let room = UPLOAD_LIMIT - buffer.len();
-            buffer.extend_from_slice(&data[..room]);
-            return (buffer, Some(Cut::Overflow));
+        let room = UPLOAD_LIMIT - spool.len();
+        if data.len() > room {
+            spool.extend(&data[..room]);
+            return Ok((spool, Some(Cut::Overflow)));
         }
-        buffer.extend_from_slice(&data);
+        spool.extend(&data);
+        if spool.full() {
+            spool = crate::blocking(move || spool.flush().map(|_| spool))
+                .await?
+                .map_err(internal)?;
+        }
         let elapsed = start.elapsed();
-        if elapsed > Duration::from_secs(20)
-            && (buffer.len() as f64) < 1024. * elapsed.as_secs_f64()
+        if elapsed > Duration::from_secs(20) && (spool.len() as f64) < 1024. * elapsed.as_secs_f64()
         {
-            return (buffer, Some(Cut::Slow));
+            return Ok((spool, Some(Cut::Slow)));
         }
     }
 }
@@ -245,12 +270,19 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     let reading = (!native)
         .then(|| monitoring::start_span("reading source map upload"))
         .flatten();
-    let (body, cut) = read_upload(body).await;
-    let parsed = form::parse(&content_type, &body);
+    let (body, cut) = read_upload(body).await?;
+    let (body, parsed) = crate::blocking(move || {
+        let body = body.finish()?;
+        let parsed = form::parse(&content_type, &body);
+        anyhow::Ok((body, parsed))
+    })
+    .await?
+    .map_err(internal)?;
     if let Some(span) = reading {
         span.end();
     }
     let form = match (parsed, cut) {
+        (Err(form::Fail::Spool(e)), _) => return Err(internal(e)),
         (Err(form::Fail::TooLarge), _) => {
             return Err(validation(
                 "Too many files in one request; split the upload into smaller batches",
@@ -267,10 +299,10 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     let symbols = dwarf::Upload {
         arch: form.value("arch"),
         debug_id: form.value("debug_id"),
+        build: form.value("proguard_uuid"),
     };
-    let build = form.value("proguard_uuid");
     let base = directory(&project);
-    let files: Vec<(String, Vec<u8>)> = form
+    let files: Vec<(String, form::Data)> = form
         .files
         .into_iter()
         .filter(|(name, ..)| name == "files")
@@ -280,7 +312,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         return Err(err(400, "No files uploaded"));
     }
     let count = files.len().to_string();
-    let files: Vec<(String, Vec<u8>)> = if native {
+    let files: Vec<(String, form::Data)> = if native {
         files
     } else {
         let accepted: Vec<_> = files
@@ -292,13 +324,13 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
                 )
             })
             .collect();
-        if let Some((file, _)) = accepted.iter().find(|(_, d)| d.len() > 50 << 20) {
+        if let Some((file, _)) = accepted.iter().find(|(_, d)| d.of(&body).len() > 50 << 20) {
             return Err(err(400, &format!("File {file} exceeds 50MB limit")));
         }
         accepted
     };
     crate::blocking(move || {
-        let _permit=permit;
+        let _permit = permit;
         // Go's spans of a source map upload (the native symbol upload has none).
         let _storing = (!native).then(|| {
             let span = monitoring::span("storing source map upload");
@@ -306,52 +338,98 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             monitoring::attr("upload.store_concurrency", "8");
             span
         });
-        let store = |name: &str, path: &Path, bytes: &[u8]| -> Result<()> {
+        let mut stale = BTreeSet::new();
+        let mut store = |name: &str, path: &Path, bytes: &[u8]| -> Result<()> {
             monitoring::spanned(name, &[("upload.bytes", &bytes.len().to_string())], || {
                 storage::write(path, bytes).map_err(internal)
             })?;
             monitoring::spanned("sourcemap.invalidate_cache", &[], || invalidate(path));
+            stale.insert(index(path));
             Ok(())
         };
-        let mut uploaded = 0;
-        for (file, bytes) in files {
-            if native {
-                if bytes.len() > 200 << 20 {
-                    return Err(err(400, &format!("File {file} exceeds 200MB limit")));
+        let mut stored = || -> Result<usize> {
+            let mut uploaded = 0;
+            for (file, data) in &files {
+                let bytes = data.of(&body);
+                if native {
+                    uploaded += usize::from(symbols.store(&project, file, bytes)?);
+                    continue;
                 }
-                if dwarf::macho(&bytes){dwarf::ios(&project,&file,&bytes)?; uploaded+=1; continue;}
-                let looks=String::from_utf8_lossy(&bytes[..bytes.len().min(65536)]).lines().take(401)
-                  .any(|l|l.starts_with("# compiler: R8") || class_line(l));
-                if !looks {
-                    if file.ends_with(".symbols"){symbols.dart(&project,&file,&bytes)?; uploaded+=1;}
-                    continue
+                uploaded += 1;
+                monitoring::spanned(
+                    "sourcemap.read_file",
+                    &[("upload.bytes", &bytes.len().to_string())],
+                    || (),
+                );
+                store("sourcemap.write_file", &base.join(file), bytes)?;
+                if let Some(id) =
+                    monitoring::spanned("sourcemap.extract_debug_id", &[], || debug_id(file, bytes))
+                {
+                    let suffix = if file.ends_with(".map") {
+                        "js.map"
+                    } else {
+                        "js"
+                    };
+                    store(
+                        "sourcemap.write_debug_id_alias",
+                        &base.join("by-debug-id").join(format!("{id}.{suffix}")),
+                        bytes,
+                    )?;
                 }
-                if build.is_empty(){return Err(err(400,&format!("no proguard_uuid for {file}; pass a 'proguard_uuid' field (the build UUID)")))}
-                let path=mapping(&project,&build).ok_or_else(||validation(&format!("invalid proguard_uuid {build:?} for {file}")))?;
-                if !String::from_utf8_lossy(&bytes).lines().any(class_line){return Err(validation(&format!("{file} is not a valid R8/ProGuard mapping")))}
-                write(&path,&bytes)?;
-                uploaded+=1;
-                continue;
             }
-            uploaded+=1;
-            monitoring::spanned("sourcemap.read_file", &[("upload.bytes", &bytes.len().to_string())], || ());
-            store("sourcemap.write_file", &base.join(&file), &bytes)?;
-            if let Some(id) = monitoring::spanned("sourcemap.extract_debug_id", &[], || debug_id(&file, &bytes)) {
-                let suffix = if file.ends_with(".map") {
-                    "js.map"
-                } else {
-                    "js"
-                };
-                store(
-                    "sourcemap.write_debug_id_alias",
-                    &base.join("by-debug-id").join(format!("{id}.{suffix}")),
-                    &bytes,
-                )?;
-            }
-        }
-        Ok(Json(json!({"uploaded":uploaded})).into_response())
+            Ok(uploaded)
+        };
+        let uploaded = stored();
+        stale.iter().for_each(|index| drop_index(index));
+        Ok(Json(json!({"uploaded":uploaded?})).into_response())
     })
     .await?
+}
+/// The lines of a file that may be large and binary, read without a copy of the whole.
+fn lines(bytes: &[u8]) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    bytes
+        .split(|b| *b == b'\n')
+        .map(|line| String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line)))
+}
+impl dwarf::Upload {
+    /// Stores one native symbol file; false for a file of no kind this server reads.
+    fn store(&self, project: &str, file: &str, bytes: &[u8]) -> Result<bool> {
+        if bytes.len() > 200 << 20 {
+            return Err(err(400, &format!("File {file} exceeds 200MB limit")));
+        }
+        if dwarf::macho(bytes) {
+            dwarf::ios(project, file, bytes)?;
+            return Ok(true);
+        }
+        let mapping_file = lines(&bytes[..bytes.len().min(65536)])
+            .take(401)
+            .any(|l| l.starts_with("# compiler: R8") || class_line(&l));
+        if !mapping_file {
+            if file.ends_with(".symbols") {
+                self.dart(project, file, bytes)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        let build = &self.build;
+        if build.is_empty() {
+            return Err(err(
+                400,
+                &format!(
+                    "no proguard_uuid for {file}; pass a 'proguard_uuid' field (the build UUID)"
+                ),
+            ));
+        }
+        let path = mapping(project, build)
+            .ok_or_else(|| validation(&format!("invalid proguard_uuid {build:?} for {file}")))?;
+        if !lines(bytes).any(|l| class_line(&l)) {
+            return Err(validation(&format!(
+                "{file} is not a valid R8/ProGuard mapping"
+            )));
+        }
+        write(&path, bytes)?;
+        Ok(true)
+    }
 }
 
 pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {

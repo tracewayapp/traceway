@@ -1,17 +1,19 @@
 use super::*;
 use addr2line::{
     Context,
-    gimli::{Dwarf, EndianSlice, RunTimeEndian, SectionId},
+    gimli::{DwarfSections, EndianSlice, RunTimeEndian, SectionId},
 };
 use object::{
     Object, ObjectSection, ObjectSegment, ObjectSymbol,
     read::macho::{FatArch, MachOFatFile32},
 };
+use std::borrow::Cow;
 
 #[derive(Default)]
 pub struct Upload {
     pub arch: String,
     pub debug_id: String,
+    pub build: String,
 }
 
 fn normalize(id: &str) -> String {
@@ -46,11 +48,6 @@ fn key(project: &str, id: &str, arch: Option<&str>) -> PathBuf {
             .join(format!("{id}.dsym")),
     }
 }
-fn store(path: &Path, data: &[u8]) -> Result<()> {
-    write(path, data)?;
-    // The Go reader prefers its compiled index over the uploaded object after a restart.
-    storage::delete(path.with_extension("tw")).map_err(internal)
-}
 fn slices(data: &[u8]) -> object::Result<Vec<&[u8]>> {
     if data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
         MachOFatFile32::parse(data)?
@@ -84,7 +81,7 @@ pub fn ios(project: &str, file: &str, data: &[u8]) -> Result<()> {
     let ids = super::macho::uuids(data)
         .map_err(|e| validation(&format!("{file} is not a valid dSYM: {e}")))?;
     for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
-        store(&key(project, &id, None), data)?
+        write(&key(project, &id, None), data)?
     }
     Ok(())
 }
@@ -124,7 +121,7 @@ impl Upload {
                 ),
             ));
         }
-        store(&key(project, &id, Some(&arch)), data)
+        write(&key(project, &id, Some(&arch)), data)
     }
 }
 
@@ -160,15 +157,12 @@ fn lookup(data: &[u8], id: &str, ios: bool, frames: &mut [Frame]) -> Option<()> 
     } else {
         RunTimeEndian::Big
     };
-    let sections = Dwarf::load(|section: SectionId| -> object::Result<_> {
-        let bytes = match obj.section_by_name(section.name()) {
-            Some(s) => s.data()?,
-            None => &[],
-        };
-        Ok(EndianSlice::new(bytes, endian))
+    let sections = DwarfSections::load(|section: SectionId| {
+        obj.section_by_name(section.name())
+            .map_or(Ok(Cow::Borrowed(&[][..])), |s| s.uncompressed_data())
     })
     .ok()?;
-    let ctx = Context::from_dwarf(sections).ok()?;
+    let ctx = Context::from_dwarf(sections.borrow(|s| EndianSlice::new(s, endian))).ok()?;
     let image_base = obj
         .segments()
         .find(|s| s.name().ok().flatten() == Some("__TEXT"))

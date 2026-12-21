@@ -1,6 +1,7 @@
 """Verify JS stack symbolication via the upload and issue APIs."""
 import json
 from pathlib import Path
+import random
 import statistics
 import sys
 import time
@@ -128,6 +129,52 @@ class Symbols(unittest.TestCase):
         row.update(eventName="exception",attributes=[dict(key="exception.stacktrace",value=dict(stringValue="Error: boom\n    at anonymous (https://site.test/assets/bundle.js?v=3:1:11)"))])
         self.c.call("POST", "otel/v1/logs", payload, token=self.c.ingest)
         self.verify(1)
+
+    def stored(self, *path):
+        return self.c.directory.joinpath("storage", *path)
+
+    def test_stale_index(self):
+        """An upload replaces the index the Go server compiled from the file before it."""
+        maps = self.stored("sourcemaps", self.c.project)
+        build = "0a1b2c3d-0000-4000-8000-000000000001"
+        stale = [maps/"app.js.tw", maps/"by-debug-id"/f"{DEBUG}.js.tw", self.stored("androidmappings", self.c.project, build+".tw")]
+        for path in stale:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"stale")
+        self.upload("app.js")
+        body = (f'--test\r\nContent-Disposition: form-data; name="proguard_uuid"\r\n\r\n{build}\r\n'
+                '--test\r\nContent-Disposition: form-data; name="files"; filename="mapping.txt"\r\n\r\n'
+                'com.app.Main -> a.a:\n    1:1:void run():7:7 -> a\n\r\n--test--\r\n')
+        self.assertEqual(self.c.call("POST", "symbols/upload", body.encode(), token=self.token,
+                         headers={"Content-Type":"multipart/form-data; boundary=test"}), {"uploaded":1})
+        for _ in range(50):
+            left = [path.name for path in stale if path.exists() and path.read_bytes() == b"stale"]
+            if not left:
+                break
+            time.sleep(.1)
+        self.assertEqual(left, [])
+
+    def test_large_upload(self):
+        """An upload past the 8 MB kept in memory, with a decoded part of its own."""
+        large = b"//" + random.Random(1).randbytes(9 << 20) + b"\n//# debugId=" + DEBUG.encode()
+        line = b"x=3D" * 18 + b"=\r\n"
+        parts = [(b"large.js", b"", large), (b"small.js", b"", b"small"),
+                 (b"quoted.js", b"Content-Transfer-Encoding: quoted-printable\r\n", line * 240_000 + b"end")]
+        body = b"".join(b'--test\r\nContent-Disposition: form-data; name="files"; filename="' + name + b'"\r\n' + more
+                        + b"\r\n" + data + b"\r\n" for name, more, data in parts) + b"--test--\r\n"
+        send = lambda body, status: self.c.call("POST", "sourcemaps/upload", body, token=self.token, status=status,
+                                                headers={"Content-Type":"multipart/form-data; boundary=test"})
+        self.assertEqual(send(body, 200), {"uploaded":3})
+        maps = self.stored("sourcemaps", self.c.project)
+        self.assertTrue((maps/"large.js").read_bytes() == large)
+        self.assertTrue((maps/"by-debug-id"/f"{DEBUG}.js").read_bytes() == large)
+        self.assertEqual((maps/"small.js").read_bytes(), b"small")
+        self.assertTrue((maps/"quoted.js").read_bytes() == b"x=" * (18 * 240_000) + b"end")
+        self.assertEqual(send(body[:-20], 400), {"error":"Failed to parse multipart form"})
+        for length, status in [(4095, 200), (4096, 400)]:
+            part = b'--test\r\nContent-Disposition: form-data; name="files"; filename="a.js"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n'
+            with self.subTest(length=length):
+                send(part + b"y" * length + b"\n\r\n--test--\r\n", status)
 
     def bench(self):
         self.upload("other.js")

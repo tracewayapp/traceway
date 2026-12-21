@@ -150,7 +150,7 @@ pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<V
     } else {
         let mut v = ingest::otlp_json(data, false)?;
         normalize(&mut v);
-        serde_json::from_value(v).map_err(|_| invalid())?
+        serde_json::from_value(v).map_err(|_| ingest::shape::<Export>(data, false))?
     };
     let mut batches = vec![];
     let Some(d) = request.dictionary else {

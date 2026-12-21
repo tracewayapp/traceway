@@ -41,7 +41,11 @@ pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Ve
             continue;
         }
         if data.len() > max - buffer.len() {
-            return Err(too_large());
+            return Err(if ingest && path.starts_with("otel/v1") && path != "otel/v1/opamp" {
+                err(413, "request body exceeds the size limit")
+            } else {
+                too_large()
+            });
         }
         buffer.extend_from_slice(&data);
         if declared == Some(buffer.len() as u64) {

@@ -163,11 +163,12 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     let base = directory(&project);
     let mut form = Multipart::from_request(req, &())
         .await
-        .map_err(|_| invalid())?;
+        .map_err(|_| err(400, "Failed to parse multipart form"))?;
     let mut present = false;
     let mut files = vec![];
-    let parse_error = |e: axum::extract::multipart::MultipartError| {
-        err(e.status().as_u16(), "Invalid multipart data")
+    let parse_error = |e: axum::extract::multipart::MultipartError| match e.status().as_u16() {
+        400 => err(400, "Failed to parse multipart form"),
+        status => err(status, "Invalid multipart data"),
     };
     while let Some(field) = form.next_field().await.map_err(parse_error)? {
         if native && field.name() == Some("arch") {

@@ -157,6 +157,9 @@ pub fn ingest(app: &App, c: &Call, p: &str, data: &[u8]) -> Result<Response> {
     if c.protobuf && !native {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());
     }
+    if !native {
+        return Ok(ingest::accepted());
+    }
     Ok(Json(json!({})).into_response())
 }
 pub fn agent(c: &Call) -> bool {

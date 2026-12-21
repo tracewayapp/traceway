@@ -42,6 +42,7 @@ fn operations() -> Vec<Operation> {
         ("schedules", Organization, "schedules"),
         ("escalation-policies", Organization, "escalation-policies"),
         ("contact-methods", User, "contact-methods"),
+        ("status-pages", Organization, "status-pages"),
         ("slos", Project, "slos"),
     ] {
         add(resource, "list", scope, "GET", base.into(), false, false);
@@ -384,10 +385,83 @@ pub fn document(path: &str) -> Result {
 fn contains(words: &str, key: &str) -> bool {
     words.split_whitespace().any(|word| word == key)
 }
+fn status_page(action: &str, obj: &serde_json::Map<String, Value>) -> Result<()> {
+    let required = ["name", "slug", "checkIds", "expectedUpdatedAt"];
+    let required = &required[..if action == "update" { 4 } else { 3 }];
+    let known = |k: &str| required.contains(&k) || contains("isPublic description customDomain", k);
+    if let Some(k) = obj.keys().find(|k| !known(k)) {
+        return Err(usage(format!("unknown status-pages field {k:?}")));
+    }
+    if let Some(k) = required
+        .iter()
+        .find(|k| obj.get(**k).is_none_or(Value::is_null))
+    {
+        return Err(usage(format!("{k} is required")));
+    }
+    for (k, v) in obj {
+        let problem = match k.as_str() {
+            "isPublic" if !v.is_boolean() => "must be a boolean",
+            // Go's time.Time only reads the upper-case RFC 3339 separators.
+            "expectedUpdatedAt"
+                if !v.as_str().is_some_and(|s| {
+                    !s.contains(['t', 'z', ' ']) && chrono::DateTime::parse_from_rfc3339(s).is_ok()
+                }) =>
+            {
+                "must be an RFC3339 timestamp from the status page list"
+            }
+            "checkIds" => {
+                let ids = v.as_array().filter(|ids| {
+                    (1..=50).contains(&ids.len())
+                        && ids.iter().all(|id| id.is_null() || id.as_i64().is_some())
+                });
+                match ids {
+                    None => "must be an array of 1 to 50 monitor IDs",
+                    Some(ids) if ids.iter().any(|id| id.as_i64().is_none_or(|n| n < 1)) => {
+                        "must contain positive monitor IDs"
+                    }
+                    _ => continue,
+                }
+            }
+            "isPublic" | "expectedUpdatedAt" => continue,
+            _ => match v.as_str() {
+                None => "must be a string",
+                Some(s) if s.trim().is_empty() && matches!(k.as_str(), "name" | "slug") => {
+                    "must not be empty"
+                }
+                _ => continue,
+            },
+        };
+        return Err(usage(format!("{k} {problem}")));
+    }
+    Ok(())
+}
+fn status_page_notes(action: &str, body: Option<&Value>) -> String {
+    let Some(page) = body else {
+        return " This permanently deletes the page's manual incidents and their timeline updates. Monitor incidents are kept.".into();
+    };
+    let text = |k: &str| page[k].as_str().unwrap_or_default().trim().to_lowercase();
+    let mut notes =
+        " The page is private: without isPublic true its public address answers 404.".to_owned();
+    if page["isPublic"] == true {
+        notes = format!(" This page is PUBLIC at /status/{}", text("slug"));
+        let domain = text("customDomain");
+        if !domain.is_empty() {
+            notes += &format!(" with custom domain {domain}");
+        }
+        notes += ".";
+    }
+    if action == "update" {
+        notes += " Changing slug or customDomain changes the page's public address.";
+    }
+    notes
+}
 fn validate(resource: &str, action: &str, body: &Value) -> Result<()> {
     let obj = body
         .as_object()
         .ok_or_else(|| usage("body must be a JSON object"))?;
+    if resource == "status-pages" {
+        return status_page(action, obj);
+    }
     let (required, optional) = match (resource, action) {
         ("monitors", "create") => (
             "name checkType intervalSeconds timeoutSeconds failureThreshold config",
@@ -589,7 +663,12 @@ impl Invocation {
         };
         query.push(("projectId", &project_id));
         if op.write {
+            let notes;
             let consequence = match (op.resource, action) {
+                ("status-pages", _) => {
+                    notes = status_page_notes(action, body.as_ref());
+                    &notes
+                }
                 ("channels", "delete") => " All attached rules will be deleted.",
                 ("monitors", "delete") => {
                     " This removes incidents and queued runs and resolves open monitor pages."

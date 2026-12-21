@@ -11,7 +11,7 @@ Dashboard/Admin DELETE /api/organizations/:organizationId/invitations/:id
 Dashboard/Admin DELETE /api/organizations/:organizationId/members/:userId
 Write/Admin DELETE /api/organizations/:organizationId/schedules/:scheduleId
 Write/Organization DELETE /api/organizations/:organizationId/schedules/:scheduleId/overrides/:overrideId
-Dashboard/Admin DELETE /api/organizations/:organizationId/status-pages/:id
+Write/Admin DELETE /api/organizations/:organizationId/status-pages/:id
 Write/Admin DELETE /api/organizations/:organizationId/teams/:teamId
 Dashboard/User DELETE /api/personal-access-tokens/:id
 Dashboard/Write DELETE /api/post-mortems/:id
@@ -47,6 +47,7 @@ Read/Project GET /api/loki/:projectId/loki/api/v1/query
 Read/Project GET /api/loki/:projectId/loki/api/v1/query_range
 Read/Project GET /api/loki/:projectId/loki/api/v1/series
 Read/Project GET /api/loki/:projectId/loki/api/v1/status/buildinfo
+Dashboard/User GET /api/me/agent-connections
 Dashboard/User GET /api/me/invitations
 Dashboard/User GET /api/me/login-bundle
 Dashboard/User GET /api/me/preferences
@@ -178,7 +179,7 @@ Read/Organization POST /api/organizations/:organizationId/overview/issues
 Read/Organization POST /api/organizations/:organizationId/overview/pages
 Write/Admin POST /api/organizations/:organizationId/schedules
 Write/Organization POST /api/organizations/:organizationId/schedules/:scheduleId/overrides
-Dashboard/Admin POST /api/organizations/:organizationId/status-pages
+Write/Admin POST /api/organizations/:organizationId/status-pages
 Dashboard/Admin POST /api/organizations/:organizationId/status-pages/:id/incidents
 Dashboard/Admin POST /api/organizations/:organizationId/status-pages/:id/logo
 Write/Admin POST /api/organizations/:organizationId/teams
@@ -252,7 +253,7 @@ Dashboard/Admin PUT /api/organizations/:organizationId/members/:userId
 Dashboard/Admin PUT /api/organizations/:organizationId/members/:userId/project-roles/:projectId
 Write/Admin PUT /api/organizations/:organizationId/schedules/:scheduleId
 Dashboard/Admin PUT /api/organizations/:organizationId/settings
-Dashboard/Admin PUT /api/organizations/:organizationId/status-pages/:id
+Write/Admin PUT /api/organizations/:organizationId/status-pages/:id
 Write/Admin PUT /api/organizations/:organizationId/teams/:teamId
 Write/Admin PUT /api/organizations/:organizationId/teams/:teamId/members
 Write/Admin PUT /api/organizations/:organizationId/teams/:teamId/projects

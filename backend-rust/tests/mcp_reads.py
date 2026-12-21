@@ -28,6 +28,9 @@ class Reads(unittest.TestCase):
         post("post-mortems",dict(title="Outage"))
         post("synthetics/checks",dict(name="Paused",enabled=False,checkType="http",intervalSeconds=3600,
               timeoutSeconds=3,failureThreshold=2,config=dict(url="http://127.0.0.1:1/")))
+        post(root+"status-pages",dict(name="Shop",slug="shop",isPublic=True,checkIds=[1],
+              description="Checkout",customDomain="status.shop.example"))
+        post(root+"status-pages",dict(name="Internal",slug="internal",checkIds=[1]))
         sli=dict(sliKind="endpoint",sliConfig=dict(good="availability"))
         post("slos",dict(sli,name="Availability",targetPercent=95,windowDays=7))
         def one(path):
@@ -42,7 +45,7 @@ class Reads(unittest.TestCase):
         times={"from":WINDOW["fromDate"],"to":WINDOW["toDate"]}
         org_id=dict(organization_id=org)
         self.args={k:org_id for k in ["list_teams","get_oncall_now","list_oncall_schedules",
-                                    "list_organization_members"]}
+                                    "list_organization_members","list_status_pages"]}
         self.args.update(export_dashboard=dict(id=board["id"]),get_ai_trace=entity(ai),
             get_check=dict(id=1),get_endpoint_request=dict(id=ROOT,recorded_at=iso(AT)),
             get_exception=dict(hash=key),get_exception_occurrence=entity(issue),
@@ -76,7 +79,7 @@ class Reads(unittest.TestCase):
         self.assertEqual(a["structuredContent"],b["structuredContent"])
 
     def test_reads(self):
-        self.assertEqual(len(self.tools),45)
+        self.assertEqual(len(self.tools),46)
         for tool in self.tools:
             key=tool["name"]
             with self.subTest(key=key):

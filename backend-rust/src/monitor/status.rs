@@ -48,17 +48,94 @@ fn lookup(db: &Connection, org: i64, key: i64) -> Result {
     .optional()?
     .ok_or_else(|| err(404, "Status page not found"))
 }
-fn save(db: &Connection, org: i64, c: &Call, key: i64, base: &str) -> Result {
-    let req: Value = parse(&c.body)?;
-    let name = text(&req, "name").trim();
-    let slug = text(&req, "slug").trim().to_ascii_lowercase();
-    let public = req["isPublic"] == true;
-    let domain = text(&req, "customDomain").trim().to_ascii_lowercase();
-    let desc = text(&req, "description").trim();
-    if name.is_empty() || name.len() > 200 {
-        return Err(validation(
-            "Name is required and must be 200 characters or fewer.",
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct Page {
+    name: Option<String>,
+    slug: Option<String>,
+    is_public: Option<bool>,
+    check_ids: Option<Vec<Option<i64>>>,
+    description: Option<String>,
+    custom_domain: Option<String>,
+    expected_updated_at: Option<String>,
+}
+fn body(data: &[u8]) -> Result<Page> {
+    match parse(data)? {
+        Value::Null => Ok(Page::default()),
+        v @ Value::Object(_) => serde_json::from_value(v).map_err(|_| invalid()),
+        _ => Err(invalid()),
+    }
+}
+fn micros(t: DateTime<Utc>) -> DateTime<Utc> {
+    DateTime::from_timestamp_micros(t.timestamp_micros()).unwrap_or(t)
+}
+fn revision(previous: &Value) -> Result<String> {
+    let now = micros(Utc::now());
+    let previous = date(previous["updatedAt"].as_str().unwrap_or_default())?;
+    Ok(stamp(if now <= previous {
+        micros(previous) + chrono::Duration::microseconds(1)
+    } else {
+        now
+    }))
+}
+fn expect(req: &Page, previous: &Value, agent: bool) -> Result<()> {
+    let expected = req.expected_updated_at.as_deref().unwrap_or_default();
+    if expected.is_empty() {
+        return if agent {
+            Err(validation(
+                "expectedUpdatedAt is required for agent updates. Use updatedAt from the status page list.",
+            ))
+        } else {
+            Ok(())
+        };
+    }
+    let expected = DateTime::parse_from_rfc3339(expected)
+        .ok()
+        .filter(|_| expected.as_bytes()[10] == b'T' && !expected.ends_with('z'))
+        .ok_or_else(|| validation("expectedUpdatedAt must be an RFC3339 timestamp."))?;
+    if date(previous["updatedAt"].as_str().unwrap_or_default())? != expected {
+        return Err(err(
+            409,
+            "Status page changed since it was read. List status pages again and review the changes before saving.",
         ));
+    }
+    Ok(())
+}
+fn save(
+    db: &Connection,
+    org: i64,
+    c: &Call,
+    req: Page,
+    previous: Option<&Value>,
+    base: &str,
+) -> Result {
+    let name = req.name.as_deref().unwrap_or_default().trim();
+    let slug = req
+        .slug
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let public = req.is_public == Some(true);
+    let domain = req
+        .custom_domain
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let desc = req.description.as_deref().unwrap_or_default().trim();
+    let ids: Vec<i64> = req
+        .check_ids
+        .iter()
+        .flatten()
+        .map(|n| n.unwrap_or_default())
+        .collect();
+    let key = previous.map_or(0, |p| p["id"].as_i64().unwrap_or_default());
+    if name.is_empty() {
+        return Err(validation("Name is required."));
+    }
+    if name.len() > 200 {
+        return Err(validation("Name must be 200 characters or fewer."));
     }
     if !regex::Regex::new("^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$")
         .unwrap()
@@ -68,31 +145,38 @@ fn save(db: &Connection, org: i64, c: &Call, key: i64, base: &str) -> Result {
             "Slug must be 3-60 characters of lowercase letters, digits, and hyphens.",
         ));
     }
+    if ids.is_empty() {
+        return Err(validation("Select at least one check."));
+    }
+    if ids.len() > 50 {
+        return Err(validation("A status page can show at most 50 checks."));
+    }
     if desc.len() > 500 {
         return Err(validation("Description must be 500 characters or fewer."));
     }
-    if !domain.is_empty()
-        && (!regex::Regex::new(
+    if !domain.is_empty() {
+        if !regex::Regex::new(
             r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
         )
         .unwrap()
         .is_match(&domain)
-            || url::Url::parse(base)
-                .ok()
-                .is_some_and(|u| u.host_str() == Some(domain.as_str()))
-            || domain.eq_ignore_ascii_case(c.host.split(':').next().unwrap_or_default()))
-    {
-        return Err(validation("Invalid custom domain."));
+        {
+            return Err(validation(
+                "Custom domain must be a bare hostname like status.example.com (no scheme or path).",
+            ));
+        }
+        if url::Url::parse(base)
+            .ok()
+            .is_some_and(|u| u.host_str() == Some(domain.as_str()))
+            || domain.eq_ignore_ascii_case(c.host.split(':').next().unwrap_or_default())
+        {
+            return Err(validation(
+                "Custom domain must not be the host Traceway itself is served on.",
+            ));
+        }
     }
-    let ids = req["checkIds"]
-        .as_array()
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| validation("Select at least one check."))?;
-    if ids.len() > 50 {
-        return Err(validation("Select at most 50 checks."));
-    }
-    for n in ids {
-        if !db.prepare("SELECT 1 FROM synthetic_checks c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=?")?.exists([org,n.as_i64().ok_or_else(invalid)?])?{return Err(validation("Check not found in this organization."))}
+    for n in &ids {
+        if !db.prepare("SELECT 1 FROM synthetic_checks c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=?")?.exists([org,*n])?{return Err(validation("One of the selected checks does not belong to this organization."))}
     }
     if db
         .prepare("SELECT 1 FROM status_pages WHERE slug=? AND id<>?")?
@@ -109,13 +193,16 @@ fn save(db: &Connection, org: i64, c: &Call, key: i64, base: &str) -> Result {
             "This custom domain is already used by another status page.",
         ));
     }
-    let t = now();
-    let ids = &req["checkIds"];
-    let key = if key == 0 {
-        db.query_row("INSERT INTO status_pages(organization_id,slug,name,is_public,check_ids,description,custom_domain,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![org,slug,name,public,ids,desc,domain,t,t],|r|r.get::<_,i64>(0))?
-    } else {
-        db.execute("UPDATE status_pages SET slug=?,name=?,is_public=?,check_ids=?,description=?,custom_domain=?,updated_at=? WHERE organization_id=? AND id=?",params![slug,name,public,ids,desc,domain,t,org,key])?;
-        key
+    let ids = json!(ids);
+    let key = match previous {
+        None => {
+            let t = stamp(micros(Utc::now()));
+            db.query_row("INSERT INTO status_pages(organization_id,slug,name,is_public,check_ids,description,custom_domain,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![org,slug,name,public,ids,desc,domain,t,t],|r|r.get::<_,i64>(0))?
+        }
+        Some(previous) => {
+            db.execute("UPDATE status_pages SET slug=?,name=?,is_public=?,check_ids=?,description=?,custom_domain=?,updated_at=? WHERE organization_id=? AND id=?",params![slug,name,public,ids,desc,domain,revision(previous)?,org,key])?;
+            key
+        }
     };
     lookup(db, org, key)
 }
@@ -131,7 +218,8 @@ fn image(bytes: &[u8]) -> Result<&'static str> {
 fn path(key: i64) -> String {
     format!("statuspages/{key}/logo")
 }
-fn logo(db: &Connection, org: i64, key: i64, data: &[u8]) -> Result {
+fn logo(db: &Connection, org: i64, previous: &Value, data: &[u8]) -> Result {
+    let key = previous["id"].as_i64().unwrap_or_default();
     if data.len() > 1 << 20 {
         return Err(validation("The logo must be 1MB or smaller."));
     }
@@ -139,7 +227,7 @@ fn logo(db: &Connection, org: i64, key: i64, data: &[u8]) -> Result {
     storage::write(path(key), data).map_err(internal)?;
     db.execute(
         "UPDATE status_pages SET logo_key=?,updated_at=? WHERE organization_id=? AND id=?",
-        params![format!("statuspages/{key}/logo"), now(), org, key],
+        params![path(key), revision(previous)?, org, key],
     )?;
     lookup(db, org, key)
 }
@@ -314,7 +402,16 @@ fn listing(db: &Connection, org: i64, c: &Call, pg: Option<&Value>) -> Result {
     }
     Ok(result)
 }
-fn manage(db: &Connection, org: i64, user: i64, c: &Call, base: &str, parts: &[&str]) -> Result {
+fn manage(
+    db: &Connection,
+    org: i64,
+    user: &auth::Identity,
+    c: &Call,
+    base: &str,
+    parts: &[&str],
+) -> Result {
+    let agent = user.kind != "session";
+    let user = user.id;
     match (c.method.as_str(), parts) {
         ("GET", ["status-pages"]) => {
             let pages = db
@@ -323,12 +420,27 @@ fn manage(db: &Connection, org: i64, user: i64, c: &Call, base: &str, parts: &[&
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({"statusPages":pages}))
         }
-        ("POST", ["status-pages"]) => save(db, org, c, 0, base),
+        ("POST", ["status-pages"]) => save(db, org, c, body(&c.body)?, None, base),
         (m, ["status-pages", key, rest @ ..]) => {
-            let key = id(key)?;
+            let key = id(key).map_err(|_| err(400, "Invalid status page id"))?;
+            let req = match (m, rest) {
+                ("PUT", []) => Some(body(&c.body)?),
+                _ => None,
+            };
+            #[cfg(feature = "pgch")]
+            if matches!((m, rest), ("PUT" | "DELETE", []) | ("POST", ["logo"])) {
+                db.prepare(
+                    "SELECT id FROM status_pages WHERE organization_id=? AND id=? FOR NO KEY UPDATE",
+                )?
+                .exists([org, key])?;
+            }
             let pg = lookup(db, org, key)?;
             match (m, rest) {
-                ("PUT", []) => save(db, org, c, key, base),
+                ("PUT", []) => {
+                    let req = req.unwrap_or_default();
+                    expect(&req, &pg, agent)?;
+                    save(db, org, c, req, Some(&pg), base)
+                }
                 ("DELETE", []) => {
                     db.execute(
                         "DELETE FROM status_pages WHERE id=? AND organization_id=?",
@@ -336,7 +448,7 @@ fn manage(db: &Connection, org: i64, user: i64, c: &Call, base: &str, parts: &[&
                     )?;
                     Ok(json!({"deleted":true}))
                 }
-                ("POST", ["logo"]) => logo(db, org, key, &c.body),
+                ("POST", ["logo"]) => logo(db, org, &pg, &c.body),
                 ("GET", ["incidents"]) => listing(db, org, c, Some(&pg)),
                 ("POST", ["incidents"]) => edit(db, org, user, &parse(&c.body)?, &Value::Null, key),
                 _ => Err(err(404, "Not found")),
@@ -399,13 +511,13 @@ fn manage(db: &Connection, org: i64, user: i64, c: &Call, base: &str, parts: &[&
         _ => Err(err(404, "Not found")),
     }
 }
-pub fn handle(app: &App, c: &Call, user: i64) -> Result<Response> {
+pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
     let path = c.path.split('/').collect::<Vec<_>>();
     let org = id(path[1])?;
     let parts = &path[2..];
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let role = members::role(&tx, org, user)?.ok_or(err(403, "Access denied"))?;
+    let role = members::role(&tx, org, user.id)?.ok_or(err(403, "Access denied"))?;
     if !read(c) && !matches!(role.as_str(), "admin" | "owner") {
         return Err(err(403, "Access denied"));
     }

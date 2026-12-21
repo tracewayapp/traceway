@@ -88,9 +88,19 @@ class Writes(unittest.TestCase):
         pair("check",dict(name="Paused",enabled=False,checkType="http",intervalSeconds=3600,
               timeoutSeconds=3,failureThreshold=2,config=dict(url="http://127.0.0.1:1/")))
         tool("run_check",id=1)
+        page=dict(name="Status",slug="status",checkIds=[1])
+        made=tool("create_status_page",data=page,**org)
+        self.assertEqual((made["isPublic"],made["checkIds"]),(False,[1]))
+        tool("update_status_page",id=1,**org,data=dict(page,name="Changed",isPublic=True,
+             customDomain="Status.Example.com",expectedUpdatedAt=made["updatedAt"]))
+        pages=f"organizations/{org['organization_id']}/status-pages"
+        self.assertEqual([(p["name"],p["isPublic"],p["customDomain"]) for p in c.call("GET",pages)["statusPages"]],
+                         [("Changed",True,"status.example.com")])
+        tool("delete_status_page",id=1,**org)
+        self.assertEqual(c.call("GET",pages)["statusPages"],[])
         for k in ["check","slo","notification_rule","notification_channel","escalation_policy","oncall_schedule","team"]:
             tool("delete_"+k,id=1,**(org if k in ["escalation_policy","oncall_schedule","team"] else {}))
-        self.assertEqual(len(replies),51)
+        self.assertEqual(len(replies),54)
         self.assertEqual(c.call("GET","synthetics/checks",scoped=True)["checks"],[])
         return replies
 
@@ -100,7 +110,8 @@ class Writes(unittest.TestCase):
             with self.subTest(key=k):
                 self.assertEqual(sorted(go[k]),sorted(rust[k]))
                 for field in ("status","updated","created","hashes","archivedIssue","queued","success","enabled",
-                              "title","contentMd","tags","verified","name","offsetMs","endpoint","scope"):
+                              "title","contentMd","tags","verified","name","offsetMs","endpoint","scope",
+                              "slug","isPublic","checkIds","description","customDomain"):
                     self.assertEqual(go[k].get(field),rust[k].get(field),field)
 
 

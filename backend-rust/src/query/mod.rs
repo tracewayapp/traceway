@@ -297,7 +297,7 @@ fn metadata(app: &App, project: &str, form: &params::Form) -> Result {
     let mut metadata = app.db()?.prepare_cached("SELECT name,metric_type,COALESCE(unit,''),COALESCE(description,'') FROM metric_registry WHERE project_id=?")?.query_map([project],|r|{
         let ty:String=r.get(1)?;
         let ty=match ty.as_str(){"histogram"|"gauge"|"counter"=>ty.as_str(),_=>"unknown"};
-        Ok((r.get::<_,String>(0)?,json!([{"type":ty,"unit":r.get::<_,String>(2)?,"help":r.get::<_,String>(3)?}])))
+        Ok((r.get::<_,String>(0)?,json!([{"type":ty,"help":r.get::<_,String>(3)?,"unit":r.get::<_,String>(2)?}])))
     })?.collect::<rusqlite::Result<BTreeMap<_,_>>>()?;
     let name = form.get("metric");
     if !name.is_empty() {

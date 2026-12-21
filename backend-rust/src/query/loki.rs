@@ -1726,7 +1726,7 @@ impl Metadata<'_> {
                     .into_iter()
                     .map(|(k, v)| json!({"label":k,"type":field_type(&v),"cardinality":v.len()}))
                     .collect();
-                json!({"limit":fields.len(),"fields":fields})
+                json!({"fields":fields,"limit":fields.len()})
             }
             "series" => {
                 let set: BTreeSet<Labels> = self

@@ -466,34 +466,33 @@ pub fn winning(scope: &str) -> String {
 pub fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let at = display_date(s("recorded_at")?);
-    let mut row = json!({"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?,"name":s("name")?,
-        "duration":r.get::<_,i64>("duration")?,"startTime":at,"recordedAt":at});
-    for (col, key) in [
-        ("parent_span_id", "parentSpanId"),
-        ("service_name", "serviceName"),
-        ("scope_name", "scopeName"),
-        ("status_message", "statusMessage"),
-    ] {
-        let val = s(col)?;
-        if !val.is_empty() {
-            row[key] = json!(val)
-        }
+    let mut row =
+        json!({"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?});
+    let parent = s("parent_span_id")?;
+    if !parent.is_empty() {
+        row["parentSpanId"] = json!(parent)
     }
+    row["name"] = json!(s("name")?);
+    row["startTime"] = json!(at);
+    row["duration"] = json!(r.get::<_, i64>("duration")?);
+    row["recordedAt"] = json!(at);
     for (col, key) in [("span_kind", "spanKind"), ("status_code", "statusCode")] {
         let val: i32 = r.get(col)?;
         if val != 0 {
             row[key] = json!(val)
         }
     }
+    let mut text = vec![("service_name", "serviceName"), ("scope_name", "scopeName")];
     if preview {
-        for (col, key) in [
+        text.extend([
             ("statement_preview", "dbStatement"),
             ("http_status", "httpStatus"),
-        ] {
-            let value = s(col)?;
-            if !value.is_empty() {
-                row[key] = json!(value)
-            }
+        ])
+    }
+    for (col, key) in text {
+        let value = s(col)?;
+        if !value.is_empty() {
+            row[key] = json!(value)
         }
     }
     Ok(row)
@@ -660,7 +659,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
         ))?
         .query_map(params_from_iter(args), |r| topology(r, false))?
         .collect::<telemetry::Result<Vec<_>>>()?;
-    Ok(json!({"data":data,"services":services,"pagination":q.pagination.response(count)}))
+    Ok(json!({"data":data,"pagination":q.pagination.response(count),"services":services}))
 }
 pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     let path = c.path.split('/').collect::<Vec<_>>();
@@ -763,7 +762,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         .filter(|(id, _)| ids.contains(id.as_str()))
         .map(|(id, name)| json!({"id":id,"name":name}))
         .collect::<Vec<_>>();
-    Ok(json!({"projects":present,"spans":spans,"spanGraphStatus":status}))
+    Ok(json!({"spanGraphStatus":status,"spans":spans,"projects":present}))
 }
 
 fn valid_span(id: &str) -> bool {

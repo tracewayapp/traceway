@@ -649,7 +649,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                         format!("Set the accepted latency of {endpoint} to {offset_ms}ms.")
                     };
                     Ok(
-                        json!({"action":"mark-slow","endpoint":endpoint,"offsetMs":offset_ms,"message":message}),
+                        json!({"action":"mark-slow","endpoint":endpoint,"message":message,"offsetMs":offset_ms}),
                     )
                 }
                 _ => Err(usage("Unknown command")),

@@ -44,6 +44,8 @@ def normalize(text):
 def shape(value, path, found):
     if isinstance(value, dict):
         found.add(path+":object")
+        if len(value) > 1:
+            found.add(path+":keys "+",".join(normalize(key) for key in value))
         for key, item in value.items():
             shape(item, path+"."+normalize(key), found)
     elif isinstance(value, list):
@@ -75,7 +77,7 @@ def record(filename, method, path, status, raw, headers):
     elif parsed is None:
         found.add("="+normalize(raw[:300].decode(errors="replace")))
     else:
-        found.add("="+normalize(json.dumps(parsed, sort_keys=True)))
+        found.add("="+normalize(json.dumps(parsed)))
     test = Path(sys.argv[0]).name
     lines = {json.dumps([route, status, test, item]) for item in found}-written
     written.update(lines)

@@ -81,7 +81,7 @@ impl<'a> Graphs<'a> {
         if omitted > 0 {
             status["omittedAttributes"] = json!(omitted)
         }
-        Ok(json!({"spans":spans,"spanGraphStatus":status}))
+        Ok(json!({"spanGraphStatus":status,"spans":spans}))
     }
     fn subtree(
         &self,

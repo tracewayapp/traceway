@@ -488,9 +488,11 @@ impl Call {
                     && let Some((_, log, endpoint)) = query::route(&self.path)
                 {
                     let project = account::access(app, self, user.id)?;
-                    return Ok(
-                        Json(query::api(app, self, &project.id, log, endpoint)?).into_response()
-                    );
+                    return match query::api(app, self, &project.id, log, endpoint) {
+                        Ok(v) => Ok(Json(v).into_response()),
+                        Err(e) if !log => Ok(prometheus_error(e)),
+                        Err(e) => Err(e),
+                    };
                 }
                 match route {
                     ("POST", "setup-tokens" | "projects/batch") | ("GET", "setup/drafts") => {
@@ -1045,6 +1047,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
                     let status = e.0;
                     crate::blocking(move || call.record(&app, status)).await?;
                 }
+                if e.0 == 413 && protocol == Some(false) {
+                    return Ok(prometheus_error(err(413, "the request body is too large")));
+                }
                 if e.0 == 413 && protocol.is_some() {
                     return Err(err(413, "the request body is too large"));
                 }
@@ -1136,6 +1141,23 @@ async fn recovered(future: impl std::future::Future<Output = Response>) -> Respo
     }
 }
 
+/// An error of the Prometheus API's own handlers, in its response struct's order; the
+/// middleware's errors before them are a sorted map (`error_response`).
+fn prometheus_error(e: Error) -> Response {
+    let kind = match e.0 {
+        400 | 413 => "bad_data",
+        422 => "execution",
+        499 => "canceled",
+        503 => "timeout",
+        _ => "internal",
+    };
+    (
+        StatusCode::from_u16(e.0).unwrap(),
+        Json(json!({"status":"error","errorType":kind,"error":e.1})),
+    )
+        .into_response()
+}
+
 fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
     if protocol.is_some() && e.1.is_empty() {
         e.1 = StatusCode::from_u16(e.0)
@@ -1147,16 +1169,16 @@ fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
     match protocol {
         Some(false) => {
             let kind = match e.0 {
-                400 | 413 => "bad_data",
+                404 => "not_found",
                 401 => "unauthorized",
                 403 => "forbidden",
-                422 => "execution",
-                503 => "timeout",
-                _ => "internal",
+                503 => "unavailable",
+                500.. => "internal",
+                _ => "bad_data",
             };
             (
                 StatusCode::from_u16(e.0).unwrap(),
-                Json(json!({"status":"error","errorType":kind,"error":e.1})),
+                Json(json!({"error":e.1,"errorType":kind,"status":"error"})),
             )
                 .into_response()
         }

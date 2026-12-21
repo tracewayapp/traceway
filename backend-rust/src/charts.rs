@@ -198,6 +198,12 @@ pub fn query(
                 let mut stat = stats(&mut values);
                 stat["start"] = json!(DateTime::from_timestamp(t, 0));
                 stat["count"] = json!(values.len());
+                crate::go_json::order(
+                    &mut stat,
+                    &[
+                        "start", "count", "sum", "avg", "min", "max", "p50", "p95", "p99",
+                    ],
+                );
                 stat
             })
             .collect::<Vec<_>>();
@@ -212,5 +218,23 @@ pub fn query(
     };
     result["present"] = json!(if duration { numeric } else { present });
     result["numeric"] = json!(numeric);
+    crate::go_json::order(
+        &mut result,
+        &[
+            "intervalSeconds",
+            "present",
+            "numeric",
+            "integral",
+            "min",
+            "max",
+            "avg",
+            "sum",
+            "p50",
+            "p95",
+            "p99",
+            "scale",
+            "binWidth",
+        ],
+    );
     Ok(result)
 }

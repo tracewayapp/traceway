@@ -26,7 +26,7 @@ prost = "0.14"
 regex = "1"
 rusqlite = { version = "0.37", features = ["bundled", "serde_json", "trace"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["unbounded_depth"] }
+serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 sha2 = "0.10"
 subtle = "2"
 tempfile = "3"

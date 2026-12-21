@@ -66,7 +66,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
             } else {
                 value("error.type")
             };
-        spans.push((at,clean(json!({"type":"network","timestamp":at,"method":method,"url":value("url.full"),"traceId":r.get::<_,String>(2)?,"spanId":r.get::<_,String>(3)?,"statusCode":status,"durationMs":r.get::<_,i64>(5)?/1000000,"error":error}))));
+        spans.push((at,clean(json!({"type":"network","timestamp":at,"method":method,"url":value("url.full"),"durationMs":r.get::<_,i64>(5)?/1000000,"statusCode":status,"error":error,"traceId":r.get::<_,String>(2)?,"spanId":r.get::<_,String>(3)?}))));
     }
     let mut start = a;
     let mut end = b;
@@ -151,10 +151,10 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                         data[k] = json!(value(a))
                     }
                 }
-                json!({"type":"custom","timestamp":at,"category":"ui","name":"click","data":data})
+                json!({"type":"custom","timestamp":at,"category":"ui","name":"click","data":crate::go_json::sorted(data)})
             }
             "traceway.action" => {
-                json!({"type":"custom","timestamp":at,"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":crate::go_json::from_str::<Value>(value("traceway.action.data")).ok()})
+                json!({"type":"custom","timestamp":at,"category":value("traceway.action.category"),"name":value("traceway.action.name"),"data":crate::go_json::from_str::<Value>(value("traceway.action.data")).ok().filter(Value::is_object).map(crate::go_json::sorted_all)})
             }
             _ => {
                 let data = fields
@@ -162,6 +162,8 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
                     .into_iter()
                     .flatten()
                     .filter(|(k, _)| !CONTEXT.split_whitespace().any(|a| a == *k))
+                    .collect::<BTreeMap<_, _>>()
+                    .into_iter()
                     .take(20)
                     .collect::<BTreeMap<_, _>>();
                 json!({"type":"custom","timestamp":at,"category":"event","name":event,"data":data})
@@ -177,7 +179,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
     }
     actions.sort_by_key(|r| r.0);
     Ok(
-        json!({"actions":actions.into_iter().map(|r|r.1).collect::<Vec<_>>(),"logs":logs,"truncated":truncated}),
+        json!({"logs":logs,"actions":actions.into_iter().map(|r|r.1).collect::<Vec<_>>(),"truncated":truncated}),
     )
 }
 

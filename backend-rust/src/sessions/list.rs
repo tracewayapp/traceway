@@ -177,6 +177,23 @@ pub(super) fn attach_reasons(
         if let Some(reasons) = groups.get(field(item, "id")) {
             item["recordingReasons"] = json!(reasons)
         }
+        crate::go_json::order(
+            item,
+            &[
+                "recordingReasons",
+                "id",
+                "projectId",
+                "startedAt",
+                "endedAt",
+                "duration",
+                "clientIP",
+                "attributes",
+                "appVersion",
+                "serverName",
+                "traceId",
+                "hasRecording",
+            ],
+        );
     }
     Ok(())
 }

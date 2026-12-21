@@ -533,7 +533,7 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         let mut reply = json!({"exception":item});
         drop(db);
         attach(app, project, &item, &mut reply);
-        return Ok(reply);
+        return Ok(crate::go_json::sorted(reply));
     }
     if let Some(hash) = path.strip_prefix("exception-stack-traces/") {
         let hash = &gobind::unescape(hash);
@@ -560,6 +560,17 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
             attach(app, project, item, &mut reply);
         }
         reply["occurrences"] = Value::Array(rows);
+        crate::go_json::order(
+            &mut reply,
+            &[
+                "group",
+                "occurrences",
+                "pagination",
+                "sessionRecording",
+                "relatedEntity",
+                "sessionId",
+            ],
+        );
         return Ok(reply);
     }
     let q: Search = if org {
@@ -636,7 +647,7 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
             "timestamp":format!("{}:00:00Z",r.get::<_,String>(0)?),"count":r.get::<_,u64>(1)?
         })))?.collect::<telemetry::Result<Vec<_>>>()?;
         let mut item = json!({"exceptionHash":hash,"stackTrace":row.get::<_,String>(1)?,
-            "firstSeen":display_date(row.get(2)?),"lastSeen":display_date(row.get(3)?),
+            "lastSeen":display_date(row.get(3)?),"firstSeen":display_date(row.get(2)?),
             "count":row.get::<_,u64>(4)?});
         if !points.is_empty() {
             item["hourlyTrend"] = json!(points);
@@ -751,7 +762,7 @@ pub(crate) fn owner(app: &App, p: &str, item: &Value) -> Result<Option<Value>> {
         let mut rows = stmt.query(telemetry::params![p, trace, from, to])?;
         while let Some(r) = rows.next()? {
             let key: String = r.get(0)?;
-            let info = json!({"id":r.get::<_,String>(1)?,"traceId":trace,"traceType":kind,"name":r.get::<_,String>(2)?,"duration":r.get::<_,i64>(3)?,"recordedAt":display_date(r.get(4)?),"statusCode":r.get::<_,i64>(5)?});
+            let info = json!({"traceType":kind,"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"statusCode":r.get::<_,i64>(5)?,"duration":r.get::<_,i64>(3)?,"recordedAt":display_date(r.get(4)?),"traceId":trace});
             if key == span {
                 return Ok(Some(info));
             }

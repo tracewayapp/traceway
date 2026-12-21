@@ -3,6 +3,7 @@ for monitors and notification channels alike."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import select
 import socket
 from socketserver import StreamRequestHandler, ThreadingTCPServer
@@ -121,6 +122,11 @@ class Forward(StreamRequestHandler):
         else:
             upstream.sendall(head)
         relay(self.request, upstream)
+
+
+def without_resolver(error):
+    """Go names the DNS server it asked, but only where it does not use the C library's resolver."""
+    return re.sub(r" on \S+:53(?=: no such host)", "", error)
 
 
 class Egress(unittest.TestCase):
@@ -258,8 +264,8 @@ class Egress(unittest.TestCase):
             closed = s.getsockname()[1]
         self.start()
         failed = "Test notification failed: "
-        self.assertEqual(self.notify("webhook", dict(url="http://nowhere.test/w"), 422),
-                         {"error": failed+"webhook request failed: dial tcp: lookup nowhere.test: no such host"})
+        self.assertEqual(without_resolver(self.notify("webhook", dict(url="http://nowhere.test/w"), 422)["error"]),
+                         failed+"webhook request failed: dial tcp: lookup nowhere.test: no such host")
         self.assertEqual(self.notify("webhook", dict(url=f"http://127.0.0.1:{closed}/w?token=secret"), 422),
                          {"error": failed+f"webhook request failed: dial tcp 127.0.0.1:{closed}: connect: "
                                           "connection refused"})
@@ -355,7 +361,7 @@ class Egress(unittest.TestCase):
         for url, cause in cases:
             with self.subTest(url=url):
                 result = self.probe(dict(url=url), timeout=2)
-                self.assertEqual(result["errorMessage"], f'Get "{url}": {cause}')
+                self.assertEqual(without_resolver(result["errorMessage"]), f'Get "{url}": {cause}')
         result = self.probe(dict(url=f"http://127.0.0.1:{listen(short)}/x"), timeout=2)
         self.assertEqual(result["errorMessage"], "failed to read response body: unexpected EOF")
 

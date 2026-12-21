@@ -120,7 +120,7 @@ def free_port():
 @contextmanager
 def serve(binary, directory, secret, *, settings=None):
     port = free_port()
-    env = dict(PATH=os.environ["PATH"], PORTS=str(port), JWT_SECRET=secret,
+    env = dict(PATH=os.environ["PATH"], LD_LIBRARY_PATH=os.getenv("LD_LIBRARY_PATH"), PORTS=str(port), JWT_SECRET=secret,
                APP_BASE_URL=f"http://127.0.0.1:{port}", SQLITE_PATH=str(directory / "traceway.db"))
     env.update(json.loads(os.getenv("TEST_DATABASES", "{}")))
     env.update(settings or {})

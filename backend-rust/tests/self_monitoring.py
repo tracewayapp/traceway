@@ -300,7 +300,7 @@ class ChildSpans(unittest.TestCase):
 
     def test_handlers(self):
         sink = Sink()
-        with fresh(MONITORING_TRACEWAY_URL=f"tok-123@127.0.0.1:{sink.port}") as c:
+        with fresh(MONITORING_TRACEWAY_URL=f"tok-123@127.0.0.1:{sink.port}", INGEST_MAX_CONCURRENT="32") as c:
             drive(c)
             time.sleep(1)
         sink.close()

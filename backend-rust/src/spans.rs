@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(feature = "duckdb")]
 use duckdb::OptionalExt;
+use gobind::Go;
 use ingest::{attrs, otel_id, otel_time, string_attr};
 use opentelemetry_proto::tonic::common::v1::{KeyValue, any_value::Value as Field};
 use opentelemetry_proto::tonic::{
@@ -490,18 +491,65 @@ pub fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
     }
     Ok(row)
 }
+macro_rules! filter {
+    ($($more:expr),*) => {
+        &[
+            ("fromDate", Go::Time),
+            ("toDate", Go::Time),
+            ("serviceName", Go::Text),
+            ("name", Go::Text),
+            ("traceId", Go::Text),
+            ("kind", Go::Int32),
+            ("status", Go::Int32),
+            ("minDurationMs", Go::Float),
+            ("maxDurationMs", Go::Float),
+            (
+                "attributeFilters",
+                Go::Rows(
+                    "SpanAttributeFilterRequest",
+                    &[
+                        ("key", Go::Text),
+                        ("value", Go::Text),
+                        ("exclude", Go::Flag),
+                        ("contains", Go::Flag),
+                        ("exists", Go::Flag),
+                    ],
+                ),
+            ),
+            $($more),*
+        ]
+    };
+}
+const SEARCH: gobind::Fields = filter![("orderBy", Go::Text), ("pagination", gobind::PAGE)];
+const CHART: gobind::Fields = filter![
+    ("attribute", Go::Text),
+    ("maxBuckets", Go::Int),
+    ("bins", Go::Int)
+];
 pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
-    let q: Search = parse(&c.body)?;
+    let req = if c.path == "spans/search" {
+        gobind::bind(&c.body, "SpanSearchRequest", SEARCH)?
+    } else {
+        gobind::bind(&c.body, "SpanChartRequest", CHART)?
+    };
+    let q: Search = serde_json::from_value(req.clone()).map_err(|_| invalid())?;
     let (Some(from), Some(to)) = (q.from_date, q.to_date) else {
         return Err(validation("A time range is required."));
     };
+    if gobind::zero(&from) || gobind::zero(&to) {
+        return Err(validation("A time range is required."));
+    }
     if to < from {
         return Err(validation("The time range ends before it starts."));
     }
-    if to - from > chrono::Duration::days(31) {
+    if to - from > chrono::Duration::days(31) + chrono::Duration::minutes(5) {
         return Err(validation(
             "Span search covers at most 31 days. Narrow the time range.",
         ));
+    }
+    let trace = q.trace_id.trim().replace('-', "").to_lowercase();
+    if !trace.is_empty() && !valid_trace(&trace) {
+        return Err(validation("A trace ID is 32 hexadecimal characters."));
     }
     if q.kind.is_some_and(|n| !(0..=5).contains(&n))
         || q.status.is_some_and(|n| !(0..=2).contains(&n))
@@ -527,13 +575,9 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
 
     let mut args = vec![p.id.clone(), stamp(from), stamp(to)];
     let mut scope = "project_id=? AND recorded_at BETWEEN ? AND ?".to_string();
-    if !q.trace_id.is_empty() {
-        let trace = Uuid::parse_str(&q.trace_id)
-            .ok()
-            .filter(|v| !v.is_nil())
-            .ok_or(validation("A trace ID is 32 hexadecimal characters."))?;
+    if !trace.is_empty() {
         scope += " AND trace_id=?";
-        args.push(trace.simple().to_string())
+        args.push(trace)
     }
     let mut sql = winning(&scope);
     for (key, v) in [("span_kind", q.kind), ("status_code", q.status)] {
@@ -586,7 +630,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
     }
     let db = app.store()?;
     if c.path != "spans/search" {
-        return charts::query(&db, c, &sql, args, from, to);
+        return charts::query(&db, c, &req, &sql, args, from, to);
     }
     let offset = q.pagination.offset()?;
     let services=db.prepare("SELECT service_name FROM spans_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ? AND service_name<>'' GROUP BY service_name ORDER BY count(*) DESC LIMIT 100")?
@@ -621,10 +665,20 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         _ => return Err(err(404, "")),
     };
     let trace = trace.to_ascii_lowercase();
+    let bad = || {
+        err(
+            400,
+            if span.is_some() {
+                "Span attributes need a 32 character trace ID, a 16 or 32 character span ID and an RFC 3339 `at` time."
+            } else {
+                "A trace needs a 32 character hexadecimal ID and an RFC 3339 `at` time."
+            },
+        )
+    };
     if !valid_trace(&trace) || span.as_ref().is_some_and(|s| !valid_span(s)) {
-        return Err(invalid());
+        return Err(bad());
     }
-    let (from, to) = window(c)?;
+    let (from, to) = window(c).map_err(|_| bad())?;
     if let Some(span) = span {
         let (_, fields) = details::graph::attributes(
             &*app.store()?,
@@ -709,7 +763,7 @@ fn valid_span(id: &str) -> bool {
     matches!(id.len(), 16 | 32) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn valid_trace(id: &str) -> bool {
+pub fn valid_trace(id: &str) -> bool {
     id.len() == 32 && valid_span(id) && !id.trim_matches('0').is_empty()
 }
 

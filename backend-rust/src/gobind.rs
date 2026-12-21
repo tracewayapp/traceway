@@ -354,6 +354,9 @@ pub fn bind_as(body: &[u8], name: &str, path: &str, top: &str, fields: Fields) -
 pub fn read<T: serde::de::DeserializeOwned>(body: &[u8], name: &str, fields: Fields) -> Result<T> {
     serde_json::from_value(bind(body, name, fields)?).map_err(|_| invalid())
 }
+pub fn zero(t: &DateTime<Utc>) -> bool {
+    t.timestamp() == -62135596800 && t.timestamp_subsec_nanos() == 0
+}
 pub fn unescape(s: &str) -> String {
     let b = s.as_bytes();
     let (mut out, mut i) = (vec![], 0);

@@ -1,4 +1,5 @@
 use super::*;
+use gobind::Go;
 use telemetry::params_from_iter;
 
 #[derive(Default, Deserialize)]
@@ -20,8 +21,8 @@ struct Page {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Search {
-    from_date: String,
-    to_date: String,
+    from_date: DateTime<Utc>,
+    to_date: DateTime<Utc>,
     service_name: String,
     scope_name: String,
     span_id: String,
@@ -36,9 +37,53 @@ struct Search {
     sort_direction: String,
     pagination: Page,
     max_buckets: i64,
-    #[serde(flatten)]
-    extra: HashMap<String, Value>,
 }
+macro_rules! filter {
+    ($($more:expr),*) => {
+        &[
+            ("fromDate", Go::Time),
+            ("toDate", Go::Time),
+            ("search", Go::Text),
+            ("searchType", Go::Text),
+            ("minSeverity", Go::Byte),
+            ("serviceName", Go::Text),
+            ("traceId", Go::Text),
+            ("wholeTrace", Go::Flag),
+            ("spanId", Go::Text),
+            ("scopeName", Go::Text),
+            ("body", Go::Text),
+            (
+                "attributeFilters",
+                Go::Rows(
+                    "LogAttributeFilterRequest",
+                    &[
+                        ("scope", Go::Text),
+                        ("key", Go::Text),
+                        ("value", Go::Text),
+                        ("exclude", Go::Flag),
+                        ("contains", Go::Flag),
+                        ("exists", Go::Flag),
+                    ],
+                ),
+            ),
+            $($more),*
+        ]
+    };
+}
+const SEARCH: gobind::Fields = filter![
+    ("orderBy", Go::Text),
+    ("sortDirection", Go::Text),
+    ("pagination", Go::Page("LogPaginationParams", 500))
+];
+const HISTOGRAM: gobind::Fields = filter![("maxBuckets", Go::Int)];
+const CHART: gobind::Fields = filter![
+    (
+        "attribute",
+        Go::Nested("LogAttributeRef", &[("scope", Go::Text), ("key", Go::Text)])
+    ),
+    ("maxBuckets", Go::Int),
+    ("bins", Go::Int)
+];
 fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
     let attrs = |name: &str| -> telemetry::Result<Value> {
@@ -55,33 +100,55 @@ fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     )
 }
 pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
-    let mut q: Search = parse(&c.body)?;
     let chart = c.path.starts_with("logs/attribute-");
     let histogram = c.path.ends_with("/histogram");
-    for key in ["distributedTraceId", "excludeTraceId"] {
-        if q.extra.contains_key(key) {
-            return Err(err(
-                400,
-                &format!("{key} is no longer supported; use traceId to select one trace"),
-            ));
+    if let Ok(Value::Object(body)) = serde_json::from_slice(&c.body) {
+        for key in ["distributedTraceId", "excludeTraceId"] {
+            if body.contains_key(key) {
+                return Err(err(
+                    400,
+                    &format!("{key} is no longer supported; use traceId to select one trace"),
+                ));
+            }
         }
     }
+    let (name, fields) = if chart {
+        ("LogAttributeChartRequest", CHART)
+    } else if histogram {
+        ("LogHistogramRequest", HISTOGRAM)
+    } else {
+        ("LogSearchRequest", SEARCH)
+    };
+    let top = "map[string]jsontext.Value";
+    let req = gobind::bind_as(&c.body, name, "request", top, fields)?;
+    let mut q: Search = serde_json::from_value(req.clone()).map_err(|_| invalid())?;
     let Page { page, page_size } = q.pagination;
-    if !histogram && !chart && (page < 1 || !(1..=500).contains(&page_size)) {
-        return Err(invalid());
-    }
-    let from = date(&q.from_date)?;
-    let to = date(&q.to_date)?;
+    let (from, to) = (q.from_date, q.to_date);
     if (histogram || chart) && to < from {
         return Err(validation("toDate must not be before fromDate"));
     }
+    if chart {
+        charts::target(&req)?;
+    }
     if !q.trace_id.is_empty() {
-        q.trace_id = Uuid::parse_str(&q.trace_id)
-            .ok()
-            .filter(|v| !v.is_nil())
-            .ok_or(err(400, "invalid traceId"))?
-            .simple()
-            .to_string();
+        q.trace_id = q.trace_id.trim().replace('-', "").to_lowercase();
+        if !spans::valid_trace(&q.trace_id) {
+            return Err(err(400, "invalid traceId"));
+        }
+    }
+    let selector = q.min_severity > 0
+        || !q.attribute_filters.is_empty()
+        || [&q.service_name, &q.trace_id, &q.span_id, &q.scope_name, &q.body]
+            .iter()
+            .any(|s| !s.is_empty());
+    if !q.search.is_empty()
+        && matches!(q.search_type.as_str(), "" | "body")
+        && !selector
+        && to - from > chrono::Duration::minutes(1445)
+    {
+        return Err(validation(
+            "Body search over more than 24 hours requires a filter (service, severity, trace, or attribute). Narrow the time range or add a filter to continue.",
+        ));
     }
     if q.whole_trace && q.trace_id.is_empty() {
         return Err(err(400, "wholeTrace requires a traceId"));
@@ -146,20 +213,14 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         match q.search_type.as_str() {
             "trace" => sql += " AND trace_id=?",
             "service" => sql += " AND instr(lower(service_name),lower(?))>0",
-            _ => {
-                if args.len() == 3 && to - from > chrono::Duration::minutes(1445) {
-                    return Err(validation(
-                        "Body search over more than 24 hours requires a filter (service, severity, trace, or attribute). Narrow the time range or add a filter to continue.",
-                    ));
-                }
-                sql += " AND instr(lower(body),lower(?))>0";
-            }
+            _ => sql += " AND instr(lower(body),lower(?))>0",
         }
         args.push(q.search);
     }
     let db = app.store()?;
     if chart {
-        return charts::query(&db, c, &format!("log_records WHERE {sql}"), args, from, to);
+        let source = format!("log_records WHERE {sql}");
+        return charts::query(&db, c, &req, &source, args, from, to);
     }
     if histogram {
         return distribution(

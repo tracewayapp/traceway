@@ -11,7 +11,7 @@ fn finite(v: f64) -> f64 {
 fn stats(x: &mut [f64]) -> Value {
     x.sort_unstable_by(f64::total_cmp);
     let n = x.len();
-    let sum = finite(x.iter().sum());
+    let sum = finite(x.iter().fold(0., |a, b| a + b));
     let percentile = |q: f64| {
         if n == 0 {
             return 0.;
@@ -83,44 +83,47 @@ fn distribution(x: &mut [f64], target: usize, duration: bool) -> Value {
     );
     result
 }
+pub fn target(req: &Value) -> Result<(&'static str, &str)> {
+    let attr = &req["attribute"];
+    let column = match attr["scope"].as_str() {
+        Some("log") => "log_attributes",
+        Some("resource") => "resource_attributes",
+        Some("scope") => "scope_attributes",
+        _ => return Err(validation("attribute.scope must be resource, scope or log")),
+    };
+    let key = attr["key"].as_str().unwrap_or_default();
+    if key.is_empty() {
+        return Err(validation("attribute.key is required"));
+    }
+    if key.len() > 256 {
+        return Err(validation("attribute.key must be at most 256 bytes"));
+    }
+    Ok((column, key))
+}
 pub fn query(
     db: &telemetry::Connection,
     c: &Call,
+    req: &Value,
     source: &str,
     mut args: Vec<String>,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Result {
     let started = Instant::now();
-    let req: Value = parse(&c.body)?;
     let span = c.path.starts_with("spans/");
     let series = c.path.ends_with("series");
-    let attr = &req["attribute"];
     let (ts, key, column) = if span {
-        if !attr.is_null() && !attr.is_string() {
-            return Err(invalid());
+        let key = req["attribute"].as_str().unwrap_or_default();
+        if key.len() > 256 || key.contains(['"', '\\']) {
+            return Err(validation(
+                "Attribute keys cannot contain quotes or backslashes.",
+            ));
         }
-        (
-            "recorded_at",
-            attr.as_str().unwrap_or_default(),
-            "span_attributes",
-        )
+        ("recorded_at", key, "span_attributes")
     } else {
-        let col = match attr["scope"].as_str() {
-            Some("log") => "log_attributes",
-            Some("resource") => "resource_attributes",
-            Some("scope") => "scope_attributes",
-            _ => return Err(validation("attribute.scope must be resource, scope or log")),
-        };
-        let key = attr["key"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| validation("attribute.key is required"))?;
-        ("timestamp", key, col)
+        let (column, key) = target(req)?;
+        ("timestamp", key, column)
     };
-    if key.len() > 256 || key.contains(['"', '\\']) {
-        return Err(validation("Invalid attribute key."));
-    }
     let duration = span && key.is_empty();
     let value = if duration {
         "duration".into()
@@ -141,6 +144,11 @@ pub fn query(
     let mut groups = BTreeMap::<i64, Vec<f64>>::new();
     let (mut present, mut numeric) = (0usize, 0usize);
     while let Some(row) = rows.next()? {
+        if span && started.elapsed() > Duration::from_secs(20) {
+            return Err(validation(
+                "The search took too long. Narrow the time range or add a filter.",
+            ));
+        }
         if started.elapsed() > Duration::from_secs(30) {
             return Err(err(
                 504,

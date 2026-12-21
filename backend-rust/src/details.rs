@@ -425,22 +425,24 @@ fn nearest<'a>(
 
 pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
     use plan::field;
-    let trace = Uuid::parse_str(c.path.trim_start_matches("distributed-traces/"))
-        .map_err(|_| invalid())?
-        .simple()
-        .to_string();
-    let projects=app.db()?.prepare("SELECT p.id,p.name FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?")?.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    #[derive(Deserialize)]
-    struct Request {
-        #[serde(rename = "recordedAt")]
-        at: Option<DateTime<Utc>>,
+    let trace = gobind::unescape(c.path.trim_start_matches("distributed-traces/"))
+        .trim()
+        .replace('-', "")
+        .to_lowercase();
+    if !spans::valid_trace(&trace) {
+        return Err(err(400, "Invalid traceId"));
     }
-    let at = if c.body.is_empty() {
+    let at = if c.body.iter().all(u8::is_ascii_whitespace) {
         None
     } else {
-        parse::<Request>(&c.body)?.at
+        gobind::bind(&c.body, "", &[("recordedAt", Go::Time)])
+            .map_err(|_| err(400, "Invalid distributed trace request"))?["recordedAt"]
+            .as_str()
+            .and_then(|at| gobind::time(at).ok())
+            .filter(|at| !gobind::zero(at))
     }
     .unwrap_or_else(Utc::now);
+    let projects=app.db()?.prepare("SELECT p.id,p.name FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?")?.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let delta = chrono::Duration::hours(48);
     let from = stamp(at.checked_sub_signed(delta).ok_or_else(invalid)?);
     let to = stamp(at.checked_add_signed(delta).ok_or_else(invalid)?);

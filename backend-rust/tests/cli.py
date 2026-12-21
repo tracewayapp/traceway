@@ -222,7 +222,9 @@ class Cli(unittest.TestCase):
         self.cli(*args,write=True,code=2)
         self.cli(*args,"--yes",write=True,code=4)
         self.c.call("PUT",f"organizations/{self.org}/agent-access",dict(agentWriteEnabled=True))
-        self.assertEqual(self.cli(*args,"--yes",write=True)["offsetMs"],200)
+        marked = self.cli(*args,"--yes",write=True)
+        self.assertEqual(marked["offsetMs"],200)
+        self.assertEqual(list(marked),["action","endpoint","message","offsetMs"])
         self.assertEqual(self.c.call("GET","endpoints/slow?endpoint=GET%20%2Forders",scoped=True),
                          {"offsetMs":200,"reason":"batch"})
 

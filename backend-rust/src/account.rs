@@ -399,9 +399,19 @@ pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
             &[
                 ("name", "Name", "string", true),
                 ("framework", "Framework", "string", true),
-                ("dropHealthyHealthchecks", "DropHealthyHealthchecks", "bool", false),
+                (
+                    "dropHealthyHealthchecks",
+                    "DropHealthyHealthchecks",
+                    "bool",
+                    false,
+                ),
                 ("healthcheckPaths", "HealthcheckPaths", list, false),
-                ("profileLabelAllowlist", "ProfileLabelAllowlist", list, false),
+                (
+                    "profileLabelAllowlist",
+                    "ProfileLabelAllowlist",
+                    list,
+                    false,
+                ),
                 ("aiFlaggedTerms", "AiFlaggedTerms", list, false),
                 ("aiFlaggedLanguages", "AiFlaggedLanguages", list, false),
             ],

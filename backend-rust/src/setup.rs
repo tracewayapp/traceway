@@ -10,10 +10,7 @@ fn writable(db: &Connection, user: i64, org: i64) -> Result<()> {
         .optional()?;
     match role.as_deref() {
         None | Some("") => Err(err(404, "Organization not found")),
-        Some("readonly") => Err(err(
-            403,
-            "You have read-only access to this organization",
-        )),
+        Some("readonly") => Err(err(403, "You have read-only access to this organization")),
         _ => Ok(()),
     }
 }

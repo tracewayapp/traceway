@@ -64,13 +64,12 @@ fn duration_ns(raw: &str) -> Result<i64> {
 }
 
 struct Form {
-    values: Query,
-    selectors: Vec<String>,
+    values: params::Form,
     categorize: bool,
 }
 impl Form {
     fn get(&self, key: &str) -> &str {
-        get(&self.values, key)
+        self.values.get(key)
     }
     fn time(&self, key: &str, fallback: i64) -> Result<i64> {
         match self.get(key) {
@@ -108,27 +107,18 @@ pub fn api(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
         500 => err(500, "the logs could not be read"),
         422 => err(400, &e.1),
         503 => err(504, TIMED_OUT),
+        400 if e.1 == invalid().1 => err(400, "the query could not be read"),
         _ => e,
     })
 }
 
 fn run(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
-    let mut form = Form {
-        values: c.query.clone(),
-        selectors: c.selectors.clone(),
+    let values =
+        params::Form::read(c).map_err(|e| err(400, &format!("invalid parameters: {e}")))?;
+    let form = Form {
+        values,
         categorize: c.categorize,
     };
-    if c.form {
-        let mut body = Query::new();
-        for (k, v) in url::form_urlencoded::parse(&c.body).into_owned() {
-            if k == "match[]" {
-                form.selectors.push(v)
-            } else {
-                body.entry(k).or_insert(v);
-            }
-        }
-        form.values.extend(body);
-    }
     if c.method == "POST"
         && !matches!(
             endpoint,
@@ -165,28 +155,13 @@ fn run(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
     }
 }
 
-fn text(form: &Form) -> Result<&str> {
+/// The query once Go's parser accepts it, and whether it is a log query.
+fn text(form: &Form) -> Result<(&str, bool)> {
     let query = form.get("query");
     if query.trim().is_empty() {
         return Err(err(400, "query parameter is required"));
     }
-    if query.len() > 16384 {
-        return Err(err(
-            400,
-            &format!(
-                "the query is {} bytes long; a query may be at most 16384",
-                query.len()
-            ),
-        ));
-    }
-    Ok(query)
-}
-
-fn is_log(query: &str) -> bool {
-    query
-        .trim_start()
-        .trim_start_matches(['(', ' ', '\t', '\n', '\r'])
-        .starts_with('{')
+    Ok((query, syntax::check(query)?))
 }
 
 fn query_range(app: &App, form: &Form, project: &str) -> Result {
@@ -201,11 +176,11 @@ fn query_range(app: &App, form: &Form, project: &str) -> Result {
             ),
         ));
     }
-    let query = text(form)?;
+    let (query, log) = text(form)?;
     let db = app.store()?;
     let started = Instant::now();
     let mut stats = Stats::default();
-    if is_log(query) {
+    if log {
         let limit = match form.get("limit") {
             "" => DEFAULT_LIMIT,
             raw => match raw.parse::<i64>() {
@@ -277,8 +252,8 @@ fn query_range(app: &App, form: &Form, project: &str) -> Result {
 fn query(app: &App, form: &Form, project: &str) -> Result {
     let now = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
     let at = form.time("time", now)?;
-    let query = text(form)?;
-    if is_log(query) {
+    let (query, log) = text(form)?;
+    if log {
         return Err(err(
             400,
             "log queries are not supported as an instant query type, please change your query to a range query type",
@@ -352,47 +327,31 @@ fn metadata(app: &App, form: &Form, project: &str, endpoint: &str) -> Result {
     if end - start > MAX_RANGE {
         start = end - MAX_RANGE;
     }
-    let (params, raw): (&str, Vec<String>) = if endpoint == "series" {
-        let mut all = form.selectors.clone();
-        if let Some(one) = form.values.get("match") {
-            all.push(one.clone())
-        }
-        ("match[]", all)
+    let params: &[&str] = if endpoint == "series" {
+        &["match[]", "match"]
     } else {
-        (
-            "query",
-            form.values.get("query").cloned().into_iter().collect(),
-        )
+        &["query"]
     };
-    if raw.len() > MAX_SELECTORS {
+    let sent: Vec<(&str, String)> = params
+        .iter()
+        .flat_map(|p| form.values.all(p).into_iter().map(move |v| (*p, v)))
+        .collect();
+    if sent.len() > MAX_SELECTORS {
         return Err(err(
             400,
             &format!(
                 "{} selectors were sent; send at most {MAX_SELECTORS}",
-                raw.len()
+                sent.len()
             ),
         ));
     }
     let mut selectors = vec![];
-    for text in &raw {
-        if text.trim().is_empty() {
-            continue;
-        }
-        if text.trim() == "{}" {
-            return Err(err(
-                400,
-                &format!(
-                    "invalid {params}: parse error at position 1: a stream selector needs at least one label matcher"
-                ),
-            ));
-        }
-        let parsed = split_selector(text.trim()).and_then(|(select, pipe)| {
-            if !pipe.trim().is_empty() {
-                return Err(err(400, "expected a stream selector without a pipeline"));
-            }
-            selector(select)
+    for (param, text) in &sent {
+        let parsed = syntax::check_selector(text).and_then(|some| match some {
+            true => split_selector(text.trim()).and_then(|(select, _)| selector(select).map(Some)),
+            false => Ok(None),
         });
-        selectors.push(parsed.map_err(|e| err(400, &format!("invalid {params}: {}", e.1)))?);
+        selectors.extend(parsed.map_err(|e| err(400, &format!("invalid {param}: {}", e.1)))?);
     }
     let db = app.store()?;
     Metadata {

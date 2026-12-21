@@ -311,9 +311,7 @@ fn series(
     }
     names.labels.extend(asked.map(String::from));
     if sets.is_empty() {
-        sets.push(engine::store::matchers(&selector(
-            r#"{__name__=~".+"}"#,
-        )?));
+        sets.push(engine::store::matchers(&selector(r#"{__name__=~".+"}"#)?));
     }
     let db = app.store()?;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -347,11 +345,18 @@ fn series(
             let values = series
                 .iter()
                 .filter_map(|s| s.get(name).filter(|v| !v.is_empty()));
-            values.collect::<BTreeSet<_>>().into_iter().map(|v| json!(v)).collect()
+            values
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|v| json!(v))
+                .collect()
         }
         _ => {
             let keys = series.iter().flat_map(|s| s.keys());
-            keys.collect::<BTreeSet<_>>().into_iter().map(|v| json!(v)).collect()
+            keys.collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|v| json!(v))
+                .collect()
         }
     };
     let mut warnings: Vec<String> = warnings.into_iter().collect();

@@ -28,9 +28,6 @@ impl Form {
         let found = self.0.iter().filter(|(k, _)| k == key);
         found.map(|(_, v)| v.clone()).collect()
     }
-    pub fn pairs(&self) -> &[(String, String)] {
-        &self.0
-    }
 }
 
 fn pairs_of(raw: &[u8], out: &mut Vec<(String, String)>) -> Option<String> {
@@ -62,7 +59,11 @@ fn unescape(s: &[u8]) -> std::result::Result<String, String> {
     while i < s.len() {
         match s[i] {
             b'%' => {
-                let pair = s.get(i + 1).copied().and_then(hex).zip(s.get(i + 2).copied().and_then(hex));
+                let pair = s
+                    .get(i + 1)
+                    .copied()
+                    .and_then(hex)
+                    .zip(s.get(i + 2).copied().and_then(hex));
                 let Some((high, low)) = pair else {
                     let shown = &s[i..s.len().min(i + 3)];
                     return Err(format!("invalid URL escape {}", quote(shown)));
@@ -318,7 +319,9 @@ pub fn model_duration(s: &str) -> Option<i64> {
         }
         let n: u64 = rest[..digits].parse().ok()?;
         rest = &rest[digits..];
-        let end = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(rest.len());
         let (order, unit) = match &rest[..end] {
             "y" => (1, 365 * 86_400_000u64),
             "w" => (2, 7 * 86_400_000),
@@ -338,7 +341,9 @@ pub fn model_duration(s: &str) -> Option<i64> {
         if n > (1 << 63) / unit {
             return None;
         }
-        total = total.checked_add(n * unit).filter(|t| *t <= i64::MAX as u64)?;
+        total = total
+            .checked_add(n * unit)
+            .filter(|t| *t <= i64::MAX as u64)?;
     }
     Some(total as i64)
 }

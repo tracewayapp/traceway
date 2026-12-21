@@ -100,6 +100,13 @@ pub fn shape<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Erro
 pub fn accepted() -> Response {
     ([("content-type", "application/json")], "{}").into_response()
 }
+fn plain(mut answer: Response, protobuf: bool) -> Response {
+    if !protobuf {
+        let json = axum::http::HeaderValue::from_static("application/json");
+        answer.headers_mut().insert("content-type", json);
+    }
+    answer
+}
 // protojson reads an enum from its name too, and drops a name it does not know.
 fn enum_numbers(v: &mut Value) {
     use opentelemetry_proto::tonic::{
@@ -236,6 +243,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     };
     if c.path.ends_with("/traces") {
         return spans::export(app, id, decode(data, c)?, c.protobuf, *enabled, *client)
+            .map(|answer| plain(answer, c.protobuf))
             .map_err(retry);
     }
     if c.path.ends_with("/logs") {
@@ -260,7 +268,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             r.dropped
                 .fetch_add(outcome.dropped as u64, std::sync::atomic::Ordering::Relaxed);
         }
-        return Ok(outcome.response(c.protobuf));
+        return Ok(plain(outcome.response(c.protobuf), c.protobuf));
     } else if *client {
         let batch = decode(data, c)?;
         app.client_metrics

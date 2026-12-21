@@ -29,6 +29,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: PageCmd,
     },
+    /// Traceway Cloud's AI SRE agent: status, reports, investigate an issue, turn it on or off
+    Sre {
+        #[command(subcommand)]
+        action: sre::Action,
+    },
     Opamp {
         #[command(subcommand)]
         action: sdk::Command,
@@ -537,7 +542,7 @@ pub struct MetricQuery {
     threshold: Option<f64>,
     #[arg(long)]
     whole_range: bool,
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_parser = csv_flag)]
     tag: Vec<String>,
     #[arg(long)]
     group_by: Option<String>,
@@ -550,14 +555,6 @@ impl MetricQuery {
         let promql = self.promql.trim();
         if self.name.is_empty() == promql.is_empty() {
             return Err(usage("pass --name or --promql"));
-        }
-        let mut tags = json!({});
-        for pair in &self.tag {
-            let (k, v) = pair
-                .split_once('=')
-                .filter(|(k, _)| !k.is_empty())
-                .ok_or_else(|| usage("use --tag key=value"))?;
-            tags[k] = json!(v)
         }
         let mut item = if promql.is_empty() {
             let agg = self.aggregation.as_deref().unwrap_or("avg");
@@ -591,6 +588,19 @@ impl MetricQuery {
             }
             json!({"type":"promql","query":promql})
         };
+        let mut tags = json!({});
+        for pair in &csv_values(&self.tag) {
+            let (k, v) = pair
+                .split_once('=')
+                .filter(|(k, _)| !k.is_empty())
+                .ok_or_else(|| {
+                    usage_hint(
+                        format!("invalid --tag {}: expected key=value", quote(pair)),
+                        "use --tag key=value (repeatable)",
+                    )
+                })?;
+            tags[k] = json!(v)
+        }
         item["tagFilters"] = tags;
         Ok(
             json!({"from":from,"to":to,"intervalMinutes":self.interval_minutes,"wholeRange":self.whole_range,"queries":[item]}),

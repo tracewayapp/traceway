@@ -134,6 +134,11 @@ func routes(api *gin.RouterGroup) {
 	example.GET("/me", middleware.UseAppAuth, func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"user": middleware.GetUserId(c)})
 	})
+	// Where Traceway Cloud serves AI SRE, which the MCP servers of a Cloud instance read through the API.
+	api.GET("/organizations/:organizationId/sre/status", middleware.UseAppAuth, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"organizationId": 1, "on": true, "state": "on", "slackChannel": "#" + c.Param("organizationId"),
+			"projects": []any{}, "working": []any{}, "pageUrl": "https://cloud.tracewayapp.com/sre"})
+	})
 	example.Any("/echo/*rest", func(c *gin.Context) {
 		body, err := io.ReadAll(c.Request.Body)
 		if err != nil {

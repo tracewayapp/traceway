@@ -57,6 +57,8 @@ struct WriteKey {
     value: String,
     url: bool,
     upload: bool,
+    /// Unset while nothing was written, as for a Cloud server's URL the file does not name.
+    rank: Option<usize>,
 }
 
 fn prefix<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -71,7 +73,7 @@ fn prefix<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     Some(&line[..line.len() - body.len()])
 }
 
-fn edit(file: &Path, keys: &[WriteKey], results: &mut [usize; 2]) -> Result<()> {
+fn edit(file: &Path, keys: &mut [WriteKey]) -> Result<()> {
     let old = match fs::read_to_string(file) {
         Ok(s) => Some(s),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -125,8 +127,7 @@ fn edit(file: &Path, keys: &[WriteKey], results: &mut [usize; 2]) -> Result<()> 
         } else {
             1
         };
-        let result = &mut results[usize::from(w.upload)];
-        *result = (*result).max(rank);
+        w.rank = Some(rank);
         content = next;
         exists = true;
     }
@@ -151,7 +152,8 @@ fn edit(file: &Path, keys: &[WriteKey], results: &mut [usize; 2]) -> Result<()> 
     Ok(())
 }
 
-fn apply(base: &str, dir: &Path, p: &Value, project: &Value, session: &Value) -> Result {
+/// The project's summary, and whether every file could be written.
+fn apply(base: &str, dir: &Path, p: &Value, project: &Value, session: &Value) -> (Value, bool) {
     let id = field(project, "id");
     let token = field(project, "token");
     let upload = field(project, "sourceMapToken");
@@ -164,15 +166,16 @@ fn apply(base: &str, dir: &Path, p: &Value, project: &Value, session: &Value) ->
     if let Some(platform) = p["deployment"]["platform"].as_str() {
         summary["deploymentPlatform"] = json!(platform)
     }
-    let mut files = BTreeMap::new();
+    let mut files: BTreeMap<_, Vec<WriteKey>> = BTreeMap::new();
     let mut add = |file: &str, key: String, value: String, url: bool, upload: bool| {
-        let entries: &mut Vec<WriteKey> = files.entry(dir.join(file)).or_default();
+        let entries = files.entry(dir.join(file)).or_default();
         if !entries.iter().any(|e| e.key == key) {
             entries.push(WriteKey {
                 key,
                 value,
                 url,
                 upload,
+                rank: None,
             })
         }
     };
@@ -192,9 +195,6 @@ fn apply(base: &str, dir: &Path, p: &Value, project: &Value, session: &Value) ->
         } else {
             add(file, key.into(), token.into(), false, false);
             add(file, url_key(p), server.clone(), true, false);
-            if server != CLOUD {
-                summary["urlEnvVar"] = json!(url_key(p))
-            }
         }
     }
     let dest = upload_file(p);
@@ -204,25 +204,42 @@ fn apply(base: &str, dir: &Path, p: &Value, project: &Value, session: &Value) ->
         add(dest, upload_key(p).into(), upload.into(), false, true);
         add(dest, upload_url(p), server.clone(), true, true);
     }
-    let mut results = [0, 0];
-    for (path, writes) in files {
-        edit(&path, &writes, &mut results)?
+    let mut ranks = [0, 0];
+    let mut errors = [None, None];
+    for (path, mut writes) in files {
+        let failed = edit(&path, &mut writes).err();
+        for w in writes {
+            let i = usize::from(w.upload);
+            if let Some(e) = &failed {
+                errors[i] = Some(format!("error: {}", e.message));
+                continue;
+            }
+            ranks[i] = ranks[i].max(w.rank.unwrap_or_default());
+            if w.url && !w.upload && w.rank.is_some() {
+                summary["urlEnvVar"] = json!(w.key)
+            }
+        }
     }
     let labels = ["unchanged", "updated", "added", "created"];
+    let written = errors.iter().all(Option::is_none);
+    let mobile = errors[0].is_none();
+    let results = [0, 1].map(|i| errors[i].take().unwrap_or_else(|| labels[ranks[i]].into()));
     if !file.is_empty() {
-        summary["envResult"] = json!(labels[results[0]]);
-        if matches!(
-            field(p, "framework"),
-            "ios" | "android" | "react-native" | "flutter"
-        ) && (server.starts_with("http://") || server.contains("localhost"))
+        summary["envResult"] = json!(results[0]);
+        if mobile
+            && matches!(
+                field(p, "framework"),
+                "ios" | "android" | "react-native" | "flutter"
+            )
+            && (server.starts_with("http://") || server.contains("localhost"))
         {
             eprintln!("Mobile devices may require a reachable HTTPS server instead of {server}.");
         }
     }
     if !summary["uploadTokenEnvFile"].is_null() {
-        summary["uploadTokenResult"] = json!(labels[results[1]])
+        summary["uploadTokenResult"] = json!(results[1])
     }
-    Ok(summary)
+    (summary, written)
 }
 impl Action {
     pub fn run(&self) -> Result {
@@ -267,53 +284,102 @@ impl Action {
         let call = |method, path, data| {
             session::send_method(&client, &base, path, secret, &[], data, method)
         };
-        let session = call("GET", "setup/session", None)?;
-        call("PUT", "setup/plan", Some(&body))?;
+        let session = call("GET", "setup/session", None).map_err(refused)?;
         eprintln!(
-            "Review the proposal at {base}/setup?mode=add&organizationId={}",
-            session["organizationId"]
+            "Applying plan to organization {} on {base} as {}",
+            quote(field(&session, "organizationName")),
+            field(&session, "email")
+        );
+        call("PUT", "setup/plan", Some(&body)).map_err(refused)?;
+        let page = match session["organizationId"].as_i64() {
+            Some(id) if id > 0 => format!("{base}/setup?mode=add&organizationId={id}"),
+            _ => format!("{base}/setup?mode=add"),
+        };
+        eprintln!(
+            "Plan submitted. Ask the user to review and approve it at {page} (it also appears on the registration page if they still have it open).\nWaiting for approval..."
         );
         let start = Instant::now();
         let decision = loop {
-            let reply = call("GET", "setup/plan", None)?;
+            let reply = call("GET", "setup/plan", None).map_err(refused)?;
             match field(&reply, "status") {
                 "approved" => break reply,
                 "rejected" => {
-                    return Err(fail(
-                        1,
+                    let mut message = String::from("the user rejected the setup plan");
+                    if !field(&reply, "reason").is_empty() {
+                        message += &format!(": {}", field(&reply, "reason"));
+                    }
+                    return Err(hinted(
                         "setup_plan_rejected",
-                        format!("Setup plan rejected. {}", field(&reply, "reason")),
+                        message,
+                        "revise the plan with the user and run setup apply again",
                     ));
                 }
                 _ => {}
             }
             if start.elapsed() >= wait {
-                return Err(fail(
-                    1,
+                return Err(hinted(
                     "setup_approval_timeout",
-                    "Timed out waiting for approval",
+                    "timed out waiting for the plan to be approved",
+                    "run setup apply again once the user is ready; re-submitting replaces the pending draft",
                 ));
             }
             std::thread::sleep(Duration::from_secs(3).min(wait.saturating_sub(start.elapsed())));
         };
         let mut projects = vec![];
+        let (mut missing, mut unwritten) = (false, false);
         for p in body["projects"].as_array().unwrap() {
             let project = decision["projects"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|row| row["name"] == p["name"])
-                .ok_or_else(|| {
-                    fail(
-                        1,
-                        "setup_project_missing",
-                        "Missing project in approved plan",
-                    )
-                })?;
-            projects.push(apply(&base, dir, p, project, &session)?);
+                .find(|row| row["name"] == p["name"]);
+            let Some(project) = project else {
+                missing = true;
+                projects.push(
+                    json!({"id":"","name":p["name"],"framework":p["framework"],"status":"missing",
+                    "hasUploadToken":false,"dashboardUrl":"","connectionUrl":""}),
+                );
+                continue;
+            };
+            let (summary, written) = apply(&base, dir, p, project, &session);
+            unwritten |= !written;
+            projects.push(summary);
         }
-        Ok(json!({"projects":projects}))
+        let result = json!({"projects":projects});
+        if !missing && !unwritten {
+            return Ok(result);
+        }
+        let mut e = if unwritten {
+            fail(1, "silent", "env_write_failed")
+        } else {
+            hinted(
+                "setup_project_missing",
+                "one or more approved projects could not be loaded",
+                "review the setup in Traceway and rerun the plan to restore the missing project",
+            )
+        };
+        e.partial = Some(Box::new(result));
+        Err(e)
     }
+}
+fn hinted(kind: &'static str, message: impl Into<String>, hint: &str) -> Failure {
+    let mut e = bare(1, kind, message);
+    e.hint = hint.into();
+    e
+}
+fn refused(e: Failure) -> Failure {
+    if e.kind != "token_expired" {
+        return e;
+    }
+    let mut e = bare(
+        4,
+        "invalid_setup_token",
+        "the setup token is invalid or expired",
+    );
+    e.hint =
+        "generate a new setup token on the Traceway dashboard's /setup?mode=add page and retry"
+            .into();
+    e
 }
 fn usage_file(e: io::Error) -> Failure {
     usage(e.to_string())

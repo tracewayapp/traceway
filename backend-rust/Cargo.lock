@@ -3308,6 +3308,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -3337,6 +3338,7 @@ dependencies = [
  "lz4_flex",
  "matchit",
  "maxminddb",
+ "memchr",
  "mimalloc",
  "minijinja",
  "object",

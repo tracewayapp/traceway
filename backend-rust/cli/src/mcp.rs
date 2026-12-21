@@ -232,7 +232,7 @@ impl Server {
     }
     fn edition(&self) -> String {
         let mode = if self.write { "write" } else { "read" };
-        let host = if self.base.trim_end_matches('/') == "https://cloud.tracewayapp.com" {
+        let host = if sre::is_cloud(&self.base) {
             "cloud"
         } else {
             "self"
@@ -265,10 +265,15 @@ impl Server {
                 } else {
                     VERSIONS[1]
                 };
+                let captured = if sre::is_cloud(&self.base) {
+                    "https://cloud.tracewayapp.com"
+                } else {
+                    "http://traceway.invalid"
+                };
                 let text = self
                     .raw(method)
                     .unwrap_or("{}")
-                    .replace("http://traceway.invalid", &inner(&self.base));
+                    .replace(captured, &inner(&self.base));
                 Answer::Result(text.replace(
                     "\"protocolVersion\":\"2025-11-25\"",
                     &format!("\"protocolVersion\":\"{version}\""),
@@ -714,20 +719,23 @@ impl Server {
                 .request("GET", "personal-access-tokens", &[], None)
                 .map(|data| json!({"data":data}));
         }
+        let write = self.write;
         let no_project = || {
             fail(
                 2,
                 "no_project",
                 format!(
                     "no project selected. Hint: pass project_id (find ids with list_projects) or set a default with '{} projects use <id>' on the host",
-                    if self.write {
-                        "traceway-write"
-                    } else {
-                        "traceway"
-                    }
+                    if write { "traceway-write" } else { "traceway" }
                 ),
             )
         };
+        let call = &mut |method: &str, path: &str, params: &[(&str, &str)], body| {
+            self.request(method, path, params, body)
+        };
+        if let Some(out) = sre::tool(call, name, a, &project, no_project) {
+            return out;
+        }
         if let Some(pair) = CATALOG["operations"][name].as_str() {
             let scoped = operations::mcp_scoped(pair);
             if scoped && project.is_empty() {

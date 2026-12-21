@@ -16,6 +16,10 @@ pub struct Session {
     client: Client,
     broken: Option<String>,
     state_broken: Option<String>,
+    write: bool,
+}
+fn binary(write: bool) -> &'static str {
+    if write { "traceway-write" } else { "traceway" }
 }
 /// One of Go's on-disk files: the struct json.Unmarshal reads it into and the fields of its
 /// profile struct (true marks the int64 one).
@@ -239,7 +243,7 @@ fn load(path: &Path, what: &str) -> std::result::Result<Value, String> {
     }
 }
 fn paths(write: bool) -> (PathBuf, PathBuf) {
-    let dir = if write { "traceway-write" } else { "traceway" };
+    let dir = binary(write);
     let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
     let path = |key: &str, default: &str, file: &str| {
         env::var_os(key)
@@ -254,13 +258,21 @@ fn paths(write: bool) -> (PathBuf, PathBuf) {
         path("XDG_STATE_HOME", ".local/state", "state.json"),
     )
 }
-/// The write CLI's command tree asks config.Load whether the profile is Traceway Cloud before it
-/// parses anything, so every invocation of it migrates an old config, whatever comes of it.
-pub fn migrate_on_start() {
+/// Whether the write CLI's current profile is Traceway Cloud, which its command tree asks before it
+/// parses anything: every invocation of it migrates an old config, whatever comes of it.
+pub fn on_cloud() -> bool {
     let (config, state) = paths(true);
-    if let Ok(c) = load(&config, "config") {
-        let _ = legacy(c, &config, &state);
-    }
+    let Ok(config) = load(&config, "config").and_then(|c| legacy(c, &config, &state)) else {
+        return false;
+    };
+    let Ok(state) = load(&state, "state") else {
+        return false;
+    };
+    let name = state["current_profile"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default");
+    sre::is_cloud(config["profiles"][name]["url"].as_str().unwrap_or_default())
 }
 /// config.Load's migration of the old single-file shape: a config that names the current profile,
 /// or a profile holding a token or a project, moves those into a new state file and is rewritten
@@ -559,6 +571,7 @@ impl Session {
             client,
             broken,
             state_broken,
+            write,
         })
     }
     /// Go's commands that read the files themselves return the decoding error as a plain error,
@@ -819,43 +832,98 @@ impl Session {
             )
         };
         let result = call(self);
-        if !matches!(&result,Err(e) if e.kind=="token_expired") {
+        if !matches!(&result,Err(e) if e.kind=="token_expired")
+            || self.state()["credential_kind"] != "device"
+            || self.refresh_token().is_empty()
+        {
             return result;
         }
-        let Some(refresh) = self.state()["refresh_token"]
-            .as_str()
-            .filter(|t| !t.is_empty() && self.state()["credential_kind"] == "device")
-        else {
-            return result;
+        self.refresh()?;
+        call(self)
+    }
+    fn refresh_token(&self) -> &str {
+        self.state()["refresh_token"].as_str().unwrap_or_default()
+    }
+    /// Takes the tokens another process saved since. A refresh token works once and presenting a
+    /// spent one revokes the login, so theirs is preferred to refreshing again.
+    fn adopt(&mut self) -> bool {
+        let Ok(disk) = load(&self.state_path, "state") else {
+            return false;
         };
-        let tokens = send(
-            &self.client,
-            self.url(),
-            "auth/token",
-            "",
-            &[],
-            Some(&json!({"grant_type":"refresh_token","refresh_token":refresh})),
-        )
-        .map_err(|e| match e.kind {
-            "token_expired" => e,
-            _ if e.detail == "invalid_grant" => classify(401, "", false),
-            _ => e,
-        })?;
+        let saved = &disk["profiles"][&self.name];
+        let jwt = saved["jwt"].as_str().unwrap_or_default();
+        if jwt.is_empty() || jwt == self.jwt() {
+            return false;
+        }
+        let mine = &mut self.state["profiles"][&self.name];
+        mine["jwt"] = saved["jwt"].clone();
+        if saved["refresh_token"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty())
+        {
+            mine["refresh_token"] = saved["refresh_token"].clone();
+        }
+        true
+    }
+    fn refresh(&mut self) -> Result<()> {
+        if self.adopt() {
+            return Ok(());
+        }
+        let body = json!({"grant_type":"refresh_token","refresh_token":self.refresh_token()});
+        let answer = send(&self.client, self.url(), "auth/token", "", &[], Some(&body));
+        let tokens = match answer {
+            Ok(tokens) => tokens,
+            Err(e) if e.kind == "token_expired" => return Err(e),
+            // Lost the race: the winner may have saved its tokens by now.
+            Err(e) if e.detail == "invalid_grant" => {
+                return if self.adopt() {
+                    Ok(())
+                } else {
+                    Err(classify(401, "", false))
+                };
+            }
+            Err(e) => return Err(e),
+        };
         if tokens["access_token"].as_str().is_none_or(str::is_empty) {
             return Err(classify(401, "", false));
         }
-        let mut latest = load(&self.state_path, "state").map_err(|e| bare(1, "internal", e))?;
-        let p = &mut latest["profiles"][&self.name];
-        if p["refresh_token"] == refresh {
-            p["jwt"] = tokens["access_token"].clone();
-            p["refresh_token"] = tokens["refresh_token"].clone();
-            p["token_expires_at"] =
-                json!(Utc::now().timestamp() + tokens["expires_in"].as_i64().unwrap_or_default());
-            save(&self.state_path, &latest)?;
+        let expires = match tokens["expires_in"].as_i64().unwrap_or_default() {
+            ..=0 => 0,
+            n => Utc::now().timestamp() + n,
+        };
+        let update = |profile: &mut Value| {
+            profile["jwt"] = tokens["access_token"].clone();
+            if tokens["refresh_token"]
+                .as_str()
+                .is_some_and(|t| !t.is_empty())
+            {
+                profile["refresh_token"] = tokens["refresh_token"].clone();
+            }
+            profile["token_expires_at"] = json!(expires);
+        };
+        update(&mut self.state["profiles"][&self.name]);
+        // The file is read again so that a project chosen meanwhile stays.
+        let saved = load(&self.state_path, "state")
+            .map_err(|e| bare(1, "internal", e))
+            .and_then(|mut disk| {
+                let profile = &mut disk["profiles"][&self.name];
+                update(profile);
+                if profile["credential_kind"]
+                    .as_str()
+                    .is_none_or(str::is_empty)
+                {
+                    profile["credential_kind"] = json!("device");
+                }
+                save(&self.state_path, &disk)
+            });
+        if let Err(e) = saved {
+            eprintln!(
+                "warning: refreshed access token but could not save it: {} (later commands may require '{} login' again)",
+                e.message,
+                binary(self.write)
+            );
         }
-        self.state = latest;
-        self.require_profile()?;
-        call(self)
+        Ok(())
     }
 }
 
@@ -871,7 +939,7 @@ fn device_login(client: &Client, base: &str, write: bool, manual: bool) -> Resul
     } else {
         "traceway-cli"
     };
-    let binary = if write { "traceway-write" } else { "traceway" };
+    let binary = binary(write);
     let start = send(
         client,
         base,

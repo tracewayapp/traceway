@@ -12,7 +12,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import closing
 from mcp import Stdio, init
-from server import AT, REGISTRATION, fresh, iso
+from server import AT, REGISTRATION, fresh, iso, metrics
 
 EDITIONS = {False: ("GO_CLI", "CLI"), True: ("GO_WRITE", "WRITE_CLI")}
 
@@ -153,6 +153,43 @@ class Errors(unittest.TestCase):
             self.same(False, "status-pages", "list", "--organization", str(self.org), *output)
         self.mcp(False, [("list_status_pages", dict(organization_id=self.org))])
         self.mcp(True, [("delete_status_page", dict(organization_id=self.org, id=1))])
+
+    def test_tag_values(self):
+        """--tag takes a CSV record, as pflag's StringSlice does."""
+        self.c.call("POST", "otel/v1/metrics", metrics(), token=self.c.ingest)
+        for tags in [["room=A"], ["room=A,room=B"], ["room=A", "floor=1"], ['"room=A"'], ['"room=A,B"'], ['a"b=1'],
+                     ['"a'], [""], ['"a=1"x'], ['"a""b=1"'], ["room=A,"], [" room=A"], ["room=A\nfloor=1"], ["a=1\r\n"]]:
+            self.same(False, "metrics", "query", "--name", "temp", "--aggregation", "avg", "--from", iso(AT - 60),
+                      "--to", iso(AT + 180), *[arg for tag in tags for arg in ("--tag", tag)])
+            self.same(False, "post-mortems", "list", *[arg for tag in tags for arg in ("--tag", tag)])
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        def stored(key, args):
+            return self.run_cli(os.environ[key], ["post-mortems", *args, "--yes", "--project", self.c.project], "", None, False)
+        for tags in [['"disk, full",db'], ["a,b", "c"], ['"say ""hi"""']]:
+            flags = [arg for tag in tags for arg in ("--tag", tag)]
+            found = []
+            for key in EDITIONS[True]:
+                out, err, code = stored(key, ["create", "--title", "Outage", *flags])
+                self.assertEqual(code, 0, err)
+                key_id = str(json.loads(out)["id"])
+                found.append(self.c.call("GET", "post-mortems/" + key_id, scoped=True)["tags"])
+                for change in [["--title", "Later"], ["--tag", '"x,y",z'], ["--tag", ""]]:
+                    out, err, code = stored(key, ["update", key_id, *change])
+                    self.assertEqual(code, 0, err)
+                    found[-1] = [found[-1], self.c.call("GET", "post-mortems/" + key_id, scoped=True)["tags"]]
+            with self.subTest(tags=tags):
+                self.assertEqual(*found)
+
+    def test_organization_reads(self):
+        """An organization's members need no selected project."""
+        for write in EDITIONS:
+            self.state(write, current_project_id="")
+            for args in [["organization-members", "list", "--organization", str(self.org)],
+                         ["organization-members", "list", "--organization", str(self.org), "--project", ""],
+                         ["teams", "list", "--organization", str(self.org)], ["organization-members", "list"],
+                         ["exceptions", "list"], ["exceptions", "list", "--project", ""]]:
+                _, _, code = self.same(write, *args, project=False)
+                self.assertEqual(code == 0, "--organization" in args, args)
 
     def test_credentials(self):
         port = closed_port()

@@ -4,6 +4,26 @@ import sys
 from mcp import Stdio, init
 
 
+def kinds(schema):
+    types=schema.get('type') or []
+    return [types] if isinstance(types,str) else types
+
+
+def numbers(schema,wrap=lambda args:args):
+    """Every number a schema takes, however deep: its types and arguments holding a value there."""
+    for name,field in schema.get('properties',{}).items():
+        types=kinds(field)
+        if {'integer','number'}&set(types):
+            yield types,lambda v,name=name: wrap({name:v})
+        if 'object' in types:
+            yield from numbers(field,lambda args,name=name: wrap({name:args}))
+        items=field.get('items') or {}
+        if 'object' in kinds(items):
+            yield from numbers(items,lambda args,name=name: wrap({name:[args]}))
+        if 'integer' in kinds(items):
+            yield kinds(items),lambda v,name=name: wrap({name:[v]})
+
+
 def check(reference,release):
     differences=[]
     calls=0
@@ -35,6 +55,15 @@ def check(reference,release):
                     for limit,delta in [('minimum',-1),('maximum',1)]:
                         if limit in v:
                             compare(key,{k:v[limit]+delta})
+            for tool in tools:
+                for types,args in numbers(tool['inputSchema']):
+                    for value in (1.0,1.5,2**63):
+                        calls+=1
+                        a,b=[rpc.call('tools/call',name=tool['name'],arguments=args(value)) for rpc in (go,rust)]
+                        # The texts differ: Go's names its own struct.
+                        refused=['json: cannot unmarshal' in r['content'][0]['text'] for r in (a,b)]
+                        if refused[0]!=refused[1] or not refused[0] and a!=b:
+                            differences.append((tool['name'],args(value),a,b))
             for data in [[1],[{'unexpected_argument':True}],[{'name':True}]]:
                 compare('query_metrics',{'queries':data})
         finally:

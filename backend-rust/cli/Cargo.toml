@@ -13,3 +13,4 @@ humantime = "2"
 chrono = { version = "0.4", features = ["serde"] }
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 url = "2"
+uuid = { version = "1", features = ["v4"] }

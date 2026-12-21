@@ -369,6 +369,29 @@ class Companion(unittest.TestCase):
             allow(c)
             self.assertEqual(until(lambda: state(c)["created"], 30), ["Labs by owner@example.com"])
 
+    def test_mcp_tools_of_the_application(self):
+        """The instance's own MCP server answers a tool from a route that only the application has."""
+        with application(APP_BASE_URL="https://cloud.tracewayapp.com") as c:
+            org = c.register()["organizations"][0]["id"]
+            headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                       "Authorization": "Bearer " + c.token}
+            def send(method, params):
+                status, answer, body = raw(c, "POST", "/mcp", json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params)), headers)
+                self.assertEqual(status, 200, body)
+                headers.setdefault("Mcp-Session-Id", answer["Mcp-Session-Id"])
+                return json.loads(body.decode().split("data: ", 1)[1])["result"]
+            send("initialize", dict(protocolVersion="2025-11-25", capabilities={}, clientInfo=dict(name="test", version="1")))
+            raw(c, "POST", "/mcp", json.dumps(dict(jsonrpc="2.0", method="notifications/initialized")), headers)
+            listed = [tool["name"] for tool in send("tools/list", {})["tools"]]
+            self.assertIn("get_ai_sre", listed)
+            answer = send("tools/call", dict(name="get_ai_sre", arguments=dict(project_id=c.project)))
+            self.assertFalse(answer.get("isError"), answer)
+            found = json.loads(answer["content"][0]["text"])
+            self.assertEqual((found["state"], found["slackChannel"]), ("on", f"#{org}"))
+            answer = send("tools/call", dict(name="list_ai_sre_reports", arguments=dict(project_id=c.project)))
+            self.assertTrue(answer["isError"])
+            self.assertIn("AI SRE is not available on this server", answer["content"][0]["text"])
+
     @unittest.skipUnless(COMPANION, "there is one process")
     def test_companion_down(self):
         with application() as c:

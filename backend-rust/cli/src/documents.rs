@@ -401,7 +401,7 @@ pub struct Fields {
     pub(super) title: Option<String>,
     #[arg(long)]
     content_file: Option<String>,
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_parser = csv_flag)]
     tag: Vec<String>,
     #[arg(long)]
     incident: Option<i64>,
@@ -413,7 +413,7 @@ pub enum PostMortems {
         pagination: Pagination,
         #[arg(long)]
         search: Option<String>,
-        #[arg(long, value_delimiter = ',')]
+        #[arg(long, value_parser = csv_flag)]
         tag: Vec<String>,
     },
     Show {
@@ -451,6 +451,7 @@ impl PostMortems {
                 if let Some(q) = search {
                     params.push(("search", q))
                 }
+                let tag = csv_values(tag);
                 params.extend(tag.iter().map(|t| ("tag", t.as_str())));
                 session.request("post-mortems", &params, None)
             }
@@ -461,8 +462,9 @@ impl PostMortems {
             Self::Create(fields) if WRITE => {
                 let title = fields.title.clone().unwrap_or_default();
                 let mut body = json!({"title":title});
-                if !fields.tag.is_empty() {
-                    body["tags"] = json!(fields.tag)
+                let tags = csv_values(&fields.tag);
+                if !tags.is_empty() {
+                    body["tags"] = json!(tags)
                 }
                 if let Some(v) = fields.incident {
                     body["incidentId"] = json!(v)
@@ -541,7 +543,7 @@ impl PostMortems {
                     b["title"] = json!(v)
                 }
                 if !fields.tag.is_empty() {
-                    b["tags"] = json!(fields.tag)
+                    b["tags"] = json!(csv_values(&fields.tag))
                 }
                 if let Some(v) = incident {
                     b["incidentId"] = json!(v)

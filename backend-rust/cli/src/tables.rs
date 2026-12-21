@@ -139,12 +139,15 @@ fn cell(row: &Value, key: &str) -> String {
     }
 }
 
-struct Table(Vec<Vec<String>>);
+pub(super) struct Table(Vec<Vec<String>>);
 impl Table {
-    fn new(headers: &str) -> Self {
+    pub(super) fn new(headers: &str) -> Self {
         Self(vec![headers.split('|').map(String::from).collect()])
     }
-    fn print(self) {
+    pub(super) fn push(&mut self, row: Vec<String>) {
+        self.0.push(row)
+    }
+    pub(super) fn print(self) {
         let mut widths = vec![0; self.0[0].len()];
         for row in &self.0 {
             for (width, cell) in widths.iter_mut().zip(row) {
@@ -323,6 +326,7 @@ pub(super) fn print<const WRITE: bool>(cmd: &Cmd, result: &Value) {
                 text(&result["reason"])
             );
         }
+        Cmd::Sre { action } => return action.print(result),
         Cmd::Tasks { .. } => return detail::run(result, true),
         Cmd::Traces { .. } => return detail::trace(result),
         Cmd::AiTraces { .. } => return detail::ai(result),

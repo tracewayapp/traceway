@@ -97,20 +97,58 @@ fn check(schema: &Value, value: &Value, path: &str) -> std::result::Result<(), S
         }
     }
     if let Some(n) = value.as_f64() {
+        let shown = if value.is_f64() {
+            n.to_string()
+        } else {
+            value.to_string()
+        };
         if let Some(lo) = schema["minimum"].as_f64()
             && n < lo
         {
-            return Err(format!("minimum: {n}/1 is less than {lo:.6}"));
+            return Err(format!("minimum: {shown}/1 is less than {lo:.6}"));
         }
         if let Some(hi) = schema["maximum"].as_f64()
             && n > hi
         {
-            return Err(format!("maximum: {n}/1 is greater than {hi:.6}"));
+            return Err(format!("maximum: {shown}/1 is greater than {hi:.6}"));
         }
     }
     Ok(())
 }
 
+/// `1.0` is an integer to the schema, but Go then reads the arguments into integer fields, which
+/// take digits alone.
+fn digits(schema: &Value, value: &Value, name: &str) -> std::result::Result<(), String> {
+    match value {
+        Value::Number(n) if !n.is_i64() => {
+            let types = match &schema["type"] {
+                Value::Array(types) => types.as_slice(),
+                kind => std::slice::from_ref(kind),
+            };
+            if types.iter().any(|t| t == "integer") {
+                return Err(format!(
+                    "json: cannot unmarshal number {n} into argument {name} of type int"
+                ));
+            }
+            Ok(())
+        }
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|item| digits(&schema["items"], item, name)),
+        Value::Object(fields) => fields.iter().try_for_each(|(k, v)| {
+            let path = if name.is_empty() {
+                k.clone()
+            } else {
+                format!("{name}.{k}")
+            };
+            digits(&schema["properties"][k], v, &path)
+        }),
+        _ => Ok(()),
+    }
+}
+
 pub(super) fn arguments(schema: &Value, value: &Value) -> std::result::Result<(), String> {
-    check(schema, value, "").map_err(|e| format!("validating \"arguments\": validating root: {e}"))
+    check(schema, value, "")
+        .map_err(|e| format!("validating \"arguments\": validating root: {e}"))?;
+    digits(schema, value, "")
 }

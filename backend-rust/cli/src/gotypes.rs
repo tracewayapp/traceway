@@ -537,6 +537,94 @@ pub const TRACE: T = Obj(&[
     ),
 ]);
 
+pub const SETUP: T = Obj(&[F(
+    "projects",
+    Arr(&Obj(&[
+        F("id", Str, false),
+        F("name", Str, false),
+        F("framework", Str, false),
+        F("status", Str, false),
+        F("envFile", Str, true),
+        F("envVar", Str, true),
+        F("urlEnvVar", Str, true),
+        F("envResult", Str, true),
+        F("hasUploadToken", Bool, false),
+        F("uploadTokenEnvFile", Str, true),
+        F("uploadTokenEnvVar", Str, true),
+        F("uploadTokenResult", Str, true),
+        F("dashboardUrl", Str, false),
+        F("connectionUrl", Str, false),
+        F("deploymentPlatform", Str, true),
+    ])),
+    false,
+)]);
+
+pub const SRE_STATUS: T = Obj(&[
+    F("organizationId", Num, false),
+    F("on", Bool, false),
+    F("state", Str, false),
+    F("freeOnly", Bool, true),
+    F("freeFixesLeft", Num, false),
+    F("monthSpentCents", Num, false),
+    F("monthlyMaxCents", Num, false),
+    F("monthResets", Ptr(&Time), true),
+    F("bugFixCents", Num, false),
+    F("slackAnswerCents", Num, false),
+    F("slackChannel", Str, true),
+    F(
+        "projects",
+        Arr(&Obj(&[
+            F("projectId", Str, false),
+            F("name", Str, false),
+            F("repository", Str, true),
+            F("pullRequests", Bool, false),
+        ])),
+        false,
+    ),
+    F(
+        "working",
+        Arr(&Obj(&[
+            F("issue", Str, false),
+            F("subject", Str, false),
+            F("projectName", Str, false),
+            F("step", Str, false),
+            F("started", Time, false),
+        ])),
+        false,
+    ),
+    F("pageUrl", Str, false),
+]);
+pub const SRE_REPORTS: T = Obj(&[
+    F(
+        "runs",
+        Arr(&Obj(&[
+            F("id", Str, false),
+            F("project", Str, false),
+            F("projectName", Str, false),
+            F("issue", Str, false),
+            F("subject", Str, false),
+            F("source", Str, false),
+            F("status", Str, false),
+            F("phase", Str, false),
+            F("step", Str, true),
+            F("outcome", Str, false),
+            F("title", Str, false),
+            F("url", Str, false),
+            F("created", Time, false),
+            F("completed", Ptr(&Time), false),
+        ])),
+        false,
+    ),
+    F("total", Num, false),
+    F("page", Num, false),
+    F("pageSize", Num, false),
+]);
+pub const SRE_SWITCH: T = Obj(&[
+    F("on", Bool, false),
+    F("message", Str, false),
+    F("url", Str, true),
+]);
+
 #[cfg(test)]
 mod tests {
     use super::*;

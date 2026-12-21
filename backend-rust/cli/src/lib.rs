@@ -12,6 +12,7 @@ mod plan;
 mod sdk;
 mod session;
 mod setup;
+mod sre;
 mod tables;
 use args::*;
 use chrono::Utc;
@@ -28,6 +29,8 @@ struct Failure {
     hint: String,
     fixed: bool,
     detail: String,
+    /// What a command that failed in part prints all the same.
+    partial: Option<Box<Value>>,
 }
 type Result<T = Value> = std::result::Result<T, Failure>;
 fn fail(code: i32, kind: &'static str, message: impl Into<String>) -> Failure {
@@ -38,6 +41,7 @@ fn fail(code: i32, kind: &'static str, message: impl Into<String>) -> Failure {
         hint: String::new(),
         fixed: false,
         detail: String::new(),
+        partial: None,
     }
 }
 fn bare(code: i32, kind: &'static str, message: impl Into<String>) -> Failure {
@@ -123,6 +127,7 @@ fn project(session: &Session, args: &Args) -> Result<String> {
     let id = args
         .project
         .as_deref()
+        .filter(|id| !id.is_empty())
         .or_else(|| session.state()["current_project_id"].as_str())
         .unwrap_or_default();
     if id.is_empty() {
@@ -136,6 +141,61 @@ fn project(session: &Session, args: &Args) -> Result<String> {
         ));
     }
     Ok(id.into())
+}
+/// One value of a flag that pflag reads as a CSV record: `a,b` is two, `"a,b"` is one.
+fn csv(record: &str) -> std::result::Result<Vec<String>, &'static str> {
+    if record.is_empty() {
+        return Ok(vec![]);
+    }
+    let text = record.replace("\r\n", "\n");
+    let mut rest = text
+        .strip_suffix('\r')
+        .unwrap_or(&text)
+        .trim_start_matches('\n');
+    if rest.is_empty() {
+        return Err("EOF");
+    }
+    let mut fields = vec![];
+    loop {
+        let mut field = String::new();
+        if let Some(mut quoted) = rest.strip_prefix('"') {
+            loop {
+                let (text, next) = quoted
+                    .split_once('"')
+                    .ok_or("extraneous or missing \" in quoted-field")?;
+                field += text;
+                quoted = next;
+                match quoted.strip_prefix('"') {
+                    Some(next) => quoted = next,
+                    None => break,
+                }
+                field.push('"');
+            }
+            rest = quoted;
+        } else {
+            let (text, next) = rest.split_at(rest.find([',', '\n']).unwrap_or(rest.len()));
+            if text.contains('"') {
+                return Err("bare \" in non-quoted field");
+            }
+            field += text;
+            rest = next;
+        }
+        fields.push(field);
+        match rest.strip_prefix(',') {
+            Some(next) => rest = next,
+            None if rest.is_empty() || rest.starts_with('\n') => return Ok(fields),
+            None => return Err("extraneous or missing \" in quoted-field"),
+        }
+    }
+}
+fn csv_flag(record: &str) -> std::result::Result<String, &'static str> {
+    csv(record).map(|_| record.into())
+}
+fn csv_values(records: &[String]) -> Vec<String> {
+    records
+        .iter()
+        .flat_map(|r| csv(r).unwrap_or_default())
+        .collect()
 }
 /// decodePostMortem's refusal of a read-back that is not a JSON object.
 fn post_mortem(doc: &Value) -> Result<()> {
@@ -203,6 +263,16 @@ fn go_shape(cmd: &Cmd, result: Value) -> Value {
         Cmd::Tasks { .. } => &TASK_DETAIL,
         Cmd::AiTraces { .. } => &AI_DETAIL,
         Cmd::Traces { .. } => &TRACE,
+        Cmd::Setup { .. } => &SETUP,
+        Cmd::Sre {
+            action: sre::Action::Status,
+        } => &SRE_STATUS,
+        Cmd::Sre {
+            action: sre::Action::Reports { .. },
+        } => &SRE_REPORTS,
+        Cmd::Sre {
+            action: sre::Action::Enable | sre::Action::Disable,
+        } => &SRE_SWITCH,
         _ => return sorted_all(result),
     };
     shape(result, t)
@@ -352,6 +422,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         return Ok(json!({"version":"dev"}));
     }
     match &args.cmd {
+        Cmd::Sre { action } => action.check()?,
         Cmd::OrganizationMembers {
             action: MembersCmd::List { organization },
         } if organization
@@ -462,6 +533,18 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         Cmd::Projects {
             action: Choose::Use { id },
         } => session.use_project(id),
+        Cmd::OrganizationMembers {
+            action: MembersCmd::List { organization },
+        } => {
+            session.require_profile()?;
+            let id = project(&session, args).unwrap_or_default();
+            let org = organization.as_deref().unwrap_or_default();
+            session.request(
+                &format!("organizations/{org}/members"),
+                &[("projectId", &id)],
+                None,
+            )
+        }
         Cmd::Projects {
             action: Choose::List,
         } => {
@@ -528,19 +611,10 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                     }
                     _ => Err(usage("This command needs traceway-write")),
                 },
+                Cmd::Sre { action } if WRITE => action.run(&mut session, args, &id),
                 Cmd::Opamp { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::Dashboards { action } => action.run::<WRITE>(&mut session, args, &id),
                 Cmd::PostMortems { action } => action.run::<WRITE>(&mut session, args, &id),
-                Cmd::OrganizationMembers {
-                    action: MembersCmd::List { organization },
-                } => {
-                    let org = organization
-                        .as_ref()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .filter(|n| *n > 0)
-                        .ok_or_else(|| usage("organizationId must be a positive integer"))?;
-                    session.request(&format!("organizations/{org}/members"), &project, None)
-                }
                 Cmd::Tokens {
                     action: TokenCmd::List,
                 } if WRITE => session.request("personal-access-tokens", &[], None),
@@ -828,11 +902,11 @@ fn quit(e: Failure, output: Option<&str>) -> ! {
 }
 pub fn run<const WRITE: bool>() {
     let name = if WRITE { "traceway-write" } else { "traceway" };
-    if WRITE {
-        session::migrate_on_start()
-    }
-    let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
+    let cloud = WRITE && session::on_cloud();
+    let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE)
+        .mut_subcommand("sre", |sub| sub.hide(!cloud));
     if !WRITE {
+        cmd = cmd.mut_subcommand("sre", |_| read_only("sre"));
         for (resource, actions) in [
             ("pages", ["ack", "resolve"].as_slice()),
             ("post-mortems", &["create", "update"]),
@@ -887,6 +961,9 @@ pub fn run<const WRITE: bool>() {
         m = next;
     }
     let path = path.join(" ");
+    if !WRITE && path == "sre" {
+        std::process::exit(2)
+    }
     if !WRITE && m.ids().any(|id| id == "write_only") {
         let mut e = fail(
             2,
@@ -907,6 +984,9 @@ pub fn run<const WRITE: bool>() {
     match execute::<WRITE>(&args) {
         Ok(value) => render::<WRITE>(value, &args),
         Err(mut e) => {
+            if let Some(value) = e.partial.take() {
+                render::<WRITE>(*value, &args)
+            }
             if e.kind == "token_expired" && e.hint.is_empty() {
                 e.hint = match &args.profile {
                     Some(profile) if !profile.is_empty() => {

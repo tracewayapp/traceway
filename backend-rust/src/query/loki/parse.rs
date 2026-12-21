@@ -258,9 +258,134 @@ pub fn logfmt(mut raw: &str) -> Result<Apply> {
     }))
 }
 
+/// go-humanize's ParseBytes: digits, dots and commas, then a size name such as kb, KiB or M.
+fn go_bytes(s: &str) -> std::result::Result<f64, String> {
+    let end = s
+        .find(|c: char| !(c.is_numeric() || c == '.' || c == ','))
+        .unwrap_or(s.len());
+    let f = parse_float(&s[..end].replace(',', ""))?;
+    let unit = s[end..].trim().to_lowercase();
+    let size: f64 = match unit.as_str() {
+        "" | "b" => 1.,
+        "k" | "kb" => 1e3,
+        "ki" | "kib" => 1024.,
+        "m" | "mb" => 1e6,
+        "mi" | "mib" => 1024f64.powi(2),
+        "g" | "gb" => 1e9,
+        "gi" | "gib" => 1024f64.powi(3),
+        "t" | "tb" => 1e12,
+        "ti" | "tib" => 1024f64.powi(4),
+        "p" | "pb" => 1e15,
+        "pi" | "pib" => 1024f64.powi(5),
+        "e" | "eb" => 1e18,
+        "ei" | "eib" => 1024f64.powi(6),
+        _ => return Err(format!("unhandled size name: {unit}")),
+    };
+    let n = f * size;
+    if n >= u64::MAX as f64 {
+        return Err(format!("too large: {s}"));
+    }
+    Ok(n.trunc().max(0.))
+}
+
+/// strconv.ParseFloat with its error text.
+fn parse_float(s: &str) -> std::result::Result<f64, String> {
+    go_float(s).ok_or_else(|| {
+        let range = s.parse::<f64>().is_ok_and(f64::is_infinite) || s.contains(['x', 'X']);
+        let why = if range && hex_or_decimal(s) {
+            "value out of range"
+        } else {
+            "invalid syntax"
+        };
+        format!(
+            "strconv.ParseFloat: parsing {}: {why}",
+            super::super::params::quote(s.as_bytes())
+        )
+    })
+}
+
+// Whether s is a well-formed number whose value only overflows.
+fn hex_or_decimal(s: &str) -> bool {
+    s.parse::<f64>().is_ok() || {
+        let rest = s.trim_start_matches(['+', '-']);
+        let rest = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X"));
+        rest.and_then(|r| r.split_once(['p', 'P']))
+            .is_some_and(|(m, e)| {
+                !m.is_empty()
+                    && m.chars().all(|c| c.is_ascii_hexdigit() || c == '.')
+                    && e.trim_start_matches(['+', '-'])
+                        .bytes()
+                        .all(|b| b.is_ascii_digit())
+            })
+    }
+}
+
+/// Prometheus' model.ParseDuration, in nanoseconds, with its error text.
+fn model_duration(s: &str) -> std::result::Result<i64, String> {
+    match s {
+        "0" => return Ok(0),
+        "" => return Err("empty duration string".into()),
+        _ => {}
+    }
+    let invalid = || {
+        format!(
+            "not a valid duration string: {}",
+            super::super::params::quote(s.as_bytes())
+        )
+    };
+    let (mut rest, mut total, mut last) = (s, 0u64, 0);
+    while !rest.is_empty() {
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits == 0 {
+            return Err(invalid());
+        }
+        let v: u64 = rest[..digits].parse().map_err(|_| invalid())?;
+        rest = &rest[digits..];
+        let end = rest
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        if end == 0 {
+            return Err(invalid());
+        }
+        let unit = &rest[..end];
+        rest = &rest[end..];
+        let (pos, mult) = match unit {
+            "ms" => (7, 1_000_000u64),
+            "s" => (6, 1_000_000_000),
+            "m" => (5, 60_000_000_000),
+            "h" => (4, 3_600_000_000_000),
+            "d" => (3, 86_400_000_000_000),
+            "w" => (2, 604_800_000_000_000),
+            "y" => (1, 31_536_000_000_000_000),
+            _ => {
+                return Err(format!(
+                    "unknown unit {} in duration {}",
+                    super::super::params::quote(unit.as_bytes()),
+                    super::super::params::quote(s.as_bytes())
+                ));
+            }
+        };
+        if pos <= last {
+            return Err(invalid());
+        }
+        last = pos;
+        if v > (1u64 << 63) / mult {
+            return Err("duration out of range".into());
+        }
+        total += v * mult;
+        if total > i64::MAX as u64 {
+            return Err("duration out of range".into());
+        }
+    }
+    Ok(total as i64)
+}
+
 /// Go's `strconv.ParseFloat`, which reads NaN only unsigned and refuses a number past the f64 range.
 pub(super) fn go_float(s: &str) -> Option<f64> {
-    let f = s.parse::<f64>().ok()?;
+    let f = match s.parse::<f64>() {
+        Ok(f) => f,
+        Err(_) => hex_float(s)?,
+    };
     let word = s.trim_start_matches(['+', '-']);
     let refused = if f.is_nan() {
         word.len() != s.len()
@@ -272,6 +397,35 @@ pub(super) fn go_float(s: &str) -> Option<f64> {
     (!refused).then_some(f)
 }
 
+// Go's hexadecimal floats: 0x1.8p3, whose p exponent is required.
+fn hex_float(s: &str) -> Option<f64> {
+    let (sign, rest) = match s.as_bytes().first() {
+        Some(b'-') => (-1., &s[1..]),
+        Some(b'+') => (1., &s[1..]),
+        _ => (1., s),
+    };
+    let rest = rest
+        .strip_prefix("0x")
+        .or_else(|| rest.strip_prefix("0X"))?;
+    let (mantissa, exponent) = rest.split_once(['p', 'P'])?;
+    let exponent: i32 = exponent.parse().ok()?;
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if whole.is_empty() && fraction.is_empty() {
+        return None;
+    }
+    let mut value = 0f64;
+    for c in whole.chars() {
+        value = value * 16. + c.to_digit(16)? as f64;
+    }
+    let mut scale = 1. / 16.;
+    for c in fraction.chars() {
+        value += c.to_digit(16)? as f64 * scale;
+        scale /= 16.;
+    }
+    let value = sign * value * 2f64.powi(exponent);
+    value.is_finite().then_some(value)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Number,
@@ -280,45 +434,19 @@ pub(super) enum Kind {
 }
 impl Kind {
     fn number(self, raw: &str) -> Option<f64> {
+        self.convert(raw).ok()
+    }
+    /// Go's convertValue, with the error text of the parser that refused the value.
+    fn convert(self, raw: &str) -> std::result::Result<f64, String> {
         let s = raw.trim();
         match self {
-            Self::Number => go_float(s),
-            Self::Bytes => {
-                let i = s.find(char::is_alphabetic).unwrap_or(s.len());
-                let x = s[..i].trim().parse::<f64>().ok()?;
-                let units = s[i..].to_ascii_lowercase();
-                let exponent = ["", "k", "m", "g", "t", "p", "e"]
-                    .iter()
-                    .position(|v| *v == units.trim_end_matches('b').trim_end_matches('i'))?;
-                let base: f64 = if units.contains('i') { 1024. } else { 1000. };
-                Some((x * base.powi(exponent as i32)).trunc())
-            }
-            Self::Duration => {
-                static CHUNK: LazyLock<Regex> =
-                    LazyLock::new(|| Regex::new(r"^([0-9.]+)(ns|us|µs|ms|s|m|h|d|w|y)").unwrap());
-                let mut value = 0.;
-                let mut rest = s.trim_start_matches(['-', '+']);
-                if rest.is_empty() {
-                    return None;
-                }
-                while !rest.is_empty() {
-                    let cap = CHUNK.captures(rest)?;
-                    value += cap[1].parse::<f64>().ok()?
-                        * match &cap[2] {
-                            "ns" => 1e-9,
-                            "us" | "µs" => 1e-6,
-                            "ms" => 1e-3,
-                            "s" => 1.,
-                            "m" => 60.,
-                            "h" => 3600.,
-                            "d" => 86400.,
-                            "w" => 604800.,
-                            _ => 31536000.,
-                        };
-                    rest = &rest[cap[0].len()..]
-                }
-                Some(if s.starts_with('-') { -value } else { value })
-            }
+            Self::Number => parse_float(s),
+            Self::Bytes => go_bytes(s),
+            // Go's parseDuration: time.ParseDuration, then Prometheus' units such as 1d or 1w.
+            Self::Duration => match super::super::trace::go_time_duration(s) {
+                Some(ns) => Ok(ns as f64 / 1e9),
+                None => model_duration(s).map(|ns| ns as f64 / 1e9),
+            },
         }
     }
 }
@@ -353,12 +481,9 @@ pub fn unwrap(label: &str) -> Result<Apply> {
                     "SampleExtractionErr",
                     &format!("the label {key} is missing"),
                 ),
-                Some(v) => match kind.number(v) {
-                    Some(n) => l.value = n,
-                    None => {
-                        let detail = format!("cannot convert {v:?}");
-                        l.set_err("SampleExtractionErr", &detail)
-                    }
+                Some(v) => match kind.convert(v) {
+                    Ok(n) => l.value = n,
+                    Err(detail) => l.set_err("SampleExtractionErr", &detail),
                 },
             }
         }
@@ -475,10 +600,12 @@ impl Condition {
                 let Some(raw) = l.labels.get(k) else {
                     return false;
                 };
-                let Some(n) = kind.number(raw) else {
-                    let detail = format!("cannot convert {raw:?}");
-                    l.set_err("LabelFilterErr", &detail);
-                    return true;
+                let n = match kind.convert(raw) {
+                    Ok(n) => n,
+                    Err(detail) => {
+                        l.set_err("LabelFilterErr", &detail);
+                        return true;
+                    }
                 };
                 match op.as_str() {
                     ">=" => n >= *rhs,

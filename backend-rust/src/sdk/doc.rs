@@ -465,7 +465,7 @@ impl Decoder {
             };
             if matches!(item, J::Null) {
                 if pointer || matches!(kind, K::Any | K::List(_) | K::Map(_)) {
-                    out.as_object_mut().unwrap().remove(name);
+                    out.as_object_mut().unwrap().shift_remove(name);
                 }
                 continue;
             }
@@ -517,7 +517,13 @@ fn marshal(k: K, v: &Value) -> Value {
         }
         (K::List(e), Value::Array(a)) => Value::Array(a.iter().map(|x| marshal(*e, x)).collect()),
         (K::Map(e), Value::Object(o)) => {
-            Value::Object(o.iter().map(|(k, x)| (k.clone(), marshal(*e, x))).collect())
+            let sorted = o.iter().collect::<std::collections::BTreeMap<_, _>>();
+            Value::Object(
+                sorted
+                    .into_iter()
+                    .map(|(k, x)| (k.clone(), marshal(*e, x)))
+                    .collect(),
+            )
         }
         _ => v.clone(),
     }

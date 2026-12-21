@@ -70,6 +70,7 @@ class Device(unittest.TestCase):
         fresh=decision("approve")["code"][0]
         tokens=redeem(fresh,status=200)
         self.assertEqual(tokens["scope"],"traceway:write")
+        self.assertEqual(list(tokens),["access_token","refresh_token","token_type","expires_in","email","scope"])
         self.assertEqual(redeem(fresh)["error"],"invalid_grant")
         self.assertEqual(c.call("GET","projects",token=tokens["access_token"])[0]["id"],c.project)
         refresh=c.call("POST","auth/device/token",dict(grant_type="refresh_token",refresh_token=tokens["refresh_token"]),token="")
@@ -102,6 +103,9 @@ class Device(unittest.TestCase):
                              ("owner", 1, False))
             self.c.call("POST", "device/approve", dict(user_code=code))
             reply = self.poll(request, 200)
+            self.assertEqual(list(reply), ["access_token", "refresh_token", "token_type", "expires_in", "email", "scope"])
+            self.assertEqual(list(info), ["user_code", "status", "clientName", "scope", "requestedAt", "expiresAt",
+                                          "grantee"])
             self.assertEqual(reply["scope"], info["scope"])
             self.c.call("GET", "projects", token=reply["access_token"])
             self.c.call("GET", path, status=404)

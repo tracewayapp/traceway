@@ -138,8 +138,10 @@ class Channels(unittest.TestCase):
         link=re.search(r"ack/twk_[A-Za-z0-9_-]+",mail.get_body(("plain",)).get_content()).group()
         for _ in range(2):
             self.assertEqual(self.c.call("GET",link,token="")["status"],"open")
-        for _ in range(2):
-            self.assertEqual(self.c.call("POST",link,{},token="")["status"],"acknowledged")
+        self.assertEqual(list(self.c.call("GET",link,token="")),["subject","body","severity","urgency","status","ruleName",
+            "projectName","eventCount","lastEventAt","createdAt","acknowledgedAt","acknowledgedByName"])
+        self.assertEqual(self.c.call("POST",link,{},token=""),dict(acknowledgedBy=1,status="acknowledged"))
+        self.assertEqual(list(self.c.call("POST",link,{},token="")),["status"])
         detail=self.c.call("GET","pages/1",scoped=True)
         self.assertEqual(detail["page"]["acknowledgedVia"],"link")
         self.assertIn("cancelled",[n["status"] for n in detail["notifications"]])
@@ -173,6 +175,13 @@ class Channels(unittest.TestCase):
                 break
             time.sleep(.025)
         self.assertCountEqual([(r["channelType"],r["status"]) for r in rows],[("email","sent"),("slack","sent")])
+        self.assertEqual(list(rows[0]),["ruleId","ruleType","ruleName","channelType","channelName","severity","subject",
+            "body","status","errorMessage","url","createdAt"])
+        rule_keys=["id","projectId","channelId","name","ruleType","config","enabled","cooldownMinutes","severity",
+            "snoozedUntil","createdBy","createdAt","updatedAt"]
+        for path,body in (("snooze",dict(minutes=5)),("toggle",{})):
+            self.assertEqual(list(self.c.call("POST","notification-rules/1/"+path,body,scoped=True)),rule_keys)
+        self.assertEqual(list(mail),["id","projectId","name","channelType","config","enabled","createdBy","createdAt","updatedAt"])
 
 
 if __name__=="__main__":

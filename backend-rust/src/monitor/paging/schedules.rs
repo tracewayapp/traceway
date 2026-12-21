@@ -1,5 +1,6 @@
 use super::*;
 use chrono::Duration;
+use std::collections::BTreeMap;
 fn schedule(r: &Row) -> rusqlite::Result<Value> {
     Ok(
         json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"teamId":r.get::<_,i64>("team_id")?,
@@ -13,13 +14,15 @@ fn overrides(db: &Connection, key: i64) -> Result<Vec<Value>> {
         "createdBy":r.get::<_,Option<i64>>(4)?,"createdAt":display_date(r.get(5)?)
     })))?.collect::<rusqlite::Result<_>>()?)
 }
-fn users(db: &Connection, org: i64) -> Result {
-    let mut out = json!({});
+fn users(db: &Connection, org: i64) -> Result<BTreeMap<i64, Value>> {
+    let mut out = BTreeMap::new();
     let mut stmt=db.prepare("SELECT u.id,u.name,u.email FROM organization_users m JOIN users u ON u.id=m.user_id WHERE m.organization_id=?")?;
     let mut rows = stmt.query([org])?;
     while let Some(r) = rows.next()? {
-        out[r.get::<_, i64>(0)?.to_string()] =
-            json!({"name":r.get::<_,String>(1)?,"email":r.get::<_,String>(2)?})
+        out.insert(
+            r.get::<_, i64>(0)?,
+            json!({"name":r.get::<_,String>(1)?,"email":r.get::<_,String>(2)?}),
+        );
     }
     Ok(out)
 }
@@ -51,7 +54,7 @@ pub fn overview(db: &Connection, team: &Value, project: bool) -> Result {
     let org = number(team, "organizationId");
     let names = users(db, org)?;
     let mut schedules = vec![];
-    let mut oncall = std::collections::BTreeMap::new();
+    let mut oncall = vec![];
     let rows = db
         .prepare(
             "SELECT * FROM oncall_schedules WHERE organization_id=? AND team_id=? ORDER BY name",
@@ -59,6 +62,10 @@ pub fn overview(db: &Connection, team: &Value, project: bool) -> Result {
         .query_map([org, number(team, "id")], schedule)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let at = Utc::now();
+    let describe = |uid: i64| {
+        let p = names.get(&uid)?;
+        Some(json!({"userId":uid,"name":p["name"],"email":p["email"]}))
+    };
     for s in rows {
         let (_, shifts) = rotation::resolve(
             &s,
@@ -66,35 +73,28 @@ pub fn overview(db: &Connection, team: &Value, project: bool) -> Result {
             at,
             at + Duration::days(35),
         )?;
-        let mut v = json!({"name":s["name"],"id":s["id"]});
-        let describe = |uid: i64| {
-            let mut p = names[uid.to_string()].clone();
-            p["userId"] = json!(uid);
-            p
-        };
         let current = shifts.first().filter(|h| h.start == at);
-        if let Some(h) = current {
-            oncall.insert(h.user_id, describe(h.user_id));
+        let user = current.and_then(|h| describe(h.user_id));
+        if project {
+            if let Some(user) = user
+                && !oncall.contains(&user)
+            {
+                oncall.push(user);
+            }
+            schedules.push(json!({"id":s["id"],"name":s["name"]}));
+            continue;
         }
-        if !project {
-            let next = shifts.iter().find(|h| h.start > at);
-            v["oncall"] = json!(
-                current
-                    .map(|h| describe(h.user_id))
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            );
-            v["until"] = json!(current.map(|h| h.end));
-            v["nextUp"] = json!(next.map(|h| describe(h.user_id)));
-            v["nextAt"] = json!(next.map(|h| h.start));
-        }
-        schedules.push(v)
+        let next = shifts
+            .iter()
+            .find(|h| h.start > at)
+            .and_then(|h| Some((describe(h.user_id)?, h.start)));
+        schedules.push(json!({"id":s["id"],"name":s["name"],"oncall":user.into_iter().collect::<Vec<_>>(),
+            "until":current.map(|h| h.end),"nextUp":next.as_ref().map(|n| &n.0),"nextAt":next.as_ref().map(|n| n.1)}));
     }
-    let mut result = json!({"team":team,"schedules":schedules});
     if project {
-        result["oncall"] = json!(oncall.into_values().collect::<Vec<_>>())
+        return Ok(json!({"team":team,"schedules":schedules,"oncall":oncall}));
     }
-    Ok(result)
+    Ok(json!({"team":team,"schedules":schedules}))
 }
 pub fn handle(
     db: &Connection,
@@ -131,7 +131,7 @@ pub fn handle(
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({"schedules":rows}))
         }
-        ("GET", None) => Ok(json!({"schedule":s,"overrides":overrides(db,key)?})),
+        ("GET", None) => Ok(json!({"overrides":overrides(db,key)?,"schedule":s})),
         ("GET", Some("timeline")) => {
             let from = date(get(&c.query, "from"))?;
             let to = date(get(&c.query, "to"))?;
@@ -139,8 +139,22 @@ pub fn handle(
                 return Err(err(400, "The timeline range can span at most 62 days"));
             }
             let (layers, shifts) = rotation::resolve(&s, &overrides(db, key)?, from, to)?;
+            let members = users(db, org)?;
+            let ids = layers
+                .iter()
+                .flat_map(|l| l["shifts"].as_array().into_iter().flatten())
+                .map(|h| number(h, "userId"))
+                .chain(shifts.iter().map(|h| h.user_id));
+            let named = ids
+                .map(|u| {
+                    (
+                        u.to_string(),
+                        members.get(&u).cloned().unwrap_or(Value::Null),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
             Ok(
-                json!({"from":from,"to":to,"schedule":{"id":key,"name":s["name"],"teamId":s["teamId"],"timezone":s["timezone"]},"layers":layers,"final":shifts,"users":users(db,org)?}),
+                json!({"final":shifts,"from":from,"layers":layers,"schedule":{"id":key,"name":s["name"],"teamId":s["teamId"],"timezone":s["timezone"]},"to":to,"users":named}),
             )
         }
         ("POST", Some("overrides")) => {

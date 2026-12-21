@@ -51,7 +51,7 @@ fn captures(db: &Connection, p: &str) -> Result<Vec<Value>> {
         let delivered=stamp(8)?;let applied=stamp(9)?;let received=stamp(10)?;
         let active=cancelled.is_none()&&date(&expires).is_ok_and(|t|t>Utc::now());
         let status=if cancelled.is_some(){"Cancelled"}else if !active{if received.is_some(){"Completed"}else{"Expired · no data received"}}else if received.is_some(){"Collecting"}else if applied.is_some(){"Applied · awaiting data"}else if delivered.is_some(){"Delivered · awaiting acknowledgement"}else{"Waiting for client"};
-        Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?,"projectId":p,"conditions":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"actions":r.get::<_, crate::go_json::Column>(3).map(|c| c.0)?,"expiresAt":expires,"cancelledAt":cancelled,"createdBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"active":active,"status":status,"deliveredAt":delivered,"appliedAt":applied,"receivedAt":received}))
+        Ok(json!({"deliveredAt":delivered,"appliedAt":applied,"receivedAt":received,"id":r.get::<_,String>(0)?,"projectId":p,"label":r.get::<_,String>(1)?,"conditions":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"actions":r.get::<_, crate::go_json::Column>(3).map(|c| c.0)?,"expiresAt":expires,"cancelledAt":cancelled,"createdBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"active":active,"status":status}))
     })?.collect::<rusqlite::Result<_>>()?)
 }
 fn evaluate(db: &Connection, p: &str, attrs: &Query, uid: &Uuid) -> Result {
@@ -82,9 +82,11 @@ fn evaluate(db: &Connection, p: &str, attrs: &Query, uid: &Uuid) -> Result {
     if !ids.is_empty() {
         settings["captures"] = json!(overlays)
     }
-    let hash = auth::hash(&policy::render("settings", &settings));
+    let body = policy::render("settings", &settings);
+    let hash = auth::hash(&body);
+    let settings: Value = crate::go_json::from_str(&body).map_err(internal)?;
     Ok(
-        json!({"settings":settings,"matchedRules":matched,"matchedCaptures":ids,"configHash":hash,"heartbeatIntervalSeconds":if ids.is_empty(){heartbeat()}else{60}}),
+        json!({"configHash":hash,"heartbeatIntervalSeconds":if ids.is_empty(){heartbeat()}else{60},"matchedCaptures":ids,"matchedRules":matched,"settings":settings}),
     )
 }
 #[derive(Deserialize, Default)]

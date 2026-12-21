@@ -187,7 +187,22 @@ pub fn validate(input: &Value, base: &Path) -> Result<Value, String> {
                 v["deployment"][k] = json!(s)
             }
         }
-        canonical.push(v);
+        canonical.push(Value::Object(
+            [
+                "name",
+                "framework",
+                "envFile",
+                "envVar",
+                "envFormat",
+                "urlEnvVar",
+                "uploadTokenEnvFile",
+                "uploadTokenEnvVar",
+                "deployment",
+            ]
+            .into_iter()
+            .filter_map(|k| Some((k.to_string(), v.get(k)?.clone())))
+            .collect(),
+        ));
     }
     Ok(json!({"projects":canonical}))
 }

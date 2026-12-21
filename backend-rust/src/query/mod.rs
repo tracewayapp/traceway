@@ -6,7 +6,7 @@ mod binary;
 mod engine;
 mod loki;
 mod modifiers;
-mod params;
+pub(crate) mod params;
 mod pretty;
 mod promql;
 mod trace;

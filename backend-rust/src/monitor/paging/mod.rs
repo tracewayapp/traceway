@@ -479,7 +479,7 @@ fn policies(db: &Connection, c: &Call, path: &[&str], org: i64, user: i64, body:
 }
 
 fn list_teams(db: &Connection, org: i64) -> Result<Vec<Value>> {
-    let mut teams=db.prepare("SELECT id,name,description,created_at,updated_at,(SELECT count(*) FROM oncall_schedules s WHERE s.team_id=t.id) FROM teams t WHERE organization_id=? ORDER BY name")?.query_map([org],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":org,"name":r.get::<_,String>(1)?,"description":r.get::<_,String>(2)?,"createdAt":display_date(r.get(3)?),"updatedAt":display_date(r.get(4)?),"scheduleCount":r.get::<_,i64>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut teams=db.prepare("SELECT id,name,description,created_at,updated_at,(SELECT count(*) FROM oncall_schedules s WHERE s.team_id=t.id) FROM teams t WHERE organization_id=? ORDER BY name")?.query_map([org],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":org,"name":r.get::<_,String>(1)?,"description":r.get::<_,String>(2)?,"createdAt":display_date(r.get(3)?),"updatedAt":display_date(r.get(4)?),"memberCount":0,"projectCount":0,"scheduleCount":r.get::<_,i64>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for team in &mut teams {
         let key = number(team, "id");
         let members=db.prepare("SELECT u.id,m.position,u.name,u.email FROM team_members m JOIN users u ON u.id=m.user_id WHERE m.team_id=? ORDER BY m.position")?.query_map([key],|r|Ok(json!({"teamId":key,"userId":r.get::<_,i64>(0)?,"position":r.get::<_,i64>(1)?,"name":r.get::<_,String>(2)?,"email":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -512,7 +512,7 @@ fn current(db: &Connection, org: i64, project: Option<&account::Project>) -> Res
     if project.is_some() {
         Ok(list
             .pop()
-            .unwrap_or(json!({"team":null,"schedules":[],"oncall":[]})))
+            .unwrap_or(json!({"oncall":[],"schedules":[],"team":null})))
     } else {
         Ok(json!({"teams":list}))
     }

@@ -53,6 +53,24 @@ fn text(v: &Value) -> String {
     }
 }
 
+// fmt's %v of a value Go decoded into `any`.
+fn go_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "<nil>".into(),
+        Value::Number(n) if n.is_f64() => {
+            let f = n.as_f64().unwrap_or_default();
+            let e = f.abs().log10().floor();
+            if f != 0. && (e < -4. || e >= 21.) {
+                super::goyaml::go_float_text(f)
+            } else {
+                f.to_string()
+            }
+        }
+        _ => v.to_string(),
+    }
+}
+
 fn log_body(row: &Value) -> String {
     let body = row["body"].as_str().unwrap_or_default();
     if !body.trim().is_empty() {
@@ -340,10 +358,57 @@ pub(super) fn print<const WRITE: bool>(cmd: &Cmd, result: &Value) {
         } => {
             return println!(
                 "{}\nName {}, expires {}. It is shown only once.",
-                cell(result, "token"),
-                cell(result, "name"),
+                go_text(&result["token"]),
+                go_text(&result["name"]),
                 result["expiresAt"].as_str().unwrap_or("never")
             );
+        }
+        Cmd::Operation(op) if op.table_message().is_some() => {
+            return println!("{}", op.table_message().unwrap_or_default());
+        }
+        Cmd::PostMortems {
+            action: documents::PostMortems::Create(_),
+        } => return println!("Created the post-mortem."),
+        Cmd::PostMortems {
+            action: documents::PostMortems::Update { id, .. },
+        } => {
+            return println!(
+                "Updated post-mortem {}.",
+                id.trim().parse::<i64>().unwrap_or_default()
+            );
+        }
+        Cmd::Dashboards {
+            action: documents::Dashboards::Import { .. },
+        } => return println!("Imported dashboards."),
+        Cmd::Dashboards {
+            action: documents::Dashboards::Embed { .. },
+        } => {
+            return println!(
+                "{}\nExpires at {}",
+                go_text(&result["url"]),
+                go_text(&result["expiresAt"])
+            );
+        }
+        Cmd::Opamp {
+            action:
+                sdk::Command::Rules {
+                    action: sdk::Rules::Create { .. } | sdk::Rules::Update { .. },
+                },
+        } => return println!("Saved the OpAMP rule."),
+        Cmd::Exceptions {
+            action: ExceptionCmd::Archive { hashes } | ExceptionCmd::Unarchive { hashes },
+        } => {
+            let verb = if matches!(
+                cmd,
+                Cmd::Exceptions {
+                    action: ExceptionCmd::Archive { .. }
+                }
+            ) {
+                "archive"
+            } else {
+                "unarchive"
+            };
+            return println!("{verb}d {} exception group(s).", hashes.len());
         }
         _ => {
             if let Some(message) = result["message"].as_str() {

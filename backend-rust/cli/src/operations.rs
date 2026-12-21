@@ -779,6 +779,32 @@ fn summary(op: &Operation, id: i64, org: &str, minutes: i64, body: Option<&Value
 }
 
 impl Invocation {
+    /// What Go's write CLI prints for a change in table mode: the message of the result it would have built.
+    pub(super) fn table_message(&self) -> Option<String> {
+        let op = operations()
+            .into_iter()
+            .find(|op| op.resource == self.resource && op.action == self.action)?;
+        if !op.write {
+            return None;
+        }
+        let id = self.value("id");
+        let minutes = self
+            .matches
+            .try_get_one::<i64>("minutes")
+            .ok()
+            .flatten()
+            .copied()
+            .unwrap_or_default();
+        Some(match (op.resource, op.action) {
+            ("alerts", "enable" | "disable") => format!("Alert rule {id} is {}d.", op.action),
+            ("alerts", "snooze") if minutes == 0 => {
+                format!("Cleared the snooze on alert rule {id}.")
+            }
+            ("alerts", "snooze") => format!("Snoozed alert rule {id} for {minutes} minutes."),
+            ("monitors", "run") => format!("Queued a run of monitor {id}."),
+            (resource, action) => format!("Completed {resource} {action}."),
+        })
+    }
     pub(super) fn is_list(&self, resource: &str) -> bool {
         self.resource == resource && self.action == "list"
     }

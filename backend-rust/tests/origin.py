@@ -78,9 +78,11 @@ class Origin(unittest.TestCase):
             res=json.loads(self.request("GET","/.well-known/oauth-protected-resource"+suffix)[1])
             self.assertEqual(res["resource"],url+suffix)
             self.assertEqual(res["authorization_servers"],[url])
+            self.assertEqual(list(res),["authorization_servers","resource","scopes_supported"])
         res=json.loads(self.request("GET","/.well-known/oauth-authorization-server")[1])
         self.assertEqual(res["issuer"],url)
         self.assertEqual(res["token_endpoint"],url+"/api/auth/token")
+        self.assertEqual(list(res),sorted(res))
 
     def test_mcp_aliases(self):
         self.c.register()

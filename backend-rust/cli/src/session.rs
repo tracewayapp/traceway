@@ -293,6 +293,48 @@ fn legacy(
     save(config_path, &clean).map_err(|e| format!("saving migrated config: {}", e.message))?;
     Ok(clean)
 }
+// The state and config files in the field order of Go's State/ProfileState and Config/Profile structs, profiles
+// sorted by name; keys Go does not know keep their place after them.
+fn go_file(data: &Value) -> Value {
+    fn order(value: &Value, keys: &[&str]) -> Value {
+        let Some(map) = value.as_object() else {
+            return value.clone();
+        };
+        let mut out: serde_json::Map<String, Value> = keys
+            .iter()
+            .filter_map(|k| Some((k.to_string(), map.get(*k)?.clone())))
+            .collect();
+        for (k, v) in map {
+            if !out.contains_key(k) {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        Value::Object(out)
+    }
+    let profile: &[&str] = if data.get("current_profile").is_some() {
+        &[
+            "jwt",
+            "refresh_token",
+            "token_expires_at",
+            "credential_kind",
+            "current_project_id",
+        ]
+    } else {
+        &["url", "username", "jwt", "current_project_id"]
+    };
+    let mut out = order(data, &["current_profile", "profiles"]);
+    if let Some(profiles) = data["profiles"].as_object() {
+        let mut names: Vec<_> = profiles.keys().collect();
+        names.sort();
+        out["profiles"] = Value::Object(
+            names
+                .into_iter()
+                .map(|n| (n.clone(), order(&profiles[n], profile)))
+                .collect(),
+        );
+    }
+    out
+}
 fn save(path: &Path, data: &Value) -> Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let failed = |e: std::io::Error| fail(2, "silent", format!("saving {}: {e}", path.display()));
@@ -302,7 +344,7 @@ fn save(path: &Path, data: &Value) -> Result<()> {
         .create(dir)
         .map_err(failed)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(failed)?;
-    serde_json::to_writer_pretty(&mut tmp, data).map_err(|e| failed(e.into()))?;
+    serde_json::to_writer_pretty(&mut tmp, &go_file(data)).map_err(|e| failed(e.into()))?;
     tmp.as_file().sync_all().map_err(failed)?;
     tmp.persist(path).map_err(|e| failed(e.error))?;
     Ok(())
@@ -694,19 +736,16 @@ impl Session {
         self.config["profiles"]
             .as_object_mut()
             .unwrap()
-            .remove(&self.name);
+            .shift_remove(&self.name);
         self.state["profiles"]
             .as_object_mut()
             .unwrap()
-            .remove(&self.name);
+            .shift_remove(&self.name);
         if self.state["current_profile"] == self.name {
+            let first = |v: &Value| v.as_object().and_then(|m| m.keys().min().cloned());
             self.state["current_profile"] = json!(
-                self.config["profiles"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .next()
-                    .cloned()
+                first(&self.config["profiles"])
+                    .or_else(|| first(&self.state["profiles"]))
                     .unwrap_or_default()
             )
         }
@@ -724,13 +763,21 @@ impl Session {
             return Ok(json!(format!("Now using profile {id:?}")));
         }
         let current = self.state["current_profile"].as_str().unwrap_or_default();
-        let rows = self.config["profiles"]
+        let mut names = self.config["profiles"]
             .as_object()
-            .unwrap()
-            .iter()
-            .map(|(name, v)| {
+            .into_iter()
+            .chain(self.state["profiles"].as_object())
+            .flat_map(|m| m.keys())
+            .collect::<Vec<_>>();
+        names.sort();
+        names.dedup();
+        let rows = names
+            .into_iter()
+            .map(|name| {
+                let v = &self.config["profiles"][name];
                 json!({
-                    "name":name,"url":v["url"],"username":v["username"],"current":name==current
+                    "name":name,"url":v["url"].as_str().unwrap_or_default(),
+                    "username":v["username"].as_str().unwrap_or_default(),"current":name==current
                 })
             })
             .collect::<Vec<_>>();

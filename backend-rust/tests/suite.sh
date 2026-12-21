@@ -41,6 +41,7 @@ GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/mcp_reads.py
 GO_CLI="$reference/traceway" CLI="$release/traceway" python3 tests/cli_tables.py
 GO_CLI="$reference/traceway" GO_WRITE="$reference/traceway-write" CLI="$release/traceway" WRITE_CLI="$release/traceway-write" python3 tests/cli_errors.py
+GO_WRITE="$reference/traceway-write" WRITE_CLI="$release/traceway-write" python3 tests/cli_write_text.py
 python3 tests/paging.py
 python3 tests/slo.py
 python3 tests/parity_dash.py
@@ -52,6 +53,7 @@ python3 tests/origin.py
 python3 tests/self_monitor.py
 python3 tests/request_limits.py
 REFERENCE="$reference/server" python3 tests/robustness.py
+python3 tests/http1.py
 python3 tests/rate_limits.py
 python3 tests/gates.py
 python3 tests/middleware.py

@@ -113,6 +113,7 @@ class Sso(unittest.TestCase):
         self.assertEqual(org['timezone'],'UTC')
         self.assertEqual(org['role'],'owner')
         self.assertEqual(org['name'],'Lab')
+        self.assertEqual(list(org),['id','name','role','timezone'])
 
 
     def test_odd_authorization_endpoint(self):

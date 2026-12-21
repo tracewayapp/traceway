@@ -88,67 +88,6 @@ pub fn ios(project: &str, file: &str, data: &[u8]) -> Result<()> {
     }
     Ok(())
 }
-/// What dart.ReadBuildID says about a file it cannot read: debug/elf's and debug/dwarf's words
-/// for the mistakes an upload makes.
-fn elf_problem(data: &[u8]) -> Option<String> {
-    let name = |n: u8, names: &[&str]| match names.get(n as usize) {
-        Some(s) => s.to_string(),
-        None => format!(
-            "{}+{}",
-            names[names.len() - 1],
-            n as usize + 1 - names.len()
-        ),
-    };
-    let ident = |msg: &str, v: String| {
-        Some(format!(
-            "not an ELF file: {msg} '{v}' in record at byte 0x0"
-        ))
-    };
-    if data.len() < 16 {
-        return ident("cannot read ELF identifier", "EOF".into());
-    }
-    if !data.starts_with(b"\x7fELF") {
-        return ident(
-            "bad magic number",
-            format!("[{} {} {} {}]", data[0], data[1], data[2], data[3]),
-        );
-    }
-    if !matches!(data[4], 1 | 2) {
-        return ident(
-            "unknown ELF class",
-            name(data[4], &["ELFCLASSNONE", "ELFCLASS32", "ELFCLASS64"]),
-        );
-    }
-    if !matches!(data[5], 1 | 2) {
-        return ident(
-            "unknown ELF data encoding",
-            name(data[5], &["ELFDATANONE", "ELFDATA2LSB", "ELFDATA2MSB"]),
-        );
-    }
-    if data[6] != 1 {
-        return ident(
-            "unknown ELF version",
-            name(data[6], &["EV_NONE", "EV_CURRENT"]),
-        );
-    }
-    let Ok(obj) = object::File::parse(data) else {
-        return Some("not an ELF file: EOF".into());
-    };
-    let info = [".debug_info", ".zdebug_info"]
-        .iter()
-        .find_map(|n| obj.section_by_name(n))
-        .and_then(|s| s.uncompressed_data().ok())
-        .map_or(0, |d| d.len());
-    if info < 6 {
-        return Some(format!(
-            "reading DWARF: decoding dwarf section info at offset {info:#x}: too short"
-        ));
-    }
-    if obj.symbol_table().is_none() {
-        return Some("reading symbols: no symbol section".into());
-    }
-    None
-}
 impl Upload {
     pub fn dart(&self, project: &str, file: &str, data: &[u8]) -> Result<()> {
         let token = if self.arch.is_empty() {
@@ -165,13 +104,11 @@ impl Upload {
             ));
         }
         let arch=architecture(token).ok_or_else(||err(400,&format!("invalid arch {token:?} for {file}; expected an architecture token like arm64, x64, arm, or ia32")))?;
-        let bad = |e: &str| validation(&format!("{file} is not a valid Dart symbols file: {e}"));
-        if let Some(problem) = elf_problem(data) {
-            return Err(bad(&problem));
-        }
-        let obj = object::File::parse(data).map_err(|_| bad("not an ELF file: EOF"))?;
+        let note = super::elf::read_build_id(data)
+            .map_err(|e| validation(&format!("{file} is not a valid Dart symbols file: {e}")))?;
         let mut id = normalize(&self.debug_id);
-        if let Some(note) = obj.build_id().ok().flatten().map(hex::encode) {
+        let note = normalize(&note);
+        if !note.is_empty() {
             if !id.is_empty() && id != note {
                 return Err(validation(&format!(
                     "debug_id {id} does not match the build-id note {note} in {file}"

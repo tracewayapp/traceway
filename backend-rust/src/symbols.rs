@@ -1,5 +1,7 @@
 use super::*;
 pub mod dwarf;
+mod dwarf_check;
+mod elf;
 mod form;
 mod jsstack;
 mod macho;
@@ -171,13 +173,15 @@ async fn read_upload(body: axum::body::Body) -> (Vec<u8>, Option<Cut>) {
     let stop = start + Duration::from_secs(1800);
     let mut buffer = vec![];
     loop {
-        let next = tokio::time::timeout_at(
-            (tokio::time::Instant::now() + Duration::from_secs(30)).min(stop),
-            frames.next(),
-        );
-        let data = match next.await {
+        let deadline = (tokio::time::Instant::now() + Duration::from_secs(30)).min(stop);
+        http1::set_read_deadline(Some(deadline));
+        let data = match tokio::time::timeout_at(deadline, frames.next()).await {
             Err(_) => return (buffer, Some(Cut::Slow)),
-            Ok(None) => return (buffer, None),
+            Ok(None) => {
+                http1::set_read_deadline(None);
+                return (buffer, None);
+            }
+            Ok(Some(Err(e))) if http1::timed_out(&e) => return (buffer, Some(Cut::Slow)),
             Ok(Some(Err(_))) => return (buffer, Some(Cut::Broken)),
             Ok(Some(Ok(data))) => data,
         };
@@ -197,7 +201,7 @@ async fn read_upload(body: axum::body::Body) -> (Vec<u8>, Option<Cut>) {
 }
 pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Response> {
     if token.is_empty() {
-        return Ok(reject_unread(err(401, "")));
+        return Err(err(401, ""));
     }
     let lookup = app.clone();
     let project = match crate::blocking(move || -> Result<String> {
@@ -214,11 +218,11 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     .await?
     {
         Ok(project) => project,
-        Err(error) => return Ok(reject_unread(error)),
+        Err(error) => return Err(error),
     };
     let permit = match app.upload_gate.acquire().await {
         Ok(permit) => permit,
-        Err(error) => return Ok(reject_unread(error)),
+        Err(error) => return Err(error),
     };
     let native = req.uri().path() == "/api/symbols/upload";
     let (parts, body) = req.into_parts();
@@ -236,7 +240,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         .parse::<u64>()
         .is_ok_and(|n| n > UPLOAD_LIMIT as u64)
     {
-        return Ok(reject_unread(total()));
+        return Err(total());
     }
     let (body, cut) = read_upload(body).await;
     let form = match (form::parse(&content_type, &body), cut) {
@@ -248,7 +252,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         (Err(form::Fail::Invalid), _) | (Err(form::Fail::Short), None) => {
             return Err(err(400, "Failed to parse multipart form"));
         }
-        (_, Some(Cut::Overflow)) => return Ok(reject_unread(total())),
+        (_, Some(Cut::Overflow)) => return Err(total()),
         (_, Some(Cut::Slow)) => return Err(err(408, "Request body arrived too slowly")),
         (_, Some(Cut::Broken)) => return Err(err(400, "Failed to parse multipart form")),
         (Ok(form), None) => form,

@@ -60,7 +60,7 @@ fn metadata(app: &App, path: &str) -> Result<Response> {
         }
         _ => return Err(err(404, "")),
     };
-    Ok(Json(value).into_response())
+    Ok(Json(crate::go_json::sorted(value)).into_response())
 }
 
 fn plain(status: u16, text: &str) -> Result<Response> {

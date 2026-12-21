@@ -2,6 +2,8 @@ mod args;
 mod documents;
 mod gojson;
 mod gotime;
+mod gotypes;
+mod goyaml;
 mod issues;
 pub mod mcp;
 mod operations;
@@ -152,8 +154,58 @@ fn post_mortem(doc: &Value) -> Result<()> {
 }
 fn select(row: &mut Value, fields: &[&str]) {
     if let Some(obj) = row.as_object_mut() {
-        obj.retain(|key, _| fields.contains(&key.as_str()))
+        let mut old = std::mem::take(obj);
+        for field in fields {
+            if let Some((key, value)) = old.shift_remove_entry(*field) {
+                obj.insert(key, value);
+            }
+        }
     }
+}
+// Go prints a typed command's answer through its client struct, and everything else (raw answers, maps it
+// builds) after decoding it into `any`, so with every object's keys sorted.
+fn go_shape(cmd: &Cmd, result: Value) -> Value {
+    use gotypes::*;
+    let t = match cmd {
+        Cmd::Version
+        | Cmd::Login(_)
+        | Cmd::Logout
+        | Cmd::Profiles { .. }
+        | Cmd::Projects {
+            action: Choose::Use { .. },
+        } => return result,
+        Cmd::Logs { .. } if result.get("status").is_some() => return result,
+        Cmd::Projects {
+            action: Choose::List,
+        } => &PROJECTS,
+        Cmd::Exceptions { action } => match action {
+            ExceptionCmd::List { .. } => &EXCEPTIONS,
+            ExceptionCmd::Show { .. } => &EXCEPTION,
+            ExceptionCmd::Occurrence { .. } => &OCCURRENCE_DETAIL,
+            _ => return sorted_all(result),
+        },
+        Cmd::Logs { .. } => &LOGS,
+        Cmd::Metrics {
+            action: MetricCmd::Query(_),
+        } => &METRICS,
+        Cmd::Endpoints { action } => match action {
+            EndpointCmd::List { .. } => &ENDPOINTS,
+            EndpointCmd::Requests { .. } => &REQUESTS,
+            EndpointCmd::Chart { .. } => &CHART,
+            EndpointCmd::Slow { .. } => &SLOW,
+            EndpointCmd::Show { .. } => &ENDPOINT_DETAIL,
+            _ => return sorted_all(result),
+        },
+        Cmd::Sessions { action } => match action {
+            SessionCmd::List(_) => &SESSIONS,
+            SessionCmd::Show { .. } => &SESSION_DETAIL,
+        },
+        Cmd::Tasks { .. } => &TASK_DETAIL,
+        Cmd::AiTraces { .. } => &AI_DETAIL,
+        Cmd::Traces { .. } => &TRACE,
+        _ => return sorted_all(result),
+    };
+    shape(result, t)
 }
 fn confirm(args: &Args, summary: &[String]) -> Result<()> {
     use std::io::{BufRead, Write};
@@ -450,6 +502,9 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                             &format!("pages/{id}/acknowledge"),
                             &project,
                             Some(json!({})),
+                        )?;
+                        Ok(
+                            json!({"action":"acknowledge","id":id,"message":format!("Acknowledged page {id}.")}),
                         )
                     }
                     PageCmd::Resolve { id, archive_issue } if WRITE => {
@@ -466,6 +521,9 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                             &format!("pages/{id}/resolve"),
                             &project,
                             Some(json!({"archiveIssue":archive_issue})),
+                        )?;
+                        Ok(
+                            json!({"action":"resolve","id":id,"archivedIssue":archive_issue,"message":format!("Resolved page {id}.")}),
                         )
                     }
                     _ => Err(usage("This command needs traceway-write")),
@@ -671,6 +729,9 @@ fn render<const WRITE: bool>(mut result: Value, args: &Args) {
         } else {
             "json"
         });
+    if result.is_object() || result.is_array() {
+        result = go_shape(&args.cmd, result);
+    }
     let fields = args
         .fields
         .split(',')
@@ -690,9 +751,10 @@ fn render<const WRITE: bool>(mut result: Value, args: &Args) {
         } else {
             select(&mut result, &fields);
         }
+        result = gotypes::sorted_all(result);
     }
     match mode {
-        "yaml" => print!("{}", serde_yaml::to_string(&result).unwrap()),
+        "yaml" => print!("{}", goyaml::to_string(&gotypes::yaml_sorted(result))),
         "table" if result["data"]["resultType"] == "streams" => {
             let mut lines = vec![];
             for group in result["data"]["result"].as_array().into_iter().flatten() {
@@ -722,7 +784,7 @@ fn render<const WRITE: bool>(mut result: Value, args: &Args) {
             }
         }
         "table" => tables::print::<WRITE>(&args.cmd, &result),
-        _ => println!("{result}"),
+        _ => println!("{}", mcp::marshal(&result)),
     }
 }
 fn read_only(action: &'static str) -> clap::Command {

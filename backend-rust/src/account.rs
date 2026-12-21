@@ -55,16 +55,15 @@ pub fn projects(db: &Connection, user: i64, url: &str) -> Result<Vec<Value>> {
         let role=effective(r.get("membership")?,r.get("override_role")?);
         let text=|col:&str|r.get::<_,String>(col);
         let list=|col:&str|r.get::<_, crate::go_json::Column>(col).map(|c| c.0);
-        let mut row=json!({"id":text("id")?,"name":text("name")?,"framework":text("framework")?,
-            "organizationId":r.get::<_,i64>("organization_id")?,"role":role,"backendUrl":url,
-            "createdAt":display_date(text("created_at")?),"token":"read-only-hidden-token",
-            "dropHealthyHealthchecks":r.get::<_,bool>("drop_healthy_healthchecks")?,
-            "healthcheckPaths":list("healthcheck_paths")?,"profileLabelAllowlist":list("profile_label_allowlist")?,
-            "aiFlaggedTerms":list("ai_flagged_terms")?,"aiFlaggedLanguages":list("ai_flagged_languages")?});
-        if role!="readonly"{
-            row["token"]=json!(text("token")?);
-            if let Some(t)=r.get::<_,Option<String>>("source_map_token")?{row["sourceMapToken"]=json!(t)}
-        }
+        let readonly=role=="readonly";
+        let mut row=json!({"id":text("id")?,"name":text("name")?,
+            "token":if readonly{"read-only-hidden-token".into()}else{text("token")?},"framework":text("framework")?,
+            "organizationId":r.get::<_,i64>("organization_id")?,"createdAt":display_date(text("created_at")?)});
+        if !readonly && let Some(t)=r.get::<_,Option<String>>("source_map_token")?{row["sourceMapToken"]=json!(t)}
+        for (key,value) in [("dropHealthyHealthchecks",json!(r.get::<_,bool>("drop_healthy_healthchecks")?)),
+            ("healthcheckPaths",list("healthcheck_paths")?),("profileLabelAllowlist",list("profile_label_allowlist")?),
+            ("aiFlaggedTerms",list("ai_flagged_terms")?),("aiFlaggedLanguages",list("ai_flagged_languages")?),
+            ("backendUrl",json!(url)),("role",json!(role))]{row[key]=value}
         Ok(row)
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -74,9 +73,9 @@ pub fn bundle(db: &Connection, user: i64, url: &str) -> Result {
         "id":user,"email":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"createdAt":display_date(r.get(2)?)
     }))).optional()?.ok_or(err(401,""))?;
     let orgs=db.prepare("SELECT o.id,o.name,o.timezone,m.role FROM organizations o JOIN organization_users m ON m.organization_id=o.id WHERE m.user_id=? ORDER BY o.id")?.query_map([user],|r|Ok(json!({
-        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"timezone":r.get::<_,String>(2)?,"role":r.get::<_,String>(3)?
+        "id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"role":r.get::<_,String>(3)?,"timezone":r.get::<_,String>(2)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"user":account,"projects":projects(db,user,url)?,"organizations":orgs,"token":""}))
+    Ok(json!({"token":"","user":account,"projects":projects(db,user,url)?,"organizations":orgs}))
 }
 pub fn insert_project(
     db: &Connection,
@@ -158,9 +157,9 @@ pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
 #[serde(default, rename_all = "camelCase")]
 struct Viewer {
     layout: String,
-    parent_box: bool,
     self_time: bool,
     breakdown: bool,
+    parent_box: bool,
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]

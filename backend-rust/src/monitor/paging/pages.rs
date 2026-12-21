@@ -23,22 +23,22 @@ pub(super) fn page(r: &Row) -> rusqlite::Result<Value> {
         json!({"id":n("id")?,"organizationId":n("organization_id")?,"projectId":s("project_id")?,"policyId":num("policy_id")?,"policySnapshot":r.get::<_, crate::go_json::Column>("policy_snapshot").map(|c| c.0)?,
         "ruleId":num("rule_id")?,"ruleName":s("rule_name")?,"ruleType":kind,"subject":s("subject")?,"body":s("body")?,"url":s("url")?,"severity":s("severity")?,"urgency":s("urgency")?,"status":s("status")?,
         "eventCount":n("event_count")?,"lastEventAt":time("last_event_at")?,"escalationLevel":n("escalation_level")?,"repeatIteration":n("repeat_iteration")?,"nextEscalationAt":time("next_escalation_at")?,"lastEscalatedAt":time("last_escalated_at")?,
-        "acknowledgedBy":num("acknowledged_by")?,"acknowledgedAt":time("acknowledged_at")?,"acknowledgedVia":s("acknowledged_via")?,"resolvedBy":num("resolved_by")?,"resolvedAt":time("resolved_at")?,"createdAt":time("created_at")?,"updatedAt":time("updated_at")?,"issueHash":hash(&key,&kind)}),
+        "acknowledgedBy":num("acknowledged_by")?,"acknowledgedVia":s("acknowledged_via")?,"acknowledgedAt":time("acknowledged_at")?,"resolvedBy":num("resolved_by")?,"resolvedAt":time("resolved_at")?,"createdAt":time("created_at")?,"updatedAt":time("updated_at")?,"issueHash":hash(&key,&kind)}),
     )
 }
 fn users(db: &Connection, org: i64) -> Result {
-    let mut names = json!({});
+    let mut names = std::collections::BTreeMap::new();
     let mut stmt=db.prepare("SELECT u.id,u.name FROM users u JOIN organization_users m ON m.user_id=u.id WHERE m.organization_id=?")?;
     let mut rows = stmt.query([org])?;
     while let Some(row) = rows.next()? {
-        names[row.get::<_, i64>(0)?.to_string()] = json!(row.get::<_, String>(1)?)
+        names.insert(row.get::<_, i64>(0)?.to_string(), row.get::<_, String>(1)?);
     }
-    Ok(names)
+    Ok(json!(names))
 }
 fn named(mut p: Value, names: &Value) -> Value {
     for k in ["acknowledgedBy", "resolvedBy"] {
         if let Some(uid) = p[k].as_i64()
-            && let Some(n) = names.get(uid.to_string())
+            && let Some(n) = names.get(uid.to_string()).filter(|n| *n != "")
         {
             p[format!("{k}Name")] = n.clone()
         }
@@ -86,29 +86,18 @@ pub fn ack_link(app: &App, c: &Call, token: &str) -> Result {
     if c.method == "POST" {
         let changed = change(&tx, number(&p, "id"), uid, "link", false)?;
         tx.commit()?;
-        let mut v = json!({"status":"acknowledged"});
-        if changed {
-            v["acknowledgedBy"] = json!(uid)
-        }
-        return Ok(v);
+        return Ok(if changed {
+            json!({"acknowledgedBy":uid,"status":"acknowledged"})
+        } else {
+            json!({"status":"acknowledged"})
+        });
     }
     let names = users(&tx, number(&p, "organizationId"))?;
-    let mut v =
-        json!({"projectName":name,"acknowledgedByName":names[p["acknowledgedBy"].to_string()]});
-    for field in [
-        "subject",
-        "body",
-        "severity",
-        "urgency",
-        "status",
-        "ruleName",
-        "eventCount",
-        "lastEventAt",
-        "createdAt",
-        "acknowledgedAt",
-    ] {
-        v[field] = p[field].clone()
-    }
+    let field = |k: &str| p[k].clone();
+    let v = json!({"subject":field("subject"),"body":field("body"),"severity":field("severity"),
+        "urgency":field("urgency"),"status":field("status"),"ruleName":field("ruleName"),"projectName":name,
+        "eventCount":field("eventCount"),"lastEventAt":field("lastEventAt"),"createdAt":field("createdAt"),
+        "acknowledgedAt":field("acknowledgedAt"),"acknowledgedByName":names[p["acknowledgedBy"].to_string()]});
     Ok(v)
 }
 
@@ -189,15 +178,15 @@ fn list(db: &Connection, org: i64, project: Option<&account::Project>, body: &Bo
             Ok(v)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut result = json!({"data":rows,"pagination":page_request.response(total)});
-    if project.is_none() {
-        result["openPagesCount"] = json!(db.query_row(
-            "SELECT count(*) FROM pages WHERE organization_id=? AND status='open'",
-            [org],
-            |r| r.get::<_, usize>(0)
-        )?)
+    if project.is_some() {
+        return Ok(json!({"data":rows,"pagination":page_request.response(total)}));
     }
-    Ok(result)
+    let open = db.query_row(
+        "SELECT count(*) FROM pages WHERE organization_id=? AND status='open'",
+        [org],
+        |r| r.get::<_, usize>(0),
+    )?;
+    Ok(json!({"data":rows,"openPagesCount":open,"pagination":page_request.response(total)}))
 }
 pub fn handle(
     db: &Connection,
@@ -279,7 +268,7 @@ pub fn handle(
                 "id":r.get::<_,i64>(0)?,"pageId":key,"level":r.get::<_,i64>(1)?,"iteration":r.get::<_,i64>(2)?,"userId":r.get::<_,Option<i64>>(3)?,"targetDesc":r.get::<_,String>(4)?,"methodType":r.get::<_,String>(5)?,"status":r.get::<_,String>(6)?,"errorMsg":r.get::<_,String>(7)?,"scheduledFor":r.get::<_,Option<String>>(8)?.map(display_date),"createdAt":display_date(r.get(9)?),"sentAt":r.get::<_,Option<String>>(10)?.map(display_date)
             })))?.collect::<rusqlite::Result<Vec<_>>>()?;
             return Ok(Ok(
-                json!({"page":named(row,&names),"users":names,"notifications":notifications}),
+                json!({"notifications":notifications,"page":named(row,&names),"users":names}),
             ));
         }
         let h = text(&row, "issueHash");
@@ -325,9 +314,9 @@ pub fn handle(
         tx.commit()?;
     }
     Ok(Ok(match (bulk, resolve) {
-        (true, true) => json!({"resolved":changed,"archivedIssues":hashes.len()}),
+        (true, true) => json!({"archivedIssues":hashes.len(),"resolved":changed}),
         (true, false) => json!({"acknowledged":changed}),
-        (false, true) => json!({"message":"Page resolved","archivedIssue":archive}),
+        (false, true) => json!({"archivedIssue":archive,"message":"Page resolved"}),
         (false, false) => json!({"message":"Page acknowledged"}),
     }))
 }

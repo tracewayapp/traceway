@@ -147,7 +147,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
     let input = if c.body.is_empty() {
         Value::Null
     } else if c.path.starts_with("setup/drafts") {
-        serde_json::from_slice(&c.body).unwrap_or(Value::Null)
+        decode(&c.body).unwrap_or(Value::Null)
     } else {
         parse(&c.body)?
     };

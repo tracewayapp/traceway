@@ -104,63 +104,14 @@ pub fn insert_project(
     Ok(id)
 }
 // Go answers these routes with its binder's own sentence.
-fn bind(body: &[u8], name: &str, fields: &[(&str, &str, &str, bool)]) -> Result {
-    let req: Value = match serde_json::from_slice(body) {
-        Ok(v) => v,
-        Err(_) if body.iter().all(u8::is_ascii_whitespace) => return Err(err(400, "EOF")),
-        Err(e) if e.is_eof() => return Err(err(400, "unexpected EOF")),
-        Err(_) => return Err(invalid()),
-    };
-    let kind = |v: &Value| match v {
-        Value::Bool(_) => "bool".to_string(),
-        Value::Number(n) if n.is_i64() => "number".into(),
-        Value::Number(n) => format!("number {n}"),
-        Value::String(_) => "string".into(),
-        Value::Array(_) => "array".into(),
-        _ => "object".into(),
-    };
-    if !req.is_object() && !req.is_null() {
-        return Err(err(
-            400,
-            &format!(
-                "json: cannot unmarshal {} into Go value of type controllers.{name}",
-                kind(&req).split(' ').next().unwrap_or_default()
-            ),
-        ));
-    }
-    for (key, _, ty, _) in fields {
-        let wrong = match (*ty, &req[*key]) {
-            (_, Value::Null) | ("string", Value::String(_)) | ("bool", Value::Bool(_)) => None,
-            ("int", Value::Number(n)) if n.is_i64() => None,
-            ("[]string", Value::Array(items)) => items
-                .iter()
-                .find(|v| !v.is_string() && !v.is_null())
-                .map(|v| (v, "string")),
-            (ty, v) => Some((v, ty)),
-        };
-        if let Some((v, ty)) = wrong {
-            let kind = kind(v);
-            let kind = if ty == "int" {
-                &kind
-            } else {
-                kind.split(' ').next().unwrap_or_default()
-            };
-            return Err(err(
-                400,
-                &format!(
-                    "json: cannot unmarshal {kind} into Go struct field {name}.{key} of type {ty}"
-                ),
-            ));
-        }
-    }
-    let missing: Vec<String> = fields
+fn bind(body: &[u8], name: &str, fields: gobind::Fields, required: &[&str]) -> Result {
+    let req = gobind::bind(body, name, fields)?;
+    let missing: Vec<String> = required
         .iter()
-        .filter(|f| f.3 && plan::field(&req, f.0).is_empty())
-        .map(|f| {
-            format!(
-                "Key: '{name}.{0}' Error:Field validation for '{0}' failed on the 'required' tag",
-                f.1
-            )
+        .filter(|key| plan::field(&req, key).is_empty())
+        .map(|key| {
+            let field = key[..1].to_uppercase() + &key[1..];
+            format!("Key: '{name}.{field}' Error:Field validation for '{field}' failed on the 'required' tag")
         })
         .collect();
     if missing.is_empty() {
@@ -169,16 +120,22 @@ fn bind(body: &[u8], name: &str, fields: &[(&str, &str, &str, bool)]) -> Result 
         Err(err(400, &missing.join("\n")))
     }
 }
+const CREATE: gobind::Fields = &[
+    ("name", gobind::Go::Text),
+    ("framework", gobind::Go::Text),
+    ("organizationId", gobind::Go::Int),
+];
+const UPDATE: gobind::Fields = &[
+    ("name", gobind::Go::Text),
+    ("framework", gobind::Go::Text),
+    ("dropHealthyHealthchecks", gobind::Go::Flag),
+    ("healthcheckPaths", gobind::Go::Texts),
+    ("profileLabelAllowlist", gobind::Go::Texts),
+    ("aiFlaggedTerms", gobind::Go::Texts),
+    ("aiFlaggedLanguages", gobind::Go::Texts),
+];
 pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
-    let req = bind(
-        &c.body,
-        "CreateProjectRequest",
-        &[
-            ("name", "Name", "string", false),
-            ("framework", "Framework", "string", true),
-            ("organizationId", "OrganizationId", "int", false),
-        ],
-    )?;
+    let req = bind(&c.body, "CreateProjectRequest", CREATE, &["framework"])?;
     let (name, framework) = (plan::field(&req, "name"), plan::field(&req, "framework"));
     validate_name(name)?;
     let org = req["organizationId"].as_i64().unwrap_or(org);
@@ -397,36 +354,19 @@ pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
     if p.readonly {
         return Err(err(403, "Access denied"));
     }
-    let list = "[]string";
     let req = if c.method == "DELETE" {
         bind(
             &c.body,
             "DeleteProjectRequest",
-            &[("name", "Name", "string", true)],
+            &[("name", gobind::Go::Text)],
+            &["name"],
         )?
     } else {
         bind(
             &c.body,
             "UpdateProjectRequest",
-            &[
-                ("name", "Name", "string", true),
-                ("framework", "Framework", "string", true),
-                (
-                    "dropHealthyHealthchecks",
-                    "DropHealthyHealthchecks",
-                    "bool",
-                    false,
-                ),
-                ("healthcheckPaths", "HealthcheckPaths", list, false),
-                (
-                    "profileLabelAllowlist",
-                    "ProfileLabelAllowlist",
-                    list,
-                    false,
-                ),
-                ("aiFlaggedTerms", "AiFlaggedTerms", list, false),
-                ("aiFlaggedLanguages", "AiFlaggedLanguages", list, false),
-            ],
+            UPDATE,
+            &["name", "framework"],
         )?
     };
     let name = plan::field(&req, "name");

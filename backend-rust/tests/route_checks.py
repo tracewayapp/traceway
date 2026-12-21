@@ -19,7 +19,7 @@ def read(file):
     found = defaultdict(lambda: defaultdict(set))
     for line in file.read_text().splitlines():
         route, status, test, item = json.loads(line)
-        found[route, status][test].add(item.replace("\u00a0", " "))
+        found[route, status][test].add(item.replace("\u00a0", " ").replace("\\u00a0", " "))
     return found
 
 

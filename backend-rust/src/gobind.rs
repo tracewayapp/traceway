@@ -291,21 +291,295 @@ pub fn time(s: &str) -> Checked<DateTime<Utc>> {
         .map(|t| t.and_utc())
         .ok_or_else(|| range("day"))
 }
+/// The character at the start of `rest` as Go's JSON decoder names it: strconv.Quote of the rune
+/// in single quotes, or of the byte when it does not start valid UTF-8.
+fn quote_char(rest: &[u8]) -> String {
+    let len = rest
+        .first()
+        .map_or(1, |&c| match c {
+            0xc0..0xe0 => 2,
+            0xe0..0xf0 => 3,
+            0xf0.. => 4,
+            _ => 1,
+        })
+        .min(rest.len());
+    let inner = match std::str::from_utf8(&rest[..len])
+        .ok()
+        .and_then(|s| s.chars().next())
+    {
+        Some('\'') => return "'\\''".into(),
+        Some('"') => return "'\"'".into(),
+        Some(c) => go_escape(c),
+        None => format!("\\x{:02x}", rest[0]),
+    };
+    format!("'{inner}'")
+}
+fn go_escape(c: char) -> String {
+    match c {
+        '\\' => "\\\\".into(),
+        '\x07' => "\\a".into(),
+        '\x08' => "\\b".into(),
+        '\x0c' => "\\f".into(),
+        '\n' => "\\n".into(),
+        '\r' => "\\r".into(),
+        '\t' => "\\t".into(),
+        '\x0b' => "\\v".into(),
+        c if (c as u32) < 0x20 || c == '\x7f' => format!("\\x{:02x}", c as u32),
+        c if c.is_control() || matches!(c as u32, 0xa0 | 0xad) => {
+            format!("\\u{:04x}", c as u32)
+        }
+        c => c.to_string(),
+    }
+}
+/// Go's `%#q`: back quotes when the text allows them, else a double-quoted string.
+fn quote_sequence(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s)
+            if !s
+                .chars()
+                .any(|c| c == '`' || c != '\t' && (c < ' ' || c == '\x7f')) =>
+        {
+            format!("`{s}`")
+        }
+        _ => {
+            let mut out = String::from('"');
+            for chunk in b.utf8_chunks() {
+                for c in chunk.valid().chars() {
+                    match c {
+                        '"' => out.push_str("\\\""),
+                        c => out += &go_escape(c),
+                    }
+                }
+                for byte in chunk.invalid() {
+                    out += &format!("\\x{byte:02x}")
+                }
+            }
+            out + "\""
+        }
+    }
+}
+struct Scan<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+/// `Err(None)` is the end of the body inside a value.
+type Scanned = std::result::Result<(), Option<String>>;
+impl Scan<'_> {
+    fn bad(&self, context: &str) -> Scanned {
+        let rest = &self.b[self.i.saturating_sub(1)..];
+        Err(Some(format!(
+            "invalid character {} {context}",
+            quote_char(rest)
+        )))
+    }
+    fn next(&mut self) -> std::result::Result<u8, Option<String>> {
+        let c = *self.b.get(self.i).ok_or(None)?;
+        self.i += 1;
+        Ok(c)
+    }
+    fn token(&mut self) -> std::result::Result<u8, Option<String>> {
+        loop {
+            match self.next()? {
+                b' ' | b'\t' | b'\n' | b'\r' => {}
+                c => return Ok(c),
+            }
+        }
+    }
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
+    }
+    fn digits(&mut self) {
+        while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+            self.i += 1
+        }
+    }
+    fn value(&mut self, c: u8) -> Scanned {
+        match c {
+            b'{' => {
+                let mut c = self.token()?;
+                if c == b'}' {
+                    return Ok(());
+                }
+                loop {
+                    if c != b'"' {
+                        return self.bad("looking for beginning of object key string");
+                    }
+                    self.string()?;
+                    let colon = self.token()?;
+                    if colon != b':' {
+                        return self.bad("after object key");
+                    }
+                    let first = self.token()?;
+                    self.value(first)?;
+                    match self.token()? {
+                        b',' => c = self.token()?,
+                        b'}' => return Ok(()),
+                        _ => return self.bad("after object key:value pair"),
+                    }
+                }
+            }
+            b'[' => {
+                let mut c = self.token()?;
+                if c == b']' {
+                    return Ok(());
+                }
+                loop {
+                    self.value(c)?;
+                    match self.token()? {
+                        b',' => c = self.token()?,
+                        b']' => return Ok(()),
+                        _ => return self.bad("after array element"),
+                    }
+                }
+            }
+            b'"' => self.string(),
+            b'-' | b'0'..=b'9' => self.number(c),
+            b't' => self.literal("true"),
+            b'f' => self.literal("false"),
+            b'n' => self.literal("null"),
+            _ => self.bad("looking for beginning of value"),
+        }
+    }
+    fn escape(&self, start: usize) -> Scanned {
+        let end = if self.b.get(start + 1) == Some(&b'u') {
+            start + 6
+        } else {
+            start + 2
+        };
+        let sequence = &self.b[start..end.min(self.b.len())];
+        Err(Some(format!(
+            "invalid escape sequence {} in string",
+            quote_sequence(sequence)
+        )))
+    }
+    fn string(&mut self) -> Scanned {
+        loop {
+            match self.next()? {
+                b'"' => return Ok(()),
+                b'\\' => {
+                    let start = self.i - 1;
+                    match self.next()? {
+                        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
+                        b'u' => {
+                            for _ in 0..4 {
+                                if !self.next()?.is_ascii_hexdigit() {
+                                    return self.escape(start);
+                                }
+                            }
+                        }
+                        _ => return self.escape(start),
+                    }
+                }
+                c if c < 0x20 => return self.bad("in string"),
+                _ => {}
+            }
+        }
+    }
+    fn number(&mut self, c: u8) -> Scanned {
+        let digit = |s: &mut Self| -> Scanned {
+            if s.next()?.is_ascii_digit() {
+                s.digits();
+                Ok(())
+            } else {
+                s.bad("in numeric literal")
+            }
+        };
+        if c == b'-' {
+            if self.peek() == Some(b'0') {
+                self.i += 1
+            } else {
+                digit(self)?
+            }
+        } else if c != b'0' {
+            self.digits()
+        }
+        if self.peek() == Some(b'.') {
+            self.i += 1;
+            digit(self)?
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.i += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.i += 1
+            }
+            digit(self)?
+        }
+        Ok(())
+    }
+    fn literal(&mut self, word: &str) -> Scanned {
+        for expected in word.bytes().skip(1) {
+            if self.next()? != expected {
+                return self.bad(&format!(
+                    "in literal {word} (expecting {})",
+                    quote_char(&[expected])
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+/// What Go's `json.Decoder` says about a body whose first value does not decode: `EOF`,
+/// `unexpected EOF`, or the scanner's syntax error. `None` when Go would read it.
+pub fn syntax(body: &[u8]) -> Option<String> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Some("EOF".into());
+    }
+    let mut scan = Scan { b: body, i: 0 };
+    let first = scan.token().ok()?;
+    match scan.value(first) {
+        Ok(()) => None,
+        Err(None) => Some("unexpected EOF".into()),
+        Err(message) => message,
+    }
+}
+/// A body Go reads although serde does not, rewritten the way Go reads it: invalid UTF-8 and
+/// unpaired surrogate escapes become U+FFFD. `None` when Go refuses it too.
+pub fn readable(body: &[u8]) -> Option<Vec<u8>> {
+    if syntax(body).is_some() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(body);
+    let b = text.as_bytes();
+    let hex = |at: usize| {
+        b.get(at..at + 6)
+            .filter(|e| e.starts_with(b"\\u"))
+            .and_then(|e| std::str::from_utf8(&e[2..]).ok())
+            .and_then(|h| u16::from_str_radix(h, 16).ok())
+    };
+    let (mut out, mut i, mut quoted) = (Vec::with_capacity(b.len()), 0, false);
+    while i < b.len() {
+        match b[i] {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => {
+                let high = hex(i).filter(|u| (0xd800..0xdc00).contains(u));
+                let paired =
+                    high.is_some() && hex(i + 6).is_some_and(|u| (0xdc00..0xe000).contains(&u));
+                if paired {
+                    out.extend_from_slice(&b[i..i + 12]);
+                    i += 12;
+                } else if hex(i).is_some_and(|u| (0xd800..0xe000).contains(&u)) {
+                    out.extend_from_slice(b"\\ufffd");
+                    i += 6;
+                } else {
+                    out.extend_from_slice(&b[i..(i + 2).min(b.len())]);
+                    i += 2;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        out.push(b[i]);
+        i += 1
+    }
+    Some(out)
+}
 pub fn bind(body: &[u8], name: &str, fields: Fields) -> Result {
     bind_as(body, name, name, &format!("controllers.{name}"), fields)
 }
 pub fn bind_as(body: &[u8], name: &str, path: &str, top: &str, fields: Fields) -> Result {
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Err(err(400, "EOF"));
-    }
     let mut source = serde_json::Deserializer::from_slice(body);
-    let doc = Doc::deserialize(&mut source).map_err(|e| {
-        if e.is_eof() {
-            err(400, "unexpected EOF")
-        } else {
-            invalid()
-        }
-    })?;
+    let doc = Doc::deserialize(&mut source)
+        .map_err(|_| syntax(body).map_or_else(invalid, |message| err(400, &message)))?;
     let mut out = match &doc {
         Doc::Null => json!({}),
         Doc::Object(items) => object(items, fields, path, None).map_err(|e| err(400, &e))?,

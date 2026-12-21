@@ -143,8 +143,20 @@ impl IntoResponse for Error {
         }
     }
 }
+/// Like gin's binder, reads the first JSON value and ignores whatever follows it, takes the last
+/// of repeated keys, and reads invalid UTF-8 and unpaired surrogates as U+FFFD.
+fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+    let first = |data: &[u8]| {
+        serde_json::Deserializer::from_slice(data)
+            .into_iter::<Value>()
+            .next()
+            .unwrap_or_else(|| serde_json::from_slice(data))
+    };
+    let value = first(data).or_else(|e| gobind::readable(data).map_or(Err(e), |b| first(&b)))?;
+    serde_json::from_value(value)
+}
 fn parse<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
-    serde_json::from_slice(data).map_err(|_| invalid())
+    decode(data).map_err(|_| invalid())
 }
 fn stamp(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Nanos, true)

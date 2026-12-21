@@ -482,7 +482,7 @@ pub fn incidents(app: &App, c: &Call, user: i64) -> Result<()> {
     if c.method != "POST" || !member {
         return Ok(());
     }
-    let input: Value = serde_json::from_slice(&c.body).map_err(|_| invalid())?;
+    let input: Value = decode(&c.body).map_err(|_| invalid())?;
     if !(input.is_object() || input.is_null()) {
         return Err(invalid());
     }
@@ -532,7 +532,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         return Ok(json!({"servers":data,"partial":partial,"refreshedAt":now}));
     }
     use monitor::paging::{instant, string, zero};
-    let input: Value = serde_json::from_slice(&c.body).map_err(|_| invalid())?;
+    let input: Value = decode(&c.body).map_err(|_| invalid())?;
     if !(input.is_object() || input.is_null()) {
         return Err(invalid());
     }

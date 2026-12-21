@@ -102,7 +102,7 @@ fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
 pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     let chart = c.path.starts_with("logs/attribute-");
     let histogram = c.path.ends_with("/histogram");
-    if let Ok(Value::Object(body)) = serde_json::from_slice(&c.body) {
+    if let Ok(Value::Object(body)) = decode(&c.body) {
         for key in ["distributedTraceId", "excludeTraceId"] {
             if body.contains_key(key) {
                 return Err(err(

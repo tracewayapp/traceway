@@ -394,10 +394,16 @@ class Status(unittest.TestCase):
         self.assertEqual(request(pages)["statusPages"][0]["name"],"Test")
         c.call("GET","status/shop",token="",status=404)
         request(url,dict(data,isPublic=True),"PUT")
+        self.assertEqual(c.call("GET","status/shop/logo",token="",status=404),{"error":"Not found"})
         request(url+"/logo",b"<svg/>",status=422)
         png = b"\x89PNG\r\n\x1a\n"+bytes(256)
         request(url+"/logo",png)
         self.assertEqual(c.call("GET","status/shop/logo",token=""),png)
+        self.assertEqual(c.call("GET","status/SHOP/logo",token=""),png)
+        self.assertEqual(c.call("GET","status/SHOP",token="")["name"],"Test")
+        for path in ["status/none/logo","status/x/logo"]:
+            self.assertEqual(c.call("GET",path,token="",status=404),{"error":"Not found"})
+        self.assertEqual(c.call("GET","status/none",token="",status=404),{"error":"Status page not found"})
         q = url+"/incidents"
         request(q,dict(title=""),status=422)
         incident = request(q,dict(title="Outage",message="Checking"),status=201)

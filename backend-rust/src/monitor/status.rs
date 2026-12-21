@@ -590,26 +590,30 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
 pub fn public(app: &App, c: &Call) -> Result<Response> {
     let parts = c.path.split('/').collect::<Vec<_>>();
     let (slug, logo) = match parts.as_slice() {
-        ["status", slug] => (*slug, false),
-        ["status", slug, "logo"] => (*slug, true),
+        ["status", slug] => (slug.to_lowercase(), false),
+        ["status", slug, "logo"] => (slug.to_lowercase(), true),
         _ => return Err(err(404, "Status page not found")),
+    };
+    let missing = if logo {
+        "Not found"
+    } else {
+        "Status page not found"
     };
     let db = app.db()?;
     let page = db
         .query_row(
             "SELECT * FROM status_pages WHERE slug=? AND is_public=true",
-            [slug],
+            [&slug],
             page,
         )
         .optional()?
-        .ok_or_else(|| err(404, "Status page not found"))?;
+        .ok_or_else(|| err(404, missing))?;
     let has_logo = !text(&page, "logoKey").is_empty();
     if logo {
         if !has_logo {
-            return Err(err(404, "Logo not found"));
+            return Err(err(404, missing));
         }
-        let data =
-            storage::read(path(number(&page, "id"))).map_err(|_| err(404, "Logo not found"))?;
+        let data = storage::read(path(number(&page, "id"))).map_err(|_| err(404, missing))?;
         return Ok((
             [
                 ("content-type", image(&data)?),

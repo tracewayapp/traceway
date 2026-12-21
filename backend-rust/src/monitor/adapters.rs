@@ -72,6 +72,65 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
     }
     Ok(())
 }
+// What Go's NewAdapter answers for a channel config its adapter struct cannot hold.
+pub fn decode(kind: &str, cfg: Option<&Value>) -> Result<()> {
+    use Go::{Dict, Flag, Int, Text, Texts};
+    let (owner, fields): (&str, &[(&str, Go)]) = match kind {
+        "email" => ("EmailAdapter", &[("recipients", Texts)]),
+        "webhook" => (
+            "WebhookAdapter",
+            &[
+                ("url", Text),
+                ("method", Text),
+                ("headers", Dict),
+                ("secret", Text),
+            ],
+        ),
+        "slack" => (
+            "SlackAdapter",
+            &[("webhookUrl", Text), ("channel", Text), ("username", Text)],
+        ),
+        "github" => (
+            "GitHubAdapter",
+            &[
+                ("token", Text),
+                ("owner", Text),
+                ("repo", Text),
+                ("labels", Texts),
+            ],
+        ),
+        "pushover" => (
+            "PushoverAdapter",
+            &[
+                ("userKey", Text),
+                ("appToken", Text),
+                ("device", Text),
+                ("priority", Int),
+                ("retry", Int),
+                ("expire", Int),
+                ("sound", Text),
+                ("ttl", Int),
+                ("html", Flag),
+                ("callback", Text),
+            ],
+        ),
+        "telegram" => ("TelegramAdapter", &[("botToken", Text), ("chatId", Text)]),
+        _ => return Ok(()),
+    };
+    let reason = match cfg {
+        None => "unexpected end of JSON input".into(),
+        Some(Value::Null) => return Ok(()),
+        Some(cfg @ Value::Object(_)) => match unfit(cfg, fields, owner) {
+            Some(reason) => reason,
+            None => return Ok(()),
+        },
+        Some(cfg) => format!(
+            "json: cannot unmarshal {} into Go value of type notifications.{owner}",
+            json_kind(cfg)
+        ),
+    };
+    Err(validation(&format!("invalid {kind} config: {reason}")))
+}
 fn limit(s: &str, n: usize) -> String {
     if s.chars().count() > n {
         s.chars().take(n - 1).collect::<String>() + "…"

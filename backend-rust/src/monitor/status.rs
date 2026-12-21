@@ -294,10 +294,6 @@ fn timeline(db: &Connection, key: i64) -> Result<Vec<Value>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 fn post(db: &Connection, key: i64, user: i64, req: &Value, status: &str, t: &str) -> Result {
-    let msg = text(req, "message").trim();
-    if msg.chars().count() > 2000 {
-        return Err(validation("Message must be 2000 characters or fewer."));
-    }
     if !matches!(
         status,
         "investigating" | "identified" | "monitoring" | "update" | "resolved"
@@ -305,6 +301,10 @@ fn post(db: &Connection, key: i64, user: i64, req: &Value, status: &str, t: &str
         return Err(validation(
             "Status must be one of investigating, identified, monitoring, update, resolved.",
         ));
+    }
+    let msg = text(req, "message").trim();
+    if msg.chars().count() > 2000 {
+        return Err(validation("Message must be 2000 characters or fewer."));
     }
     Ok(db.query_row("INSERT INTO incident_updates(incident_id,status,message,created_by,created_at) VALUES(?,?,?,?,?) RETURNING *",params![key,status,msg,user,t],update)?)
 }
@@ -427,6 +427,10 @@ fn manage(
                 ("PUT", []) => Some(body(&c.body)?),
                 _ => None,
             };
+            let opened: Value = match (m, rest) {
+                ("POST", ["incidents"]) => parse(&c.body)?,
+                _ => Value::Null,
+            };
             #[cfg(feature = "pgch")]
             if matches!((m, rest), ("PUT" | "DELETE", []) | ("POST", ["logo"])) {
                 db.prepare(
@@ -450,7 +454,7 @@ fn manage(
                 }
                 ("POST", ["logo"]) => logo(db, org, &pg, &c.body),
                 ("GET", ["incidents"]) => listing(db, org, c, Some(&pg)),
-                ("POST", ["incidents"]) => edit(db, org, user, &parse(&c.body)?, &Value::Null, key),
+                ("POST", ["incidents"]) => edit(db, org, user, &opened, &Value::Null, key),
                 _ => Err(err(404, "Not found")),
             }
         }
@@ -466,11 +470,21 @@ fn manage(
             Ok(json!({"downMonitorsCount":down,"openPagesCount":open}))
         }
         (m, ["incidents", key, rest @ ..]) => {
-            let key = id(key)?;
+            let req: Value = match (m, rest) {
+                ("PUT", []) | ("POST", ["updates"]) => parse(&c.body)?,
+                _ => Value::Null,
+            };
+            let update = match (m, rest) {
+                ("DELETE", ["updates", update]) => {
+                    id(update).map_err(|_| err(400, "Invalid update id"))?
+                }
+                _ => 0,
+            };
+            let key = id(key).map_err(|_| err(400, "Invalid incident id"))?;
             let old = load(db, org, key)?;
             let manual = !old["statusPageId"].is_null();
             match (m, rest) {
-                ("PUT", []) => edit(db, org, user, &parse(&c.body)?, &old, 0),
+                ("PUT", []) => edit(db, org, user, &req, &old, 0),
                 ("DELETE", []) => {
                     if !manual {
                         return Err(validation(
@@ -482,11 +496,10 @@ fn manage(
                 }
                 ("GET", ["updates"]) => Ok(json!({"incident":old,"updates":timeline(db,key)?})),
                 ("POST", ["updates"]) => {
-                    let req = parse(&c.body)?;
                     let status = text(&req, "status");
                     let t = now();
                     if status == "resolved" {
-                        if !manual {
+                        if !manual && old["resolvedAt"].is_null() {
                             return Err(validation(
                                 "Auto-detected incidents resolve when the monitor recovers.",
                             ));
@@ -495,13 +508,13 @@ fn manage(
                     }
                     post(db, key, user, &req, status, &t)
                 }
-                ("DELETE", ["updates", update]) => {
+                ("DELETE", ["updates", _]) => {
                     if db.execute(
                         "DELETE FROM incident_updates WHERE id=? AND incident_id=?",
-                        [id(update)?, key],
+                        [update, key],
                     )? == 0
                     {
-                        return Err(err(404, "Update not found"));
+                        return Err(err(404, "Incident update not found"));
                     }
                     Ok(json!({"deleted":true}))
                 }

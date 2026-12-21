@@ -94,6 +94,12 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {
         id = c.path[14..]
             .parse::<i64>()
             .map_err(|_| err(400, "Invalid saved filter id"))?;
+    }
+    let req = match c.method.as_str() {
+        "DELETE" => Input::default(),
+        _ => parse::<Input>(&c.body)?,
+    };
+    if !create {
         old = tx
             .query_row(select, params![p.id, id], row)
             .optional()?
@@ -107,7 +113,6 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {
             return Ok(json!({}));
         }
     }
-    let req: Input = parse(&c.body)?;
     let target = old["page"].as_str().unwrap_or(&req.page);
     if !page(target) {
         return Err(validation("page must be logs or spans"));

@@ -15,58 +15,93 @@ fn positive(cfg: &Value, k: &str, default: i64) -> i64 {
 fn array<'a>(cfg: &'a Value, k: &str) -> &'a [Value] {
     cfg[k].as_array().map(Vec::as_slice).unwrap_or_default()
 }
-pub fn validate(db: &Connection, p: &str, kind: &str, cfg: &Value) -> Result<()> {
-    match kind {
-        "slo_burn_rate" | "slo_budget_consumed" => {
-            if kind == "slo_burn_rate" {
-                let long = number(cfg, "longWindowMinutes");
-                if !(5..=10080).contains(&long) {
-                    return Err(validation(
-                        "Long window must be between 5 minutes and 7 days.",
-                    ));
-                }
-                if !(1..long).contains(&number(cfg, "shortWindowMinutes")) {
-                    return Err(validation(
-                        "Short window must be at least 1 minute and shorter than the long window.",
-                    ));
-                }
-                if value(cfg, "burnRateThreshold") <= 0. {
-                    return Err(validation("Burn rate threshold must be above 0."));
-                }
-            } else if !(value(cfg, "consumedPercent") > 0. && value(cfg, "consumedPercent") <= 100.)
-            {
-                return Err(validation(
-                    "Budget consumed must be between 1 and 100 percent.",
-                ));
-            }
-            if !db
-                .prepare("SELECT 1 FROM slos WHERE project_id=? AND id=?")?
-                .exists(params![p, number(cfg, "sloId")])?
-            {
-                return Err(validation("SLO not found."));
-            }
-        }
-        "metric_threshold" | "metric_release_regression" => metric::validate(kind, cfg)?,
+pub fn known(kind: &str) -> bool {
+    matches!(
+        kind,
         "error_rate_threshold"
-        | "endpoint_p95_threshold"
-        | "endpoint_p99_threshold"
-        | "apdex_drop"
-        | "no_data"
-        | "error_count_threshold"
-        | "task_duration_threshold"
-        | "task_failure_rate"
-        | "throughput_drop"
-        | "endpoint_error_rate"
-        | "new_error"
-        | "error_regression"
-        | "impact_score_critical"
-        | "impact_score_high"
-        | "impact_score_medium"
-        | "ai_trace_cost"
-        | "ai_conversation_cost"
-        | "ai_flagged_content"
-        | "check_down" => (),
-        _ => return Err(validation("Unsupported rule type")),
+            | "endpoint_p95_threshold"
+            | "endpoint_p99_threshold"
+            | "apdex_drop"
+            | "metric_threshold"
+            | "metric_release_regression"
+            | "no_data"
+            | "error_count_threshold"
+            | "task_duration_threshold"
+            | "task_failure_rate"
+            | "throughput_drop"
+            | "endpoint_error_rate"
+            | "new_error"
+            | "error_regression"
+            | "impact_score_critical"
+            | "impact_score_high"
+            | "impact_score_medium"
+            | "ai_trace_cost"
+            | "ai_conversation_cost"
+            | "ai_flagged_content"
+            | "check_down"
+            | "slo_burn_rate"
+            | "slo_budget_consumed"
+    )
+}
+// `cfg` is None when the request has no config at all, which Go cannot decode.
+pub fn validate(db: &Connection, p: &str, kind: &str, cfg: Option<&Value>) -> Result<()> {
+    let fields: &[(&str, Go)] = match kind {
+        "metric_release_regression" => &[
+            ("metricName", Go::Text),
+            ("aggregation", Go::Text),
+            ("thresholdPercent", Go::Float),
+            ("groupBy", Go::Texts),
+        ],
+        "metric_threshold" => &[
+            ("aggregation", Go::Text),
+            ("tags", Go::Dict),
+            ("groupBy", Go::Texts),
+        ],
+        "slo_burn_rate" => &[
+            ("sloId", Go::Int),
+            ("longWindowMinutes", Go::Int),
+            ("shortWindowMinutes", Go::Int),
+            ("burnRateThreshold", Go::Float),
+        ],
+        "slo_budget_consumed" => &[("sloId", Go::Int), ("consumedPercent", Go::Float)],
+        _ => return Ok(()),
+    };
+    let decodes = |v: &&Value| (v.is_null() || v.is_object()) && unfit(v, fields, "").is_none();
+    let Some(cfg) = cfg.filter(decodes) else {
+        return Err(validation("The rule configuration is not valid JSON."));
+    };
+    if kind.starts_with("metric_") {
+        return metric::validate(kind, cfg);
+    }
+    if kind == "slo_burn_rate" {
+        let long = number(cfg, "longWindowMinutes");
+        if !(5..=10080).contains(&long) {
+            return Err(validation(
+                "Long window must be between 5 minutes and 7 days.",
+            ));
+        }
+        if !(1..long).contains(&number(cfg, "shortWindowMinutes")) {
+            return Err(validation(
+                "Short window must be at least 1 minute and shorter than the long window.",
+            ));
+        }
+        if value(cfg, "burnRateThreshold") <= 0. {
+            return Err(validation("Burn rate threshold must be above 0."));
+        }
+    } else if !(value(cfg, "consumedPercent") > 0. && value(cfg, "consumedPercent") <= 100.) {
+        return Err(validation(
+            "Budget consumed must be between 1 and 100 percent.",
+        ));
+    }
+    let slo = number(cfg, "sloId");
+    if slo < 1 {
+        return Err(validation("Select an SLO."));
+    }
+    if !db
+        .prepare("SELECT 1 FROM slos WHERE project_id=? AND id=?")?
+        .exists(params![p, slo])?
+    {
+        return Err(validation("SLO not found in this project."));
     }
     Ok(())
 }

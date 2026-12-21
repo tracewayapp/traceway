@@ -2,31 +2,51 @@ use super::*;
 use metrics::histogram::{self, Histogram};
 
 pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
-    let release = kind == "metric_release_regression";
     let agg = text(cfg, "aggregation");
-    if !matches!(agg, "" | "avg" | "p50" | "p75" | "p90" | "p95" | "p99") {
-        if release {
+    let percentile = matches!(agg, "p50" | "p75" | "p90" | "p95" | "p99");
+    let groups = array(cfg, "groupBy");
+    let key = |k: &'_ Value| k.as_str().unwrap_or_default().to_owned();
+    if kind == "metric_release_regression" {
+        if text(cfg, "metricName").trim().is_empty() {
+            return Err(validation("Choose the metric to compare between releases."));
+        }
+        if !(percentile || matches!(agg, "" | "avg")) {
             return Err(validation(
                 "A release comparison uses a percentile or the average.",
             ));
-        }
-        if !matches!(agg, "sum" | "count" | "min" | "max" | "last" | "good_ratio") {
-            return Err(validation(&format!("Unknown aggregation {agg:?}.")));
-        }
-    }
-    if release {
-        if text(cfg, "metricName").trim().is_empty() {
-            return Err(validation("Choose the metric to compare between releases."));
         }
         if !(0.0..=1000.).contains(&value(cfg, "thresholdPercent")) {
             return Err(validation(
                 "The allowed regression must be between 0 and 1000 percent.",
             ));
         }
+        if groups.len() > 2 {
+            return Err(validation(
+                "A release comparison can be split by at most 2 dimensions.",
+            ));
+        }
+        if groups
+            .iter()
+            .map(key)
+            .any(|k| k.trim().is_empty() || k == "service.version")
+        {
+            return Err(validation(
+                "Split a release comparison by a dimension other than the release.",
+            ));
+        }
+        return Ok(());
+    }
+    if !(percentile
+        || matches!(
+            agg,
+            "" | "avg" | "max" | "min" | "sum" | "count" | "last" | "good_ratio"
+        ))
+    {
+        return Err(validation(&format!("Unknown aggregation {agg:?}.")));
     }
     if let Some(tags) = cfg["tags"].as_object() {
         if tags.len() > 20 {
-            return Err(validation("Choose at most 20 tag filters."));
+            return Err(validation("A metric rule can filter on at most 20 tags."));
         }
         if tags
             .iter()
@@ -35,24 +55,20 @@ pub fn validate(kind: &str, cfg: &Value) -> Result<()> {
             return Err(validation("Every tag filter needs a key and a value."));
         }
     }
-    let groups = array(cfg, "groupBy");
-    if groups.len() > if release { 2 } else { 5 } {
-        return Err(validation("Too many group by tag keys."));
+    if groups.len() > 5 {
+        return Err(validation("A metric rule can group by at most 5 tags."));
     }
     let mut keys = BTreeSet::new();
-    for k in groups {
-        let k = k.as_str().unwrap_or_default();
+    for k in groups.iter().map(key) {
         if k.trim().is_empty() {
             return Err(validation("Group by tag keys cannot be empty."));
         }
-        if !keys.insert(k) {
-            return Err(validation("Duplicate group by tag key."));
+        if keys.contains(&k) {
+            return Err(validation(&format!(
+                "The tag {k:?} is listed twice in group by."
+            )));
         }
-        if release && k == "release" {
-            return Err(validation(
-                "Split a release comparison by a dimension other than the release.",
-            ));
-        }
+        keys.insert(k);
     }
     Ok(())
 }

@@ -67,6 +67,8 @@ class Monitors(unittest.TestCase):
         self.assertIn(digest,msg["body"])
         self.assertIn("/issues/"+digest,msg["url"])
         report("OrderError")
+        # Go evaluates an upload after answering it. Seen after the archive, this one too would be a regression.
+        time.sleep(.5)
         self.api("exception-stack-traces/archive",dict(hashes=[digest]))
         report("OrderError")
         msg = self.message("error_regression","critical")

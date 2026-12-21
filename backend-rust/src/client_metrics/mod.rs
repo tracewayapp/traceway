@@ -9,8 +9,8 @@ use opentelemetry_proto::tonic::{
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 mod dims;
-pub(crate) use dims::catalog;
 use dims::Guard;
+pub(crate) use dims::catalog;
 type Fields = BTreeMap<String, String>;
 #[derive(Hash, Eq, PartialEq)]
 struct Key {

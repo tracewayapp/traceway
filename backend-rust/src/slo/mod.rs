@@ -56,7 +56,11 @@ fn decodes(kind: &str, v: &Value) -> bool {
     match kind {
         "endpoint" => typed(
             v,
-            &[("endpoint", Str), ("good", Str), ("latencyThresholdMs", Num)],
+            &[
+                ("endpoint", Str),
+                ("good", Str),
+                ("latencyThresholdMs", Num),
+            ],
         ),
         "span" => {
             typed(
@@ -69,9 +73,7 @@ fn decodes(kind: &str, v: &Value) -> bool {
                     ("latencyThresholdMs", Num),
                 ],
             ) && v["kind"].as_i64().is_none_or(|k| i32::try_from(k).is_ok())
-                && list("attributes", &|a| {
-                    typed(a, &[("key", Str), ("value", Str)])
-                })
+                && list("attributes", &|a| typed(a, &[("key", Str), ("value", Str)]))
         }
         "task" => typed(v, &[("taskName", Str)]),
         "monitor" => typed(v, &[]) && list("checkIds", &|id| fits(id, Int)),

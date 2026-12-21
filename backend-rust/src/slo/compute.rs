@@ -316,7 +316,10 @@ impl Window<'_> {
             {
                 let at = date(text(pt, "timestamp"))?.timestamp();
                 if at >= t && at < end {
-                    out.insert(at, (good(pt["value"].as_f64().ok_or_else(invalid)?) as i64, 1));
+                    out.insert(
+                        at,
+                        (good(pt["value"].as_f64().ok_or_else(invalid)?) as i64, 1),
+                    );
                 }
             }
             t = end

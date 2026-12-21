@@ -780,8 +780,8 @@ fn relative(e: &Expr) -> bool {
 /// alone, and nothing may refer to the boundaries of the chunk being read.
 pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
     if log {
-        let parsed = parse_log(query, step, step)
-            .map_err(|e| validation(&format!("LogQL: {}", e.1)))?;
+        let parsed =
+            parse_log(query, step, step).map_err(|e| validation(&format!("LogQL: {}", e.1)))?;
         if parsed.looks_ahead() {
             return Err(validation(
                 "SLO queries cannot look ahead with a negative offset",

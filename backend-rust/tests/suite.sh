@@ -79,6 +79,13 @@ python3 tests/prom_histogram.py
 python3 tests/prom_metadata.py
 python3 tests/parity_promql.py
 python3 tests/parity_loki.py
+python3 tests/checks_accounts.py
+python3 tests/checks_sdk_setup.py
+python3 tests/checks_telemetry.py
+python3 tests/checks_dashboards.py
+python3 tests/checks_monitors.py
+python3 tests/checks_oncall.py
+python3 tests/checks_alerting.py
 for client in "$reference" "$release"; do
     echo "Testing both CLI editions in $client"
     CLI="$client/traceway" WRITE_CLI="$client/traceway-write" python3 tests/cli_positive.py

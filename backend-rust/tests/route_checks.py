@@ -11,11 +11,15 @@ SKIP = RUST/"tests/route_checks_skip.txt"
 
 
 def read(file):
-    """Map (route, status) to the answers each test file read from one server."""
+    """Map (route, status) to the answers each test file read from one server.
+
+    Go's protobuf library writes a space or a no-break space after "proto:" depending on the build,
+    so the two are read as one.
+    """
     found = defaultdict(lambda: defaultdict(set))
     for line in file.read_text().splitlines():
         route, status, test, item = json.loads(line)
-        found[route, status][test].add(item)
+        found[route, status][test].add(item.replace("\u00a0", " "))
     return found
 
 

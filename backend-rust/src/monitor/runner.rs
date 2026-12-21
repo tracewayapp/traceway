@@ -41,10 +41,10 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
                 if app.executor.stopped() {
                     break;
                 }
-                match run_next(&app, &app.executor.owner, &harness) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => eprintln!("browser check failed: {e:?}"),
+                match crate::unwind::tick(|| run_next(&app, &app.executor.owner, &harness)) {
+                    Some(Ok(true)) => continue,
+                    Some(Err(e)) => monitoring::capture_error("browser check failed", &e.1),
+                    _ => {}
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -120,12 +120,12 @@ pub async fn handle(
     let version = version.to_string();
     let instance = app.clone();
     let runner = name.clone();
-    if let Err(e)=tokio::task::spawn_blocking(move||->Result<()>{
+    if let Err(e)=crate::blocking(move||->Result<()>{
         instance.db()?.execute("INSERT INTO synthetic_runners(name,version,first_seen_at,last_seen_at) VALUES(?,?,?3,?3)
         ON CONFLICT(name) DO UPDATE SET last_seen_at=excluded.last_seen_at,version=COALESCE(NULLIF(excluded.version,''),synthetic_runners.version)",params![runner,version,now()])?;
         Ok(())
-    }).await.map_err(internal)?{
-        eprintln!("runner registration failed: {e:?}");
+    }).await?{
+        monitoring::capture_error("failed to register runner", &e.1);
     }
     if path == "runners/poll" {
         if !remote() {
@@ -147,9 +147,7 @@ pub async fn handle(
         loop {
             let instance = app.clone();
             let owner = format!("runner:{name}");
-            let jobs = tokio::task::spawn_blocking(move || claim(&instance, &owner, limit))
-                .await
-                .map_err(internal)??;
+            let jobs = crate::blocking(move || claim(&instance, &owner, limit)).await??;
             if !jobs.is_empty() || tokio::time::Instant::now() >= deadline {
                 return Ok(Json(json!({"jobs":jobs})).into_response());
             }
@@ -165,9 +163,7 @@ pub async fn handle(
     if !matches!(result.status.as_str(), "up" | "down") {
         return Err(validation("Status must be up or down."));
     }
-    let accepted = tokio::task::spawn_blocking(move || submit(&app, &name, id, result))
-        .await
-        .map_err(internal)??;
+    let accepted = crate::blocking(move || submit(&app, &name, id, result)).await??;
     Ok(Json(json!({"accepted":accepted})).into_response())
 }
 
@@ -182,7 +178,7 @@ struct Report {
 }
 fn save(key: String, bytes: &[u8]) {
     if let Err(e) = storage::write(key, bytes) {
-        eprintln!("failed to save browser artifact: {e}");
+        monitoring::capture(format!("failed to store runner artifact: {e}"));
     }
 }
 pub fn artifact(project: &str, c: &Call) -> Result<Response> {

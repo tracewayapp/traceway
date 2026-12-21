@@ -1,7 +1,7 @@
 import time
 import unittest
 from native import frame, ROOT, HEX, CHILD, LEAF, SESSION
-from server import AT, PAGE, WINDOW, fresh, iso, TRACE
+from server import AT, CLICKHOUSE, EMPTY, PAGE, SQLITE_TELEMETRY, WINDOW, fresh, iso, logs, TRACE
 from traces import batch
 
 
@@ -22,7 +22,7 @@ class Details(unittest.TestCase):
         self.assertEqual(result["stats"]["errorRate"],100)
         self.assertEqual(result["stats"]["medianDuration"],50)
         south = self.post(route,search="South")
-        self.assertEqual(south["data"],[])
+        self.assertEqual(south["data"],EMPTY)
         self.assertEqual(south["stats"]["count"],1)
         points = self.post("endpoints/chart",metricType="p95",intervalMinutes=1)["series"]
         self.assertEqual(next(p["value"] for p in points if p["endpoint"]=="GET /orders"),50)
@@ -44,6 +44,25 @@ class Details(unittest.TestCase):
         nodes = self.post("distributed-traces/"+TRACE,recordedAt=iso(AT))["nodes"]
         self.assertEqual({n["traceType"] for n in nodes},{"endpoint","task"})
         self.assertIn("SELECT",[s["name"] for n in nodes for s in n["spans"]])
+
+    def test_lists_and_series(self):
+        # FindAll pages every run in the range: no search, filter or direction applies.
+        for path in ["endpoints", "tasks"]:
+            every = [r["id"] for r in self.post(path)["data"]]
+            self.assertTrue(every)
+            for options in [dict(search="nothing-matches"), dict(rootFilter="root", methodFilter="POST")]:
+                self.assertEqual([r["id"] for r in self.post(path, **options)["data"]], every)
+        rows = self.post("endpoints", orderBy="status_code", sortDirection="asc")["data"]
+        self.assertEqual([r["statusCode"] for r in rows], sorted((r["statusCode"] for r in rows), reverse=True))
+        since = f"from={iso(AT-60)}&to={iso(AT+180)}"
+        self.assertEqual(self.c.call("GET", f"metrics/discover?{since}", scoped=True)["metrics"],
+                         [dict(name="orders", tagKeys=["server_name"], metricType="gauge")])
+        self.c.call("POST", "otel/v1/logs", logs(1), token=self.c.ingest)
+        row, = self.post("logs")["data"]
+        self.assertEqual(row["scopeAttributes"], {} if CLICKHOUSE else None)
+        bucket, = self.c.call("POST", "spans/series", dict(WINDOW, intervalMinutes=1440), scoped=True)["buckets"]
+        # ClickHouse and DuckDB weigh both neighbours of a quantile, Go's SQLite path steps from the lower.
+        self.assertEqual((bucket["p50"], bucket["p95"]), (10, 43.99999999999999 if SQLITE_TELEMETRY else 44))
 
     def test_ownership(self):
         data = batch()
@@ -107,13 +126,37 @@ class Details(unittest.TestCase):
         nav,tap = timeline["actions"]
         self.assertEqual((nav["to"],tap["data"]["id"]),("/pay","pay"))
 
+    def test_timeline_order(self):
+        """Timeline objects are written as Go writes them: struct fields in order, maps sorted, and a custom
+        event keeps its first 20 attributes by name."""
+        sid = "947d372e-6117-4ea6-92dc-e93b236e8311"
+        def event(i, name, **extra):
+            fields = {"session.id": sid, **extra}
+            return dict(eventName=name, timeUnixNano=str((AT+i)*10**9), severityNumber=9, body=dict(stringValue="x"),
+                        attributes=[dict(key=k, value=dict(stringValue=v)) for k, v in fields.items()])
+        wide = {f"k{n:02d}": str(n) for n in range(25, 0, -1)}
+        records = [event(0, "session.start"), event(1, "browser.console"),
+                   event(2, "browser.user_action.click", **{"app.widget.text": "Pay", "app.widget.id": "pay"}),
+                   event(3, "traceway.action", **{"traceway.action.name": "a", "traceway.action.category": "c",
+                                                  "traceway.action.data": '{"z":1,"a":{"y":1,"b":2}}'}),
+                   event(4, "checkout.done", **wide)]
+        self.c.call("POST", "otel/v1/logs", dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=records)])]),
+                    token=self.c.ingest)
+        timeline = self.c.call("GET", f"sessions/{sid}/timeline?from={iso(AT-1)}&to={iso(AT+20)}", scoped=True)
+        self.assertEqual(list(timeline), ["logs", "actions", "truncated"])
+        click, action, custom = timeline["actions"]
+        self.assertEqual(list(click["data"]), ["id", "text"])
+        self.assertEqual((list(action["data"]), list(action["data"]["a"])), (["a", "z"], ["b", "y"]))
+        self.assertEqual(list(custom["data"]), [f"k{n:02d}" for n in range(1, 21)])
+        self.assertEqual(list(custom), ["type", "timestamp", "category", "name", "data"])
+
     def test_sessions(self):
         s = "sessions/"+SESSION
         def get(suffix):
             return self.c.call("GET",s+suffix,scoped=True)
         session, = self.post("sessions",search="127.0.0.1")["data"]
         self.assertEqual(session["duration"],15*10**9)
-        self.assertEqual(self.post("sessions",search="missing")["data"],[])
+        self.assertEqual(self.post("sessions",search="missing")["data"],EMPTY)
         view = self.post(s,startedAt=iso(AT))
         self.assertEqual(view["session"],session)
         self.assertEqual(view["exceptions"][0]["stackTrace"],"Error: failed")

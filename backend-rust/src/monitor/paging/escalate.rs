@@ -57,7 +57,7 @@ pub fn trigger(
     {
         return Ok(PageOutcome::Deduped);
     }
-    let policy = serde_json::from_str::<Value>(config)
+    let policy = crate::go_json::from_str::<Value>(config)
         .map(|cfg| number(&cfg, "policyId"))
         .unwrap_or_default();
     if policy == 0 {
@@ -122,7 +122,7 @@ pub fn tick(app: &App) -> Result<bool> {
     for id in ids {
         match claim(app, id) {
             Ok(done) => claimed |= done,
-            Err(e) => eprintln!("failed to escalate page {id}: {e:?}"),
+            Err(e) => monitoring::capture_error(&format!("failed to escalate page {id}"), &e.1),
         }
     }
     if claimed {
@@ -164,7 +164,9 @@ fn claim(app: &App, id: i64) -> Result<bool> {
         .map(Vec::as_slice)
         .unwrap_or_default();
     if steps.is_empty() {
-        eprintln!("page {key} has an unusable policy snapshot, stopping its escalation");
+        monitoring::capture_ctx(format!(
+            "page {key} has an unusable policy snapshot, stopping its escalation"
+        ));
     }
     let Some(step) = steps.get(level as usize) else {
         tx.execute(

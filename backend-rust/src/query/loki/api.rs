@@ -57,7 +57,7 @@ fn duration_ns(raw: &str) -> Result<i64> {
         }
         return Ok(ns as i64);
     }
-    promql_parser::util::parse_duration(raw)
+    super::parse_duration(raw)
         .ok()
         .and_then(|d| i64::try_from(d.as_nanos()).ok())
         .ok_or_else(|| err(400, &format!("cannot parse {raw:?} to a valid duration")))
@@ -132,7 +132,7 @@ fn run(app: &App, c: &Call, project: &str, endpoint: &str) -> Result {
             json!({"branch":"","buildDate":"","buildUser":"","goVersion":"","revision":"traceway","version":"3.4.0"}),
         ),
         "detected_labels" => Ok(json!({"detectedLabels":[]})),
-        "patterns" => Ok(json!({"status":"success","data":[]})),
+        "patterns" => Ok(json!({"data":[],"status":"success"})),
         "index/volume" | "index/volume_range" => {
             let kind = if endpoint.ends_with("_range") {
                 "matrix"
@@ -226,11 +226,13 @@ fn query_range(app: &App, form: &Form, project: &str) -> Result {
         };
         let entries = run_logs(&db, project, &request, &mut stats)?;
         let returned = entries.len();
-        let mut data = json!({"resultType":"streams","result":streams(entries, form.categorize),
-            "stats":stats.summary(started, returned)});
+        let mut data = json!({});
         if form.categorize {
             data["encodingFlags"] = json!(["categorize-labels"]);
         }
+        data["resultType"] = json!("streams");
+        data["result"] = streams(entries, form.categorize);
+        data["stats"] = stats.summary(started, returned);
         return Ok(json!({"status":"success","data":data}));
     }
     let step = match form.get("step") {

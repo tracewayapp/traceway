@@ -10,6 +10,7 @@ python3 tests/dwarf.py
 python3 tests/monitors.py
 python3 tests/probes.py
 python3 tests/monitor_host.py
+python3 tests/egress.py
 python3 tests/runner.py
 if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
     python3 tests/browser.py Browser.test_embedded
@@ -50,12 +51,14 @@ python3 tests/frontend.py
 python3 tests/origin.py
 python3 tests/self_monitor.py
 python3 tests/request_limits.py
+REFERENCE="$reference/server" python3 tests/robustness.py
 python3 tests/rate_limits.py
 python3 tests/gates.py
 python3 tests/middleware.py
 python3 tests/service_auth.py
 python3 tests/proxies.py
 python3 tests/self_export.py
+python3 tests/self_monitoring.py
 python3 tests/parity_ops_monitoring.py
 python3 tests/rollups.py
 python3 tests/objects.py

@@ -130,6 +130,11 @@ class Monitors(unittest.TestCase):
                 self.assertEqual(sorted(detail["incidents"][0]),["checkId","errorMessage","id","postMortemId","projectId",
                     "resolvedAt","startedAt","statusPageId","title","updatesCount"])
                 self.assertIsNone(detail["incidents"][0]["statusPageId"])
+                self.assertEqual(list(detail["incidents"][0]),["id","checkId","projectId","statusPageId","title","startedAt",
+                    "resolvedAt","errorMessage","updatesCount","postMortemId"])
+                self.assertEqual(list(detail["check"]),["id","projectId","name","checkType","enabled","intervalSeconds",
+                    "timeoutSeconds","config","failureThreshold","currentStatus","consecutiveFailures","lastRunAt",
+                    "lastStateChangeAt","nextRunAt","createdAt","updatedAt"])
         for _ in range(100):
             history=self.api("notification-history",window)["data"]
             if len(history)>=2:
@@ -143,10 +148,12 @@ class Monitors(unittest.TestCase):
         overview=self.api("synthetics/overview",{})["checks"][0]["aggregates"]
         self.assertEqual([overview[k] for k in ("total","up","down","missed")],[4,1,3,0])
         self.assertGreaterEqual(overview["avgLatencyMs"],0)
+        self.assertEqual(list(overview),["total","up","down","missed","avgLatencyMs"])
         series=self.api(path+"/series",dict(intervalMinutes=7))["series"]
         self.assertEqual(sum(r["total"] for r in series),4)
         self.assertEqual(sum(r["up"] for r in series),1)
         self.assertTrue(all(r["maxLatencyMs"]>=r["avgLatencyMs"] for r in series))
+        self.assertEqual(list(series[0]),["bucket","total","up","missed","avgLatencyMs","maxLatencyMs"])
         self.assertEqual(self.api("synthetics/checks/999/series",{}),dict(series=[]))
         self.api("synthetics/overview",dict(fromDate="bad"),400)
         self.assertFalse(self.api("notification-rules/1/toggle",{"enabled":False})["enabled"])

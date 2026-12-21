@@ -19,6 +19,10 @@ class Documents(unittest.TestCase):
         self.assertEqual(x["tags"], ["db", "east"])
         path = f"{p}/{x['id']}"
         self.assertEqual(f("GET", path)["createdByName"], "Owner")
+        keys = ["id","organizationId","projectId","incidentId","title","contentMd","tags","createdBy","updatedBy","createdAt","updatedAt"]
+        self.assertEqual(list(x), keys)
+        self.assertEqual(list(f("GET", path)), keys+["createdByName","updatedByName"])
+        self.assertEqual(list(f("GET", p)["data"][0]), [k for k in keys if k!="contentMd"]+["createdByName","updatedByName"])
         body = dict(title="Outage", tags=x["tags"], expectedUpdatedAt=x["updatedAt"])
         self.assertEqual(f("PUT", path, body)["updatedAt"], x["updatedAt"])
         f("PUT", path, dict(body, contentMd="Disk full", tags=["East"]))

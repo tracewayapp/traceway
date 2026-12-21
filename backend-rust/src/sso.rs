@@ -9,11 +9,7 @@ pub fn password_enabled() -> bool {
     setting("DISABLE_PASSWORD_LOGIN") != "true"
 }
 fn client() -> anyhow::Result<Client> {
-    Ok(Client::builder()
-        .user_agent("Traceway")
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()?)
+    Ok(egress::builder().timeout(Duration::from_secs(10)).build()?)
 }
 pub struct Provider {
     name: &'static str,
@@ -90,7 +86,9 @@ pub fn providers() -> Vec<Provider> {
                     Ok(client()?.get(url).send()?.error_for_status()?.json()?)
                 };
                 let Ok(doc) = discover() else {
-                    eprintln!("OIDC discovery failed");
+                    monitoring::capture(
+                        "OIDC provider init failed (discovery URL may be unreachable)",
+                    );
                     continue;
                 };
                 provider.auth = field(&doc, "authorization_endpoint").into();
@@ -219,7 +217,7 @@ impl Provider {
 
 fn role(info: &Value) -> Option<&'static str> {
     let path = setting("OIDC_ROLE_CLAIM");
-    let map: Value = serde_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
+    let map: Value = crate::go_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
     let claim = path.split('.').fold(info, |v, k| &v[k]);
     let groups = claim
         .as_array()

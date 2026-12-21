@@ -73,6 +73,18 @@ class Symbols(unittest.TestCase):
                 ("app-arm64.symbols", b"abcdefgh", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file: cannot read ELF identifier 'EOF' in record at byte 0x0"),
                 ("app-arm64.symbols", b"abcdefghijklmnopq", "app-arm64.symbols is not a valid Dart symbols file: not an ELF file: bad magic number '[97 98 99 100]' in record at byte 0x0")]:
             send("symbols/upload", part("files", data, name) + end, 422, error)
+        mach = b"\xfe\xed\xfa\xce"
+        for extended, shown in [("UTF-8''%+fx.dSYM", "plain"), ("UTF-8''x%41.dSYM", "xA"), ("UTF-8''x%4", "plain"),
+                                ("latin1''x%41.dSYM", "plain"), ("UTF-8x%41.dSYM", "plain"), ("UTF-8''%ff.dSYM", "\ufffd")]:
+            send("symbols/upload", part("files", mach, 'plain.dSYM"; filename*=' + extended).replace(b'"\r\n', b"\r\n", 1) + end,
+                 422, f"{shown}.dSYM is not a valid dSYM: not a Mach-O file: unexpected EOF")
+        qp = b'--test\r\nContent-Disposition: form-data; name="files"; filename="app-arm64.symbols"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n'
+        for data, magic in [(b"=+fabcdefghijklmnop", "61 43 102 97"), (b"=zzabcdefghijklmnop", "61 122 122 97"),
+                            (b"=fe=+Fabcdefghijklmnop", "254 61 43 70"), (b"ab=\r\ncdefghijklmnopq", "97 98 99 100"),
+                            (b"a= b\r\ncdefghijklmnopq", "97 61 32 98"), (b"=4=45=46abcdefghijklmnop", "61 52 69 70")]:
+            send("symbols/upload", qp + data + b"\r\n" + end, 422, "app-arm64.symbols is not a valid Dart symbols file: "
+                 f"not an ELF file: bad magic number '[{magic}]' in record at byte 0x0")
+        send("symbols/upload", qp + b"a\x01b\r\n" + end, 400, "Failed to parse multipart form")
         self.assertEqual(send("symbols/upload", part("files", header[:16] + struct.pack("<IIII", 1, 24, 0, 0) + uuid, "app.dSYM") + end, 200), dict(uploaded=1))
         send("symbols/upload", part("arch", b"arm64") + part("arch", b"!") + part("files", b"x", "app.symbols") + end, 422,
              "app.symbols is not a valid Dart symbols file: not an ELF file: cannot read ELF identifier 'EOF' in record at byte 0x0")

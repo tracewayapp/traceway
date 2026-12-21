@@ -1,7 +1,7 @@
 use super::*;
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -13,40 +13,52 @@ fn days(key: &str) -> i64 {
         .unwrap_or(30)
 }
 
-fn accounts(app: &App) -> Result<bool> {
+// Go's three prune workers: oauth_sessions, auth_tokens and notification_outbox.
+fn prune_accounts(app: &App, worker: &str) -> Result<bool> {
     let now = Utc::now();
     let cutoff = |days| stamp(now - chrono::Duration::days(days));
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let mut deleted = 0;
-    for table in [
-        "device_authorizations",
-        "authorization_codes",
-        "oauth_sessions",
-        "setup_tokens",
-    ] {
-        deleted += tx.execute(
-            &format!("DELETE FROM {table} WHERE expires_at < ?"),
-            [cutoff(0)],
-        )?;
+    match worker {
+        "oauth_sessions" => {
+            deleted += tx.execute(
+                "DELETE FROM oauth_sessions WHERE expires_at < ?",
+                [cutoff(0)],
+            )?;
+        }
+        "auth_tokens" => {
+            for table in [
+                "device_authorizations",
+                "authorization_codes",
+                "setup_tokens",
+            ] {
+                deleted += tx.execute(
+                    &format!("DELETE FROM {table} WHERE expires_at < ?"),
+                    [cutoff(0)],
+                )?;
+            }
+            deleted += tx.execute(
+                "DELETE FROM personal_access_tokens WHERE revoked=true OR expires_at < ?",
+                [cutoff(0)],
+            )?;
+            deleted += tx.execute("DELETE FROM refresh_tokens WHERE revoked=true OR expires_at < ? OR (used=true AND used_at < ?)",params![cutoff(0),cutoff(30)])?;
+            deleted += tx.execute("DELETE FROM oauth_clients WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM refresh_tokens WHERE refresh_tokens.client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM authorization_codes WHERE authorization_codes.client_id=oauth_clients.id)",[cutoff(30)])?;
+            deleted += tx.execute("DELETE FROM setup_plans WHERE (status <> 'pending' AND decided_at < ?) OR (status = 'pending' AND created_at < ?)",params![cutoff(7),cutoff(1)])?;
+            deleted += tx.execute(
+                "DELETE FROM agent_write_events WHERE created_at < ?",
+                [cutoff(90)],
+            )?;
+        }
+        _ => {
+            deleted += tx.execute("DELETE FROM notification_outbox WHERE (status IN ('sent','cancelled') AND created_at < ?) OR (status='failed' AND created_at < ?)",params![cutoff(7),cutoff(30)])?;
+        }
     }
-    deleted += tx.execute(
-        "DELETE FROM personal_access_tokens WHERE revoked=true OR expires_at < ?",
-        [cutoff(0)],
-    )?;
-    deleted += tx.execute("DELETE FROM refresh_tokens WHERE revoked=true OR expires_at < ? OR (used=true AND used_at < ?)",params![cutoff(0),cutoff(30)])?;
-    deleted += tx.execute("DELETE FROM oauth_clients WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM refresh_tokens WHERE refresh_tokens.client_id=oauth_clients.id) AND NOT EXISTS (SELECT 1 FROM authorization_codes WHERE authorization_codes.client_id=oauth_clients.id)",[cutoff(30)])?;
-    deleted += tx.execute("DELETE FROM setup_plans WHERE (status <> 'pending' AND decided_at < ?) OR (status = 'pending' AND created_at < ?)",params![cutoff(7),cutoff(1)])?;
-    deleted += tx.execute(
-        "DELETE FROM agent_write_events WHERE created_at < ?",
-        [cutoff(90)],
-    )?;
-    deleted += tx.execute("DELETE FROM notification_outbox WHERE (status IN ('sent','cancelled') AND created_at < ?) OR (status='failed' AND created_at < ?)",params![cutoff(7),cutoff(30)])?;
     tx.commit()?;
     Ok(deleted > 0)
 }
 
-fn clean(path: &Path, cutoff: SystemTime) -> std::io::Result<()> {
+fn clean(path: &Path, cutoff: SystemTime, removed: &mut usize) -> std::io::Result<()> {
     let meta = path.symlink_metadata()?;
     if meta.is_symlink() {
         return Ok(());
@@ -54,8 +66,11 @@ fn clean(path: &Path, cutoff: SystemTime) -> std::io::Result<()> {
     if meta.is_dir() {
         for entry in fs::read_dir(path)? {
             let child = entry?.path();
-            if let Err(e) = clean(&child, cutoff) {
-                eprintln!("storage retention failed: {e}")
+            if let Err(e) = clean(&child, cutoff, removed) {
+                monitoring::capture_ctx(format!(
+                    "retention: walk error at {}: {e}",
+                    child.display()
+                ));
             }
             // Only empty directories can be removed. Never follow a symlink.
             if child.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -64,6 +79,7 @@ fn clean(path: &Path, cutoff: SystemTime) -> std::io::Result<()> {
         }
     } else if meta.is_file() && meta.modified()? < cutoff {
         fs::remove_file(path)?;
+        *removed += 1;
     }
     Ok(())
 }
@@ -94,41 +110,109 @@ fn is_safe_storage_subdir(path: &Path) -> bool {
             >= 2
 }
 
-fn files() {
-    if env::var("STORAGE_TYPE").is_ok_and(|s| !matches!(s.as_str(), "" | "local")) {
-        return;
-    }
-    let root = env::var("STORAGE_PATH")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("storage".into());
-    let Ok(root) = std::path::absolute(root) else {
-        return;
-    };
-    for (name, key) in [
-        ("recordings", "SESSION_RECORDING_RETENTION_DAYS"),
-        ("synthetics", "SYNTHETICS_SCREENSHOT_RETENTION_DAYS"),
-        ("profiles", "PROFILE_RETENTION_DAYS"),
+// The disk cleanups Go starts for recordings, profile archives and synthetics artifacts.
+fn storage_dirs(announce: bool) -> Vec<(&'static str, PathBuf, u64)> {
+    let mut out = Vec::new();
+    for (name, key, task) in [
+        (
+            "recordings",
+            "SESSION_RECORDING_RETENTION_DAYS",
+            "recordings",
+        ),
+        ("profiles", "PROFILE_RETENTION_DAYS", "profile_archives"),
+        (
+            "synthetics",
+            "SYNTHETICS_SCREENSHOT_RETENTION_DAYS",
+            "synthetics_artifacts",
+        ),
     ] {
-        if name == "profiles" && env::var("PROFILE_ARCHIVE_RAW").as_deref() != Ok("true") {
+        let age = days(key) as u64;
+        if age == 0 {
+            if announce && name == "recordings" {
+                monitoring::log(
+                    "Session recording disk cleanup disabled (SESSION_RECORDING_RETENTION_DAYS=0)",
+                );
+            } else if announce && name == "profiles" {
+                monitoring::log(
+                    "Profile raw archive disk cleanup disabled (PROFILE_RETENTION_DAYS=0)",
+                );
+            }
             continue;
         }
-        let age = days(key) as u64;
+        if env::var("STORAGE_TYPE").is_ok_and(|s| !matches!(s.as_str(), "" | "local"))
+            || (name == "profiles" && env::var("PROFILE_ARCHIVE_RAW").as_deref() != Ok("true"))
+        {
+            continue;
+        }
+        let root = env::var("STORAGE_PATH")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("storage".into());
+        let Ok(root) = std::path::absolute(root) else {
+            continue;
+        };
         let path = lexical_clean(&root.join(name));
         if !is_safe_storage_subdir(&path) {
-            eprintln!(
-                "retention: refusing to clean shallow {name} dir {path:?}, set STORAGE_PATH to a dedicated directory"
-            );
+            if announce && name != "profiles" {
+                monitoring::capture(format!(
+                    "retention: refusing to clean shallow {name} dir {} — set STORAGE_PATH to a dedicated directory",
+                    sdk::doc::go_quote(&path.to_string_lossy())
+                ));
+            }
             continue;
         }
-        if age > 0
-            && path.symlink_metadata().is_ok_and(|m| m.is_dir())
-            && let Some(cutoff) =
-                SystemTime::now().checked_sub(Duration::from_secs(age.saturating_mul(86400)))
-            && let Err(e) = clean(&path, cutoff)
-        {
-            eprintln!("{name} retention failed: {e}")
+        if announce {
+            monitoring::log(&format!(
+                "Starting {} disk cleanup worker (TTL: {age} days, dir: {})",
+                match name {
+                    "recordings" => "session recording",
+                    "profiles" => "profile raw archive",
+                    _ => "synthetics screenshot",
+                },
+                path.display()
+            ));
         }
+        out.push((task, path, age));
+    }
+    out
+}
+fn files(dirs: &[(&'static str, PathBuf, u64)]) {
+    for (task, path, age) in dirs {
+        monitoring::task(&format!("retention.{task}"), |t| {
+            let Some(cutoff) =
+                SystemTime::now().checked_sub(Duration::from_secs(age.saturating_mul(86400)))
+            else {
+                return;
+            };
+            let mut removed = 0;
+            match path.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => monitoring::capture_ctx(format!(
+                    "retention: stat {} failed: {e}",
+                    path.display()
+                )),
+                Ok(m) if !m.is_dir() => monitoring::capture_ctx(format!(
+                    "retention: cleanup path {} is not a directory",
+                    path.display()
+                )),
+                Ok(_) => {
+                    if let Err(e) = clean(path, cutoff, &mut removed) {
+                        monitoring::capture_ctx(format!(
+                            "retention: walk {} failed: {e}",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+            if removed > 0 {
+                monitoring::log(&format!(
+                    "Disk cleanup removed {removed} file(s) older than {age} day(s) under {}",
+                    path.display()
+                ));
+            } else {
+                t.skip();
+            }
+        });
     }
 }
 
@@ -141,22 +225,33 @@ fn cap_logs(app: &App) -> Result<()> {
     {
         monitoring::task("retention.log_cap", |t| {
             let result = app.store().and_then(|db| Ok(db.execute("DELETE FROM log_records WHERE timestamp < (SELECT timestamp FROM log_records ORDER BY timestamp DESC LIMIT 1 OFFSET ?)",[n-1])?>0));
-            t.outcome(&result);
-            result
-        })?;
+            match &result {
+                Ok(false) => t.skip(),
+                Err(e) => monitoring::capture_ctx(format!(
+                    "retention: log_records row cap delete failed: {}",
+                    e.1
+                )),
+                Ok(true) => {}
+            }
+        });
     }
     Ok(())
 }
 
 #[cfg(not(feature = "pgch"))]
-fn prune(app: &App) -> Result<()> {
-    let age = if cfg!(feature = "duckdb")
+fn telemetry_days() -> (i64, &'static str) {
+    if cfg!(feature = "duckdb")
         && env::var("DUCKDB_RETENTION_DAYS").is_ok_and(|v| !v.trim().is_empty())
     {
-        days("DUCKDB_RETENTION_DAYS")
+        (days("DUCKDB_RETENTION_DAYS"), "DUCKDB_RETENTION_DAYS")
     } else {
-        days("SQLITE_RETENTION_DAYS")
-    };
+        (days("SQLITE_RETENTION_DAYS"), "SQLITE_RETENTION_DAYS")
+    }
+}
+
+#[cfg(not(feature = "pgch"))]
+fn prune(app: &App) -> Result<()> {
+    let age = telemetry_days().0;
     if age > 0
         && let Some(limit) = Utc::now().checked_sub_days(chrono::Days::new(age as u64))
     {
@@ -195,15 +290,31 @@ fn prune(app: &App) -> Result<()> {
                 &format!("DELETE FROM {table} WHERE {col} < ?"),
                 [stamp(limit)],
             ) {
-                eprintln!("retention of {table} failed: {e}")
+                monitoring::capture_ctx(format!(
+                    "retention: delete from telemetry.{table} failed: {e}"
+                ))
             }
         }
-        app.store()?.execute(
+        if let Err(e) = app.store()?.execute(
             "DELETE FROM session_recording_reasons WHERE fired_at < ?",
             [limit.timestamp_millis()],
-        )?;
+        ) {
+            monitoring::capture_ctx(format!("retention: recording reasons: {e}"))
+        }
     }
-    while compact(app)? {}
+    loop {
+        match compact(app) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => {
+                monitoring::capture_ctx(format!(
+                    "retention: metric_histograms compaction failed: {}",
+                    e.1
+                ));
+                break;
+            }
+        }
+    }
     #[cfg(feature = "duckdb")]
     app.store()?.execute_batch("CHECKPOINT")?;
     #[cfg(not(feature = "duckdb"))]
@@ -245,7 +356,7 @@ fn compact(app: &App) -> Result<bool> {
                 min: row.get(3)?,
                 max: row.get(4)?,
                 zero: row.get(5)?,
-                buckets: serde_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
+                buckets: crate::go_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
             });
             *squares += row.get::<_, f64>(7)?;
         }
@@ -262,12 +373,12 @@ fn compact(app: &App) -> Result<bool> {
     Ok(true)
 }
 
-fn every(app: &Arc<App>, period: Duration, work: fn(&App)) {
+fn every(app: &Arc<App>, period: Duration, work: impl Fn(&App) + Send + 'static) {
     let weak = Arc::downgrade(app);
     std::thread::spawn(move || {
         loop {
             let Some(app) = weak.upgrade() else { break };
-            work(&app);
+            crate::unwind::tick(|| work(&app));
             drop(app);
             std::thread::sleep(period);
         }
@@ -276,34 +387,60 @@ fn every(app: &Arc<App>, period: Duration, work: fn(&App)) {
 
 // Each pass has its own schedule, so a slow hourly prune never delays the log cap.
 pub fn start(app: &Arc<App>) {
-    every(app, Duration::from_secs(86400), |app| {
-        if let Err(e) = monitoring::task("retention.auth_tokens", |t| {
-            let result = accounts(app);
-            t.outcome(&result);
-            result
-        }) {
-            eprintln!("account retention failed: {e:?}")
-        }
-    });
-    every(app, Duration::from_secs(3600), |_| files());
     #[cfg(not(feature = "pgch"))]
-    every(app, Duration::from_secs(3600), |app| {
-        if let Err(e) = monitoring::task("retention.telemetry", |t| {
-            let result = prune(app);
-            if let Err(e) = &result {
-                t.fail(e)
-            }
-            result
-        }) {
-            eprintln!("telemetry retention failed: {e:?}")
+    {
+        let (age, source) = telemetry_days();
+        if age == 0 {
+            monitoring::log(&format!("Telemetry retention disabled ({source}=0)"));
+        } else {
+            monitoring::log(&format!(
+                "Starting telemetry retention worker (TTL: {age} days, interval: 1h0m0s, via {source})"
+            ));
         }
-    });
-    #[cfg(not(feature = "pgch"))]
-    every(app, Duration::from_secs(60), |app| {
-        if let Err(e) = cap_logs(app) {
-            eprintln!("log cap failed: {e:?}")
+        let name = if age == 0 {
+            "retention.histograms"
+        } else {
+            "retention.telemetry"
+        };
+        every(app, Duration::from_secs(3600), move |app| {
+            monitoring::task(name, |_| {
+                if let Err(e) = prune(app) {
+                    monitoring::capture_ctx(format!("retention: {name} failed: {}", e.1))
+                }
+            })
+        });
+        if let Some(n) = env::var("LOG_RECORDS_MAX_ROWS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|n| *n > 0)
+        {
+            monitoring::log(&format!(
+                "Starting log_records row cap worker (max rows: {n}, interval: 1m0s)"
+            ));
         }
-    });
+        every(app, Duration::from_secs(60), |app| {
+            let _ = cap_logs(app);
+        });
+    }
+    let dirs = storage_dirs(true);
+    every(app, Duration::from_secs(3600), move |_| files(&dirs));
+    for worker in ["oauth_sessions", "auth_tokens", "notification_outbox"] {
+        monitoring::log(&format!(
+            "Starting {worker} prune worker (interval: 24h0m0s)"
+        ));
+        every(app, Duration::from_secs(86400), move |app| {
+            monitoring::task(&format!("retention.{worker}"), |t| {
+                match prune_accounts(app, worker) {
+                    Ok(false) => t.skip(),
+                    Err(e) => monitoring::capture_ctx(format!(
+                        "retention: prune {worker} failed: {}",
+                        e.1
+                    )),
+                    Ok(true) => {}
+                }
+            })
+        });
+    }
 }
 
 #[cfg(test)]

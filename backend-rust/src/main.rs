@@ -53,6 +53,7 @@ mod symbols;
 mod systemd;
 mod telemetry;
 mod tokens;
+mod unwind;
 
 use axum::{
     Router,
@@ -77,6 +78,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use traceway_rust::egress;
+use unwind::Lock;
 use uuid::Uuid;
 
 include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
@@ -99,7 +102,7 @@ fn error_body(status: u16, body: Value) -> Error {
     Error(status, format!("\0{body}"), None)
 }
 fn internal(e: impl std::fmt::Display) -> Error {
-    eprintln!("request failed: {e}");
+    monitoring::record_error(&e.to_string());
     err(500, "")
 }
 // A busy or locked store is worth retrying: ingest answers such a failure with 503.
@@ -131,7 +134,7 @@ impl IntoResponse for Error {
         if self.1.is_empty() {
             status.into_response()
         } else if let Some(body) = self.1.strip_prefix('\0') {
-            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            let body: Value = crate::go_json::from_str(body).unwrap_or_default();
             (status, Json(body)).into_response()
         } else {
             let mut response = (status, Json(json!({"error":self.1}))).into_response();
@@ -151,19 +154,37 @@ impl IntoResponse for Error {
     }
 }
 /// Like gin's binder, reads the first JSON value and ignores whatever follows it, takes the last
-/// of repeated keys, and reads invalid UTF-8 and unpaired surrogates as U+FFFD.
+/// of repeated keys, reads invalid UTF-8 and unpaired surrogates as U+FFFD, and reads a number past
+/// the f64 range, which only a typed field refuses (as 0.5, which such a field refuses too).
 fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> serde_json::Result<T> {
+    let zeros = gobind::signless_zeros(data);
+    let data = zeros.as_deref().unwrap_or(data);
     let first = |data: &[u8]| {
-        serde_json::Deserializer::from_slice(data)
+        go_json::reader(data)?
             .into_iter::<Value>()
             .next()
-            .unwrap_or_else(|| serde_json::from_slice(data))
+            .unwrap_or_else(|| crate::go_json::from_slice(data))
     };
-    let value = first(data).or_else(|e| gobind::readable(data).map_or(Err(e), |b| first(&b)))?;
-    serde_json::from_value(value)
+    let value = first(data).or_else(|e| {
+        let readable = gobind::readable(data);
+        let body = readable.as_deref().unwrap_or(data);
+        match gobind::finite(body).or(readable) {
+            Some(b) => first(&b),
+            None => Err(e),
+        }
+    })?;
+    go_json::from_value(value)
 }
 fn parse<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
     decode(data).map_err(|_| invalid())
+}
+/// Go's ClickHouse repositories build their lists with append, so an empty one encodes as null.
+fn go_list(rows: Vec<Value>) -> Value {
+    if cfg!(feature = "pgch") && rows.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(rows)
+    }
 }
 fn stamp(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Nanos, true)
@@ -176,7 +197,10 @@ fn date(s: &str) -> Result<DateTime<Utc>> {
 }
 fn display_date(s: String) -> String {
     let s = s.replace(" +0000 UTC", "Z").replace(' ', "T");
-    let s = if s.len() >= 19 && !s[19..].contains(['Z', '+', '-']) {
+    let s = if s
+        .get(19..)
+        .is_some_and(|rest| !rest.contains(['Z', '+', '-']))
+    {
         format!("{s}Z")
     } else {
         s
@@ -192,16 +216,17 @@ fn get<'a>(q: &'a Query, key: &str) -> &'a str {
     q.get(key).map(String::as_str).unwrap_or_default()
 }
 #[cfg(not(feature = "pgch"))]
-fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
-    let mut db = Connection::open(path)?;
+fn connect(path: &str, telemetry: bool) -> anyhow::Result<Connection> {
+    monitoring::sql::before_open();
+    let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+        .filter(|v| *v > 0)
+        .and_then(|v| v.checked_mul(1024))
+        .unwrap_or(512 * 1024);
     if telemetry {
-        let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
-            .ok()
-            .and_then(|v| v.parse::<i32>().ok())
-            .filter(|v| *v > 0)
-            .and_then(|v| v.checked_mul(1024))
-            .unwrap_or(512 * 1024);
         db.pragma_update(None, "cache_size", -cache_kib)?;
         db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA synchronous=NORMAL;
             PRAGMA temp_store=MEMORY; PRAGMA mmap_size=1073741824; PRAGMA wal_autocheckpoint=50000;")?;
@@ -210,6 +235,23 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
     }
     db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT (datetime('now')))")?;
+    monitoring::sql::hook(&db, telemetry);
+    monitoring::log(&if telemetry {
+        format!(
+            "SQLite telemetry database opened at {path} (page cache: {} MB per connection, up to 1 connections)",
+            cache_kib / 1024
+        )
+    } else {
+        format!("SQLite database opened at {path}")
+    });
+    Ok(db)
+}
+#[cfg(not(feature = "pgch"))]
+fn migrate(
+    db: &mut rusqlite::Connection,
+    dir: &str,
+    migrations: &[(&str, &str)],
+) -> anyhow::Result<()> {
     for (name, sql) in migrations {
         if db
             .prepare_cached("SELECT 1 FROM schema_migrations WHERE version=?")?
@@ -217,13 +259,19 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
         {
             continue;
         }
+        monitoring::log(&format!("migrations: applying {dir}/{name}"));
+        let started = Instant::now();
         let tx = db.transaction()?;
         tx.execute_batch(sql)
             .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
         tx.commit()?;
+        monitoring::log(&format!(
+            "migrations: applied {dir}/{name} in {}",
+            monitoring::go_millis(started.elapsed())
+        ));
     }
-    Ok(db)
+    Ok(())
 }
 
 struct App {
@@ -269,7 +317,7 @@ impl App {
         self.limit_key(format!("{ip} {path}"), max, 60)
     }
     fn limit_key(&self, key: String, max: u32, seconds: u64) -> Result<()> {
-        let mut limits = self.limiter.lock().map_err(internal)?;
+        let mut limits = self.limiter.guard();
         let now = Instant::now();
         limits.retain(|_, (end, _)| *end > now);
         let (end, n) = limits
@@ -324,7 +372,7 @@ impl Call {
         if self.audit
             && let Err(e) = auth::audit(app, self, status)
         {
-            eprintln!("failed to record agent write: {e:?}");
+            monitoring::capture_error("failed to record agent write", &e.1);
         }
     }
 
@@ -440,9 +488,11 @@ impl Call {
                     && let Some((_, log, endpoint)) = query::route(&self.path)
                 {
                     let project = account::access(app, self, user.id)?;
-                    return Ok(
-                        Json(query::api(app, self, &project.id, log, endpoint)?).into_response()
-                    );
+                    return match query::api(app, self, &project.id, log, endpoint) {
+                        Ok(v) => Ok(Json(v).into_response()),
+                        Err(e) if !log => Ok(prometheus_error(e)),
+                        Err(e) => Err(e),
+                    };
                 }
                 match route {
                     ("POST", "setup-tokens" | "projects/batch") | ("GET", "setup/drafts") => {
@@ -736,11 +786,14 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     if req.method() == "OPTIONS" {
         return Err(err(404, "Not found"));
     }
-    let Some(route) = routes::pattern(req.method().as_str(), &path[4..]) else {
+    // gin routes Go's URL.Path, the request path with its escapes decoded.
+    let decoded = unescape_path(path).unwrap_or_default();
+    let Some(route) = routes::pattern(req.method().as_str(), decoded.get(4..).unwrap_or_default())
+    else {
         return routes::redirect_or_missing(&req);
     };
     let (parts, body) = req.into_parts();
-    let path = parts.uri.path().strip_prefix("/api/").ok_or(err(404, ""))?;
+    let path = decoded.strip_prefix("/api/").ok_or(err(404, ""))?;
     let ingest = matches!(
         path,
         "report"
@@ -832,10 +885,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let ingest_project = if ingest || poll {
         let app = app.clone();
         let credential = token.clone();
-        match tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
-            .await
-            .map_err(internal)?
-        {
+        match crate::blocking(move || ingest::authorize(&app, &credential)).await? {
             Ok(project) => Some(project),
             Err(error) => return Ok(reject_unread(error)),
         }
@@ -928,7 +978,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     };
     if let Some(policy) = auth::policy(&call) {
         let app = app.clone();
-        call = match tokio::task::spawn_blocking(move || {
+        call = match crate::blocking(move || {
             let authorized = auth::guard(&app, &mut call, policy).and_then(|_| {
                 if let Some((max, seconds)) = routes::user_limit(&call.method, route) {
                     app.limit_key(
@@ -945,8 +995,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             }
             Ok(call)
         })
-        .await
-        .map_err(internal)?
+        .await?
         {
             Ok(c) => c,
             Err(e) => {
@@ -958,17 +1007,48 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     // Go parses a query API's form itself, and a GET has no form body to read.
     let protocol = query::route(path).map(|(_, log, _)| log);
     let mut unread = None;
-    if method == "GET" && protocol.is_some() {
+    // OpAMP refuses the content type and the project before it reads the body.
+    let refused_poll =
+        poll && !(call.protobuf && call.ingest_project.as_ref().is_some_and(|p| p.2));
+    if method == "GET" && protocol.is_some() || refused_poll {
         unread = Some(body);
     } else {
-        call.body = match body::read(body, path, max, ingest).await {
+        let reading = monitoring::start_span("ingest.read_body").filter(|_| prefetch.is_some());
+        let started = Instant::now();
+        let read = body::read(body, path, max, ingest).await;
+        if let Some(span) = reading {
+            span.end();
+            if let Ok(bytes) = &read {
+                let network = started.elapsed().as_millis().to_string();
+                monitoring::request_attr("ingest.body.prefetched", "true");
+                monitoring::request_attr("ingest.body.wire_bytes", &bytes.len().to_string());
+                monitoring::request_attr("ingest.body.network_ms", &network);
+                monitoring::max(
+                    "traceway.ingest.body.network_ms",
+                    started.elapsed().as_millis() as f64,
+                    &[],
+                );
+            }
+        }
+        if ingest && let Err(e) = &read {
+            let reason = match e.0 {
+                413 => "body_too_large",
+                408 | 503 => "body_too_slow",
+                _ => "client_aborted",
+            };
+            monitoring::request_attr("ingest.rejection_reason", reason);
+            monitoring::request_attr("ingest.content_length", header("content-length"));
+            monitoring::count("traceway.ingest.body_rejected", 1, &[("reason", reason)]);
+        }
+        call.body = match read {
             Ok(bytes) => bytes,
             Err(e) => {
                 if call.audit {
                     let status = e.0;
-                    tokio::task::spawn_blocking(move || call.record(&app, status))
-                        .await
-                        .map_err(internal)?;
+                    crate::blocking(move || call.record(&app, status)).await?;
+                }
+                if e.0 == 413 && protocol == Some(false) {
+                    return Ok(prometheus_error(err(413, "the request body is too large")));
                 }
                 if e.0 == 413 && protocol.is_some() {
                     return Err(err(413, "the request body is too large"));
@@ -988,7 +1068,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
-    let result = tokio::task::spawn_blocking(move || {
+    let result = crate::blocking(move || {
         let _permit = (permit, prefetch);
         let result = call.run(&app);
         call.record(
@@ -1009,8 +1089,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         Ok(response)
     })
-    .await
-    .map_err(internal)?;
+    .await?;
     match unread {
         Some(body) => {
             let response = result.unwrap_or_else(|e| error_response(protocol, e));
@@ -1018,6 +1097,65 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         None => result,
     }
+}
+
+/// Go's `url.PathUnescape`, with invalid UTF-8 read as U+FFFD; `None` for a malformed escape.
+fn unescape_path(path: &str) -> Option<String> {
+    let b = path.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(
+                u8::from_str_radix(hex, 16)
+                    .ok()
+                    .filter(|_| !hex.starts_with('+'))?,
+            );
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Blocking work under the caller's span whose panic, reported once by the panic hook, unwinds
+/// into the awaiting request, so `recovered` answers it.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    match monitoring::blocking(f).await {
+        Ok(value) => Ok(value),
+        Err(e) => match e.try_into_panic() {
+            Ok(payload) => std::panic::resume_unwind(payload),
+            Err(e) => Err(internal(e)),
+        },
+    }
+}
+
+/// gin.Recovery: a panicking handler answers 500 with no body and the connection keeps serving.
+async fn recovered(future: impl std::future::Future<Output = Response>) -> Response {
+    use futures_util::FutureExt;
+    match std::panic::AssertUnwindSafe(future).catch_unwind().await {
+        Ok(response) => response.map(|body| axum::body::Body::new(body::Recovered(body))),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// An error of the Prometheus API's own handlers, in its response struct's order; the
+/// middleware's errors before them are a sorted map (`error_response`).
+fn prometheus_error(e: Error) -> Response {
+    let kind = match e.0 {
+        400 | 413 => "bad_data",
+        422 => "execution",
+        499 => "canceled",
+        503 => "timeout",
+        _ => "internal",
+    };
+    (
+        StatusCode::from_u16(e.0).unwrap(),
+        Json(json!({"status":"error","errorType":kind,"error":e.1})),
+    )
+        .into_response()
 }
 
 fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
@@ -1031,16 +1169,16 @@ fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
     match protocol {
         Some(false) => {
             let kind = match e.0 {
-                400 | 413 => "bad_data",
+                404 => "not_found",
                 401 => "unauthorized",
                 403 => "forbidden",
-                422 => "execution",
-                503 => "timeout",
-                _ => "internal",
+                503 => "unavailable",
+                500.. => "internal",
+                _ => "bad_data",
             };
             (
                 StatusCode::from_u16(e.0).unwrap(),
-                Json(json!({"status":"error","errorType":kind,"error":e.1})),
+                Json(json!({"error":e.1,"errorType":kind,"status":"error"})),
             )
                 .into_response()
         }
@@ -1054,6 +1192,18 @@ async fn handle(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    if unescape_path(req.uri().path()).is_none() {
+        // net/http refuses a request target that does not parse before any handler runs.
+        return (
+            StatusCode::BAD_REQUEST,
+            [
+                ("content-type", "text/plain; charset=utf-8"),
+                ("connection", "close"),
+            ],
+            "400 Bad Request",
+        )
+            .into_response();
+    }
     let req = req.map(body::relayed);
     let protocol = req
         .uri()
@@ -1085,13 +1235,28 @@ async fn handle(
     ]
     .iter()
     .any(|prefix| req.uri().path().starts_with(prefix));
-    let span = app.reporter.as_ref().and_then(|r| r.request(&req));
     let client = app.proxies.client(peer.ip().to_canonical(), req.headers());
-    let mut res = process(app.clone(), client, req)
-        .await
-        .unwrap_or_else(|e| error_response(protocol, e));
-    if let (Some(s), Some(r)) = (span, &app.reporter) {
-        r.record(s, &res);
+    let span = app
+        .reporter
+        .as_ref()
+        .and_then(|r| r.request(&req, peer, client));
+    let started = Instant::now();
+    let ingest_route = monitoring::INGEST_ROUTES
+        .contains(&req.uri().path())
+        .then(|| req.uri().path().to_owned());
+    let mut res = recovered(monitoring::scoped(span.clone(), async {
+        process(app.clone(), client, req)
+            .await
+            .unwrap_or_else(|e| error_response(protocol, e))
+    }))
+    .await;
+    if let Some(r) = &app.reporter {
+        if let Some(route) = ingest_route {
+            monitoring::ingest_outcome(&route, res.status().as_u16(), started.elapsed());
+        }
+        if let Some(s) = span {
+            r.record(s, &res);
+        }
     }
     if plain {
         res.extensions_mut().insert(frontend::Plain);
@@ -1212,16 +1377,43 @@ fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
     tokio::net::TcpListener::from_std(socket)
 }
 
+// Go's goroutine stacks grow to 1 GB, so nesting Go reads (10000-deep JSON, a 16 KB query of
+// parentheses) never overflows it. Every thread here gets room for the same.
+const STACK: usize = 256 << 20;
+
 fn main() -> anyhow::Result<()> {
     let _ = dotenvy::from_path(".env");
-    run()
+    if env::var("RUST_MIN_STACK")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_none_or(|n| n < STACK)
+    {
+        // Safety: no other thread exists yet.
+        unsafe { env::set_var("RUST_MIN_STACK", STACK.to_string()) }
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(STACK)
+        .build()?
+        .block_on(run())
 }
-#[tokio::main]
 async fn run() -> anyhow::Result<()> {
+    let reporter = monitoring::Reporter::start();
+    let result = serve(reporter).await;
+    if let Err(e) = &result
+        && monitoring::enabled()
+    {
+        // Go's exitOnMisconfiguration: the reason reaches self-monitoring before the exit.
+        monitoring::fatal(&format!("FATAL: {e}"));
+        monitoring::stop(Duration::from_secs(5));
+    }
+    result
+}
+async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
     let proxies = proxies::Proxies::from_env()?;
     symbols::check_settings()?;
     let secret = env::var("JWT_SECRET")?;
-    tokio::task::spawn_blocking(storage::init).await??;
+    monitoring::blocking(storage::init).await??;
     anyhow::ensure!(
         secret.len() >= 32
             && !matches!(
@@ -1240,12 +1432,12 @@ async fn run() -> anyhow::Result<()> {
     let mut listeners = vec![];
     for value in ports.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Ok(port) = value.parse::<u16>() else {
-            eprintln!("WARNING: invalid port {value}");
+            monitoring::log(&format!("WARNING: not listening on :{value}: invalid port"));
             continue;
         };
         match listen(port) {
             Ok(listener) => listeners.push(listener),
-            Err(e) => eprintln!("WARNING: not listening on :{port}: {e}"),
+            Err(e) => monitoring::log(&format!("WARNING: not listening on :{port}: {e}")),
         }
     }
     anyhow::ensure!(
@@ -1266,17 +1458,22 @@ async fn run() -> anyhow::Result<()> {
     }
     let heartbeat = systemd::migrations();
     #[cfg(feature = "pgch")]
-    let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
+    let (main_db, telemetry_db) = monitoring::blocking(remote::open).await??;
     #[cfg(not(feature = "pgch"))]
-    let main_db = connect(&path, false, SQLITE)?;
+    let mut main_db = connect(&path, false)?;
     #[cfg(not(feature = "pgch"))]
-    let telemetry_db = telemetry::open(&path)?;
+    let mut telemetry_db = telemetry::open_store(&path)?;
+    #[cfg(not(feature = "pgch"))]
+    {
+        migrate(&mut main_db, "sqlite", SQLITE)?;
+        telemetry::migrate(&mut telemetry_db)?;
+    }
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
     let (recordings, uploads) = recordings::Queue::new();
     let app = App {
         proxies,
-        reporter: monitoring::Reporter::start(),
+        reporter,
         recordings,
         executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
@@ -1284,7 +1481,7 @@ async fn run() -> anyhow::Result<()> {
         client_logs: Mutex::default(),
         client_slots: admission::Admission::client_slots(),
         progress,
-        providers: tokio::task::spawn_blocking(sso::providers).await?,
+        providers: monitoring::blocking(sso::providers).await?,
         health: overview::Health::default(),
         slo_publish: Mutex::default(),
         slo_wake,
@@ -1317,19 +1514,24 @@ async fn run() -> anyhow::Result<()> {
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
     start_progress(&app);
-    recordings::start(&app, uploads);
-    client_metrics::start(&app);
-    retention::start(&app);
-    moveover::start(&app);
+    monitoring::log(if env::var("SMTP_ENABLED").as_deref() == Ok("true") {
+        "Email service initialized with SMTP"
+    } else {
+        "Email service initialized in log-only mode (SMTP disabled)"
+    });
     monitor::start(&app);
     slo::start(&app, wakeups);
+    retention::start(&app);
+    moveover::start(&app);
+    recordings::start(&app, uploads);
+    client_metrics::start(&app);
     monitoring::start(&app);
     let weak = Arc::downgrade(&app);
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             let Some(app) = weak.upgrade() else { break };
-            app.mcp.prune();
+            unwind::tick(|| app.mcp.prune());
         }
     });
     let router = Router::new()
@@ -1343,6 +1545,11 @@ async fn run() -> anyhow::Result<()> {
         .with_state(app.clone());
     let mut servers = tokio::task::JoinSet::new();
     let (shutdown, stop) = tokio::sync::watch::channel(false);
+    for listener in listeners.iter().skip(1).chain(listeners.first()) {
+        if let Ok(addr) = listener.local_addr() {
+            monitoring::log(&format!("Starting server on {addr}"));
+        }
+    }
     for listener in listeners {
         let service = router
             .clone()
@@ -1366,7 +1573,7 @@ async fn run() -> anyhow::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let stopping = app.clone();
     // The listeners stay open meanwhile: this instance may be its own OTLP collector.
-    tokio::task::spawn_blocking(move || shut_down(&stopping, deadline)).await?;
+    monitoring::blocking(move || shut_down(&stopping, deadline)).await?;
     let _ = shutdown.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(1), servers.join_all()).await;
     if let Some(signal) = signal {
@@ -1388,7 +1595,7 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
     type Work = fn(&App);
     let drain: Work = |app| {
         if let Err(e) = client_metrics::flush(app) {
-            eprintln!("could not flush client metrics during shutdown: {e:?}")
+            monitoring::capture_error("client metrics flush failed", &e.1)
         }
     };
     let (done, finished) = std::sync::mpsc::channel::<()>();
@@ -1402,13 +1609,13 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
     #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
     let mut workers: Vec<Work> = vec![drain, |app| {
         if let Err(e) = app.executor.stop(app) {
-            eprintln!("monitor handoff failed: {e:?}")
+            monitoring::capture_error("monitor handoff failed", &e.1)
         }
     }];
     #[cfg(feature = "pgch")]
     workers.push(|app| {
         if let Err(e) = slo::shards::release(app) {
-            eprintln!("SLO handoff failed: {e:?}")
+            monitoring::capture_error("SLO handoff failed", &e.1)
         }
     });
     let mut pending = workers.len();
@@ -1469,5 +1676,89 @@ mod overload_tests {
                 size > 2 * 1024 * 1024
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn paths_unescape_like_go() {
+        assert_eq!(
+            unescape_path("/api/a%2Fb%20c").as_deref(),
+            Some("/api/a/b c")
+        );
+        assert_eq!(unescape_path("/api/%ff").as_deref(), Some("/api/\u{fffd}"));
+        for bad in ["/api/%zz", "/api/%4", "/api/%", "/api/%+1"] {
+            assert_eq!(unescape_path(bad), None, "{bad}");
+        }
+    }
+    use axum::body::Body;
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn route(req: Request) -> Response {
+        recovered(async move {
+            let result: Result<Response> = match req.uri().path() {
+                "/async" => panic!("async handler failed"),
+                "/blocking" => {
+                    blocking(|| -> Result<Response> { panic!("blocking handler failed") })
+                        .await
+                        .and_then(|r| r)
+                }
+                "/stream" => Ok(
+                    Body::from_stream(futures_util::stream::iter([0, 1]).map(|i| {
+                        assert_eq!(i, 0, "stream failed");
+                        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b"first"))
+                    }))
+                    .into_response(),
+                ),
+                _ => Ok("OK".into_response()),
+            };
+            result.unwrap_or_else(|e| error_response(Some(false), e))
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_panicking_handler_answers_500_and_the_connection_keeps_serving() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(route)).await });
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut answers = String::new();
+        for (path, end) in [
+            ("/async", "\r\n\r\n"),
+            ("/blocking", "\r\n\r\n"),
+            ("/stream", "0\r\n\r\n"),
+            ("/ok", "OK"),
+        ] {
+            stream
+                .write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut answer = Vec::new();
+            while !answer.ends_with(end.as_bytes()) {
+                let mut buf = vec![0; 4096];
+                let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(n > 0, "connection closed after {path}");
+                answer.extend_from_slice(&buf[..n]);
+            }
+            answers.push_str(&String::from_utf8_lossy(&answer));
+            answers.push('|');
+        }
+        let parts: Vec<_> = answers.split('|').collect();
+        for part in &parts[..2] {
+            assert!(part.starts_with("HTTP/1.1 500"), "{part}");
+            assert!(part.contains("content-length: 0"), "{part}");
+            assert!(!part.contains("connection: close"), "{part}");
+        }
+        assert!(parts[2].starts_with("HTTP/1.1 200") && parts[2].contains("first"));
+        assert!(parts[2].ends_with("0\r\n\r\n"), "{}", parts[2]);
+        assert!(parts[3].starts_with("HTTP/1.1 200") && parts[3].ends_with("OK"));
     }
 }

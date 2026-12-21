@@ -137,7 +137,7 @@ impl Search {
             .skip(offset)
             .take(self.pagination.page_size)
             .collect::<Vec<_>>();
-        Ok(json!({"data":rows,"pagination":pagination}))
+        Ok(json!({"data":go_list(rows),"pagination":pagination}))
     }
 }
 fn run(r: &telemetry::Row, task: bool, detail: bool) -> telemetry::Result<Value> {
@@ -146,19 +146,36 @@ fn run(r: &telemetry::Row, task: bool, detail: bool) -> telemetry::Result<Value>
     if attrs == json!({}) {
         attrs = Value::Null
     }
-    let mut row = json!({"id":s("id")?,"projectId":s("project_id")?,"duration":r.get::<_,i64>("duration")?,"recordedAt":display_date(s("recorded_at")?),"clientIP":s("client_ip")?,"attributes":attrs,"appVersion":s("app_version")?,"serverName":s("server_name")?,"traceId":s("trace_id")?,"spanId":s("span_id")?,"isRoot":detail&&r.get::<_,bool>("is_root")?});
+    let mut row = json!({"id":s("id")?,"projectId":s("project_id")?});
+    if task {
+        row["taskName"] = json!(s("task_name")?)
+    } else {
+        row["endpoint"] = json!(s("endpoint")?)
+    }
+    row["duration"] = json!(r.get::<_, i64>("duration")?);
+    row["recordedAt"] = json!(display_date(s("recorded_at")?));
+    if !task {
+        row["statusCode"] = json!(r.get::<_, i64>("status_code")?);
+        row["bodySize"] = json!(r.get::<_, i64>("body_size")?);
+    }
+    row["clientIP"] = json!(s("client_ip")?);
+    row["attributes"] = attrs;
+    for (key, col) in [
+        ("appVersion", "app_version"),
+        ("serverName", "server_name"),
+        ("traceId", "trace_id"),
+        ("spanId", "span_id"),
+    ] {
+        row[key] = json!(s(col)?)
+    }
     let parent = s("parent_span_id")?;
     if !parent.is_empty() {
         row["parentSpanId"] = json!(parent)
     }
-    if task {
-        row["taskName"] = json!(s("task_name")?)
-    } else {
-        row["endpoint"] = json!(s("endpoint")?);
-        row["statusCode"] = json!(r.get::<_, i64>("status_code")?);
+    if !task {
         row["isStream"] = json!(detail && r.get::<_, bool>("is_stream")?);
-        row["bodySize"] = json!(r.get::<_, i64>("body_size")?);
     }
+    row["isRoot"] = json!(detail && r.get::<_, bool>("is_root")?);
     Ok(row)
 }
 fn percentile(sorted: &[i64], q: f64) -> f64 {
@@ -197,7 +214,20 @@ fn stats(rows: &[Value], task: bool, minutes: f64) -> Value {
     if !task {
         out["apdex"] = json!(measure(satisfied / n));
         out["errorRate"] = json!(errors as f64 * 100. / n);
-        out["isStream"] = json!(stream)
+        out["isStream"] = json!(stream);
+        crate::go_json::order(
+            &mut out,
+            &[
+                "count",
+                "avgDuration",
+                "medianDuration",
+                "p95Duration",
+                "p99Duration",
+                "apdex",
+                "errorRate",
+                "throughput",
+            ],
+        );
     }
     out
 }
@@ -292,26 +322,31 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         if tail == key && item[field] == name.as_str() {
             every.push(item.clone());
         }
+        // FindAll pages every run in the range: no search, filter or root choice applies.
+        let listing = tail.is_empty();
         let root = item["isRoot"] == true;
-        if (tail == key && item[field] != name.as_str())
-            || (q.root_filter == "root" && !root)
-            || (q.root_filter == "non_root" && root)
-            || (!q.method_filter.is_empty()
-                && !item[field]
-                    .as_str()
-                    .unwrap_or_default()
-                    .starts_with(&format!("{} ", q.method_filter.to_uppercase())))
+        if !listing
+            && ((tail == key && item[field] != name.as_str())
+                || (q.root_filter == "root" && !root)
+                || (q.root_filter == "non_root" && root)
+                || (!q.method_filter.is_empty()
+                    && !item[field]
+                        .as_str()
+                        .unwrap_or_default()
+                        .starts_with(&format!("{} ", q.method_filter.to_uppercase()))))
         {
             continue;
         }
-        if !q.matching(
-            &item,
-            if tail == key {
-                &[]
-            } else {
-                std::slice::from_ref(&field)
-            },
-        ) {
+        if !listing
+            && !q.matching(
+                &item,
+                if tail == key {
+                    &[]
+                } else {
+                    std::slice::from_ref(&field)
+                },
+            )
+        {
             continue;
         }
         if tail == "chart" && item["isStream"] == true {
@@ -330,14 +365,25 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     }
     let summary =
         (tail == key).then(|| stats(&every, task, (to - from).num_milliseconds() as f64 / 60000.));
-    let order = match q.order_by.as_str() {
-        "statusCode" if !task => "statusCode",
-        "duration" => "duration",
-        _ => "recordedAt",
+    let order = if tail.is_empty() {
+        q.sort_direction = "desc".into();
+        match q.order_by.as_str() {
+            "status_code" if !task => "statusCode",
+            "body_size" if !task => "bodySize",
+            "duration" => "duration",
+            _ => "recordedAt",
+        }
+    } else {
+        match q.order_by.as_str() {
+            "statusCode" if !task => "statusCode",
+            "duration" => "duration",
+            _ => "recordedAt",
+        }
     };
     let mut result = q.paginate(data, order)?;
     if let Some(summary) = summary {
-        result["stats"] = summary
+        result["stats"] = summary;
+        crate::go_json::order(&mut result, &["data", "stats"]);
     }
     Ok(result)
 }
@@ -391,6 +437,7 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
         let mut value = json!({"exceptionHash":r.get::<_,String>(0)?,"stackTrace":r.get::<_,String>(1)?,"recordedAt":date(&at)?.to_rfc3339_opts(SecondsFormat::Secs,true)});
         if r.get::<_, bool>(3)? {
             value["id"] = json!(r.get::<_, String>(5)?);
+            crate::go_json::order(&mut value, &["id"]);
             let fields: Value = r.get(6)?;
             if fields.as_object().is_some_and(|o| !o.is_empty()) {
                 value["attributes"] = fields
@@ -405,7 +452,19 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
     if let Some(e) = exception {
         result["exception"] = e
     }
-    result[if task { "task" } else { "endpoint" }] = row;
+    let key = if task { "task" } else { "endpoint" };
+    result[key] = row;
+    crate::go_json::order(
+        &mut result,
+        &[
+            key,
+            "spanGraphStatus",
+            "spans",
+            "hasSpans",
+            "exception",
+            "messages",
+        ],
+    );
     Ok(result)
 }
 
@@ -572,6 +631,23 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
                 node.as_object_mut().unwrap().extend(data)
             }
         }
+        crate::go_json::order(
+            node,
+            &[
+                "projectId",
+                "projectName",
+                "traceType",
+                "traceId",
+                "spanId",
+                "endpoint",
+                "task",
+                "aiTrace",
+                "spanGraphStatus",
+                "spans",
+                "exception",
+                "parentEntitySpanId",
+            ],
+        );
     }
     Ok(json!({"traceId":trace,"nodes":nodes}))
 }

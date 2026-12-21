@@ -97,19 +97,23 @@ pub fn redirect(method: &str, status: StatusCode, location: &str) -> Response {
         }
         url = query.map_or_else(|| path.clone(), |q| format!("{path}?{q}"));
     }
-    let header = url
+    let header: Vec<u8> = url
         .bytes()
-        .map(|b| {
-            if b < 0x80 {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
+        .flat_map(|b| match b {
+            b'\r' | b'\n' => vec![b' '],
+            0..0x80 => vec![b],
+            _ => format!("%{b:02x}").into_bytes(),
         })
-        .collect::<String>();
+        .collect();
+    let header = header.trim_ascii().to_vec();
     let mut response = status.into_response();
     let headers = response.headers_mut();
-    headers.insert(header::LOCATION, header.parse().unwrap());
+    let value = header::HeaderValue::from_bytes(&header).unwrap_or_else(|_| {
+        // Go writes a configured URL's other control bytes as they are; the bytes are only
+        // header-unsafe, not memory-unsafe. Cargo.toml turns off http's debug check of them.
+        unsafe { header::HeaderValue::from_maybe_shared_unchecked(header) }
+    });
+    headers.insert(header::LOCATION, value);
     if matches!(method, "GET" | "HEAD") {
         headers.insert(
             header::CONTENT_TYPE,
@@ -169,9 +173,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
         .unwrap_or_default()
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    let status = tokio::task::spawn_blocking(move || site(&app, &host))
-        .await
-        .map_err(internal)??;
+    let status = crate::blocking(move || site(&app, &host)).await??;
     if let Some((title, slug, description)) = status {
         if !name.is_empty() {
             return Ok(redirect(req.method().as_str(), StatusCode::FOUND, "/"));
@@ -214,4 +216,18 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
         "index.html",
         file("index.html").ok_or(err(404, "Not found"))?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirect_keeps_control_bytes() {
+        let r = redirect("GET", StatusCode::FOUND, "http://a.test/x\x01y\ny\u{e9}");
+        assert_eq!(
+            r.headers()[header::LOCATION].as_bytes(),
+            b"http://a.test/x\x01y y%c3%a9"
+        );
+    }
 }

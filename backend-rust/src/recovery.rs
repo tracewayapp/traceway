@@ -21,7 +21,7 @@ fn deliver(email: &str, msg: Value) {
     let cfg = json!({"recipients":[email]});
     std::thread::spawn(move || {
         if let Err(e) = monitor::mail::send(&cfg, &msg) {
-            eprintln!("Account email delivery failed: {e}")
+            monitoring::log(&format!("Failed to send email: {e}"))
         }
     });
 }

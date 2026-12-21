@@ -965,6 +965,7 @@ impl Server {
                     return Err(usage("pass incident_id or unlink_incident, not both"));
                 }
                 let mut doc = self.request("GET", &path, &query, None)?;
+                post_mortem(&doc)?;
                 doc["expectedUpdatedAt"] = doc["updatedAt"].clone();
                 for (k, v) in input.as_object().unwrap() {
                     doc[k] = v.clone()
@@ -1161,24 +1162,47 @@ fn camel(a: &Value) -> Value {
     out
 }
 pub(super) fn stdio(write: bool, args: &Args) -> Result<()> {
-    let mut server = if let (Ok(url), Ok(token)) = (
-        std::env::var("TRACEWAY_URL"),
-        std::env::var("TRACEWAY_TOKEN"),
-    ) {
+    let bin = if write { "traceway-write" } else { "traceway" };
+    let refused = |e: &str| fail(4, "not_authenticated", format!("{bin} mcp: {e}"));
+    let env = |k| std::env::var(k).unwrap_or_default();
+    let (url, token) = (env("TRACEWAY_URL"), env("TRACEWAY_TOKEN"));
+    let profile = args.profile.as_deref().filter(|p| !p.is_empty());
+    let from_env = !(url.is_empty() && token.is_empty());
+    if from_env && profile.is_some() {
+        eprintln!("{bin} mcp: ignoring TRACEWAY_URL/TRACEWAY_TOKEN because --profile was given");
+    }
+    let mut server = if from_env && profile.is_none() {
+        if url.is_empty() || token.is_empty() {
+            return Err(refused(
+                "TRACEWAY_URL and TRACEWAY_TOKEN must be set together",
+            ));
+        }
+        if !write && token.starts_with("tww_") {
+            return Err(refused(
+                "TRACEWAY_TOKEN is a write token (tww_): run 'traceway-write mcp' for write access, or use a Read only token (twp_) here",
+            ));
+        }
         let url = url.trim_end_matches('/').to_string();
-        let mut server = Server::bearer(
-            url.clone(),
-            url,
-            token,
-            std::env::var("TRACEWAY_PROJECT").unwrap_or_default(),
-            write,
-        )
-        .map_err(io_error)?;
+        let project = args
+            .project
+            .clone()
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| env("TRACEWAY_PROJECT"));
+        let mut server =
+            Server::bearer(url.clone(), url, token, project, write).map_err(io_error)?;
         server.auth_hint = "the TRACEWAY_TOKEN this server was started with is expired or revoked; rotate it and restart the MCP server".into();
         server
     } else {
-        let profile = Session::load(write, args.profile.as_deref())?;
-        profile.require()?;
+        let profile = Session::load(write, profile)?;
+        if let Some(e) = profile
+            .broken()
+            .map(str::to_owned)
+            .or_else(|| profile.require_profile().err().map(|e| e.message))
+        {
+            return Err(refused(&format!(
+                "not logged in ({e}): run '{bin} login --url https://<instance>' in a terminal, then reconnect this MCP server"
+            )));
+        }
         Server {
             base: profile.url().to_string(),
             project: project(&profile, args).unwrap_or_default(),

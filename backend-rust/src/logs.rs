@@ -88,15 +88,21 @@ fn log_row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |name: &str| r.get::<_, String>(name);
     let attrs = |name: &str| -> telemetry::Result<Value> {
         let v: Value = r.get(name)?;
-        Ok(if v == json!({}) { Value::Null } else { v })
+        // clickhouse-go scans an empty Map into an empty Go map, never nil.
+        Ok(if v == json!({}) && !cfg!(feature = "pgch") {
+            Value::Null
+        } else {
+            v
+        })
     };
     Ok(
         json!({"id":s("id")?,"projectId":s("project_id")?,"timestamp":display_date(s("timestamp")?),
         "traceId":s("trace_id")?,"spanId":s("span_id")?,"traceFlags":r.get::<_,u8>("trace_flags")?,
         "severityText":s("severity_text")?,"severityNumber":r.get::<_,u8>("severity_number")?,
-        "serviceName":s("service_name")?,"body":s("body")?,"scopeName":s("scope_name")?,"scopeVersion":s("scope_version")?,
-        "resourceSchemaUrl":s("resource_schema_url")?,"scopeSchemaUrl":s("scope_schema_url")?,
-        "logAttributes":attrs("log_attributes")?,"scopeAttributes":attrs("scope_attributes")?,"resourceAttributes":attrs("resource_attributes")?}),
+        "serviceName":s("service_name")?,"body":s("body")?,
+        "resourceSchemaUrl":s("resource_schema_url")?,"resourceAttributes":attrs("resource_attributes")?,
+        "scopeSchemaUrl":s("scope_schema_url")?,"scopeName":s("scope_name")?,"scopeVersion":s("scope_version")?,
+        "scopeAttributes":attrs("scope_attributes")?,"logAttributes":attrs("log_attributes")?}),
     )
 }
 pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
@@ -269,22 +275,28 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         "DESC"
     };
     let offset = (page - 1).checked_mul(page_size).ok_or_else(invalid)?;
-    let data = if count == 0 {
+    let rows: Vec<Value> = if count == 0 {
+        vec![]
+    } else {
+        db.prepare_cached(&format!(
+            "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {dir},id LIMIT ? OFFSET ?"
+        ))?
+        .query_map(
+            params_from_iter(
+                args.into_iter()
+                    .chain([page_size.to_string(), offset.to_string()]),
+            ),
+            log_row,
+        )?
+        .collect::<telemetry::Result<_>>()?
+    };
+    // SQLite returns nothing when nothing matched, ClickHouse an empty page as nil, DuckDB always a list.
+    let data = if rows.is_empty()
+        && (cfg!(feature = "pgch") || (count == 0 && !cfg!(feature = "duckdb")))
+    {
         Value::Null
     } else {
-        Value::Array(
-            db.prepare_cached(&format!(
-                "SELECT * FROM log_records WHERE {sql} ORDER BY {order} {dir},id LIMIT ? OFFSET ?"
-            ))?
-            .query_map(
-                params_from_iter(
-                    args.into_iter()
-                        .chain([page_size.to_string(), offset.to_string()]),
-                ),
-                log_row,
-            )?
-            .collect::<telemetry::Result<_>>()?,
-        )
+        Value::Array(rows)
     };
     Ok(
         json!({"data":data,"pagination":{"page":page,"pageSize":page_size,"total":count,"totalPages":(count+page_size-1)/page_size}}),
@@ -327,7 +339,7 @@ fn distribution(
             total += 1;
         }
     }
-    Ok(json!({"total":total,"intervalSeconds":step,"buckets":buckets}))
+    Ok(json!({"intervalSeconds":step,"total":total,"buckets":buckets}))
 }
 
 pub fn interval(from: i64, to: i64, max: i64) -> i64 {

@@ -8,6 +8,8 @@ pub struct Dialect {
     pub is_array: fn(&str) -> String,
     pub start_ns: &'static str,
     pub columns: &'static str,
+    /// What the outer select reads from `columns`.
+    pub output: &'static str,
     pub version: &'static str,
     pub settings: &'static str,
 }
@@ -18,6 +20,7 @@ pub const SQLITE: Dialect = Dialect {
     is_array: |text| format!("substr({text}, 1, 1) = '['"),
     start_ns: "CAST(start_time_unix_nano AS INTEGER)",
     columns: "trace_id, span_id, parent_span_id, duration, otlp",
+    output: "trace_id, span_id, parent_span_id, duration, otlp",
     version: "otlp",
     settings: "",
 };
@@ -28,6 +31,7 @@ pub const DUCKDB: Dialect = Dialect {
     is_array: |text| format!("starts_with({text}, '[')"),
     start_ns: "start_time_unix_nano",
     columns: "trace_id, span_id, parent_span_id, duration, otlp",
+    output: "trace_id, span_id, parent_span_id, duration, otlp",
     version: "otlp",
     settings: "",
 };
@@ -38,7 +42,8 @@ pub const CLICKHOUSE: Dialect = Dialect {
     attribute: "span_attributes[?]",
     is_array: |text| format!("startsWith({text}, '[')"),
     start_ns: "start_time_unix_nano",
-    columns: "trace_id, span_id, parent_span_id, duration, base64Encode(span_version), base64Encode(resource_pb), base64Encode(scope_pb), base64Encode(span_pb)",
+    columns: "trace_id, span_id, parent_span_id, duration, span_version, resource_pb, scope_pb, span_pb",
+    output: "trace_id, span_id, parent_span_id, duration, base64Encode(span_version), base64Encode(resource_pb), base64Encode(scope_pb), base64Encode(span_pb)",
     version: "span_version",
     settings: " SETTINGS max_execution_time=30, timeout_overflow_mode='throw', max_memory_usage=2147483648, max_bytes_before_external_sort=536870912, optimize_read_in_order=1",
 };
@@ -189,14 +194,14 @@ impl Select {
             " AND trace_id IN (SELECT trace_id FROM spans_v2 WHERE {})",
             self.matching_sql(d, &mut args)
         );
-        let columns = d.columns;
+        let (columns, output) = (d.columns, d.output);
         let mut query = if self.whole_traces {
-            format!("SELECT {columns} FROM spans_v2 WHERE {clause}")
+            format!("SELECT {output} FROM spans_v2 WHERE {clause}")
         } else {
             // Choose the same retry as the whole-trace plan, including versions
             // that moved outside the bucket range but still fall within the margin.
             let mut q = format!(
-                "SELECT {columns} FROM (SELECT {columns}, start_time_unix_nano, ({matches}) AS matches_span, row_number() OVER (PARTITION BY trace_id, span_id ORDER BY duration DESC, {} DESC) AS retry_rank FROM spans_v2 WHERE {clause}) AS versions WHERE retry_rank = 1 AND matches_span",
+                "SELECT {output} FROM (SELECT {columns}, start_time_unix_nano, ({matches}) AS matches_span, row_number() OVER (PARTITION BY trace_id, span_id ORDER BY duration DESC, {} DESC) AS retry_rank FROM spans_v2 WHERE {clause}) AS versions WHERE retry_rank = 1 AND matches_span",
                 d.version
             );
             if self.margin > TimeDelta::zero() {
@@ -396,6 +401,12 @@ mod tests {
                 assert!(sql.ends_with(&format!(" ORDER BY trace_id{}", d.settings)));
                 assert!(sql.contains(&format!("({} IN ('0', '-0') OR ", d.attribute)));
                 assert_eq!(sql.contains("retry_rank"), !whole);
+                let outer = if whole {
+                    format!("SELECT {} FROM spans_v2 WHERE ", d.output)
+                } else {
+                    format!("SELECT {} FROM (SELECT {}, ", d.output, d.columns)
+                };
+                assert!(sql.starts_with(&outer), "{sql}");
             }
         }
         let (sql, args) = select(leaf(Column::Kind, "", "=", Operand::Int(2)), true).sql(&SQLITE);

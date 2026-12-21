@@ -41,18 +41,19 @@ pub fn start_touches(app: &Arc<App>) {
     std::thread::spawn(move || {
         for (id, at) in touches {
             let Some(app) = app.upgrade() else { break };
-            if let Err(e) = app
-                .db()
-                .map_err(|e| anyhow::anyhow!("{e:?}"))
-                .and_then(|db| {
-                    db.execute(
-                        "UPDATE personal_access_tokens SET last_used_at=? WHERE id=?",
-                        params![stamp(at), id],
-                    )
-                    .map_err(Into::into)
-                })
-            {
-                eprintln!("failed to record personal access token use: {e}");
+            let touch = || {
+                app.db()
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))
+                    .and_then(|db| {
+                        db.execute(
+                            "UPDATE personal_access_tokens SET last_used_at=? WHERE id=?",
+                            params![stamp(at), id],
+                        )
+                        .map_err(Into::into)
+                    })
+            };
+            if let Some(Err(e)) = crate::unwind::tick(touch) {
+                monitoring::capture(format!("failed to record personal access token use: {e}"));
             }
         }
     });
@@ -282,7 +283,7 @@ fn verify_captcha(secret: &str, token: &str, ip: IpAddr) -> Result<()> {
         return Err(err(400, "captcha verification required"));
     }
     let failed = || err(400, "captcha verification failed");
-    let client = reqwest::blocking::Client::builder()
+    let client = egress::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(internal)?;
@@ -466,7 +467,7 @@ pub fn grant(app: &App, c: &Call) -> Result {
     if !revoked && live == 0 {
         return Err(bad());
     }
-    let mut cache = app.rotations.lock().map_err(internal)?;
+    let mut cache = app.rotations.guard();
     cache.retain(|_, (when, _)| when.elapsed() < Duration::from_secs(30));
     // The conditional update is what keeps two replicas from rotating the same token.
     let replay = revoked

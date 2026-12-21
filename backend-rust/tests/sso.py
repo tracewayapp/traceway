@@ -5,6 +5,7 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import socket
 from threading import Thread
 import time
 import unittest
@@ -35,7 +36,7 @@ class Issuer(BaseHTTPRequestHandler):
             self.send(dict(sub='user',email='reader@example.net',email_verified=True,name='Reader'))
         else:
             url = self.server.url
-            self.send(dict(issuer=url, authorization_endpoint=url+'/login',token_endpoint=url+'/token',
+            self.send(dict(issuer=url, authorization_endpoint=url+getattr(self.server,'login','/login'),token_endpoint=url+'/token',
                            userinfo_endpoint=url+'/userinfo'))
 
     def do_POST(self):
@@ -112,6 +113,31 @@ class Sso(unittest.TestCase):
         self.assertEqual(org['timezone'],'UTC')
         self.assertEqual(org['role'],'owner')
         self.assertEqual(org['name'],'Lab')
+        self.assertEqual(list(org),['id','name','role','timezone'])
+
+
+    def test_odd_authorization_endpoint(self):
+        """A provider's endpoint is redirected to as Go's http.Redirect writes it: line breaks become
+        spaces, other bytes below 0x80 are sent as they are and the rest as lowercase escapes."""
+        for login, sent in [('/lo\x01gin', b'/lo\x01gin'), ('/lo\r\ngin', b'/lo  gin'), ('/lo\x7f', b'/lo\x7f'),
+                            ('/\u00e9', b'/%c3%a9')]:
+            issuer = ThreadingHTTPServer(('127.0.0.1',0),Issuer)
+            issuer.url = 'http://127.0.0.1:'+str(issuer.server_port)
+            issuer.login = login
+            self.addCleanup(issuer.server_close)
+            self.addCleanup(issuer.shutdown)
+            Thread(target=issuer.serve_forever,daemon=True).start()
+            with fresh(OIDC_CLIENT_ID='web',OIDC_CLIENT_SECRET=SECRET,OIDC_DISCOVERY_URL=issuer.url+'/discovery') as c:
+                with socket.create_connection(('127.0.0.1',c.conn.port)) as s:
+                    s.sendall(b'GET /api/auth/start/oidc HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
+                    data = b''
+                    while chunk := s.recv(65536):
+                        data += chunk
+                head = data.split(b'\r\n\r\n')[0].split(b'\r\n')
+                self.assertEqual(head[0], b'HTTP/1.1 307 Temporary Redirect')
+                location = [h for h in head if h.lower().startswith(b'location: ')]
+                self.assertEqual(len(location), 1, head)
+                self.assertTrue(location[0][10:].startswith(issuer.url.encode()+sent+b'?client_id=web&'), location)
 
 
 if __name__ == '__main__':

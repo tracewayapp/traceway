@@ -177,6 +177,23 @@ pub(super) fn attach_reasons(
         if let Some(reasons) = groups.get(field(item, "id")) {
             item["recordingReasons"] = json!(reasons)
         }
+        crate::go_json::order(
+            item,
+            &[
+                "recordingReasons",
+                "id",
+                "projectId",
+                "startedAt",
+                "endedAt",
+                "duration",
+                "clientIP",
+                "attributes",
+                "appVersion",
+                "serverName",
+                "traceId",
+                "hasRecording",
+            ],
+        );
     }
     Ok(())
 }
@@ -198,7 +215,7 @@ pub fn read(app: &App, c: &Call, p: &str, table: &str) -> Result {
     if q.rule_id != 0 {
         let ids = trigger_ids(app, p, q.rule_id)?;
         if ids.is_empty() {
-            return q.base.paginate(vec![], "startedAt");
+            return Ok(json!({"data":[],"pagination":q.base.pagination.response(0)}));
         }
         q.attribute_filters.push(Filter {
             key: "__recording_trigger".into(),
@@ -251,5 +268,5 @@ pub fn read(app: &App, c: &Call, p: &str, table: &str) -> Result {
         )?
     };
     attach_reasons(&db, p, &mut data)?;
-    Ok(json!({"data":data,"pagination":q.base.pagination.response(total)}))
+    Ok(json!({"data":go_list(data),"pagination":q.base.pagination.response(total)}))
 }

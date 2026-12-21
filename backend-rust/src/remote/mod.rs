@@ -137,6 +137,12 @@ where
     values.into_iter().map(value).collect()
 }
 impl Connection {
+    pub fn rollback(&self) {
+        match self {
+            Self::Pg(pg) => pg.rollback(),
+            Self::Ch(ch) => ch.discard(),
+        }
+    }
     pub fn try_clone(&self) -> Result<Self> {
         match self {
             Self::Ch(ch) => Ok(Self::Ch(ch.writer())),

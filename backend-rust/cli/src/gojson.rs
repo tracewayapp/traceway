@@ -217,3 +217,21 @@ pub fn frame(data: &[u8]) -> std::result::Result<usize, Option<String>> {
     scan.value(first)?;
     Ok(scan.i)
 }
+
+/// The syntax error json.Unmarshal reports for `data`, if any.
+pub fn unmarshal_syntax(data: &[u8]) -> Option<String> {
+    let mut scan = Scan { b: data, i: 0 };
+    let eof = || Some("unexpected end of JSON input".to_string());
+    let Ok(first) = scan.token() else {
+        return eof();
+    };
+    match scan.value(first) {
+        Ok(()) => {}
+        Err(None) => return eof(),
+        Err(message) => return message,
+    }
+    match scan.token() {
+        Err(_) => None,
+        Ok(_) => scan.bad("after top-level value").err().flatten(),
+    }
+}

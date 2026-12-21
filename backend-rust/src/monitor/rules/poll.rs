@@ -139,13 +139,18 @@ fn slo_alert(app: &App, r: &Rule) -> Result<()> {
     msg["Email"]["Alert"] = alert;
     r.fire(app, msg)
 }
+/// Go's t.Add(-time.Duration(minutes) * time.Minute): the product wraps around in int64
+/// nanoseconds, so an absurd window is some other window within 292 years, never an error.
+pub(crate) fn ago(t: DateTime<Utc>, minutes: i64) -> DateTime<Utc> {
+    t + Delta::nanoseconds(minutes.wrapping_neg().wrapping_mul(60_000_000_000))
+}
 // The endpoints page over the evaluated window, plus a minute for rows still being written.
 fn endpoints_url(now: DateTime<Utc>, minutes: i64) -> String {
     let minutes = if minutes <= 0 { 15 } else { minutes };
     let at = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
     format!(
         "/endpoints?from={}&to={}",
-        at(now - Delta::minutes(minutes)),
+        at(ago(now, minutes)),
         at(now + Delta::minutes(1))
     )
 }
@@ -165,14 +170,9 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
     };
     let lookback = positive(cfg, "lookbackMinutes", default);
     let now = Utc::now();
-    let from = now
-        .checked_sub_signed(Delta::try_minutes(lookback).ok_or_else(invalid)?)
-        .ok_or_else(invalid)?;
+    let from = ago(now, lookback);
     let p = &r.project;
-    let window = |n| {
-        now.checked_sub_signed(Delta::try_minutes(n).ok_or_else(invalid)?)
-            .ok_or_else(invalid)
-    };
+    let window = |n| Ok::<_, Error>(ago(now, n));
     let span = phrase(lookback);
     let endpoint = text(cfg, "endpoint");
     let task = text(cfg, "taskName");
@@ -236,12 +236,7 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
         "throughput_drop" => {
             let baseline = positive(cfg, "baselineWindowMinutes", 60);
             let n = count("endpoints_v2", from, now, "")?;
-            let prior = count(
-                "endpoints_v2",
-                window(lookback.saturating_add(baseline))?,
-                from,
-                "",
-            )?;
+            let prior = count("endpoints_v2", ago(from, baseline), from, "")?;
             let expected = prior as f64 * lookback as f64 / baseline as f64;
             let drop = (1. - n as f64 / expected) * 100.;
             if prior == 0 || drop < value(cfg, "dropPercent") {
@@ -434,7 +429,7 @@ static IMPACT_CACHE: std::sync::LazyLock<std::sync::Mutex<ImpactCache>> =
 // The three impact levels of a project share one 24 hour read for 30 seconds.
 fn impacts(app: &App, project: &str, minimum: usize, now: DateTime<Utc>) -> Result<Impacts> {
     let key = (project.to_owned(), minimum);
-    if let Some((at, cached)) = IMPACT_CACHE.lock().map_err(internal)?.get(&key)
+    if let Some((at, cached)) = IMPACT_CACHE.guard().get(&key)
         && at.elapsed() < Duration::from_secs(30)
     {
         return Ok(cached.clone());
@@ -443,7 +438,7 @@ fn impacts(app: &App, project: &str, minimum: usize, now: DateTime<Utc>) -> Resu
         .into_iter()
         .filter(|(_, n, score, _)| *n >= minimum && *score >= 0.25)
         .collect::<Impacts>();
-    let mut cache = IMPACT_CACHE.lock().map_err(internal)?;
+    let mut cache = IMPACT_CACHE.guard();
     cache.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
     cache.insert(key, (Instant::now(), fresh.clone()));
     Ok(fresh)
@@ -463,7 +458,7 @@ fn impact(app: &App, r: &Rule, now: DateTime<Utc>) -> Result<()> {
         .filter(|(_, _, score, _)| *score >= cutoff)
         .collect::<Vec<_>>();
     let names = current.iter().map(|(name, ..)| name.clone()).collect();
-    let Some(previous) = IMPACT.lock().map_err(internal)?.insert(r.id, names) else {
+    let Some(previous) = IMPACT.guard().insert(r.id, names) else {
         return Ok(());
     };
     for (name, _, score, reason) in current {

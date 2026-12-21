@@ -47,6 +47,35 @@ class Traces(unittest.TestCase):
         self.assertEqual(self.post("spans/search")["pagination"]["total"],4)
         self.assertEqual(self.post("endpoints/grouped")["data"][0]["count"],2)
 
+    def test_key_order(self):
+        """Objects carry Go's field order (and only Go's fields: a span has no status message)."""
+        spans = batch()
+        spans["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["status"] = dict(code=2, message="boom")
+        self.c.call("POST", "otel/v1/traces", spans, token=self.c.ingest)
+        span = ["projectId", "traceId", "spanId", "parentSpanId", "name", "startTime", "duration", "recordedAt",
+                "spanKind", "statusCode", "serviceName", "scopeName", "attributes", "attributesOmitted",
+                "dbStatement", "httpStatus"]
+        def check(row, order):
+            self.assertEqual(list(row), [k for k in order if k in row])
+            self.assertLessEqual(set(row), set(order))
+        found = self.post("spans/search")
+        self.assertEqual(list(found), ["data", "pagination", "services"])
+        for row in found["data"]:
+            check(row, span)
+        graph = self.c.call("GET", f"spans/traces/{TRACE}?at="+iso(AT), scoped=True)
+        self.assertEqual(list(graph), ["spanGraphStatus", "spans", "projects"])
+        for row in graph["spans"]:
+            check(row, span)
+        check(self.post("endpoints/grouped")["data"][0], ["endpoint", "count", "p50Duration", "p95Duration",
+            "p99Duration", "avgDuration", "lastSeen", "impact", "impactReason", "isStream", "hasRoot", "hasNonRoot"])
+        check(self.post("tasks/grouped")["data"][0], ["taskName", "count", "p50Duration", "p95Duration",
+            "avgDuration", "lastSeen", "hasRoot", "hasNonRoot"])
+        run = ["id", "projectId", "endpoint", "taskName", "duration", "recordedAt", "statusCode", "bodySize",
+               "clientIP", "attributes", "appVersion", "serverName", "traceId", "spanId", "parentSpanId",
+               "isStream", "isRoot"]
+        check(self.post("endpoints")["data"][0], run)
+        check(self.post("tasks")["data"][0], run)
+
     def test_graph(self):
         self.send()
         url=f"spans/traces/{TRACE}"

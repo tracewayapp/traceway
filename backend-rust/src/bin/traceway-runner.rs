@@ -1,5 +1,4 @@
 use anyhow::{Result, ensure};
-use reqwest::blocking::Client;
 use serde_json::{Value, json};
 use std::{env, thread, time::Duration};
 use traceway_rust::browser::Harness;
@@ -22,9 +21,7 @@ fn main() -> Result<()> {
         .filter(|n| (1..=16).contains(n))
         .unwrap_or(2);
     let harness = Harness::load(".")?;
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+    let client = traceway_rust::egress::builder().build()?;
     let post = |path: &str| {
         client
             .post(format!("{}/api/runners/{path}", url.trim_end_matches('/')))
@@ -54,25 +51,31 @@ fn main() -> Result<()> {
                         let Some(id) = job["runId"].as_i64() else {
                             return;
                         };
-                        let result = harness.run(job);
-                        for retry in 0..3 {
-                            if retry > 0 {
-                                thread::sleep(Duration::from_secs(retry))
-                            }
-                            if let Ok(resp) = post(&format!("results/{id}"))
-                                .timeout(Duration::from_secs(30))
-                                .json(&result)
-                                .send()
-                            {
-                                if resp.status().is_success() {
-                                    return;
+                        let run = || {
+                            let result = harness.run(job);
+                            for retry in 0..3 {
+                                if retry > 0 {
+                                    thread::sleep(Duration::from_secs(retry))
                                 }
-                                if !resp.status().is_server_error() {
-                                    break;
+                                if let Ok(resp) = post(&format!("results/{id}"))
+                                    .timeout(Duration::from_secs(30))
+                                    .json(&result)
+                                    .send()
+                                {
+                                    if resp.status().is_success() {
+                                        return;
+                                    }
+                                    if !resp.status().is_server_error() {
+                                        break;
+                                    }
                                 }
                             }
+                            eprintln!("failed to report result for run {id}");
+                        };
+                        // Like Go's executeGuarded: a panicking job leaves the worker polling.
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
+                            eprintln!("run {id} (check {}): panicked", job["checkId"]);
                         }
-                        eprintln!("failed to report result for run {id}");
                     });
                 }
             });

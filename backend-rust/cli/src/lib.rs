@@ -136,6 +136,21 @@ fn project(session: &Session, args: &Args) -> Result<String> {
     }
     Ok(id.into())
 }
+/// decodePostMortem's refusal of a read-back that is not a JSON object.
+fn post_mortem(doc: &Value) -> Result<()> {
+    let kind = match doc {
+        Value::Object(_) | Value::Null => return Ok(()),
+        Value::Array(_) => "array",
+        Value::String(_) => "string",
+        Value::Number(_) => "number",
+        Value::Bool(_) => "bool",
+    };
+    Err(bare(
+        1,
+        "internal",
+        format!("json: cannot unmarshal {kind} into Go value of type client.PostMortem"),
+    ))
+}
 fn select(row: &mut Value, fields: &[&str]) {
     if let Some(obj) = row.as_object_mut() {
         let mut old = std::mem::take(obj);
@@ -412,7 +427,22 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         }
         _ => {}
     }
-    let mut session = Session::load(WRITE, args.profile.as_deref())?;
+    let only_state = matches!(
+        args.cmd,
+        Cmd::Projects {
+            action: Choose::Use { .. }
+        }
+    );
+    let mut session = Session::open(WRITE, args.profile.as_deref(), !only_state)?;
+    match &args.cmd {
+        Cmd::Projects {
+            action: Choose::Use { .. },
+        } => session.readable(true)?,
+        Cmd::Login(_) | Cmd::Logout | Cmd::Profiles { .. } | Cmd::Projects { .. } => {
+            session.readable(false)?
+        }
+        _ => session.loaded()?,
+    }
     match &args.cmd {
         Cmd::Version => unreachable!(),
         Cmd::Traces {
@@ -434,6 +464,7 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         Cmd::Projects {
             action: Choose::List,
         } => {
+            session.require()?;
             let mut rows = session.request("projects", &[], None)?;
             for row in rows
                 .as_array_mut()
@@ -771,6 +802,12 @@ fn read_only(action: &'static str) -> clap::Command {
         )
 }
 fn quit(e: Failure, output: Option<&str>) -> ! {
+    if e.kind == "silent" {
+        if std::env::var("TRACEWAY_DEBUG").as_deref() == Ok("1") {
+            eprintln!("debug: {}", e.message)
+        }
+        std::process::exit(e.code)
+    }
     if output.map_or_else(|| io::stdout().is_terminal(), |mode| mode == "table") {
         eprintln!("Error: {}", e.message);
         if !e.hint.is_empty() {
@@ -793,6 +830,9 @@ fn quit(e: Failure, output: Option<&str>) -> ! {
 }
 pub fn run<const WRITE: bool>() {
     let name = if WRITE { "traceway-write" } else { "traceway" };
+    if WRITE {
+        session::migrate_on_start()
+    }
     let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
     if !WRITE {
         for (resource, actions) in [

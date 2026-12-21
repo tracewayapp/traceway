@@ -11,6 +11,7 @@ use std::{
     sync::OnceLock,
     time::Duration,
 };
+use traceway_rust::egress;
 
 struct S3 {
     bucket: Bucket,
@@ -48,9 +49,16 @@ pub fn init() -> Result<()> {
         (Some(k), Some(s)) => Credentials::new(k, s),
         _ => Credentials::from_env().context("missing S3 credentials")?,
     };
-    let client = Client::builder()
+    // The AWS SDK follows only the redirects that keep the method: 307 and 308.
+    let client = egress::builder()
         .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if matches!(attempt.status().as_u16(), 307 | 308) && attempt.previous().len() < 10 {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()?;
     ensure!(
         REMOTE

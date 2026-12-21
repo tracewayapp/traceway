@@ -132,3 +132,31 @@ pub fn relayed(body: Body) -> Body {
     });
     Body::new(Relay { rx, hint })
 }
+
+/// A response body that panics while streaming ends there, as Go's response ends when its
+/// recovered handler returns, instead of taking the connection down.
+pub struct Recovered(pub Body);
+impl HttpBody for Recovered {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<std::result::Result<http_body::Frame<Self::Data>, Self::Error>>>
+    {
+        let body = &mut self.0;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::pin::Pin::new(&mut *body).poll_frame(cx)
+        }))
+        .unwrap_or_else(|_| {
+            *body = Body::empty();
+            std::task::Poll::Ready(None)
+        })
+    }
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.0.size_hint()
+    }
+    fn is_end_stream(&self) -> bool {
+        self.0.is_end_stream()
+    }
+}

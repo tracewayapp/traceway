@@ -49,11 +49,26 @@ impl Progress {
                             batch.insert(key);
                         }
                     }
-                    if batch.is_empty() {
-                        continue;
-                    }
-                    if let Err(e) = write(&app, &batch) {
-                        eprintln!("capture progress failed: {e:?}");
+                    let written = crate::unwind::tick(|| {
+                        monitoring::task("captureprogress.record", |t| {
+                            if batch.is_empty() {
+                                t.skip();
+                                return false;
+                            }
+                            write(&app, &batch)
+                                .map_err(|e| {
+                                    monitoring::capture_error(
+                                        &format!(
+                                            "recording progress of {} capture stages",
+                                            batch.len()
+                                        ),
+                                        &e.1,
+                                    )
+                                })
+                                .is_ok()
+                        })
+                    });
+                    if written != Some(true) {
                         continue;
                     }
                     if recent.len() + batch.len() > 65536 {
@@ -77,7 +92,7 @@ impl Captures {
             && let Some(raw) = attrs
                 .get("traceway.capture.ids")
                 .filter(|s| s.len() <= 4096)
-            && let Ok(ids) = serde_json::from_str::<Vec<String>>(raw)
+            && let Ok(ids) = crate::go_json::from_str::<Vec<String>>(raw)
         {
             for value in ids {
                 if let Ok(id) = Uuid::parse_str(&value) {

@@ -51,8 +51,12 @@ class Proxy(StreamRequestHandler):
             head += byte
         line, *fields = head.decode().split("\r\n")
         headers = {k.lower(): v.strip() for k, _, v in (f.partition(":") for f in fields if f)}
-        self.server.log.append((line, headers.get("proxy-authorization")))
         method, target, _ = line.split(" ")
+        if method != "CONNECT" and not target.startswith("http://"):
+            # Local port scanners probe new listeners with origin-form requests; a proxy refuses them.
+            self.wfile.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+            return
+        self.server.log.append((line, headers.get("proxy-authorization")))
         if method == "CONNECT":
             if self.server.reject:
                 self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
@@ -261,6 +265,28 @@ class MonitorHost(unittest.TestCase):
         result = self.probe(dict(url=f"http://{site}/rejected", headers={"Host": "status.example.com"}))
         self.assertEqual((result["status"], result["errorMessage"]), ("down",
             f'Get "http://{site}/rejected": proxy rejected CONNECT to {site} for the custom Host header (HTTP 403)'))
+
+    def test_odd_proxy_credentials(self):
+        """A proxy value url.Parse reads with an escape it refuses: "user:..." parses as a URL of
+        scheme user and no host, which Go keeps; one it cannot parse at all is ignored."""
+        for credentials in ["user:p%+fss", "user:p%zzss"]:
+            proxy = self.proxy()
+            self.start(HTTP_PROXY=f"{credentials}@127.0.0.1:{proxy.port}")
+            site = f"site.test:{self.target().port}"
+            result = self.probe(dict(url=f"http://{site}/tunnel", headers={"Host": "status.example.com"}))
+            self.assertEqual((result["status"], result["errorMessage"]), ("down",
+                f'Get "http://{site}/tunnel": unsupported proxy scheme "user" for a custom Host header'))
+            result = self.probe(dict(url=f"http://{site}/plain"))
+            self.assertEqual((result["status"], result["errorMessage"]), ("down",
+                f'Get "http://{site}/plain": proxyconnect tcp: dial tcp :0: connect: connection refused'))
+            self.assertEqual(proxy.log, [])
+        proxy = self.proxy()
+        self.start(HTTP_PROXY=f"us%+fer:x@127.0.0.1:{proxy.port}")
+        site = f"site.test:{self.target().port}"
+        for config in [dict(url=f"http://{site}/tunnel", headers={"Host": "status.example.com"}),
+                       dict(url=f"http://{site}/plain")]:
+            self.assertEqual(self.probe(config)["status"], "down")
+        self.assertEqual(proxy.log, [])
 
     def test_tls_proxy(self):
         proxy = self.proxy(self.certificate())

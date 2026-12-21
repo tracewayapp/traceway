@@ -21,7 +21,7 @@ fn grouped(app: &App, p: &str, s: details::Search) -> Result {
         let total: i64 = row.get(5)?;
         let at: i64 = row.get(6)?;
         let index = (at.div_euclid(step) - a.timestamp().div_euclid(step)).clamp(0, 15) as usize;
-        let item=groups.entry((service.clone(),typ.clone())).or_insert_with(||json!({"serviceName":service,"type":typ,"unit":unit,"isGauge":is_gauge!=0,"sparkline":vec![0;16]}));
+        let item=groups.entry((service.clone(),typ.clone())).or_insert_with(||json!({"serviceName":service,"type":typ,"unit":unit,"isGauge":is_gauge!=0,"profileCount":0,"sampleCount":0,"totalValue":0,"lastSeen":null,"sparkline":vec![0;16]}));
         for (k, v) in [
             ("profileCount", 1),
             ("sampleCount", n),

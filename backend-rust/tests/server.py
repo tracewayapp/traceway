@@ -19,6 +19,9 @@ REGISTRATION = dict(email="owner@example.com", password="testing-123", name="Own
                     organizationName="Labs", timezone="UTC", projectName="Orders",
                     framework="opentelemetry")
 TRACE = "1234567890abcdef1234567890abcdef"
+# Go's ClickHouse repositories return an empty list as a nil slice: JSON null.
+CLICKHOUSE = json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") == "postgres"
+EMPTY = None if CLICKHOUSE else []
 # Tests that open traceway_telemetry.db themselves; tests/duckdb.sh and the external stores set these.
 SQLITE_TELEMETRY = (os.getenv("TEST_TELEMETRY", "sqlite") == "sqlite"
                     and json.loads(os.getenv("TEST_DATABASES", "{}")).get("DB_TYPE") != "postgres")
@@ -112,6 +115,7 @@ def serve(binary, directory, secret, *, settings=None):
         c.directory = directory
         c.pid = p.pid
         c.process = p
+        c.output = output
         try:
             for _ in range(2400 if env.get("DB_TYPE")=="postgres" else 300):
                 if p.poll() is not None:

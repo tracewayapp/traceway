@@ -1,6 +1,9 @@
 use super::*;
 use opentelemetry_proto::tonic::{
-    collector::{logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest},
+    collector::{
+        logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
+        trace::v1::ExportTraceServiceRequest,
+    },
     common::v1::{AnyValue, KeyValue, any_value::Value as Field},
     metrics::v1::{metric::Data, number_data_point::Value as Number},
 };
@@ -18,12 +21,15 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
             ),
         ));
     }
-    serde_json::from_slice(data)
+    if let Some(message) = refused_shape(raw, hex_ids) {
+        return Err(err(400, &message));
+    }
+    crate::go_json::from_slice(data)
         .or_else(|e| {
             if e.is_eof() {
                 return Err(e);
             }
-            let mut doc: Value = serde_json::from_slice(data).map_err(|_| e)?;
+            let mut doc: Value = crate::go_json::from_slice(data).map_err(|_| e)?;
             enum_numbers(&mut doc);
             serde_json::from_value(doc)
         })
@@ -42,9 +48,76 @@ pub fn otlp_json<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> 
             }
         })
 }
+/// What Go answers for a body that is JSON but no OTLP object: the traces and logs paths read it
+/// into a map first, and protojson refuses invalid UTF-8 and unpaired surrogates in any string.
+fn refused_shape(raw: &[u8], hex_ids: bool) -> Option<String> {
+    if crate::gobind::syntax(raw).is_some() {
+        return None;
+    }
+    let kind = match raw.first()? {
+        b'{' => None,
+        b'[' => Some("array"),
+        b'"' => Some("string"),
+        b't' | b'f' => Some("bool"),
+        _ => Some("number"),
+    };
+    if let Some(kind) = kind {
+        if hex_ids {
+            return Some(format!(
+                "failed to decode OTLP JSON: json: cannot unmarshal {kind} into Go value of type map[string]jsontext.Value"
+            ));
+        }
+        let token = crate::gobind::first_token(raw);
+        return Some(format!(
+            "failed to unmarshal JSON: proto: syntax error (line 1:1): unexpected token {token}"
+        ));
+    }
+    let (mut i, mut line, mut column) = (0, 1, 0);
+    while i < raw.len() {
+        if raw[i] == b'\n' {
+            (line, column) = (line + 1, i + 1);
+        }
+        if raw[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        let mut text = vec![];
+        while i < raw.len() && raw[i] != b'"' {
+            if raw[i] != b'\\' {
+                text.push(raw[i]);
+                i += 1;
+                continue;
+            }
+            let hex = |at: usize| {
+                raw.get(at..at + 6)
+                    .filter(|e| e.starts_with(b"\\u"))
+                    .and_then(|e| std::str::from_utf8(&e[2..]).ok())
+                    .and_then(|h| u16::from_str_radix(h, 16).ok())
+            };
+            match hex(i) {
+                Some(0xd800..=0xdbff) if matches!(hex(i + 6), Some(0xdc00..=0xdfff)) => i += 12,
+                Some(0xd800..=0xdfff) => {
+                    return Some("failed to unmarshal JSON: proto: unexpected EOF".into());
+                }
+                Some(_) => i += 6,
+                None => i += 2,
+            }
+        }
+        if std::str::from_utf8(&text).is_err() {
+            return Some(format!(
+                "failed to unmarshal JSON: proto: syntax error (line {line}:{}): invalid UTF-8 in string",
+                start - column + 1
+            ));
+        }
+        i += 1;
+    }
+    None
+}
 // Go names what its decoder stopped at. serde gives the place, the token is read back from the text.
 pub fn shape<T: serde::de::DeserializeOwned>(data: &[u8], hex_ids: bool) -> Error {
-    let Err(e) = serde_json::from_slice::<T>(data) else {
+    let Err(e) = crate::go_json::from_slice::<T>(data) else {
         return invalid();
     };
     let message = e.to_string();
@@ -171,6 +244,8 @@ pub fn authorize(app: &App, token: &str) -> Result<(String, bool, bool)> {
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
     let (id, enabled, client) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
+    let _ingesting = monitoring::ingesting();
+    monitoring::request_attr("project_id", id);
     let limit = if *client && c.path.ends_with("/metrics") {
         65536
     } else if matches!(c.path.as_str(), "report" | "recordings" | "profiles/ingest") {
@@ -180,6 +255,13 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     };
     let oversized = || {
         if c.path == "report" {
+            monitoring::request_attr("ingest.rejection_reason", "body_too_large");
+            monitoring::request_attr("ingest.oversized_discarded", "true");
+            monitoring::count(
+                "traceway.ingest.oversized_discarded",
+                1,
+                &[("project_id", id.as_str())],
+            );
             Ok((
                 [("x-traceway-discarded", "body_too_large")],
                 Json(json!({"discarded":"body_too_large"})),
@@ -241,42 +323,70 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             e
         }
     };
+    let started = Instant::now();
     if c.path.ends_with("/traces") {
-        return spans::export(app, id, decode(data, c)?, c.protobuf, *enabled, *client)
+        let batch: ExportTraceServiceRequest = decode(data, c)?;
+        let rows = batch
+            .resource_spans
+            .iter()
+            .flat_map(|r| &r.scope_spans)
+            .map(|s| s.spans.len())
+            .sum();
+        let decoded = started.elapsed();
+        let answer = spans::export(app, id, batch, c.protobuf, *enabled, *client)
             .map(|answer| plain(answer, c.protobuf))
-            .map_err(retry);
+            .map_err(retry)?;
+        let stored = started.elapsed() - decoded;
+        monitoring::ingest_batch("traces", "traces", decoded, stored, rows, data.len());
+        return Ok(answer);
     }
     if c.path.ends_with("/logs") {
         let mut batch: ExportLogsServiceRequest = decode(data, c)?;
-        let n = batch
+        let decoded = started.elapsed();
+        let n: u64 = batch
             .resource_logs
             .iter()
             .flat_map(|r| &r.scope_logs)
             .map(|s| s.log_records.len() as u64)
             .sum();
-        if let Some(r) = &app.reporter {
-            r.logs(n, false)
-        }
+        monitoring::logs_received(n as usize);
         let outcome = if *client {
             client_logs::throttle(app, id, c.ip, &mut batch)?
         } else {
             client_logs::Outcome::default()
         };
         logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
-        if let Some(r) = &app.reporter {
-            r.logs(n - outcome.dropped as u64, true);
-            r.dropped
-                .fetch_add(outcome.dropped as u64, std::sync::atomic::Ordering::Relaxed);
+        monitoring::ingest_batch(
+            "logs",
+            "log_records",
+            decoded,
+            started.elapsed() - decoded,
+            n as usize - outcome.dropped,
+            data.len(),
+        );
+        monitoring::logs_accepted(n as usize - outcome.dropped);
+        if *client {
+            monitoring::logs_dropped(outcome.dropped, outcome.saturated);
         }
         return Ok(plain(outcome.response(c.protobuf), c.protobuf));
     } else if *client {
         let batch = decode(data, c)?;
         app.client_metrics
-            .lock()
-            .map_err(internal)?
+            .guard()
             .ingest(id, c.ip, &c.country, batch);
     } else {
-        metrics(app, id, decode(data, c)?).map_err(retry)?
+        let batch: ExportMetricsServiceRequest = decode(data, c)?;
+        let rows = metric_points(&batch);
+        let decoded = started.elapsed();
+        metrics(app, id, batch).map_err(retry)?;
+        monitoring::ingest_batch(
+            "metrics",
+            "metric_points",
+            decoded,
+            started.elapsed() - decoded,
+            rows,
+            data.len(),
+        );
     }
     if c.protobuf {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());
@@ -284,6 +394,22 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     Ok(accepted())
 }
 
+fn metric_points(batch: &ExportMetricsServiceRequest) -> usize {
+    batch
+        .resource_metrics
+        .iter()
+        .flat_map(|r| &r.scope_metrics)
+        .flat_map(|s| &s.metrics)
+        .map(|m| match &m.data {
+            Some(Data::Gauge(g)) => g.data_points.len(),
+            Some(Data::Sum(s)) => s.data_points.len(),
+            Some(Data::Histogram(h)) => h.data_points.len(),
+            Some(Data::ExponentialHistogram(h)) => h.data_points.len(),
+            Some(Data::Summary(s)) => s.data_points.len(),
+            None => 0,
+        })
+        .sum()
+}
 pub fn text(v: &AnyValue) -> String {
     match v.value.as_ref() {
         Some(Field::StringValue(s)) => s.clone(),
@@ -487,7 +613,7 @@ impl Writers {
     }
     fn acquire(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
         let i = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.writers.len();
-        self.writers[i].lock().map_err(internal)
+        Ok(crate::unwind::connection(&self.writers[i]))
     }
 }
 
@@ -579,7 +705,7 @@ fn logs(
                 if event == "traceway.trigger.fired"
                     && let Err(e) = sdk::reasons::record(&tx, id, ts, &fields, &res)
                 {
-                    eprintln!("replay trigger could not be saved: {e:?}")
+                    monitoring::capture_error("replay trigger could not be saved", &e.1)
                 }
                 sessions.record(&event, ts, &fields, &res, &scope.name, &scope.version);
                 source.log(&tx, ts, &event, &body, &mut fields, &log.attributes)?;
@@ -655,7 +781,7 @@ const TAGS: &[&str] = &[
 fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()> {
     let mut main = app.db()?;
     use metrics::histogram::{Batch, Histogram, Sample};
-    let mut cache = app.histograms.lock().map_err(internal)?;
+    let mut cache = app.histograms.guard();
     let mut histograms = Batch::default();
     let registry = main.transaction()?;
     let register = |name: &str, kind: &str, unit: &str| {

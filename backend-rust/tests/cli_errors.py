@@ -7,7 +7,9 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import closing
 from mcp import Stdio, init
 from server import AT, REGISTRATION, fresh, iso
@@ -179,6 +181,116 @@ class Errors(unittest.TestCase):
             for output in [[], ["--output", "table"]]:
                 self.same(write, "slos", "list", *output)
                 self.same(write, "status-pages", "list", "--organization", "1", *output)
+
+    def test_odd_server_answers(self):
+        answer = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = answer["body"].encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        for folder in ["traceway", "traceway-write"]:
+            for base, data in [(".config", dict(url=url)), (".local/state", dict(jwt="x", credential_kind="pat"))]:
+                os.makedirs(os.path.join(home, base, folder))
+                with open(os.path.join(home, base, folder, ("config" if base == ".config" else "state") + ".json"), "w") as f:
+                    json.dump(dict(profiles=dict(default=data)), f)
+        for body in ["[]", '"x"', "5", "true"]:
+            answer["body"] = body
+            for output in [[], ["--output", "table"]]:
+                self.same(True, "post-mortems", "update", "1", "--title", "x", "--yes", *output, env=dict(HOME=home))
+            self.mcp(True, [("update_post_mortem", dict(id=1, title="x"))], url=url, token="x")
+
+    def test_mcp_environment(self):
+        for write in EDITIONS:
+            for env, args in [(dict(TRACEWAY_URL=self.url), []), (dict(TRACEWAY_TOKEN="x"), []),
+                              (dict(TRACEWAY_URL="", TRACEWAY_TOKEN=""), ["--profile", "p"]),
+                              (dict(TRACEWAY_URL=self.url, TRACEWAY_TOKEN="tww_x"), []),
+                              (dict(TRACEWAY_URL=self.url, TRACEWAY_TOKEN="x"), ["--profile", "p"]),
+                              (dict(TRACEWAY_URL=self.url), ["--profile", "p"]),
+                              (dict(TRACEWAY_URL=self.url), ["--profile", ""])]:
+                self.same(write, "mcp", *args, env=env, project=False)
+        for key in EDITIONS[False]:
+            rpc = Stdio.__new__(Stdio)
+            rpc.home, rpc.seq = tempfile.TemporaryDirectory(), 0
+            rpc.process = subprocess.Popen([os.environ[key], "mcp", "--project", self.c.project], stdin=subprocess.PIPE,
+                                           stdout=subprocess.PIPE, text=True, env=dict(
+                                               PATH=os.environ["PATH"], HOME=rpc.home.name, TRACEWAY_URL=self.url,
+                                               TRACEWAY_TOKEN=self.c.token,
+                                               TRACEWAY_PROJECT="00000000-0000-0000-0000-000000000000"))
+            try:
+                rpc.call("initialize", **init())
+                rpc.call("notifications/initialized")
+                self.assertEqual(rpc.call("tools/call", name="list_slos", arguments={})["content"][0]["text"],
+                                 '{"slos":[]}', key)
+            finally:
+                rpc.close()
+
+    def test_legacy_config(self):
+        """A config in the old single-file shape is migrated into a state file by every command
+        that reads the config; the read CLI's projects use reads the state only, while the write
+        CLI reads the config on every start to decide whether to show its Cloud commands."""
+        for write in EDITIONS:
+            folder = "traceway-write" if write else "traceway"
+            for steps in [[["projects", "list"]], [["slos", "list", "--project", self.c.project]],
+                          [["projects", "use", "other"], ["projects", "list"]],
+                          [["profiles", "list"]], [["logout"], ["projects", "list"]], [["version"]], [["nope"]]]:
+                seen = []
+                for key in EDITIONS[write]:
+                    home = self.enterContext(tempfile.TemporaryDirectory())
+                    os.makedirs(os.path.join(home, ".config", folder))
+                    with open(os.path.join(home, ".config", folder, "config.json"), "w") as f:
+                        json.dump(dict(current_profile="default", profiles=dict(
+                            default=dict(url=self.url, username="owner", jwt=self.c.token, current_project_id=self.c.project),
+                            spare=dict(url=self.url, username="spare"))), f)
+                    outputs = []
+                    for step in steps:
+                        out, err, code = self.run_cli(os.environ[key], step, "", dict(HOME=home), False)
+                        outputs.append((json.loads(out) if out.startswith(("[", "{")) else out, err, code))
+                    files = {}
+                    for base, name in [(".config", "config.json"), (".local/state", "state.json")]:
+                        path = os.path.join(home, base, folder, name)
+                        files[name] = None
+                        if os.path.exists(path):
+                            with open(path) as f:
+                                files[name] = json.load(f)
+                    seen.append((outputs, files))
+                with self.subTest(steps=steps, write=write):
+                    self.maxDiff = None
+                    self.assertEqual(seen[0][1], seen[1][1])
+                    self.assertEqual(seen[0], seen[1])
+
+    def test_unreadable_profile_files(self):
+        for write in EDITIONS:
+            folder = "traceway-write" if write else "traceway"
+            for kind, base in [("state", ".local/state"), ("config", ".config")]:
+                path = os.path.join(self.home, base, folder, kind + ".json")
+                with open(path) as f:
+                    good = f.read()
+                for bad in ['{"profiles":{"default":"x"}}', '{"profiles":{"default":null}}', '{}', '{"profiles":{"default":5}}', '{"profiles":5}', "[",
+                            '{"profiles":{"default":{"jwt":5}}}', '{"profiles":{"default":{"URL":[]}}}',
+                            '{"Profiles":{"default":{"token_expires_at":1.5}}}', '{"current_profile":3}']:
+                    with open(path, "w") as f:
+                        f.write(bad)
+                    for output in [[], ["--output", "table"]]:
+                        self.same(write, "projects", "use", "abc", *output, project=False)
+                        self.same(write, "projects", "list", *output, project=False)
+                        self.same(write, "slos", "list", *output)
+                    self.same(write, "mcp", project=False)
+                with open(path, "w") as f:
+                    f.write(good)
 
     def test_arguments(self):
         org = ["--organization", str(self.org)]

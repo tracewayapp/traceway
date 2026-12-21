@@ -62,7 +62,22 @@ impl Store {
             ))
         }
     }
+    pub fn rollback(&self) {
+        if self.conn.transaction_status() != libpq::transaction::Status::Idle {
+            let _ = self.command("ROLLBACK");
+        }
+    }
     pub fn command(&self, sql: &str) -> Result<()> {
+        use crate::monitoring::sql;
+        match sql {
+            "BEGIN" => sql::begin("postgresql", "main"),
+            "COMMIT" | "ROLLBACK" => sql::end_tx("postgresql", "main"),
+            _ => {
+                return sql::traced("postgresql", "main", sql, 0, || {
+                    Self::check(self.conn.exec(sql)).map(|_| ())
+                });
+            }
+        }
         Self::check(self.conn.exec(sql)).map(|_| ())
     }
     fn run(&self, sql: &str, args: Vec<Value>) -> Result<libpq::PQResult> {
@@ -82,10 +97,12 @@ impl Store {
             .iter()
             .map(|v| v.as_ref().map(|s| s.as_bytes_with_nul()))
             .collect();
-        Self::check(
-            self.conn
-                .exec_params(&statement, &[], &values, &[], Format::Text),
-        )
+        crate::monitoring::sql::traced("postgresql", "main", &statement, 0, || {
+            Self::check(
+                self.conn
+                    .exec_params(&statement, &[], &values, &[], Format::Text),
+            )
+        })
     }
     pub fn execute(&self, sql: &str, args: Vec<Value>) -> Result<usize> {
         let generated = sql

@@ -518,6 +518,7 @@ impl PostMortems {
                 confirm(args, &[format!("About to update post-mortem {id}.")])?;
                 let path = format!("post-mortems/{id}");
                 let mut b = session.request(&path, &params, None)?;
+                post_mortem(&b)?;
                 b["expectedUpdatedAt"] = if expected.is_empty() {
                     b["updatedAt"].clone()
                 } else {

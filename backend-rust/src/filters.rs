@@ -57,8 +57,8 @@ fn row(r: &Row) -> rusqlite::Result<Value> {
     Ok(
         json!({"id":r.get::<_,i64>("id")?,"projectId":r.get::<_,String>("project_id")?,
         "page":r.get::<_,String>("page")?,"name":r.get::<_,String>("name")?,"query":r.get::<_,String>("query")?,
-        "createdAt":display_date(r.get("created_at")?),"updatedAt":display_date(r.get("updated_at")?),
-        "createdBy":r.get::<_,Option<i64>>("created_by")?}),
+        "createdBy":r.get::<_,Option<i64>>("created_by")?,
+        "createdAt":display_date(r.get("created_at")?),"updatedAt":display_date(r.get("updated_at")?)}),
     )
 }
 pub fn handle(app: &App, c: &Call, p: &account::Project, user: i64) -> Result {

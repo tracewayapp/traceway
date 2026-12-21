@@ -148,7 +148,8 @@ impl Store {
             );
         }
         let db = Self {
-            client: Client::builder()
+            // clickhouse-go speaks the native protocol straight to the server, never through a proxy.
+            client: traceway_rust::egress::trusted(Client::builder().no_proxy())
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             url,
@@ -199,7 +200,17 @@ impl Store {
         let (sql, params) = bind(sql, &args)?;
         self.request(&sql, vec![], &params).map(drop)
     }
-    fn request(
+    fn request(&self, sql: &str, data: Vec<u8>, params: &[(String, String)]) -> Result<Vec<u8>> {
+        let rows = if data.is_empty() {
+            0
+        } else {
+            data.iter().filter(|b| **b == b'\n').count().max(1)
+        };
+        crate::monitoring::sql::traced("clickhouse", &self.database, sql, rows, || {
+            self.send_request(sql, data, params)
+        })
+    }
+    fn send_request(
         &self,
         sql: &str,
         mut data: Vec<u8>,
@@ -308,7 +319,7 @@ impl Store {
                 Value::Null => row.extend(b"\\N"),
                 Value::Integer(n) if *field == "stack_hash" => write!(row, "{}", n as u64).unwrap(),
                 Value::Text(s) if *field == "stack" => {
-                    let values: Vec<String> = serde_json::from_str(&s).map_err(failure)?;
+                    let values: Vec<String> = crate::go_json::from_str(&s).map_err(failure)?;
                     row.push(b'[');
                     for (i, v) in values.iter().enumerate() {
                         if i > 0 {
@@ -337,7 +348,7 @@ impl Store {
                         ) =>
                 {
                     let map: BTreeMap<String, String> =
-                        serde_json::from_str(&s).map_err(failure)?;
+                        crate::go_json::from_str(&s).map_err(failure)?;
                     row.push(b'{');
                     for (i, (k, v)) in map.iter().enumerate() {
                         if i > 0 {
@@ -378,7 +389,7 @@ impl Store {
         let raw = sql.starts_with("SELECT base64Encode(resource_pb)");
         let (sql, params) = bind(&sql, &args)?;
         let data = self.request(&format!("{sql} FORMAT JSONCompact"), vec![], &params)?;
-        let result: Json = serde_json::from_slice(&data).map_err(failure)?;
+        let result: Json = crate::go_json::from_slice(&data).map_err(failure)?;
         let meta = result["meta"]
             .as_array()
             .ok_or_else(|| failure("missing metadata"))?;

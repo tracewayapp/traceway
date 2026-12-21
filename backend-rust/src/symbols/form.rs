@@ -94,13 +94,19 @@ pub fn media_type(v: &str) -> Option<(String, Vec<(String, String)>)> {
     }
     for (key, value) in extended {
         let name = key.trim_end_matches('*');
+        // decode2231Enc: a value it cannot decode leaves the plain parameter as it was.
         let mut parts = value.splitn(3, '\'');
-        let (charset, _, encoded) = (parts.next()?, parts.next()?, parts.next()?);
-        let bytes = unescape(encoded)?;
-        let text = match charset.to_ascii_lowercase().as_str() {
-            "us-ascii" | "utf-8" => String::from_utf8(bytes).ok()?,
-            _ => continue,
+        let (Some(charset), Some(_), Some(encoded)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
         };
+        if !matches!(charset.to_ascii_lowercase().as_str(), "us-ascii" | "utf-8") {
+            continue;
+        }
+        let Some(bytes) = unescape(encoded) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         params.retain(|(k, _)| k != name);
         params.push((name.into(), text));
     }
@@ -112,7 +118,7 @@ fn unescape(s: &str) -> Option<Vec<u8>> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            out.push(u8::from_str_radix(s.get(i + 1..i + 3)?, 16).ok()?);
+            out.push(hex(b.get(i + 1..i + 3)?)?);
             i += 3
         } else {
             out.push(b[i]);
@@ -129,39 +135,70 @@ fn base(p: &str) -> String {
     }
     trimmed.rsplit('/').next().unwrap_or(trimmed).into()
 }
+/// Two hex digits, as Go's ishex/fromHex take them: no sign.
+fn hex(h: &[u8]) -> Option<u8> {
+    match h {
+        [a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit() => {
+            u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()
+        }
+        _ => None,
+    }
+}
+/// mime/quotedprintable's Reader over a whole part.
 fn quoted_printable(data: &[u8]) -> Option<Vec<u8>> {
+    let discard = |b: &u8| matches!(b, b'\n' | b'\r' | b' ' | b'\t');
     let mut out = vec![];
-    for line in data.split_inclusive(|b| *b == b'\n') {
-        let ending = line.len()
-            - line
+    let mut pos = 0;
+    loop {
+        let (whole, eof) = match data[pos..].iter().position(|b| *b == b'\n') {
+            Some(k) => (&data[pos..pos + k + 1], false),
+            None => (&data[pos..], true),
+        };
+        pos += whole.len();
+        let kept = whole.len() - whole.iter().rev().take_while(|b| discard(b)).count();
+        let mut line = whole[..kept].to_vec();
+        let mut broken = false;
+        if line.last() == Some(&b'=') {
+            let after = &whole[kept..];
+            let after = &after[after
                 .iter()
-                .rev()
-                .take_while(|b| matches!(b, b'\r' | b'\n'))
-                .count();
-        let mut body = &line[..ending];
-        while let [rest @ .., b' ' | b'\t'] = body {
-            body = rest
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count()..];
+            line.pop();
+            broken = !after.starts_with(b"\n")
+                && !after.starts_with(b"\r\n")
+                && !(after.is_empty() && !line.is_empty() && eof);
+        } else if whole.ends_with(b"\r\n") {
+            line.extend_from_slice(b"\r\n")
+        } else if whole.ends_with(b"\n") {
+            line.push(b'\n')
         }
-        let soft = body.last() == Some(&b'=');
-        if soft {
-            body = &body[..body.len() - 1];
-        }
-        let mut i = 0;
-        while i < body.len() {
-            if body[i] == b'=' {
-                let hex = std::str::from_utf8(body.get(i + 1..i + 3)?).ok()?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
-                i += 3
-            } else {
-                out.push(body[i]);
-                i += 1
+        let mut j = 0;
+        while j < line.len() {
+            let mut b = line[j];
+            match b {
+                b'=' => match line.get(j + 1..j + 3).and_then(hex) {
+                    Some(v) => {
+                        b = v;
+                        j += 2
+                    }
+                    None if line.len() - j >= 2 && !matches!(line[j + 1], b'\r' | b'\n') => {}
+                    None => return None,
+                },
+                b'\t' | b'\r' | b'\n' | 0x80.. => {}
+                b if !(b' '..=b'~').contains(&b) => return None,
+                _ => {}
             }
+            out.push(b);
+            j += 1;
         }
-        if !soft {
-            out.extend_from_slice(&line[ending..]);
+        if broken {
+            return None;
+        }
+        if eof {
+            return Some(out);
         }
     }
-    Some(out)
 }
 
 struct Reader<'a> {

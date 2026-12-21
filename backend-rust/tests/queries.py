@@ -70,6 +70,37 @@ class Queries(unittest.TestCase):
             with self.subTest(endpoint=endpoint):
                 self.assertEqual(self.c.call("GET", f"loki/{self.c.project}/loki/api/v1/{endpoint}?{args}"), expected)
 
+    def raw(self, path, token=None, headers=None):
+        auth = self.c.token if token is None else token
+        self.c.conn.request("GET", "/api/" + path, headers={**({"Authorization": "Bearer " + auth} if auth else {}), **(headers or {})})
+        r = self.c.conn.getresponse()
+        return r.status, r.read().decode()
+
+    def test_key_order(self):
+        """Objects are written in Go's order: a handler's Prometheus error in the response struct's order,
+        the middleware's as a sorted map, Loki's gin.H answers sorted."""
+        p = self.c.project
+        prom, loki = f"prometheus/{p}/api/v1/", f"loki/{p}/loki/api/v1/"
+        for path, token, expected in [
+            (prom + "query?query=up", "", (401, '{"error":"Unauthorized","errorType":"unauthorized","status":"error"}')),
+            ("prometheus/00000000-0000-0000-0000-000000000001/api/v1/labels", None,
+             (403, '{"error":"Access denied","errorType":"forbidden","status":"error"}')),
+            (prom + "query?query=up(", None,
+             (400, '{"status":"error","errorType":"bad_data","error":"1:4: parse error: unclosed left parenthesis"}')),
+            (loki + "patterns", None, (200, '{"data":[],"status":"success"}')),
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(self.raw(path, token), expected)
+        status, body = self.raw(prom + "metadata")
+        self.assertEqual(status, 200)
+        self.assertIn('"temp":[{"type":"gauge","help":"","unit":"C"}]', body)
+        args = urlencode(dict(query='{service_name=~".+"}', start=AT, end=AT+3))
+        status, body = self.raw(loki + "detected_fields?" + args)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith('{"fields":') and '"limit":' in body, body)
+        status, body = self.raw(loki + "query_range?" + args, headers={"X-Loki-Response-Encoding-Flags": "categorize-labels"})
+        self.assertTrue(body.startswith('{"status":"success","data":{"encodingFlags":'), body[:200])
+
     def test_promql_infos(self):
         self.kind = "promql"
         info = 'PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: "temp" ({})'

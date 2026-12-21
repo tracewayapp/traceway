@@ -871,6 +871,7 @@ impl Invocation {
             path = format!("organizations/{org}/{path}")
         }
         let mut session = Session::load(WRITE, args.profile.as_deref())?;
+        session.loaded()?;
         session.require_profile()?;
         let project_id = if op.scope == Scope::Project || op.write {
             project(&session, args)?

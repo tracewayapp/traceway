@@ -23,7 +23,7 @@ fn normalize(s: &str) -> Option<String> {
 }
 fn debug_id(file: &str, bytes: &[u8]) -> Option<String> {
     if file.ends_with(".map") {
-        let doc: Value = serde_json::from_slice(bytes).ok()?;
+        let doc: Value = crate::go_json::from_slice(bytes).ok()?;
         return ["debugId", "debug_id"]
             .into_iter()
             .find_map(|k| normalize(doc[k].as_str()?));
@@ -44,6 +44,9 @@ fn write(file: &Path, bytes: &[u8]) -> Result<()> {
 struct MapCache {
     entries: HashMap<PathBuf, (Arc<sourcemap::DecodedMap>, usize, u64)>,
     bytes: usize,
+    // hits, misses, evictions, load failures, not found; the last parse in ms.
+    counts: [u64; 5],
+    parse_ms: f64,
     tick: u64,
     max_entries: usize,
     max_bytes: usize,
@@ -59,6 +62,8 @@ static MAPS: LazyLock<Mutex<MapCache>> = LazyLock::new(|| {
     Mutex::new(MapCache {
         entries: HashMap::new(),
         bytes: 0,
+        counts: [0; 5],
+        parse_ms: 0.,
         tick: 0,
         max_entries: positive("SOURCEMAP_CACHE_MAX_ENTRIES", 200),
         max_bytes: positive("SOURCEMAP_CACHE_MAX_BYTES_MB", 500).saturating_mul(1 << 20),
@@ -67,7 +72,11 @@ static MAPS: LazyLock<Mutex<MapCache>> = LazyLock::new(|| {
 impl MapCache {
     fn get(&mut self, path: &Path) -> Option<Arc<sourcemap::DecodedMap>> {
         self.tick += 1;
-        let entry = self.entries.get_mut(path)?;
+        let Some(entry) = self.entries.get_mut(path) else {
+            self.counts[1] += 1;
+            return None;
+        };
+        self.counts[0] += 1;
         entry.2 = self.tick;
         Some(entry.0.clone())
     }
@@ -89,6 +98,7 @@ impl MapCache {
                 break;
             };
             self.remove(&oldest);
+            self.counts[2] += 1;
         }
     }
     fn remove(&mut self, path: &Path) {
@@ -98,18 +108,32 @@ impl MapCache {
     }
 }
 pub fn invalidate(file: &Path) {
-    if let Ok(mut cache) = MAPS.lock() {
-        cache.remove(file)
-    }
+    MAPS.guard().remove(file)
 }
 fn load_map(file: PathBuf) -> Option<Arc<sourcemap::DecodedMap>> {
-    if let Some(map) = MAPS.lock().ok()?.get(&file) {
+    if let Some(map) = MAPS.guard().get(&file) {
         return Some(map);
     }
-    let bytes = storage::read(&file).ok()?;
-    let map = Arc::new(sourcemap::decode_slice(&bytes).ok()?);
-    MAPS.lock().ok()?.insert(file, map.clone(), bytes.len());
+    let Ok(bytes) = storage::read(&file) else {
+        MAPS.guard().counts[4] += 1;
+        return None;
+    };
+    let started = std::time::Instant::now();
+    let Ok(map) = sourcemap::decode_slice(&bytes) else {
+        MAPS.guard().counts[3] += 1;
+        return None;
+    };
+    let map = Arc::new(map);
+    let mut cache = MAPS.guard();
+    cache.parse_ms = started.elapsed().as_secs_f64() * 1000.;
+    cache.insert(file, map.clone(), bytes.len());
     Some(map)
+}
+/// Entries, bytes, the last parse in ms, then hits, misses, evictions, load failures and
+/// not-found totals, for Go's traceway.sourcemap.* metrics.
+pub fn cache_stats() -> Option<(usize, usize, f64, [u64; 5])> {
+    let c = MAPS.guard();
+    Some((c.entries.len(), c.bytes, c.parse_ms, c.counts))
 }
 
 // SOURCEMAP_CACHE_TYPE=disk (Go's mmap-backed .tw cache) and SYMBOLICATOR_PARSER
@@ -176,7 +200,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         return Ok(reject_unread(err(401, "")));
     }
     let lookup = app.clone();
-    let project = match tokio::task::spawn_blocking(move || -> Result<String> {
+    let project = match crate::blocking(move || -> Result<String> {
         lookup
             .db()?
             .query_row(
@@ -187,8 +211,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
             .optional()?
             .ok_or(err(401, ""))
     })
-    .await
-    .map_err(internal)?
+    .await?
     {
         Ok(project) => project,
         Err(error) => return Ok(reject_unread(error)),
@@ -262,7 +285,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         accepted
     };
-    tokio::task::spawn_blocking(move || {
+    crate::blocking(move || {
         let _permit=permit;
         let mut uploaded = 0;
         for (file, bytes) in files {
@@ -300,8 +323,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
         }
         Ok(Json(json!({"uploaded":uploaded})).into_response())
     })
-    .await
-    .map_err(internal)?
+    .await?
 }
 
 pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {
@@ -310,7 +332,7 @@ pub fn ids(kvs: &[KeyValue]) -> Option<Ids> {
         .find(|kv| kv.key == "traceway.debug_ids")?
         .value
         .as_ref()?;
-    serde_json::from_str(&ingest::text(data)).ok()
+    crate::go_json::from_str(&ingest::text(data)).ok()
 }
 
 pub fn js(language: &str, scope: &str) -> bool {
@@ -489,6 +511,8 @@ mod cache_tests {
         let mut cache = MapCache {
             entries: HashMap::new(),
             bytes: 0,
+            counts: [0; 5],
+            parse_ms: 0.,
             tick: 0,
             max_entries: 2,
             max_bytes: 100,

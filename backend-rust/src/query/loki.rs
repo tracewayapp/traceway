@@ -269,7 +269,7 @@ fn attributes(raw: String) -> Result<Labels> {
     if raw.is_empty() {
         return Ok(Labels::new());
     }
-    serde_json::from_str(&raw).map_err(internal)
+    crate::go_json::from_str(&raw).map_err(internal)
 }
 
 /// Hands the records a query reads to `each` one at a time, until it answers false.
@@ -439,7 +439,7 @@ fn compile_stage(s: &str, metric: bool) -> Result<(Apply, Kind)> {
         }
         return Ok((parse::unwrap(label.trim())?, Kind::Unwrap));
     }
-    let condition = parse::Condition::parse(s, 0)?;
+    let condition = parse::Condition::parse(s)?;
     let kind = Kind::LabelFilter(
         condition
             .conjunction()
@@ -722,12 +722,23 @@ fn placeholder(i: usize) -> String {
     format!("__logql_{i}__")
 }
 
+/// promql-parser's `parse_duration`, which panics on a number of seconds no `Duration` holds.
+pub(super) fn parse_duration(raw: &str) -> std::result::Result<Duration, String> {
+    if raw
+        .parse::<f64>()
+        .is_ok_and(|f| !(0. ..1.8e19).contains(&f))
+    {
+        return Err(format!("not a valid duration string: {raw:?}"));
+    }
+    promql_parser::util::parse_duration(raw)
+}
+
 fn signed_duration(s: &str) -> Result<i64> {
     let (negative, raw) = match s.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, s),
     };
-    let ms = promql_parser::util::parse_duration(raw)
+    let ms = parse_duration(raw)
         .map_err(|e| err(400, &format!("invalid offset {s}: {e}")))?
         .as_millis() as i64;
     Ok(if negative { -ms } else { ms })
@@ -794,7 +805,43 @@ impl MetricQuery {
     }
 }
 
+/// The query with each `#` comment blanked out, byte for byte, so positions stay where they were.
+fn blank_comments(q: &str) -> std::borrow::Cow<'_, str> {
+    if !q.contains('#') {
+        return q.into();
+    }
+    let (mut out, mut quote, mut escape, mut comment) =
+        (String::with_capacity(q.len()), None, false, false);
+    for c in q.chars() {
+        if comment {
+            comment = c != '\n';
+            if comment {
+                out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+                continue;
+            }
+        } else if let Some(open) = quote {
+            if escape {
+                escape = false
+            } else if c == '\\' && open == '"' {
+                escape = true
+            } else if c == open {
+                quote = None
+            }
+        } else if c == '"' || c == '`' {
+            quote = Some(c)
+        } else if c == '#' {
+            comment = true;
+            out.push(' ');
+            continue;
+        }
+        out.push(c);
+    }
+    out.into()
+}
+
 pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
+    let blanked = blank_comments(q);
+    let q = blanked.as_ref();
     if q.len() > 16384 {
         return Err(err(
             400,
@@ -812,6 +859,9 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
             400,
             "a widget charts numbers, so its query must be a metric query, such as sum(count_over_time({service_name=\"api\"}[$__auto]))",
         ));
+    }
+    if dashboard && !q.contains('$') {
+        syntax::check(q)?;
     }
     if let Some(m) = Regex::new(r"__logql_\d+__").unwrap().find(q) {
         return Err(err(
@@ -877,7 +927,7 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
         }
         let args = tail.captures(suffix).ok_or_else(invalid)?;
         rest = &suffix[args[0].len()..];
-        let range = promql_parser::util::parse_duration(&args[1])
+        let range = parse_duration(&args[1])
             .map_err(|_| err(400, &format!("invalid range {:?}", &args[1])))?
             .as_millis() as i64;
         if range <= 0 {
@@ -931,6 +981,13 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
             "a dashboard query can use $__interval, $__auto, $__rate_interval and $__range, and no other variable",
         ));
     }
+    super::promql::expression(&query).map_err(|e| match aggs.is_empty() {
+        true => err(400, &e),
+        false => err(
+            400,
+            &format!("{e} (in the query with its range aggregations read as {query})"),
+        ),
+    })?;
     let expr = parse_expr(&query)?;
     if !matches!(
         expr.value_type(),
@@ -1669,7 +1726,7 @@ impl Metadata<'_> {
                     .into_iter()
                     .map(|(k, v)| json!({"label":k,"type":field_type(&v),"cardinality":v.len()}))
                     .collect();
-                json!({"limit":fields.len(),"fields":fields})
+                json!({"fields":fields,"limit":fields.len()})
             }
             "series" => {
                 let set: BTreeSet<Labels> = self
@@ -1771,7 +1828,7 @@ impl Metadata<'_> {
 fn field_type(values: &BTreeSet<String>) -> &'static str {
     if values.iter().all(|v| v.parse::<i64>().is_ok()) {
         "int"
-    } else if values.iter().all(|v| v.parse::<f64>().is_ok()) {
+    } else if values.iter().all(|v| parse::go_float(v).is_some()) {
         "float"
     } else if values.iter().all(|v| {
         matches!(
@@ -1790,10 +1847,7 @@ fn field_type(values: &BTreeSet<String>) -> &'static str {
         )
     }) {
         "boolean"
-    } else if values
-        .iter()
-        .all(|v| promql_parser::util::parse_duration(v).is_ok())
-    {
+    } else if values.iter().all(|v| parse_duration(v).is_ok()) {
         "duration"
     } else {
         "string"

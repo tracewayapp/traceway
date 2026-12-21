@@ -59,10 +59,8 @@ pub fn render(key: &str, v: &Value) -> String {
             };
             let mut keys = o.keys().filter(|k| !omitted(k, &o[*k])).collect::<Vec<_>>();
             keys.sort_by_key(|k| {
-                fields(key)
-                    .split_whitespace()
-                    .position(|f| f == k.as_str())
-                    .unwrap_or(usize::MAX)
+                let known = fields(key).split_whitespace().position(|f| f == k.as_str());
+                (known.unwrap_or(usize::MAX), *k)
             });
             format!(
                 "{{{}}}",

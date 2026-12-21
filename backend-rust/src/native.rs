@@ -5,7 +5,7 @@ use opentelemetry_proto::tonic::{
     trace::v1::{ResourceSpans, ScopeSpans, Span, Status},
 };
 use prost::Message;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 type Fields = BTreeMap<String, String>;
 #[derive(Default, Deserialize)]
@@ -404,17 +404,36 @@ pub fn probe(endpoint: &str, custom: &[String]) -> bool {
             }
         })
 }
-fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8]) -> Result<T> {
-    let mut decoder = serde_json::Deserializer::from_slice(data);
-    Option::<T>::deserialize(&mut decoder)
+fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8], go_type: &str) -> Result<T> {
+    // serde reads a struct from an array as well; Go refuses one.
+    if data.trim_ascii_start().starts_with(b"[") {
+        return Err(refusal(data, go_type));
+    }
+    crate::go_json::reader(data)
+        .and_then(|mut decoder| Option::<T>::deserialize(&mut decoder))
         .map(Option::unwrap_or_default)
-        .map_err(|_| refusal(data))
+        .map_err(|_| refusal(data, go_type))
 }
 /// Go's answer for a report that does not decode: the decoder's syntax error, a timestamp's
 /// parse error, then `CollectionFrame.Validate`.
-fn refusal(data: &[u8]) -> Error {
+fn refusal(data: &[u8], go_type: &str) -> Error {
     if let Some(message) = gobind::syntax(data) {
         return err(400, &message);
+    }
+    let kind = match data.trim_ascii_start().first() {
+        Some(b'[') => "array",
+        Some(b'"') => "string",
+        Some(b't' | b'f') => "bool",
+        Some(b'-' | b'0'..=b'9') => "number",
+        _ => "",
+    };
+    if !kind.is_empty() {
+        return err(
+            400,
+            &format!(
+                "json: cannot unmarshal {kind} into Go value of type clientcontrollers.{go_type}"
+            ),
+        );
     }
     let Ok(v) = decode::<Value>(data) else {
         return invalid();
@@ -465,7 +484,7 @@ pub fn ingest(
         let Recordings {
             segments,
             debug_ids,
-        } = payload(data)?;
+        } = payload(data, "RecordingsRequest")?;
         ids = debug_ids;
         if !(1..=100).contains(&segments.len()) {
             return Err(err(
@@ -481,7 +500,7 @@ pub fn ingest(
             ..Default::default()
         }
     } else {
-        payload(data)?
+        payload(data, "ReportRequest")?
     };
     let frames = input.collection_frames.unwrap_or_default();
     let failing: HashSet<_> = frames
@@ -536,6 +555,7 @@ pub fn ingest(
         version: &input.app_version,
     };
     let mut clips = HashMap::new();
+    let mut names = BTreeSet::new();
     for frame in frames {
         for run in frame.traces.into_iter().flatten().flatten() {
             let trace = id(&run.id).unwrap_or_else(Uuid::new_v4);
@@ -545,6 +565,11 @@ pub fn ingest(
                 && !failing.contains(&trace)
                 && probe(&run.endpoint, &custom)
             {
+                monitoring::count(
+                    "traceway.ingest.healthchecks_dropped",
+                    1,
+                    &[("signal", "native")],
+                );
                 continue;
             }
             batch.run(run, trace)?;
@@ -566,6 +591,7 @@ pub fn ingest(
             }
             tx.prepare_cached("INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)")?
                 .execute(telemetry::params![project,m.name,m.value,json!(tags),recorded(m.recorded_at)])?;
+            names.insert(m.name);
         }
         for segment in frame.session_recordings.into_iter().flatten().flatten() {
             let key = if recordings {
@@ -583,6 +609,28 @@ pub fn ingest(
     }
     tx.commit()?;
     drop(db);
+    register(app, project, names);
     events.publish(app, project);
     Ok(Json(json!({})).into_response())
+}
+
+/// AutoRegisterMetrics: a metric seen for the first time gets a registry entry with its default
+/// type and unit. Like Go's background registration, a failure only goes unreported.
+fn register(app: &App, project: &str, names: BTreeSet<String>) {
+    let defaults = |name: &str| match name {
+        "go.num_gc" => ("counter", "count"),
+        "go.gc_pause" => ("counter", "ns"),
+        "cpu.used_pcnt" => ("gauge", "%"),
+        "mem.used" | "mem.total" => ("gauge", "MB"),
+        "go.go_routines" | "go.heap_objects" => ("gauge", "count"),
+        _ => ("gauge", ""),
+    };
+    let Ok(db) = app.db() else { return };
+    for name in names {
+        let (kind, unit) = defaults(&name);
+        let _ = db.execute(
+            "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+            params![project, name, kind, unit, now()],
+        );
+    }
 }

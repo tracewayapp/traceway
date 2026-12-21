@@ -140,9 +140,19 @@ pub fn boundaries(
         }
         a + (b - a) * (at - t) as f64 / (u - t) as f64
     };
-    let mut points = Vec::with_capacity(r - l + 2);
+    let mut points = Vec::with_capacity(r.saturating_sub(l) + 2);
     points.push((start, boundary(l, start)));
-    points.extend_from_slice(&values[l..r]);
+    points.extend_from_slice(values.get(l..r).unwrap_or_default());
     points.push((end, boundary(r, end)));
     points
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_empty_window_at_a_sample_reads_its_boundaries() {
+        let values = [(0, 1.), (5, 2.), (10, 3.)];
+        let points = super::boundaries(&values, 5, 5, true, "rate");
+        assert_eq!(points, [(5, 2.), (5, 2.)]);
+    }
 }

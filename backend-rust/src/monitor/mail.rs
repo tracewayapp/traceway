@@ -117,7 +117,15 @@ pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
         plain.push_str(&format!("\n\n{footer}"));
     }
     if setting("SMTP_ENABLED") != "true" {
-        println!("{subject}\n{plain}");
+        let to: Vec<String> = recipients(cfg)
+            .unwrap_or_default()
+            .iter()
+            .map(|m| m.email.to_string())
+            .collect();
+        crate::monitoring::log_local(&format!(
+            "[EMAIL LOG] To: {}\nSubject: {subject}\nBody:\n{plain}",
+            to.join(", ")
+        ));
         return Ok(());
     }
     let mut engine = Environment::new();

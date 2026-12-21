@@ -32,7 +32,7 @@ fn parse_definition(raw: &str) -> anyhow::Result<Definition> {
     let mut def: Definition = if raw.is_empty() {
         Definition::default()
     } else {
-        serde_json::from_str(raw)?
+        crate::go_json::from_str(raw)?
     };
     anyhow::ensure!(
         (0..=1).contains(&def.schema_version),
@@ -99,10 +99,7 @@ fn lock(_: &Connection, _: i64) -> rusqlite::Result<()> {
 }
 
 pub fn run(app: &Arc<App>) -> anyhow::Result<()> {
-    let mut db = app
-        .main
-        .lock()
-        .map_err(|_| anyhow::anyhow!("database unavailable"))?;
+    let mut db = crate::unwind::connection(&app.main);
     widget_groups(&mut db).map_err(|e| anyhow::anyhow!("dashboards backfill failed: {e}"))?;
     for (name, upgrade) in [
         (
@@ -125,7 +122,7 @@ pub fn run(app: &Arc<App>) -> anyhow::Result<()> {
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = source_maps(&app) {
-            eprintln!("source map flatten: {e}");
+            monitoring::capture(format!("source map flatten: {e}"));
         }
     });
     Ok(())
@@ -144,7 +141,9 @@ fn widget_groups(db: &mut Connection) -> anyhow::Result<()> {
     mark(&tx, "dashboards")?;
     tx.commit()?;
     if converted > 0 {
-        eprintln!("dashboards backfill: converted {converted} widget group(s) into dashboards");
+        monitoring::log(&format!(
+            "dashboards backfill: converted {converted} widget group(s) into dashboards"
+        ));
     }
     Ok(())
 }
@@ -213,7 +212,7 @@ fn convert_widget_groups(tx: &Connection) -> anyhow::Result<usize> {
             let config = if config.is_empty() {
                 json!({})
             } else {
-                serde_json::from_str(&config)?
+                crate::go_json::from_str(&config)?
             };
             def.widgets.push(Widget {
                 id: uid,
@@ -355,7 +354,9 @@ fn otel_agent(db: &mut Connection, name: &str, upgrade: Upgrade) -> anyhow::Resu
     mark(&tx, name)?;
     tx.commit()?;
     if updated > 0 {
-        eprintln!("Backfill: updated the widget sources of {updated} OTel agent dashboard(s)");
+        monitoring::log(&format!(
+            "Backfill: updated the widget sources of {updated} OTel agent dashboard(s)"
+        ));
     }
     Ok(())
 }
@@ -442,7 +443,7 @@ fn fix_filesystem_source(
     def: &mut Definition,
     template: &HashMap<String, Value>,
 ) -> anyhow::Result<bool> {
-    let broken = canonical(&serde_json::from_str(BROKEN_FILESYSTEM_SOURCES)?);
+    let broken = canonical(&crate::go_json::from_str(BROKEN_FILESYSTEM_SOURCES)?);
     let Some(replacement) = template.get(FILESYSTEM_METRIC) else {
         return Ok(false);
     };
@@ -608,7 +609,7 @@ fn is_original(w: &Widget) -> bool {
         .any(|(title, kind, config)| {
             *title == w.title
                 && *kind == w.widget_type
-                && serde_json::from_str::<Value>(config).is_ok_and(|c| c == w.config)
+                && crate::go_json::from_str::<Value>(config).is_ok_and(|c| c == w.config)
         })
 }
 fn current_title(title: &str) -> &str {
@@ -687,7 +688,9 @@ fn web_performance(db: &mut Connection) -> anyhow::Result<()> {
     mark(&tx, NAME)?;
     tx.commit()?;
     if updated > 0 {
-        eprintln!("Backfill: moved {updated} Web Performance dashboard(s) to percentiles");
+        monitoring::log(&format!(
+            "Backfill: moved {updated} Web Performance dashboard(s) to percentiles"
+        ));
     }
     Ok(())
 }
@@ -712,11 +715,13 @@ fn source_maps(app: &App) -> anyhow::Result<()> {
     for project in projects {
         match flatten_project(app, &project) {
             Ok(()) => migrated += 1,
-            Err(e) => eprintln!("source map flatten: project {project}: {e}"),
+            Err(e) => monitoring::capture(format!("source map flatten: project {project}: {e}")),
         }
     }
     if migrated > 0 {
-        eprintln!("source map flatten: migrated {migrated} project(s) to versionless layout");
+        monitoring::log(&format!(
+            "source map flatten: migrated {migrated} project(s) to versionless layout"
+        ));
     }
     Ok(())
 }
@@ -775,7 +780,7 @@ mod tests {
             id: widget_id(),
             title: title.into(),
             widget_type: kind.into(),
-            config: serde_json::from_str(config).unwrap(),
+            config: crate::go_json::from_str(config).unwrap(),
         }
     }
 
@@ -850,7 +855,7 @@ mod tests {
 
     #[test]
     fn filesystem_fix_needs_a_fixed_template() {
-        let broken: Value = serde_json::from_str(BROKEN_FILESYSTEM_SOURCES).unwrap();
+        let broken: Value = crate::go_json::from_str(BROKEN_FILESYSTEM_SOURCES).unwrap();
         let mut def = Definition {
             schema_version: 1,
             widgets: vec![Widget {

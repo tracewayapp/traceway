@@ -12,7 +12,7 @@ futures-util = "0.3"
 http-body = "1"
 traceway-cli = { path = "cli" }
 hmac = "0.12"
-reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"]}
+reqwest = {version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls", "socks"]}
 base64 = "0.22"
 anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
@@ -24,9 +24,9 @@ jsonwebtoken = "9"
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages","with-serde","logs","metrics","trace"] }
 prost = "0.14"
 regex = "1"
-rusqlite = { version = "0.37", features = ["bundled", "serde_json"] }
+rusqlite = { version = "0.37", features = ["bundled", "serde_json", "trace"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
 sha2 = "0.10"
 subtle = "2"
 tempfile = "3"
@@ -59,3 +59,12 @@ default-members = [".","cli"]
 [features]
 pgch = ["dep:libpq"]
 duckdb = ["dep:duckdb"]
+
+# frontend::redirect builds a Location header with the control bytes Go's http.Redirect sends;
+# http checks such a value only under debug assertions, so debug and test builds keep them off there.
+[profile.dev.package.http]
+debug-assertions = false
+
+# Line tables let self-monitoring report the file and line of each frame, as Go's stacks do.
+[profile.release.package.traceway-rust]
+debug = "line-tables-only"

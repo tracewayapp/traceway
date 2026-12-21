@@ -109,7 +109,7 @@ fn deliver(event: Event) {
 
 // OTEL_RESOURCE_ATTRIBUTES is read as Go's resource.WithFromEnv reads it: an entry without
 // "=" is skipped, values are trimmed and percent-decoded, and OTEL_SERVICE_NAME wins.
-fn resource() -> (Resource, String) {
+fn resource(service: Option<&str>) -> (Resource, String) {
     let mut attrs = BTreeMap::new();
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
         .or_else(|_| std::fs::read_to_string("/etc/hostname"))
@@ -120,7 +120,12 @@ fn resource() -> (Resource, String) {
         _ if host.is_empty() => "unknown".into(),
         _ => host,
     };
-    attrs.insert("service.name".to_owned(), host);
+    attrs.insert(
+        "service.name".to_owned(),
+        service
+            .filter(|s| !s.is_empty())
+            .map_or(host, str::to_owned),
+    );
     attrs.insert("telemetry.sdk.language".into(), "rust".into());
     attrs.insert("telemetry.sdk.name".into(), "opentelemetry".into());
     attrs.insert("telemetry.sdk.version".into(), "0.33.1".into());
@@ -169,9 +174,11 @@ fn unescape(s: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-pub fn start(endpoint: String, auth: String) -> String {
+/// Starts exporting; `service` is the default service name (Go's Options.ServiceName), else the
+/// short hostname.
+pub fn start(endpoint: String, auth: String, service: Option<&str>) -> String {
     let (tx, rx) = mpsc::sync_channel(8192);
-    let (resource, service) = resource();
+    let (resource, service) = resource(service);
     let _ = SINK.set(Sink {
         tx,
         service: service.clone(),
@@ -220,7 +227,7 @@ fn scope(name: &str, version: &str) -> Option<InstrumentationScope> {
 }
 
 fn export(base: String, auth: String, resource: Resource, rx: mpsc::Receiver<Event>) {
-    let client = traceway_rust::egress::builder()
+    let client = crate::egress::builder()
         .timeout(Duration::from_secs(10))
         .build();
     let Ok(client) = client else { return };
@@ -346,6 +353,98 @@ fn export(base: String, auth: String, resource: Resource, rx: mpsc::Receiver<Eve
             }
         }
     }
+}
+
+// Go's traceway.ParseConnectionString: `<project token>@<instance URL>`, read the way every
+// Traceway SDK reads it, plus the /api/otel suffix the backend's own strings were documented with.
+pub fn parse(raw: &str) -> std::result::Result<(String, String), String> {
+    let s = raw.trim();
+    let Some((token, url)) = s.split_once('@').filter(|(t, _)| !t.trim().is_empty()) else {
+        return Err(
+            "self-monitoring connection string must look like <project token>@<instance URL>"
+                .into(),
+        );
+    };
+    let invalid = || {
+        format!(
+            "self-monitoring connection string has an invalid instance URL {}",
+            go_quote(url)
+        )
+    };
+    let mut s = url.trim().to_owned();
+    if s.is_empty() {
+        return Err(invalid());
+    }
+    let has_scheme = s.find("://").is_some_and(|i| {
+        let scheme = &s[..i];
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    if !has_scheme {
+        let host = s.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = if host.starts_with('[') {
+            host.find(']').map_or(host, |end| &host[..=end])
+        } else {
+            host.rfind(':').map_or(host, |i| &host[..i])
+        };
+        let plain = matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "10.0.2.2" | "[::1]"
+        );
+        s = format!("{}://{s}", if plain { "http" } else { "https" });
+    }
+    if let Some(i) = s.find(['?', '#']) {
+        s.truncate(i);
+    }
+    match url::Url::parse(&s) {
+        Ok(u)
+            if matches!(u.scheme(), "http" | "https")
+                && u.host_str().is_some_and(|h| !h.is_empty()) => {}
+        _ => return Err(invalid()),
+    }
+    let scheme_end = s.find("://").unwrap_or_default() + 3;
+    let (host, tail) = s[scheme_end..]
+        .split_once('/')
+        .unwrap_or((&s[scheme_end..], ""));
+    let authority = format!("{}{host}", &s[..scheme_end]);
+    let mut path = format!("/{tail}");
+    path.truncate(path.trim_end_matches('/').len());
+    for suffix in ["/api/report", "/api/otel", "/api"] {
+        if let Some(rest) = path.strip_suffix(suffix) {
+            path = rest.to_owned();
+            break;
+        }
+    }
+    Ok((
+        token.trim().to_owned(),
+        format!("{authority}{}", path.trim_end_matches('/')),
+    ))
+}
+
+// Go's strconv.Quote.
+fn go_quote(s: &str) -> String {
+    let mut out = String::from('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{7}' => out.push_str("\\a"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\u{b}' => out.push_str("\\v"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                out.push_str(&format!("\\x{:02x}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 // ---- metrics ----
@@ -1006,6 +1105,13 @@ impl Task {
             )
         });
         ctx.exception(exception_attrs(PLAIN_ERROR, &message, &frames), &message);
+    }
+    /// Go's SetAttribute on the task span (the runner's browser_run).
+    #[allow(dead_code)]
+    pub fn set(&self, key: &str, value: &str) {
+        if let Some(ctx) = &self.ctx {
+            ctx.set(string(key, value))
+        }
     }
     // Marks the task from a worker tick's outcome: Ok(false) found nothing to do.
     pub fn outcome<E: std::fmt::Debug>(&self, result: &std::result::Result<bool, E>) {

@@ -145,6 +145,17 @@ impl Harness {
         } else {
             Command::new(&self.node)
         };
+        // A runner that reports to self-monitoring waits for SIGTERM on a thread of its own; the
+        // check script must not inherit that mask.
+        // SAFETY: sigemptyset and sigprocmask are async-signal-safe.
+        unsafe {
+            c.pre_exec(|| {
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut set);
+                libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
+                Ok(())
+            });
+        }
         c.process_group(0)
             .env_clear()
             .env("PATH", env::var_os("PATH").unwrap_or_default())

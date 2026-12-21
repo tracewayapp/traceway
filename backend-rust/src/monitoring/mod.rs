@@ -73,74 +73,6 @@ impl Pool {
     }
 }
 
-// Go's traceway.ParseConnectionString: `<project token>@<instance URL>`, read the way every
-// Traceway SDK reads it, plus the /api/otel suffix the backend's own strings were documented with.
-fn parse(raw: &str) -> std::result::Result<(String, String), String> {
-    let s = raw.trim();
-    let Some((token, url)) = s.split_once('@').filter(|(t, _)| !t.trim().is_empty()) else {
-        return Err(
-            "self-monitoring connection string must look like <project token>@<instance URL>"
-                .into(),
-        );
-    };
-    let invalid = || {
-        format!(
-            "self-monitoring connection string has an invalid instance URL {}",
-            sdk::doc::go_quote(url)
-        )
-    };
-    let mut s = url.trim().to_owned();
-    if s.is_empty() {
-        return Err(invalid());
-    }
-    let has_scheme = s.find("://").is_some_and(|i| {
-        let scheme = &s[..i];
-        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-    });
-    if !has_scheme {
-        let host = s.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = if host.starts_with('[') {
-            host.find(']').map_or(host, |end| &host[..=end])
-        } else {
-            host.rfind(':').map_or(host, |i| &host[..i])
-        };
-        let plain = matches!(
-            host.to_ascii_lowercase().as_str(),
-            "localhost" | "127.0.0.1" | "10.0.2.2" | "[::1]"
-        );
-        s = format!("{}://{s}", if plain { "http" } else { "https" });
-    }
-    if let Some(i) = s.find(['?', '#']) {
-        s.truncate(i);
-    }
-    match url::Url::parse(&s) {
-        Ok(u)
-            if matches!(u.scheme(), "http" | "https")
-                && u.host_str().is_some_and(|h| !h.is_empty()) => {}
-        _ => return Err(invalid()),
-    }
-    let scheme_end = s.find("://").unwrap_or_default() + 3;
-    let (host, tail) = s[scheme_end..]
-        .split_once('/')
-        .unwrap_or((&s[scheme_end..], ""));
-    let authority = format!("{}{host}", &s[..scheme_end]);
-    let mut path = format!("/{tail}");
-    path.truncate(path.trim_end_matches('/').len());
-    for suffix in ["/api/report", "/api/otel", "/api"] {
-        if let Some(rest) = path.strip_suffix(suffix) {
-            path = rest.to_owned();
-            break;
-        }
-    }
-    Ok((
-        token.trim().to_owned(),
-        format!("{authority}{}", path.trim_end_matches('/')),
-    ))
-}
-
 pub struct Reporter {
     auth: String,
 }
@@ -149,7 +81,7 @@ impl Reporter {
         let raw = env::var("MONITORING_TRACEWAY_URL")
             .ok()
             .filter(|s| !s.is_empty())?;
-        let (token, base) = match parse(&raw) {
+        let (token, base) = match otel::parse(&raw) {
             Ok(parsed) => parsed,
             Err(e) => {
                 log(&format!("WARNING: self-monitoring is off: {e}"));
@@ -157,7 +89,7 @@ impl Reporter {
             }
         };
         let auth = format!("Bearer {token}");
-        let service = otel::start(format!("{base}/api/otel/v1"), auth.clone());
+        let service = otel::start(format!("{base}/api/otel/v1"), auth.clone(), None);
         otel::install_panic_hook();
         runtime::observe();
         log(&format!(
@@ -440,25 +372,6 @@ fn delta(previous: &mut BTreeMap<&'static str, u64>, key: &'static str, current:
 fn number(v: &Value) -> f64 {
     v.as_f64().unwrap_or_default()
 }
-fn cpu_time() -> Option<Duration> {
-    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    // SAFETY: getrusage fills the struct it is handed.
-    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
-        return None;
-    }
-    // SAFETY: initialized by the successful call above.
-    let u = unsafe { usage.assume_init() };
-    let time = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
-    Some(time(u.ru_utime) + time(u.ru_stime))
-}
-fn rss_bytes() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    // SAFETY: sysconf has no preconditions.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    Some(pages * u64::try_from(page).ok()?)
-}
-
 #[derive(Default)]
 struct Baselines {
     totals: BTreeMap<&'static str, u64>,
@@ -838,10 +751,10 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
         "traceway.storage.rows_dropped.delta",
         number(&health["droppedRowsTotal"]) as u64,
     );
-    if let Some(rss) = rss_bytes() {
+    if let Some(rss) = runtime::rss_bytes() {
         metric("traceway.proc.rss_mb", rss as f64 / 1024. / 1024.)
     }
-    if let Some(cpu) = cpu_time() {
+    if let Some(cpu) = runtime::cpu_time() {
         let now = Instant::now();
         if let Some((before, at)) = b.cpu
             && cpu >= before
@@ -962,7 +875,7 @@ mod tests {
     #[test]
     fn connection_strings_parse_like_go() {
         let ok = |s: &str| {
-            parse(s)
+            otel::parse(s)
                 .map(|(t, b)| format!("{t} {b}"))
                 .unwrap_or_else(|e| e)
         };
@@ -989,8 +902,8 @@ mod tests {
 
     #[test]
     fn process_readings_are_available() {
-        assert!(rss_bytes().is_some_and(|n| n > 0));
-        assert!(cpu_time().is_some());
+        assert!(runtime::rss_bytes().is_some_and(|n| n > 0));
+        assert!(runtime::cpu_time().is_some());
     }
 
     #[test]

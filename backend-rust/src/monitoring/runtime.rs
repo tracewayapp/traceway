@@ -16,7 +16,7 @@ pub fn observe() {
     let previous_busy = Mutex::new(None::<Duration>);
     register(move |started, previous, at| {
         let mut out = Vec::new();
-        if let Some(cpu) = super::cpu_time()
+        if let Some(cpu) = cpu_time()
             && let Ok(mut before) = previous_cpu.lock()
         {
             let delta = before.map_or(cpu, |b| cpu.saturating_sub(b));
@@ -29,7 +29,7 @@ pub fn observe() {
                 vec![number(previous, at, delta.as_secs_f64(), &[])],
             ));
         }
-        if let Some(rss) = super::rss_bytes() {
+        if let Some(rss) = rss_bytes() {
             out.push(sum_metric(
                 "process.memory.usage",
                 "By",
@@ -100,4 +100,23 @@ pub fn observe() {
         }
         out
     });
+}
+
+pub fn cpu_time() -> Option<Duration> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: getrusage fills the struct it is handed.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: initialized by the successful call above.
+    let u = unsafe { usage.assume_init() };
+    let time = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+    Some(time(u.ru_utime) + time(u.ru_stime))
+}
+pub fn rss_bytes() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    // SAFETY: sysconf has no preconditions.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    Some(pages * u64::try_from(page).ok()?)
 }

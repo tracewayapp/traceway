@@ -309,6 +309,50 @@ class ChildSpans(unittest.TestCase):
             self.assertEqual(found.get(route), expected, route)
 
 
+@unittest.skipUnless(os.getenv("RUNNER"), "needs RUNNER, a traceway-runner binary")
+class Runner(unittest.TestCase):
+    """TRACEWAY_RUNNER_MONITORING: each claimed run is a browser_run task, named by the runner."""
+
+    def test_browser_run(self):
+        import subprocess
+        sink = Sink()
+        secret = secrets.token_hex(32)
+        harness = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cli = harness / "node_modules/@playwright/test/cli.js"
+        cli.parent.mkdir(parents=True)
+        cli.write_text("process.exit(3)\n")
+        with fresh(SYNTHETICS_RUNNER_SECRET=secret, SYNTHETICS_BROWSER_MODE="remote") as c:
+            c.register()
+            env = dict(PATH=os.environ["PATH"], TRACEWAY_RUNNER_SECRET=secret, TRACEWAY_RUNNER_NAME="fixture",
+                       RUNNER_WORKERS="1", TRACEWAY_URL=f"http://127.0.0.1:{c.conn.port}",
+                       SYNTHETICS_PLAYWRIGHT_DIR=str(harness), SYNTHETICS_BROWSER_SANDBOX="off",
+                       TRACEWAY_RUNNER_MONITORING=f"tok-9@127.0.0.1:{sink.port}")
+            runner = subprocess.Popen([os.environ["RUNNER"]], env=env, stderr=subprocess.DEVNULL)
+            try:
+                check = dict(name="Shop", checkType="browser", intervalSeconds=3600, timeoutSeconds=30,
+                             failureThreshold=1, config=dict(script="test('x', async () => {})"))
+                path = "synthetics/checks/" + str(c.call("POST", "synthetics/checks", check, scoped=True, status=201)["id"])
+                c.call("POST", path + "/run", {}, scoped=True)
+                deadline = time.time() + 30
+                while not c.call("POST", path + "/results", {"pagination": {"page": 1, "pageSize": 10}}, scoped=True)["data"]:
+                    self.assertLess(time.time(), deadline)
+                    time.sleep(.25)
+            finally:
+                runner.terminate()
+                runner.wait(10)
+        sink.close()
+        tasks = [(r, attrs(sp.get("attributes"))) for r, _, sp in sink.spans if sp["name"] == "browser_run"]
+        self.assertEqual(len(tasks), 1)
+        resource, task = tasks[0]
+        self.assertEqual(resource["service.name"], "fixture")
+        self.assertEqual(set(task), {"check_id", "run_id", "status"})
+        self.assertEqual(task["status"], "down")
+        self.assertIn("/api/otel/v1/traces", {p for p, _, _ in self.sink_requests(sink)})
+
+    def sink_requests(self, sink):
+        return sink.requests
+
+
 class Stores(unittest.TestCase):
     """Statement spans come from whichever stores the server was built for."""
 

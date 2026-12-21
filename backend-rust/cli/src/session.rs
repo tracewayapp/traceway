@@ -98,6 +98,7 @@ pub(super) fn send_method(
             404 => (5, "not_found"),
             429 => (6, "rate_limited"),
             400 | 422 => (2, "usage_error"),
+            ..500 => (1, "api_error"),
             _ => (7, "server_error"),
         };
         return Err(fail(

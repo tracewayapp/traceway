@@ -207,11 +207,13 @@ fn project_boards(db: &Connection, p: &str) -> Result<Vec<Board>> {
     Ok(db.prepare(&format!("SELECT {COLUMNS} FROM dashboards d JOIN project_dashboards a ON a.dashboard_id=d.id WHERE a.project_id=? ORDER BY a.position,a.id"))?.query_map([p],decode)?.collect::<rusqlite::Result<_>>()?)
 }
 fn taken(db: &Connection, org: i64, name: &str, exclude: i64) -> Result<bool> {
+    let same = filters::folded(name);
     Ok(db
-        .prepare(
-            "SELECT 1 FROM dashboards WHERE organization_id=? AND lower(name)=lower(?) AND id<>?",
-        )?
-        .exists(params![org, name, exclude])?)
+        .prepare("SELECT name FROM dashboards WHERE organization_id=? AND id<>?")?
+        .query_map(params![org, exclude], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .iter()
+        .any(|n| same.is_match(n)))
 }
 impl Board {
     fn summary(&self) -> Value {
@@ -447,9 +449,10 @@ fn import(
         def.clean(true)
             .map_err(|e| validation(&format!("Dashboard {}: {}", grafana::quote(&name), e.1)))?;
         let existing = if upsert {
+            let same = filters::folded(&name);
             library(db, org)?
                 .into_iter()
-                .find(|b| b.name.eq_ignore_ascii_case(&name))
+                .find(|b| same.is_match(&b.name))
         } else {
             None
         };
@@ -701,7 +704,7 @@ pub fn handle(
             let req = req.take().unwrap_or_default();
             if let Some(name) = req.name {
                 let name = dashboard_name(&name)?;
-                if !name.eq_ignore_ascii_case(&b.name) && taken(db, b.org, &name, b.id)? {
+                if taken(db, b.org, &name, b.id)? {
                     return Err(validation("A dashboard with this name already exists."));
                 }
                 b.name = name

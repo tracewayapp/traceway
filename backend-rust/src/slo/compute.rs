@@ -677,12 +677,14 @@ pub fn start(app: &Arc<App>, wakeups: std::sync::mpsc::Receiver<()>) {
     std::thread::spawn(move || {
         loop {
             if let Some(app) = weak.upgrade() {
-                let result = monitoring::task("slo.compute", |t| {
-                    let result = refresh(&app, interval);
-                    t.outcome(&result);
-                    result
+                let result = crate::unwind::tick(|| {
+                    monitoring::task("slo.compute", |t| {
+                        let result = refresh(&app, interval);
+                        t.outcome(&result);
+                        result
+                    })
                 });
-                if let Err(e) = result {
+                if let Some(Err(e)) = result {
                     eprintln!("SLO refresh failed: {e:?}")
                 }
             } else {

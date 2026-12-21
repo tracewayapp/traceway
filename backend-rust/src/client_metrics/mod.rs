@@ -541,7 +541,7 @@ pub fn start(app: &Arc<App>) {
         loop {
             std::thread::sleep(period);
             let Some(app) = weak.upgrade() else { break };
-            if let Err(e) = flush(&app) {
+            if let Some(Err(e)) = crate::unwind::tick(|| flush(&app)) {
                 eprintln!("client metric flush failed: {e:?}")
             }
         }

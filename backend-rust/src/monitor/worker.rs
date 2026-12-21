@@ -620,7 +620,9 @@ pub fn start(app: &Arc<App>) {
                 if state.executor.stopped() {
                     break;
                 }
-                if !execute(&state, &state.executor.owner).unwrap_or(false) {
+                if !crate::unwind::tick(|| execute(&state, &state.executor.owner))
+                    .is_some_and(|r| r.unwrap_or(false))
+                {
                     std::thread::sleep(Duration::from_millis(150))
                 }
             }
@@ -630,11 +632,14 @@ pub fn start(app: &Arc<App>) {
     let escalation = rules::poll_seconds("ONCALL_POLL_SECONDS", 30);
     std::thread::spawn(move || {
         while let Some(state) = pager.upgrade() {
-            if let Err(e) = monitoring::task("oncall.escalate", |t| {
-                let result = paging::tick(&state);
-                t.outcome(&result);
-                result
-            }) {
+            let escalate = || {
+                monitoring::task("oncall.escalate", |t| {
+                    let result = paging::tick(&state);
+                    t.outcome(&result);
+                    result
+                })
+            };
+            if let Some(Err(e)) = crate::unwind::tick(escalate) {
                 eprintln!("page escalation failed: {e:?}")
             }
             drop(state);
@@ -645,13 +650,15 @@ pub fn start(app: &Arc<App>) {
     let drain = rules::poll_seconds("OUTBOX_POLL_SECONDS", 15);
     std::thread::spawn(move || {
         while let Some(state) = sender.upgrade() {
-            while monitoring::task("outbox.drain", |t| {
-                let result = delivery::drain(&state);
-                t.outcome(&result);
-                result
-            })
-            .unwrap_or(false)
-            {}
+            let pass = || {
+                monitoring::task("outbox.drain", |t| {
+                    let result = delivery::drain(&state);
+                    t.outcome(&result);
+                    result
+                })
+                .unwrap_or(false)
+            };
+            while crate::unwind::tick(pass).unwrap_or(false) {}
             drop(state);
             OUTBOX.wait(Duration::from_secs(drain));
         }
@@ -664,11 +671,14 @@ pub fn start(app: &Arc<App>) {
             if state.executor.stopped() {
                 break;
             }
-            if let Err(e) = monitoring::task("synthetics.schedule", |t| {
-                let result = schedule(&state);
-                t.outcome(&result);
-                result
-            }) {
+            let scheduled = || {
+                monitoring::task("synthetics.schedule", |t| {
+                    let result = schedule(&state);
+                    t.outcome(&result);
+                    result
+                })
+            };
+            if let Some(Err(e)) = crate::unwind::tick(scheduled) {
                 eprintln!("monitor scheduling failed: {e:?}")
             }
         }

@@ -1,6 +1,11 @@
-//! Locks that outlive a panic. Go has no lock poisoning: a recovered handler leaves every mutex
-//! it held unlocked, and the transaction middleware rolls back what it began.
+//! What outlives a panic. Go has no lock poisoning: a recovered handler leaves every mutex it held
+//! unlocked, and the transaction middleware rolls back what it began.
 use std::sync::{Mutex, MutexGuard};
+
+/// One pass of a background worker: a panic ends the pass, never the worker.
+pub fn tick<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
 
 pub trait Lock<T> {
     fn guard(&self) -> MutexGuard<'_, T>;
@@ -103,6 +108,19 @@ mod tests {
             t.join().unwrap();
         });
         assert_eq!(pool.stats(&db).1, 1);
+    }
+
+    #[test]
+    fn a_panicking_pass_leaves_the_worker_running() {
+        let mut passes = 0;
+        for pass in 0..3 {
+            let done = tick(|| {
+                passes += 1;
+                assert_ne!(pass, 1, "pass failed");
+            });
+            assert_eq!(done.is_some(), pass != 1);
+        }
+        assert_eq!(passes, 3);
     }
 
     #[test]

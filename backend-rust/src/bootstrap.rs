@@ -125,7 +125,7 @@ pub fn apply(app: &App) -> anyhow::Result<()> {
     let Some(path) = env::var("BOOTSTRAP_FILE").ok().filter(|s| !s.is_empty()) else {
         return Ok(());
     };
-    let mut db = crate::locks::connection(&app.main);
+    let mut db = crate::unwind::connection(&app.main);
     if !empty(&db)? {
         return Ok(());
     }

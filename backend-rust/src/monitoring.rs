@@ -23,10 +23,10 @@ pub fn metric_tags(name: &str, value: f64, tags: &[(&str, &str)]) {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     tags.sort();
-    crate::locks::Lock::guard(&GAUGES).insert((name.into(), tags), value);
+    crate::unwind::Lock::guard(&GAUGES).insert((name.into(), tags), value);
 }
 fn take_gauges() -> Vec<Value> {
-    let gauges = std::mem::take(&mut *crate::locks::Lock::guard(&GAUGES));
+    let gauges = std::mem::take(&mut *crate::unwind::Lock::guard(&GAUGES));
     let mut grouped = BTreeMap::<String, Vec<Value>>::new();
     let at = nanos().to_string();
     for ((name, tags), value) in gauges {
@@ -95,16 +95,16 @@ pub static TELEMETRY_POOL: Pool = Pool {
 };
 impl Pool {
     // Each database is one connection behind a mutex; a contended lock is a pool wait.
-    pub fn lock<'a, T: crate::locks::Reset>(&self, m: &'a Mutex<T>) -> Result<MutexGuard<'a, T>> {
+    pub fn lock<'a, T: crate::unwind::Reset>(&self, m: &'a Mutex<T>) -> Result<MutexGuard<'a, T>> {
         if let Err(TryLockError::WouldBlock) = m.try_lock() {
             let started = Instant::now();
-            let g = crate::locks::connection(m);
+            let g = crate::unwind::connection(m);
             self.waits.fetch_add(1, Ordering::Relaxed);
             self.wait_ns
                 .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
             return Ok(g);
         }
-        Ok(crate::locks::connection(m))
+        Ok(crate::unwind::connection(m))
     }
     pub fn stats<T>(&self, m: &Mutex<T>) -> (u64, u64, u64) {
         (
@@ -204,8 +204,13 @@ impl Reporter {
             tx,
         };
         std::thread::spawn(move || {
-            if let Err(e) = export(base, auth, rx, received, accepted, dropped) {
-                eprintln!("self-monitoring exporter stopped: {e}")
+            let run = || export(&base, &auth, &rx, &received, &accepted, &dropped);
+            loop {
+                match crate::unwind::tick(run) {
+                    Some(Err(e)) => break eprintln!("self-monitoring exporter stopped: {e}"),
+                    Some(Ok(())) => break,
+                    None => {}
+                }
             }
         });
         Some(reporter)
@@ -337,12 +342,12 @@ fn resource() -> Value {
     json!({"attributes":attrs.iter().map(|(k,v)|attribute(k,v)).collect::<Vec<_>>()})
 }
 fn export(
-    base: String,
-    auth: String,
-    rx: Receiver<Event>,
-    received: Arc<AtomicU64>,
-    accepted: Arc<AtomicU64>,
-    dropped: Arc<AtomicU64>,
+    base: &str,
+    auth: &str,
+    rx: &Receiver<Event>,
+    received: &AtomicU64,
+    accepted: &AtomicU64,
+    dropped: &AtomicU64,
 ) -> anyhow::Result<()> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -351,7 +356,7 @@ fn export(
     let send = |kind: &str, payload: Value| {
         let result = client
             .post(format!("{base}/{kind}"))
-            .header("Authorization", &auth)
+            .header("Authorization", auth)
             .header("Content-Type", "application/json")
             .body(payload.to_string())
             .send();
@@ -500,11 +505,13 @@ pub fn start(app: &Arc<App>) {
         let mut b = Baselines::default();
         for tick in 0u64.. {
             let Some(app) = weak.upgrade() else { break };
-            #[cfg(feature = "pgch")]
-            if tick.is_multiple_of(6) {
-                clickhouse(&app, &mut b.replicas);
-            }
-            report(&app, &mut b, tick);
+            crate::unwind::tick(|| {
+                #[cfg(feature = "pgch")]
+                if tick.is_multiple_of(6) {
+                    clickhouse(&app, &mut b.replicas);
+                }
+                report(&app, &mut b, tick)
+            });
             drop(app);
             std::thread::sleep(Duration::from_secs(10));
         }

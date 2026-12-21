@@ -22,7 +22,6 @@ mod gobind;
 mod groups;
 mod ingest;
 mod issues;
-mod locks;
 mod logs;
 mod mcp;
 mod members;
@@ -54,6 +53,7 @@ mod symbols;
 mod systemd;
 mod telemetry;
 mod tokens;
+mod unwind;
 
 use axum::{
     Router,
@@ -63,7 +63,6 @@ use axum::{
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use go_json::Json;
-use locks::Lock;
 #[cfg(feature = "pgch")]
 use remote::Connection;
 #[cfg(not(feature = "pgch"))]
@@ -79,6 +78,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use unwind::Lock;
 use uuid::Uuid;
 
 include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
@@ -1347,7 +1347,7 @@ async fn run() -> anyhow::Result<()> {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             let Some(app) = weak.upgrade() else { break };
-            app.mcp.prune();
+            unwind::tick(|| app.mcp.prune());
         }
     });
     let router = Router::new()

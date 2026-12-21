@@ -41,17 +41,18 @@ pub fn start_touches(app: &Arc<App>) {
     std::thread::spawn(move || {
         for (id, at) in touches {
             let Some(app) = app.upgrade() else { break };
-            if let Err(e) = app
-                .db()
-                .map_err(|e| anyhow::anyhow!("{e:?}"))
-                .and_then(|db| {
-                    db.execute(
-                        "UPDATE personal_access_tokens SET last_used_at=? WHERE id=?",
-                        params![stamp(at), id],
-                    )
-                    .map_err(Into::into)
-                })
-            {
+            let touch = || {
+                app.db()
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))
+                    .and_then(|db| {
+                        db.execute(
+                            "UPDATE personal_access_tokens SET last_used_at=? WHERE id=?",
+                            params![stamp(at), id],
+                        )
+                        .map_err(Into::into)
+                    })
+            };
+            if let Some(Err(e)) = crate::unwind::tick(touch) {
                 eprintln!("failed to record personal access token use: {e}");
             }
         }

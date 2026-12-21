@@ -484,29 +484,32 @@ pub fn start(app: &Arc<App>) {
         loop {
             std::thread::sleep(Duration::from_secs(secs));
             let Some(app) = weak.upgrade() else { break };
-            monitoring::task("notifications.evaluate", |t| match load(&app, None) {
-                Ok(rules) => {
-                    if rules.is_empty() {
-                        t.skip();
-                    }
-                    for rule in rules {
-                        let cooling = || -> Result<bool> {
-                            let mut cooldowns = app.issue_cooldowns.guard();
-                            cooldowns.retain(|_, until| *until > Instant::now());
-                            Ok(cooldowns.contains_key(&(rule.id, RULE.to_owned())))
-                        };
-                        if !rule.stateful() && !rule.per_series() && cooling().unwrap_or(false) {
-                            continue;
+            crate::unwind::tick(|| {
+                monitoring::task("notifications.evaluate", |t| match load(&app, None) {
+                    Ok(rules) => {
+                        if rules.is_empty() {
+                            t.skip();
                         }
-                        if let Err(e) = poll::evaluate(&app, &rule) {
-                            eprintln!("notification rule {} failed: {e:?}", rule.id)
+                        for rule in rules {
+                            let cooling = || -> Result<bool> {
+                                let mut cooldowns = app.issue_cooldowns.guard();
+                                cooldowns.retain(|_, until| *until > Instant::now());
+                                Ok(cooldowns.contains_key(&(rule.id, RULE.to_owned())))
+                            };
+                            if !rule.stateful() && !rule.per_series() && cooling().unwrap_or(false)
+                            {
+                                continue;
+                            }
+                            if let Err(e) = poll::evaluate(&app, &rule) {
+                                eprintln!("notification rule {} failed: {e:?}", rule.id)
+                            }
                         }
                     }
-                }
-                Err(e) => {
-                    eprintln!("failed to load notification rules: {e:?}");
-                    t.fail(e)
-                }
+                    Err(e) => {
+                        eprintln!("failed to load notification rules: {e:?}");
+                        t.fail(e)
+                    }
+                })
             });
         }
     });

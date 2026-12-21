@@ -52,9 +52,13 @@ impl Progress {
                     if batch.is_empty() {
                         continue;
                     }
-                    if let Err(e) = write(&app, &batch) {
-                        eprintln!("capture progress failed: {e:?}");
-                        continue;
+                    match crate::unwind::tick(|| write(&app, &batch)) {
+                        Some(Ok(())) => {}
+                        Some(Err(e)) => {
+                            eprintln!("capture progress failed: {e:?}");
+                            continue;
+                        }
+                        None => continue,
                     }
                     if recent.len() + batch.len() > 65536 {
                         recent.clear()

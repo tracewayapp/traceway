@@ -41,10 +41,10 @@ pub fn start(app: &Arc<App>) -> anyhow::Result<()> {
                 if app.executor.stopped() {
                     break;
                 }
-                match run_next(&app, &app.executor.owner, &harness) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => eprintln!("browser check failed: {e:?}"),
+                match crate::unwind::tick(|| run_next(&app, &app.executor.owner, &harness)) {
+                    Some(Ok(true)) => continue,
+                    Some(Err(e)) => eprintln!("browser check failed: {e:?}"),
+                    _ => {}
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }

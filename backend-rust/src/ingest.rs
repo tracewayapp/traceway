@@ -486,7 +486,7 @@ impl Writers {
     }
     fn acquire(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
         let i = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.writers.len();
-        Ok(crate::locks::connection(&self.writers[i]))
+        Ok(crate::unwind::connection(&self.writers[i]))
     }
 }
 

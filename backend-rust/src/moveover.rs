@@ -1307,7 +1307,7 @@ pub fn start(app: &Arc<App>) {
         loop {
             let Some(app) = weak.upgrade() else { return };
             let current = oldest_for_run(oldest, retention_days(), Utc::now());
-            if let Err(e) = run(&app, current, count, PAGE) {
+            if let Some(Err(e)) = crate::unwind::tick(|| run(&app, current, count, PAGE)) {
                 log(&format!("stopped, retrying in 1h0m0s: {e:#}"));
             }
             drop(app);

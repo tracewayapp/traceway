@@ -658,10 +658,10 @@ pub fn start(app: &Arc<crate::App>) {
     std::thread::spawn(move || {
         loop {
             let Some(app) = weak.upgrade() else { return };
-            match run(&app) {
-                Ok(true) => return,
-                Ok(false) => {}
-                Err(e) => eprintln!(
+            match crate::unwind::tick(|| run(&app)) {
+                Some(Ok(true)) => return,
+                None | Some(Ok(false)) => {}
+                Some(Err(e)) => eprintln!(
                     "WARNING: metric rollup repair: could not take the lock, retrying in 1h0m0s: {e}"
                 ),
             }

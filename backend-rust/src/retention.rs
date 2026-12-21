@@ -267,7 +267,7 @@ fn every(app: &Arc<App>, period: Duration, work: fn(&App)) {
     std::thread::spawn(move || {
         loop {
             let Some(app) = weak.upgrade() else { break };
-            work(&app);
+            crate::unwind::tick(|| work(&app));
             drop(app);
             std::thread::sleep(period);
         }

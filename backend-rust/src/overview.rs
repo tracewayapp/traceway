@@ -735,7 +735,16 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
             Ok(trends) => {
                 for item in data.iter_mut().filter(|i| field(i, "projectId") == p) {
                     if let Some(points) = trends.get(field(item, "exceptionHash")) {
-                        item["hourlyTrend"] = json!(points);
+                        // Go's row embeds the group, whose hourlyTrend comes before the project.
+                        let row = item.as_object_mut().unwrap();
+                        let project = row.shift_remove("projectId");
+                        let name = row.shift_remove("projectName");
+                        row.insert("hourlyTrend".into(), json!(points));
+                        row.extend(
+                            [("projectId".into(), project), ("projectName".into(), name)]
+                                .into_iter()
+                                .filter_map(|(k, v)| Some((k, v?))),
+                        );
                     }
                 }
             }

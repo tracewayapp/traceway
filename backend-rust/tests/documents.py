@@ -36,6 +36,28 @@ class Documents(unittest.TestCase):
         self.assertTrue(f("DELETE", path)["deleted"])
         f("GET", path, status=404)
 
+    def test_search(self):
+        from urllib.parse import urlencode
+        ids = {}
+        for title, content, tags in [("100% Disk", "first_line", ["db_main", "50%"]), ("1000 disks", "firstXline", ["dbxmain", "500"]),
+                                     (r"C:\temp", "Checkout DOWN", ["db"]), ("Plain", 'say "db"', [])]:
+            ids[self.call("POST", "post-mortems", dict(title=title, contentMd=content, tags=tags), 201)["id"]] = title
+        titles = list(ids.values())
+        for query, found in [
+            (dict(), [3, 2, 1, 0]), (dict(search=" DISK "), [1, 0]), (dict(search="0%"), [0]), (dict(search="t_l"), [0]),
+            (dict(search=":\\"), [2]), (dict(search="checkout down"), [2]), (dict(search="dbxmain"), [1]),
+            (dict(search="'"), []), (dict(tag="db"), [2]), (dict(tag="DB_MAIN"), [0]), (dict(tag="50%"), [0]),
+            (dict(tag=["db_main", "50%"]), [0]), (dict(tag=["db_main", "500"]), []), (dict(tag=["", " "]), [3, 2, 1, 0]),
+            (dict(search="disk", tag="500"), [1])]:
+            with self.subTest(query=query):
+                answer = self.call("GET", "post-mortems?" + urlencode(query, doseq=True))
+                self.assertEqual([ids[row["id"]] for row in answer["data"]], [titles[i] for i in found])
+                self.assertEqual(answer["pagination"]["total"], len(found))
+        for page, size, found in [(1, 3, [3, 2, 1]), (2, 3, [0]), (3, 3, [])]:
+            answer = self.call("GET", f"post-mortems?page={page}&pageSize={size}")
+            self.assertEqual([ids[row["id"]] for row in answer["data"]], [titles[i] for i in found])
+            self.assertEqual(answer["pagination"], dict(page=page, pageSize=size, total=4, totalPages=2))
+
     def test_embed(self):
         f = self.call
         b = f("POST", "dashboards", dict(name="Public"), 201)

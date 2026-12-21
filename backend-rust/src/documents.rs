@@ -52,6 +52,42 @@ fn edit(body: &[u8]) -> Result<Edit> {
     gobind::bind(body, "postMortemRequest", fields).map_err(|_| invalid())?;
     parse(body)
 }
+/// The list leaves the documents' text in the database, which filters, counts and pages.
+fn post_mortems(db: &Connection, c: &Call, p: &Project) -> Result {
+    let page = groups::Page::from_query(&c.query);
+    let like = |s: &str| {
+        s.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    };
+    let mut args = vec![p.id.clone()];
+    let mut filter = String::from("m.project_id=?1");
+    let search = get(&c.query, "search").trim().to_lowercase();
+    if !search.is_empty() {
+        args.push(format!("%{}%", like(&search)));
+        filter += r" AND (lower(m.title) LIKE ?2 ESCAPE '\' OR lower(m.content_md) LIKE ?2 ESCAPE '\' OR lower(m.tags) LIKE ?2 ESCAPE '\')";
+    }
+    for tag in &c.tags {
+        let tag = tag.trim().to_lowercase();
+        if !tag.is_empty() {
+            args.push(format!("%\"{}\"%", like(&tag)));
+            filter += &format!(r" AND m.tags LIKE ?{} ESCAPE '\'", args.len());
+        }
+    }
+    let args: Vec<&dyn rusqlite::ToSql> = args.iter().map(|a| a as _).collect();
+    let rows = db.prepare(&format!("SELECT m.id,m.title,m.tags,m.incident_id,m.created_by,m.updated_by,m.created_at,m.updated_at,u.name,v.name
+        FROM post_mortems m LEFT JOIN users u ON m.created_by=u.id LEFT JOIN users v ON m.updated_by=v.id
+        WHERE {filter} ORDER BY m.updated_at DESC,m.id DESC LIMIT {} OFFSET {}", page.page_size, page.go_offset()))?.query_map(args.as_slice(),|r|{
+        let tags:Vec<String>=crate::go_json::from_str(&r.get::<_,String>(2)?).unwrap_or_default();
+        Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":p.org,"projectId":p.id,"incidentId":r.get::<_,Option<i64>>(3)?,"title":r.get::<_,String>(1)?,"tags":tags,"createdBy":r.get::<_,Option<i64>>(4)?,"updatedBy":r.get::<_,Option<i64>>(5)?,"createdAt":display_date(r.get(6)?),"updatedAt":display_date(r.get(7)?),"createdByName":r.get::<_,Option<String>>(8)?,"updatedByName":r.get::<_,Option<String>>(9)?}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let total: i64 = db.query_row(
+        &format!("SELECT count(*) FROM post_mortems m WHERE {filter}"),
+        args.as_slice(),
+        |r| r.get(0),
+    )?;
+    Ok(json!({"data":rows,"pagination":page.response(total as usize)}))
+}
 fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]) -> Result {
     let method = c.method.as_str();
     if method != "GET" && p.readonly {
@@ -79,49 +115,16 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         )?;
     }
     let missing = || err(404, "Post-mortem not found");
-    let load = |id: Option<i64>| -> Result<Vec<Value>> {
-        let mut sql=String::from("SELECT m.id,m.title,m.content_md,m.tags,m.incident_id,m.created_by,m.updated_by,m.created_at,m.updated_at,u.name,v.name
-        FROM post_mortems m LEFT JOIN users u ON m.created_by=u.id LEFT JOIN users v ON m.updated_by=v.id WHERE m.project_id=?");
-        if let Some(i) = id {
-            sql.push_str(&format!(" AND m.id={i}"))
-        }
-        sql.push_str(" ORDER BY m.updated_at DESC,m.id DESC");
-        Ok(db.prepare(&sql)?.query_map([&p.id],|r|{
+    let load = |id: i64| -> Result<Option<Value>> {
+        let sql = "SELECT m.id,m.title,m.content_md,m.tags,m.incident_id,m.created_by,m.updated_by,m.created_at,m.updated_at,u.name,v.name
+        FROM post_mortems m LEFT JOIN users u ON m.created_by=u.id LEFT JOIN users v ON m.updated_by=v.id WHERE m.project_id=? AND m.id=?";
+        Ok(db.query_row(sql,params![p.id,id],|r|{
             let tags:Vec<String>=crate::go_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
             Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":p.org,"projectId":p.id,"incidentId":r.get::<_,Option<i64>>(4)?,"title":r.get::<_,String>(1)?,"contentMd":r.get::<_,String>(2)?,"tags":tags,"createdBy":r.get::<_,Option<i64>>(5)?,"updatedBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"updatedAt":display_date(r.get(8)?),"createdByName":r.get::<_,Option<String>>(9)?,"updatedByName":r.get::<_,Option<String>>(10)?}))
-        })?.collect::<rusqlite::Result<_>>()?)
+        }).optional()?)
     };
     if method == "GET" && id.is_none() {
-        let page = groups::Page::from_query(&c.query);
-        let search = get(&c.query, "search").trim().to_lowercase();
-        let tags = c
-            .tags
-            .iter()
-            .map(|s| s.trim().to_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>();
-        let mut rows = load(None)?;
-        rows.retain(|d| {
-            ["title", "contentMd", "tags"]
-                .iter()
-                .any(|k| d[k].to_string().to_lowercase().contains(&search))
-                && tags.iter().all(|t| {
-                    d["tags"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|s| s == t))
-                })
-        });
-        let pagination = page.response(rows.len());
-        let data = rows
-            .into_iter()
-            .skip(page.go_offset())
-            .take(page.page_size)
-            .map(|mut row| {
-                row.as_object_mut().unwrap().shift_remove("contentMd");
-                row
-            })
-            .collect::<Vec<_>>();
-        return Ok(json!({"data":data,"pagination":pagination}));
+        return post_mortems(db, c, p);
     }
     if let (Some(i), "GET", [_, "activity"]) = (id, method, parts) {
         let events=db.prepare("SELECT e.id,e.user_id,e.action,e.changes,e.created_at,u.name FROM post_mortem_events e JOIN post_mortems m ON m.id=e.post_mortem_id LEFT JOIN users u ON u.id=e.user_id WHERE e.post_mortem_id=? AND m.project_id=? ORDER BY e.created_at DESC,e.id DESC LIMIT 200")?.query_map(params![i,p.id],|r|{
@@ -132,7 +135,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     }
     let mut previous = Value::Null;
     if let Some(i) = id {
-        previous = load(id)?.pop().ok_or_else(missing)?;
+        previous = load(i)?.ok_or_else(missing)?;
         match (method, parts) {
             ("GET", [_]) => return Ok(previous),
             ("DELETE", [_]) => {
@@ -229,7 +232,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         (db.query_row("INSERT INTO post_mortems(organization_id,project_id,title,content_md,tags,incident_id,created_by,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id",params![p.org,p.id,title,edit.content_md,tags.to_string(),edit.incident_id,user,user,time,time],|r|r.get(0))?,"created")
     };
     db.execute("INSERT INTO post_mortem_events(post_mortem_id,user_id,action,changes,created_at) VALUES(?,?,?,?,?)",params![key,user,action,json!(changes).to_string(),time])?;
-    let mut row = load(Some(key))?.pop().ok_or_else(missing)?;
+    let mut row = load(key)?.ok_or_else(missing)?;
     if id.is_none() {
         for k in ["createdByName", "updatedByName"] {
             row.as_object_mut().unwrap().shift_remove(k);

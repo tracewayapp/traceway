@@ -5,29 +5,34 @@ fn scalar(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Array(a) => format!("[{}]", a.iter().map(scalar).collect::<Vec<_>>().join(" ")),
+        Value::Number(n) => ingest::go_float(n.as_f64().unwrap_or_default()),
         _ => v.to_string(),
     }
 }
 fn label(m: &Value) -> String {
-    if let Some(event) = m.get("event") {
+    let set = |key: &str| m.get(key).filter(|v| !v.is_null());
+    if let Some(event) = set("event") {
         return format!("{}({})", text(event, "type"), text(event, "value"));
     }
     let key = text(m, "key");
     let op = text(m, "op");
+    let values = || set("values").filter(|v| !array(v).is_empty());
     if !key.is_empty() {
-        if key == "event.name" && op == "eq" {
-            return scalar(&m["value"]);
-        }
-        if let Some(v) = m.get("value").or_else(|| m.get("values")) {
-            return format!("{key} {op} {}", scalar(v));
-        }
-        return format!("{key} {op}");
+        return match set("value") {
+            Some(v) if key == "event.name" && op == "eq" => scalar(v),
+            Some(v) => format!("{key} {op} {}", scalar(v)),
+            None => match values() {
+                Some(v) => format!("{key} {op} {}", scalar(v)),
+                None => format!("{key} {op}"),
+            },
+        };
     }
-    if let Some(inner) = m.get("not") {
+    if let Some(inner) = set("not") {
         return format!("not {}", label(inner));
     }
-    for (key, sep) in [("all", " and "), ("any", " or ")] {
-        if let Some(list) = m[key].as_array() {
+    for (key, sep) in [("any", " or "), ("all", " and ")] {
+        let list = array(&m[key]);
+        if !list.is_empty() {
             return format!("({})", list.iter().map(label).collect::<Vec<_>>().join(sep));
         }
     }

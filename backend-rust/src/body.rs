@@ -36,9 +36,13 @@ pub async fn read_cut(
             "Request body arrived too slowly",
         )
     };
+    // An oversized report is read to its end, so that the client gets the 200 that makes it let go
+    // of the batch, but only as much of it is kept as shows that it is oversized.
+    let keep = if path == "report" { max / 2 + 1 } else { max };
     let declared = body.size_hint().exact();
     let mut buffer =
         Vec::with_capacity((declared.unwrap_or_default() as usize).min(max).min(65536));
+    let mut received = 0;
     let mut frames = body.into_data_stream();
     let idle = Duration::from_secs(idle);
     // Admission and authorization are server-side waits and do not count against the sender.
@@ -61,7 +65,7 @@ pub async fn read_cut(
         if data.is_empty() {
             continue;
         }
-        if data.len() > max - buffer.len() {
+        if data.len() > max - received {
             if matches!(path, "metrics/query" | "metrics/exemplars") {
                 // Go decodes these as the body streams in: a syntax error before the limit wins.
                 buffer.extend_from_slice(&data[..max - buffer.len()]);
@@ -77,16 +81,15 @@ pub async fn read_cut(
                 },
             );
         }
-        buffer.extend_from_slice(&data);
-        if declared == Some(buffer.len() as u64) {
+        received += data.len();
+        buffer.extend_from_slice(&data[..data.len().min(keep - buffer.len())]);
+        if declared == Some(received as u64) {
             http1::set_read_deadline(None);
             break;
         }
         let now = Instant::now();
         let elapsed = now - start;
-        if elapsed > Duration::from_secs(20)
-            && (buffer.len() as f64) < 1024. * elapsed.as_secs_f64()
-        {
+        if elapsed > Duration::from_secs(20) && (received as f64) < 1024. * elapsed.as_secs_f64() {
             return Err(slow());
         }
         if now - armed >= idle / 4 {
@@ -123,5 +126,30 @@ impl HttpBody for Recovered {
     }
     fn is_end_stream(&self) -> bool {
         self.0.is_end_stream()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_oversized_report_is_not_kept() {
+        let body = |parts: usize| {
+            Body::from_stream(futures_util::stream::iter(
+                (0..parts).map(|_| Ok::<_, std::io::Error>(vec![b'x'; 1000])),
+            ))
+        };
+        for (path, parts, kept) in [
+            ("report", 5, Some(5000)),
+            ("report", 6, Some(5001)),
+            ("report", 10, Some(5001)),
+            ("report", 11, None),
+            ("recordings", 10, Some(10000)),
+            ("recordings", 11, None),
+        ] {
+            let read = read(body(parts), path, 10000, true).await;
+            assert_eq!(read.ok().map(|data| data.len()), kept, "{path} {parts}");
+        }
     }
 }

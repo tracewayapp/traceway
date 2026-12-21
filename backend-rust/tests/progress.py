@@ -41,6 +41,24 @@ class Progress(unittest.TestCase):
             self.assertTrue(rows[k]['receivedAt'])
         self.assertFalse(rows[d].get('receivedAt'))
 
+    def test_step_labels(self):
+        body = dict(key='body', op='contains', value='x')
+        cases = [(dict(event=dict(type='click', value='#pay')), 'click(#pay)'),
+                 (dict(body, event=None), 'body contains x'),
+                 (dict(body, value=None, values=None, op='exists'), 'body exists'),
+                 (dict(key='http.status', op='gte', value=1000000), 'http.status gte 1e+06'),
+                 (dict(key='http.status', op='in', values=[500, 502.5, 'x', True]), 'http.status in [500 502.5 x true]'),
+                 (dict(key='http.status', op='eq', value='500', values=[]), 'http.status eq 500'),
+                 (dict(all=[body, dict(event=None, **{'not': body})], any=None), '(body contains x and not body contains x)'),
+                 (dict(any=[body, dict(key='event.name', op='eq', value='exception')], all=None), '(body contains x or exception)')]
+        sid = str(uuid4())
+        records = [dict(timeUnixNano=str((AT+i)*10**9), eventName='traceway.trigger.fired', attributes=attributes({
+                        'session.id': sid, 'traceway.trigger.replay': 'true', 'traceway.trigger.id': f'case-{i}',
+                        'traceway.trigger.steps': json.dumps([dict(match=match)])})) for i, (match, _) in enumerate(cases)]
+        self.c.call('POST', 'otel/v1/logs', dict(resourceLogs=[dict(scopeLogs=[dict(logRecords=records)])]), token=self.c.ingest)
+        found = {r['triggerId']: r['sequence'] for r in self.c.call('GET', 'sessions/recording-reasons', scoped=True)['reasons']}
+        self.assertEqual(found, {f'case-{i}': label for i, (_, label) in enumerate(cases)})
+
     def test_reasons(self):
         c = self.c
         sid=str(uuid4())

@@ -39,7 +39,9 @@ pub fn active(db: &Connection, org: i64, key: i64, at: DateTime<Utc>) -> Result<
     match rotation::resolve(&s, &overrides(db, key)?, at, at + Duration::nanoseconds(1)) {
         Ok((_, shifts)) => Ok(shifts.first().map(|s| s.user_id)),
         Err(e) => {
-            eprintln!("schedule {key} no longer resolves, paging nobody: {e:?}");
+            monitoring::capture_ctx(format!(
+                "schedule {key} definition no longer parses, resolving to nobody on call: {e:?}"
+            ));
             Ok(None)
         }
     }

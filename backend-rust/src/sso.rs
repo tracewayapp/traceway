@@ -86,7 +86,9 @@ pub fn providers() -> Vec<Provider> {
                     Ok(client()?.get(url).send()?.error_for_status()?.json()?)
                 };
                 let Ok(doc) = discover() else {
-                    eprintln!("OIDC discovery failed");
+                    monitoring::capture(
+                        "OIDC provider init failed (discovery URL may be unreachable)",
+                    );
                     continue;
                 };
                 provider.auth = field(&doc, "authorization_endpoint").into();

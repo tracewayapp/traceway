@@ -16,7 +16,7 @@ impl Events {
         }
         // The export has already committed. A failed alert must not cause the SDK to replay it.
         if let Err(e) = evaluate(app, project, counts) {
-            eprintln!("issue notification failed: {e:?}")
+            monitoring::capture_error("failed to load event notification rules", &e.1)
         }
     }
 }
@@ -74,7 +74,10 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
             &json!({"traceId":trace,"spanId":span,"recordedAt":recorded}),
         )
         .unwrap_or_else(|e| {
-            eprintln!("failed to resolve the entity of exception {id}: {e:?}");
+            monitoring::capture_error(
+                &format!("failed to resolve the entity of exception {id} for a notification"),
+                &e.1,
+            );
             None
         })
         .unwrap_or_default();
@@ -181,7 +184,7 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
                     error,
                 };
                 if let Err(e) = history.record(app, project) {
-                    eprintln!("failed to record notification history: {e:?}")
+                    monitoring::capture_error("failed to record fired notification", &e.1)
                 }
             } else {
                 app.db()?.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![rule.adapter_type,rule.adapter,msg,now(),rule.id,project,rule.channel])?;

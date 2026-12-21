@@ -24,7 +24,7 @@ jsonwebtoken = "9"
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages","with-serde","logs","metrics","trace"] }
 prost = "0.14"
 regex = "1"
-rusqlite = { version = "0.37", features = ["bundled", "serde_json"] }
+rusqlite = { version = "0.37", features = ["bundled", "serde_json", "trace"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -64,3 +64,7 @@ duckdb = ["dep:duckdb"]
 # http checks such a value only under debug assertions, so debug and test builds keep them off there.
 [profile.dev.package.http]
 debug-assertions = false
+
+# Line tables let self-monitoring report the file and line of each frame, as Go's stacks do.
+[profile.release.package.traceway-rust]
+debug = "line-tables-only"

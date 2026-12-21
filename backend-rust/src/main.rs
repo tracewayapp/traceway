@@ -100,7 +100,7 @@ fn error_body(status: u16, body: Value) -> Error {
     Error(status, format!("\0{body}"), None)
 }
 fn internal(e: impl std::fmt::Display) -> Error {
-    eprintln!("request failed: {e}");
+    monitoring::record_error(&e.to_string());
     err(500, "")
 }
 // A busy or locked store is worth retrying: ingest answers such a failure with 503.
@@ -201,16 +201,17 @@ fn get<'a>(q: &'a Query, key: &str) -> &'a str {
     q.get(key).map(String::as_str).unwrap_or_default()
 }
 #[cfg(not(feature = "pgch"))]
-fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::Result<Connection> {
-    let mut db = Connection::open(path)?;
+fn connect(path: &str, telemetry: bool) -> anyhow::Result<Connection> {
+    monitoring::sql::before_open();
+    let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+        .filter(|v| *v > 0)
+        .and_then(|v| v.checked_mul(1024))
+        .unwrap_or(512 * 1024);
     if telemetry {
-        let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
-            .ok()
-            .and_then(|v| v.parse::<i32>().ok())
-            .filter(|v| *v > 0)
-            .and_then(|v| v.checked_mul(1024))
-            .unwrap_or(512 * 1024);
         db.pragma_update(None, "cache_size", -cache_kib)?;
         db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA synchronous=NORMAL;
             PRAGMA temp_store=MEMORY; PRAGMA mmap_size=1073741824; PRAGMA wal_autocheckpoint=50000;")?;
@@ -219,6 +220,23 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
     }
     db.execute_batch("PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at DATETIME DEFAULT (datetime('now')))")?;
+    monitoring::sql::hook(&db, telemetry);
+    monitoring::log(&if telemetry {
+        format!(
+            "SQLite telemetry database opened at {path} (page cache: {} MB per connection, up to 1 connections)",
+            cache_kib / 1024
+        )
+    } else {
+        format!("SQLite database opened at {path}")
+    });
+    Ok(db)
+}
+#[cfg(not(feature = "pgch"))]
+fn migrate(
+    db: &mut rusqlite::Connection,
+    dir: &str,
+    migrations: &[(&str, &str)],
+) -> anyhow::Result<()> {
     for (name, sql) in migrations {
         if db
             .prepare_cached("SELECT 1 FROM schema_migrations WHERE version=?")?
@@ -226,13 +244,19 @@ fn connect(path: &str, telemetry: bool, migrations: &[(&str, &str)]) -> anyhow::
         {
             continue;
         }
+        monitoring::log(&format!("migrations: applying {dir}/{name}"));
+        let started = Instant::now();
         let tx = db.transaction()?;
         tx.execute_batch(sql)
             .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
         tx.commit()?;
+        monitoring::log(&format!(
+            "migrations: applied {dir}/{name} in {}",
+            monitoring::go_millis(started.elapsed())
+        ));
     }
-    Ok(db)
+    Ok(())
 }
 
 struct App {
@@ -333,7 +357,7 @@ impl Call {
         if self.audit
             && let Err(e) = auth::audit(app, self, status)
         {
-            eprintln!("failed to record agent write: {e:?}");
+            monitoring::capture_error("failed to record agent write", &e.1);
         }
     }
 
@@ -841,7 +865,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let ingest_project = if ingest || poll {
         let app = app.clone();
         let credential = token.clone();
-        match tokio::task::spawn_blocking(move || ingest::authorize(&app, &credential))
+        match monitoring::blocking(move || ingest::authorize(&app, &credential))
             .await
             .map_err(internal)?
         {
@@ -937,7 +961,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     };
     if let Some(policy) = auth::policy(&call) {
         let app = app.clone();
-        call = match tokio::task::spawn_blocking(move || {
+        call = match monitoring::blocking(move || {
             let authorized = auth::guard(&app, &mut call, policy).and_then(|_| {
                 if let Some((max, seconds)) = routes::user_limit(&call.method, route) {
                     app.limit_key(
@@ -970,12 +994,39 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     if method == "GET" && protocol.is_some() {
         unread = Some(body);
     } else {
-        call.body = match body::read(body, path, max, ingest).await {
+        let reading = monitoring::start_span("ingest.read_body").filter(|_| prefetch.is_some());
+        let started = Instant::now();
+        let read = body::read(body, path, max, ingest).await;
+        if let Some(span) = reading {
+            span.end();
+            if let Ok(bytes) = &read {
+                let network = started.elapsed().as_millis().to_string();
+                monitoring::request_attr("ingest.body.prefetched", "true");
+                monitoring::request_attr("ingest.body.wire_bytes", &bytes.len().to_string());
+                monitoring::request_attr("ingest.body.network_ms", &network);
+                monitoring::max(
+                    "traceway.ingest.body.network_ms",
+                    started.elapsed().as_millis() as f64,
+                    &[],
+                );
+            }
+        }
+        if ingest && let Err(e) = &read {
+            let reason = match e.0 {
+                413 => "body_too_large",
+                408 | 503 => "body_too_slow",
+                _ => "client_aborted",
+            };
+            monitoring::request_attr("ingest.rejection_reason", reason);
+            monitoring::request_attr("ingest.content_length", header("content-length"));
+            monitoring::count("traceway.ingest.body_rejected", 1, &[("reason", reason)]);
+        }
+        call.body = match read {
             Ok(bytes) => bytes,
             Err(e) => {
                 if call.audit {
                     let status = e.0;
-                    tokio::task::spawn_blocking(move || call.record(&app, status))
+                    monitoring::blocking(move || call.record(&app, status))
                         .await
                         .map_err(internal)?;
                 }
@@ -997,7 +1048,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
-    let result = tokio::task::spawn_blocking(move || {
+    let result = monitoring::blocking(move || {
         let _permit = (permit, prefetch);
         let result = call.run(&app);
         call.record(
@@ -1094,13 +1145,25 @@ async fn handle(
     ]
     .iter()
     .any(|prefix| req.uri().path().starts_with(prefix));
-    let span = app.reporter.as_ref().and_then(|r| r.request(&req));
     let client = app.proxies.client(peer.ip().to_canonical(), req.headers());
-    let mut res = process(app.clone(), client, req)
+    let span = app
+        .reporter
+        .as_ref()
+        .and_then(|r| r.request(&req, peer, client));
+    let started = Instant::now();
+    let ingest_route = monitoring::INGEST_ROUTES
+        .contains(&req.uri().path())
+        .then(|| req.uri().path().to_owned());
+    let mut res = monitoring::scoped(span.clone(), process(app.clone(), client, req))
         .await
         .unwrap_or_else(|e| error_response(protocol, e));
-    if let (Some(s), Some(r)) = (span, &app.reporter) {
-        r.record(s, &res);
+    if let Some(r) = &app.reporter {
+        if let Some(route) = ingest_route {
+            monitoring::ingest_outcome(&route, res.status().as_u16(), started.elapsed());
+        }
+        if let Some(s) = span {
+            r.record(s, &res);
+        }
     }
     if plain {
         res.extensions_mut().insert(frontend::Plain);
@@ -1227,10 +1290,22 @@ fn main() -> anyhow::Result<()> {
 }
 #[tokio::main]
 async fn run() -> anyhow::Result<()> {
+    let reporter = monitoring::Reporter::start();
+    let result = serve(reporter).await;
+    if let Err(e) = &result
+        && monitoring::enabled()
+    {
+        // Go's exitOnMisconfiguration: the reason reaches self-monitoring before the exit.
+        monitoring::fatal(&format!("FATAL: {e}"));
+        monitoring::stop(Duration::from_secs(5));
+    }
+    result
+}
+async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
     let proxies = proxies::Proxies::from_env()?;
     symbols::check_settings()?;
     let secret = env::var("JWT_SECRET")?;
-    tokio::task::spawn_blocking(storage::init).await??;
+    monitoring::blocking(storage::init).await??;
     anyhow::ensure!(
         secret.len() >= 32
             && !matches!(
@@ -1249,12 +1324,12 @@ async fn run() -> anyhow::Result<()> {
     let mut listeners = vec![];
     for value in ports.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Ok(port) = value.parse::<u16>() else {
-            eprintln!("WARNING: invalid port {value}");
+            monitoring::log(&format!("WARNING: not listening on :{value}: invalid port"));
             continue;
         };
         match listen(port) {
             Ok(listener) => listeners.push(listener),
-            Err(e) => eprintln!("WARNING: not listening on :{port}: {e}"),
+            Err(e) => monitoring::log(&format!("WARNING: not listening on :{port}: {e}")),
         }
     }
     anyhow::ensure!(
@@ -1275,17 +1350,22 @@ async fn run() -> anyhow::Result<()> {
     }
     let heartbeat = systemd::migrations();
     #[cfg(feature = "pgch")]
-    let (main_db, telemetry_db) = tokio::task::spawn_blocking(remote::open).await??;
+    let (main_db, telemetry_db) = monitoring::blocking(remote::open).await??;
     #[cfg(not(feature = "pgch"))]
-    let main_db = connect(&path, false, SQLITE)?;
+    let mut main_db = connect(&path, false)?;
     #[cfg(not(feature = "pgch"))]
-    let telemetry_db = telemetry::open(&path)?;
+    let mut telemetry_db = telemetry::open_store(&path)?;
+    #[cfg(not(feature = "pgch"))]
+    {
+        migrate(&mut main_db, "sqlite", SQLITE)?;
+        telemetry::migrate(&mut telemetry_db)?;
+    }
     let (slo_wake, wakeups) = std::sync::mpsc::sync_channel(1);
     let (progress, start_progress) = sdk::progress::Progress::new();
     let (recordings, uploads) = recordings::Queue::new();
     let app = App {
         proxies,
-        reporter: monitoring::Reporter::start(),
+        reporter,
         recordings,
         executor: monitor::Executor::default(),
         client_metrics: Mutex::default(),
@@ -1293,7 +1373,7 @@ async fn run() -> anyhow::Result<()> {
         client_logs: Mutex::default(),
         client_slots: admission::Admission::client_slots(),
         progress,
-        providers: tokio::task::spawn_blocking(sso::providers).await?,
+        providers: monitoring::blocking(sso::providers).await?,
         health: overview::Health::default(),
         slo_publish: Mutex::default(),
         slo_wake,
@@ -1326,12 +1406,17 @@ async fn run() -> anyhow::Result<()> {
     bootstrap::apply(&app)?;
     monitor::runner::start(&app)?;
     start_progress(&app);
-    recordings::start(&app, uploads);
-    client_metrics::start(&app);
-    retention::start(&app);
-    moveover::start(&app);
+    monitoring::log(if env::var("SMTP_ENABLED").as_deref() == Ok("true") {
+        "Email service initialized with SMTP"
+    } else {
+        "Email service initialized in log-only mode (SMTP disabled)"
+    });
     monitor::start(&app);
     slo::start(&app, wakeups);
+    retention::start(&app);
+    moveover::start(&app);
+    recordings::start(&app, uploads);
+    client_metrics::start(&app);
     monitoring::start(&app);
     let weak = Arc::downgrade(&app);
     tokio::spawn(async move {
@@ -1352,6 +1437,11 @@ async fn run() -> anyhow::Result<()> {
         .with_state(app.clone());
     let mut servers = tokio::task::JoinSet::new();
     let (shutdown, stop) = tokio::sync::watch::channel(false);
+    for listener in listeners.iter().skip(1).chain(listeners.first()) {
+        if let Ok(addr) = listener.local_addr() {
+            monitoring::log(&format!("Starting server on {addr}"));
+        }
+    }
     for listener in listeners {
         let service = router
             .clone()
@@ -1375,7 +1465,7 @@ async fn run() -> anyhow::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let stopping = app.clone();
     // The listeners stay open meanwhile: this instance may be its own OTLP collector.
-    tokio::task::spawn_blocking(move || shut_down(&stopping, deadline)).await?;
+    monitoring::blocking(move || shut_down(&stopping, deadline)).await?;
     let _ = shutdown.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(1), servers.join_all()).await;
     if let Some(signal) = signal {
@@ -1397,7 +1487,7 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
     type Work = fn(&App);
     let drain: Work = |app| {
         if let Err(e) = client_metrics::flush(app) {
-            eprintln!("could not flush client metrics during shutdown: {e:?}")
+            monitoring::capture_error("client metrics flush failed", &e.1)
         }
     };
     let (done, finished) = std::sync::mpsc::channel::<()>();
@@ -1411,13 +1501,13 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
     #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
     let mut workers: Vec<Work> = vec![drain, |app| {
         if let Err(e) = app.executor.stop(app) {
-            eprintln!("monitor handoff failed: {e:?}")
+            monitoring::capture_error("monitor handoff failed", &e.1)
         }
     }];
     #[cfg(feature = "pgch")]
     workers.push(|app| {
         if let Err(e) = slo::shards::release(app) {
-            eprintln!("SLO handoff failed: {e:?}")
+            monitoring::capture_error("SLO handoff failed", &e.1)
         }
     });
     let mut pending = workers.len();

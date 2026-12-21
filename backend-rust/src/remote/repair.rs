@@ -78,16 +78,23 @@ pub struct Report {
 }
 
 // `metric rollup repair: <event> key=value ...`, the line Go writes.
+// The pairs are also rollup_repair.* attributes of the exported record (Go's LogEvent).
 fn log(severity: &str, event: &str, pairs: &[(&str, String)]) {
     let mut line = format!("{severity}metric rollup repair: {event}");
+    let mut fields = vec![("rollup_repair.event".to_owned(), event.to_owned())];
     for (key, value) in pairs {
+        fields.push((format!("rollup_repair.{key}"), value.clone()));
         if value.contains([' ', '\t', '\n', '"']) {
             line += &format!(" {key}={value:?}");
         } else {
             line += &format!(" {key}={value}");
         }
     }
-    eprintln!("{line}");
+    let fields: Vec<(&str, &str)> = fields
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    crate::monitoring::log_fields(&line, &fields);
 }
 
 fn days_back(today: chrono::NaiveDate, first: chrono::NaiveDate) -> Vec<String> {
@@ -598,7 +605,7 @@ fn locked(pg: &Connection) -> Outcome<bool> {
 }
 
 // Ends for good after the first pass that leaves nothing behind.
-fn run(app: &crate::App) -> Outcome<bool> {
+fn run(app: &crate::App, task: &crate::monitoring::Task) -> Outcome<bool> {
     let ch = match &*app.store().map_err(|e| anyhow::anyhow!("{}", e.1))? {
         Connection::Ch(ch) => ch.writer(),
         Connection::Pg(_) => anyhow::bail!("telemetry is not ClickHouse"),
@@ -615,7 +622,10 @@ fn run(app: &crate::App) -> Outcome<bool> {
             .unwrap_or(false)
     };
     if !held {
-        eprintln!("metric rollup repair: another instance is running it, checking again in 1h0m0s");
+        crate::monitoring::log(
+            "metric rollup repair: another instance is running it, checking again in 1h0m0s",
+        );
+        task.skip();
         return Ok(false);
     }
     // The lock lives on the shared main-DB session; a reconnect loses it, which the guard notices.
@@ -635,19 +645,24 @@ fn run(app: &crate::App) -> Outcome<bool> {
     }
     match result {
         Err(e) => {
-            eprintln!("WARNING: metric rollup repair: stopped, retrying in 1h0m0s: {e}");
+            crate::monitoring::log(&format!(
+                "WARNING: metric rollup repair: stopped, retrying in 1h0m0s: {e}"
+            ));
+            crate::monitoring::capture_ctx(format!("metric rollup repair stopped: {e}"));
             Ok(false)
         }
         Ok(report) if !report.skipped.is_empty() => {
-            eprintln!(
+            crate::monitoring::log(&format!(
                 "WARNING: metric rollup repair: {} partitions were skipped, retrying in 1h0m0s: {}",
                 report.skipped.len(),
                 report.skipped.join("; ")
-            );
+            ));
             Ok(false)
         }
         Ok(_) => {
-            eprintln!("metric rollup repair: complete, METRIC_ROLLUP_REPAIR can be unset");
+            crate::monitoring::log(
+                "metric rollup repair: complete, METRIC_ROLLUP_REPAIR can be unset",
+            );
             Ok(true)
         }
     }
@@ -658,12 +673,19 @@ pub fn start(app: &Arc<crate::App>) {
     std::thread::spawn(move || {
         loop {
             let Some(app) = weak.upgrade() else { return };
-            match run(&app) {
-                Ok(true) => return,
-                Ok(false) => {}
-                Err(e) => eprintln!(
-                    "WARNING: metric rollup repair: could not take the lock, retrying in 1h0m0s: {e}"
-                ),
+            let finished = crate::monitoring::task("retention.metric_rollup_repair", |t| {
+                run(&app, t).unwrap_or_else(|e| {
+                    crate::monitoring::log(&format!(
+                        "WARNING: metric rollup repair: could not take the lock, retrying in 1h0m0s: {e}"
+                    ));
+                    crate::monitoring::capture_ctx(format!(
+                        "metric rollup repair: taking the lock: {e}"
+                    ));
+                    false
+                })
+            });
+            if finished {
+                return;
             }
             drop(app);
             std::thread::sleep(INTERVAL);

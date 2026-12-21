@@ -125,7 +125,7 @@ pub fn run(app: &Arc<App>) -> anyhow::Result<()> {
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = source_maps(&app) {
-            eprintln!("source map flatten: {e}");
+            monitoring::capture(format!("source map flatten: {e}"));
         }
     });
     Ok(())
@@ -144,7 +144,9 @@ fn widget_groups(db: &mut Connection) -> anyhow::Result<()> {
     mark(&tx, "dashboards")?;
     tx.commit()?;
     if converted > 0 {
-        eprintln!("dashboards backfill: converted {converted} widget group(s) into dashboards");
+        monitoring::log(&format!(
+            "dashboards backfill: converted {converted} widget group(s) into dashboards"
+        ));
     }
     Ok(())
 }
@@ -355,7 +357,9 @@ fn otel_agent(db: &mut Connection, name: &str, upgrade: Upgrade) -> anyhow::Resu
     mark(&tx, name)?;
     tx.commit()?;
     if updated > 0 {
-        eprintln!("Backfill: updated the widget sources of {updated} OTel agent dashboard(s)");
+        monitoring::log(&format!(
+            "Backfill: updated the widget sources of {updated} OTel agent dashboard(s)"
+        ));
     }
     Ok(())
 }
@@ -687,7 +691,9 @@ fn web_performance(db: &mut Connection) -> anyhow::Result<()> {
     mark(&tx, NAME)?;
     tx.commit()?;
     if updated > 0 {
-        eprintln!("Backfill: moved {updated} Web Performance dashboard(s) to percentiles");
+        monitoring::log(&format!(
+            "Backfill: moved {updated} Web Performance dashboard(s) to percentiles"
+        ));
     }
     Ok(())
 }
@@ -712,11 +718,13 @@ fn source_maps(app: &App) -> anyhow::Result<()> {
     for project in projects {
         match flatten_project(app, &project) {
             Ok(()) => migrated += 1,
-            Err(e) => eprintln!("source map flatten: project {project}: {e}"),
+            Err(e) => monitoring::capture(format!("source map flatten: project {project}: {e}")),
         }
     }
     if migrated > 0 {
-        eprintln!("source map flatten: migrated {migrated} project(s) to versionless layout");
+        monitoring::log(&format!(
+            "source map flatten: migrated {migrated} project(s) to versionless layout"
+        ));
     }
     Ok(())
 }

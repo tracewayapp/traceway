@@ -60,7 +60,7 @@ impl Proxies {
             };
             if !self.trusts(peer) {
                 if self.header.is_none() {
-                    self.warning.call_once(||eprintln!("WARNING: ignoring forwarded address from {peer} outside TRUSTED_PROXIES"));
+                    self.warning.call_once(||monitoring::log(&format!("X-Forwarded-For or X-Real-IP received from {peer}, which is not in TRUSTED_PROXIES. The header is ignored, so per-IP rate limits and session client IPs see that address instead of the real client. If {peer} is your proxy or CDN, add its range to TRUSTED_PROXIES.")));
                 }
                 return peer;
             }

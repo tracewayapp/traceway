@@ -429,7 +429,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     let bearer = fields.len() == 2 && fields[0].eq_ignore_ascii_case("bearer");
     let token = if bearer { fields[1] } else { "" }.to_string();
     let check = app.clone();
-    let (who, token) = tokio::task::spawn_blocking(move || (auth::identity(&check, &token), token))
+    let (who, token) = monitoring::blocking(move || (auth::identity(&check, &token), token))
         .await
         .map_err(internal)?;
     let challenge = |status: StatusCode, code: &str, text: &'static str| {
@@ -785,7 +785,7 @@ async fn post(
     }
     let local = app.local.clone();
     let base = app.url.clone();
-    let (text, initialized) = tokio::task::spawn_blocking(move || {
+    let (text, initialized) = monitoring::blocking(move || {
         let mut server = Server::bearer(local, base, token, String::new(), write)?;
         let mut ready = existing;
         let mut text = String::new();

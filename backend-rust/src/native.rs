@@ -546,6 +546,11 @@ pub fn ingest(
                 && !failing.contains(&trace)
                 && probe(&run.endpoint, &custom)
             {
+                monitoring::count(
+                    "traceway.ingest.healthchecks_dropped",
+                    1,
+                    &[("signal", "native")],
+                );
                 continue;
             }
             batch.run(run, trace)?;

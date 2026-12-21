@@ -52,7 +52,7 @@ pub fn start_touches(app: &Arc<App>) {
                     .map_err(Into::into)
                 })
             {
-                eprintln!("failed to record personal access token use: {e}");
+                monitoring::capture(format!("failed to record personal access token use: {e}"));
             }
         }
     });

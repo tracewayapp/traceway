@@ -1,39 +1,50 @@
+#[cfg(feature = "duckdb")]
+pub use super::monitoring::duck::Connection;
 #[cfg(feature = "pgch")]
 pub use super::remote::{Connection, Row, params_from_iter};
 #[cfg(feature = "duckdb")]
-pub use duckdb::{Connection, Result, Row, ToSql, params, params_from_iter};
+pub use duckdb::{Result, Row, ToSql, params, params_from_iter};
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub use rusqlite::{Connection, Result, Row, ToSql, params, params_from_iter};
 #[cfg(feature = "pgch")]
 pub use rusqlite::{Result, ToSql, params};
 
-#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+#[cfg(not(feature = "pgch"))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn open(path: &str) -> anyhow::Result<Connection> {
+    let mut db = open_store(path)?;
+    migrate(&mut db)?;
+    Ok(db)
+}
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+pub fn open_store(path: &str) -> anyhow::Result<Connection> {
     super::connect(
         &format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(path)),
         true,
-        super::SQLITE_TELEMETRY,
     )
+}
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
+    super::migrate(db, "sqlite_telemetry", super::SQLITE_TELEMETRY)
 }
 
 #[cfg(feature = "duckdb")]
 impl From<duckdb::Error> for super::Error {
     fn from(e: duckdb::Error) -> Self {
+        super::monitoring::duck::failed(&e);
         super::storage_error(e, &["out of memory", "could not set lock on file"])
     }
 }
 
 #[cfg(feature = "duckdb")]
-pub fn open(path: &str) -> anyhow::Result<Connection> {
+pub fn open_store(path: &str) -> anyhow::Result<Connection> {
     // Match the Go driver's file format even when linked against DuckDB 2.x.
     let config = duckdb::Config::default().with("storage_compatibility_version", "v1.5.0")?;
-    let mut db = Connection::open_with_flags(
-        format!(
-            "{}_telemetry.duckdb",
-            path.strip_suffix(".db").unwrap_or(path)
-        ),
-        config,
-    )?;
+    let file = format!(
+        "{}_telemetry.duckdb",
+        path.strip_suffix(".db").unwrap_or(path)
+    );
+    let db = Connection::from(duckdb::Connection::open_with_flags(&file, config)?);
     db.execute_batch("SET preserve_insertion_order=false;CREATE TABLE IF NOT EXISTS schema_migrations(version VARCHAR PRIMARY KEY, applied_at TIMESTAMP DEFAULT now())")?;
     for setting in ["threads", "memory_limit", "checkpoint_threshold"] {
         if let Ok(value) = std::env::var(format!("DUCKDB_{}", setting.to_ascii_uppercase()))
@@ -42,6 +53,11 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
             db.execute_batch(&format!("SET {setting}='{}'", value.replace('\'', "''")))?;
         }
     }
+    super::monitoring::log(&format!("DuckDB telemetry database opened at {file}"));
+    Ok(db)
+}
+#[cfg(feature = "duckdb")]
+pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
     for (name, sql) in super::DUCKDB_TELEMETRY {
         if db.query_row(
             "SELECT count(*) FROM schema_migrations WHERE version=?",
@@ -51,13 +67,19 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
         {
             continue;
         }
+        super::monitoring::log(&format!("migrations: applying duckdb_telemetry/{name}"));
+        let started = std::time::Instant::now();
         let tx = db.transaction()?;
         tx.execute_batch(sql)
             .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         tx.execute("INSERT INTO schema_migrations(version) VALUES (?)", [name])?;
         tx.commit()?;
+        super::monitoring::log(&format!(
+            "migrations: applied duckdb_telemetry/{name} in {}",
+            super::monitoring::go_millis(started.elapsed())
+        ));
     }
-    Ok(db)
+    Ok(())
 }
 
 pub fn like_pattern(text: &str) -> String {

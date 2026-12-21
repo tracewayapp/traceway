@@ -480,8 +480,9 @@ pub fn poll_seconds(key: &str, default: u64) -> u64 {
 }
 pub fn start(app: &Arc<App>) {
     if let Err(e) = seed(app) {
-        eprintln!("failed to seed notification cooldowns: {e:?}")
+        monitoring::capture_error("failed to seed notification cooldowns", &e.1)
     }
+    monitoring::log("Starting notification evaluator");
     let weak = Arc::downgrade(app);
     let secs = poll_seconds("NOTIFICATION_POLL_SECONDS", 60);
     std::thread::spawn(move || {
@@ -503,13 +504,15 @@ pub fn start(app: &Arc<App>) {
                             continue;
                         }
                         if let Err(e) = poll::evaluate(&app, &rule) {
-                            eprintln!("notification rule {} failed: {e:?}", rule.id)
+                            monitoring::capture_error(
+                                &format!("notification evaluator error (rule={})", rule.id),
+                                &e.1,
+                            )
                         }
                     }
                 }
                 Err(e) => {
-                    eprintln!("failed to load notification rules: {e:?}");
-                    t.fail(e)
+                    monitoring::capture_error("failed to load polled notification rules", &e.1);
                 }
             });
         }

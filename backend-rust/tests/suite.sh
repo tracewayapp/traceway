@@ -57,6 +57,7 @@ python3 tests/middleware.py
 python3 tests/service_auth.py
 python3 tests/proxies.py
 python3 tests/self_export.py
+python3 tests/self_monitoring.py
 python3 tests/parity_ops_monitoring.py
 python3 tests/rollups.py
 python3 tests/objects.py

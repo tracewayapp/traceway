@@ -3,6 +3,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub struct Admission {
     pub rejected: std::sync::atomic::AtomicU64,
+    name: &'static str,
+    capacity: usize,
     slots: Arc<Semaphore>,
     budget: Arc<Semaphore>,
     share: usize,
@@ -24,6 +26,7 @@ impl Admission {
     }
     pub fn uploads() -> Self {
         Self::new(
+            "upload",
             Self::capacity("UPLOAD_MAX_CONCURRENT", 0, 4),
             30,
             0,
@@ -33,6 +36,7 @@ impl Admission {
     }
     pub fn polls() -> Self {
         Self::new(
+            "opamp",
             Self::capacity("OPAMP_MAX_CONCURRENT", 4, 8),
             1,
             0,
@@ -42,6 +46,7 @@ impl Admission {
     }
     pub fn client_slots() -> Self {
         Self::new(
+            "client_metrics",
             Self::capacity("CLIENT_METRICS_MAX_CONCURRENT", 64, 256),
             0,
             0,
@@ -62,6 +67,7 @@ impl Admission {
             .filter(|&v| v <= Semaphore::MAX_PERMITS)
             .unwrap_or(64 << 20);
         Self::new(
+            "ingest",
             capacity,
             seconds,
             budget,
@@ -70,6 +76,7 @@ impl Admission {
         )
     }
     fn new(
+        name: &'static str,
         capacity: usize,
         seconds: u32,
         budget: usize,
@@ -78,6 +85,8 @@ impl Admission {
     ) -> Self {
         Self {
             rejected: Default::default(),
+            name,
+            capacity,
             budget: Arc::new(Semaphore::new(budget)),
             share: budget / 4,
             slots: Arc::new(Semaphore::new(capacity)),
@@ -89,17 +98,64 @@ impl Admission {
     }
 
     pub fn prefetch(&self, length: &str, max: usize) -> Option<OwnedSemaphorePermit> {
-        let n = length.parse::<usize>().ok()?;
-        if n == 0 || n > max.min(self.share) {
-            return None;
+        let skip = |reason: &str| {
+            monitoring::request_attr("ingest.body.prefetch_skipped", reason);
+            monitoring::count("traceway.ingest.prefetch.skipped", 1, &[("reason", reason)]);
+            None
+        };
+        let n = match length.parse::<usize>() {
+            Ok(n) if n > 0 => n,
+            _ => return skip("no_length"),
+        };
+        if n > max.min(self.share) {
+            return skip("too_large");
         }
-        self.budget
-            .clone()
-            .try_acquire_many_owned(n.try_into().ok()?)
+        let Some(permit) = n
+            .try_into()
             .ok()
+            .and_then(|n| self.budget.clone().try_acquire_many_owned(n).ok())
+        else {
+            return skip("budget_full");
+        };
+        let total = self.share * 4;
+        monitoring::max(
+            "traceway.ingest.prefetch.budget_used_pcnt",
+            100. * total.saturating_sub(self.budget.available_permits()) as f64
+                / total.max(1) as f64,
+            &[],
+        );
+        Some(permit)
     }
 
+    /// Go's admission gate: an admission.wait span, and per gate the largest share of slots in
+    /// use and the longest wait of each export interval.
     pub async fn acquire(&self) -> Result<OwnedSemaphorePermit> {
+        let span = monitoring::start_span("admission.wait");
+        if let Some(span) = &span {
+            span.set_str("admission.capacity", &self.capacity.to_string());
+        }
+        let started = Instant::now();
+        let result = self.admit().await;
+        if let Some(span) = span {
+            span.end();
+        }
+        if result.is_ok() {
+            let tags = [("gate", self.name)];
+            let used = self.capacity - self.slots.available_permits();
+            monitoring::max(
+                "traceway.admission.in_use_pcnt",
+                100. * used as f64 / self.capacity as f64,
+                &tags,
+            );
+            monitoring::max(
+                "traceway.admission.wait_ms",
+                started.elapsed().as_micros() as f64 / 1000.,
+                &tags,
+            );
+        }
+        result
+    }
+    async fn admit(&self) -> Result<OwnedSemaphorePermit> {
         let busy = || {
             self.rejected
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -126,6 +182,8 @@ mod tests {
     async fn capacity_recovers_and_waiters_are_bounded() {
         let gate = Admission {
             rejected: Default::default(),
+            name: "test",
+            capacity: 1,
             budget: Arc::new(Semaphore::new(4)),
             share: 1,
             slots: Arc::new(Semaphore::new(1)),

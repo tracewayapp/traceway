@@ -610,7 +610,7 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
                         }
                     }
                     let counter = if let Err(e) = outcome {
-                        eprintln!("SLO {} failed: {e:?}", obj["id"]);
+                        monitoring::capture_error(&format!("failed to compute SLO {} ({})", obj["id"], obj["sliKind"].as_str().unwrap_or_default()), &e.1);
                         if e.0 == 504 {
                             app.health
                                 .slo_timeouts
@@ -632,7 +632,7 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
     let pruned = false;
     #[cfg(not(feature = "pgch"))]
     let pruned = prune(app).unwrap_or_else(|e| {
-        eprintln!("failed to prune slo buckets: {e:?}");
+        monitoring::capture_error("failed to prune slo buckets", &e.1);
         false
     });
     let tick = tick.into_inner().map_err(internal)?;
@@ -681,9 +681,7 @@ pub fn start(app: &Arc<App>, wakeups: std::sync::mpsc::Receiver<()>) {
                     t.outcome(&result);
                     result
                 });
-                if let Err(e) = result {
-                    eprintln!("SLO refresh failed: {e:?}")
-                }
+                drop(result);
             } else {
                 break;
             }

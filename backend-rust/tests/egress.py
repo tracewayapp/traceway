@@ -262,6 +262,86 @@ class Egress(unittest.TestCase):
                                      f"CONNECT site.test:{site.port} HTTP/1.1"])
         self.assertEqual([s["host"] for s in site.seen], [f"site.test:{site.port}", "status.example.com"])
 
+    def test_odd_scheme_proxy(self):
+        site = self.target()
+        proxy = self.proxy(Forward, upstream=site.port)
+        self.start(HTTP_PROXY=f"ftp://127.0.0.1:{proxy.port}")
+        self.notify("webhook", dict(url="http://hook.test/odd"))
+        result = self.probe(dict(url="http://site.test/odd"))
+        self.assertEqual(result["status"], "up", result)
+        self.assertEqual(proxy.log, ["POST http://hook.test/odd HTTP/1.1", "GET http://site.test/odd HTTP/1.1"])
+
+    def test_probe_errors(self):
+        def listen(handler, tls=None):
+            server = socket.create_server(("127.0.0.1", 0))
+            self.enterContext(server)
+            def loop():
+                while True:
+                    try:
+                        conn, _ = server.accept()
+                        if tls:
+                            conn = tls.wrap_socket(conn, server_side=True)
+                        threading.Thread(target=handler, args=(conn,), daemon=True).start()
+                    except OSError:
+                        if server.fileno() < 0:
+                            return
+            threading.Thread(target=loop, daemon=True).start()
+            return server.getsockname()[1]
+        def head(conn):
+            data = b""
+            try:
+                while b"\r\n\r\n" not in data and (chunk := conn.recv(4096)):
+                    data += chunk
+            except OSError:
+                pass
+        def silent(conn):
+            head(conn)
+            time.sleep(5)
+        def close(conn):
+            head(conn)
+            conn.close()
+        def short(conn):
+            head(conn)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc")
+            conn.close()
+        def ok(conn):
+            head(conn)
+            try:
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            except OSError:
+                pass
+            conn.close()
+        def tls(*names, ip=None):
+            folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            sans = ",".join([f"DNS:{n}" for n in names] + ([f"IP:{ip}"] if ip else []))
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=leaf",
+                            "-addext", "subjectAltName=" + sans, "-addext", "basicConstraints=critical,CA:FALSE",
+                            "-keyout", folder/"key", "-out", folder/"cert"], stderr=subprocess.DEVNULL, check=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(folder/"cert", folder/"key")
+            return context
+        self.start()
+        cases = [
+            ("http://nothing.invalid/x", "dial tcp: lookup nothing.invalid: no such host"),
+            ("http://127.0.0.1:1/x", "dial tcp 127.0.0.1:1: connect: connection refused"),
+            (f"http://127.0.0.1:{listen(silent)}/x", "context deadline exceeded"),
+            (f"http://127.0.0.1:{listen(close)}/x", "EOF"),
+            (f"https://localhost:{listen(ok, tls('localhost'))}/x",
+             "tls: failed to verify certificate: x509: certificate signed by unknown authority"),
+            (f"https://127.0.0.1:{listen(ok, tls('localhost'))}/x",
+             "tls: failed to verify certificate: x509: cannot validate certificate for 127.0.0.1 because it doesn't contain any IP SANs"),
+            (f"https://127.0.0.1:{listen(ok, tls('a.test', ip='10.1.2.3'))}/x",
+             "tls: failed to verify certificate: x509: certificate is valid for 10.1.2.3, not 127.0.0.1"),
+            (f"https://localhost:{listen(ok, tls('other.test', 'b.test'))}/x",
+             "tls: failed to verify certificate: x509: certificate is valid for other.test, b.test, not localhost"),
+        ]
+        for url, cause in cases:
+            with self.subTest(url=url):
+                result = self.probe(dict(url=url), timeout=2)
+                self.assertEqual(result["errorMessage"], f'Get "{url}": {cause}')
+        result = self.probe(dict(url=f"http://127.0.0.1:{listen(short)}/x"), timeout=2)
+        self.assertEqual(result["errorMessage"], "failed to read response body: unexpected EOF")
+
     def test_headers(self):
         site = self.target()
         self.start()

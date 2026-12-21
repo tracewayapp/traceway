@@ -62,6 +62,21 @@ fn pick(target: &Url, raw: &str, no_proxy: &str) -> Option<Url> {
     if proxy.port().is_none() && proxy.scheme() == "socks5h" {
         proxy.set_port(Some(1080)).ok()?;
     }
+    if !matches!(proxy.scheme(), "http" | "https" | "socks5h") {
+        // Go's transport speaks plain HTTP to a proxy of any other scheme, at the port the URL
+        // names; without one it dials "host:" and fails, as port 0 does.
+        let user = match (proxy.username(), proxy.password()) {
+            ("", None) => String::new(),
+            (name, None) => format!("{name}@"),
+            (name, Some(password)) => format!("{name}:{password}@"),
+        };
+        let host = proxy.host_str()?;
+        return Url::parse(&format!(
+            "http://{user}{host}:{}",
+            proxy.port().unwrap_or(0)
+        ))
+        .ok();
+    }
     Some(proxy)
 }
 
@@ -305,6 +320,9 @@ mod tests {
             "socks5h://proxy:9050"
         );
         assert_eq!(picked("https://proxy").unwrap(), "https://proxy/");
+        assert_eq!(picked("ftp://u:p@h:3128").unwrap(), "http://u:p@h:3128/");
+        assert_eq!(picked("socks4://h:1081").unwrap(), "http://h:1081/");
+        assert_eq!(picked("gopher://h").unwrap(), "http://h:0/");
         assert_eq!(picked(""), None);
     }
 }

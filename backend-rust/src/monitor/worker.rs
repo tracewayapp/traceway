@@ -383,7 +383,10 @@ fn probe(
                     .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
             })
         {
-            return Err(format!("failed to read response body: {error}"));
+            return Err(format!(
+                "failed to read response body: {}",
+                super::failure::body(error.as_ref())
+            ));
         }
     }
     let body = String::from_utf8_lossy(&bytes);

@@ -216,7 +216,7 @@ pub fn send(
         }
         let response = client
             .execute(req)
-            .map_err(|e| e.without_url().to_string())?;
+            .map_err(|e| super::failure::describe(e, &op, &url))?;
         if !follow {
             return Ok(response);
         }

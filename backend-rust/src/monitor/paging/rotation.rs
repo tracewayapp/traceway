@@ -14,15 +14,32 @@ pub struct Shift {
     is_override: bool,
 }
 
-fn clock(s: &str) -> Result<NaiveTime> {
-    if s.len() != 5 {
-        return Err(validation("Time must use HH:MM"));
+// Go's "15:04": one or two hour digits, exactly two minute digits.
+fn clock(s: &str) -> Option<NaiveTime> {
+    let (hour, minute) = s.split_once(':')?;
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if !matches!(hour.len(), 1 | 2) || minute.len() != 2 || !digits(hour) || !digits(minute) {
+        return None;
     }
-    NaiveTime::parse_from_str(s, "%H:%M")
-        .map_err(|_| validation("Invalid handoff or restriction time"))
+    NaiveTime::from_hms_opt(hour.parse().ok()?, minute.parse().ok()?, 0)
 }
-fn day(s: &str) -> Result<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| validation("Invalid rotation start date"))
+fn day(s: &str) -> Option<NaiveDate> {
+    let shaped = s.len() == 10
+        && s.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if !shaped {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(
+        s[..4].parse().ok()?,
+        s[5..7].parse().ok()?,
+        s[8..].parse().ok()?,
+    )
 }
 pub fn timezone(s: &str) -> Result<Tz> {
     match s {
@@ -31,7 +48,7 @@ pub fn timezone(s: &str) -> Result<Tz> {
         "Local" => Ok(local()),
         _ => s
             .parse()
-            .map_err(|_| validation(&format!("Unknown timezone {s:?}."))),
+            .map_err(|_| validation(&format!("Unknown timezone {}.", quote(s)))),
     }
 }
 // Go's "Local" is the zone of TZ, else of /etc/localtime, else UTC.
@@ -48,70 +65,141 @@ fn local() -> Tz {
             .unwrap_or(Tz::UTC),
     }
 }
-pub fn canonical(db: &Connection, org: i64, input: &Value) -> Result {
-    let mut def = input.clone();
-    if def.is_null() {
-        def = json!({})
+fn shape(input: &Value) -> Result {
+    let def = object(input)?;
+    let mut layers = vec![];
+    for layer in list(def, "layers")?.unwrap_or_default() {
+        let layer = object(layer)?;
+        let restrictions = match list(layer, "restrictions")? {
+            Some(items) => {
+                let mut rows = vec![];
+                for r in items {
+                    let r = object(r)?;
+                    rows.push(json!({
+                        "type":string(r, "type")?,
+                        "startTime":string(r, "startTime")?,
+                        "endTime":string(r, "endTime")?,
+                        "startDay":integer(r, "startDay")?,
+                        "endDay":integer(r, "endDay")?,
+                    }));
+                }
+                json!(rows)
+            }
+            None => Value::Null,
+        };
+        layers.push(json!({
+            "id":string(layer, "id")?,
+            "name":string(layer, "name")?,
+            "rotationType":string(layer, "rotationType")?,
+            "handoffTime":string(layer, "handoffTime")?,
+            "handoffDay":integer(layer, "handoffDay")?,
+            "intervalDays":integer(layer, "intervalDays")?,
+            "rotationStart":string(layer, "rotationStart")?,
+            "userIds":integers(layer, "userIds")?,
+            "restrictions":restrictions,
+        }));
     }
-    if !def.is_object() || !matches!(number(&def, "schemaVersion"), 0 | 1) {
-        return Err(validation("Unsupported schedule schemaVersion"));
+    Ok(json!({"schemaVersion":integer(def, "schemaVersion")?,"layers":layers}))
+}
+
+fn layer(layer: &mut Value, index: usize) -> Result<()> {
+    if text(layer, "id").is_empty() {
+        layer["id"] = json!(format!("l_{}", &Uuid::new_v4().simple().to_string()[..8]))
+    }
+    if text(layer, "name").is_empty() {
+        return Err(validation(&format!("Layer {} needs a name.", index + 1)));
+    }
+    let name = quote(text(layer, "name"));
+    let fail = |what: &str| Err(validation(&format!("Layer {name} {what}")));
+    let day_ok = |n: i64| (1..=7).contains(&n);
+    match text(layer, "rotationType") {
+        "daily" => {}
+        "weekly" => {
+            if !day_ok(number(layer, "handoffDay")) {
+                return fail("needs a handoff day between Monday and Sunday.");
+            }
+        }
+        "custom" => {
+            if !(1..=365).contains(&number(layer, "intervalDays")) {
+                return fail("needs a rotation interval between 1 and 365 days.");
+            }
+        }
+        other => {
+            return fail(&format!("has an unknown rotation type {}.", quote(other)));
+        }
+    }
+    if clock(text(layer, "handoffTime")).is_none() {
+        return fail("needs a handoff time in HH:MM format.");
+    }
+    if day(text(layer, "rotationStart")).is_none() {
+        return fail("needs a rotation start date in YYYY-MM-DD format.");
+    }
+    let users = layer["userIds"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if users.is_empty() {
+        return fail("needs at least one member.");
+    }
+    if users.len() > 50 {
+        return fail("can have at most 50 members.");
+    }
+    let mut seen = BTreeSet::new();
+    if !users.iter().all(|u| seen.insert(u.as_i64())) {
+        return fail("lists the same member twice.");
+    }
+    let restrictions = layer["restrictions"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if restrictions.len() > 10 {
+        return fail("can have at most 10 restrictions.");
+    }
+    for r in restrictions {
+        let kind = text(r, "type");
+        if !matches!(kind, "daily" | "weekly") {
+            return fail(&format!(
+                "has a restriction with unknown type {}.",
+                quote(kind)
+            ));
+        }
+        if clock(text(r, "startTime")).is_none() {
+            return fail("has a restriction start time that is not HH:MM.");
+        }
+        if clock(text(r, "endTime")).is_none() {
+            return fail("has a restriction end time that is not HH:MM.");
+        }
+        if kind == "weekly" && !(day_ok(number(r, "startDay")) && day_ok(number(r, "endDay"))) {
+            return fail("has a weekly restriction with days outside Monday..Sunday.");
+        }
+    }
+    Ok(())
+}
+
+pub fn canonical(db: &Connection, org: i64, input: &Value) -> Result {
+    let mut def =
+        shape(input).map_err(|_| validation("The schedule definition is not valid JSON."))?;
+    let version = number(&def, "schemaVersion");
+    if !matches!(version, 0 | 1) {
+        return Err(validation(&format!(
+            "Unsupported schedule schemaVersion {version}, this server supports schemaVersion 1."
+        )));
     }
     def["schemaVersion"] = json!(1);
-    if def["layers"].is_null() {
-        def["layers"] = json!([])
+    let layers = def["layers"].as_array_mut().ok_or_else(invalid)?;
+    if layers.len() > 20 {
+        return Err(validation("A schedule can have at most 20 layers."));
     }
-    let layers = def["layers"]
-        .as_array_mut()
-        .filter(|l| l.len() <= 20)
-        .ok_or_else(|| validation("A schedule can have at most 20 layers"))?;
-    for layer in layers {
-        if text(layer, "name").is_empty() {
-            return Err(validation("Each layer needs a name"));
-        }
-        if text(layer, "id").is_empty() {
-            layer["id"] = json!(format!("l_{}", &Uuid::new_v4().simple().to_string()[..8]))
-        }
-        for field in ["intervalDays", "handoffDay"] {
-            layer[field] = json!(number(layer, field))
-        }
-        let day_ok = |n: i64| (1..=7).contains(&n);
-        match text(layer, "rotationType") {
-            "daily" => {}
-            "weekly" if day_ok(number(layer, "handoffDay")) => {}
-            "custom" if (1..=365).contains(&number(layer, "intervalDays")) => {}
-            _ => return Err(validation("Invalid rotation or handoff day")),
-        }
-        clock(text(layer, "handoffTime"))?;
-        day(text(layer, "rotationStart"))?;
-        let ids = layer["userIds"]
-            .as_array()
-            .filter(|a| (1..=50).contains(&a.len()))
-            .ok_or_else(|| validation("A layer needs 1 to 50 members"))?;
-        let mut seen = BTreeSet::new();
-        for v in ids {
-            let u = v.as_i64().ok_or_else(invalid)?;
-            if !seen.insert(u) || member(db, org, u, false).is_err() {
-                return Err(validation("Invalid or duplicate layer member"));
-            }
-        }
-        if layer["restrictions"].is_null() {
-            continue;
-        }
-        let restrictions = layer["restrictions"]
-            .as_array_mut()
-            .filter(|r| r.len() <= 10)
-            .ok_or_else(|| validation("A layer can have at most 10 restrictions"))?;
-        for r in restrictions {
-            for k in ["startTime", "endTime"] {
-                clock(text(r, k))?;
-            }
-            for k in ["startDay", "endDay"] {
-                r[k] = json!(number(r, k));
-            }
-            match text(r, "type") {
-                "daily" => {}
-                "weekly" if day_ok(number(r, "startDay")) && day_ok(number(r, "endDay")) => {}
-                _ => return Err(validation("Invalid restriction")),
+    for (i, item) in layers.iter_mut().enumerate() {
+        layer(item, i)?;
+    }
+    for item in layers {
+        for u in item["userIds"].as_array().into_iter().flatten() {
+            if member(db, org, u.as_i64().unwrap_or(0), false).is_err() {
+                return Err(validation(&format!(
+                    "Layer \"{}\" includes someone who is not a member of the organization.",
+                    text(item, "name")
+                )));
             }
         }
     }
@@ -155,8 +243,8 @@ fn render(layer: &Value, tz: Tz, from: Time, to: Time) -> Result<Vec<Shift>> {
         .as_array()
         .filter(|a| !a.is_empty())
         .ok_or_else(invalid)?;
-    let handoff = clock(text(layer, "handoffTime"))?;
-    let mut anchor = day(text(layer, "rotationStart"))?;
+    let handoff = clock(text(layer, "handoffTime")).ok_or_else(invalid)?;
+    let mut anchor = day(text(layer, "rotationStart")).ok_or_else(invalid)?;
     let weekday = |d: NaiveDate| i64::from(d.weekday().number_from_monday());
     let days = match text(layer, "rotationType") {
         "weekly" => {
@@ -177,8 +265,8 @@ fn render(layer: &Value, tz: Tz, from: Time, to: Time) -> Result<Vec<Shift>> {
         windows.push((from, to))
     }
     for r in restrictions {
-        let first = clock(text(r, "startTime"))?;
-        let last = clock(text(r, "endTime"))?;
+        let first = clock(text(r, "startTime")).ok_or_else(invalid)?;
+        let last = clock(text(r, "endTime")).ok_or_else(invalid)?;
         let weekly = r["type"] == "weekly";
         let mut delta = if weekly {
             (number(r, "endDay") - number(r, "startDay")).rem_euclid(7)

@@ -16,31 +16,43 @@ pub fn handle(
     c: &Call,
     path: &[&str],
     user: i64,
-    data: &Value,
+    body: &Body,
 ) -> Result {
     let existing = methods(db, user)?;
     if path[0] == "user-notification-rules" {
         if c.method == "PUT" {
+            let data = body.get()?;
+            let mut chains = vec![];
+            for urgency in ["high", "low"] {
+                let mut steps = vec![];
+                for step in list(data, urgency)?.unwrap_or_default() {
+                    let step = object(step)?;
+                    steps.push((
+                        integer(step, "contactMethodId")?,
+                        integer(step, "delayMinutes")?,
+                    ));
+                }
+                chains.push((urgency, steps));
+            }
+            if chains.iter().any(|(_, steps)| steps.len() > 10) {
+                return Err(validation("A chain can have at most 10 steps."));
+            }
+            for (method, delay) in chains.iter().flat_map(|(_, steps)| steps) {
+                if !(0..=120).contains(delay) {
+                    return Err(validation("Step delays must be between 0 and 120 minutes."));
+                }
+                if !existing.iter().any(|m| m["id"] == *method) {
+                    return Err(validation(
+                        "Every step must reference one of your own contact methods.",
+                    ));
+                }
+            }
             db.execute(
                 "DELETE FROM user_notification_rules WHERE user_id=?",
                 [user],
             )?;
-            for urgency in ["high", "low"] {
-                let Some(steps) = data[urgency].as_array() else {
-                    if data[urgency].is_null() {
-                        continue;
-                    }
-                    return Err(invalid());
-                };
-                if steps.len() > 10 {
-                    return Err(validation("Too many notification steps"));
-                }
-                for (i, step) in steps.iter().enumerate() {
-                    let method = number(step, "contactMethodId");
-                    let delay = number(step, "delayMinutes");
-                    if !(0..=120).contains(&delay) || !existing.iter().any(|m| m["id"] == method) {
-                        return Err(validation("Invalid notification step"));
-                    }
+            for (urgency, steps) in chains {
+                for (i, (method, delay)) in steps.into_iter().enumerate() {
                     db.execute("INSERT INTO user_notification_rules(user_id,urgency,position,delay_minutes,contact_method_id,created_at) VALUES(?,?,?,?,?,?)",params![user,urgency,i,delay,method,now()])?;
                 }
             }
@@ -50,8 +62,12 @@ pub fn handle(
     if c.method == "GET" {
         return Ok(json!({"methods":existing,"smsEnabled":sms::enabled()}));
     }
-    let mut key = path.get(1).map(|s| id(s)).transpose()?.unwrap_or(0);
-    let mut row = if key == 0 {
+    let path_key = path
+        .get(1)
+        .map(|s| id(s, "Invalid contact method ID"))
+        .transpose()?;
+    let mut key = path_key.unwrap_or(0);
+    let mut row = if path_key.is_none() {
         json!({"enabled":true})
     } else {
         existing
@@ -69,7 +85,7 @@ pub fn handle(
     }
     if path.len() == 3 {
         if path[2] == "verify" {
-            return sms::verify(db, key, data);
+            return sms::verify(db, key, body.get()?);
         }
         if path[2] == "resend-code" {
             if row["methodType"] != "sms" {
@@ -93,15 +109,24 @@ pub fn handle(
         prepare(&mut row, &email);
         return Ok(row);
     }
+    let data = body.get()?;
+    let kind = string(data, "methodType")?;
+    let enabled = flag(data, "enabled")?;
     let old = row.clone();
-    for k in ["config", "enabled", "methodType"] {
-        if !data[k].is_null() {
-            row[k] = data[k].clone()
-        }
+    if !data["config"].is_null() {
+        row["config"] = data["config"].clone()
+    }
+    if !kind.is_empty() {
+        row["methodType"] = json!(kind)
+    }
+    if let Some(enabled) = enabled {
+        row["enabled"] = json!(enabled)
     }
     let kind = text(&row, "methodType");
     if !matches!(kind, "email" | "slack" | "pushover" | "telegram" | "sms") {
-        return Err(validation("Unsupported contact method"));
+        return Err(validation(
+            "Method type must be one of: email, slack, pushover, telegram, sms.",
+        ));
     }
     let cfg = &row["config"];
     let reverify = kind == "sms"
@@ -123,7 +148,7 @@ pub fn handle(
         }
     }
     let enabled = row["enabled"].as_bool().ok_or_else(invalid)?;
-    if key == 0 {
+    if path_key.is_none() {
         if methods(db, user)?
             .iter()
             .any(|m| m["methodType"] == kind && m["config"] == *cfg)

@@ -61,7 +61,7 @@ pub fn begin(app: &App, db: &Connection, id: i64, cfg: &Value) -> Result<()> {
     Ok(())
 }
 pub fn verify(db: &Connection, id: i64, data: &Value) -> Result {
-    let code = data["code"].as_str().ok_or_else(invalid)?.trim();
+    let code = string(data, "code")?.trim();
     let (verified,valid,attempts,hash):(bool,bool,i64,String)=db.query_row("SELECT verified,coalesce(verification_expires_at>=?,false),verification_attempts,verification_code_hash FROM user_contact_methods WHERE id=?",params![now(),id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
     if verified {
         return Ok(json!({"verified":true}));

@@ -462,6 +462,7 @@ impl Call {
                         account::preferences(app, self, user.id)?
                     }
                     _ if monitor::status::route(self) => {
+                        overview::incidents(app, self, user.id)?;
                         return monitor::status::handle(app, self, user);
                     }
                     _ if monitor::paging::agent(self).is_some()
@@ -470,7 +471,12 @@ impl Call {
                             ("POST", "pages/bulk-resolve" | "pages/bulk-acknowledge")
                         ) =>
                     {
-                        monitor::paging::handle(app, self, user)?
+                        match monitor::paging::handle(app, self, user)? {
+                            Ok(value) => value,
+                            Err(conflict) => {
+                                return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
+                            }
+                        }
                     }
                     (_, p)
                         if p.starts_with("organizations/")

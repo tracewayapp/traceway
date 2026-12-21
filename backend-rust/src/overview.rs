@@ -468,6 +468,39 @@ pub fn org_path(c: &Call) -> bool {
             | ("POST", ["organizations", _, "overview", "issues"])
     )
 }
+// The listing itself lives in monitor::status; this is the body check Go runs first.
+pub fn incidents(app: &App, c: &Call, user: i64) -> Result<()> {
+    use monitor::paging::{instant, string};
+    let parts = c.path.split('/').collect::<Vec<_>>();
+    let ["organizations", org, "overview", "incidents"] = parts[..] else {
+        return Ok(());
+    };
+    let member = match org.parse::<i64>() {
+        Ok(org) => members::role(&*app.db()?, org, user)?.is_some(),
+        Err(_) => false,
+    };
+    if c.method != "POST" || !member {
+        return Ok(());
+    }
+    let input: Value = serde_json::from_slice(&c.body).map_err(|_| invalid())?;
+    if !(input.is_object() || input.is_null()) {
+        return Err(invalid());
+    }
+    string(&input, "search")?;
+    let from = instant(&input, "fromDate")?;
+    let to = instant(&input, "toDate")?;
+    serde_json::from_value::<groups::Page>(input["pagination"].clone())
+        .map_err(|_| invalid())?
+        .offset()?;
+    if let (Some(from), Some(to)) = (from, to)
+        && to < from
+    {
+        return Err(validation(
+            "The end of the range must not be before its start",
+        ));
+    }
+    Ok(())
+}
 pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     let org = c
         .path
@@ -498,12 +531,29 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         }
         return Ok(json!({"servers":data,"partial":partial,"refreshedAt":now}));
     }
-    let mut req: Value = parse(&c.body)?;
+    use monitor::paging::{instant, string, zero};
+    let input: Value = serde_json::from_slice(&c.body).map_err(|_| invalid())?;
+    if !(input.is_object() || input.is_null()) {
+        return Err(invalid());
+    }
+    let from = instant(&input, "fromDate")?.unwrap_or_else(zero);
+    let to = instant(&input, "toDate")?.unwrap_or_else(zero);
+    let mut req = json!({"fromDate":stamp(from),"toDate":stamp(to)});
+    for key in ["orderBy", "search", "searchType"] {
+        req[key] = json!(string(&input, key)?);
+    }
     let page: groups::Page =
-        serde_json::from_value(req["pagination"].clone()).map_err(|_| invalid())?;
+        serde_json::from_value(input["pagination"].clone()).map_err(|_| invalid())?;
     let offset = page.offset()?;
-    if offset + page.page_size > 1000 {
-        return Err(validation("Page is too deep. Narrow the search."));
+    if to < from {
+        return Err(validation(
+            "The end of the range must not be before its start",
+        ));
+    }
+    if page.page > 1000 / page.page_size {
+        return Err(validation(
+            "Only the first 1000 issues can be paged; narrow the time range or search",
+        ));
     }
     req["pagination"] = json!({"page":1,"pageSize":offset+page.page_size});
     let body = req.to_string();

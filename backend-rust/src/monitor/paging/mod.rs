@@ -75,7 +75,11 @@ pub fn agent(c: &Call) -> Option<(&'static str, bool)> {
     ))
 }
 
-pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
+pub fn handle(
+    app: &App,
+    c: &Call,
+    user: &auth::Identity,
+) -> Result<std::result::Result<Value, Value>> {
     let parts = c.path.split('/').collect::<Vec<_>>();
     let (route, write) = agent(c).unwrap_or(("", true));
     let org_route = route.starts_with(ORG);
@@ -93,17 +97,13 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
 
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let data = if c.body.is_empty() {
-        json!({})
-    } else {
-        parse(&c.body)?
-    };
+    let data = &Body(serde_json::from_slice(&c.body).ok());
     let result = if own {
-        let result = contacts::handle(app, &tx, c, &parts, user.id, &data);
+        let result = contacts::handle(app, &tx, c, &parts, user.id, data);
         if route == "contact-methods/:id/verify" && matches!(result, Err(Error(422, ..))) {
             // A failed code comparison consumes an attempt even though the response is a 422.
             tx.commit()?;
-            return result;
+            return result.map(Ok);
         }
         let value = result?;
         if route == "contact-methods/:id/test" {
@@ -111,14 +111,18 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
             drop(db);
             return delivery::test(
                 &json!({"config":value["config"],"channelType":value["methodType"]}),
-            );
+            )
+            .map(Ok);
         }
         value
     } else if parts[0] == "pages" || route.ends_with("overview/pages") {
         if org_route {
             member(&tx, org, user.id, false)?;
         }
-        pages::handle(&tx, app, c, project.as_ref(), org, user.id, &data)?
+        match pages::handle(&tx, app, c, project.as_ref(), org, user.id, data)? {
+            Ok(value) => value,
+            conflict => return Ok(conflict),
+        }
     } else {
         if org_route {
             if project.as_ref().is_some_and(|p| p.org != org) {
@@ -128,9 +132,9 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
         }
         let tail = if org_route { &parts[2..] } else { &parts[..] };
         match tail[0] {
-            "escalation-policies" => policies(&tx, c, tail, org, user.id, &data)?,
-            "teams" => teams(&tx, c, tail, org, &data)?,
-            "schedules" => schedules::handle(&tx, c, tail, org, user.id, &data)?,
+            "escalation-policies" => policies(&tx, c, tail, org, user.id, data)?,
+            "teams" => teams(&tx, c, tail, org, data)?,
+            "schedules" => schedules::handle(&tx, c, tail, org, user.id, data)?,
             "oncall" => current(&tx, org, project.as_ref())?,
             _ => return Err(err(404, "")),
         }
@@ -139,7 +143,7 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result {
     if own {
         super::OUTBOX.notify();
     }
-    Ok(result)
+    Ok(Ok(result))
 }
 
 fn member(db: &Connection, org: i64, user: i64, admin: bool) -> Result<()> {
@@ -155,91 +159,315 @@ fn member(db: &Connection, org: i64, user: i64, admin: bool) -> Result<()> {
     }
     Ok(())
 }
-fn id(s: &str) -> Result<i64> {
-    s.parse().ok().filter(|n| *n > 0).ok_or_else(invalid)
-}
-fn valid_name(db: &Connection, table: &str, org: i64, key: i64, name: &str) -> Result<()> {
-    if name.is_empty() || name.len() > 100 {
-        return Err(validation("Name must have between 1 and 100 characters"));
+/// The request body as Go binds it: read only where the Go handler binds, so earlier answers win.
+pub(super) struct Body(Option<Value>);
+impl Body {
+    fn get(&self) -> Result<&Value> {
+        self.0
+            .as_ref()
+            .filter(|v| v.is_object() || v.is_null())
+            .ok_or_else(invalid)
     }
+}
+fn id(s: &str, message: &str) -> Result<i64> {
+    s.parse().map_err(|_| err(400, message))
+}
+pub(crate) fn string<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+    match &v[k] {
+        Value::Null => Ok(""),
+        Value::String(s) => Ok(s),
+        _ => Err(invalid()),
+    }
+}
+fn integer(v: &Value, k: &str) -> Result<i64> {
+    match &v[k] {
+        Value::Null => Ok(0),
+        n => n.as_i64().ok_or_else(invalid),
+    }
+}
+fn flag(v: &Value, k: &str) -> Result<Option<bool>> {
+    match &v[k] {
+        Value::Null => Ok(None),
+        Value::Bool(b) => Ok(Some(*b)),
+        _ => Err(invalid()),
+    }
+}
+fn list<'a>(v: &'a Value, k: &str) -> Result<Option<&'a [Value]>> {
+    match &v[k] {
+        Value::Null => Ok(None),
+        Value::Array(a) => Ok(Some(a)),
+        _ => Err(invalid()),
+    }
+}
+fn integers(v: &Value, k: &str) -> Result<Option<Vec<i64>>> {
+    let Some(items) = list(v, k)? else {
+        return Ok(None);
+    };
+    items
+        .iter()
+        .map(|n| {
+            if n.is_null() {
+                Ok(0)
+            } else {
+                n.as_i64().ok_or_else(invalid)
+            }
+        })
+        .collect::<Result<_>>()
+        .map(Some)
+}
+fn uuids(v: &Value, k: &str) -> Result<Option<Vec<String>>> {
+    let Some(items) = list(v, k)? else {
+        return Ok(None);
+    };
+    items
+        .iter()
+        .map(|n| match n {
+            Value::Null => Ok(Uuid::nil().to_string()),
+            Value::String(s) => Uuid::parse_str(s)
+                .map(|u| u.to_string())
+                .map_err(|_| invalid()),
+            _ => Err(invalid()),
+        })
+        .collect::<Result<_>>()
+        .map(Some)
+}
+/// Go's zero time, which a missing or null timestamp binds to.
+pub(crate) fn zero() -> DateTime<Utc> {
+    DateTime::from_timestamp(-62_135_596_800, 0).unwrap()
+}
+/// A timestamp as Go's time.Time reads it from JSON: RFC 3339 only.
+pub(crate) fn instant(v: &Value, k: &str) -> Result<Option<DateTime<Utc>>> {
+    match &v[k] {
+        Value::Null => Ok(None),
+        Value::String(s) if s.as_bytes().get(10) == Some(&b'T') && !s.ends_with('z') => {
+            DateTime::parse_from_rfc3339(s)
+                .map(|t| Some(t.to_utc()))
+                .map_err(|_| invalid())
+        }
+        _ => Err(invalid()),
+    }
+}
+/// A nested value of a stored definition: Go leaves a struct at its zero value for null.
+fn object(v: &Value) -> Result<&Value> {
+    if v.is_object() || v.is_null() {
+        Ok(v)
+    } else {
+        Err(invalid())
+    }
+}
+/// Go's strconv.Quote.
+fn quote(s: &str) -> String {
+    let mut out = String::from('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x07' => out.push_str("\\a"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\x0b' => out.push_str("\\v"),
+            c if (c as u32) < 0x20 || c == '\x7f' => out += &format!("\\x{:02x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+fn name_length(name: &str, kind: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(validation(&format!("A {kind} name is required.")));
+    }
+    if name.len() > 100 {
+        return Err(validation(&format!(
+            "The {kind} name can be at most 100 characters."
+        )));
+    }
+    Ok(())
+}
+fn name_free(
+    db: &Connection,
+    table: &str,
+    org: i64,
+    key: Option<i64>,
+    name: &str,
+    kind: &str,
+) -> Result<()> {
     if db
         .prepare(&format!(
             "SELECT 1 FROM {table} WHERE organization_id=? AND lower(name)=lower(?) AND id<>?"
         ))?
-        .exists(params![org, name, key])?
+        .exists(params![org, name, key.unwrap_or(0)])?
     {
-        return Err(validation("Name already in use"));
+        return Err(validation(&format!(
+            "{kind} with this name already exists."
+        )));
     }
     Ok(())
 }
-fn policies(db: &Connection, c: &Call, path: &[&str], org: i64, user: i64, data: &Value) -> Result {
-    let mut key = path.get(1).map(|s| id(s)).transpose()?.unwrap_or(0);
-    if key != 0
+fn policy_shape(raw: &Value) -> Result {
+    let def = object(raw)?;
+    let mut steps = vec![];
+    for step in list(def, "steps")?.unwrap_or_default() {
+        let step = object(step)?;
+        let mut targets = vec![];
+        for target in list(step, "targets")?.unwrap_or_default() {
+            let target = object(target)?;
+            targets.push(json!({"type":string(target,"type")?,"id":integer(target,"id")?}));
+        }
+        steps.push(json!({"targets":targets,"delayMinutes":integer(step,"delayMinutes")?}));
+    }
+    let mut out = json!({"schemaVersion":integer(def,"schemaVersion")?,"steps":steps,"repeatCount":integer(def,"repeatCount")?});
+    let urgency = string(def, "urgency")?;
+    if !urgency.is_empty() {
+        out["urgency"] = json!(urgency);
+    }
+    Ok(out)
+}
+fn policy_definition(db: &Connection, org: i64, raw: &Value) -> Result {
+    let mut def = policy_shape(raw)
+        .map_err(|_| validation("The escalation policy definition is not valid JSON."))?;
+    let version = number(&def, "schemaVersion");
+    if version != 0 && version != 1 {
+        return Err(validation(&format!(
+            "Unsupported escalation policy schemaVersion {version}, this server supports schemaVersion 1."
+        )));
+    }
+    def["schemaVersion"] = json!(1);
+    let steps = def["steps"].as_array().unwrap();
+    if steps.is_empty() {
+        return Err(validation("An escalation policy needs at least one step."));
+    }
+    if steps.len() > 10 {
+        return Err(validation(
+            "An escalation policy can have at most 10 steps.",
+        ));
+    }
+    if !(0..=5).contains(&number(&def, "repeatCount")) {
+        return Err(validation("The repeat count must be between 0 and 5."));
+    }
+    if !matches!(text(&def, "urgency"), "" | "auto" | "high" | "low") {
+        return Err(validation("The urgency must be auto, high, or low."));
+    }
+    for (i, step) in steps.iter().enumerate() {
+        let n = i + 1;
+        let targets = step["targets"].as_array().unwrap();
+        if targets.is_empty() {
+            return Err(validation(&format!("Step {n} needs at least one target.")));
+        }
+        if targets.len() > 10 {
+            return Err(validation(&format!(
+                "Step {n} can have at most 10 targets."
+            )));
+        }
+        if !(1..=1440).contains(&number(step, "delayMinutes")) {
+            return Err(validation(&format!(
+                "Step {n} needs a delay between 1 and 1440 minutes."
+            )));
+        }
+        for target in targets {
+            let target_id = number(target, "id");
+            let (sql, problem) = match text(target, "type") {
+                "schedule" => (
+                    "SELECT 1 FROM oncall_schedules WHERE organization_id=? AND id=?",
+                    "a schedule that does not exist in this organization",
+                ),
+                "team" => (
+                    "SELECT 1 FROM teams WHERE organization_id=? AND id=?",
+                    "a team that does not exist in this organization",
+                ),
+                "user" => (
+                    "SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=?",
+                    "a user who is not a member of this organization",
+                ),
+                "channel" => {
+                    let channel = db.query_row("SELECT c.channel_type,p.organization_id FROM notification_channels c LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?", [target_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))).optional()?;
+                    let Some((kind, owner)) = channel else {
+                        return Err(validation(&format!(
+                            "Step {n} references a notification channel that does not exist."
+                        )));
+                    };
+                    if kind == "escalation" {
+                        return Err(validation(&format!(
+                            "Step {n} cannot target an escalation channel."
+                        )));
+                    }
+                    if owner != Some(org) {
+                        return Err(validation(&format!(
+                            "Step {n} references a notification channel outside this organization."
+                        )));
+                    }
+                    continue;
+                }
+                other => {
+                    return Err(validation(&format!(
+                        "Step {n} has an unknown target type {}.",
+                        quote(other)
+                    )));
+                }
+            };
+            if !db.prepare(sql)?.exists([org, target_id])? {
+                return Err(validation(&format!("Step {n} references {problem}.")));
+            }
+        }
+    }
+    Ok(def)
+}
+fn policies(db: &Connection, c: &Call, path: &[&str], org: i64, user: i64, body: &Body) -> Result {
+    let mut key = path
+        .get(1)
+        .map(|s| id(s, "Invalid policy ID"))
+        .transpose()?;
+    if let Some(key) = key
         && !db
             .prepare("SELECT 1 FROM escalation_policies WHERE id=? AND organization_id=?")?
             .exists([key, org])?
     {
-        return Err(err(404, "Policy not found"));
+        return Err(err(404, "Escalation policy not found"));
     }
     if c.method == "DELETE" {
-        let configs=db.prepare("SELECT c.config FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND channel_type='escalation'")?.query_map([org],|r|r.get::<_,Value>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if configs.iter().any(|cfg| cfg["policyId"] == key) {
-            return Err(validation("This policy is used by a channel"));
+        let key = key.unwrap_or(0);
+        let used=db.prepare("SELECT c.name,c.config FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND channel_type='escalation' ORDER BY c.name,c.id")?.query_map([org],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Value>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let used = used
+            .into_iter()
+            .filter(|(_, cfg)| cfg["policyId"] == key)
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>();
+        if !used.is_empty() {
+            return Err(validation(&format!(
+                "This policy is used by notification channel(s): {}. Remove those channels first.",
+                used.join(", ")
+            )));
         }
         db.execute("DELETE FROM escalation_policies WHERE id=?", [key])?;
         return Ok(json!({"message":"Escalation policy deleted"}));
     }
     if c.method != "GET" {
-        let name = text(data, "name").trim();
-        valid_name(db, "escalation_policies", org, key, name)?;
-        let mut def = data["definition"].clone();
-        let steps = def["steps"]
-            .as_array()
-            .filter(|a| (1..=10).contains(&a.len()))
-            .ok_or_else(|| validation("Provide between 1 and 10 steps"))?;
-        if !(0..=5).contains(&number(&def, "repeatCount"))
-            || !matches!(text(&def, "urgency"), "" | "auto" | "low" | "high")
-        {
-            return Err(validation("Invalid policy settings"));
-        }
-        for step in steps {
-            if !(1..=1440).contains(&number(step, "delayMinutes")) {
-                return Err(validation("Delay must be between 1 and 1440 minutes"));
-            }
-            let targets = step["targets"]
-                .as_array()
-                .filter(|t| (1..=10).contains(&t.len()))
-                .ok_or_else(|| validation("Provide between 1 and 10 targets"))?;
-            for target in targets {
-                let sql = match text(target, "type") {
-                    "user" => {
-                        "SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=?"
-                    }
-                    "team" => "SELECT 1 FROM teams WHERE organization_id=? AND id=?",
-                    "schedule" => "SELECT 1 FROM oncall_schedules WHERE organization_id=? AND id=?",
-                    "channel" => {
-                        "SELECT 1 FROM notification_channels c JOIN projects p ON p.id=c.project_id WHERE p.organization_id=? AND c.id=? AND c.channel_type<>'escalation'"
-                    }
-                    _ => return Err(validation("Invalid escalation target")),
-                };
-                if !db.prepare(sql)?.exists([org, number(target, "id")])? {
-                    return Err(validation("Unknown escalation target"));
-                }
-            }
-        }
-        def["schemaVersion"] = json!(1);
-        def["repeatCount"] = json!(number(&def, "repeatCount"));
-        if key == 0 {
-            key=db.query_row("INSERT INTO escalation_policies(organization_id,name,definition,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?5) RETURNING id",params![org,name,def,user,now()],|r|r.get(0))?
-        } else {
+        let data = body.get()?;
+        let name = string(data, "name")?.trim();
+        name_length(name, "policy")?;
+        name_free(
+            db,
+            "escalation_policies",
+            org,
+            key,
+            name,
+            "An escalation policy",
+        )?;
+        let def = policy_definition(db, org, &data["definition"])?;
+        if let Some(key) = key {
             db.execute(
                 "UPDATE escalation_policies SET name=?,definition=?,updated_at=? WHERE id=?",
                 params![name, def, now(), key],
             )?;
+        } else {
+            key=Some(db.query_row("INSERT INTO escalation_policies(organization_id,name,definition,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?5) RETURNING id",params![org,name,def,user,now()],|r|r.get(0))?)
         }
     }
-    let mut rows=db.prepare("SELECT id,name,definition,created_by,created_at,updated_at FROM escalation_policies WHERE organization_id=? AND (?2=0 OR id=?2) ORDER BY name")?.query_map([org,key],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":org,"name":r.get::<_,String>(1)?,"definition":r.get::<_,Value>(2)?,"createdBy":r.get::<_,Option<i64>>(3)?,"createdAt":display_date(r.get(4)?),"updatedAt":display_date(r.get(5)?)})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    if key == 0 {
+    let mut rows=db.prepare("SELECT id,name,definition,created_by,created_at,updated_at FROM escalation_policies WHERE organization_id=? AND (?2=0 OR id=?2) ORDER BY name")?.query_map([org,key.unwrap_or(0)],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":org,"name":r.get::<_,String>(1)?,"definition":r.get::<_,Value>(2)?,"createdBy":r.get::<_,Option<i64>>(3)?,"createdAt":display_date(r.get(4)?),"updatedAt":display_date(r.get(5)?)})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if key.is_none() {
         Ok(json!({"policies":rows}))
     } else {
         rows.pop().ok_or_else(invalid)
@@ -323,12 +551,60 @@ fn check_policy_references(
         refs.join(", ")
     )))
 }
-fn teams(db: &Connection, c: &Call, path: &[&str], org: i64, data: &Value) -> Result {
+fn team_members(db: &Connection, org: i64, ids: &[i64]) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for uid in ids {
+        member(db, org, *uid, false)
+            .map_err(|_| validation("Every team member must be a member of the organization."))?;
+        if !seen.insert(uid) {
+            return Err(validation("The same member is listed twice."));
+        }
+    }
+    Ok(())
+}
+fn team_projects(db: &Connection, org: i64, team: i64, ids: &[String]) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for pid in ids {
+        if !seen.insert(pid) {
+            return Err(validation("The same project is listed twice."));
+        }
+        let Some((name, owner)) = db.query_row("SELECT p.name,t.team_id FROM projects p LEFT JOIN project_teams t ON t.project_id=p.id WHERE p.id=? AND p.organization_id=?", params![pid, org], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))).optional()? else {
+            return Err(validation("Every project must belong to this organization."));
+        };
+        if owner.is_some_and(|owner| owner != team) {
+            return Err(validation(&format!(
+                "The project \"{name}\" is already owned by another team."
+            )));
+        }
+    }
+    Ok(())
+}
+fn set_members(db: &Connection, team: i64, ids: &[i64]) -> Result<()> {
+    db.execute("DELETE FROM team_members WHERE team_id=?", [team])?;
+    for (pos, uid) in ids.iter().enumerate() {
+        db.execute(
+            "INSERT INTO team_members(team_id,user_id,position,created_at) VALUES(?,?,?,?)",
+            params![team, uid, pos, now()],
+        )?;
+    }
+    Ok(())
+}
+fn set_projects(db: &Connection, team: i64, ids: &[String]) -> Result<()> {
+    db.execute("DELETE FROM project_teams WHERE team_id=?", [team])?;
+    for pid in ids {
+        db.execute(
+            "INSERT INTO project_teams(project_id,team_id,created_at) VALUES(?,?,?)",
+            params![pid, team, now()],
+        )?;
+    }
+    Ok(())
+}
+fn teams(db: &Connection, c: &Call, path: &[&str], org: i64, body: &Body) -> Result {
     if c.method == "GET" {
         return Ok(json!({"teams":list_teams(db,org)?}));
     }
-    let mut key = path.get(1).map(|s| id(s)).transpose()?.unwrap_or(0);
-    if key != 0
+    let key = path.get(1).map(|s| id(s, "Invalid team ID")).transpose()?;
+    if let Some(key) = key
         && !db
             .prepare("SELECT 1 FROM teams WHERE id=? AND organization_id=?")?
             .exists([key, org])?
@@ -336,6 +612,7 @@ fn teams(db: &Connection, c: &Call, path: &[&str], org: i64, data: &Value) -> Re
         return Err(err(404, "Team not found"));
     }
     if c.method == "DELETE" {
+        let key = key.unwrap_or(0);
         check_policy_references(db, org, "team", &[key], "This team is used by")?;
         let ids = db
             .prepare("SELECT id FROM oncall_schedules WHERE team_id=? AND organization_id=?")?
@@ -351,64 +628,46 @@ fn teams(db: &Connection, c: &Call, path: &[&str], org: i64, data: &Value) -> Re
         db.execute("DELETE FROM teams WHERE id=?", [key])?;
         return Ok(json!({"message":"Team deleted"}));
     }
-    let action = path.get(2).copied().unwrap_or("");
-    if action.is_empty() {
-        let name = text(data, "name").trim();
-        valid_name(db, "teams", org, key, name)?;
-        let desc = text(data, "description");
-        if key == 0 {
-            key=db.query_row("INSERT INTO teams(organization_id,name,description,created_at,updated_at) VALUES(?,?,?,?,?4) RETURNING id",params![org,name,desc,now()],|r|r.get(0))?
+    let data = body.get()?;
+    if let (Some(key), Some(action)) = (key, path.get(2)) {
+        return if *action == "members" {
+            let ids = integers(data, "userIds")?.unwrap_or_default();
+            team_members(db, org, &ids)?;
+            set_members(db, key, &ids)?;
+            Ok(json!({"message":"Members updated"}))
         } else {
-            db.execute(
-                "UPDATE teams SET name=?,description=?,updated_at=? WHERE id=?",
-                params![name, desc, now(), key],
-            )?;
-        }
+            let ids = uuids(data, "projectIds")?.unwrap_or_default();
+            team_projects(db, org, key, &ids)?;
+            set_projects(db, key, &ids)?;
+            Ok(json!({"message":"Projects updated"}))
+        };
     }
-    if c.method == "POST" || action == "members" {
-        db.execute("DELETE FROM team_members WHERE team_id=?", [key])?;
-        let ids = &data[if action == "members" {
-            "userIds"
-        } else {
-            "memberUserIds"
-        }];
-        let mut seen = std::collections::BTreeSet::new();
-        if !ids.is_null() && !ids.is_array() {
-            return Err(invalid());
-        }
-        for v in ids.as_array().into_iter().flatten() {
-            let uid = v.as_i64().ok_or_else(invalid)?;
-            member(db, org, uid, false).map_err(|_| validation("Unknown member"))?;
-            let pos = seen.len();
-            if seen.insert(uid) {
-                db.execute(
-                    "INSERT INTO team_members(team_id,user_id,position,created_at) VALUES(?,?,?,?)",
-                    params![key, uid, pos, now()],
-                )?;
-            }
-        }
-        if action == "members" {
-            return Ok(json!({"message":"Members updated"}));
-        }
+    let name = string(data, "name")?;
+    let desc = string(data, "description")?;
+    let members = integers(data, "memberUserIds")?;
+    let projects = uuids(data, "projectIds")?;
+    name_length(name, "team")?;
+    name_free(db, "teams", org, key, name, "A team")?;
+    if let Some(ids) = &members {
+        team_members(db, org, ids)?;
     }
-    if c.method == "POST" || action == "projects" {
-        db.execute("DELETE FROM project_teams WHERE team_id=?", [key])?;
-        if !data["projectIds"].is_null() && !data["projectIds"].is_array() {
-            return Err(invalid());
-        }
-        for v in data["projectIds"].as_array().into_iter().flatten() {
-            let pid = v.as_str().ok_or_else(invalid)?;
-            if !db
-                .prepare("SELECT 1 FROM projects WHERE id=? AND organization_id=?")?
-                .exists(params![pid, org])?
-            {
-                return Err(validation("Unknown project"));
-            }
-            db.execute("INSERT INTO project_teams(project_id,team_id,created_at) VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET team_id=excluded.team_id",params![pid,key,now()])?;
-        }
-        if action == "projects" {
-            return Ok(json!({"message":"Projects updated"}));
-        }
+    let key = if let Some(key) = key {
+        db.execute(
+            "UPDATE teams SET name=?,description=?,updated_at=? WHERE id=?",
+            params![name, desc, now(), key],
+        )?;
+        key
+    } else {
+        db.query_row("INSERT INTO teams(organization_id,name,description,created_at,updated_at) VALUES(?,?,?,?,?4) RETURNING id",params![org,name,desc,now()],|r|r.get(0))?
+    };
+    if let Some(ids) = &projects {
+        team_projects(db, org, key, ids)?;
+    }
+    if let Some(ids) = &members {
+        set_members(db, key, ids)?;
+    }
+    if let Some(ids) = &projects {
+        set_projects(db, key, ids)?;
     }
     let mut result = list_teams(db, org)?
         .into_iter()

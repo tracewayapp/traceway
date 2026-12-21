@@ -357,7 +357,7 @@ pub fn go_float_text(f: f64) -> String {
     let exp: i32 = exp.parse().unwrap_or(0);
     let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
     let sign = if f < 0. { "-" } else { "" };
-    if exp < -4 || exp >= 6 {
+    if !(-4..6).contains(&exp) {
         let rest = if digits.len() > 1 {
             format!(".{}", &digits[1..])
         } else {

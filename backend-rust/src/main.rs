@@ -1327,61 +1327,6 @@ async fn handle(
     res
 }
 
-/// What Go's net/http reads of a request head before it answers 431: MaxHeaderBytes (1 MB) and
-/// its 4 KB of bufio slop. The request target counts against it and has no limit of its own.
-const HEAD_LIMIT: usize = (1 << 20) + 4096;
-
-/// axum::serve with Go's limit on a request head, the peer address as ConnectInfo, and a graceful
-/// stop that lets every open connection finish its request.
-async fn listen_http(
-    listener: tokio::net::TcpListener,
-    router: Router,
-    mut stop: tokio::sync::watch::Receiver<bool>,
-) -> std::io::Result<()> {
-    let (open, closed) = tokio::sync::watch::channel(());
-    loop {
-        let (stream, peer) = tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
-                // Out of descriptors and the like: wait as axum::serve does, then keep accepting.
-                Err(_) => {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-            },
-            _ = stop.changed() => break,
-        };
-        let router = router.clone();
-        let service =
-            hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
-                req.extensions_mut().insert(ConnectInfo(peer));
-                let mut router = router.clone();
-                tower_service::Service::call(&mut router, req.map(axum::body::Body::new))
-            });
-        let mut stop = stop.clone();
-        let closed = closed.clone();
-        tokio::spawn(async move {
-            let connection = hyper::server::conn::http1::Builder::new()
-                .max_buf_size(HEAD_LIMIT)
-                .max_header_size(HEAD_LIMIT)
-                .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
-                .with_upgrades();
-            let mut connection = std::pin::pin!(connection);
-            tokio::select! {
-                _ = connection.as_mut() => {}
-                _ = stop.changed() => {
-                    connection.as_mut().graceful_shutdown();
-                    let _ = connection.await;
-                }
-            }
-            drop(closed);
-        });
-    }
-    drop(closed);
-    open.closed().await;
-    Ok(())
-}
-
 // Like Go's net.Listen(":port"): one dual-stack socket, IPv4-only where IPv6 is unavailable.
 fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
     use std::os::fd::FromRawFd;
@@ -1606,7 +1551,17 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
         }
     }
     for listener in listeners {
-        servers.spawn(listen_http(listener, router.clone(), stop.clone()));
+        let service = router
+            .clone()
+            .into_make_service_with_connect_info::<SocketAddr>();
+        let mut stop = stop.clone();
+        servers.spawn(async move {
+            axum::serve(listener, service)
+                .with_graceful_shutdown(async move {
+                    let _ = stop.changed().await;
+                })
+                .await
+        });
     }
     systemd::ready();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;

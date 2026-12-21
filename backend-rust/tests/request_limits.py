@@ -23,38 +23,6 @@ class Limits(unittest.TestCase):
             raw=r.read()
             return r.status,r.getheader('Retry-After'),raw
 
-    def test_head_limits(self):
-        """A request head of up to 1 MB and 4 KB is read, long request target included; a longer one
-        gets net/http's 431 text and the connection closes."""
-        import socket
-        def send(head):
-            with socket.create_connection(("127.0.0.1", self.c.conn.port), timeout=20) as s:
-                try:
-                    s.sendall(head)
-                except OSError:
-                    pass
-                data = b""
-                while not data.endswith((b"}", b"Too Large")):
-                    chunk = s.recv(65536)
-                    if not chunk:
-                        break
-                    data += chunk
-                status = data.split(b"\r\n")[0].decode()
-                return status, data.partition(b"\r\n\r\n")[2], b"onnection: close" in data.partition(b"\r\n\r\n")[0]
-        ok = "HTTP/1.1 200 OK"
-        big = "HTTP/1.1 431 Request Header Fields Too Large"
-        line = lambda target: b"GET /api/has-organizations" + target + b" HTTP/1.1\r\nHost: x\r\n"
-        for head, status in [(line(b"") + b"X-Big: " + b"a" * 1_040_000 + b"\r\n\r\n", ok),
-                             (line(b"?x=" + b"a" * 1_040_000) + b"\r\n", ok),
-                             (line(b"?x=" + b"a" * 70_000) + b"\r\n", ok),
-                             (line(b"") + b"X-Big: " + b"a" * 1_100_000 + b"\r\n\r\n", big),
-                             (line(b"?x=" + b"a" * 1_100_000) + b"\r\n", big)]:
-            got, body, closed = send(head)
-            self.assertEqual(got, status, len(head))
-            if status == big:
-                self.assertEqual(body, b"431 Request Header Fields Too Large")
-                self.assertTrue(closed)
-
     def test_unread_body(self):
         """An answer sent before the body is read keeps the connection open, up to 256 KB left unread."""
         with closing(HTTPConnection("127.0.0.1",self.c.conn.port,timeout=10)) as conn:

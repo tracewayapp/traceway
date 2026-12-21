@@ -41,6 +41,13 @@ pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Ve
             continue;
         }
         if data.len() > max - buffer.len() {
+            if matches!(path, "metrics/query" | "metrics/exemplars") {
+                // Go decodes these as the body streams in: a syntax error before the limit wins.
+                buffer.extend_from_slice(&data[..max - buffer.len()]);
+                if gobind::syntax(&buffer).is_some_and(|e| e != "unexpected EOF") {
+                    return Err(invalid());
+                }
+            }
             return Err(
                 if ingest && path.starts_with("otel/v1") && path != "otel/v1/opamp" {
                     err(413, "request body exceeds the size limit")

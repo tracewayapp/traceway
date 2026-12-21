@@ -293,6 +293,20 @@ fn timeline(db: &Connection, key: i64) -> Result<Vec<Value>> {
         .query_map([key], update)?
         .collect::<rusqlite::Result<_>>()?)
 }
+use gobind::Go::Text;
+const MANUAL: gobind::Fields = &[
+    ("title", Text),
+    ("startedAt", Text),
+    ("resolvedAt", Text),
+    ("message", Text),
+];
+const EDIT: gobind::Fields = &[("title", Text), ("startedAt", Text), ("resolvedAt", Text)];
+const UPDATE: gobind::Fields = &[("status", Text), ("message", Text)];
+/// The body once Go's binder accepts it into its request struct, as read before any lookup.
+fn bound(body: &[u8], name: &str, fields: gobind::Fields) -> Result {
+    gobind::bind(body, name, fields).map_err(|_| invalid())?;
+    parse(body)
+}
 fn post(db: &Connection, key: i64, user: i64, req: &Value, status: &str, t: &str) -> Result {
     if !matches!(
         status,
@@ -440,7 +454,7 @@ fn manage(
                 _ => None,
             };
             let opened: Value = match (m, rest) {
-                ("POST", ["incidents"]) => parse(&c.body)?,
+                ("POST", ["incidents"]) => bound(&c.body, "manualIncidentRequest", MANUAL)?,
                 _ => Value::Null,
             };
             #[cfg(feature = "pgch")]
@@ -483,7 +497,8 @@ fn manage(
         }
         (m, ["incidents", key, rest @ ..]) => {
             let req: Value = match (m, rest) {
-                ("PUT", []) | ("POST", ["updates"]) => parse(&c.body)?,
+                ("PUT", []) => bound(&c.body, "editIncidentRequest", EDIT)?,
+                ("POST", ["updates"]) => bound(&c.body, "postIncidentUpdateRequest", UPDATE)?,
                 _ => Value::Null,
             };
             let update = match (m, rest) {

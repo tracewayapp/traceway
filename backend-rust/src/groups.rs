@@ -18,6 +18,34 @@ impl Page {
             .filter(|n| *n <= i64::MAX as usize)
             .ok_or_else(invalid)
     }
+    /// Go's paginationFromQuery: strconv.Atoi, which clamps a number past the int range, read
+    /// with defaults, and an offset in a wrapping int that the store reads as 0 when negative.
+    pub fn from_query(query: &Query) -> Self {
+        let param = |key: &str, default: i64| {
+            let raw = get(query, key);
+            let digits = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+            let n = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                let clamped = if raw.starts_with('-') {
+                    i64::MIN
+                } else {
+                    i64::MAX
+                };
+                raw.parse::<i64>().unwrap_or(clamped)
+            } else {
+                0
+            };
+            if n < 1 { default } else { n }
+        };
+        Page {
+            page: param("page", 1) as usize,
+            page_size: param("pageSize", 25).min(100) as usize,
+        }
+    }
+    pub fn go_offset(&self) -> usize {
+        (self.page as i64 - 1)
+            .wrapping_mul(self.page_size as i64)
+            .max(0) as usize
+    }
     pub fn response(&self, count: usize) -> Value {
         json!({"page":self.page,"pageSize":self.page_size,"total":count,"totalPages":count.div_ceil(self.page_size)})
     }
@@ -336,4 +364,28 @@ pub fn grouped(app: &App, task: bool, body: &[u8], id: &str) -> Result {
         .collect::<Vec<_>>();
     let items = if null { Value::Null } else { json!(items) };
     Ok(json!({"data":items,"pagination":q.pagination.response(count)}))
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn query_pages_read_like_gos_atoi() {
+        let page = |q: &[(&str, &str)]| {
+            let query: Query = q
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let p = Page::from_query(&query);
+            (p.page, p.page_size, p.go_offset())
+        };
+        assert_eq!(page(&[]), (1, 25, 0));
+        assert_eq!(page(&[("page", "x"), ("pageSize", "-3")]), (1, 25, 0));
+        assert_eq!(page(&[("page", "+3"), ("pageSize", "500")]), (3, 100, 200));
+        assert_eq!(
+            page(&[("page", "9223372036854775808")]).0,
+            i64::MAX as usize
+        );
+    }
 }

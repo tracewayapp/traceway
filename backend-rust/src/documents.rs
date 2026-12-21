@@ -39,6 +39,19 @@ struct Edit {
     incident_id: Option<i64>,
     expected_updated_at: Option<DateTime<Utc>>,
 }
+/// The body once Go's binder accepts it into postMortemRequest, whose times it reads strictly.
+fn edit(body: &[u8]) -> Result<Edit> {
+    use gobind::Go::{Int, Text, Texts, Time};
+    let fields = &[
+        ("title", Text),
+        ("contentMd", Text),
+        ("tags", Texts),
+        ("incidentId", Int),
+        ("expectedUpdatedAt", Time),
+    ];
+    gobind::bind(body, "postMortemRequest", fields).map_err(|_| invalid())?;
+    parse(body)
+}
 fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]) -> Result {
     let method = c.method.as_str();
     if method != "GET" && p.readonly {
@@ -54,7 +67,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         })
         .transpose()?;
     let sent: Option<Edit> = match (method, parts) {
-        ("PUT", [_]) => Some(parse(&c.body)?),
+        ("PUT", [_]) => Some(edit(&c.body)?),
         _ => None,
     };
     if method == "PUT"
@@ -79,17 +92,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         })?.collect::<rusqlite::Result<_>>()?)
     };
     if method == "GET" && id.is_none() {
-        let param = |name, default| {
-            get(&c.query, name)
-                .parse::<usize>()
-                .ok()
-                .filter(|v| *v > 0)
-                .unwrap_or(default)
-        };
-        let page = groups::Page {
-            page: param("page", 1),
-            page_size: param("pageSize", 25).min(100),
-        };
+        let page = groups::Page::from_query(&c.query);
         let search = get(&c.query, "search").trim().to_lowercase();
         let tags = c
             .tags
@@ -111,7 +114,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         let pagination = page.response(rows.len());
         let data = rows
             .into_iter()
-            .skip(page.offset()?)
+            .skip(page.go_offset())
             .take(page.page_size)
             .map(|mut row| {
                 row.as_object_mut().unwrap().remove("contentMd");
@@ -147,7 +150,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     }
     let edit: Edit = match sent {
         Some(e) => e,
-        None => parse(&c.body)?,
+        None => edit(&c.body)?,
     };
     if id.is_some()
         && let Some(expected) = edit.expected_updated_at

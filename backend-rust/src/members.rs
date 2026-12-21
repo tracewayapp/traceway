@@ -18,17 +18,7 @@ fn members(db: &Connection, org: i64) -> Result {
         })))?.collect::<rusqlite::Result<Vec<_>>>()?))
 }
 fn activity(db: &Connection, org: i64, c: &Call) -> Result {
-    let param = |key: &str, default: usize| {
-        get(&c.query, key)
-            .parse()
-            .ok()
-            .filter(|n: &usize| *n > 0)
-            .unwrap_or(default)
-    };
-    let page = groups::Page {
-        page: param("page", 1),
-        page_size: param("pageSize", 25).min(100),
-    };
+    let page = groups::Page::from_query(&c.query);
     let total = db.query_row(
         "SELECT COUNT(*) FROM agent_write_events WHERE organization_id=?",
         [org],
@@ -42,7 +32,7 @@ fn activity(db: &Connection, org: i64, c: &Call) -> Result {
         LEFT JOIN personal_access_tokens t ON t.id=e.credential_ref AND e.credential_kind='pat'
         LEFT JOIN oauth_clients c ON c.id=e.credential_ref AND e.credential_kind='oauth'
         WHERE e.organization_id=? ORDER BY e.created_at DESC LIMIT ? OFFSET ?")?
-        .query_map(params![org,page.page_size,page.offset()?],|r|{
+        .query_map(params![org,page.page_size,page.go_offset() as i64],|r|{
             let text=|key:&str|r.get::<_,String>(key);
             Ok(json!({
                 "id":text("id")?,"organizationId":org,"projectId":text("project_id")?,

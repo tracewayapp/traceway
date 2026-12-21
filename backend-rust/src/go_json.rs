@@ -286,15 +286,14 @@ impl<'de> de::Deserializer<'de> for Go {
         };
         let mut found: Vec<(String, Value)> = Vec::with_capacity(map.len());
         for (key, value) in map {
-            let key = match fields.iter().find(|f| **f == key) {
-                Some(_) => key,
-                None => fields
-                    .iter()
-                    .find(|f| f.eq_ignore_ascii_case(&key))
-                    .map_or(key, |f| f.to_string()),
-            };
+            let field = fields
+                .iter()
+                .find(|f| **f == key)
+                .or_else(|| fields.iter().find(|f| f.eq_ignore_ascii_case(&key)));
+            let key = field.map_or(key, |f| f.to_string());
             found.retain(|(k, _)| *k != key);
-            if !value.is_null() {
+            // An unknown member stays, null or not, for a struct that refuses unknown fields.
+            if !value.is_null() || field.is_none() {
                 found.push((key, value));
             }
         }
@@ -368,6 +367,14 @@ mod tests {
             super::from_value::<Value>(json!({"a": null})).unwrap(),
             json!({"a": null})
         );
+        #[derive(serde::Deserialize, Debug)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct Strict {
+            a: Option<i64>,
+        }
+        assert!(super::from_value::<Strict>(json!({"A": null})).is_ok());
+        assert!(super::from_value::<Strict>(json!({"b": null})).is_err());
     }
 
     #[test]

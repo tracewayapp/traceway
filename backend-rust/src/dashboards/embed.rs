@@ -91,7 +91,7 @@ fn options(body: &[u8]) -> Result<Options> {
         None
     } else {
         Some(
-            serde_json::from_value::<Options>(first)
+            crate::go_json::from_value::<Options>(first)
                 .map_err(|_| err(400, "Invalid embed options"))?,
         )
     };
@@ -114,7 +114,11 @@ pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
         _ => return Err(validation("theme must be light or dark")),
     };
     if c.body.len() > 2048 {
-        return Err(err(413, "Request body too large"));
+        // Go's decoder reads the 2 KB it may: a syntax error inside them is its answer.
+        return Err(match gobind::syntax(&c.body[..2048]) {
+            Some(e) if e != "unexpected EOF" => err(400, "Invalid embed options"),
+            _ => err(413, "Request body too large"),
+        });
     }
     let opts = options(&c.body)?;
     let now = Utc::now();

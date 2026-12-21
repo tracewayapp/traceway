@@ -772,7 +772,7 @@ fn range(input: &Value, history: bool) -> Result<(String, String)> {
     let bound = |key: &str, fallback: DateTime<Utc>| match input.get(key) {
         None | Some(Value::Null) => Ok(stamp(fallback)),
         Some(Value::String(s)) if s.is_empty() => Ok(stamp(fallback)),
-        Some(Value::String(s)) => date(s).map(stamp).map_err(|_| {
+        Some(Value::String(s)) => gobind::time(s).map(stamp).map_err(|_| {
             err(
                 400,
                 &format!("Invalid {key}{}", if history { " format" } else { "" }),
@@ -792,6 +792,24 @@ fn range(input: &Value, history: bool) -> Result<(String, String)> {
 }
 
 fn aggregates(app: &App, c: &Call, project: &str, id: i64) -> Result {
+    use gobind::Go::{Int, Text};
+    let bound = match id {
+        0 => gobind::bind(
+            &c.body,
+            "checkOverviewRequest",
+            &[("fromDate", Text), ("toDate", Text)],
+        ),
+        _ => gobind::bind(
+            &c.body,
+            "checkSeriesRequest",
+            &[
+                ("fromDate", Text),
+                ("toDate", Text),
+                ("intervalMinutes", Int),
+            ],
+        ),
+    };
+    bound.map_err(|_| invalid())?;
     let input: Value = parse(&c.body)?;
     aggregate_range(app, &input, project, id)
 }

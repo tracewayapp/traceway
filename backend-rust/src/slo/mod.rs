@@ -300,6 +300,32 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
             .ok_or_else(|| err(400, "Invalid SLO id"))?
     };
     let req: Value = if matches!(method, "POST" | "PUT") {
+        use gobind::Go::{Flag, Float, Int, Text};
+        let (name, fields): (&str, gobind::Fields) = if c.path.ends_with("/series") {
+            let fields = &[
+                ("fromDate", Text),
+                ("toDate", Text),
+                ("intervalMinutes", Int),
+            ];
+            ("sloSeriesRequest", fields)
+        } else if part == "preview" {
+            (
+                "sloPreviewRequest",
+                &[("sliKind", Text), ("bucketMinutes", Int)],
+            )
+        } else {
+            let fields = &[
+                ("name", Text),
+                ("description", Text),
+                ("sliKind", Text),
+                ("targetPercent", Float),
+                ("windowDays", Int),
+                ("bucketMinutes", Int),
+                ("enabled", Flag),
+            ];
+            ("sloRequest", fields)
+        };
+        gobind::bind(&c.body, name, fields).map_err(|_| invalid())?;
         parse(&c.body)?
     } else {
         Value::Null

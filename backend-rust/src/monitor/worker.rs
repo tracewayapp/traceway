@@ -166,19 +166,20 @@ fn schedule(app: &App) -> Result<bool> {
             missed.push(item);
         }
     }
-    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let due=tx.prepare("SELECT * FROM synthetic_checks WHERE enabled=true AND next_run_at<=? AND check_type IN ('http','tcp','browser') AND NOT EXISTS(SELECT 1 FROM check_runs WHERE check_id=synthetic_checks.id) ORDER BY next_run_at LIMIT 500")?.query_map([stamp(at)],|r|row(r,CHECKS))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for check in due {
-        if check["checkType"] == "browser" && !runner::active() {
-            continue;
-        }
         let id = number(&check, "id");
-        enqueue(
-            &tx,
-            text(&check, "projectId"),
-            id,
-            text(&check, "checkType"),
-        )?;
-        enqueued += 1;
+        // With browser checks off nothing could claim the run. The check only moves on, so it neither
+        // fills the batch nor falls due all at once when they come back.
+        if check["checkType"] != "browser" || runner::active() {
+            enqueue(
+                &tx,
+                text(&check, "projectId"),
+                id,
+                text(&check, "checkType"),
+            )?;
+            enqueued += 1;
+        }
         tx.execute(
             "UPDATE synthetic_checks SET next_run_at=? WHERE id=?",
             params![
@@ -198,7 +199,13 @@ fn schedule(app: &App) -> Result<bool> {
         .fetch_add(missed.len() as u64, std::sync::atomic::Ordering::Relaxed);
     let busy = enqueued > 0 || !missed.is_empty();
     for (run, id, project, kind, scheduled) in missed {
-        app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"])?;
+        let stored = app.store()?.execute("INSERT INTO check_results(run_id,check_id,project_id,check_type,recorded_at,executed_at,status) VALUES(?,?,?,?,?,?,?)",telemetry::params![run,id,project,kind,scheduled,stamp(at),"missed"]);
+        if let Err(e) = stored {
+            monitoring::capture_error(
+                &format!("failed to record a missed synthetic run (check={id})"),
+                &e.to_string(),
+            );
+        }
     }
     Ok(busy)
 }
@@ -223,6 +230,37 @@ fn expiry(days: i64, minimum: i64, tcp: bool) -> Option<String> {
     } else {
         format!("TLS certificate expires in {days} days (minimum {minimum})")
     })
+}
+
+/// A socket held to one deadline, however slowly the other side answers (net.Conn.SetDeadline).
+#[derive(Debug)]
+struct Timed(TcpStream, Instant);
+impl Timed {
+    fn left(&self) -> std::io::Result<Duration> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "i/o timeout",
+            ));
+        }
+        Ok(left)
+    }
+}
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.set_read_timeout(Some(self.left()?))?;
+        self.0.read(buf)
+    }
+}
+impl Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.set_write_timeout(Some(self.left()?))?;
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
 }
 
 fn exchange(
@@ -476,11 +514,8 @@ fn tcp(
             TcpStream::connect_timeout(&addr, timeout.saturating_sub(start.elapsed())).ok()
         })
         .ok_or("connection failed")?;
-    sock.set_read_timeout(Some(timeout))
-        .map_err(|e| e.to_string())?;
-    sock.set_write_timeout(Some(timeout))
-        .map_err(|e| e.to_string())?;
     let deadline = start + timeout;
+    let sock = Timed(sock, deadline);
     if cfg["useTls"] == true {
         let tls = SslConnector::builder(SslMethod::tls_client())
             .map_err(|e| e.to_string())?

@@ -5,7 +5,7 @@ fn grouped(app: &App, p: &str, s: details::Search) -> Result {
     let (a, b) = s.times()?;
     let step = ((b - a).num_seconds() / 16).max(1);
     let mut groups = BTreeMap::new();
-    let db = app.store()?;
+    let db = app.view(None)?;
     let time = telemetry::epoch("recorded_at");
     let mut stmt=db.prepare(&format!("SELECT service_name,profile_type,unit,is_gauge,sample_count,total_value,{time} FROM profiles WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at"))?;
     let mut rows = stmt.query(telemetry::params![p, stamp(a), stamp(b)])?;
@@ -249,7 +249,7 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     let mut stacks = Stacks::new();
     let mut latest = String::new();
-    let db = app.store()?;
+    let db = app.view(None)?;
     let graph = matches!(op, "top" | "flamegraph" | "pprof");
     let frame = if graph { "st.stack" } else { "'[]'" };
     let join = if !graph {

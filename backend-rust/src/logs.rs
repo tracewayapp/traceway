@@ -249,7 +249,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         }
         args.push(search);
     }
-    let db = app.store()?;
+    let db = app.view(chart.then(|| Instant::now() + charts::LIMIT))?;
     if chart {
         let source = format!("log_records WHERE {sql}");
         let _failing = monitoring::error_context("error charting log attribute");

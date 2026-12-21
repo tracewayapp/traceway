@@ -58,6 +58,11 @@ projects: [{name: Shop, token: aaaaaaabbbbbbbbb}]
             with self.assertRaises(RuntimeError):
                 with self.run_server(BOOTSTRAP_FILE=str(self.config)):
                     self.fail('accepted invalid bootstrap')
+        self.config.write_text(config.replace('owner','admin').replace('test-1234','pw').replace('Shop}','Shop, timezone: Moon}'))
+        with self.assertRaises(RuntimeError) as failed, self.run_server(BOOTSTRAP_FILE=str(self.config)):
+            pass
+        for part in ('organization.timezone','owner','users[0]'):
+            self.assertIn(part,str(failed.exception))
         with self.run_server() as c:
             c.register()
 

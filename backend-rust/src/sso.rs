@@ -123,21 +123,24 @@ pub fn list(app: &App) -> Value {
 }
 
 impl Provider {
-    fn callback(&self, app: &App) -> String {
-        format!(
-            "{}/api/auth/callback/{}",
-            app.url.trim_end_matches('/'),
-            self.name
-        )
+    fn callback(&self, c: &Call) -> String {
+        format!("{}/api/auth/callback/{}", c.base, self.name)
     }
     fn claims(&self, http: &Client, token: &str) -> anyhow::Result<Value> {
         use jsonwebtoken::{
             Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet,
         };
         let header = decode_header(token)?;
+        let mut valid = Validation::new(header.alg);
         let key = match header.alg {
             Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512 => {
                 DecodingKey::from_secret(self.secret.as_bytes())
+            }
+            // Endpoints configured by hand name no key set. The token came straight from the token
+            // endpoint, and Go checks its issuer, audience and expiry only.
+            _ if self.keys.is_empty() => {
+                valid.insecure_disable_signature_validation();
+                DecodingKey::from_secret(&[])
             }
             _ => {
                 let keys: JwkSet = http.get(&self.keys).send()?.error_for_status()?.json()?;
@@ -149,15 +152,14 @@ impl Provider {
                 DecodingKey::from_jwk(key)?
             }
         };
-        let mut valid = Validation::new(header.alg);
         valid.set_issuer(&[&self.issuer]);
         valid.set_audience(&[&self.id]);
         valid.set_required_spec_claims(&["iss", "aud", "exp", "sub"]);
         Ok(decode::<Value>(token, &key, &valid)?.claims)
     }
-    fn exchange(&self, app: &App, code: &str) -> anyhow::Result<Value> {
+    fn exchange(&self, c: &Call, code: &str) -> anyhow::Result<Value> {
         let http = client()?;
-        let redirect = self.callback(app);
+        let redirect = self.callback(c);
         let mut params = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -243,11 +245,8 @@ fn query_escape(s: &str) -> String {
         })
         .collect()
 }
-fn failed(app: &App, reason: &str) -> Response {
-    redirect(format!(
-        "{}/login?error={reason}",
-        app.url.trim_end_matches('/')
-    ))
+fn failed(c: &Call, reason: &str) -> Response {
+    redirect(format!("{}/login?error={reason}", c.base))
 }
 fn binding(provider: &str, state: &str, cookie: &str) -> String {
     auth::hash(&format!("{provider}\n{state}\n{cookie}"))
@@ -255,7 +254,7 @@ fn binding(provider: &str, state: &str, cookie: &str) -> String {
 pub fn browser(app: &App, c: &Call) -> Result<Response> {
     let start = c.path.starts_with("auth/start/");
     let name = c.path.rsplit('/').next().unwrap();
-    let fail = || Ok(failed(app, "oauth_failed"));
+    let fail = || Ok(failed(c, "oauth_failed"));
     let Some(provider) = app.providers.iter().find(|p| p.name == name) else {
         return if start {
             Err(err(400, "Unknown OAuth provider"))
@@ -271,7 +270,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
                 .collect::<Vec<_>>(),
         );
         let cookie = auth::opaque("");
-        let callback = provider.callback(app);
+        let callback = provider.callback(c);
         let mut params = [
             ("client_id", provider.id.as_str()),
             ("redirect_uri", &callback),
@@ -304,7 +303,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
                 stamp(Utc::now() + chrono::Duration::minutes(10))
             ],
         )?;
-        let secure = if app.url.starts_with("https://") {
+        let secure = if c.base.starts_with("https://") {
             "; Secure"
         } else {
             ""
@@ -330,12 +329,12 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
     {
         return fail();
     }
-    let Ok(info) = provider.exchange(app, code) else {
+    let Ok(info) = provider.exchange(c, code) else {
         return fail();
     };
     let email = field(&info, "email");
     if email.is_empty() {
-        return Ok(failed(app, "oauth_no_email"));
+        return Ok(failed(c, "oauth_no_email"));
     }
     let sub = match &info[if name == "oidc" { "sub" } else { "id" }] {
         Value::String(s) if !s.is_empty() => s.clone(),
@@ -377,7 +376,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
         )?;
         id
     } else {
-        if !auto&&tx.prepare("SELECT 1 FROM organizations")?.exists([])?&&(!verified||!tx.prepare("SELECT 1 FROM invitations WHERE lower(email)=lower(?) AND status='pending' AND expires_at>?")?.exists(params![email,now()])?){return Ok(failed(app,"invite_required"))}
+        if !auto&&tx.prepare("SELECT 1 FROM organizations")?.exists([])?&&(!verified||!tx.prepare("SELECT 1 FROM invitations WHERE lower(email)=lower(?) AND status='pending' AND expires_at>?")?.exists(params![email,now()])?){return Ok(failed(c,"invite_required"))}
         let display = ["name", "nickname", "login"]
             .into_iter()
             .map(|k| field(&info, k))
@@ -410,7 +409,7 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
     tx.commit()?;
     Ok(redirect(format!(
         "{}/auth/callback#token={}&needsSetup={needs}",
-        app.url.trim_end_matches('/'),
+        c.base,
         field(&token, "access_token")
     )))
 }
@@ -489,7 +488,7 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
         if !project.is_empty() {
             account::insert_project(&tx, id, project, framework, user, 400)?;
         }
-        result = account::bundle(&tx, user, &app.url)?;
+        result = account::bundle(&tx, user, &c.base)?;
         let token = auth::issue(app, &tx, user, field(&result["user"], "email"), "", "", "")?;
         result["token"] = token["access_token"].clone();
         result["project"] = result["projects"][0].clone();

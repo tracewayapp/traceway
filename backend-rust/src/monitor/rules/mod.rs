@@ -252,11 +252,7 @@ impl Rule {
         )
     }
     fn url_base(&self) -> String {
-        env::var("APP_BASE_URL")
-            .unwrap_or_default()
-            .trim()
-            .trim_end_matches('/')
-            .to_owned()
+        origin::configured()
     }
     fn per_series(&self) -> bool {
         self.kind.starts_with("ai_")

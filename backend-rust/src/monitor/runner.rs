@@ -176,10 +176,12 @@ struct Report {
     screenshot_base64: String,
     output_tail: String,
 }
-fn save(key: String, bytes: &[u8]) {
-    if let Err(e) = storage::write(key, bytes) {
-        monitoring::capture(format!("failed to store runner artifact: {e}"));
-    }
+fn save(key: &str, bytes: &[u8]) -> bool {
+    storage::write(key, bytes)
+        .inspect_err(|e| {
+            monitoring::capture(format!("failed to store runner artifact: {e}"));
+        })
+        .is_ok()
 }
 pub fn artifact(project: &str, c: &Call) -> Result<Response> {
     let key = get(&c.query, "key");
@@ -242,6 +244,18 @@ fn finish_browser(app: &App, name: &str, owner: &str, run: i64, result: Report) 
     } else {
         String::new()
     };
+    // A runner's result carries a link only to what was stored, as in Go. The embedded browser's files
+    // follow its result, so a lost claim leaves none behind.
+    let tail = &tail[tail.len().saturating_sub(16384)..];
+    let remote = owner.starts_with("runner:");
+    let mut keys = [(screenshot_key, &screenshot[..]), (output_key, tail)];
+    if remote {
+        for (key, bytes) in &mut keys {
+            if !key.is_empty() && !save(key, bytes) {
+                key.clear();
+            }
+        }
+    }
     let won = worker::finish(
         app,
         worker::Outcome {
@@ -256,16 +270,13 @@ fn finish_browser(app: &App, name: &str, owner: &str, run: i64, result: Report) 
             ok: !down,
             error: &result.error_message,
             executor: name,
-            screenshot: &screenshot_key,
-            output: &output_key,
+            screenshot: &keys[0].0,
+            output: &keys[1].0,
         },
     )?;
-    if won {
-        if !screenshot_key.is_empty() {
-            save(screenshot_key, &screenshot);
-        }
-        if !output_key.is_empty() {
-            save(output_key, &tail[tail.len().saturating_sub(16384)..]);
+    if won && !remote {
+        for (key, bytes) in keys.iter().filter(|(key, _)| !key.is_empty()) {
+            save(key, bytes);
         }
     }
     Ok(won)

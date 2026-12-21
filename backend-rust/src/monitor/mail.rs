@@ -101,7 +101,7 @@ pub fn send(cfg: &Value, msg: &Value) -> anyhow::Result<()> {
         "INFO" => (format!("[INFO] {title}"), "#0969da"),
         _ => (title.into(), ""),
     };
-    let base = setting("APP_BASE_URL").trim_end_matches('/').to_owned();
+    let base = origin::public();
     let mut url = text(msg, "URL").to_owned();
     if url.starts_with('/') {
         url.insert_str(0, &base)
@@ -290,7 +290,7 @@ pub fn preview(c: &Call) -> Result<Response> {
         } else {
             format!("https://traceway.example.com{path}")
         };
-        let base = env::var("APP_BASE_URL").unwrap_or_default();
+        let base = origin::public();
         let html=engine.render_str(&template(name),json!({"Title":title,"Badge":badge,"BadgeColor":color,"LogoURL":format!("{base}/traceway-mark.png"),"URL":url,"Data":data,"Footer":footer})).map_err(internal)?;
         return Ok(axum::response::Html(html).into_response());
     }

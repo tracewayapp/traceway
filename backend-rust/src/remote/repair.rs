@@ -254,7 +254,8 @@ impl Pass<'_> {
         )? {
             let disk: String = row.get(0)?;
             let largest: i64 = row.get(1)?;
-            let free: i64 = row.get(2)?;
+            // Object storage reports free space beyond i64, which arrives as a float.
+            let free = row.get::<_, i64>(2).or_else(|_| row.get::<_, f64>(2).map(|f| f as i64))?;
             let needed = largest.saturating_mul(SPACE_FACTOR);
             if free < needed {
                 return Ok(Some(format!(

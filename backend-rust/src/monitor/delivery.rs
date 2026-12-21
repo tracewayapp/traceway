@@ -34,8 +34,9 @@ pub(super) fn webhook(config: &Value, msg: &Value) -> std::result::Result<(), St
         "ruleName":msg["RuleName"],"ruleType":msg["RuleType"],"url":msg["URL"],
         "timestamp":Utc::now().to_rfc3339_opts(SecondsFormat::Secs,true)});
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    // Go's client gives the redirects and the request 30 seconds together.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let client = egress::builder()
-        .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
@@ -52,6 +53,7 @@ pub(super) fn webhook(config: &Value, msg: &Value) -> std::result::Result<(), St
     for redirects in 0.. {
         let mut request = client
             .request(method.clone(), &target)
+            .timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .header("Content-Type", "application/json");
         let url = url::Url::parse(&target).ok();
         let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or_default();

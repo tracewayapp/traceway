@@ -18,10 +18,28 @@ pub fn open(path: &str) -> anyhow::Result<Connection> {
 }
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub fn open_store(path: &str) -> anyhow::Result<Connection> {
-    super::connect(
-        &format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(path)),
-        true,
-    )
+    super::connect(&file(path), true)
+}
+/// Opens further connections of the database for reads.
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+pub fn reader(
+    _: &Connection,
+    path: &str,
+) -> anyhow::Result<impl Fn() -> anyhow::Result<Connection> + Send + Sync + 'static> {
+    let file = file(path);
+    Ok(move || {
+        super::monitoring::sql::before_open();
+        let db = Connection::open(&file)?;
+        super::telemetry_settings(&db)?;
+        // What must not wait for a writer must not be one.
+        db.execute_batch("PRAGMA query_only=ON")?;
+        super::monitoring::sql::hook(&db, true);
+        Ok(db)
+    })
+}
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+fn file(path: &str) -> String {
+    format!("{}_telemetry.db", path.strip_suffix(".db").unwrap_or(path))
 }
 #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
 pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
@@ -55,6 +73,15 @@ pub fn open_store(path: &str) -> anyhow::Result<Connection> {
     }
     super::monitoring::log(&format!("DuckDB telemetry database opened at {file}"));
     Ok(db)
+}
+/// Opens further connections of the database for reads.
+#[cfg(feature = "duckdb")]
+pub fn reader(
+    db: &Connection,
+    _: &str,
+) -> anyhow::Result<impl Fn() -> anyhow::Result<Connection> + Send + Sync + 'static> {
+    let db = std::sync::Mutex::new(db.try_clone()?);
+    Ok(move || Ok(super::unwind::connection(&db).try_clone()?))
 }
 #[cfg(feature = "duckdb")]
 pub fn migrate(db: &mut Connection) -> anyhow::Result<()> {
@@ -92,7 +119,8 @@ pub fn like_pattern(text: &str) -> String {
 
 pub fn json_string(column: &str) -> String {
     if cfg!(feature = "pgch") {
-        return format!("arrayElementOrNull({column}, JSONExtractString(substring(?, 3)))");
+        // No such function: the ClickHouse client writes the lookup out (`remote::clickhouse::bind`).
+        return format!("mapValueOrNull({column},?)");
     }
     let function = if cfg!(feature = "duckdb") {
         "json_extract_string"

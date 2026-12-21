@@ -24,12 +24,12 @@ fn pkce(value: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._~-".contains(&c))
 }
-fn target(app: &App, resource: &str) -> Result<()> {
+fn target(c: &Call, resource: &str) -> Result<()> {
     if resource.is_empty() {
         return Ok(());
     }
     let bad = || err(400, "invalid_target");
-    let issuer = Url::parse(&app.url).map_err(|_| bad())?;
+    let issuer = Url::parse(&c.base).map_err(|_| bad())?;
     if resource.len() > 2048 || Url::parse(resource).map_err(|_| bad())?.origin() != issuer.origin()
     {
         return Err(bad());
@@ -194,7 +194,7 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
         if get(&req, "code_challenge_method") != "S256" || !pkce(challenge) || state.len() > 2048 {
             return Err(err(400, "invalid_request"));
         }
-        target(app, get(&req, "resource"))?;
+        target(c, get(&req, "resource"))?;
         let scope = if get(&req, "scope")
             .split_whitespace()
             .any(|s| s == "traceway:write")
@@ -221,8 +221,8 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
     Ok(json!({"redirectTo":format!("{raw}{sep}{}",pairs.finish())}))
 }
 
-pub fn redeem(app: &App, req: &Query) -> Result {
-    target(app, get(req, "resource"))?;
+pub fn redeem(app: &App, c: &Call, req: &Query) -> Result {
+    target(c, get(req, "resource"))?;
     let bad = || err(400, "invalid_grant");
     if ["code", "client_id", "code_verifier", "redirect_uri"]
         .iter()

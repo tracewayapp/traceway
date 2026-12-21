@@ -35,7 +35,7 @@ pub fn start(app: &App, c: &Call) -> Result {
     tx.execute("INSERT INTO device_authorizations(device_code_hash,user_code,client_id,expires_at,created_at)
         VALUES(?,?,?,?,?)",params![auth::hash(&token),code,client.id,stamp(t+chrono::Duration::minutes(10)),stamp(t)])?;
     tx.commit()?;
-    let uri = format!("{}/device", app.url.trim_end_matches('/'));
+    let uri = format!("{}/device", c.base);
     Ok(
         json!({"device_code":token,"user_code":code,"verification_uri":uri,
         "verification_uri_complete":format!("{uri}?user_code={code}"),"expires_in":600,"interval":5}),

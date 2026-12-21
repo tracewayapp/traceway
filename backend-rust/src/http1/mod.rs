@@ -12,6 +12,7 @@ use axum::{
     http::{self, HeaderMap, HeaderName, HeaderValue},
     response::Response,
 };
+use std::os::fd::AsRawFd;
 use std::{
     future::poll_fn,
     io,
@@ -162,6 +163,54 @@ struct Rd {
 struct Conn {
     rd: Mutex<Rd>,
     wr: Mutex<OwnedWriteHalf>,
+}
+
+/// The connection a request came in on, for work that runs on another thread.
+#[derive(Clone)]
+pub struct Client(Arc<Conn>);
+impl Client {
+    /// Whether the other side hung up, which nothing reads while a request is being answered. Like
+    /// Go's background read, which cancels the request then.
+    pub fn gone(&self) -> bool {
+        let rd = self.0.rd.guard();
+        let mut byte = 0u8;
+        // SAFETY: the socket is open as long as `rd` is, and one byte of a live variable is written.
+        let n = unsafe {
+            libc::recv(
+                rd.io.as_ref().as_raw_fd(),
+                (&raw mut byte).cast(),
+                1,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        n == 0
+            || (n < 0
+                && !matches!(
+                    std::io::Error::last_os_error().kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ))
+    }
+}
+thread_local! {
+    static SERVING: std::cell::RefCell<Option<Client>> = const { std::cell::RefCell::new(None) };
+}
+/// The client this thread or task is answering.
+pub fn client() -> Option<Client> {
+    CURRENT
+        .try_with(|conn| Client(conn.clone()))
+        .ok()
+        .or_else(|| SERVING.with_borrow(Clone::clone))
+}
+/// Runs `f` for a client, on a thread that is not its connection's.
+pub fn serving<T>(client: Option<Client>, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Client>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SERVING.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(SERVING.replace(client));
+    f()
 }
 
 enum ReadErr {

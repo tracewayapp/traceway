@@ -717,7 +717,7 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
     } else {
         like_patterns(text(&input, "search"))
     };
-    let db = app.store()?;
+    let db = app.view(None)?;
     let (table, time) = if id > 0 {
         ("check_results", "recorded_at")
     } else {
@@ -839,7 +839,7 @@ fn aggregate_range(app: &App, input: &Value, project: &str, id: i64) -> Result {
     );
     let mut groups = std::collections::BTreeMap::new();
     {
-        let store = app.store()?;
+        let store = app.view(None)?;
         let mut stmt = store.prepare(&sql)?;
         let mut rows = stmt.query(telemetry::params![project, from, to, id, id])?;
         while let Some(r) = rows.next()? {

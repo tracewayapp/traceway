@@ -2,12 +2,13 @@
 from http.client import HTTPConnection
 import json
 import os
+import time
 import unittest
 
 from frontend import BUNDLE
 from mcp import init
 from route_catalog import entries
-from server import fresh
+from server import REGISTRATION, fresh
 
 
 def record(method,path,status):
@@ -109,6 +110,57 @@ class Origin(unittest.TestCase):
                 finally:
                     stream.close()
                 self.request("POST",path,404,headers=h,body=json.dumps(dict(jsonrpc="2.0",method="tools/list",params={},id=2)))
+
+
+class Unconfigured(unittest.TestCase):
+    """Without APP_BASE_URL the address is the one the request came in on, as the Docker images start."""
+    def read(self,c,method,path,host,body=None,**headers):
+        c.conn.putrequest(method,path,skip_host=True)
+        c.conn.putheader("Host",host)
+        for name,value in {"Content-Type":"application/json",**headers}.items():
+            c.conn.putheader(name.replace("_","-"),value)
+        data=json.dumps(body).encode() if body is not None else b""
+        c.conn.putheader("Content-Length",str(len(data)))
+        c.conn.endheaders(data)
+        r=c.conn.getresponse()
+        raw=r.read()
+        return r,json.loads(raw) if raw[:1] in b"[{" else raw
+
+    def test_addresses(self):
+        with fresh(APP_BASE_URL=None) as c:
+            c.register()
+            auth=dict(Authorization="Bearer "+c.token)
+            for host,headers,base in [
+                    ("10.0.0.5:8082",{},"http://10.0.0.5:8082"),
+                    ("backend",dict(X_Forwarded_Host="traceway.example, inner",X_Forwarded_Proto="https,http"),"https://traceway.example"),
+                    ("traceway.example",dict(X_Forwarded_Proto="https"),"https://traceway.example")]:
+                with self.subTest(base=base):
+                    _,doc=self.read(c,"GET","/.well-known/oauth-authorization-server",host,**headers)
+                    self.assertEqual(doc["issuer"],base)
+                    self.assertEqual(doc["token_endpoint"],base+"/api/auth/token")
+                    _,doc=self.read(c,"GET","/.well-known/oauth-protected-resource/mcp",host,**headers)
+                    self.assertTrue(doc["resource"].startswith(base),doc)
+                    r,_=self.read(c,"POST","/mcp",host,init(),**headers)
+                    self.assertEqual(r.status,401)
+                    self.assertIn(f'resource_metadata="{base}/.well-known/',r.getheader("WWW-Authenticate"))
+                    _,doc=self.read(c,"POST","/api/auth/device/authorize",host,dict(client_id="traceway-cli"),**headers)
+                    self.assertEqual(doc["verification_uri"],base+"/device")
+                    _,doc=self.read(c,"GET","/api/projects",host,**headers,**auth)
+                    self.assertEqual(doc[0]["backendUrl"],base)
+
+    def test_mail_never_takes_the_address_from_a_request(self):
+        with fresh(APP_BASE_URL=None) as c:
+            c.register()
+            r,_=self.read(c,"POST","/api/forgot-password","attacker.example",dict(email=REGISTRATION["email"]))
+            self.assertEqual(r.status,200)
+            for _ in range(50):
+                c.output.seek(0)
+                text=c.output.read().decode()
+                if "http://localhost:5173/" in text or "attacker.example" in text:
+                    break
+                time.sleep(.1)
+            self.assertIn("http://localhost:5173/",text)
+            self.assertNotIn("attacker.example",text)
 
 
 if __name__=="__main__":

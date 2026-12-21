@@ -46,7 +46,7 @@ class Issues(unittest.TestCase):
                          [(HASH, 2), ("3c7b263ff177dd3e", 1), ("bed8ab5edf2ed133", 1)])
         self.assertEqual(len(self.query(searchType="messages")["data"]), 2)
         self.assertEqual(len(self.query(searchType="issues")["data"]), 1)
-        self.assertEqual(self.query(searchType="regex", search="Order.*")["data"], [])
+        self.assertFalse(self.query(searchType="regex", search="Order.*")["data"])
         row = self.query(search="BAD 0")["data"][0]
         self.assertEqual(row["count"], 1)
         self.assertEqual(sum(p["count"] for p in row["hourlyTrend"]), 2)

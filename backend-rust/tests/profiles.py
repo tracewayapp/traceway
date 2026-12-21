@@ -108,7 +108,8 @@ class Profiles(unittest.TestCase):
         """OTLP protobuf bodies are read as protobuf-go reads them."""
         c = self.enterContext(fresh())
         c.register()
-        decode = 'proto:\u00a0cannot parse invalid wire-format data'
+        # protobuf-go picks this space at random for each build, so nobody relies on its texts.
+        decode = 'proto: cannot parse invalid wire-format data'
         utf8 = 'string field contains invalid UTF-8'
         for path, prefix in [('otel/v1/traces', 'failed to unmarshal protobuf: '), ('otel/v1/logs', 'failed to unmarshal protobuf: '),
                              ('otel/v1/metrics', 'failed to unmarshal protobuf: '),
@@ -119,7 +120,7 @@ class Profiles(unittest.TestCase):
                     answer = c.call('POST', path, body, token=c.ingest, status=400 if error else 200,
                                     headers={'Content-Type': 'application/x-protobuf'})
                     if error:
-                        self.assertEqual(answer, {'error': prefix + error})
+                        self.assertEqual(answer['error'].replace('\u00a0', ' '), prefix + error)
         good = gzip.compress(b'{"resourceSpans":[]}')
         corrupt = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x07\x00'
         for path, cases in [

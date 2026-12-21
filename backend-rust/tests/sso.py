@@ -42,21 +42,25 @@ class Issuer(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers['content-length']))
         claims = dict(iss=self.server.url,sub='user',aud='web',exp=int(time.time())+600,iat=int(time.time()))
-        jwt = encode(b'{"alg":"HS256","typ":"JWT"}')+b'.'+encode(json.dumps(claims).encode())
+        alg = getattr(self.server,'alg','HS256')
+        jwt = encode(json.dumps(dict(alg=alg,typ='JWT')).encode())+b'.'+encode(json.dumps(claims).encode())
         sig = encode(hmac.digest(SECRET.encode(),jwt,hashlib.sha256))
         self.send(dict(access_token='local',token_type='Bearer',expires_in=600,
                        id_token=(jwt+b'.'+sig).decode()))
 
 
 class Sso(unittest.TestCase):
-    def start(self):
+    def start(self,alg='HS256',manual=False):
         issuer = ThreadingHTTPServer(('127.0.0.1',0),Issuer)
         issuer.url = 'http://127.0.0.1:'+str(issuer.server_port)
         self.addCleanup(issuer.server_close)
         self.addCleanup(issuer.shutdown)
+        issuer.alg = alg
         Thread(target=issuer.serve_forever,daemon=True).start()
-        c = self.enterContext(fresh(OIDC_CLIENT_ID='web',OIDC_CLIENT_SECRET=SECRET,
-                                    OIDC_DISCOVERY_URL=issuer.url+'/discovery',OIDC_DISPLAY_NAME='Example'))
+        urls = dict(OIDC_AUTH_URL='/login',OIDC_TOKEN_URL='/token',OIDC_USER_INFO_URL='/userinfo') if manual else \
+            dict(OIDC_DISCOVERY_URL='/discovery')
+        c = self.enterContext(fresh(OIDC_CLIENT_ID='web',OIDC_CLIENT_SECRET=SECRET,OIDC_DISPLAY_NAME='Example',
+                                    **{k:issuer.url+v for k,v in urls.items()}))
         self.assertEqual(c.call('GET','auth/providers'),dict(providers=['oidc'],providerLabels=dict(oidc='Example'),
                                                               passwordLoginEnabled=True))
         c.conn.request('GET','/api/auth/start/oidc')
@@ -106,6 +110,10 @@ class Sso(unittest.TestCase):
         self.assertEqual(data['organizations'][0]['role'],'owner')
         c.call('POST','auth/finish-setup',req,status=409)
         c.call('POST','organizations',dict(name='New'),status=422)
+
+    def test_endpoints_set_by_hand(self):
+        """They name no key set, so a provider that signs with RS256 is trusted for its token endpoint."""
+        self.start('RS256',manual=True)
 
     def test_recover(self):
         c = self.start()

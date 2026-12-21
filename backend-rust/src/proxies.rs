@@ -51,13 +51,15 @@ impl Proxies {
             return ip;
         }
         for key in ["x-forwarded-for", "x-real-ip"] {
-            let Some(chain) = headers
-                .get(key)
-                .and_then(|v| v.to_str().ok())
-                .filter(|s| !s.is_empty())
-            else {
+            // A proxy may add a line of its own instead of extending the client's: all of them count.
+            let lines = headers.get_all(key).iter().map(|v| v.to_str());
+            let chain = lines
+                .filter_map(std::result::Result::ok)
+                .collect::<Vec<_>>()
+                .join(",");
+            if chain.is_empty() {
                 continue;
-            };
+            }
             if !self.trusts(peer) {
                 if self.header.is_none() {
                     self.warning.call_once(||monitoring::log(&format!("X-Forwarded-For or X-Real-IP received from {peer}, which is not in TRUSTED_PROXIES. The header is ignored, so per-IP rate limits and session client IPs see that address instead of the real client. If {peer} is your proxy or CDN, add its range to TRUSTED_PROXIES.")));

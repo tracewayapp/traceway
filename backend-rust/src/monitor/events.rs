@@ -102,10 +102,7 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
             .split_once(':')
             .filter(|(k, _)| !k.is_empty())
             .map_or(line, |(k, _)| k);
-        let url = format!(
-            "{}/issues/{hash}?projectId={project}",
-            app.url.trim_end_matches('/')
-        );
+        let url = format!("{}/issues/{hash}?projectId={project}", app.url);
         let occurred = date(&recorded)?.format("%Y-%m-%d %H:%M:%S UTC").to_string();
         let mut details = format!("\n\nException ID: {id}\nHash: {hash}\nOccurred at: {occurred}");
         for (label, v) in [

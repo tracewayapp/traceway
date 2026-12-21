@@ -185,7 +185,7 @@ fn claim(app: &App, id: i64) -> Result<bool> {
     let org = number(&p, "organizationId");
     let dispatch = Dispatch {
         db: &tx,
-        base: app.url.trim_end_matches('/'),
+        base: &origin::public(),
         p: &p,
         time,
         level,

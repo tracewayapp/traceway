@@ -4,6 +4,7 @@ mod account;
 mod admission;
 mod ai;
 mod auth;
+mod aws;
 mod backfill;
 mod body;
 mod bootstrap;
@@ -34,8 +35,10 @@ mod monitoring;
 mod moveover;
 mod native;
 mod oauth;
+mod origin;
 mod overview;
 mod plan;
+mod pool;
 mod profiles;
 mod protowire;
 mod proxies;
@@ -58,6 +61,8 @@ mod systemd;
 mod telemetry;
 mod tokens;
 mod unwind;
+#[cfg(not(feature = "pgch"))]
+mod views;
 
 use axum::{
     extract::{ConnectInfo, Request},
@@ -111,12 +116,24 @@ fn internal(e: impl std::fmt::Display) -> Error {
 // A busy or locked store is worth retrying: ingest answers such a failure with 503.
 fn storage_error(e: impl std::fmt::Display, transient: &[&str]) -> Error {
     let message = e.to_string().to_lowercase();
+    if TIMED_OUT.iter().any(|m| message.contains(m)) {
+        return err(
+            504,
+            "The query took too long. Narrow the time range or add a filter.",
+        );
+    }
     let mut error = internal(e);
     if transient.iter().any(|m| message.contains(m)) {
         error.2 = Some(2);
     }
     error
 }
+// An embedded read stopped at its limit, in the words of SQLite and DuckDB.
+const TIMED_OUT: &[&str] = if cfg!(feature = "pgch") {
+    &[]
+} else {
+    &["interrupted", "interrupt error"]
+};
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         #[cfg(not(feature = "pgch"))]
@@ -207,6 +224,16 @@ fn stamp(d: DateTime<Utc>) -> String {
 fn now() -> String {
     stamp(Utc::now())
 }
+/// Tells the Go processes on this database to drop what they cached of a project, once the change
+/// commits. This server reads projects and rules from the database and caches neither.
+#[cfg_attr(not(feature = "pgch"), allow(unused_variables))]
+fn changed(db: &Connection, channel: &str, project: &str) -> Result<()> {
+    #[cfg(feature = "pgch")]
+    db.query_row("SELECT pg_notify(?,?)", params![channel, project], |_| {
+        Ok(())
+    })?;
+    Ok(())
+}
 fn date(s: &str) -> Result<DateTime<Utc>> {
     s.parse().map_err(|_| invalid())
 }
@@ -231,20 +258,30 @@ fn get<'a>(q: &'a Query, key: &str) -> &'a str {
     q.get(key).map(String::as_str).unwrap_or_default()
 }
 #[cfg(not(feature = "pgch"))]
-fn connect(path: &str, telemetry: bool) -> anyhow::Result<Connection> {
-    monitoring::sql::before_open();
-    let db = Connection::open(path)?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    let cache_kib = env::var("SQLITE_CACHE_SIZE_MB")
+fn cache_kib() -> i32 {
+    env::var("SQLITE_CACHE_SIZE_MB")
         .ok()
         .and_then(|v| v.parse::<i32>().ok())
         .filter(|v| *v > 0)
         .and_then(|v| v.checked_mul(1024))
-        .unwrap_or(512 * 1024);
+        .unwrap_or(512 * 1024)
+}
+#[cfg(not(feature = "pgch"))]
+fn telemetry_settings(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(Duration::from_secs(5))?;
+    db.pragma_update(None, "cache_size", -cache_kib())?;
+    db.execute_batch(
+        "PRAGMA auto_vacuum=INCREMENTAL; PRAGMA synchronous=NORMAL;
+         PRAGMA temp_store=MEMORY; PRAGMA mmap_size=1073741824; PRAGMA wal_autocheckpoint=50000;",
+    )
+}
+#[cfg(not(feature = "pgch"))]
+fn connect(path: &str, telemetry: bool) -> anyhow::Result<Connection> {
+    monitoring::sql::before_open();
+    let db = Connection::open(path)?;
+    db.busy_timeout(Duration::from_secs(5))?;
     if telemetry {
-        db.pragma_update(None, "cache_size", -cache_kib)?;
-        db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA synchronous=NORMAL;
-            PRAGMA temp_store=MEMORY; PRAGMA mmap_size=1073741824; PRAGMA wal_autocheckpoint=50000;")?;
+        telemetry_settings(&db)?;
     } else {
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
     }
@@ -253,8 +290,8 @@ fn connect(path: &str, telemetry: bool) -> anyhow::Result<Connection> {
     monitoring::sql::hook(&db, telemetry);
     monitoring::log(&if telemetry {
         format!(
-            "SQLite telemetry database opened at {path} (page cache: {} MB per connection, up to 1 connections)",
-            cache_kib / 1024
+            "SQLite telemetry database opened at {path} (page cache: {} MB per connection)",
+            cache_kib() / 1024
         )
     } else {
         format!("SQLite database opened at {path}")
@@ -311,7 +348,9 @@ struct App {
     report_limit: usize,
     main: Mutex<Connection>,
     #[cfg(feature = "pgch")]
-    readers: remote::Readers,
+    readers: pool::Pool<Connection>,
+    #[cfg(not(feature = "pgch"))]
+    views: views::Views,
     telemetry: Mutex<telemetry::Connection>,
     #[cfg(feature = "duckdb")]
     log_writers: ingest::Writers,
@@ -347,8 +386,8 @@ impl App {
     }
     /// The main database for a lookup. On PostgreSQL it waits for no writer and cannot write.
     #[cfg(feature = "pgch")]
-    fn read(&self) -> Result<remote::Reader<'_>> {
-        Ok(self.readers.get()?)
+    fn read(&self) -> Result<pool::Leased<'_, Connection>> {
+        self.readers.get()
     }
     #[cfg(not(feature = "pgch"))]
     fn read(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
@@ -361,6 +400,20 @@ impl App {
     #[cfg(not(feature = "pgch"))]
     fn store(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
         monitoring::TELEMETRY_POOL.lock(&self.telemetry)
+    }
+    /// Telemetry for a read. In the embedded builds it cannot write and waits for no writer; past
+    /// `until` its statements fail with a 504.
+    #[cfg(not(feature = "pgch"))]
+    fn view(&self, until: Option<Instant>) -> Result<views::View<'_>> {
+        views::view(&self.views, until)
+    }
+    #[cfg(feature = "pgch")]
+    fn view(&self, until: Option<Instant>) -> Result<remote::Lease> {
+        let db = self.telemetry.guard().try_clone()?;
+        if let Some(until) = until {
+            db.limit(until);
+        }
+        Ok(remote::Lease::new(db))
     }
     fn limit(&self, ip: IpAddr, path: &str, max: u32) -> Result<()> {
         self.limit_key(format!("{ip} {path}"), max, 60)
@@ -390,6 +443,8 @@ struct Call {
     audit: bool,
     sso_cookie: String,
     host: String,
+    /// The address this request reached the server at (`origin::issuer`).
+    base: String,
     ip: IpAddr,
     ingest_project: Option<ingest::Project>,
     country: String,
@@ -570,13 +625,13 @@ impl Call {
                         tokens::revoke(app, self, user.id)?
                     }
                     ("GET", "projects") => {
-                        Value::Array(account::projects(&*app.read()?, user.id, &app.url)?)
+                        Value::Array(account::projects(&*app.read()?, user.id, &self.base)?)
                     }
                     ("POST", "auth/finish-setup" | "organizations") => {
                         sso::create(app, self, user.id)?
                     }
                     ("GET", "me/login-bundle") => {
-                        account::bundle(&*app.read()?, user.id, &app.url)?
+                        account::bundle(&*app.read()?, user.id, &self.base)?
                     }
                     ("GET", "me/preferences")
                     | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
@@ -662,10 +717,12 @@ impl Call {
                                     return Err(err(403, "Access denied"));
                                 }
                                 let token = Uuid::new_v4().simple().to_string();
-                                app.db()?.execute(
+                                let db = app.db()?;
+                                db.execute(
                                     "UPDATE projects SET source_map_token=? WHERE id=?",
                                     params![token, project.id],
                                 )?;
+                                changed(&db, "project_cache_changed", &project.id)?;
                                 json!({"sourceMapToken":token})
                             }
                             ("PUT" | "DELETE", "projects") => {
@@ -944,6 +1001,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .unwrap_or_default()
             .into(),
         host: header("host").into(),
+        base: origin::issuer(&app.url, &parts.headers),
         country: if ingest {
             client_metrics::country(header)
         } else {
@@ -1169,7 +1227,8 @@ fn unescape_path(path: &str) -> Option<String> {
 /// Blocking work under the caller's span whose panic, reported once by the panic hook, unwinds
 /// into the awaiting request, so `recovered` answers it.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
-    match monitoring::blocking(f).await {
+    let client = http1::client();
+    match monitoring::blocking(move || http1::serving(client, f)).await {
         Ok(value) => Ok(value),
         Err(e) => match e.try_into_panic() {
             Ok(payload) => std::panic::resume_unwind(payload),
@@ -1529,12 +1588,14 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
             .unwrap_or(64 * 1024 * 1024),
         main: Mutex::new(main_db),
         #[cfg(feature = "pgch")]
-        readers: Default::default(),
+        readers: remote::readers(),
+        #[cfg(not(feature = "pgch"))]
+        views: views::open(&telemetry_db, &path)?,
         #[cfg(feature = "duckdb")]
         log_writers: ingest::Writers::new(&telemetry_db)?,
         telemetry: Mutex::new(telemetry_db),
         secret,
-        url: env::var("APP_BASE_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}")),
+        url: origin::configured(),
         limiter: Mutex::default(),
         issue_cooldowns: Mutex::default(),
         histograms: Mutex::default(),

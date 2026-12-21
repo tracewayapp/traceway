@@ -93,6 +93,8 @@ fn distribution(x: &mut [f64], target: usize, duration: bool) -> Value {
     );
     result
 }
+pub const LIMIT: Duration = Duration::from_secs(30);
+
 pub fn target(req: &Value) -> Result<(&'static str, &str)> {
     let attr = &req["attribute"];
     let column = match attr["scope"].as_str() {
@@ -159,7 +161,7 @@ pub fn query(
                 "The search took too long. Narrow the time range or add a filter.",
             ));
         }
-        if started.elapsed() > Duration::from_secs(30) {
+        if started.elapsed() > LIMIT {
             return Err(err(
                 504,
                 "Charting this attribute took too long. Narrow the time range or add a filter.",

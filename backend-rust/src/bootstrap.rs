@@ -42,57 +42,67 @@ fn empty(db: &Connection) -> rusqlite::Result<bool> {
 }
 
 impl File {
+    /// Every problem of the file, so an operator fixes them in one go.
     fn validate(&mut self) -> anyhow::Result<()> {
+        let mut problems = vec![];
+        let mut check = |ok: bool, problem: String| {
+            if !ok {
+                problems.push(problem)
+            }
+        };
         let org = &mut self.organization;
         org.name = org.name.trim().into();
-        ensure!(
+        check(
             (1..=100).contains(&org.name.chars().count()),
-            "organization.name must be between 1 and 100 characters"
+            "organization.name must be between 1 and 100 characters".into(),
         );
         org.timezone = org.timezone.trim().into();
         if org.timezone.is_empty() {
             org.timezone = "UTC".into()
         }
-        ensure!(
+        check(
             org.timezone.parse::<chrono_tz::Tz>().is_ok(),
-            "invalid organization.timezone"
+            "invalid organization.timezone".into(),
         );
         let mut emails = HashSet::new();
         let hash = regex::Regex::new(r"^\$2[aby]\$(0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{53}$")?;
-        ensure!(
+        check(
             self.users.iter().any(|u| u.role == "owner"),
-            "users must include an owner"
+            "users must include an owner".into(),
         );
         for (i, u) in self.users.iter_mut().enumerate() {
             u.email = u.email.trim().into();
-            ensure!(
+            check(
                 u.email.parse::<lettre::Address>().is_ok()
                     && u.email
                         .rsplit_once('@')
                         .is_some_and(|(_, d)| d.contains('.'))
                     && u.email.chars().count() <= 255,
-                "invalid users[{i}].email"
+                format!("invalid users[{i}].email"),
             );
-            ensure!(
+            check(
                 emails.insert(u.email.to_lowercase()),
-                "duplicate users[{i}].email"
+                format!("duplicate users[{i}].email"),
             );
             u.name = u.name.trim().into();
             if u.name.is_empty() {
                 u.name = u.email.split('@').next().unwrap_or_default().into()
             }
-            ensure!(u.name.chars().count() <= 255, "users[{i}].name is too long");
-            ensure!(
-                matches!(u.role.as_str(), "owner" | "admin" | "user" | "readonly"),
-                "invalid users[{i}].role"
+            check(
+                u.name.chars().count() <= 255,
+                format!("users[{i}].name is too long"),
             );
-            ensure!(
+            check(
+                matches!(u.role.as_str(), "owner" | "admin" | "user" | "readonly"),
+                format!("invalid users[{i}].role"),
+            );
+            check(
                 if u.password_hash.is_empty() {
                     (8..=72).contains(&u.password.len())
                 } else {
                     u.password.is_empty() && hash.is_match(&u.password_hash)
                 },
-                "invalid users[{i}] password or passwordHash"
+                format!("invalid users[{i}] password or passwordHash"),
             );
         }
         let mut names = HashSet::new();
@@ -103,21 +113,22 @@ impl File {
             if p.framework.is_empty() {
                 p.framework = "opentelemetry".into()
             }
-            ensure!(
+            check(
                 account::validate_name(&p.name).is_ok() && names.insert(p.name.to_lowercase()),
-                "invalid or duplicate projects[{i}].name"
+                format!("invalid or duplicate projects[{i}].name"),
             );
-            ensure!(
+            check(
                 account::FRAMEWORKS.split(", ").any(|s| s == p.framework),
-                "invalid projects[{i}].framework"
+                format!("invalid projects[{i}].framework"),
             );
             for token in [&p.token, &p.source_map_token] {
-                ensure!(
+                check(
                     token.is_empty() || (valid.is_match(token) && tokens.insert(token)),
-                    "invalid or duplicate token for projects[{i}]"
+                    format!("invalid or duplicate token for projects[{i}]"),
                 );
             }
         }
+        ensure!(problems.is_empty(), "{}", problems.join("; "));
         Ok(())
     }
 }

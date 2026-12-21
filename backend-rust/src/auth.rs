@@ -404,7 +404,7 @@ pub fn login(app: &App, c: &Call) -> Result {
         cid,
         &Uuid::new_v4().to_string(),
     )?;
-    let mut result = account::bundle(&tx, id, &app.url)?;
+    let mut result = account::bundle(&tx, id, &c.base)?;
     result["token"] = tokens["access_token"].clone();
     if !scope.is_empty() {
         result["refreshToken"] = tokens["refresh_token"].clone();
@@ -444,7 +444,7 @@ pub fn grant(app: &App, c: &Call) -> Result {
         parameters(c)?
     };
     if c.path != "auth/logout" && get(&req, "grant_type") == "authorization_code" {
-        return oauth::redeem(app, &req);
+        return oauth::redeem(app, c, &req);
     }
     if c.path != "auth/logout" && is_device(&req) {
         return device::poll(app, get(&req, "device_code"));

@@ -4,7 +4,7 @@ mod pool;
 mod postgres;
 pub mod repair;
 pub use clickhouse::TRANSIENT;
-pub use pool::{Lease, READERS, Reader, Readers};
+pub use pool::{Lease, READERS, readers};
 pub use postgres::UNAVAILABLE;
 use rusqlite::{
     Error, Result, ToSql,
@@ -90,13 +90,25 @@ impl Row {
             .map_err(|e| Error::FromSqlConversionFailure(index, v.data_type(), Box::new(e)))
     }
 }
+enum Data {
+    Pg(std::vec::IntoIter<Row>),
+    Ch(Box<clickhouse::Stream>),
+}
+impl Data {
+    fn next(&mut self) -> Result<Option<Row>> {
+        match self {
+            Self::Pg(rows) => Ok(rows.next()),
+            Self::Ch(rows) => rows.next(),
+        }
+    }
+}
 pub struct Rows {
-    data: std::vec::IntoIter<Row>,
+    data: Data,
     current: Option<Row>,
 }
 impl Rows {
     pub fn next(&mut self) -> Result<Option<&Row>> {
-        self.current = self.data.next();
+        self.current = self.data.next()?;
         Ok(self.current.as_ref())
     }
 }
@@ -164,6 +176,13 @@ impl Connection {
         }
     }
 
+    /// Ends the reads of a ClickHouse client by `until`.
+    pub fn limit(&self, until: std::time::Instant) {
+        if let Self::Ch(ch) = self {
+            ch.limit(until);
+        }
+    }
+
     pub fn transaction(&mut self) -> Result<Transaction<'_>> {
         match self {
             Self::Pg(pg) => pg.command("BEGIN")?,
@@ -212,11 +231,11 @@ impl Statement<'_> {
     pub fn query(&mut self, args: impl Bind) -> Result<Rows> {
         let args = args.values()?;
         let data = match self.db {
-            Connection::Pg(pg) => pg.query(&self.sql, args)?,
-            Connection::Ch(ch) => ch.query(&self.sql, args)?,
+            Connection::Pg(pg) => Data::Pg(pg.query(&self.sql, args)?.into_iter()),
+            Connection::Ch(ch) => Data::Ch(Box::new(ch.read(&self.sql, args)?)),
         };
         Ok(Rows {
-            data: data.into_iter(),
+            data,
             current: None,
         })
     }
@@ -238,7 +257,18 @@ impl Statement<'_> {
         args: impl Bind,
         mut f: impl FnMut(&Row) -> Result<T>,
     ) -> Result<impl Iterator<Item = Result<T>>> {
-        Ok(self.query(args)?.data.map(move |row| f(&row)))
+        let mut data = Some(self.query(args)?.data);
+        Ok(std::iter::from_fn(move || {
+            match data.as_mut()?.next() {
+                Ok(Some(row)) => Some(f(&row)),
+                Ok(None) => None,
+                Err(e) => {
+                    // A broken result ends here: its caller must not take what came for all of it.
+                    data = None;
+                    Some(Err(e))
+                }
+            }
+        }))
     }
 }
 

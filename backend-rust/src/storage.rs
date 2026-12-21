@@ -1,9 +1,10 @@
+use crate::{aws, monitoring};
 use anyhow::{Context, Result, ensure};
 use reqwest::{
     StatusCode,
     blocking::{Client, RequestBuilder, Response},
 };
-use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+use rusty_s3::{Bucket, S3Action, UrlStyle};
 use std::{
     env, fs,
     io::{ErrorKind, Write},
@@ -15,7 +16,7 @@ use traceway_rust::egress;
 
 struct S3 {
     bucket: Bucket,
-    creds: Credentials,
+    creds: aws::Provider,
     client: Client,
 }
 static REMOTE: OnceLock<S3> = OnceLock::new();
@@ -46,9 +47,13 @@ pub fn init() -> Result<()> {
     };
     let bucket = Bucket::new(url.parse()?, style, name, region)?;
     let creds = match (setting("S3_ACCESS_KEY"), setting("S3_SECRET_KEY")) {
-        (Some(k), Some(s)) => Credentials::new(k, s),
-        _ => Credentials::from_env().context("missing S3 credentials")?,
+        (Some(k), Some(s)) => aws::Provider::fixed(k, s),
+        _ => aws::Provider::default(),
     };
+    // Go's SDK looks for them on first use, so a server without any still starts.
+    if let Err(e) = creds.get() {
+        monitoring::log(&format!("WARNING: object storage will fail: {e:#}"));
+    }
     // The AWS SDK follows only the redirects that keep the method: 307 and 308.
     let client = egress::builder()
         .timeout(Duration::from_secs(30))
@@ -94,7 +99,10 @@ fn send(req: RequestBuilder, deleting: bool) -> Result<Response> {
 pub fn read(key: impl AsRef<Path>) -> Result<Vec<u8>> {
     let key = checked(key.as_ref())?;
     if let Some(s) = REMOTE.get() {
-        let url = s.bucket.get_object(Some(&s.creds), key).sign(VALIDITY);
+        let url = s
+            .bucket
+            .get_object(Some(&s.creds.get()?), key)
+            .sign(VALIDITY);
         return Ok(send(s.client.get(url), false)?
             .bytes()
             .map_err(reqwest::Error::without_url)?
@@ -105,7 +113,10 @@ pub fn read(key: impl AsRef<Path>) -> Result<Vec<u8>> {
 pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
     let key = checked(key.as_ref())?;
     if let Some(s) = REMOTE.get() {
-        let url = s.bucket.put_object(Some(&s.creds), key).sign(VALIDITY);
+        let url = s
+            .bucket
+            .put_object(Some(&s.creds.get()?), key)
+            .sign(VALIDITY);
         send(
             s.client
                 .put(url)
@@ -126,7 +137,10 @@ pub fn write(key: impl AsRef<Path>, data: &[u8]) -> Result<()> {
 pub fn delete(key: impl AsRef<Path>) -> Result<()> {
     let key = checked(key.as_ref())?;
     if let Some(s) = REMOTE.get() {
-        let url = s.bucket.delete_object(Some(&s.creds), key).sign(VALIDITY);
+        let url = s
+            .bucket
+            .delete_object(Some(&s.creds.get()?), key)
+            .sign(VALIDITY);
         send(s.client.delete(url), true)?;
     } else if let Err(e) = fs::remove_file(root().join(key))
         && e.kind() != ErrorKind::NotFound

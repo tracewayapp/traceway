@@ -38,8 +38,7 @@ impl Sessions {
     }
 }
 
-fn metadata(app: &App, path: &str) -> Result<Response> {
-    let base = app.url.trim_end_matches('/');
+fn metadata(base: &str, path: &str) -> Result<Response> {
     let scopes = ["traceway:read", "traceway:write"];
     let key = path.trim_start_matches("/.well-known/oauth-");
     let value = match key {
@@ -410,12 +409,13 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path().trim_end_matches('/');
     if path.starts_with("/.well-known/oauth-") && parts.method == "GET" {
-        return metadata(&app, path);
+        return metadata(&origin::issuer(&app.url, &parts.headers), path);
     }
     if !matches!(parts.method.as_str(), "GET" | "POST" | "DELETE") {
         return Err(err(404, "Not found"));
     }
     let write = path == "/mcp/write";
+    let base = origin::issuer(&app.url, &parts.headers);
     let header = |k: &str| {
         parts
             .headers
@@ -431,7 +431,6 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
     let challenge = |status: StatusCode, code: &str, text: &'static str| {
         let headers = [("content-type", "text/plain; charset=utf-8")];
         let mut res = (status, headers, text).into_response();
-        let base = app.url.trim_end_matches('/');
         let mut value = "Bearer ".to_string();
         if !code.is_empty() {
             value += &format!("error=\"{code}\", ");
@@ -780,7 +779,7 @@ async fn post(
         return done(Ok(StatusCode::ACCEPTED.into_response()));
     }
     let local = app.local.clone();
-    let base = app.url.clone();
+    let base = origin::issuer(&app.url, &parts.headers);
     let (text, initialized) = crate::blocking(move || {
         let mut server = Server::bearer(local, base, token, String::new(), write)?;
         let mut ready = existing;

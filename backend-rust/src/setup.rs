@@ -73,6 +73,7 @@ fn create(db: &Connection, org: i64, user: i64, payload: &Value) -> Result {
                 "react" | "svelte" | "vuejs" | "jquery" | "flutter" | "android" | "ios"
             ) {
                 db.execute("UPDATE projects SET source_map_token=? WHERE id=? AND source_map_token IS NULL",params![Uuid::new_v4().simple().to_string(),id])?;
+                changed(db, "project_cache_changed", &id)?;
             }
             (id, "existing")
         } else {
@@ -91,7 +92,7 @@ fn resolve(db: &Connection, org: i64, ids: &Value, url: &str) -> Result {
         if let Some(item)=db.query_row("SELECT name,framework,token,source_map_token FROM projects WHERE organization_id=? AND id=?",params![org,field(entry,"id")],|r|{
             let mut item=json!({"id":entry["id"],"name":r.get::<_,String>(0)?,"framework":r.get::<_,String>(1)?,"token":r.get::<_,String>(2)?});
             if let Some(token)=r.get::<_,Option<String>>(3)?{item["sourceMapToken"]=json!(token)}
-            item["backendUrl"]=json!(url);
+            item["backendUrl"]=json!(origin::instance(url));
             item["status"]=entry["status"].clone();
             Ok(item)
         }).optional()?{items.push(item)}
@@ -111,7 +112,7 @@ pub fn session(app: &App, c: &Call) -> Result {
     if c.path == "setup/session" {
         let items=tx.prepare("SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at")?.query_map([org],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"framework":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(
-            json!({"organizationId":org,"organizationName":name,"email":email,"backendUrl":app.url,"projects":items}),
+            json!({"organizationId":org,"organizationName":name,"email":email,"backendUrl":origin::instance(&c.base),"projects":items}),
         );
     }
     if c.method == "PUT" {
@@ -137,7 +138,7 @@ pub fn session(app: &App, c: &Call) -> Result {
                 &tx,
                 org,
                 &crate::go_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
-                &app.url,
+                &c.base,
             )?
         }
         "rejected" => v["reason"] = json!(reason),
@@ -168,7 +169,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
             writable(&tx, user, org)?;
             if c.path == "projects/batch" {
                 let ids = create(&tx, org, user, &canonical(&input)?)?;
-                json!({"projects":resolve(&tx,org,&ids,&app.url)?})
+                json!({"projects":resolve(&tx,org,&ids,&c.base)?})
             } else {
                 let token = auth::opaque("tws_");
                 let prefix = &token[..12];
@@ -178,7 +179,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                     [user, org],
                 )?;
                 tx.execute("INSERT INTO setup_tokens(id,token_hash,prefix,user_id,organization_id,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),auth::hash(&token),prefix,user,org,now(),end])?;
-                json!({"token":token,"prefix":prefix,"expiresAt":end,"organizationId":org,"backendUrl":app.url})
+                json!({"token":token,"prefix":prefix,"expiresAt":end,"organizationId":org,"backendUrl":origin::instance(&c.base)})
             }
         }
         "setup/drafts" => {
@@ -186,7 +187,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                 .parse::<i64>()
                 .map_err(|_| err(400, "organizationId is required"))?;
             writable(&tx, user, org)?;
-            let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":app.url}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
+            let row=tx.query_row("SELECT p.id,p.status,p.payload,p.created_at,u.email,p.reject_reason,p.result FROM setup_plans p JOIN users u ON u.id=p.user_id WHERE p.organization_id=? ORDER BY CASE WHEN p.status='pending' THEN 0 ELSE 1 END,p.created_at DESC LIMIT 1",[org],|r|Ok((json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"payload":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"createdAt":display_date(r.get(3)?),"requestedByEmail":r.get::<_,String>(4)?,"backendUrl":origin::instance(&c.base)}),r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
             let Some((mut draft, reason, result)) = row else {
                 return Ok(json!({"draft":null}));
             };
@@ -198,7 +199,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                     &tx,
                     org,
                     &crate::go_json::from_str(&s).map_err(internal)?,
-                    &app.url,
+                    &c.base,
                 )?
             }
             crate::go_json::order(
@@ -262,7 +263,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
             };
             if tx.execute("UPDATE setup_plans SET status=?,reject_reason=?,result=?,decided_at=?,decided_by=? WHERE id=? AND status='pending'",params![state,reason,ids,now(),user,key])?!=1{return Err(decided())}
             if let Some(ids) = ids {
-                json!({"projects":resolve(&tx,org,&ids,&app.url)?})
+                json!({"projects":resolve(&tx,org,&ids,&c.base)?})
             } else {
                 json!({"status":state})
             }

@@ -289,7 +289,7 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
         "INSERT INTO organization_users(organization_id,user_id,role,created_at) VALUES(?,?,?,?)",
         params![org, user, field(&v, "role"), now()],
     )?;
-    let b = account::bundle(&tx, user, &app.url)?;
+    let b = account::bundle(&tx, user, &c.base)?;
     let response = if mine {
         json!({"organizationId":org,"organizations":b["organizations"],"projects":b["projects"]})
     } else if existing {

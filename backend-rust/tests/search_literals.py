@@ -46,12 +46,16 @@ class Literals(unittest.TestCase):
         row = dict(recordedAt=iso(time.time()), stackTrace="Boom: failure")
         self.c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[row])]), token=self.c.ingest)
 
+        def history(search):
+            return self.c.call("POST", "notification-history", dict(PAGE, search=search), scoped=True)
+
         def found(search):
-            rows = self.c.call("POST", "notification-history", dict(PAGE, search=search), scoped=True)
+            rows = history(search)
             self.assertEqual(rows["pagination"]["total"], len(rows["data"]))
             return sorted(r["ruleName"] for r in rows["data"])
+        # Rows still arrive between the count and the list.
         for _ in range(100):
-            if len(found("")) == len(RULES):
+            if len(history("")["data"] or []) == len(RULES):
                 break
             time.sleep(.1)
         self.assertEqual(found(""), sorted(RULES))
@@ -81,12 +85,15 @@ class Literals(unittest.TestCase):
         row = dict(recordedAt=iso(time.time()), stackTrace="Boom: 50% of a_b")
         self.c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[row])]), token=self.c.ingest)
 
+        def pages(search):
+            return self.c.call("POST", root + "overview/pages", dict(PAGE, search=search), scoped=True)
+
         def found(search):
-            rows = self.c.call("POST", root + "overview/pages", dict(PAGE, search=search), scoped=True)
+            rows = pages(search)
             self.assertEqual(rows["pagination"]["total"], len(rows["data"]))
             return sorted(r["ruleName"] for r in rows["data"])
         for _ in range(100):
-            if len(found("")) == len(RULES):
+            if len(pages("")["data"] or []) == len(RULES):
                 break
             time.sleep(.1)
         self.assertEqual(found(""), sorted(RULES))

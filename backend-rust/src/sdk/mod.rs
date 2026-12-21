@@ -328,6 +328,9 @@ pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let result = manage(&tx, c, &p.id, user)?;
+    if write {
+        changed(&tx, "sdk_config_changed", &p.id)?;
+    }
     tx.commit()?;
     Ok(result)
 }

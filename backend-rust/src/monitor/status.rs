@@ -376,6 +376,9 @@ fn edit(db: &Connection, org: i64, user: i64, req: &Value, old: &Value, page_id:
                 "UPDATE check_incidents SET title=?,started_at=?,resolved_at=? WHERE id=?",
                 params![title, stamp(start), end.map(stamp), key],
             )?;
+            if !old["resolvedAt"].is_null() && end.is_none() {
+                post(db, key, user, &json!({}), "investigating", &now())?;
+            }
         } else {
             db.execute(
                 "UPDATE check_incidents SET title=? WHERE id=?",

@@ -28,6 +28,24 @@ class Proxies(unittest.TestCase):
                         client,attrs=db.execute("select client_ip,attributes from sessions where id=?",(sid,)).fetchone()
                     self.assertEqual((client,json.loads(attrs)['client.ip']),(ip,ip))
 
+    def test_a_line_per_proxy(self):
+        """HAProxy adds a line of its own, so the address the client wrote itself must not win."""
+        with fresh(TRUSTED_PROXIES='127.0.0.1') as c:
+            c.register()
+            sid=str(uuid.uuid4())
+            body=json.dumps(dict(collectionFrames=[dict(sessions=[dict(id=sid,startedAt=iso(AT))])])).encode()
+            c.conn.putrequest('POST','/api/report')
+            for name,value in [('Authorization','Bearer '+c.ingest),('Content-Type','application/json'),
+                               ('Content-Length',str(len(body))),('X-Forwarded-For','1.1.1.1'),
+                               ('X-Forwarded-For','203.0.113.9')]:
+                c.conn.putheader(name,value)
+            c.conn.endheaders(body)
+            r=c.conn.getresponse()
+            r.read()
+            self.assertEqual(r.status,200)
+            with closing(sqlite3.connect(c.directory/'traceway_telemetry.db')) as db:
+                self.assertEqual(db.execute("select client_ip from sessions where id=?",(sid,)).fetchone(),('203.0.113.9',))
+
     def test_config(self):
         with self.assertRaises(RuntimeError):
             with fresh(TRUSTED_PROXIES='127.0.0.1/44'):

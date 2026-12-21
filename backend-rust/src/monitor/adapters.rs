@@ -329,10 +329,9 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
     })?;
     let status = response.status().as_u16();
     let mut bytes = Vec::new();
-    response
-        .take(if kind == "pushover" { 1 << 20 } else { 4096 })
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    // The status says whether it was delivered. A body that breaks off is no reason to send it again,
+    // and Telegram's holds the whole message.
+    let _ = response.take(1 << 20).read_to_end(&mut bytes);
     let doc: Value = crate::go_json::from_slice(&bytes).unwrap_or_default();
     if kind == "pushover" {
         return pushover(status, &bytes, &doc);

@@ -63,7 +63,7 @@ pub fn projects(db: &Connection, user: i64, url: &str) -> Result<Vec<Value>> {
         for (key,value) in [("dropHealthyHealthchecks",json!(r.get::<_,bool>("drop_healthy_healthchecks")?)),
             ("healthcheckPaths",list("healthcheck_paths")?),("profileLabelAllowlist",list("profile_label_allowlist")?),
             ("aiFlaggedTerms",list("ai_flagged_terms")?),("aiFlaggedLanguages",list("ai_flagged_languages")?),
-            ("backendUrl",json!(url)),("role",json!(role))]{row[key]=value}
+            ("backendUrl",json!(origin::instance(url))),("role",json!(role))]{row[key]=value}
         Ok(row)
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -99,6 +99,7 @@ pub fn insert_project(
     .then(|| Uuid::new_v4().simple().to_string());
     db.execute(r#"INSERT INTO projects(id,name,framework,token,organization_id,source_map_token,created_at,drop_healthy_healthchecks,healthcheck_paths,profile_label_allowlist,ai_flagged_terms,ai_flagged_languages)
         VALUES(?,?,?,?,?,?,?,true,'[]','[]','[]','["en"]')"#,params![id,name,framework,Uuid::new_v4().simple().to_string(),org,source,now()])?;
+    changed(db, "project_cache_changed", &id)?;
     dashboards::populate(db, org, user, &id, name, framework)?;
     Ok(id)
 }
@@ -144,7 +145,7 @@ pub fn create(app: &App, c: &Call, user: i64, org: i64) -> Result {
         return Err(err(403,"You don't have permission to create projects in this organization"))
     }
     let id = insert_project(&tx, org, name, framework, user, 422)?;
-    let mut row = projects(&tx, user, &app.url)?
+    let mut row = projects(&tx, user, &c.base)?
         .into_iter()
         .find(|r| r["id"] == id)
         .ok_or(err(500, ""))?;
@@ -423,6 +424,7 @@ pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
             "DELETE FROM projects WHERE id=? AND name=?",
             params![p.id, name],
         )?;
+        changed(&tx, "project_cache_changed", &p.id)?;
         tx.commit()?;
         return Ok(json!({}));
     }
@@ -451,11 +453,12 @@ pub fn edit(app: &App, c: &Call, p: &Project, user: i64) -> Result {
             )?;
         }
     }
-    let mut project = projects(&tx, user, &app.url)?
+    let mut project = projects(&tx, user, &c.base)?
         .into_iter()
         .find(|r| r["id"] == p.id)
         .ok_or(err(404, "Project not found"))?;
     project["role"] = json!("");
+    changed(&tx, "project_cache_changed", &p.id)?;
     tx.commit()?;
     Ok(project)
 }

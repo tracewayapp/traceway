@@ -79,7 +79,7 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result {
     let clock = Instant::now();
     let limit =
         || validation("The selected period has too much data to load. Choose a shorter period.");
-    let db = app.store()?;
+    let db = app.view(Some(clock + Duration::from_secs(15)))?;
     let attr = |k| timeline::field("log_attributes", k);
     let session = attr("session.id");
     let event = attr("event.name");

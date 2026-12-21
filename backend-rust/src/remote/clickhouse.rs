@@ -1,15 +1,29 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
 use prost::Message;
-use reqwest::blocking::Client;
+use reqwest::{
+    blocking::{Client, Response},
+    header::{ACCEPT_ENCODING, CONTENT_ENCODING},
+};
+use serde::{
+    Deserialize, Deserializer,
+    de::{
+        MapAccess, SeqAccess, Visitor,
+        value::{MapAccessDeserializer, SeqAccessDeserializer},
+    },
+};
 use serde_json::Value as Json;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashSet},
-    io::Write,
+    io::{BufRead, BufReader, Read, Write},
     time::Duration,
 };
+
+// An insert of a few rows is not worth compressing. clickhouse-go compresses with LZ4 too.
+const COMPRESSED_FROM: usize = 4 << 10;
 
 // ClickHouse's default max_partitions_per_insert_block. Async inserts are checked per flush, which mixes
 // requests, so they switch that check off and every insert is held to it here instead (Go's chdb.SendBatch).
@@ -23,6 +37,7 @@ const ASYNC_INSERT: &[(&str, &str)] = &[
 
 // Errors worth a retry carry this prefix, so ingest answers them with 503 and Retry-After (Go's
 // IsTransientStorageError with transientClickHouseCodes and chdb.IsConnError).
+const READ_LIMIT: u64 = 60;
 pub const TRANSIENT: &str = "clickhouse unavailable";
 const TRANSIENT_CODES: &[i32] = &[
     159, 160, 164, 202, 203, 209, 210, 236, 241, 242, 243, 252, 319, 394, 425, 999,
@@ -153,8 +168,14 @@ pub struct Store {
     database: String,
     batches: RefCell<Option<BTreeMap<String, Vec<u8>>>>,
     partitions: RefCell<BTreeMap<String, HashSet<i64>>>,
+    // The seconds a read may take: what Go's connection gives one, or less.
+    limit: std::cell::Cell<u64>,
 }
 impl Store {
+    pub fn limit(&self, until: std::time::Instant) {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        self.limit.set(left.as_secs().clamp(1, READ_LIMIT));
+    }
     pub fn writer(&self) -> Self {
         Self {
             client: self.client.clone(),
@@ -164,6 +185,7 @@ impl Store {
             database: self.database.clone(),
             batches: RefCell::default(),
             partitions: RefCell::default(),
+            limit: std::cell::Cell::new(READ_LIMIT),
         }
     }
 
@@ -195,6 +217,7 @@ impl Store {
             database: setting("CLICKHOUSE_DATABASE", "traceway"),
             batches: RefCell::default(),
             partitions: RefCell::default(),
+            limit: std::cell::Cell::new(READ_LIMIT),
         };
         Ok(db)
     }
@@ -231,17 +254,17 @@ impl Store {
         }
         Ok(())
     }
-    fn send(&self, sql: &str, data: Vec<u8>) -> Result<Vec<u8>> {
-        self.request(sql, data, &[])
+    fn send(&self, sql: &str, data: Vec<u8>) -> Result<()> {
+        self.request(sql, data, &[]).map(drop)
     }
     pub fn command(&self, sql: &str) -> Result<()> {
-        self.send(sql, vec![]).map(drop)
+        self.send(sql, vec![])
     }
     pub fn query_command(&self, sql: &str, args: Vec<Value>) -> Result<()> {
         let (sql, params) = bind(sql, &args)?;
         self.request(&sql, vec![], &params).map(drop)
     }
-    fn request(&self, sql: &str, data: Vec<u8>, params: &[(String, String)]) -> Result<Vec<u8>> {
+    fn request(&self, sql: &str, data: Vec<u8>, params: &[(String, String)]) -> Result<Response> {
         let rows = if data.is_empty() {
             0
         } else {
@@ -256,18 +279,21 @@ impl Store {
         sql: &str,
         mut data: Vec<u8>,
         params: &[(String, String)],
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Response> {
         let mut request = self
             .client
             .post(&self.url)
             .query(params)
             .basic_auth(&self.user, Some(&self.password))
+            .header(ACCEPT_ENCODING, "lz4")
             .query(&[
                 ("database", self.database.as_str()),
                 ("date_time_input_format", "best_effort"),
                 ("output_format_json_quote_64bit_integers", "0"),
+                ("output_format_json_validate_utf8", "1"),
                 ("session_timezone", "UTC"),
                 ("wait_end_of_query", "1"),
+                ("enable_http_compression", "1"),
             ]);
         if data.is_empty() {
             data = sql.as_bytes().to_vec()
@@ -275,6 +301,12 @@ impl Store {
             request = request.query(&[("query", sql)]);
             if async_insert() {
                 request = request.query(ASYNC_INSERT);
+            }
+            if data.len() > COMPRESSED_FROM {
+                let mut packed = FrameEncoder::new(Vec::with_capacity(data.len() / 4));
+                packed.write_all(&data).map_err(failure)?;
+                data = packed.finish().map_err(failure)?;
+                request = request.header(CONTENT_ENCODING, "lz4");
             }
         }
         let response = request.body(data).send().map_err(unavailable)?;
@@ -284,7 +316,12 @@ impl Store {
                 .get("x-clickhouse-exception-code")
                 .and_then(|v| v.to_str().ok())
                 .map(String::from);
-            let raw = response.text().map_err(unavailable)?;
+            let mut raw = Vec::new();
+            decoded(response)
+                .take(1 << 20)
+                .read_to_end(&mut raw)
+                .map_err(unavailable)?;
+            let raw = String::from_utf8_lossy(&raw);
             let code = exception_code(header.as_deref(), &raw);
             let transient = transient_exception(code, &raw);
             let msg = go_exception(&raw).chars().take(400).collect::<String>();
@@ -294,7 +331,7 @@ impl Store {
                 failure(msg)
             });
         }
-        Ok(response.bytes().map_err(unavailable)?.to_vec())
+        Ok(response)
     }
     pub fn begin(&self) {
         *self.batches.borrow_mut() = Some(BTreeMap::new())
@@ -316,10 +353,10 @@ impl Store {
                     let db = self.writer();
                     std::thread::Builder::new()
                         .stack_size(2 << 20)
-                        .spawn_scoped(scope, move || db.send(&sql, rows).map(drop))
+                        .spawn_scoped(scope, move || db.send(&sql, rows))
                 })
                 .collect::<Vec<_>>();
-            let mut result = self.send(&sql, rows).map(drop);
+            let mut result = self.send(&sql, rows);
             for other in others {
                 let written = match other.map(std::thread::ScopedJoinHandle::join) {
                     Ok(Ok(written)) => written,
@@ -446,60 +483,145 @@ impl Store {
         Ok(1)
     }
     pub fn query(&self, sql: &str, args: Vec<Value>) -> Result<Vec<Row>> {
+        let mut stream = self.stream(sql, args, None)?;
+        let mut rows = vec![];
+        while let Some(row) = stream.next()? {
+            rows.push(row);
+        }
+        Ok(rows)
+    }
+    /// A read of the server, held to its limit.
+    pub fn read(&self, sql: &str, args: Vec<Value>) -> Result<Stream> {
+        // Nobody waits for the rest of a page whose reader hung up.
+        if crate::http1::client().is_some_and(|c| c.gone()) {
+            return Err(failure("context canceled"));
+        }
+        self.stream(sql, args, Some(self.limit.get()))
+    }
+    // The server answers once the whole result is there (wait_end_of_query), so an error is a status
+    // and never the end of a result; it is then decoded a row at a time.
+    fn stream(&self, sql: &str, args: Vec<Value>, limit: Option<u64>) -> Result<Stream> {
         let sql=sql.replace("SELECT otlp FROM","SELECT base64Encode(resource_pb),base64Encode(scope_pb),base64Encode(span_pb) FROM")
             .replace("otlp DESC","span_version DESC").replace("instr(","position(");
-        let raw = sql.starts_with("SELECT base64Encode(resource_pb)");
+        let otlp = sql.starts_with("SELECT base64Encode(resource_pb)");
         let (sql, mut params) = bind(&sql, &args)?;
-        // Go's connection setting. Commands go without it: a migration or a rollup repair may run longer.
-        params.push(("max_execution_time".into(), "60".into()));
-        let data = self.request(&format!("{sql} FORMAT JSONCompact"), vec![], &params)?;
-        let result: Json = crate::go_json::from_slice(&data).map_err(failure)?;
-        let meta = result["meta"]
-            .as_array()
-            .ok_or_else(|| failure("missing metadata"))?;
-        let names = Arc::new(
-            meta.iter()
-                .map(|m| m["name"].as_str().unwrap_or_default().into())
-                .collect::<Vec<_>>(),
-        );
-        result["data"]
-            .as_array()
-            .ok_or_else(|| failure("missing rows"))?
-            .iter()
-            .map(|r| {
-                let values = if raw {
-                    let b = |i: usize| {
-                        STANDARD
-                            .decode(r[i].as_str().unwrap_or_default())
-                            .map_err(failure)
-                    };
-                    let mut resource = ResourceSpans::decode(&*b(0)?).map_err(failure)?;
-                    let mut scope = ScopeSpans::decode(&*b(1)?).map_err(failure)?;
-                    scope.spans.push(Span::decode(&*b(2)?).map_err(failure)?);
-                    resource.scope_spans.push(scope);
-                    vec![Value::Blob(resource.encode_to_vec())]
-                } else {
-                    r.as_array()
-                        .ok_or_else(|| failure("invalid row"))?
-                        .iter()
-                        .map(|v| match v {
-                            Json::Null => Value::Null,
-                            Json::String(s) => Value::Text(s.clone()),
-                            Json::Number(n) => n
-                                .as_i64()
-                                .map_or_else(|| Value::Real(n.as_f64().unwrap()), Value::Integer),
-                            Json::Bool(v) => Value::Integer(*v as i64),
-                            _ => Value::Text(v.to_string()),
-                        })
-                        .collect()
-                };
-                Ok(Row {
-                    names: names.clone(),
-                    values,
-                })
-            })
-            .collect()
+        if let Some(limit) = limit {
+            params.push(("max_execution_time".into(), limit.to_string()));
+        }
+        let sql = format!("{sql} FORMAT JSONCompactEachRowWithNames");
+        let response = self.request(&sql, vec![], &params)?;
+        let mut stream = Stream {
+            source: BufReader::with_capacity(64 << 10, decoded(response)),
+            line: vec![],
+            names: Arc::default(),
+            otlp,
+        };
+        if !stream.fill()? {
+            return Err(failure("missing metadata"));
+        }
+        stream.names = Arc::new(crate::go_json::from_slice(&stream.line).map_err(failure)?);
+        Ok(stream)
     }
+}
+
+fn decoded(response: Response) -> Box<dyn Read + Send> {
+    if response
+        .headers()
+        .get(CONTENT_ENCODING)
+        .is_some_and(|v| v == "lz4")
+    {
+        Box::new(FrameDecoder::new(response))
+    } else {
+        Box::new(response)
+    }
+}
+
+pub struct Stream {
+    source: BufReader<Box<dyn Read + Send>>,
+    line: Vec<u8>,
+    names: Arc<Vec<String>>,
+    otlp: bool,
+}
+impl Stream {
+    fn fill(&mut self) -> Result<bool> {
+        self.line.clear();
+        self.source
+            .read_until(b'\n', &mut self.line)
+            .map_err(unavailable)?;
+        Ok(!self.line.is_empty())
+    }
+    pub fn next(&mut self) -> Result<Option<Row>> {
+        if !self.fill()? {
+            return Ok(None);
+        }
+        let mut values = serde_json::from_slice::<Vec<Cell>>(&self.line)
+            .map_err(failure)?
+            .into_iter()
+            .map(|c| c.0)
+            .collect::<Vec<_>>();
+        if self.otlp {
+            let part = |i: usize| match values.get(i) {
+                Some(Value::Text(s)) => STANDARD.decode(s).map_err(failure),
+                _ => Err(failure("invalid row")),
+            };
+            let mut resource = ResourceSpans::decode(&*part(0)?).map_err(failure)?;
+            let mut scope = ScopeSpans::decode(&*part(1)?).map_err(failure)?;
+            scope.spans.push(Span::decode(&*part(2)?).map_err(failure)?);
+            resource.scope_spans.push(scope);
+            values = vec![Value::Blob(resource.encode_to_vec())];
+        }
+        Ok(Some(Row {
+            names: self.names.clone(),
+            values,
+        }))
+    }
+}
+
+/// One value of a row, read without building a JSON tree of the result.
+struct Cell(Value);
+impl<'de> Deserialize<'de> for Cell {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
+            type Value = Cell;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a value")
+            }
+            fn visit_unit<E>(self) -> std::result::Result<Cell, E> {
+                Ok(Cell(Value::Null))
+            }
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Cell, E> {
+                Ok(Cell(Value::Integer(v.into())))
+            }
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Cell, E> {
+                Ok(Cell(Value::Integer(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Cell, E> {
+                Ok(Cell(
+                    i64::try_from(v).map_or(Value::Real(v as f64), Value::Integer),
+                ))
+            }
+            fn visit_f64<E>(self, v: f64) -> std::result::Result<Cell, E> {
+                Ok(Cell(Value::Real(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Cell, E> {
+                Ok(Cell(Value::Text(v.into())))
+            }
+            fn visit_string<E>(self, v: String) -> std::result::Result<Cell, E> {
+                Ok(Cell(Value::Text(v)))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> std::result::Result<Cell, A::Error> {
+                nested(SeqAccessDeserializer::new(seq))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<Cell, A::Error> {
+                nested(MapAccessDeserializer::new(map))
+            }
+        }
+        d.deserialize_any(Read)
+    }
+}
+fn nested<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Cell, D::Error> {
+    Ok(Cell(Value::Text(Json::deserialize(d)?.to_string())))
 }
 fn escaped(buf: &mut Vec<u8>, s: &[u8]) {
     for &b in s {
@@ -546,7 +668,13 @@ fn bind(sql: &str, args: &[Value]) -> Result<BoundQuery> {
     if missing {
         return Err(failure("missing SQL argument"));
     }
-    Ok((query, params.into_iter().collect()))
+    // telemetry::json_string: the key is a JSON path parameter, and it is needed twice.
+    static ATTRIBUTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"mapValueOrNull\((\w+(?:\.\w+)*),(\{p[0-9]+:String\})\)").unwrap()
+    });
+    let key = "JSONExtractString(substring($2,3))";
+    let query = ATTRIBUTE.replace_all(&query, format!("if(mapContains($1,{key}),$1[{key}],NULL)"));
+    Ok((query.into_owned(), params.into_iter().collect()))
 }
 
 #[cfg(test)]
@@ -654,6 +782,7 @@ mod tests {
             database: String::new(),
             batches: RefCell::default(),
             partitions: RefCell::default(),
+            limit: std::cell::Cell::new(READ_LIMIT),
         }
     }
 
@@ -704,6 +833,7 @@ mod tests {
             database: String::new(),
             batches: RefCell::default(),
             partitions: RefCell::default(),
+            limit: std::cell::Cell::new(READ_LIMIT),
         };
         store.begin();
         let day = |i: i64| {

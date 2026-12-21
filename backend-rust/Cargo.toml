@@ -38,6 +38,7 @@ sourcemap = "9"
 duckdb = { version = "1.20001.0", features = ["chrono", "serde_json"], optional = true }
 
 libpq = { version = "5", optional = true }
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "frame", "safe-encode", "safe-decode"], optional = true }
 proguard = "5.10.5"
 addr2line = { version = "0.25", default-features = false, features = ["std"] }
 object = "0.37"
@@ -58,7 +59,7 @@ members = ["cli"]
 default-members = [".","cli"]
 
 [features]
-pgch = ["dep:libpq"]
+pgch = ["dep:libpq", "dep:lz4_flex"]
 duckdb = ["dep:duckdb"]
 
 # frontend::redirect builds a Location header with the control bytes Go's http.Redirect sends;

@@ -42,6 +42,11 @@ pub static MAIN_POOL: Pool = Pool {
     waits: AtomicU64::new(0),
     wait_ns: AtomicU64::new(0),
 };
+/// Statements of this thread are the telemetry database's, as after locking it.
+#[cfg(not(feature = "pgch"))]
+pub fn telemetry_reads() {
+    sql::namespace("telemetry");
+}
 #[cfg(not(feature = "pgch"))]
 pub static TELEMETRY_POOL: Pool = Pool {
     name: "telemetry",
@@ -775,17 +780,18 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
     let (busy, waits, wait_ms) = MAIN_POOL.stats(&app.main);
     #[cfg(not(feature = "pgch"))]
     let pools = {
-        let telemetry = TELEMETRY_POOL.stats(&app.telemetry);
+        let writer = TELEMETRY_POOL.stats(&app.telemetry);
+        let (open, in_use, waited, wait_ns) = app.views.stats();
         [
             ("main", MAIN, 1, 1_u64, busy, waits, wait_ms),
             (
                 "telemetry",
                 ["telemetry.wait_count", "telemetry.wait_ms"],
-                1,
-                1,
-                telemetry.0,
-                telemetry.1,
-                telemetry.2,
+                1 + crate::views::READERS as u64,
+                1 + open,
+                writer.0 + in_use,
+                writer.1 + waited,
+                writer.2 + wait_ns / 1_000_000,
             ),
         ]
     };

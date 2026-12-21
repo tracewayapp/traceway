@@ -140,7 +140,7 @@ fn storage_dirs(announce: bool) -> Vec<(&'static str, PathBuf, u64)> {
             continue;
         }
         if env::var("STORAGE_TYPE").is_ok_and(|s| !matches!(s.as_str(), "" | "local"))
-            || (name == "profiles" && env::var("PROFILE_ARCHIVE_RAW").as_deref() != Ok("true"))
+            || (name == "profiles" && !profiles::archives())
         {
             continue;
         }

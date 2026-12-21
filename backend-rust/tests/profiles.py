@@ -1,5 +1,9 @@
 """Small profiles with duplicate leaf samples, filtered labels and inline frames."""
 import gzip
+import os
+from pathlib import Path
+import tempfile
+import time
 import unittest
 from server import AT, PAGE, WINDOW, fresh, iso
 
@@ -171,6 +175,43 @@ class Profiles(unittest.TestCase):
         read('pprof',serverName='missing',status=404)
         read('series',labels={'secret':'checkout'},status=400)
         c.call('POST','profiles/ingest',b'bad',status=400,token=c.ingest)
+
+    def test_gauges(self):
+        """A flame graph of a gauge adds up the last profile of each server."""
+        c = self.enterContext(fresh())
+        c.register()
+        heap = pprof().replace(b'\x03cpu', b'\x0binuse_space')
+        def at(body, seconds):
+            return body.replace(field(9, AT*10**9), field(9, AT*10**9 + int(seconds*10**9)))
+        for host, seconds in [('a', 0), ('b', 1), ('a', 2.5)]:
+            c.call('POST', f'profiles/ingest?service=shop&serverName={host}', at(heap, seconds), token=c.ingest,
+                   headers={'Content-Type':'application/octet-stream'})
+        def read(path, **extra):
+            return c.call('POST', 'profiles/'+path, {**WINDOW, **PAGE, 'serviceName':'shop', 'type':'inuse_space',
+                          'isGauge':True, **extra}, scoped=True)
+        self.assertEqual(read('flamegraph')['value'], 150)
+        self.assertEqual(read('top')[0]['flat'], 150)
+        self.assertEqual(read('flamegraph', serverName='a')['value'], 75)
+        group, = read('grouped')['data']
+        self.assertEqual((group['profileCount'], group['lastSeen']), (3, iso(AT + 2.5).replace('500000Z', '5Z')))
+
+    def test_archive(self):
+        """Every spelling Go's ParseBool takes for true keeps the uploads, and ages them out."""
+        with tempfile.TemporaryDirectory() as root:
+            old = Path(root)/'profiles'/'old.pprof'
+            old.parent.mkdir()
+            old.write_bytes(b'old')
+            os.utime(old, (AT - 90*86400,)*2)
+            c = self.enterContext(fresh(PROFILE_ARCHIVE_RAW='TRUE', STORAGE_PATH=root))
+            c.register()
+            c.call('POST', 'profiles/ingest?service=shop', pprof(), token=c.ingest,
+                   headers={'Content-Type':'application/octet-stream'})
+            for _ in range(100):
+                kept = [p for p in Path(root).rglob('*.pprof') if p.stat().st_size]
+                if kept and old not in kept:
+                    break
+                time.sleep(.1)
+            self.assertEqual([p.read_bytes() for p in kept], [pprof()])
 
 
 if __name__ == '__main__':

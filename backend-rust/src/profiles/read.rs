@@ -7,7 +7,7 @@ fn grouped(app: &App, p: &str, s: details::Search) -> Result {
     let mut groups = BTreeMap::new();
     let db = app.store()?;
     let time = telemetry::epoch("recorded_at");
-    let mut stmt=db.prepare(&format!("SELECT service_name,profile_type,unit,is_gauge,sample_count,total_value,{time} FROM profiles WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at"))?;
+    let mut stmt=db.prepare(&format!("SELECT service_name,profile_type,unit,is_gauge,sample_count,total_value,{time},profiles.recorded_at FROM profiles WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY profiles.recorded_at"))?;
     let mut rows = stmt.query(telemetry::params![p, stamp(a), stamp(b)])?;
     while let Some(row) = rows.next()? {
         let service: String = row.get(0)?;
@@ -35,7 +35,7 @@ fn grouped(app: &App, p: &str, s: details::Search) -> Result {
                 .unwrap_or_default()
                 .wrapping_add(total)
         );
-        item["lastSeen"] = json!(DateTime::from_timestamp(at, 0));
+        item["lastSeen"] = json!(display_date(row.get(7)?));
     }
     let order = match s.order_by.as_str() {
         "sample_count" => "sampleCount",
@@ -248,14 +248,16 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
     let mut types = BTreeMap::new();
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
     let mut stacks = Stacks::new();
-    let mut latest = String::new();
+    // A gauge counts what is there now: the last profile of each server.
+    let mut latest = HashMap::<String, String>::new();
     let db = app.store()?;
     let graph = matches!(op, "top" | "flamegraph" | "pprof");
     let frame = if graph { "st.stack" } else { "'[]'" };
     let join = if !graph {
         ""
     } else if cfg!(feature = "pgch") {
-        "ANY INNER JOIN profiling_stacks st ON st.project_id=s.project_id AND st.service_name=s.service_name AND st.stack_hash=s.stack_hash"
+        // A stack is stored again until its parts merge. ANY INNER would keep one sample of each stack too.
+        "LEFT SEMI JOIN profiling_stacks st ON st.project_id=s.project_id AND st.service_name=s.service_name AND st.stack_hash=s.stack_hash"
     } else {
         "JOIN profiling_stacks st ON st.project_id=s.project_id AND st.service_name=s.service_name AND st.stack_hash=s.stack_hash"
     };
@@ -307,9 +309,7 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
         if graph {
             if gauge {
                 let id: String = row.get(9)?;
-                if latest.is_empty() {
-                    latest = id
-                } else if latest != id {
+                if *latest.entry(host).or_insert_with(|| id.clone()) != id {
                     continue;
                 }
             }

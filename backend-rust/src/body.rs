@@ -32,11 +32,18 @@ pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Ve
     let start = Instant::now();
     let stop = start + Duration::from_secs(total);
     let mut armed = start;
+    http1::set_read_deadline(Some((armed + idle).min(stop)));
     while let Some(frame) = timeout_at((armed + idle).min(stop), frames.next())
         .await
         .map_err(|_| slow())?
     {
-        let data = frame.map_err(|_| invalid())?;
+        let data = frame.map_err(|e| {
+            if http1::timed_out(&e) {
+                slow()
+            } else {
+                invalid()
+            }
+        })?;
         if data.is_empty() {
             continue;
         }
@@ -51,6 +58,7 @@ pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Ve
         }
         buffer.extend_from_slice(&data);
         if declared == Some(buffer.len() as u64) {
+            http1::set_read_deadline(None);
             break;
         }
         let now = Instant::now();
@@ -61,74 +69,10 @@ pub async fn read(body: Body, path: &str, max: usize, ingest: bool) -> Result<Ve
             return Err(slow());
         }
         if now - armed >= idle / 4 {
-            armed = now
+            armed = now;
+            http1::set_read_deadline(Some((armed + idle).min(stop)));
         }
     }
+    http1::set_read_deadline(None);
     Ok(buffer)
-}
-
-struct Relay {
-    rx: tokio::sync::mpsc::Receiver<std::result::Result<axum::body::Bytes, axum::Error>>,
-    hint: http_body::SizeHint,
-}
-impl HttpBody for Relay {
-    type Data = axum::body::Bytes;
-    type Error = axum::Error;
-    fn poll_frame(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<std::result::Result<http_body::Frame<Self::Data>, Self::Error>>>
-    {
-        self.rx
-            .poll_recv(cx)
-            .map(|frame| frame.map(|r| r.map(http_body::Frame::data)))
-    }
-    fn size_hint(&self) -> http_body::SizeHint {
-        self.hint
-    }
-}
-/// Go's server reads up to 256 KB of a body its handler left unread, so the connection stays open
-/// for the next request, where hyper would close it. The handler reads this relay, and whatever
-/// it leaves is read here once it is done.
-pub fn relayed(body: Body) -> Body {
-    let hint = body.size_hint();
-    if hint.upper() == Some(0) {
-        return body;
-    }
-    let (tx, rx) = tokio::sync::mpsc::channel(1);
-    tokio::spawn(async move {
-        let mut frames = body.into_data_stream();
-        let mut left = 256usize << 10;
-        loop {
-            let frame = if tx.is_closed() {
-                match tokio::time::timeout(Duration::from_secs(30), frames.next()).await {
-                    Ok(frame) => frame,
-                    Err(_) => return,
-                }
-            } else {
-                tokio::select! {
-                    frame = frames.next() => frame,
-                    () = tx.closed() => continue,
-                }
-            };
-            match frame {
-                None => return,
-                Some(Err(e)) => {
-                    let _ = tx.send(Err(e)).await;
-                    return;
-                }
-                Some(Ok(data)) => {
-                    if let Err(tokio::sync::mpsc::error::SendError(Ok(data))) =
-                        tx.send(Ok(data)).await
-                    {
-                        if data.len() > left {
-                            return;
-                        }
-                        left -= data.len();
-                    }
-                }
-            }
-        }
-    });
-    Body::new(Relay { rx, hint })
 }

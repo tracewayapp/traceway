@@ -1,18 +1,6 @@
 use super::*;
-use axum::http::{Extensions, HeaderMap, Version, header};
-use tower_http::compression::predicate::{DefaultPredicate, Predicate, SizeAbove};
+use axum::http::header;
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
-
-#[derive(Clone)]
-pub struct Plain;
-
-pub fn compression() -> impl Predicate {
-    let compress =
-        |_: StatusCode, _: Version, _: &HeaderMap, ext: &Extensions| ext.get::<Plain>().is_none();
-    DefaultPredicate::new()
-        .and(SizeAbove::new(1024))
-        .and(compress)
-}
 
 fn file(name: &str) -> Option<&'static [u8]> {
     ASSETS
@@ -20,35 +8,47 @@ fn file(name: &str) -> Option<&'static [u8]> {
         .ok()
         .map(|i| ASSETS[i].1)
 }
-fn asset(name: &str, bytes: &'static [u8]) -> Response {
-    let mime = match name.rsplit('.').next().unwrap_or_default() {
+/// cmd/run.go's detectContentType.
+fn content_type(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or_default() {
         "html" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
         "js" => "application/javascript; charset=utf-8",
         "json" => "application/json",
-        "css" => "text/css; charset=utf-8",
         "png" => "image/png",
-        "ico" => "image/x-icon",
-        "jpeg" | "jpg" => "image/jpeg",
+        "jpg" | "jpeg" => "image/jpeg",
         "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
-        "txt" if name == "robots.txt" => "text/plain",
         _ => "application/octet-stream",
-    };
-    let mut response = ([(header::CONTENT_TYPE, mime)], bytes).into_response();
-    if name.starts_with("_app/") {
-        let cache = if name.starts_with("_app/immutable/") {
-            "public, max-age=31536000, immutable"
-        } else {
-            "no-cache"
-        };
-        response
-            .headers_mut()
-            .insert(header::CACHE_CONTROL, cache.parse().unwrap());
     }
-    response
 }
-
+fn asset(name: &str, bytes: &'static [u8]) -> Response {
+    gobind::data(200, content_type(name), bytes)
+}
+/// appAssetHandler, serveStaticFile and the static file server.
+fn routed(name: &str) -> Response {
+    let Some(data) = file(name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match name {
+        "favicon.ico" => gobind::data(200, "image/x-icon", data),
+        "robots.txt" => gobind::data(200, "text/plain", data),
+        _ => {
+            let mut response = asset(name, data);
+            let cache = if name.starts_with("_app/immutable/") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, cache.parse().unwrap());
+            response
+        }
+    }
+}
 fn escaped(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -79,37 +79,40 @@ pub fn clean_path(p: &str) -> String {
 /// What net/http's Redirect (gin's c.Redirect) answers: a path is cleaned, and a GET gets a short
 /// HTML body.
 pub fn redirect(method: &str, status: StatusCode, location: &str) -> Response {
-    let mut url = location.to_owned();
-    let host = location.starts_with("//") && !location.starts_with("///");
-    if !location.contains("://") && !host {
-        let (path, query) = location
-            .split_once('?')
-            .map_or((location, None), |(p, q)| (p, Some(q)));
-        let mut path = clean_path(path);
-        if location
-            .split('?')
-            .next()
-            .unwrap_or_default()
-            .ends_with('/')
-            && !path.ends_with('/')
-        {
-            path.push('/')
+    redirect_bytes(method, status, location.as_bytes())
+}
+pub fn redirect_bytes(method: &str, status: StatusCode, location: &[u8]) -> Response {
+    let mut url = location.to_vec();
+    let text = String::from_utf8_lossy(location);
+    let host = text.starts_with("//") && !text.starts_with("///");
+    if !text.contains("://") && !host {
+        let (path, query) = match location.iter().position(|&c| c == b'?') {
+            Some(i) => (&location[..i], &location[i..]),
+            None => (location, &b""[..]),
+        };
+        let mut cleaned = clean_path(&String::from_utf8_lossy(path)).into_bytes();
+        if path.ends_with(b"/") && !cleaned.ends_with(b"/") {
+            cleaned.push(b'/')
         }
-        url = query.map_or_else(|| path.clone(), |q| format!("{path}?{q}"));
+        cleaned.extend_from_slice(query);
+        url = cleaned;
     }
-    let header = url
-        .bytes()
-        .map(|b| {
+    let header: String = url
+        .iter()
+        .map(|&b| {
             if b < 0x80 {
                 (b as char).to_string()
             } else {
-                format!("%{b:02X}")
+                format!("%{b:02x}")
             }
         })
-        .collect::<String>();
+        .collect();
     let mut response = status.into_response();
     let headers = response.headers_mut();
-    headers.insert(header::LOCATION, header.parse().unwrap());
+    headers.insert(
+        header::LOCATION,
+        axum::http::HeaderValue::from_bytes(header.as_bytes()).unwrap(),
+    );
     if matches!(method, "GET" | "HEAD") {
         headers.insert(
             header::CONTENT_TYPE,
@@ -118,7 +121,19 @@ pub fn redirect(method: &str, status: StatusCode, location: &str) -> Response {
     }
     if method == "GET" {
         let text = status.canonical_reason().unwrap_or_default();
-        *response.body_mut() = format!("<a href=\"{}\">{text}</a>.\n\n", escaped(&url)).into();
+        let mut body = b"<a href=\"".to_vec();
+        for &c in &url {
+            match c {
+                b'&' => body.extend_from_slice(b"&amp;"),
+                b'<' => body.extend_from_slice(b"&lt;"),
+                b'>' => body.extend_from_slice(b"&gt;"),
+                b'"' => body.extend_from_slice(b"&#34;"),
+                b'\'' => body.extend_from_slice(b"&#39;"),
+                c => body.push(c),
+            }
+        }
+        body.extend_from_slice(format!("\">{text}</a>.\n\n").as_bytes());
+        *response.body_mut() = body.into();
     }
     response
 }
@@ -135,17 +150,17 @@ fn site(app: &App, host: &str) -> Result<Option<(String, String, String)>> {
 }
 
 pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
-    let name = req.uri().path().strip_prefix('/').unwrap_or_default();
+    let (parts, _) = req.into_parts();
+    let path = http1::path(&parts);
+    let req = Request::from_parts(parts, axum::body::Body::empty());
+    let name = path.strip_prefix('/').unwrap_or(&path);
     let accept = req
         .headers()
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    let fixed = name.starts_with("_app/") || matches!(name, "robots.txt" | "favicon.ico");
-    if fixed && matches!(req.method().as_str(), "GET" | "HEAD") {
-        return Ok(file(name)
-            .map(|d| asset(name, d))
-            .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response()));
+    if routes::site(req.method().as_str(), &path) && !name.starts_with("assets/") {
+        return Ok(routed(name));
     }
     if name.starts_with("api")
         || (accept.contains("application/json")
@@ -173,7 +188,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
         .await
         .map_err(internal)??;
     if let Some((title, slug, description)) = status {
-        if !name.is_empty() {
+        if path != "/" {
             return Ok(redirect(req.method().as_str(), StatusCode::FOUND, "/"));
         }
         let title = escaped(&title) + " status";
@@ -193,14 +208,12 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
                 1,
             )
             .replacen("</head>", &(tags + "</head>"), 1);
-        return Ok((
-            [(
-                header::CONTENT_SECURITY_POLICY,
-                "base-uri 'self'; form-action 'self'",
-            )],
-            axum::response::Html(html),
-        )
-            .into_response());
+        let mut response = gobind::data(200, "text/html; charset=utf-8", html);
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static("base-uri 'self'; form-action 'self'"),
+        );
+        return Ok(response);
     }
     if name == "embed/dashboard" {
         return Ok(file("embed/dashboard.html")

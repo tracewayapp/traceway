@@ -49,7 +49,8 @@ serde_yaml_ng = "0.10.0"
 indexmap = "2"
 rusty-s3 = { version = "0.12.0", default-features = false, features = ["rustcrypto"] }
 dotenvy = "0.15"
-tower-http = { version = "0.6", features = ["compression-gzip"] }
+tower = { version = "0.5", features = ["util"] }
+ruzstd = "0.8"
 matchit = "0.8.4"
 
 [workspace]

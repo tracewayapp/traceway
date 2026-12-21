@@ -20,6 +20,7 @@ mod frontend;
 mod go_json;
 mod gobind;
 mod groups;
+mod http1;
 mod ingest;
 mod issues;
 mod logs;
@@ -55,8 +56,7 @@ mod telemetry;
 mod tokens;
 
 use axum::{
-    Router,
-    extract::{ConnectInfo, Request, State},
+    extract::{ConnectInfo, Request},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -664,50 +664,6 @@ impl Call {
     }
 }
 
-// Do not advertise reuse after refusing a request with an unread body.
-fn reject_unread(error: Error) -> Response {
-    let mut response = error.into_response();
-    response
-        .headers_mut()
-        .insert("connection", "close".parse().unwrap());
-    response
-}
-
-// A client may still be sending when admission expires. Drain small uploads a
-// frame at a time so the SDK can read Retry-After without holding an ingest slot.
-async fn reject_busy(body: axum::body::Body, error: Error) -> Response {
-    drain_or_close(body, error.into_response()).await
-}
-
-async fn drain_or_close(mut body: axum::body::Body, mut response: Response) -> Response {
-    use axum::body::HttpBody;
-    use std::{future::poll_fn, pin::Pin};
-    if body
-        .size_hint()
-        .upper()
-        .is_some_and(|n| n <= 2 * 1024 * 1024)
-    {
-        let drain = async {
-            while let Some(frame) = poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
-                if frame.is_err() {
-                    return false;
-                }
-            }
-            true
-        };
-        if tokio::time::timeout(Duration::from_secs(1), drain)
-            .await
-            .unwrap_or(false)
-        {
-            return response;
-        }
-    }
-    response
-        .headers_mut()
-        .insert("connection", "close".parse().unwrap());
-    response
-}
-
 async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let path = req.uri().path();
     if req.method() == "OPTIONS" && routes::cors(path).is_some() {
@@ -720,10 +676,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             _ => {}
         }
     }
-    if matches!(
-        req.uri().path(),
-        "/mcp" | "/mcp/write" | "/mcp/" | "/mcp/write/"
-    ) || req.uri().path().starts_with("/.well-known/oauth-")
+    if let Some(to) = routes::trailing_slash(req.method().as_str(), path) {
+        return Ok(routes::redirect(&req, &to));
+    }
+    if (path.starts_with("/mcp") || path.starts_with("/.well-known/"))
+        && routes::site(req.method().as_str(), path)
     {
         return mcp::handle(app, req).await;
     }
@@ -756,7 +713,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     if let Some(max) = routes::ip_limit(method, route)
         && let Err(e) = app.limit(ip, &format!("{method} {route}"), max)
     {
-        return Ok(drain_or_close(body, e.into_response()).await);
+        return Ok(e.into_response());
     }
     let max = match path {
         "login"
@@ -807,9 +764,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
     }
     if parts.method == "POST" && (path == "runners/poll" || path.starts_with("runners/results/")) {
-        if let Err(e) = monitor::runner::authorize(&token) {
-            return Ok(reject_unread(e));
-        }
+        monitor::runner::authorize(&token)?;
         let limit = if path == "runners/poll" { max } else { 6 << 20 };
         let data = body::read(body, path, limit, false).await?;
         return monitor::runner::handle(
@@ -837,7 +792,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .map_err(internal)?
         {
             Ok(project) => Some(project),
-            Err(error) => return Ok(reject_unread(error)),
+            Err(error) => return Err(error),
         }
     } else {
         None
@@ -868,11 +823,12 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let mut permit = if let Some(gate) = gate {
         match gate.acquire().await {
             Ok(slot) => Some(slot),
-            Err(error) => return Ok(reject_busy(body, error).await),
+            Err(error) => return Err(error),
         }
     } else {
         None
     };
+    let query = http1::url::parse_query(parts.uri.query().unwrap_or(""));
     let mut call = Call {
         project: None,
         user: None,
@@ -892,20 +848,18 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         ip,
         method: parts.method.to_string(),
         path: path.into(),
-        timeframes: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
-            .filter(|(k, _)| k == "timeframe")
-            .count(),
-        visitor_filters: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+        timeframes: query.iter().filter(|(k, _)| k == "timeframe").count(),
+        visitor_filters: query
+            .iter()
             .filter(|(k, _)| k == "filter")
-            .map(|(_, v)| v.into_owned())
+            .map(|(_, v)| v.clone())
             .collect(),
-        tags: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+        tags: query
+            .iter()
             .filter(|(k, _)| k == "tag")
-            .map(|(_, v)| v.into_owned())
+            .map(|(_, v)| v.clone())
             .collect(),
-        query: url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
-            .into_owned()
-            .collect(),
+        query: query.into_iter().rev().collect(),
         raw: parts.uri.query().unwrap_or("").into(),
         token,
         body: Vec::new(),
@@ -950,17 +904,13 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         {
             Ok(c) => c,
             Err(e) => {
-                let response = error_response(query::route(path).map(|(_, log, _)| log), e);
-                return Ok(drain_or_close(body, response).await);
+                return Ok(error_response(query::route(path).map(|(_, log, _)| log), e));
             }
         };
     }
     // Go parses a query API's form itself, and a GET has no form body to read.
     let protocol = query::route(path).map(|(_, log, _)| log);
-    let mut unread = None;
-    if method == "GET" && protocol.is_some() {
-        unread = Some(body);
-    } else {
+    if method != "GET" || protocol.is_none() {
         call.body = match body::read(body, path, max, ingest).await {
             Ok(bytes) => bytes,
             Err(e) => {
@@ -972,6 +922,9 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
                 }
                 if e.0 == 413 && protocol.is_some() {
                     return Err(err(413, "the request body is too large"));
+                }
+                if e.0 == 400 && routes::buffered(method, route) {
+                    return Err(err(400, "Could not read request body"));
                 }
                 return Err(e);
             }
@@ -988,7 +941,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         }
         return Err(e);
     }
-    let result = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _permit = (permit, prefetch);
         let result = call.run(&app);
         call.record(
@@ -1010,14 +963,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
         Ok(response)
     })
     .await
-    .map_err(internal)?;
-    match unread {
-        Some(body) => {
-            let response = result.unwrap_or_else(|e| error_response(protocol, e));
-            Ok(drain_or_close(body, response).await)
-        }
-        None => result,
-    }
+    .map_err(internal)?
 }
 
 fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
@@ -1049,12 +995,11 @@ fn error_response(protocol: Option<bool>, mut e: Error) -> Response {
     }
 }
 
-async fn handle(
-    State(app): State<Arc<App>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    req: Request,
-) -> Response {
-    let req = req.map(body::relayed);
+async fn handle(app: Arc<App>, req: Request) -> Response {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or(SocketAddr::from(([127, 0, 0, 1], 0)), |c| c.0);
     let protocol = req
         .uri()
         .path()
@@ -1069,22 +1014,13 @@ async fn handle(
         req.uri().path(),
         "/api/sourcemaps/upload" | "/api/symbols/upload"
     );
-    let cors = routes::cors(req.uri().path())
-        .filter(|m| !req.uri().path().starts_with("/mcp") || m.contains(req.method().as_str()));
+    let cors = routes::cors(req.uri().path()).filter(|m| m.contains(req.method().as_str()));
     let ingest = req.uri().path().starts_with("/api/otel/")
         || matches!(
             req.uri().path(),
             "/api/report" | "/api/recordings" | "/api/profiles/ingest"
         );
-    let plain = [
-        "/api/report",
-        "/api/otel/",
-        "/api/profiles/ingest",
-        "/api/runners/",
-        "/mcp",
-    ]
-    .iter()
-    .any(|prefix| req.uri().path().starts_with(prefix));
+    let method = req.method().clone();
     let span = app.reporter.as_ref().and_then(|r| r.request(&req));
     let client = app.proxies.client(peer.ip().to_canonical(), req.headers());
     let mut res = process(app.clone(), client, req)
@@ -1093,12 +1029,19 @@ async fn handle(
     if let (Some(s), Some(r)) = (span, &app.reporter) {
         r.record(s, &res);
     }
-    if plain {
-        res.extensions_mut().insert(frontend::Plain);
-    }
     let status = res.status();
+    if res.extensions().get::<routes::Bare>().is_some() {
+        return res;
+    }
     let h = res.headers_mut();
-    if !frameable && !h.contains_key("content-security-policy") {
+    if frameable {
+        if !h.contains_key("content-security-policy") {
+            h.insert(
+                "content-security-policy",
+                "base-uri 'self'; form-action 'self'".parse().unwrap(),
+            );
+        }
+    } else if !h.contains_key("content-security-policy") {
         h.insert("x-frame-options", "DENY".parse().unwrap());
         h.insert(
             "content-security-policy",
@@ -1137,7 +1080,7 @@ async fn handle(
             .unwrap(),
         );
     }
-    if ingest {
+    if ingest && matches!(method.as_str(), "POST" | "OPTIONS") {
         h.insert("access-control-allow-origin", "*".parse().unwrap());
         h.insert(
             "access-control-allow-methods",
@@ -1332,36 +1275,24 @@ async fn run() -> anyhow::Result<()> {
             app.mcp.prune();
         }
     });
-    let router = Router::new()
-        .fallback(handle)
-        .layer(
-            tower_http::compression::CompressionLayer::new()
-                .gzip(true)
-                .compress_when(frontend::compression()),
-        )
+    let served = app.clone();
+    let service = tower::ServiceBuilder::new()
         .layer(axum::extract::DefaultBodyLimit::max(250 << 20))
-        .with_state(app.clone());
+        .service_fn(move |req: Request| {
+            let app = served.clone();
+            async move { Ok::<_, std::convert::Infallible>(handle(app, req).await) }
+        });
     let mut servers = tokio::task::JoinSet::new();
     let (shutdown, stop) = tokio::sync::watch::channel(false);
     for listener in listeners {
-        let service = router
-            .clone()
-            .into_make_service_with_connect_info::<SocketAddr>();
-        let mut stop = stop.clone();
-        servers.spawn(async move {
-            axum::serve(listener, service)
-                .with_graceful_shutdown(async move {
-                    let _ = stop.changed().await;
-                })
-                .await
-        });
+        servers.spawn(http1::serve(listener, service.clone(), stop.clone()));
     }
     systemd::ready();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let signal = tokio::select! {
         _=term.recv()=>Some(libc::SIGTERM),
         _=tokio::signal::ctrl_c()=>Some(libc::SIGINT),
-        Some(result)=servers.join_next()=>{result??; None}
+        Some(result)=servers.join_next()=>{result?; None}
     };
     let deadline = Instant::now() + Duration::from_secs(5);
     let stopping = app.clone();
@@ -1445,29 +1376,5 @@ fn shut_down(app: &Arc<App>, deadline: Instant) {
     }
     if let Some(reporter) = &app.reporter {
         reporter.stop(deadline.saturating_duration_since(Instant::now()))
-    }
-}
-
-#[cfg(test)]
-mod overload_tests {
-    use super::*;
-    use axum::body::Body;
-
-    #[tokio::test]
-    async fn overloaded_uploads_drain_only_bounded_bodies() {
-        for size in [
-            0,
-            512 * 1024,
-            700 * 1024,
-            2 * 1024 * 1024,
-            2 * 1024 * 1024 + 1,
-        ] {
-            let response = reject_busy(Body::from(vec![0u8; size]), err(503, "busy")).await;
-            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-            assert_eq!(
-                response.headers().contains_key("connection"),
-                size > 2 * 1024 * 1024
-            );
-        }
     }
 }

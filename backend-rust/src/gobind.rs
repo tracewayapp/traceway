@@ -750,3 +750,18 @@ pub fn unescape(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
+/// gin's c.Data: the body with its Content-Type and, when it is not empty, an explicit Content-Length.
+pub fn data(status: u16, content_type: &str, body: impl Into<axum::body::Bytes>) -> Response {
+    let body: axum::body::Bytes = body.into();
+    let mut response = Response::new(axum::body::Body::from(body.clone()));
+    *response.status_mut() = StatusCode::from_u16(status).unwrap();
+    let headers = response.headers_mut();
+    headers.insert(
+        "content-type",
+        axum::http::HeaderValue::from_str(content_type).unwrap(),
+    );
+    if !body.is_empty() {
+        headers.insert("content-length", body.len().into());
+    }
+    response
+}

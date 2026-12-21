@@ -25,7 +25,7 @@ static VARIABLE_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:\$(\w+)|\$\{(\w+)(?::regex)?\}|\[\[(\w+)\]\])$").unwrap());
 
 /// Go's strconv.Quote, so a bound matcher reads as the saved selection.
-fn quote(s: &str) -> String {
+pub(super) fn quote(s: &str) -> String {
     let mut out = String::from('"');
     for c in s.chars() {
         match c {

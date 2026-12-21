@@ -559,7 +559,9 @@ pub fn widget(db: &telemetry::Connection, id: &str, query: &str, options: Widget
     let (data, hist, ty, _) =
         execute(db, id, &text, log, &w, filters, registry).map_err(|e| match e.0 {
             400 if log => validation(&format!("LogQL: {}", e.1)),
-            400 => validation(&e.1),
+            400 | 422 if !log && !e.1.starts_with("PromQL: ") => {
+                validation(&format!("PromQL: {}", e.1))
+            }
             _ => e,
         })?;
     if !hist.is_empty() {

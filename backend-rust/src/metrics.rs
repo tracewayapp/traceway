@@ -88,7 +88,18 @@ pub(super) fn registry(app: &App, id: &str) -> Result<BTreeMap<String, (String, 
 pub fn query(app: &App, c: &Call, id: &str) -> Result {
     execute(app, id, &c.body, false)
 }
+/// A shared dashboard hides why a stored query was refused, except for a metric that is not a
+/// distribution, as Go does.
 pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
+    run(app, id, body, hidden).map_err(|e| {
+        if hidden && e.0 == 422 && !e.1.contains(" needs a distribution metric, and ") {
+            validation("This widget's query could not be evaluated.")
+        } else {
+            e
+        }
+    })
+}
+fn run(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
     let deadline = Instant::now() + TIMEOUT;
     let q: RequestBody = parse(body)?;
     if q.queries.is_empty() {
@@ -148,15 +159,7 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
                         timeout: deadline.saturating_duration_since(Instant::now()),
                     },
                 )
-                .map_err(|e| {
-                    if e.0 == 503 {
-                        Error(504, e.1, e.2)
-                    } else if hidden {
-                        validation("Unable to run the query")
-                    } else {
-                        e
-                    }
-                })?,
+                .map_err(|e| if e.0 == 503 { Error(504, e.1, e.2) } else { e })?,
             );
             continue;
         }
@@ -303,14 +306,6 @@ pub fn execute(app: &App, id: &str, body: &[u8], hidden: bool) -> Result {
     Ok(json!({"results":results,"intervalMinutes":interval}))
 }
 pub fn discover(app: &App, c: &Call, id: &str) -> Result {
-    let to = date(get(&c.query, "to")).unwrap_or_else(|_| Utc::now());
-    let from =
-        date(get(&c.query, "from")).unwrap_or_else(|_| Utc::now() - chrono::Duration::days(7));
-    validate(from, to)?;
-    let meta = registry(app, id)?;
-    let db = app.store()?;
-    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut values = BTreeSet::new();
     let instances = c.path.ends_with("/instances");
     let tags = c.path.ends_with("/tags");
     let key = if instances {
@@ -322,6 +317,19 @@ pub fn discover(app: &App, c: &Call, id: &str) -> Result {
     if tags && (name.is_empty() || key.is_empty()) {
         return Err(err(400, "name and key query params are required"));
     }
+    let (from, to) = if tags {
+        (Utc::now() - chrono::Duration::days(7), Utc::now())
+    } else {
+        let to = date(get(&c.query, "to")).unwrap_or_else(|_| Utc::now());
+        let from =
+            date(get(&c.query, "from")).unwrap_or_else(|_| Utc::now() - chrono::Duration::days(7));
+        validate(from, to)?;
+        (from, to)
+    };
+    let meta = registry(app, id)?;
+    let db = app.store()?;
+    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut values = BTreeSet::new();
     for (table, col) in [
         ("metric_points", "tags"),
         ("metric_histograms", histogram::dimensions()),

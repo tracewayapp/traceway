@@ -44,13 +44,13 @@ impl Claims {
     fn expiry(&self) -> Value {
         json!({"expiresAt":DateTime::from_timestamp(self.exp,0),"expiresInSeconds":self.exp-Utc::now().timestamp()})
     }
-    fn board(&self, app: &App) -> Result<Board> {
+    fn board(&self, app: &App, gone: &str) -> Result<Board> {
         let db = app.db()?;
         if !db
             .prepare("SELECT 1 FROM project_dashboards WHERE dashboard_id=? AND project_id=?")?
             .exists(params![self.dashboard_id, self.project_id.to_string()])?
         {
-            return Err(missing());
+            return Err(err(404, gone));
         }
         load(&db, self.dashboard_id)
     }
@@ -59,31 +59,53 @@ fn window(c: &Call) -> Result<chrono::Duration> {
     let Some(s) = c.query.get("timeframe") else {
         return Ok(chrono::Duration::hours(42));
     };
-    let msg = || validation("timeframe must be a positive duration such as 30m, 42h or 7d");
     let s = s.strip_prefix("last").unwrap_or(s);
     let factor = match s.as_bytes().last() {
         Some(b'm') => 1,
         Some(b'h') => 60,
         Some(b'd') => 1440,
-        _ => return Err(msg()),
+        _ => 0,
     };
-    let n = &s[..s.len() - 1];
-    if !n.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(msg());
+    let n = &s[..s.len().saturating_sub(1)];
+    if factor == 0 || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(validation(
+            "timeframe must be a positive duration such as 30m, 42h or 7d",
+        ));
     }
     let count = n
         .parse::<i64>()
         .ok()
         .filter(|v| (1..=731 * 1440 / factor).contains(v))
-        .ok_or_else(msg)?;
+        .ok_or_else(|| validation("timeframe must be positive and at most 731 days"))?;
     Ok(chrono::Duration::minutes(count * factor))
+}
+fn options(body: &[u8]) -> Result<Options> {
+    let mut values = serde_json::Deserializer::from_slice(body).into_iter::<Value>();
+    let Some(first) = values.next() else {
+        return Ok(Options::default());
+    };
+    let first = first.map_err(|_| err(400, "Invalid embed options"))?;
+    let opts = if first.is_null() {
+        None
+    } else {
+        Some(
+            serde_json::from_value::<Options>(first)
+                .map_err(|_| err(400, "Invalid embed options"))?,
+        )
+    };
+    if values.next().is_some() {
+        return Err(err(400, "Expected a single embed options object"));
+    }
+    opts.ok_or_else(|| err(400, "Expected an embed options object"))
 }
 pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
     if p.readonly {
         return Err(denied());
     }
     c.no_store(false);
-    let dashboard_id = id.parse::<i64>().map_err(|_| invalid())?;
+    let dashboard_id = id
+        .parse::<i64>()
+        .map_err(|_| err(400, "Invalid dashboard id"))?;
     let theme = match get(&c.query, "theme") {
         "" => "".into(),
         s @ ("light" | "dark") => format!("&theme={s}"),
@@ -92,37 +114,54 @@ pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
     if c.body.len() > 2048 {
         return Err(err(413, "Request body too large"));
     }
-    let opts: Options = if c.body.is_empty() {
-        Options::default()
-    } else {
-        parse(&c.body)?
-    };
+    let opts = options(&c.body)?;
     let now = Utc::now();
     let rolling =
         opts.from.is_none() && (opts.expires_at.is_some() || opts.expires_in_days.is_some());
     let expires = match (opts.expires_at, opts.expires_in_days) {
         (None, None) => now + chrono::Duration::minutes(5),
-        (Some(t), None) if t > now && t <= now + chrono::Duration::days(90) => t,
+        (Some(_), Some(_)) => {
+            return Err(validation("Send expiresAt or expiresInDays, not both"));
+        }
+        (Some(t), None) => {
+            let t = DateTime::from_timestamp(t.timestamp(), 0).unwrap_or(t);
+            if t <= now || t > now + chrono::Duration::days(90) {
+                return Err(validation(
+                    "expiresAt must be a future RFC 3339 timestamp at most 90 days away",
+                ));
+            }
+            t
+        }
         (None, Some(days @ 1..=90)) => now + chrono::Duration::days(days),
-        _ => return Err(validation("Send a single future expiry within 90 days")),
+        (None, Some(_)) => return Err(validation("expiresInDays must be between 1 and 90")),
     };
+    if c.timeframes > 0 && (c.timeframes != 1 || opts.from.is_some() || opts.to.is_some()) {
+        return Err(validation(
+            "Send one timeframe or an explicit from and to range",
+        ));
+    }
+    let window = window(c)?;
     let (from, to) = match (opts.from, opts.to) {
-        (None, None) if c.timeframes <= 1 => (now - window(c)?, now),
-        (Some(a), Some(b)) if c.timeframes == 0 => (a, b),
+        (None, None) => (now - window, now),
+        (Some(a), Some(b)) => (a, b),
         _ => {
             return Err(validation(
-                "Send one timeframe or an explicit from and to range",
+                "Send both from and to, or neither for a relative timeframe",
             ));
         }
     };
     metrics::validate(from, to)?;
     let tag_filters = opts.tag_filters.unwrap_or_default();
-    if tag_filters.len() > 20
-        || tag_filters
-            .iter()
-            .any(|(k, v)| k.is_empty() || v.is_empty() || k == "__name__")
-    {
-        return Err(validation("Invalid tag filters"));
+    if tag_filters.len() > 20 {
+        return Err(validation("a maximum of 20 tag filters can be applied"));
+    }
+    for (k, v) in &tag_filters {
+        if k.is_empty() || v.is_empty() {
+            return Err(validation("tag filters need a non-empty tag and value"));
+        }
+        if k == "__name__" {
+            return Err(validation("__name__ cannot be a tag filter"));
+        }
     }
     let project_id = Uuid::parse_str(&p.id).map_err(internal)?;
     let sub = Uuid::new_v5(&project_id, dashboard_id.to_string().as_bytes()).to_string();
@@ -138,7 +177,7 @@ pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
         rolling,
         tag_filters,
     };
-    claims.board(app)?;
+    claims.board(app, "Dashboard is not applied to this project")?;
     let token = claims.sign(app)?;
     let mut result = claims.expiry();
     result["dashboardUuid"] = json!(claims.sub);
@@ -167,7 +206,7 @@ pub fn read(app: &App, c: &Call) -> Result {
     let mut claims = decode::<Claims>(&c.token, &DecodingKey::from_secret(&key(app)?), &policy)
         .map_err(|_| err(401, "Invalid or expired dashboard link"))?
         .claims;
-    let mut b = claims.board(app)?;
+    let mut b = claims.board(app, "Dashboard is no longer available")?;
     if claims.rolling {
         let width = claims.to - claims.from;
         claims.to = Utc::now();

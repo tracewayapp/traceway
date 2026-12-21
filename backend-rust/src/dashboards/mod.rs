@@ -11,24 +11,56 @@ use remote::Row;
 #[cfg(not(feature = "pgch"))]
 use rusqlite::Row;
 
+/// Go decodes a JSON null into a field as its zero value.
+fn nullable<'de, D: serde::Deserializer<'de>, T: Default + Deserialize<'de>>(
+    d: D,
+) -> std::result::Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Widget {
+    #[serde(deserialize_with = "nullable")]
     id: String,
+    #[serde(deserialize_with = "nullable")]
     title: String,
+    #[serde(deserialize_with = "nullable")]
     widget_type: String,
     config: Value,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Definition {
+    #[serde(deserialize_with = "nullable")]
     schema_version: i64,
+    #[serde(deserialize_with = "nullable")]
     widgets: Vec<Widget>,
+}
+const UNSUPPORTED: &str =
+    "Unsupported dashboard schemaVersion. This server supports schemaVersion 1.";
+fn definition(raw: Value) -> Result<Definition> {
+    let mut def: Definition = if raw.is_null() {
+        Definition::default()
+    } else {
+        serde_json::from_value(raw).map_err(|_| validation("Invalid dashboard definition JSON."))?
+    };
+    def.clean(true)?;
+    Ok(def)
+}
+fn dashboard_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(validation("Name is required."));
+    }
+    if name.chars().count() > 100 {
+        return Err(validation("Name must be 100 characters or fewer."));
+    }
+    Ok(name.into())
 }
 impl Definition {
     fn clean(&mut self, validate: bool) -> Result<()> {
         if !(0..=1).contains(&self.schema_version) {
-            return Err(validation("Unsupported dashboard schemaVersion."));
+            return Err(validation(UNSUPPORTED));
         }
         self.schema_version = 1;
         if self.widgets.len() > 100 {
@@ -69,7 +101,7 @@ struct Input {
     organization_id: Option<i64>,
     name: Option<String>,
     description: Option<String>,
-    definition: Option<Definition>,
+    definition: Option<Value>,
     apply_to_project_ids: Option<Vec<Uuid>>,
     project_ids: Option<Vec<Uuid>>,
     grafana: Value,
@@ -192,13 +224,7 @@ impl Board {
         v
     }
     fn save(&mut self, db: &Connection, user: i64) -> Result<()> {
-        self.name = self.name.trim().into();
-        if self.name.is_empty() {
-            return Err(validation("Name is required."));
-        }
-        if self.name.chars().count() > 100 {
-            return Err(validation("Name must be 100 characters or fewer."));
-        }
+        self.name = dashboard_name(&self.name)?;
         if taken(db, self.org, &self.name, self.id)? {
             return Err(validation("A dashboard with this name already exists."));
         }
@@ -356,33 +382,68 @@ fn organizations(db: &Connection, user: i64) -> Result {
     }
     Ok(json!({"organizations":list}))
 }
-fn import(db: &Connection, org: i64, user: i64, input: Input, projects: &[String]) -> Result {
-    if !matches!(input.mode.as_str(), "" | "upsert" | "create") {
-        return Err(validation("Mode must be create or upsert."));
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Export {
+    #[serde(deserialize_with = "nullable")]
+    schema_version: i64,
+    #[serde(deserialize_with = "nullable")]
+    name: String,
+    #[serde(deserialize_with = "nullable")]
+    description: String,
+    #[serde(deserialize_with = "nullable")]
+    widgets: Vec<Widget>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Bundle {
+    #[serde(deserialize_with = "nullable")]
+    schema_version: i64,
+    #[serde(deserialize_with = "nullable")]
+    dashboards: Vec<Export>,
+}
+fn imported(data: &Value) -> Result<Vec<Export>> {
+    if data.is_null() {
+        return Err(validation("The file contains no dashboards."));
     }
-    if input.data.is_null() {
-        return Err(invalid());
-    }
-    if !matches!(input.data["schemaVersion"], Value::Null)
-        && !matches!(input.data["schemaVersion"].as_i64(), Some(0 | 1))
+    if let Ok(bundle) = Bundle::deserialize(data)
+        && !bundle.dashboards.is_empty()
     {
-        return Err(validation("Unsupported dashboard schemaVersion."));
+        if !(0..=1).contains(&bundle.schema_version) {
+            return Err(validation(UNSUPPORTED));
+        }
+        return Ok(bundle.dashboards);
     }
-    let docs = input.data["dashboards"]
-        .as_array()
-        .cloned()
-        .unwrap_or_else(|| vec![input.data]);
-    if docs.is_empty() {
-        return Err(validation("No dashboards to import."));
+    let doc = Export::deserialize(data)
+        .map_err(|_| validation("The file is not valid dashboard JSON."))?;
+    if doc.widgets.is_empty() && doc.name.trim().is_empty() {
+        return Err(validation("The file contains no dashboards."));
     }
+    Ok(vec![doc])
+}
+fn import(
+    db: &Connection,
+    org: i64,
+    user: i64,
+    docs: Vec<Export>,
+    upsert: bool,
+    projects: &[String],
+) -> Result {
     let mut result = vec![];
     let mut updated = 0;
-    for doc in docs {
-        let mut name = doc["name"].as_str().unwrap_or_default().trim().to_string();
-        let mut def: Definition = serde_json::from_value(doc.clone()).map_err(|_| invalid())?;
-        def.clean(true)?;
-        let description = doc["description"].as_str().unwrap_or_default().to_string();
-        let existing = if input.mode == "upsert" {
+    for (i, doc) in docs.into_iter().enumerate() {
+        let numbered = |e: Error| validation(&format!("Dashboard {}: {}", i + 1, e.1));
+        if !(0..=1).contains(&doc.schema_version) {
+            return Err(numbered(validation(UNSUPPORTED)));
+        }
+        let name = dashboard_name(&doc.name).map_err(numbered)?;
+        let mut def = Definition {
+            schema_version: 1,
+            widgets: doc.widgets,
+        };
+        def.clean(true)
+            .map_err(|e| validation(&format!("Dashboard {}: {}", grafana::quote(&name), e.1)))?;
+        let existing = if upsert {
             library(db, org)?
                 .into_iter()
                 .find(|b| b.name.eq_ignore_ascii_case(&name))
@@ -391,21 +452,25 @@ fn import(db: &Connection, org: i64, user: i64, input: Input, projects: &[String
         };
         let mut b = if let Some(mut old) = existing {
             old.def = def;
-            old.description = description;
+            old.description = doc.description;
             updated += 1;
             old
         } else {
-            while taken(db, org, &name, 0)? {
-                name += " (imported)";
-                if name.len() > 100 {
-                    return Err(validation("A dashboard with this name already exists."));
+            let mut unique = name.clone();
+            while taken(db, org, &unique, 0)? {
+                unique += " (imported)";
+                if unique.len() > 100 {
+                    return Err(validation(&format!(
+                        "A dashboard named {} already exists.",
+                        grafana::quote(&name)
+                    )));
                 }
             }
             Board {
                 id: 0,
                 org,
-                name,
-                description,
+                name: unique,
+                description: doc.description,
                 key: None,
                 def,
                 created: String::new(),
@@ -445,21 +510,20 @@ pub fn handle(
     if c.body.len() > 5 << 20 {
         return Err(err(413, "Request body too large"));
     }
-    let input = || {
-        if c.body.is_empty() {
-            Ok(Input::default())
-        } else {
-            parse::<Input>(&c.body)
-        }
-    };
     match (method, parts) {
         ("GET", ["dashboards", "library"]) => return organizations(db, user),
         ("GET", ["dashboard-templates"]) => return templates(db, c),
         ("GET", ["dashboards", "export"]) => {
             let org = get(&c.query, "organizationId")
                 .parse()
-                .map_err(|_| invalid())?;
-            org_role(db, org, user, false)?;
+                .map_err(|_| err(400, "organizationId query param is required"))?;
+            org_role(db, org, user, false).map_err(|e| {
+                if e.0 == 404 {
+                    err(404, "Organization not found")
+                } else {
+                    e
+                }
+            })?;
             return Ok(
                 json!({"schemaVersion":1,"dashboards":library(db,org)?.iter().map(Board::export).collect::<Vec<_>>()}),
             );
@@ -495,7 +559,13 @@ pub fn handle(
             );
         }
         ("POST", ["dashboard-templates", key, "install"]) => {
-            let req = input()?;
+            let req = parse::<Input>(&c.body)?;
+            if !db
+                .prepare("SELECT 1 FROM dashboard_templates WHERE key=?")?
+                .exists([key])?
+            {
+                return Err(err(404, "Template not found"));
+            }
             let org = req
                 .organization_id
                 .or(p.map(|p| p.org))
@@ -509,7 +579,23 @@ pub fn handle(
             "POST",
             ["dashboards"] | ["dashboards", "import", "grafana"] | ["dashboards", "import"],
         ) => {
-            let req = input()?;
+            let raw: Value = parse(&c.body)?;
+            let req: Input = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+            let docs = match parts {
+                ["dashboards", "import"] => {
+                    if raw.get("data").is_none() {
+                        return Err(invalid());
+                    }
+                    if !matches!(req.mode.as_str(), "" | "create" | "upsert") {
+                        return Err(validation("mode must be \"create\" or \"upsert\"."));
+                    }
+                    imported(&req.data)?
+                }
+                ["dashboards", "import", "grafana"] if raw.get("grafana").is_none() => {
+                    return Err(invalid());
+                }
+                _ => vec![],
+            };
             if identity.kind != "session"
                 && (req.organization_id.is_some() || req.apply_to_project_ids.is_some())
             {
@@ -527,14 +613,17 @@ pub fn handle(
                 return grafana::convert(db, user, org, &ids, &req.grafana);
             }
             if parts.len() == 2 {
-                return import(db, org, user, req, &ids);
+                return import(db, org, user, docs, req.mode == "upsert", &ids);
             }
-            let mut def = req.definition.unwrap_or_default();
-            def.clean(true)?;
+            let name = dashboard_name(&req.name.unwrap_or_default())?;
+            if taken(db, org, &name, 0)? {
+                return Err(validation("A dashboard with this name already exists."));
+            }
+            let def = definition(req.definition.unwrap_or_default())?;
             let mut b = Board {
                 id: 0,
                 org,
-                name: req.name.unwrap_or_default(),
+                name,
                 description: req.description.unwrap_or_default(),
                 def,
                 key: None,
@@ -554,6 +643,16 @@ pub fn handle(
     let ["dashboards", id, tail @ ..] = parts else {
         return Err(missing());
     };
+    let mut req = match (method, tail) {
+        ("PUT", [] | ["apply"]) | ("POST", ["copy"]) => Some(parse::<Input>(&c.body)?),
+        _ => None,
+    };
+    if matches!((method, tail), ("PUT", ["apply"]))
+        && req.as_ref().is_some_and(|r| r.project_ids.is_none())
+    {
+        return Err(invalid());
+    }
+    let change = widgets::request(c, tail)?;
     let id = id.parse().map_err(|_| err(400, "Invalid dashboard id"))?;
     // Deleting what is gone, or what the caller cannot see, is not an error.
     let mut b = match find(db, id)? {
@@ -592,16 +691,19 @@ pub fn handle(
             Ok(v)
         }
         ("PUT", []) => {
-            let req = input()?;
+            let req = req.take().unwrap_or_default();
             if let Some(name) = req.name {
+                let name = dashboard_name(&name)?;
+                if !name.eq_ignore_ascii_case(&b.name) && taken(db, b.org, &name, b.id)? {
+                    return Err(validation("A dashboard with this name already exists."));
+                }
                 b.name = name
             }
             if let Some(desc) = req.description {
                 b.description = desc
             }
-            if let Some(mut def) = req.definition {
-                def.clean(true)?;
-                b.def = def
+            if let Some(raw) = req.definition.filter(|d| !d.is_null()) {
+                b.def = definition(raw)?
             }
             b.save(db, user)?;
             Ok(b.summary())
@@ -611,7 +713,7 @@ pub fn handle(
             Ok(json!({"deleted":true}))
         }
         ("PUT", ["apply"]) => {
-            let req = input()?;
+            let req = req.take().unwrap_or_default();
             if req.project_ids.is_none() {
                 return Err(invalid());
             }
@@ -629,7 +731,7 @@ pub fn handle(
             Ok(json!({"removed":true}))
         }
         ("POST", ["copy"]) => {
-            let req = input()?;
+            let req = req.take().unwrap_or_default();
             b.id = 0;
             b.org = req.organization_id.unwrap_or(b.org);
             org_write(db, b.org, user)?;
@@ -649,7 +751,7 @@ pub fn handle(
             }
             Ok(b.summary())
         }
-        (_, ["widgets", path @ ..]) => widgets::edit(db, c, p, user, b, path),
+        (_, ["widgets", path @ ..]) => widgets::edit(db, c, p, user, b, path, change),
         _ => Err(missing()),
     }
 }

@@ -215,8 +215,12 @@ impl Eval<'_> {
                     .collect::<Result<Vec<_>>>()?;
                 let re = if op == "label_replace" {
                     Some(
-                        regex::Regex::new(&format!("(?s)^(?:{})$", fields[1]))
-                            .map_err(|_| validation("invalid regular expression"))?,
+                        regex::Regex::new(&format!("(?s)^(?:{})$", fields[1])).map_err(|_| {
+                            validation(&format!(
+                                "invalid regular expression in label_replace(): {}",
+                                fields[1]
+                            ))
+                        })?,
                     )
                 } else {
                     None

@@ -167,7 +167,9 @@ mod tests {
             r#"{"a":{"y":1,"b":2},"z":1}"#
         );
         assert_eq!(
-            text(super::sorted_all(json!({"z":[{"y":1,"b":2}],"a":{"y":1,"b":2}}))),
+            text(super::sorted_all(
+                json!({"z":[{"y":1,"b":2}],"a":{"y":1,"b":2}})
+            )),
             r#"{"a":{"b":2,"y":1},"z":[{"b":2,"y":1}]}"#
         );
     }

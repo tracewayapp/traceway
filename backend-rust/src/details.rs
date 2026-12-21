@@ -441,7 +441,14 @@ pub(crate) fn detail(db: &telemetry::Connection, row: Value, task: bool) -> Resu
     result[key] = row;
     crate::go_json::order(
         &mut result,
-        &[key, "spanGraphStatus", "spans", "hasSpans", "exception", "messages"],
+        &[
+            key,
+            "spanGraphStatus",
+            "spans",
+            "hasSpans",
+            "exception",
+            "messages",
+        ],
     );
     Ok(result)
 }

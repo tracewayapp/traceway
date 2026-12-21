@@ -129,7 +129,7 @@ fn conversation(rows: &[Value], detail: bool) -> Value {
     let models = list(rows.iter().map(|x| text(x, "model").into()));
     let flagged = rows.iter().any(|r| r["flagged"] == true);
     let (first, last) = (&rows[0]["recordedAt"], &rows.last().unwrap()["recordedAt"]);
-    let v = if detail {
+    if detail {
         json!({"turns":rows.len(),"totalTokens":tokens,"totalCost":cost,"toolCallCount":tools,
             "avgDuration":sum(rows, "duration") / rows.len() as f64 / 1e6,"models":models,"flagged":flagged,
             "flaggedTerms":collect(rows,"flaggedTerms"),"userId":user,"firstSeen":first,"lastSeen":last})
@@ -137,8 +137,7 @@ fn conversation(rows: &[Value], detail: bool) -> Value {
         json!({"conversationId":rows[0]["conversationId"],"userId":user,"turns":rows.len(),"totalTokens":tokens,
             "totalCost":cost,"toolCallCount":tools,"toolNames":collect(rows,"toolNames"),"models":models,"flagged":flagged,
             "flaggedTerms":collect(rows,"flaggedTerms"),"firstSeen":first,"lastSeen":last})
-    };
-    v
+    }
 }
 fn grouped(rows: Vec<Value>, k: &str) -> BTreeMap<String, Vec<Value>> {
     let mut m = BTreeMap::<String, Vec<Value>>::new();

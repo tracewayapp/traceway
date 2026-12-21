@@ -459,7 +459,8 @@ pub fn winning(scope: &str) -> String {
 pub fn topology(r: &telemetry::Row, preview: bool) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let at = display_date(s("recorded_at")?);
-    let mut row = json!({"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?});
+    let mut row =
+        json!({"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?});
     let parent = s("parent_span_id")?;
     if !parent.is_empty() {
         row["parentSpanId"] = json!(parent)

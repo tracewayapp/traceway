@@ -195,7 +195,9 @@ pub fn query(
                 stat["count"] = json!(values.len());
                 crate::go_json::order(
                     &mut stat,
-                    &["start", "count", "sum", "avg", "min", "max", "p50", "p95", "p99"],
+                    &[
+                        "start", "count", "sum", "avg", "min", "max", "p50", "p95", "p99",
+                    ],
                 );
                 stat
             })

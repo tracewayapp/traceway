@@ -43,6 +43,31 @@ class Native(unittest.TestCase):
     def send(self, data, status=200):
         return self.c.call("POST", "report", data, token=self.c.ingest, status=status)
 
+    def test_typed_refusals(self):
+        """A report or recording whose field has the wrong type answers Go's decoder message."""
+        field = "json: cannot unmarshal {} into Go struct field {} of type {}"
+        for path, body, message in [
+            ("report", {"collectionFrames": [{"metrics": [{"name": "m", "tags": []}]}]},
+             field.format("array", "ReportRequest.collectionFrames.0.metrics.0.tags", "map[string]string")),
+            ("report", {"collectionFrames": [{"traces": [{"spans": [{"duration": "x"}]}]}]},
+             field.format("string", "ReportRequest.collectionFrames.0.traces.0.spans.0.duration", "time.Duration")),
+            ("report", {"collectionFrames": [{"traces": [{"spans": {}}]}]},
+             field.format("object", "ReportRequest.collectionFrames.0.traces.0.spans", "[]*clientmodels.ClientSpan")),
+            ("report", {"collectionFrames": [{"stackTraces": [{"attributes": {"a": 1}}]}]},
+             field.format("number", "ReportRequest.collectionFrames.0.stackTraces.0.attributes.a", "string")),
+            ("report", {"collectionFrames": [1]},
+             "json: cannot unmarshal number into ReportRequest.collectionFrames.0 of type clientmodels.CollectionFrame"),
+            ("report", b'{"collectionFrames":[{"traces":[{"bodySize":-1.0}]}]}',
+             field.format("number -1.0", "ReportRequest.collectionFrames.0.traces.0.bodySize", "int")),
+            ("report", b'{"collectionFrames":[{"metrics":[{"value":1e400}]}]}',
+             field.format("number 1e400", "ReportRequest.collectionFrames.0.metrics.0.value", "float64")),
+            ("recordings", {"segments": [{"segmentIndex": 3000000000}]},
+             field.format("number 3000000000", "RecordingsRequest.segments.0.segmentIndex", "int32")),
+            ("recordings", {"debugIds": {"a": 1}}, field.format("number", "RecordingsRequest.debugIds.a", "string")),
+        ]:
+            got = self.c.call("POST", path, body, token=self.c.ingest, status=400)
+            self.assertEqual(got, {"error": message})
+
     def test_ingest(self):
         raw = gzip.compress(json.dumps(frame()).encode())
         self.assertEqual(self.c.call("POST", "report", raw, headers={"Content-Encoding":"gzip"},

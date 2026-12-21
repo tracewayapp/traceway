@@ -12,7 +12,9 @@ pub enum Go {
     Byte,
     Uint32,
     Float,
+    Duration,
     Time,
+    Raw,
     Dict,
     Texts,
     Rows(&'static str, Fields),
@@ -152,10 +154,15 @@ impl Go {
             Go::Byte => "uint8".into(),
             Go::Uint32 => "uint32".into(),
             Go::Float => "float64".into(),
+            Go::Duration => "time.Duration".into(),
             Go::Time => "time.Time".into(),
+            Go::Raw => "json.RawMessage".into(),
             Go::Dict => "map[string]string".into(),
             Go::Texts => "[]string".into(),
+            // A name with a package names a pointer element with a leading '*'.
+            Go::Rows(n, _) if n.contains('.') => format!("[]{n}"),
             Go::Rows(n, _) => format!("[]controllers.{n}"),
+            Go::Nested(n, _) if n.contains('.') => n.trim_start_matches('*').to_owned(),
             Go::Nested(n, _) | Go::Page(n, _) => format!("controllers.{n}"),
         }
     }
@@ -166,7 +173,10 @@ impl Go {
         }
     }
     fn fit(&self, v: &Doc, path: &str, field: bool, old: Option<Value>) -> Checked {
-        let whole = matches!(self, Go::Int | Go::Int32 | Go::Byte | Go::Uint32);
+        let whole = matches!(
+            self,
+            Go::Int | Go::Int32 | Go::Byte | Go::Uint32 | Go::Float | Go::Duration
+        );
         let unfit = || {
             let field = if field { "Go struct field " } else { "" };
             let (kind, name) = (v.kind(whole), self.name());
@@ -190,7 +200,10 @@ impl Go {
                         .ok_or_else(unfit)?
                 )
             }
-            (Go::Int, Doc::Number(n)) => json!(n.parse::<i64>().map_err(|_| unfit())?),
+            (Go::Int | Go::Duration, Doc::Number(n)) => {
+                json!(n.parse::<i64>().map_err(|_| unfit())?)
+            }
+            (Go::Raw, v) => serde_json::from_str(&v.encode()).unwrap_or_default(),
             (Go::Int32, Doc::Number(n)) => json!(n.parse::<i32>().map_err(|_| unfit())?),
             (Go::Byte, Doc::Number(n)) => json!(n.parse::<u8>().map_err(|_| unfit())?),
             (Go::Uint32, Doc::Number(n)) => json!(n.parse::<u32>().map_err(|_| unfit())?),

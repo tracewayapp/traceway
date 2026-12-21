@@ -1,6 +1,7 @@
 mod args;
 mod documents;
 mod gojson;
+mod gotime;
 mod issues;
 pub mod mcp;
 mod operations;

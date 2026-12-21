@@ -230,11 +230,11 @@ pub struct Login {
 }
 #[derive(clap::Args)]
 pub struct Range {
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     since: Option<String>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     from: Option<String>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     to: Option<String>,
 }
 impl Range {
@@ -246,42 +246,172 @@ impl Range {
             to: get("to"),
         }
     }
-    pub fn resolve(&self) -> Result<(String, String)> {
-        let bad = || {
-            fail(
-                2,
-                "invalid_time_range",
-                "use --since DURATION or --from RFC3339 --to RFC3339",
-            )
-        };
-        match (&self.since, &self.from, &self.to) {
-            (None, Some(a), Some(b)) => {
-                let start = DateTime::parse_from_rfc3339(a).map_err(|_| bad())?;
-                let end = DateTime::parse_from_rfc3339(b).map_err(|_| bad())?;
-                if start > end {
-                    return Err(bad());
-                }
-                Ok((a.clone(), b.clone()))
-            }
-            (since, None, None) => {
-                let s = since.as_deref().unwrap_or("1h");
-                if s.contains('d')
-                    && !s
-                        .strip_suffix('d')
-                        .is_some_and(|v| v.parse::<u32>().is_ok_and(|n| n > 0))
-                {
-                    return Err(bad());
-                }
-                let delta = humantime::parse_duration(s).map_err(|_| bad())?;
-                let to = Utc::now();
-                let from = to
-                    .checked_sub_signed(chrono::Duration::from_std(delta).map_err(|_| bad())?)
-                    .ok_or_else(bad)?;
-                Ok((from.to_rfc3339(), to.to_rfc3339()))
-            }
-            _ => Err(bad()),
+    /// Go's `timerange.Resolve`, with its error texts.
+    fn go(&self) -> std::result::Result<(String, String), String> {
+        let get = |v: &Option<String>| v.clone().unwrap_or_default();
+        let (since, from, to) = (get(&self.since), get(&self.from), get(&self.to));
+        let invalid = |e: &str| format!("invalid time range: {e}");
+        if !since.is_empty() && (!from.is_empty() || !to.is_empty()) {
+            return Err(invalid("since cannot be combined with from/to"));
         }
+        if from.is_empty() != to.is_empty() {
+            return Err(invalid("from and to must be used together"));
+        }
+        if !from.is_empty() {
+            let start = gotime::parse(&from).map_err(|e| invalid(&format!("from: {e}")))?;
+            let end = gotime::parse(&to).map_err(|e| invalid(&format!("to: {e}")))?;
+            if end < start {
+                return Err(invalid("from must not be after to"));
+            }
+            return Ok((from, to));
+        }
+        let nanos = if since.is_empty() {
+            3_600_000_000_000
+        } else {
+            relative(&since).map_err(|e| invalid(&format!("since: {e}")))?
+        };
+        let to = Utc::now();
+        let from = to - chrono::Duration::nanoseconds(nanos);
+        Ok((from.to_rfc3339(), to.to_rfc3339()))
     }
+    pub fn resolve(&self) -> Result<(String, String)> {
+        self.go().map_err(|e| {
+            let mut f = bare(2, "invalid_time_range", e);
+            f.hint =
+                "use --since DURATION (e.g. 1h, 24h, 7d) or --from RFC3339 --to RFC3339".into();
+            f
+        })
+    }
+    pub fn resolve_mcp(&self) -> Result<(String, String)> {
+        self.go().map_err(|e| {
+            usage(format!(
+                "{e}. Use since like 30m, 1h, 7d (units s/m/h and integer d only), or from+to as RFC3339; not both"
+            ))
+        })
+    }
+}
+/// Go's `timerange.ParseRelativeDuration`: integer days, else `time.ParseDuration`.
+fn relative(s: &str) -> std::result::Result<i64, String> {
+    if let Some(prefix) = s.strip_suffix('d') {
+        let n: i64 = prefix
+            .parse()
+            .map_err(|_| format!("invalid duration {}", quote(s)))?;
+        if n <= 0 {
+            return Err(format!("invalid duration {}: must be positive", quote(s)));
+        }
+        return n
+            .checked_mul(86_400_000_000_000)
+            .ok_or_else(|| format!("invalid duration {}", quote(s)));
+    }
+    let d = duration(s)?;
+    if d < 0 {
+        return Err(format!(
+            "invalid duration {}: must not be negative",
+            quote(s)
+        ));
+    }
+    Ok(d)
+}
+/// Go's `time.ParseDuration`, in nanoseconds.
+fn duration(orig: &str) -> std::result::Result<i64, String> {
+    let invalid = || format!("time: invalid duration {}", quote(orig));
+    let mut s = orig;
+    let mut negative = false;
+    if let Some(c @ ('-' | '+')) = s.chars().next() {
+        negative = c == '-';
+        s = &s[1..];
+    }
+    if s == "0" {
+        return Ok(0);
+    }
+    if s.is_empty() {
+        return Err(invalid());
+    }
+    let mut total: u64 = 0;
+    while !s.is_empty() {
+        if !s.starts_with(|c: char| c == '.' || c.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+        let mut whole: u64 = 0;
+        for b in s[..digits].bytes() {
+            whole = whole
+                .checked_mul(10)
+                .and_then(|v| v.checked_add((b - b'0') as u64))
+                .filter(|v| *v <= 1 << 63)
+                .ok_or_else(invalid)?;
+        }
+        s = &s[digits..];
+        let (mut fraction, mut scale, mut fractional) = (0u64, 1f64, 0);
+        if let Some(rest) = s.strip_prefix('.') {
+            fractional = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let mut overflow = false;
+            for b in rest[..fractional].bytes() {
+                if overflow {
+                    continue;
+                }
+                match fraction
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add((b - b'0') as u64))
+                    .filter(|v| *v <= 1 << 63)
+                {
+                    Some(v) => {
+                        fraction = v;
+                        scale *= 10.;
+                    }
+                    None => overflow = true,
+                }
+            }
+            s = &rest[fractional..];
+        }
+        if digits == 0 && fractional == 0 {
+            return Err(invalid());
+        }
+        let unit_len = s
+            .find(|c: char| c == '.' || c.is_ascii_digit())
+            .unwrap_or(s.len());
+        if unit_len == 0 {
+            return Err(format!("time: missing unit in duration {}", quote(orig)));
+        }
+        let unit = &s[..unit_len];
+        s = &s[unit_len..];
+        let per: u64 = match unit {
+            "ns" => 1,
+            "us" | "\u{b5}s" | "\u{3bc}s" => 1_000,
+            "ms" => 1_000_000,
+            "s" => 1_000_000_000,
+            "m" => 60_000_000_000,
+            "h" => 3_600_000_000_000,
+            _ => {
+                return Err(format!(
+                    "time: unknown unit {} in duration {}",
+                    quote(unit),
+                    quote(orig)
+                ));
+            }
+        };
+        if whole > (1 << 63) / per {
+            return Err(invalid());
+        }
+        let mut v = whole * per;
+        if fraction > 0 {
+            v = v
+                .checked_add((fraction as f64 * (per as f64 / scale)) as u64)
+                .filter(|v| *v <= 1 << 63)
+                .ok_or_else(invalid)?;
+        }
+        total = total
+            .checked_add(v)
+            .filter(|v| *v <= 1 << 63)
+            .ok_or_else(invalid)?;
+    }
+    if negative {
+        return Ok((total as i128).wrapping_neg() as i64);
+    }
+    if total > i64::MAX as u64 {
+        return Err(invalid());
+    }
+    Ok(total as i64)
 }
 #[derive(clap::Args)]
 pub struct LogQuery {

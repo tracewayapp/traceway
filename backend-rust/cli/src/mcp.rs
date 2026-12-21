@@ -1,8 +1,9 @@
 mod validate;
+mod wire;
 use super::*;
 use plan::field;
 use reqwest::blocking::Client;
-use std::io::{BufRead, Write};
+use std::io::{Read, Write};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -11,6 +12,19 @@ static CATALOG: LazyLock<Value> = LazyLock::new(|| {
         &include_bytes!("catalog.json.gz")[..],
     ))
     .expect("embedded MCP catalog")
+});
+static PARSED: LazyLock<Value> = LazyLock::new(|| {
+    let mut out = json!({});
+    for (edition, meta) in CATALOG.as_object().into_iter().flatten() {
+        if edition == "operations" {
+            continue;
+        }
+        for key in ["tools/list", "prompts/list"] {
+            out[edition][key] = serde_json::from_str(meta[key].as_str().unwrap_or("null"))
+                .expect("embedded MCP catalog");
+        }
+    }
+    out
 });
 
 enum Access {
@@ -27,6 +41,151 @@ pub struct Server {
     project: String,
     write: bool,
     auth_hint: String,
+    initialized: bool,
+    version: String,
+    listening: Option<String>,
+}
+pub enum Answer {
+    Result(String),
+    Error(i64, String, Option<String>),
+}
+const VERSIONS: [&str; 5] = [
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
+const CANCELLED: wire::Ty = wire::Ty::Struct(
+    "mcp.CancelledParams",
+    &[
+        ("_meta", wire::Ty::MapAny),
+        ("requestId", wire::Ty::Any),
+        ("reason", wire::Ty::Str),
+    ],
+);
+const COMPLETE_REF: wire::Ty = wire::Ty::Struct(
+    "mcp.wireCompleteReference",
+    &[
+        ("type", wire::Ty::Str),
+        ("name", wire::Ty::Str),
+        ("uri", wire::Ty::Str),
+    ],
+);
+const INITIALIZE: wire::Ty = wire::Ty::Struct(
+    "mcp.initializeParamsV2",
+    &[
+        ("_meta", wire::Ty::MapAny),
+        ("protocolVersion", wire::Ty::Str),
+        (
+            "capabilities",
+            wire::Ty::Struct("mcp.clientCapabilitiesV2", &[]),
+        ),
+        (
+            "clientInfo",
+            wire::Ty::Struct(
+                "mcp.Implementation",
+                &[
+                    ("name", wire::Ty::Str),
+                    ("title", wire::Ty::Str),
+                    ("version", wire::Ty::Str),
+                    ("websiteUrl", wire::Ty::Str),
+                    ("description", wire::Ty::Str),
+                ],
+            ),
+        ),
+    ],
+);
+/// A JSON string as the Go SDK's JSON-RPC encoder writes it: no HTML escaping.
+fn text(s: &str) -> String {
+    serde_json::to_string(s)
+        .unwrap()
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+fn inner(s: &str) -> String {
+    let t = text(s);
+    t[1..t.len() - 1].to_owned()
+}
+fn failure(message: &str) -> String {
+    format!(
+        "{{\"content\":[{{\"type\":\"text\",\"text\":{}}}],\"isError\":true}}",
+        marshal(&json!(message))
+    )
+}
+fn listened(id: &str) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"_meta\":{{\"io.modelcontextprotocol/subscriptionId\":{id}}}}}}}"
+    )
+}
+fn reply_error(id: &str, code: i64, message: &str, data: Option<String>) -> String {
+    let data = data.map(|d| format!(",\"data\":{d}")).unwrap_or_default();
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{code},\"message\":{}{data}}}}}",
+        text(message)
+    )
+}
+/// Go's `json.Marshal` of a value decoded into `any`: keys sorted, HTML characters escaped and
+/// every number a float64.
+fn marshal(v: &Value) -> String {
+    match v {
+        Value::Object(map) => format!(
+            "{{{}}}",
+            map.iter()
+                .map(|(k, v)| format!("{}:{}", marshal(&json!(k)), marshal(v)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(marshal).collect::<Vec<_>>().join(",")
+        ),
+        Value::String(s) => text(s)
+            .replace('<', "\\u003c")
+            .replace('>', "\\u003e")
+            .replace('&', "\\u0026"),
+        Value::Number(n) => match n.as_f64() {
+            Some(f) => float(f),
+            None => n.to_string(),
+        },
+        _ => v.to_string(),
+    }
+}
+fn float(f: f64) -> String {
+    let abs = f.abs();
+    if abs != 0. && !(1e-6..1e21).contains(&abs) {
+        let e = format!("{f:e}");
+        let (mantissa, exponent) = e.split_once('e').unwrap();
+        return match exponent.strip_prefix('-') {
+            Some(x) => format!("{mantissa}e-{x}"),
+            None => format!("{mantissa}e+{exponent}"),
+        };
+    }
+    if f == f.trunc() && abs < 1e21 {
+        return format!("{f:.0}");
+    }
+    let e = format!("{f:e}");
+    let (mantissa, exponent) = e.split_once('e').unwrap();
+    let exponent: i32 = exponent.parse().unwrap();
+    let (sign, digits) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m.replace('.', "")),
+        None => ("", mantissa.replace('.', "")),
+    };
+    let point = exponent + 1;
+    if point <= 0 {
+        format!("{sign}0.{}{digits}", "0".repeat(-point as usize))
+    } else if point as usize >= digits.len() {
+        format!(
+            "{sign}{digits}{}",
+            "0".repeat(point as usize - digits.len())
+        )
+    } else {
+        format!(
+            "{sign}{}.{}",
+            &digits[..point as usize],
+            &digits[point as usize..]
+        )
+    }
 }
 impl Server {
     pub fn bearer(
@@ -50,16 +209,10 @@ impl Server {
             project,
             write,
             auth_hint: "the access token was rejected; re-authenticate this MCP connection from your client (OAuth clients refresh automatically; PAT setups need a new token)".into(),
+            initialized: false,
+            version: String::new(),
+            listening: None,
         })
-    }
-    fn catalog(&self) -> &'static Value {
-        let mode = if self.write { "write" } else { "read" };
-        let host = if self.base.trim_end_matches('/') == "https://cloud.tracewayapp.com" {
-            "cloud"
-        } else {
-            "self"
-        };
-        &CATALOG[format!("{mode}-{host}")]
     }
     fn request(
         &mut self,
@@ -77,120 +230,449 @@ impl Server {
             } => session::send_method(client, endpoint, path, token, params, body.as_ref(), method),
         }
     }
-    pub fn rpc(&mut self, request: &Value) -> Option<Value> {
-        let id = request.get("id")?;
-        let method = field(request, "method");
-        let p = &request["params"];
-        let meta = self.catalog();
-        let error = |code: i64, msg: &str| {
-            Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}}))
+    fn edition(&self) -> String {
+        let mode = if self.write { "write" } else { "read" };
+        let host = if self.base.trim_end_matches('/') == "https://cloud.tracewayapp.com" {
+            "cloud"
+        } else {
+            "self"
         };
-        if request["jsonrpc"] != "2.0" {
-            return error(-32600, "Invalid request");
-        }
-        let value = match method {
+        format!("{mode}-{host}")
+    }
+    fn raw(&self, key: &str) -> Option<&'static str> {
+        CATALOG[self.edition()][key].as_str()
+    }
+    fn listed(&self, key: &str) -> &'static Value {
+        &PARSED[self.edition()][key]
+    }
+    /// What the Go server answers to a request that passed the protocol checks: the result
+    /// exactly as Go writes it, or the error.
+    pub fn answer(&mut self, method: &str, raw: &[u8], p: &Value) -> Answer {
+        let failed = |message: String| Answer::Error(-32602, message, None);
+        let fixed = |key: &str| {
+            Answer::Result(
+                CATALOG[self.edition()][key]
+                    .as_str()
+                    .unwrap_or("{}")
+                    .to_owned(),
+            )
+        };
+        match method {
             "initialize" => {
-                let mut init = meta[method].clone();
-                init["instructions"] = json!(
-                    field(&init, "instructions").replace("http://traceway.invalid", &self.base)
-                );
-                if matches!(
-                    field(p, "protocolVersion"),
-                    "2024-11-05" | "2025-03-26" | "2025-06-18"
-                ) {
-                    init["protocolVersion"] = p["protocolVersion"].clone()
-                }
-                init
+                let asked = field(p, "protocolVersion");
+                let version = if VERSIONS[1..].contains(&asked) {
+                    asked
+                } else {
+                    VERSIONS[1]
+                };
+                let text = self
+                    .raw(method)
+                    .unwrap_or("{}")
+                    .replace("http://traceway.invalid", &inner(&self.base));
+                Answer::Result(text.replace(
+                    "\"protocolVersion\":\"2025-11-25\"",
+                    &format!("\"protocolVersion\":\"{version}\""),
+                ))
             }
-            "ping" => json!({}),
+            "ping" | "logging/setLevel" => Answer::Result("{}".into()),
+            "skills/list" if !field(p, "cursor").is_empty() => {
+                failed("invalid cursor: skills/list returns every skill in one page".into())
+            }
+            "tools/list" | "prompts/list" | "resources/list" | "resources/templates/list"
+                if !field(p, "cursor").is_empty() =>
+            {
+                failed("invalid params".into())
+            }
             "tools/list"
             | "prompts/list"
             | "resources/list"
             | "resources/templates/list"
-            | "skills/list" => meta[method].clone(),
+            | "skills/list" => fixed(method),
             "skills/get" => {
-                let Some(skill) = meta["skills/list"]["skills"]
-                    .as_array()?
-                    .iter()
-                    .find(|s| s["uri"] == p["uri"])
-                else {
-                    return error(-32602, "unknown skill");
-                };
-                json!({"skill":skill})
+                let uri = field(p, "uri");
+                match CATALOG[self.edition()]["skills"][uri].as_str() {
+                    _ if uri.is_empty() => failed("missing required uri".into()),
+                    Some(text) => Answer::Result(text.into()),
+                    None => failed(format!("No skill is served at {uri}")),
+                }
             }
-            "resources/read" => match meta["documents"].get(field(p, "uri")) {
-                Some(v) => v.clone(),
-                None => return error(-32002, "Resource not found"),
-            },
+            "resources/read" => {
+                let uri = field(p, "uri");
+                match CATALOG[self.edition()]["documents"][uri].as_str() {
+                    Some(text) => Answer::Result(text.into()),
+                    None => Answer::Error(
+                        -32602,
+                        "Resource not found".into(),
+                        Some(format!("{{\"uri\":{}}}", marshal(&json!(uri)))),
+                    ),
+                }
+            }
             "prompts/get" => {
                 let name = field(p, "name");
-                let Some(mut prompt) = meta["prompts"].get(name).cloned() else {
-                    return error(-32602, "Unknown prompt");
+                let Some(text) = CATALOG[self.edition()]["prompts"][name].as_str() else {
+                    return failed(format!("unknown prompt {}", wire::quote(name)));
                 };
-                let arg = match name {
-                    "whats_broken" => "window",
-                    "debug_issue" => "reference",
-                    "resolve_notification" => "notification_text",
-                    _ => "target",
-                };
-                let input = field(&p["arguments"], arg).trim();
-                if input.is_empty() && arg != "window" {
-                    return error(-32602, "Missing prompt argument");
+                let prompt = self.listed("prompts/list")["prompts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|x| x["name"] == name);
+                let argument = prompt.map(|x| &x["arguments"][0]).unwrap_or(&Value::Null);
+                let key = field(argument, "name");
+                let given = p["arguments"].get(key);
+                if argument["required"] == true && given.is_none() {
+                    return failed(format!(
+                        "invalid params: missing required argument {} for prompt {}",
+                        wire::quote(key),
+                        wire::quote(name)
+                    ));
                 }
-                for message in prompt["messages"].as_array_mut()? {
-                    let content = &mut message["content"];
-                    content["text"] = json!(field(content, "text").replace(
-                        "__MCP_AGENT_ARGUMENT__",
-                        if input.is_empty() { "1h" } else { input }
-                    ))
+                let mut value = given.and_then(Value::as_str).unwrap_or_default();
+                if name == "whats_broken" && value.is_empty() {
+                    value = "1h"
                 }
-                prompt
+                let value = marshal(&json!(value));
+                Answer::Result(text.replace("__MCP_AGENT_ARGUMENT__", &value[1..value.len() - 1]))
             }
             "tools/call" => {
                 let name = field(p, "name");
-                let Some(tool) = meta["tools/list"]["tools"]
-                    .as_array()?
-                    .iter()
+                let Some(tool) = self.listed("tools/list")["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
                     .find(|t| t["name"] == name)
                 else {
-                    return error(-32602, &format!("unknown tool {name:?}"));
+                    return failed(format!("unknown tool {}", wire::quote(name)));
                 };
                 let empty = json!({});
                 let a = p
                     .get("arguments")
                     .filter(|v| !v.is_null())
                     .unwrap_or(&empty);
-                match validate::arguments(&tool["inputSchema"], a) {
-                    Err(message) => {
-                        json!({"content":[{"type":"text","text":message}],"isError":true})
-                    }
-                    Ok(()) => match self.tool(name, a) {
-                        Ok(result) => {
-                            json!({"content":[{"type":"text","text":result.to_string()}],"structuredContent":result})
-                        }
-                        Err(e) => {
-                            let hint = match e.kind {
-                                "token_expired" => &self.auth_hint,
-                                "connection_failed" => &e.hint,
-                                _ => "",
-                            };
-                            let kind = if e.kind == "usage_error" {
-                                "invalid_argument"
-                            } else {
-                                e.kind
-                            };
-                            let mut text = format!("error={kind}: {}", e.message);
-                            if !hint.is_empty() {
-                                text += &format!(". Hint: {hint}")
-                            }
-                            json!({"content":[{"type":"text","text":text}],"isError":true})
-                        }
-                    },
+                if !a.is_object() {
+                    let given = wire::Parser::new(raw)
+                        .fields(0)
+                        .into_iter()
+                        .rfind(|f| f.0 == "arguments")
+                        .map_or(&b""[..], |(_, start, end)| &raw[start..end]);
+                    return Answer::Result(failure(&format!(
+                        "validating \"arguments\": unmarshaling arguments: json: cannot unmarshal {} into Go value of type map[string]interface {{}}",
+                        wire::quoted(given)
+                    )));
                 }
+                if let Err(message) = validate::arguments(&tool["inputSchema"], a) {
+                    return Answer::Result(failure(&message));
+                }
+                Answer::Result(match self.tool(name, a) {
+                    Ok(result) => {
+                        let out = marshal(&result);
+                        format!(
+                            "{{\"content\":[{{\"type\":\"text\",\"text\":{}}}],\"structuredContent\":{out}}}",
+                            marshal(&json!(out))
+                        )
+                    }
+                    Err(e) => {
+                        let hint = match e.kind {
+                            "token_expired" => &self.auth_hint,
+                            "connection_failed" => &e.hint,
+                            _ => "",
+                        };
+                        let kind = if e.kind == "usage_error" {
+                            "invalid_argument"
+                        } else {
+                            e.kind
+                        };
+                        let mut message = format!("error={kind}: {}", e.message);
+                        if !hint.is_empty() {
+                            message += &format!(". Hint: {hint}")
+                        }
+                        failure(&message)
+                    }
+                })
             }
-            _ => return error(-32601, "Method not found"),
+            _ => Answer::Error(
+                -32601,
+                format!("method not found: {}", wire::quote(method)),
+                None,
+            ),
+        }
+    }
+    pub fn rpc(&mut self, request: &Value) -> Option<Value> {
+        let id = request.get("id")?;
+        let p = &request["params"];
+        let line = match self.answer(field(request, "method"), p.to_string().as_bytes(), p) {
+            Answer::Result(result) => {
+                format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}")
+            }
+            Answer::Error(code, message, data) => {
+                reply_error(&id.to_string(), code, &message, data)
+            }
         };
-        Some(json!({"jsonrpc":"2.0","id":id,"result":value}))
+        serde_json::from_str(&line).ok()
+    }
+    /// One message of the stdio stream, checked and answered the way the Go SDK's stdio
+    /// transport and server session do. An `Err` ends the session.
+    fn serve(&mut self, raw: &[u8]) -> std::result::Result<Vec<String>, String> {
+        let (messages, batch) = wire::read_batch(raw)?;
+        if batch && self.version.as_str() >= "2025-06-18" {
+            return Err(format!(
+                "JSON-RPC batching is not supported in 2025-06-18 and later (request version: {})",
+                self.version
+            ));
+        }
+        let (mut lines, mut replies) = (vec![], vec![]);
+        for message in messages {
+            let wire::Message::Request { id, method, params } = message else {
+                continue;
+            };
+            let Some(id) = id else {
+                if method == "notifications/cancelled"
+                    && let Some(listen) = &self.listening
+                    && params.as_ref().is_some_and(|p| {
+                        serde_json::from_str::<Value>(listen).is_ok_and(|id| id == p.1["requestId"])
+                    })
+                {
+                    lines.push(listened(listen));
+                    self.listening = None;
+                }
+                continue;
+            };
+            let id = id.to_string();
+            let (notes, reply) = self.call(&id, &method, params.as_ref());
+            lines.extend(notes);
+            replies.extend(reply);
+        }
+        if !batch {
+            lines.extend(replies);
+        } else if !replies.is_empty() {
+            lines.push(
+                format!("[{}]", replies.join(","))
+                    .replace('<', "\\u003c")
+                    .replace('>', "\\u003e")
+                    .replace('&', "\\u0026"),
+            );
+        }
+        Ok(lines)
+    }
+    fn call(
+        &mut self,
+        id: &str,
+        method: &str,
+        params: Option<&(Vec<u8>, Value)>,
+    ) -> (Vec<String>, Option<String>) {
+        let error = |code: i64, message: &str| (vec![], Some(reply_error(id, code, message, None)));
+        let quoted = wire::quote(method);
+        let (raw, p) = params.map_or((&b""[..], &Value::Null), |(r, v)| (r.as_slice(), v));
+        if method == "notifications/cancelled" {
+            return match params {
+                None => error(0, "EOF"),
+                Some(_) => match wire::Parser::new(raw).typed(0, &CANCELLED) {
+                    Err(e) => error(0, &e.to_string()),
+                    Ok(()) => error(
+                        -32600,
+                        &format!("invalid request: unexpected id for {quoted}"),
+                    ),
+                },
+            };
+        }
+        let requested = p["_meta"]["io.modelcontextprotocol/protocolVersion"]
+            .as_str()
+            .unwrap_or_default();
+        if !requested.is_empty() && !VERSIONS.contains(&requested) {
+            let data = format!(
+                "{{\"supported\":{},\"requested\":{}}}",
+                marshal(&json!(VERSIONS)),
+                marshal(&json!(requested))
+            );
+            return (
+                vec![],
+                Some(reply_error(
+                    id,
+                    -32022,
+                    "unsupported protocol version",
+                    Some(data),
+                )),
+            );
+        }
+        if method == "server/discover" {
+            return error(-32601, &format!("method not found: {quoted}"));
+        }
+        if !self.initialized && !matches!(method, "initialize" | "ping") {
+            return error(
+                -32600,
+                &format!("method {quoted} is invalid during session initialization"),
+            );
+        }
+        let Some((notification, optional)) = wire::method_info(method) else {
+            return error(-32601, &format!("method not found: {quoted}"));
+        };
+        if notification {
+            return error(
+                -32600,
+                &format!("invalid request: unexpected id for {quoted}"),
+            );
+        }
+        if params.is_none() && !optional {
+            return error(-32600, "invalid request: missing required \"params\"");
+        }
+        if method == "completion/complete"
+            && let Some((_, start, end)) = wire::Parser::new(raw)
+                .fields(0)
+                .into_iter()
+                .rfind(|f| f.0 == "ref")
+            && raw[start] == b'{'
+            && let Err(e) = wire::Parser::new(&raw[start..end]).typed(0, &COMPLETE_REF)
+        {
+            return error(
+                -32602,
+                &format!(
+                    "handling 'completion/complete': invalid params: unmarshaling {} into a *mcp.CompleteParams: {}",
+                    wire::quote_bytes(raw),
+                    e.to_string().replace(
+                        "Go struct field mcp.wireCompleteReference.",
+                        "Go struct field mcp.CompleteParamsmcp.wireCompleteReference.ref."
+                    )
+                ),
+            );
+        }
+        if method == "completion/complete"
+            && let Some((_, start, end)) = wire::Parser::new(raw)
+                .fields(0)
+                .into_iter()
+                .rfind(|f| f.0 == "ref")
+            && !matches!(raw[start], b'{' | b'n')
+        {
+            return error(
+                -32602,
+                &format!(
+                    "handling 'completion/complete': invalid params: unmarshaling {} into a *mcp.CompleteParams: json: cannot unmarshal {} into Go struct field mcp.CompleteParams.ref of type mcp.wireCompleteReference",
+                    wire::quote_bytes(raw),
+                    wire::quoted(&raw[start..end])
+                ),
+            );
+        }
+        let ty = if method == "initialize" {
+            Some(INITIALIZE)
+        } else {
+            wire::params_type(method)
+        };
+        if let (Some(_), Some(ty)) = (params, ty)
+            && let Err(e) = wire::Parser::new(raw).typed(0, &ty)
+        {
+            let wire::Ty::Struct(kind, _) = ty else {
+                unreachable!()
+            };
+            let shown = wire::quote_bytes(raw);
+            return if method == "initialize" {
+                error(
+                    0,
+                    &format!("handling 'initialize': unmarshaling {shown} into a *{kind}: {e}"),
+                )
+            } else {
+                error(
+                    -32602,
+                    &format!(
+                        "handling '{method}': invalid params: unmarshaling {shown} into a *{kind}: {e}"
+                    ),
+                )
+            };
+        }
+        if p.is_null() && !optional {
+            return if method == "initialize" {
+                error(0, "handling 'initialize': missing required \"params\"")
+            } else {
+                error(
+                    -32600,
+                    &format!("handling '{method}': invalid request: missing required \"params\""),
+                )
+            };
+        }
+        match method {
+            "initialize" if self.initialized => {
+                return error(-32603, "duplicate \"initialize\" received");
+            }
+            "completion/complete" => {
+                let kind = field(&p["ref"], "type");
+                return if p["ref"].is_null() {
+                    error(-32602, "invalid params: missing required 'ref' field")
+                } else if !matches!(kind, "ref/prompt" | "ref/resource") {
+                    error(
+                        -32602,
+                        &format!(
+                            "handling 'completion/complete': invalid params: unmarshaling {} into a *mcp.CompleteParams: unrecognized content type {}",
+                            wire::quote_bytes(raw),
+                            wire::quote(kind)
+                        ),
+                    )
+                } else if field(&p["argument"], "name").is_empty() {
+                    error(
+                        -32602,
+                        "invalid params: missing required 'argument.name' field",
+                    )
+                } else {
+                    error(-32601, &format!("method not found: {quoted}"))
+                };
+            }
+            "resources/subscribe" | "resources/unsubscribe" => {
+                return error(-32601, &format!("method not found: {quoted}"));
+            }
+            "subscriptions/listen" => {
+                let wanted = &p["notifications"];
+                if wanted.is_null() {
+                    return error(
+                        -32602,
+                        "invalid params: missing required 'notifications' field",
+                    );
+                }
+                let mut shown = vec![];
+                for key in [
+                    "toolsListChanged",
+                    "promptsListChanged",
+                    "resourcesListChanged",
+                ] {
+                    if wanted[key] == true {
+                        shown.push(format!("\"{key}\":true"))
+                    }
+                }
+                let previous = if shown.is_empty() {
+                    None
+                } else {
+                    self.listening.replace(id.to_owned())
+                };
+                let ack = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{{\"_meta\":{{\"io.modelcontextprotocol/subscriptionId\":{id}}},\"notifications\":{{{}}}}}}}",
+                    shown.join(",")
+                );
+                return (
+                    previous.iter().map(|p| listened(p)).chain([ack]).collect(),
+                    shown.is_empty().then(|| listened(id)),
+                );
+            }
+            _ => {}
+        }
+        match self.answer(method, raw, p) {
+            Answer::Result(result) => {
+                if method == "initialize" {
+                    self.initialized = true;
+                    let asked = field(p, "protocolVersion");
+                    self.version = if VERSIONS[1..].contains(&asked) {
+                        asked
+                    } else {
+                        VERSIONS[1]
+                    }
+                    .into();
+                }
+                (
+                    vec![],
+                    Some(format!(
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}"
+                    )),
+                )
+            }
+            Answer::Error(code, message, data) => {
+                (vec![], Some(reply_error(id, code, &message, data)))
+            }
+        }
     }
 
     fn tool(&mut self, name: &str, a: &Value) -> Result {
@@ -280,13 +762,16 @@ impl Server {
                 .filter(|n| *n > 0)
                 .ok_or_else(|| usage("id must be a positive integer"))
         };
-        let page = a["page"].as_u64().unwrap_or(1);
-        let size = a["page_size"].as_u64().unwrap_or(20);
-        if page == 0 || !(1..=100).contains(&size) {
-            return Err(usage("Invalid pagination"));
+        let page = a["page"].as_i64().filter(|n| *n != 0).unwrap_or(1);
+        let size = a["page_size"].as_i64().filter(|n| *n != 0).unwrap_or(20);
+        if page < 1 {
+            return Err(usage("page must be 1 or greater"));
+        }
+        if !(1..=100).contains(&size) {
+            return Err(usage("page_size must be between 1 and 100"));
         }
         let pagination = json!({"page":page,"pageSize":size});
-        let from_range = || Range::from_mcp(a).resolve();
+        let from_range = || Range::from_mcp(a).resolve_mcp();
         let page_str = page.to_string();
         let size_str = size.to_string();
         let mut method = "GET";
@@ -703,21 +1188,55 @@ pub(super) fn stdio(write: bool, args: &Args) -> Result<()> {
                 "run '{} login' in a terminal on the host, then reconnect this MCP server",
                 if write { "traceway-write" } else { "traceway" }
             ),
+            initialized: false,
+            version: String::new(),
+            listening: None,
         }
     };
+    let name = if write { "traceway-write" } else { "traceway" };
+    let fatal = |e: String| fail(1, "mcp_server_failed", format!("{name} mcp: {e}"));
     let mut out = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let line = line.map_err(io_error)?;
-        let reply = match serde_json::from_str(&line) {
-            Ok(req) => server.rpc(&req),
-            Err(_) => Some(
-                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
-            ),
+    let mut input = io::stdin().lock();
+    let (mut buf, mut eof) = (Vec::<u8>::new(), false);
+    let mut more = |buf: &mut Vec<u8>| -> Result<bool> {
+        let mut chunk = [0u8; 65536];
+        let n = input.read(&mut chunk).map_err(io_error)?;
+        buf.extend_from_slice(&chunk[..n]);
+        Ok(n == 0)
+    };
+    loop {
+        let skip = buf
+            .iter()
+            .take_while(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n'))
+            .count();
+        if skip == buf.len() {
+            buf.clear();
+            if eof {
+                return Ok(());
+            }
+            eof = more(&mut buf)?;
+            continue;
+        }
+        let end = match gojson::frame(&buf[skip..]) {
+            Ok(n) if !eof && skip + n == buf.len() && !matches!(buf[skip], b'{' | b'[' | b'"') => {
+                eof = more(&mut buf)?;
+                continue;
+            }
+            Ok(n) => skip + n,
+            Err(None) if !eof => {
+                eof = more(&mut buf)?;
+                continue;
+            }
+            Err(None) => return Err(fatal("unexpected EOF".into())),
+            Err(Some(e)) => return Err(fatal(e)),
         };
-        if let Some(v) = reply {
-            writeln!(out, "{v}").map_err(io_error)?;
+        let raw: Vec<u8> = buf.drain(..end).skip(skip).collect();
+        if buf.first().is_some_and(|c| !matches!(c, b'\n' | b'\r')) {
+            return Err(fatal("invalid trailing data at the end of stream".into()));
+        }
+        for line in server.serve(&raw).map_err(fatal)? {
+            writeln!(out, "{line}").map_err(io_error)?;
             out.flush().map_err(io_error)?;
         }
     }
-    Ok(())
 }

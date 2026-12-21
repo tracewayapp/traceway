@@ -12,19 +12,30 @@ from mcp import Stdio,init
 
 
 def capture(binary,url):
+    """Each answer is kept as the server wrote it, so the Rust server can repeat Go's key order byte for byte."""
     rpc=Stdio(binary,url,"twp_unused","")
-    f=rpc.call
+
+    def f(method,**params):
+        rpc.seq+=1
+        print(json.dumps(dict(jsonrpc="2.0",id=rpc.seq,method=method,params=params)),file=rpc.process.stdin,flush=True)
+        line=rpc.process.stdout.readline().rstrip("\n")
+        head='{"jsonrpc":"2.0","id":%d,"result":'%rpc.seq
+        assert line.startswith(head) and line.endswith("}"),line[:300]
+        return line[len(head):-1]
     try:
         meta={"initialize":f("initialize",**init())}
-        f("notifications/initialized")
+        rpc.call("notifications/initialized")
         for method in ["tools/list","skills/list","prompts/list","resources/list","resources/templates/list"]:
             meta[method]=f(method)
         meta["documents"]={}
-        for resource in meta["resources/list"]["resources"]:
+        for resource in json.loads(meta["resources/list"])["resources"]:
             uri=resource["uri"]
             meta["documents"][uri]=f("resources/read",uri=uri)
+        meta["skills"]={}
+        for skill in json.loads(meta["skills/list"])["skills"]:
+            meta["skills"][skill["uri"]]=f("skills/get",uri=skill["uri"])
         meta["prompts"]={}
-        for prompt in meta["prompts/list"]["prompts"]:
+        for prompt in json.loads(meta["prompts/list"])["prompts"]:
             key=prompt["arguments"][0]["name"]
             meta["prompts"][prompt["name"]]=f("prompts/get",name=prompt["name"],arguments={key:"__MCP_AGENT_ARGUMENT__"})
         return meta

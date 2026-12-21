@@ -170,6 +170,8 @@ fn percentile(sorted: &[i64], q: f64) -> f64 {
     let high = sorted[index.ceil() as usize] as f64;
     (low + (high - low) * index.fract()) / 1e6
 }
+/// Go's GetEndpointStats and GetTaskStats: every run of the name in the range, whatever the
+/// list's filters; an endpoint that streams reports no durations or Apdex.
 fn stats(rows: &[Value], task: bool, minutes: f64) -> Value {
     let mut durations = vec![];
     let mut errors = 0;
@@ -181,17 +183,19 @@ fn stats(rows: &[Value], task: bool, minutes: f64) -> Value {
         durations.push(ns);
         if row["statusCode"].as_i64().unwrap_or_default() >= 500 {
             errors += 1
-        } else if ns <= 750000000 {
+        } else if ns <= 500_000_000 {
             satisfied += 1.
-        } else if ns <= 1500000000 {
+        } else if ns <= 2_000_000_000 {
             satisfied += 0.5
         }
     }
     durations.sort_unstable();
     let n = rows.len().max(1) as f64;
-    let mut out = json!({"count":rows.len(),"avgDuration":durations.iter().map(|n|*n as f64).sum::<f64>()/n/1e6,"medianDuration":percentile(&durations,0.5),"p95Duration":percentile(&durations,0.95),"p99Duration":percentile(&durations,0.99),"throughput":rows.len() as f64/minutes.max(1.)});
+    let quiet = stream && !task;
+    let measure = |v: f64| if quiet { 0. } else { v };
+    let mut out = json!({"count":rows.len(),"avgDuration":measure(durations.iter().map(|n|*n as f64).sum::<f64>()/n/1e6),"medianDuration":measure(percentile(&durations,0.5)),"p95Duration":measure(percentile(&durations,0.95)),"p99Duration":measure(percentile(&durations,0.99)),"throughput":rows.len() as f64/minutes.max(1.)});
     if !task {
-        out["apdex"] = json!(satisfied / n);
+        out["apdex"] = json!(measure(satisfied / n));
         out["errorRate"] = json!(errors as f64 * 100. / n);
         out["isStream"] = json!(stream)
     }
@@ -282,8 +286,12 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
     let mut stmt=db.prepare(&format!("SELECT * FROM {table} WHERE project_id=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at DESC"))?;
     let mut rows = stmt.query(telemetry::params![p, stamp(from), stamp(to)])?;
     let mut data = vec![];
+    let mut every = vec![];
     while let Some(r) = rows.next()? {
         let mut item = run(r, task, true)?;
+        if tail == key && item[field] == name.as_str() {
+            every.push(item.clone());
+        }
         let root = item["isRoot"] == true;
         if (tail == key && item[field] != name.as_str())
             || (q.root_filter == "root" && !root)
@@ -321,7 +329,7 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         return chart(data, &q);
     }
     let summary =
-        (tail == key).then(|| stats(&data, task, (to - from).num_milliseconds() as f64 / 60000.));
+        (tail == key).then(|| stats(&every, task, (to - from).num_milliseconds() as f64 / 60000.));
     let order = match q.order_by.as_str() {
         "statusCode" if !task => "statusCode",
         "duration" => "duration",

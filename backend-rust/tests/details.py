@@ -21,7 +21,9 @@ class Details(unittest.TestCase):
         self.assertEqual(result["data"][0]["id"],ROOT)
         self.assertEqual(result["stats"]["errorRate"],100)
         self.assertEqual(result["stats"]["medianDuration"],50)
-        self.assertEqual(self.post(route,search="South")["data"],[])
+        south = self.post(route,search="South")
+        self.assertEqual(south["data"],[])
+        self.assertEqual(south["stats"]["count"],1)
         points = self.post("endpoints/chart",metricType="p95",intervalMinutes=1)["series"]
         self.assertEqual(next(p["value"] for p in points if p["endpoint"]=="GET /orders"),50)
         endpoint = self.post("endpoints/"+ROOT,recordedAt=iso(AT))

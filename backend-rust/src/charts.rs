@@ -16,8 +16,13 @@ fn stats(x: &mut [f64]) -> Value {
         if n == 0 {
             return 0.;
         }
-        let pos = q * (n - 1) as f64;
-        finite(x[pos.floor() as usize] * (1. - pos.fract()) + x[pos.ceil() as usize] * pos.fract())
+        let h = (n - 1) as f64 * q;
+        let lo = h.floor() as usize;
+        let frac = h - lo as f64;
+        if lo + 1 >= n || frac == 0. {
+            return finite(x[lo]);
+        }
+        finite(x[lo] + frac * (x[lo + 1] - x[lo]))
     };
     json!({"sum":sum,"min":x.first().copied().unwrap_or_default(),"max":x.last().copied().unwrap_or_default(),"avg":sum/n.max(1)as f64,"p50":percentile(0.5),"p95":percentile(0.95),"p99":percentile(0.99)})
 }

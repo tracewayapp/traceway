@@ -1162,7 +1162,7 @@ async fn handle(
             monitoring::ingest_outcome(&route, res.status().as_u16(), started.elapsed());
         }
         if let Some(s) = span {
-            r.record(s, &res);
+            res = r.record(s, res);
         }
     }
     if plain {

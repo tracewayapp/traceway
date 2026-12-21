@@ -58,7 +58,7 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
                 {"Authorization": "Bearer " + c.token, "Content-Type": "application/json",
                  "Accept": "application/json, text/event-stream"})
             r = c.conn.getresponse()
-            r.read()
+            cls.mcp_bytes = len(r.read())
             assert r.status == 200, r.status
             time.sleep(1)
         sink.close()
@@ -108,7 +108,10 @@ projects: [{name: Store, token: checkout-1234567}, {name: Hidden}]
         self.assertEqual(reset["attrs"]["url.path"], "/api/password-reset/:token")
         self.assertNotIn("single-use-secret", json.dumps(self.spans))
         self.assertNotIn("user_agent.original", reset["attrs"])
-        self.assertTrue(self.request("POST /mcp")["attrs"].get("traceway.is_stream"))
+        stream = self.request("POST /mcp")["attrs"]
+        self.assertTrue(stream.get("traceway.is_stream"))
+        self.assertEqual(stream.get("http.response.body.size"), self.mcp_bytes)
+        self.assertNotIn("http.response.body.size", self.request("GET /api/saved-filters")["attrs"])
         rejected = self.request("PUT /api/dashboards/reorder")
         self.assertEqual((rejected["attrs"]["http.response.status_code"], rejected.get("status", {}).get("code", 0)), (400, 0))
         ingest = self.request("POST /api/otel/v1/logs")

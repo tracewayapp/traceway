@@ -218,7 +218,9 @@ impl Reporter {
             statements: !INGEST_ROUTES.contains(&route.as_str()),
         })
     }
-    pub fn record(&self, ctx: Ctx, response: &Response) {
+    /// The span ends when the body has been sent, with the bytes the handler wrote, as otelgin
+    /// ends it after the handler wrote them (an event stream included).
+    pub fn record(&self, ctx: Ctx, response: Response) -> Response {
         let stream = response
             .headers()
             .get("content-type")
@@ -228,15 +230,18 @@ impl Reporter {
                     .to_ascii_lowercase()
                     .starts_with("text/event-stream")
             });
-        let size = http_body::Body::size_hint(response.body())
-            .exact()
-            .or_else(|| {
-                response
-                    .headers()
-                    .get("content-length")
-                    .and_then(|v| v.to_str().ok()?.parse().ok())
-            });
-        otel::respond(ctx, response.status().as_u16(), size, stream);
+        let status = response.status().as_u16();
+        let (parts, body) = response.into_parts();
+        Response::from_parts(
+            parts,
+            axum::body::Body::new(Counted {
+                inner: body,
+                ctx: Some(ctx),
+                status,
+                stream,
+                bytes: 0,
+            }),
+        )
     }
     // Exports what is buffered and keeps the exporter running.
     pub fn flush(&self, timeout: Duration) {
@@ -244,6 +249,51 @@ impl Reporter {
     }
     pub fn stop(&self, timeout: Duration) {
         stop(timeout)
+    }
+}
+
+struct Counted {
+    inner: axum::body::Body,
+    ctx: Option<Ctx>,
+    status: u16,
+    stream: bool,
+    bytes: u64,
+}
+impl Counted {
+    fn finish(&mut self) {
+        if let Some(ctx) = self.ctx.take() {
+            otel::respond(ctx, self.status, Some(self.bytes), self.stream);
+        }
+    }
+}
+impl http_body::Body for Counted {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<std::result::Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        let polled = std::pin::Pin::new(&mut this.inner).poll_frame(cx);
+        match &polled {
+            std::task::Poll::Ready(Some(Ok(frame))) => {
+                this.bytes += frame.data_ref().map_or(0, |d| d.len() as u64);
+            }
+            std::task::Poll::Ready(_) => this.finish(),
+            std::task::Poll::Pending => {}
+        }
+        polled
+    }
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.finish()
     }
 }
 

@@ -724,23 +724,6 @@ fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
     Ok(expr)
 }
 
-pub fn unsupported_variable(query: &str) -> bool {
-    static VARIABLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\$(?:\{)?[a-zA-Z_][a-zA-Z0-9_]*\}?|\[\[[^\]]+\]\]").unwrap()
-    });
-    VARIABLE.find_iter(query).any(|m| {
-        let v = m.as_str();
-        let key = v
-            .trim_start_matches('$')
-            .trim_start_matches('{')
-            .trim_end_matches('}');
-        let base = key
-            .strip_suffix("_ms")
-            .or_else(|| key.strip_suffix("_s"))
-            .unwrap_or(key);
-        !matches!(base, "__interval" | "__range" | "__rate_interval")
-    })
-}
 pub fn validate_widget(query: &str) -> Result<()> {
     let expr = parse_dashboard(query, 60000, 3600000)?;
     if matches!(
@@ -752,11 +735,22 @@ pub fn validate_widget(query: &str) -> Result<()> {
     Ok(())
 }
 
-fn parse_log(query: &str, step: i64, range: i64) -> Result<()> {
+fn parse_log(query: &str, step: i64, range: i64) -> Result<loki::MetricQuery> {
     if query.len() > 16384 {
         return Err(err(400, "the query is too long"));
     }
-    loki::parse_metric(&expand(&loki::expand_auto(query), step, range), true).map(|_| ())
+    let text = expand(&loki::expand_auto(query), step, range);
+    let open = text.trim_start().strip_prefix('{');
+    if open.is_some_and(|s| s.trim().is_empty()) {
+        return Err(err(
+            400,
+            &format!(
+                "parse error at position {}: expected a label name, found end of query",
+                text.len() + 1
+            ),
+        ));
+    }
+    loki::parse_metric(&text, true)
 }
 
 fn relative(e: &Expr) -> bool {
@@ -786,21 +780,28 @@ fn relative(e: &Expr) -> bool {
 /// alone, and nothing may refer to the boundaries of the chunk being read.
 pub fn validate_slo(query: &str, log: bool, step: i64) -> Result<()> {
     if log {
-        return parse_log(query, step, step).map_err(|e| validation(&format!("LogQL: {}", e.1)));
+        let parsed = parse_log(query, step, step)
+            .map_err(|e| validation(&format!("LogQL: {}", e.1)))?;
+        if parsed.looks_ahead() {
+            return Err(validation(
+                "SLO queries cannot look ahead with a negative offset",
+            ));
+        }
+        return Ok(());
     }
-    if query.len() > 16384 {
-        return Err(validation(&format!(
-            "PromQL: the query is {} bytes long; a query may be at most 16384",
-            query.len()
-        )));
-    }
-    if !query.contains("label_replace") && unsupported_variable(query) {
-        return Err(validation(
-            "PromQL: a dashboard query can use $__interval, $__rate_interval and $__range, and no other variable",
-        ));
-    }
-    let expr = parse_expr(&expand(query, step, step))
-        .map_err(|e| validation(&format!("PromQL: {}", e.1)))?;
+    let expr = parse_dashboard(query, step, step).map_err(|e| {
+        if e.1 != "unclosed left parenthesis" {
+            return validation(&format!("PromQL: {}", e.1));
+        }
+        let text = expand(query, step, step);
+        let line = text.rsplit('\n').next().unwrap_or("");
+        validation(&format!(
+            "PromQL: {}:{}: parse error: {}",
+            text.matches('\n').count() + 1,
+            line.chars().count() + 1,
+            e.1
+        ))
+    })?;
     if !matches!(
         expr.value_type(),
         parser::value::ValueType::Vector | parser::value::ValueType::Scalar

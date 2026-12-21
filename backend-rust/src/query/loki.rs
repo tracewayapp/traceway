@@ -785,6 +785,12 @@ pub(super) struct MetricQuery {
     aggs: Vec<Agg>,
 }
 
+impl MetricQuery {
+    pub(super) fn looks_ahead(&self) -> bool {
+        self.aggs.iter().any(|a| a.offset < 0)
+    }
+}
+
 pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
     if q.len() > 16384 {
         return Err(err(
@@ -856,6 +862,7 @@ pub(super) fn parse_metric(q: &str, dashboard: bool) -> Result<MetricQuery> {
         let (pipe, suffix) = stages::split(pipe, '[');
         if dashboard
             && (DASHBOARD_VARIABLE.is_match(select)
+                || DASHBOARD_VARIABLE.is_match(suffix.split(')').next().unwrap_or(""))
                 || compile(pipe, true)?.kinds.iter().any(|k| {
                     matches!(k, Kind::Line(_, values) if values.iter().any(|v| DASHBOARD_VARIABLE.is_match(v)))
                 }))

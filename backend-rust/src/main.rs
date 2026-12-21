@@ -470,7 +470,12 @@ impl Call {
                             ("POST", "pages/bulk-resolve" | "pages/bulk-acknowledge")
                         ) =>
                     {
-                        monitor::paging::handle(app, self, user)?
+                        match monitor::paging::handle(app, self, user)? {
+                            Ok(value) => value,
+                            Err(conflict) => {
+                                return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
+                            }
+                        }
                     }
                     (_, p)
                         if p.starts_with("organizations/")

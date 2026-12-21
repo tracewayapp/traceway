@@ -100,9 +100,13 @@ pub fn handle(
     path: &[&str],
     org: i64,
     user: i64,
-    data: &Value,
+    body: &Body,
 ) -> Result {
-    let key = path.get(1).map(|s| id(s)).transpose()?.unwrap_or(0);
+    let path_key = path
+        .get(1)
+        .map(|s| id(s, "Invalid schedule ID"))
+        .transpose()?;
+    let key = path_key.unwrap_or(0);
     let load = |key| {
         db.query_row(
             "SELECT * FROM oncall_schedules WHERE id=? AND organization_id=?",
@@ -112,9 +116,13 @@ pub fn handle(
         .optional()?
         .ok_or(err(404, "Schedule not found"))
     };
-    let s = if key == 0 { Value::Null } else { load(key)? };
+    let s = if path_key.is_none() {
+        Value::Null
+    } else {
+        load(key)?
+    };
     match (c.method.as_str(), path.get(2).copied()) {
-        ("GET", None) if key == 0 => {
+        ("GET", None) if path_key.is_none() => {
             let rows = db
                 .prepare("SELECT * FROM oncall_schedules WHERE organization_id=? ORDER BY name")?
                 .query_map([org], schedule)?
@@ -134,13 +142,19 @@ pub fn handle(
             )
         }
         ("POST", Some("overrides")) => {
-            let target = number(data, "userId");
-            member(db, org, target, false).map_err(|_| validation("Unknown member"))?;
-            let start = date(text(data, "startAt"))?;
-            let end = date(text(data, "endAt"))?;
-            if end <= start || end - start > Duration::days(30) {
-                return Err(validation("Invalid override duration"));
+            let data = body.get()?;
+            let target = integer(data, "userId")?;
+            let start = instant(data, "startAt")?.unwrap_or_else(zero);
+            let end = instant(data, "endAt")?.unwrap_or_else(zero);
+            if end <= start {
+                return Err(validation("The override must end after it starts."));
             }
+            if end - start > Duration::days(30) {
+                return Err(validation("An override can last at most 30 days."));
+            }
+            member(db, org, target, false).map_err(|_| {
+                validation("The covering user must be a member of the organization.")
+            })?;
             let oid:i64=db.query_row("INSERT INTO oncall_overrides(schedule_id,user_id,start_at,end_at,created_by,created_at) VALUES(?,?,?,?,?,?) RETURNING id",params![key,target,stamp(start),stamp(end),user,now()],|r|r.get(0))?;
             overrides(db, key)?
                 .into_iter()
@@ -148,13 +162,18 @@ pub fn handle(
                 .ok_or_else(invalid)
         }
         ("DELETE", Some("overrides")) => {
-            let oid = id(path[3])?;
+            let oid = id(path[3], "Invalid override ID")?;
             let o = overrides(db, key)?
                 .into_iter()
                 .find(|v| v["id"] == oid)
                 .ok_or(err(404, "Override not found"))?;
             if o["userId"] != user && o["createdBy"] != user {
-                member(db, org, user, true)?
+                member(db, org, user, true).map_err(|_| {
+                    err(
+                        403,
+                        "Only the creator, the covering user, or an admin can delete an override",
+                    )
+                })?
             }
             db.execute(
                 "DELETE FROM oncall_overrides WHERE id=? AND schedule_id=?",
@@ -171,16 +190,21 @@ pub fn handle(
             Ok(json!({"message":"Schedule deleted"}))
         }
         ("POST" | "PUT", None) => {
-            let name = text(data, "name").trim();
-            valid_name(db, "oncall_schedules", org, key, name)?;
-            let team = number(data, "teamId");
+            let data = body.get()?;
+            let name = string(data, "name")?;
+            let description = string(data, "description")?;
+            let team = integer(data, "teamId")?;
+            let mut tz = string(data, "timezone")?.to_owned();
+            name_length(name, "schedule")?;
             if !db
                 .prepare("SELECT 1 FROM teams WHERE id=? AND organization_id=?")?
                 .exists([team, org])?
             {
-                return Err(validation("Unknown team"));
+                return Err(validation(
+                    "The schedule must belong to a team in this organization.",
+                ));
             }
-            let mut tz = text(data, "timezone").to_owned();
+            name_free(db, "oncall_schedules", org, path_key, name, "A schedule")?;
             if tz.is_empty() {
                 tz = db
                     .query_row(
@@ -195,8 +219,7 @@ pub fn handle(
             }
             rotation::timezone(&tz)?;
             let definition = rotation::canonical(db, org, &data["definition"])?;
-            let description = text(data, "description");
-            let key = if key == 0 {
+            let key = if path_key.is_none() {
                 db.query_row("INSERT INTO oncall_schedules(organization_id,team_id,name,description,timezone,definition,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?8) RETURNING id",params![org,team,name,description,tz,definition,user,now()],|r|r.get(0))?
             } else {
                 db.execute("UPDATE oncall_schedules SET team_id=?,name=?,description=?,timezone=?,definition=?,updated_at=? WHERE id=?",params![team,name,description,tz,definition,now(),key])?;

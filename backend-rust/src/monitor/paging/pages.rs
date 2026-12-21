@@ -112,13 +112,30 @@ pub fn ack_link(app: &App, c: &Call, token: &str) -> Result {
     Ok(v)
 }
 
-fn list(db: &Connection, org: i64, project: Option<&account::Project>, data: &Value) -> Result {
+fn list(db: &Connection, org: i64, project: Option<&account::Project>, body: &Body) -> Result {
+    let data = body.get()?;
+    let status = string(data, "status")?;
+    let (search, from, to) = if project.is_none() {
+        (
+            string(data, "search")?,
+            instant(data, "fromDate")?,
+            instant(data, "toDate")?,
+        )
+    } else {
+        ("", None, None)
+    };
     let page_request: groups::Page =
         serde_json::from_value(data["pagination"].clone()).map_err(|_| invalid())?;
     let offset = page_request.offset()?;
-    let status = text(data, "status");
     if !matches!(status, "" | "active" | "open" | "acknowledged" | "resolved") {
         return Err(err(400, "Invalid status filter"));
+    }
+    if let (Some(from), Some(to)) = (from, to)
+        && to < from
+    {
+        return Err(validation(
+            "The end of the range must not be before its start",
+        ));
     }
     let names = users(db, org)?;
     let mut conditions = "p.organization_id=?1".to_string();
@@ -131,19 +148,16 @@ fn list(db: &Connection, org: i64, project: Option<&account::Project>, data: &Va
     if let Some(project) = project {
         add("p.project_id=?", project.id.clone())
     } else {
-        let search = text(data, "search").to_lowercase();
+        let search = search.to_lowercase();
         if !search.is_empty() {
             add(
                 "lower(p.subject || ' ' || p.rule_name) LIKE ?",
                 format!("%{search}%"),
             )
         }
-        for (k, cond) in [
-            ("fromDate", "p.created_at>=?"),
-            ("toDate", "p.created_at<=?"),
-        ] {
-            if let Some(s) = data[k].as_str() {
-                add(cond, stamp(date(s)?))
+        for (at, cond) in [(from, "p.created_at>=?"), (to, "p.created_at<=?")] {
+            if let Some(at) = at {
+                add(cond, stamp(at))
             }
         }
     }
@@ -189,54 +203,61 @@ pub fn handle(
     p: Option<&account::Project>,
     org: i64,
     user: i64,
-    data: &Value,
-) -> Result {
+    body: &Body,
+) -> Result<std::result::Result<Value, Value>> {
     let parts = c.path.split('/').collect::<Vec<_>>();
     if parts.len() == 1 || p.is_none() {
-        return list(db, org, p, data);
+        return list(db, org, p, body).map(Ok);
     }
     let p = p.unwrap();
     let at = now();
     if parts[1] == "open-count" {
-        return Ok(
+        return Ok(Ok(
             json!({"count":db.query_row("SELECT count(*) FROM pages WHERE project_id=? AND status='open'",[&p.id],|r|r.get::<_,usize>(0))?}),
-        );
+        ));
     }
     if parts[1] == "for-issues" {
         let hashes: Vec<String> =
-            serde_json::from_value(data["hashes"].clone()).map_err(|_| invalid())?;
+            serde_json::from_value(body.get()?["hashes"].clone()).map_err(|_| invalid())?;
         if hashes.len() > 100 {
-            return Err(validation("Too many issues"));
+            return Err(validation(
+                "a maximum of 100 issues can be checked at once",
+            ));
         }
         let mut count = 0;
         for h in hashes.into_iter().collect::<BTreeSet<_>>() {
             count+=db.query_row("SELECT count(*) FROM pages WHERE project_id=? AND status<>'resolved' AND rule_type IN ('new_error','error_regression','error_impact') AND dedup_key LIKE ?",params![p.id,format!("%|{h}")],|r|r.get::<_,i64>(0))?;
         }
-        return Ok(json!({"count":count}));
+        return Ok(Ok(json!({"count":count})));
     }
     let bulk = parts[1].starts_with("bulk-");
+    let resolve = c.path.ends_with("resolve");
+    let mut archive = false;
     let keys = if bulk {
-        let ids: Vec<i64> = serde_json::from_value(data["ids"].clone()).map_err(|_| invalid())?;
+        let required = |_| err(400, "ids array is required");
+        let data = body.get().map_err(required)?;
+        let ids = integers(data, "ids")
+            .map_err(required)?
+            .unwrap_or_default();
+        if resolve {
+            archive = flag(data, "archiveIssues")
+                .map_err(required)?
+                .unwrap_or(false);
+        }
         if ids.is_empty() {
-            return Err(invalid());
+            return Err(required(invalid()));
         }
         if ids.len() > 100 {
-            return Err(validation("Too many pages"));
+            return Err(validation(&format!(
+                "a maximum of 100 pages can be {} at once",
+                if resolve { "resolved" } else { "acknowledged" }
+            )));
         }
         ids
     } else {
-        vec![id(parts[1])?]
+        archive = resolve && body.0.as_ref().is_some_and(|d| d["archiveIssue"] == true);
+        vec![id(parts[1], "Invalid page ID")?]
     };
-    let resolve = c.path.ends_with("resolve");
-    let archive = resolve
-        && data[if bulk {
-            "archiveIssues"
-        } else {
-            "archiveIssue"
-        }] == true;
-    if archive && p.readonly {
-        return Err(err(403, "Access denied"));
-    }
     let mut changed = 0;
     let mut hashes = BTreeSet::new();
     for key in keys {
@@ -258,34 +279,43 @@ pub fn handle(
             let notifications=db.prepare("SELECT id,level,iteration,user_id,target_desc,method_type,status,error_msg,scheduled_for,created_at,sent_at FROM page_notifications WHERE page_id=? ORDER BY id")?.query_map([key],|r|Ok(json!({
                 "id":r.get::<_,i64>(0)?,"pageId":key,"level":r.get::<_,i64>(1)?,"iteration":r.get::<_,i64>(2)?,"userId":r.get::<_,Option<i64>>(3)?,"targetDesc":r.get::<_,String>(4)?,"methodType":r.get::<_,String>(5)?,"status":r.get::<_,String>(6)?,"errorMsg":r.get::<_,String>(7)?,"scheduledFor":r.get::<_,Option<String>>(8)?.map(display_date),"createdAt":display_date(r.get(9)?),"sentAt":r.get::<_,Option<String>>(10)?.map(display_date)
             })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            return Ok(
+            return Ok(Ok(
                 json!({"page":named(row,&names),"users":names,"notifications":notifications}),
-            );
+            ));
+        }
+        let h = text(&row, "issueHash");
+        if archive && bulk && !h.is_empty() {
+            hashes.insert(h.to_string());
         }
         if !change(db, key, Some(user), "dashboard", resolve)? {
             if bulk {
                 continue;
             }
-            return Err(err(
-                409,
-                if resolve {
-                    "Page is already resolved"
-                } else {
-                    "Page is not open"
-                },
-            ));
+            return Ok(Err(if resolve {
+                json!({"error":"Page is already resolved","status":"resolved"})
+            } else {
+                json!({"error":"Page is not open","status":row["status"]})
+            }));
         }
         changed += 1;
-        if archive {
-            let h = text(&row, "issueHash");
+        if archive && !bulk {
             if h.is_empty() {
-                if !bulk {
-                    return Err(validation("This page is not linked to an issue"));
-                }
-            } else {
-                hashes.insert(h.to_string());
+                return Err(validation("This page is not linked to an issue"));
             }
+            if p.readonly {
+                return Err(err(
+                    403,
+                    "Your role in this project is read-only, so archiving the issue is not permitted.",
+                ));
+            }
+            hashes.insert(h.to_string());
         }
+    }
+    if bulk && !hashes.is_empty() && p.readonly {
+        return Err(err(
+            403,
+            "Your role in this project is read-only, so archiving the issues is not permitted.",
+        ));
     }
     if !hashes.is_empty() {
         let mut store = app.store()?;
@@ -295,10 +325,10 @@ pub fn handle(
         }
         tx.commit()?;
     }
-    Ok(match (bulk, resolve) {
+    Ok(Ok(match (bulk, resolve) {
         (true, true) => json!({"resolved":changed,"archivedIssues":hashes.len()}),
         (true, false) => json!({"acknowledged":changed}),
         (false, true) => json!({"message":"Page resolved","archivedIssue":archive}),
         (false, false) => json!({"message":"Page acknowledged"}),
-    })
+    }))
 }

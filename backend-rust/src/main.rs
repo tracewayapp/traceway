@@ -1068,7 +1068,8 @@ async fn handle(
         req.uri().path(),
         "/api/sourcemaps/upload" | "/api/symbols/upload"
     );
-    let cors = routes::cors(req.uri().path());
+    let cors = routes::cors(req.uri().path())
+        .filter(|m| !req.uri().path().starts_with("/mcp") || m.contains(req.method().as_str()));
     let ingest = req.uri().path().starts_with("/api/otel/")
         || matches!(
             req.uri().path(),

@@ -5,6 +5,7 @@ mod ast;
 mod eval;
 mod lex;
 mod parse;
+mod plan;
 mod spans;
 mod value;
 
@@ -14,7 +15,7 @@ use opentelemetry_proto::tonic::common::v1::{
     AnyValue, InstrumentationScope, KeyValue, any_value::Value as Field,
 };
 use opentelemetry_proto::tonic::trace::v1 as pb;
-use parse::COMPARISON_OPS;
+use parse::{COMPARISON_OPS, go_regex, normalize_trace_id, walk_attributes};
 use regex::Regex;
 use spans::*;
 use std::cmp::Ordering;
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 pub use ast::*;
 pub use eval::{Bound, Selected};
 pub use parse::parse;
+pub use plan::*;
 pub use spans::{Span, SpanRow, Trace, TraceBuilder};
 pub use value::*;
 

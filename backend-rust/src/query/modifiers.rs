@@ -83,6 +83,10 @@ fn check(expr: &mut Expr, selectors: &mut impl Iterator<Item = Option<bool>>) ->
     Ok(())
 }
 
+/// Go reads `offset nan` as i64::MIN nanoseconds, which promql-parser cannot hold; this offset,
+/// a century and a millisecond back, selects as little and marks where Go's text is printed.
+pub const NAN_OFFSET_MS: u64 = 3_153_600_000_001;
+
 pub fn parse(input: &str) -> Result<Expr> {
     // The Rust parser lacks extended selectors. Keep its type checking by attaching
     // the modifiers in source order after parsing. Skip comments, strings and subqueries.
@@ -103,6 +107,21 @@ pub fn parse(input: &str) -> Result<Expr> {
             }));
         }
     }
+    // Go converts a NaN offset to the smallest time.Duration; promql-parser panics on it.
+    static NAN_OFFSET: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|#[^\n]*|(?i:\boffset\s+[+-]?nan\b)"#,
+        )
+        .unwrap()
+    });
+    let clean = NAN_OFFSET.replace_all(&clean, |c: &regex::Captures| {
+        let text = &c[0];
+        if text.to_ascii_lowercase().starts_with("offset") {
+            "offset -36500d1ms".to_owned()
+        } else {
+            text.to_owned()
+        }
+    });
     let mut expr = parser::parse(&clean).map_err(|e| err(400, &e))?;
     check(&mut expr, &mut modes.into_iter())?;
     Ok(expr)

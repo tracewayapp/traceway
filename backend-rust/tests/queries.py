@@ -36,6 +36,24 @@ class Queries(unittest.TestCase):
                 "queries":[dict(type=self.kind, query=query)]}
         return self.c.call("POST", "metrics/query", body, scoped=True)["results"][0]["series"]
 
+    def test_format_query(self):
+        """format_query prints as Prometheus' Pretty: normalized, over 100 characters split over lines."""
+        self.kind = "promql"
+        long = "sum(rate(" + "a" * 60 + "[5m])) / sum(rate(" + "b" * 60 + "[5m]))"
+        for query, printed in [
+            ("temp[0.0001]", "temp[0s]"),
+            ("rate(temp[0.0001] smoothed)", "rate(temp[0s] smoothed)"),
+            ("vector(Inf)", "vector(+Inf)"),
+            ("temp offset nan", "temp offset --106751d23h47m16s854ms"),
+            ("sum without (a,b) (temp)", "sum without (a, b) (temp)"),
+            ("temp + ignoring(b) group_left(c) temp", "temp + ignoring (b) group_left (c) temp"),
+            ("temp @ 1700000000", "temp @ 1700000000.000"),
+            ("histogram_quantile(0.9,sum by(route)(rate(latency[6m])))",
+             "histogram_quantile(0.9, sum by (route) (rate(latency[6m])))"),
+            (long, "  sum(rate(" + "a" * 60 + "[5m]))\n/\n  sum(rate(" + "b" * 60 + "[5m]))"),
+        ]:
+            self.assertEqual(self.api("format_query", query), printed, query)
+
     def test_promql(self):
         self.kind = "promql"
         labels = dict(__name__="temp", room="A", server_name="orders")

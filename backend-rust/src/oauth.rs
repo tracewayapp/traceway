@@ -35,31 +35,223 @@ fn target(app: &App, resource: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn register(app: &App, c: &Call) -> Result {
-    c.no_store(true);
-    #[derive(Deserialize)]
-    struct Request {
-        client_name: String,
-        redirect_uris: Vec<String>,
+fn unescape(s: &str, host: bool) -> Option<String> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = b.get(i + 1..i + 3)?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) || host && hex[0] < b'8' && hex != b"25" {
+                return None;
+            }
+            i += 3
+        } else {
+            if host
+                && b[i] < 0x80
+                && !(b[i].is_ascii_alphanumeric() || b"!\"$&'()*+,-.:;<=>[]_~".contains(&b[i]))
+            {
+                return None;
+            }
+            i += 1
+        }
     }
-    let bad = || err(400, "invalid_client_metadata");
-    let input: Request = parse(&c.body).map_err(|_| bad())?;
-    let name = input.client_name.trim();
-    if !(1..=100).contains(&name.chars().count())
-        || !(1..=10).contains(&input.redirect_uris.len())
-        || input.redirect_uris.iter().any(|u| redirect(u).is_none())
-    {
-        return Err(bad());
+    let mut out = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).ok()?);
+            i += 3
+        } else {
+            out.push(b[i]);
+            i += 1
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into())
+}
+fn port(p: &str) -> bool {
+    p.is_empty()
+        || p.strip_prefix(':')
+            .is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()))
+}
+fn host(scheme: &str, host: &str) -> Option<String> {
+    match host.rfind('[') {
+        Some(i) if i > 0 => None,
+        Some(_) => {
+            let close = host.rfind(']')?;
+            let rest = &host[close + 1..];
+            if !port(rest) {
+                return None;
+            }
+            unescape(rest, true)?;
+            let inner = &host[1..close];
+            let (address, zone) = inner
+                .split_once("%25")
+                .map_or((inner, None), |(a, z)| (a, Some(z)));
+            let address = unescape(address, true)?;
+            if let Some(zone) = zone {
+                unescape(zone, false)?;
+            }
+            address.parse::<std::net::Ipv6Addr>().ok()?;
+            Some(host.into())
+        }
+        None => {
+            if let Some(first) = host.find(':') {
+                let last = host.rfind(':').unwrap_or(first);
+                let at = if matches!(scheme, "http" | "https") {
+                    first
+                } else {
+                    last
+                };
+                if !port(&host[at..]) {
+                    return None;
+                }
+            }
+            unescape(host, true)
+        }
+    }
+}
+/// Go's url.Parse, reduced to what validateRedirectURI reads: scheme, host and fragment.
+fn go_url(raw: &str) -> Option<(String, String, String)> {
+    let (u, fragment) = raw.split_once('#').unwrap_or((raw, ""));
+    if u.bytes().any(|b| b < b' ' || b == 0x7f) {
+        return None;
+    }
+    let mut scheme = String::new();
+    let mut rest = u;
+    for (i, c) in u.bytes().enumerate() {
+        match c {
+            c if c.is_ascii_alphabetic() => continue,
+            b'0'..=b'9' | b'+' | b'-' | b'.' if i > 0 => continue,
+            b':' if i == 0 => return None,
+            b':' => {
+                scheme = u[..i].to_ascii_lowercase();
+                rest = &u[i + 1..];
+            }
+            _ => {}
+        }
+        break;
+    }
+    if u == "*" {
+        rest = "";
+    }
+    rest = match rest.strip_suffix('?') {
+        Some(r) if !r.contains('?') => r,
+        _ => rest.split('?').next().unwrap_or_default(),
+    };
+    let fragment = if fragment.is_empty() {
+        String::new()
+    } else {
+        unescape(fragment, false)?
+    };
+    let mut authority = String::new();
+    if !rest.starts_with('/') {
+        if !scheme.is_empty() {
+            return Some((scheme, authority, fragment));
+        }
+        if rest.split('/').next().unwrap_or_default().contains(':') {
+            return None;
+        }
+    }
+    if (!scheme.is_empty() || !rest.starts_with("///")) && rest.starts_with("//") {
+        let (a, path) = rest[2..]
+            .find('/')
+            .map_or((&rest[2..], ""), |i| rest[2..].split_at(i));
+        let (user, h) = a
+            .rfind('@')
+            .map_or((None, a), |i| (Some(&a[..i]), &a[i + 1..]));
+        authority = host(&scheme, h)?;
+        if let Some(user) = user {
+            if !user
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._:~!$&'()*+,;=%@".contains(&b))
+            {
+                return None;
+            }
+            for part in user.splitn(2, ':') {
+                unescape(part, false)?;
+            }
+        }
+        rest = path;
+    }
+    unescape(rest, false)?;
+    Some((scheme, authority, fragment))
+}
+fn redirect_error(raw: &str) -> Option<String> {
+    let q = sdk::doc::go_quote(raw);
+    if raw.is_empty() || raw.len() > 2048 {
+        return Some("redirect_uri must be a non-empty URL of at most 2048 characters".into());
+    }
+    let Some((scheme, authority, fragment)) = go_url(raw) else {
+        return Some(format!("redirect_uri {q} is not a valid URL"));
+    };
+    if scheme.is_empty() {
+        return Some(format!("redirect_uri {q} must be absolute"));
+    }
+    if !fragment.is_empty() {
+        return Some(format!("redirect_uri {q} must not contain a fragment"));
+    }
+    let hostname = match authority.rfind(':') {
+        Some(i) if port(&authority[i..]) => &authority[..i],
+        _ => authority.as_str(),
+    };
+    let hostname = hostname
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(hostname);
+    match scheme.as_str() {
+        "https" if authority.is_empty() => Some(format!("redirect_uri {q} must have a host")),
+        "http" if !matches!(hostname, "localhost" | "127.0.0.1" | "::1") => Some(format!(
+            "redirect_uri {q}: http is only allowed for loopback addresses"
+        )),
+        "javascript" | "data" | "vbscript" | "file" | "blob" | "about" => Some(format!(
+            "redirect_uri {q}: scheme {} is not allowed",
+            sdk::doc::go_quote(&scheme)
+        )),
+        _ => None,
+    }
+}
+pub fn register(app: &App, c: &Call) -> Result<Response> {
+    c.no_store(true);
+    let bad = |description: &str| {
+        let body = json!({"error":"invalid_client_metadata","error_description":description});
+        Ok((StatusCode::BAD_REQUEST, Json(body)).into_response())
+    };
+    let body = gobind::readable(&c.body).unwrap_or_else(|| c.body.to_vec());
+    let Ok(input) = gobind::bind(
+        &body,
+        "RegisterClientRequest",
+        &[
+            ("client_name", gobind::Go::Text),
+            ("redirect_uris", gobind::Go::Texts),
+        ],
+    ) else {
+        return bad("body must be a JSON object with client_name and redirect_uris");
+    };
+    let name = input["client_name"].as_str().unwrap_or_default().trim();
+    let uris: Vec<String> = input["redirect_uris"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|u| u.as_str().unwrap_or_default().to_owned())
+        .collect();
+    if name.is_empty() || name.chars().count() > 100 {
+        return bad("client_name is required and must be at most 100 characters");
+    }
+    if uris.is_empty() || uris.len() > 10 {
+        return bad("redirect_uris must contain between 1 and 10 entries");
+    }
+    if let Some(e) = uris.iter().find_map(|u| redirect_error(u)) {
+        return bad(e.as_str());
     }
     let id = Uuid::new_v4().to_string();
     let at = Utc::now();
     app.db()?.execute(
         "INSERT INTO oauth_clients(id,name,redirect_uris,created_at) VALUES(?,?,?,?)",
-        params![id, name, json!(input.redirect_uris), stamp(at)],
+        params![id, name, json!(uris), stamp(at)],
     )?;
-    Ok(
-        json!({"client_id":id,"client_name":name,"redirect_uris":input.redirect_uris,"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","client_id_issued_at":at.timestamp()}),
-    )
+    let body = json!({"client_id":id,"client_name":name,"redirect_uris":uris,"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","client_id_issued_at":at.timestamp()});
+    Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
 pub fn consent(app: &App, c: &Call, user: i64) -> Result {

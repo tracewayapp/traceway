@@ -406,7 +406,7 @@ impl Call {
                 return recovery::accept(app, self);
             }
             ("POST", "login" | "register") => auth::login(app, self)?,
-            ("POST", "oauth/register") => oauth::register(app, self)?,
+            ("POST", "oauth/register") => return oauth::register(app, self),
             ("POST", "auth/device/authorize") => device::start(app, self)?,
             ("POST", "auth/token" | "auth/device/token" | "auth/logout") => auth::grant(app, self)?,
             (

@@ -219,12 +219,21 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                 .ok_or(err(404, "Proposal not found"))?;
             writable(&tx, user, org)?;
             let decided = || err(409, "This proposal was already decided");
+            let rejected;
             if status != "pending" {
                 return Err(decided());
             }
             let (state, reason, ids) = match action {
                 "reject" => {
-                    let reason = field(&input, "reason").trim();
+                    rejected = sdk::doc::members(&c.body)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|(k, ..)| k.eq_ignore_ascii_case("reason"))
+                        .fold(String::new(), |reason, (_, v, _)| match v {
+                            sdk::doc::J::Str(s) => s,
+                            _ => reason,
+                        });
+                    let reason = rejected.trim();
                     if reason.chars().count() > 500 {
                         return Err(validation("Reason must be 500 characters or fewer"));
                     }

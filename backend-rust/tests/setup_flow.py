@@ -28,7 +28,10 @@ class Setup(unittest.TestCase):
         submit([project,project],422)
         submit([project])
         key=draft()["id"]
-        self.c.call("POST",f"setup/drafts/{key}/reject",dict(reason=" Defer "))
+        long=b'"'+b"y"*501+b'"'
+        self.assertEqual(self.c.call("POST",f"setup/drafts/{key}/reject",b'{"reason":5,"Reason":'+long+b'}',status=422),
+                         dict(error="Reason must be 500 characters or fewer"))
+        self.c.call("POST",f"setup/drafts/{key}/reject",b'{"reason":" Defer ","reason":5}')
         self.assertEqual(read(),dict(status="rejected",reason="Defer"))
         projects=[project,dict(name="Orders",framework="opentelemetry")]
         submit(projects)
@@ -37,7 +40,7 @@ class Setup(unittest.TestCase):
         self.assertNotEqual(proposal["id"],key)
         self.assertEqual(proposal["payload"],dict(projects=projects))
         path="setup/drafts/"+proposal["id"]+"/approve"
-        decision=self.c.call("POST",path,{})
+        decision=self.c.call("POST",path,b"{")
         self.assertEqual(read()["projects"],decision["projects"])
         self.assertEqual([p["status"] for p in decision["projects"]],["created","existing"])
         self.assertIn("sourceMapToken",decision["projects"][0])

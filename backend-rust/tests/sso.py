@@ -100,6 +100,8 @@ class Sso(unittest.TestCase):
         req = dict(organizationName='Lab',timezone='UTC',framework='opentelemetry',projectName='Store')
         data = c.call('POST','auth/finish-setup',req,status=201)
         self.assertEqual(data['project']['name'],'Store')
+        self.assertEqual((data['project']['healthcheckPaths'],data['project']['role']),(None,''))
+        self.assertEqual(data['projects'][0]['role'],'owner')
         self.assertEqual(data['organizations'][0]['role'],'owner')
         c.call('POST','auth/finish-setup',req,status=409)
         c.call('POST','organizations',dict(name='New'),status=422)

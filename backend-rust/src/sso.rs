@@ -495,6 +495,10 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
         let token = auth::issue(app, &tx, user, field(&result["user"], "email"), "", "", "")?;
         result["token"] = token["access_token"].clone();
         result["project"] = result["projects"][0].clone();
+        if !project.is_empty() {
+            result["project"]["healthcheckPaths"] = Value::Null;
+            result["project"]["role"] = json!("");
+        }
     }
     tx.commit()?;
     Ok(result)

@@ -1,6 +1,6 @@
 use super::*;
 use account::Project;
-mod doc;
+pub mod doc;
 mod policy;
 pub mod progress;
 pub mod reasons;

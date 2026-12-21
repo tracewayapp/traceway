@@ -89,6 +89,7 @@ python3 tests/status_pages.py
 python3 tests/charts.py
 python3 tests/distributions.py
 python3 tests/prom_histogram.py
+python3 tests/parity_metrics.py
 python3 tests/prom_metadata.py
 python3 tests/parity_promql.py
 python3 tests/traceql.py

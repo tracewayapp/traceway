@@ -124,7 +124,8 @@ def serve(binary, directory, secret, *, settings=None):
                 try:
                     c.call("GET", "has-organizations")
                     break
-                except ConnectionError:
+                # The Rust server takes its port before it migrates, so an early request can also wait too long.
+                except (ConnectionError, TimeoutError):
                     c.conn.close()
                     time.sleep(.05)
             else:

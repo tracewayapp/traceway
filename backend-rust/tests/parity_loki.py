@@ -150,6 +150,48 @@ class Loki(unittest.TestCase):
                                     start=AT, end=AT + 10, step=5)
         self.assertEqual(status, 400)
 
+    def test_patterns(self):
+        def bodies(stage):
+            return sorted(v[1] for row in self.lines(f"{S} {stage}") for v in row["values"])
+        self.assertEqual(bodies('|> "<_> 1"'), ["Order 1"])
+        self.assertEqual(bodies('|> "<_>der<_>"'), ["Order 0", "Order 1", "Order 2"])
+        self.assertEqual(bodies('|> "der"'), [])
+        self.assertEqual(bodies('|> "Order <n>"'), ["Order 0", "Order 1", "Order 2"])
+        self.assertEqual(len(bodies('!> "Order <_>"')), 3)
+        rows = self.lines(S + ' |= "Order 2" | pattern "<kind> <_>: <rest>"')
+        self.assertEqual([r["stream"]["kind"] for r in rows], ["Order"])
+        [row] = self.lines(S + ' |= "a=1" | pattern "a=<first> b=<_> d=<second>"')
+        self.assertEqual((row["stream"]["first"], row["stream"].get("second")), ("1", None))
+
+    def test_a_template_fails_only_its_line(self):
+        rows = self.lines(S + ' |~ "Order 0|a=1" | line_format `{{ count (replace "a=1" "[" __line__) "x" }}`')
+        self.assertEqual({(v[1], r["stream"].get("__error__")) for r in rows for v in r["values"]},
+                         {("0", None), ('a=1 b= c="q"', "TemplateFormatErr")})
+        rows = self.lines(S + ' |= "Order 1" | line_format `{{ b64dec __line__ }}`')
+        self.assertEqual(rows[0]["values"][0][1], "illegal base64 data at input byte 5")
+
+    def test_go_patterns(self):
+        for pattern, lines in [('{"a', 2), ('"b":{', 1), ("Order [0[]", 1), (r'\Q{"a.b"\E', 1), (r"\117rder", 3), ("O{1,}rder", 3), ("O{,1}", 0)]:
+            with self.subTest(pattern=pattern):
+                rows = self.lines(f"{S} |~ {json.dumps(pattern)}")
+                self.assertEqual(sum(len(r["values"]) for r in rows), lines)
+        [row] = self.lines(S + ' | regexp `{"a":"(?P<first>[^"]+)` | first="1"')
+        self.assertEqual(row["values"][0][1], '{"a":"1","b":{"c":2},"d":""}')
+        status, text = self.request("query_range", query=S + ' |~ "(a"', start=AT - 60, end=AT + 60)
+        self.assertEqual((status, "missing closing ): `(a`" in text), (400, True), text)
+
+    def test_extreme_times(self):
+        low, high = -2**63 + 1, 2**63 - 1
+        for start, end in [(low, high), (0, high)]:
+            status, text = self.request("query_range", query=S, start=start, end=end)
+            self.assertEqual((status, "exceeds the limit" in text), (400, True), text)
+            self.assertEqual(self.request("labels", start=start, end=end)[1]["data"], [])
+        status, text = self.request("query", query=f"count_over_time({S}[1m])", time=low)
+        self.assertEqual((status, text), (400, "the log window is outside the nanosecond timestamp range"))
+        for window in ["[106752d]", "[1h] offset 106752d", "[106751d]", "[400d] offset 400d"]:
+            with self.subTest(window=window):
+                self.assertEqual(self.request("query", query=f"count_over_time({S}{window})", time=AT)[0], 400)
+
     def test_label_kinds(self):
         row, = self.lines(S + ' |= "{\\"a\\":"')
         self.assertEqual(row["stream"]["__error___extracted"], "x")

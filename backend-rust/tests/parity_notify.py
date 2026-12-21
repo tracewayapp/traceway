@@ -137,6 +137,19 @@ class Notify(unittest.TestCase):
         self.assertEqual(msg["severity"], "critical")
         self.quiet(7)
 
+    def test_impact_reads_the_slowest_request(self):
+        self.start(NOTIFICATION_POLL_SECONDS="5")
+        self.rule("impact_score_critical", self.channel()["id"], minRequests=50)
+        self.quiet(7)
+        traces = self.requests("GET /tail", 50, 200, time.time() - 600)
+        traces[0]["duration"] = 30_000_000_000
+        self.report(traces)
+        # One in fifty is past the 99th percentile where the store interpolates; SQLite takes the value below it.
+        if os.getenv("TEST_TELEMETRY") == "duckdb" or "postgres" in os.getenv("TEST_DATABASES", ""):
+            self.assertEqual(self.received(45)["subject"], "[Orders] Endpoint GET /tail impact became critical")
+        else:
+            self.quiet(40)
+
     def test_cooldown_survives_restart(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         secret = secrets.token_hex(32)

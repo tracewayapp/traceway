@@ -23,6 +23,17 @@ class Limits(unittest.TestCase):
             raw=r.read()
             return r.status,r.getheader('Retry-After'),raw
 
+    def test_unread_body(self):
+        """An answer sent before the body is read keeps the connection open, up to 256 KB left unread."""
+        with closing(HTTPConnection("127.0.0.1",self.c.conn.port,timeout=10)) as conn:
+            for body,status in [(b'{"a":1}',401),(b'x'*(200<<10),404),(b'{}',401)]:
+                conn.request("POST","/api/"+("nothing" if status==404 else "projects"),body,
+                             {'Content-Type':'application/json','Authorization':'Bearer '+(self.c.token if status==404 else 'bad')})
+                r=conn.getresponse()
+                r.read()
+                self.assertEqual(r.status,status)
+                self.assertFalse(r.will_close)
+
     def test_slow(self):
         def probe(path):
             with self.subTest(path=path):

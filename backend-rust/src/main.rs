@@ -1054,6 +1054,7 @@ async fn handle(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    let req = req.map(body::relayed);
     let protocol = req
         .uri()
         .path()

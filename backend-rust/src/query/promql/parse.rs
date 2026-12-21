@@ -1783,6 +1783,132 @@ fn parse_expression(query: &str, whole_ms: bool) -> Result<(), String> {
     })
 }
 
+/// What promql-parser's tree loses and Go's printer needs, node by node in printing order.
+pub enum Mark {
+    Node,
+    /// A number literal as written, which tells a duration (1m) from a number (60).
+    Number(String),
+    /// A string literal's bytes, which need not be UTF-8.
+    Str(Vec<u8>),
+    /// A unary operator, `+` included, which promql-parser drops.
+    Unary(u8),
+    /// A selector's label matcher values in source order, as bytes, which need not be UTF-8.
+    Selector(Vec<Vec<u8>>),
+}
+
+// The values of the label matchers inside a selector's braces, as written.
+fn matcher_values(text: &str) -> Vec<Vec<u8>> {
+    let b = text.as_bytes();
+    let Some(mut i) = text.find('{').map(|i| i + 1) else {
+        return vec![];
+    };
+    let quoted = |i: usize| -> Option<usize> {
+        let q = *b.get(i)?;
+        let mut j = i + 1;
+        while j < b.len() && b[j] != q {
+            j += if b[j] == b'\\' && q != b'`' { 2 } else { 1 };
+        }
+        (j < b.len()).then_some(j + 1)
+    };
+    let mut values = vec![];
+    while i < b.len() && b[i] != b'}' {
+        if matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | b',') {
+            i += 1;
+            continue;
+        }
+        i = if matches!(b[i], b'"' | b'\'' | b'`') {
+            match quoted(i) {
+                Some(end) => end,
+                None => return values,
+            }
+        } else {
+            i + text[i..]
+                .find(['=', '!', '}', ',', ' '])
+                .unwrap_or(text.len() - i)
+        };
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1
+        }
+        if !matches!(b.get(i), Some(b'=' | b'!')) {
+            continue;
+        }
+        i += if matches!(b.get(i + 1), Some(b'=' | b'~')) {
+            2
+        } else {
+            1
+        };
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1
+        }
+        let Some(end) = quoted(i) else {
+            return values;
+        };
+        values.push(unquote(&text[i..end]));
+        i = end
+    }
+    values
+}
+
+/// The marks of a query Go's parser accepts, `None` when it does not or the tree has nodes
+/// promql-parser has no counterpart for.
+pub fn marks(query: &str) -> Option<Vec<Mark>> {
+    fn walk(n: &Node, q: &str, out: &mut Vec<Mark>) -> Option<()> {
+        let text = |(a, b): Range| q.get(a as usize..b as usize);
+        match n {
+            Node::Number { range, .. } => out.push(Mark::Number(text(*range)?.to_owned())),
+            Node::Str { range } => out.push(Mark::Str(unquote(text(*range)?))),
+            Node::Vector(v) => out.push(Mark::Selector(matcher_values(text(v.range)?))),
+            Node::Matrix { selector, .. } => match selector.as_ref() {
+                Node::Vector(v) => out.push(Mark::Selector(matcher_values(text(v.range)?))),
+                _ => return None,
+            },
+            Node::Subquery { expr, .. } | Node::Paren { expr, .. } => {
+                out.push(Mark::Node);
+                walk(expr, q, out)?
+            }
+            Node::Call { args, .. } => {
+                out.push(Mark::Node);
+                for a in args {
+                    walk(a, q, out)?
+                }
+            }
+            Node::Aggregate { param, expr, .. } => {
+                out.push(Mark::Node);
+                for n in [param, expr].into_iter().flatten() {
+                    walk(n, q, out)?
+                }
+            }
+            Node::Binary(b) => {
+                out.push(Mark::Node);
+                for n in [&b.lhs, &b.rhs].into_iter().flatten() {
+                    walk(n, q, out)?
+                }
+            }
+            Node::Unary { expr, start } => {
+                out.push(Mark::Unary(*q.as_bytes().get(*start as usize)?));
+                walk(expr, q, out)?
+            }
+            Node::Duration { .. } | Node::List(_) => return None,
+        }
+        Some(())
+    }
+    deep(|| {
+        let mut p = Parser::new(query, START_EXPRESSION);
+        p.run().ok()?;
+        let mut node = p.result.take()?;
+        if !p.errors.is_empty() {
+            return None;
+        }
+        p.check(&mut node);
+        if !p.errors.is_empty() {
+            return None;
+        }
+        let mut out = vec![];
+        walk(&node, query, &mut out)?;
+        Some(out)
+    })
+}
+
 // Go's parser.ParseMetricSelector.
 pub fn selector_matchers(query: &str) -> Result<Vec<Matcher>, String> {
     deep(|| {

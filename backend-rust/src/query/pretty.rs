@@ -91,8 +91,8 @@ fn offset(offset: &Option<Offset>) -> String {
     }
 }
 
-fn selector(v: &parser::VectorSelector, with_modifiers: bool) -> String {
-    let mut matchers: Vec<String> = v
+fn selector(v: &parser::VectorSelector, with_modifiers: bool, raw: Option<&[Vec<u8>]>) -> String {
+    let written: Vec<_> = v
         .matchers
         .matchers
         .iter()
@@ -102,18 +102,21 @@ fn selector(v: &parser::VectorSelector, with_modifiers: bool) -> String {
                 && v.name.as_deref() == Some(m.value.as_str())
                 && !m.value.is_empty())
         })
-        .map(|m| {
+        .collect();
+    // Go keeps a value's bytes as written, where promql-parser reads "\xff" as U+00FF.
+    let raw = raw.filter(|r| r.len() == written.len());
+    let mut matchers: Vec<String> = written
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let value = raw.map_or(m.value.as_bytes(), |r| &r[i]);
             let op = match m.op {
                 promql_parser::label::MatchOp::Equal => "=",
                 promql_parser::label::MatchOp::NotEqual => "!=",
                 promql_parser::label::MatchOp::Re(_) => "=~",
                 promql_parser::label::MatchOp::NotRe(_) => "!~",
             };
-            format!(
-                "{}{op}{}",
-                label(&m.name),
-                params::quote(m.value.as_bytes())
-            )
+            format!("{}{op}{}", label(&m.name), params::quote(value))
         })
         .collect();
     matchers.sort();
@@ -128,10 +131,10 @@ fn selector(v: &parser::VectorSelector, with_modifiers: bool) -> String {
     out
 }
 
-fn matrix(m: &parser::MatrixSelector, extension: &str) -> String {
+fn matrix(m: &parser::MatrixSelector, extension: &str, raw: Option<&[Vec<u8>]>) -> String {
     format!(
         "{}[{}]{extension}{}{}",
-        selector(&m.vs, false),
+        selector(&m.vs, false, raw),
         duration(&m.range),
         at(&m.vs.at),
         offset(&m.vs.offset)
@@ -202,87 +205,220 @@ fn subquery_suffix(s: &parser::SubqueryExpr) -> String {
     )
 }
 
-/// Go's Node.String().
-pub fn string(e: &Expr) -> String {
-    match e {
-        Expr::Aggregate(a) => {
-            let param = a
-                .param
-                .as_ref()
-                .map(|p| string(p) + ", ")
-                .unwrap_or_default();
-            format!("{}({param}{})", aggregate_op(a), string(&a.expr))
+/// What Go's tree has at a node and promql-parser's lost, found from Go's parser port.
+#[derive(Default)]
+struct Hint {
+    pluses: usize,
+    number: Option<String>,
+    string: Option<Vec<u8>>,
+    values: Option<Vec<Vec<u8>>>,
+}
+
+/// Prints a promql-parser tree as Go prints the same query's tree.
+pub struct Printer {
+    hints: std::collections::HashMap<usize, Hint>,
+}
+
+fn key(e: &Expr) -> usize {
+    e as *const Expr as usize
+}
+
+impl Printer {
+    pub fn new(expr: &Expr, query: &str) -> Self {
+        let mut hints = std::collections::HashMap::new();
+        if let Some(marks) = promql::marks(query) {
+            let mut marks = marks.into_iter().peekable();
+            if annotate(expr, &mut marks, &mut hints).is_none() || marks.next().is_some() {
+                hints.clear();
+            }
         }
-        Expr::Unary(u) => format!("-{}", string(&u.expr)),
-        Expr::Binary(b) => format!("{} {} {}", string(&b.lhs), binary_op(b), string(&b.rhs)),
-        Expr::Paren(p) => format!("({})", string(&p.expr)),
-        Expr::Subquery(s) => string(&s.expr) + &subquery_suffix(s),
-        Expr::NumberLiteral(n) => number(n.val),
-        Expr::StringLiteral(s) => params::quote(s.val.as_bytes()),
-        Expr::VectorSelector(v) => selector(v, true),
-        Expr::MatrixSelector(m) => matrix(m, ""),
-        Expr::Call(c) => format!(
-            "{}({})",
-            c.func.name,
-            c.args
-                .args
-                .iter()
-                .map(|a| string(a))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        Expr::Extension(_) => match modifiers::extended(e) {
-            Some(x) => matrix(
-                &x.selector,
-                if x.smooth { " smoothed" } else { " anchored" },
+        Printer { hints }
+    }
+
+    fn hint(&self, e: &Expr) -> Option<&Hint> {
+        self.hints.get(&key(e))
+    }
+
+    fn values(&self, e: &Expr) -> Option<&[Vec<u8>]> {
+        self.hint(e).and_then(|h| h.values.as_deref())
+    }
+
+    fn number(&self, e: &Expr, val: f64) -> String {
+        let text = self.hint(e).and_then(|h| h.number.as_deref()).unwrap_or("");
+        let digits = text.trim_start_matches(['+', '-', ' ', '\t', '\n', '\r']);
+        let unit = digits.ends_with(['s', 'm', 'h', 'd', 'w', 'y'])
+            && !digits.starts_with("0x")
+            && !digits.starts_with("0X");
+        if !unit {
+            return number(val);
+        }
+        let ms = |v: f64| Duration::from_nanos((v * 1e9) as u64);
+        if val < 0. {
+            format!("-{}", duration(&ms(-val)))
+        } else {
+            duration(&ms(val))
+        }
+    }
+
+    /// Go's Node.String().
+    pub fn string(&self, e: &Expr) -> String {
+        let pluses = self.hint(e).map_or(0, |h| h.pluses);
+        "+".repeat(pluses) + &self.bare(e)
+    }
+
+    fn bare(&self, e: &Expr) -> String {
+        match e {
+            Expr::Aggregate(a) => {
+                let param = a
+                    .param
+                    .as_ref()
+                    .map(|p| self.string(p) + ", ")
+                    .unwrap_or_default();
+                format!("{}({param}{})", aggregate_op(a), self.string(&a.expr))
+            }
+            Expr::Unary(u) => format!("-{}", self.string(&u.expr)),
+            Expr::Binary(b) => format!(
+                "{} {} {}",
+                self.string(&b.lhs),
+                binary_op(b),
+                self.string(&b.rhs)
             ),
-            None => e.to_string(),
-        },
+            Expr::Paren(p) => format!("({})", self.string(&p.expr)),
+            Expr::Subquery(s) => self.string(&s.expr) + &subquery_suffix(s),
+            Expr::NumberLiteral(n) => self.number(e, n.val),
+            Expr::StringLiteral(s) => match self.hint(e).and_then(|h| h.string.as_deref()) {
+                Some(bytes) => params::quote(bytes),
+                None => params::quote(s.val.as_bytes()),
+            },
+            Expr::VectorSelector(v) => selector(v, true, self.values(e)),
+            Expr::MatrixSelector(m) => matrix(m, "", self.values(e)),
+            Expr::Call(c) => format!(
+                "{}({})",
+                c.func.name,
+                c.args
+                    .args
+                    .iter()
+                    .map(|a| self.string(a))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Expr::Extension(_) => match modifiers::extended(e) {
+                Some(x) => matrix(
+                    &x.selector,
+                    if x.smooth { " smoothed" } else { " anchored" },
+                    self.values(e),
+                ),
+                None => e.to_string(),
+            },
+        }
+    }
+
+    /// Go's Node.Pretty(level): a node longer than a line is split over lines, indented by level.
+    pub fn pretty(&self, e: &Expr, level: usize) -> String {
+        let pluses = self.hint(e).map_or(0, |h| h.pluses);
+        if pluses > 0 {
+            // Go's UnaryExpr.Pretty: the operator, then the operand's own lines unindented.
+            return format!(
+                "{}{}{}",
+                indent(level),
+                "+".repeat(pluses),
+                self.split(e, level).trim()
+            );
+        }
+        self.split(e, level)
+    }
+
+    fn split(&self, e: &Expr, level: usize) -> String {
+        let whole = self.bare(e);
+        let pad = indent(level);
+        if whole.len() <= MAX_LINE {
+            return match e {
+                Expr::Subquery(_) => whole,
+                _ => pad + &whole,
+            };
+        }
+        match e {
+            Expr::Aggregate(a) => {
+                let param = a
+                    .param
+                    .as_ref()
+                    .map(|p| self.pretty(p, level + 1) + ",\n")
+                    .unwrap_or_default();
+                format!(
+                    "{pad}{}(\n{param}{}\n{pad})",
+                    aggregate_op(a),
+                    self.pretty(&a.expr, level + 1)
+                )
+            }
+            Expr::Binary(b) => format!(
+                "{}\n{pad}{}\n{}",
+                self.pretty(&b.lhs, level + 1),
+                binary_op(b),
+                self.pretty(&b.rhs, level + 1)
+            ),
+            Expr::Call(c) => {
+                let args = c.args.args.iter().map(|a| self.pretty(a, level + 1));
+                format!(
+                    "{pad}{}(\n{}\n{pad})",
+                    c.func.name,
+                    args.collect::<Vec<_>>().join(",\n")
+                )
+            }
+            Expr::Paren(p) => format!("{pad}(\n{}\n{pad})", self.pretty(&p.expr, level + 1)),
+            Expr::Subquery(s) => self.pretty(&s.expr, level) + &subquery_suffix(s),
+            Expr::Unary(u) => format!("{pad}-{}", self.pretty(&u.expr, level).trim()),
+            _ => pad + &whole,
+        }
     }
 }
 
-/// Go's Node.Pretty(level): a node longer than a line is split over lines, indented by level.
-pub fn pretty(e: &Expr, level: usize) -> String {
-    let whole = string(e);
-    let pad = indent(level);
-    if whole.len() <= MAX_LINE {
-        return match e {
-            Expr::Subquery(_) => whole,
-            _ => pad + &whole,
-        };
+/// Matches Go's tree, through its marks, to promql-parser's node by node.
+fn annotate(
+    e: &Expr,
+    marks: &mut std::iter::Peekable<std::vec::IntoIter<promql::Mark>>,
+    hints: &mut std::collections::HashMap<usize, Hint>,
+) -> Option<()> {
+    use promql::Mark;
+    let mut hint = Hint::default();
+    // promql-parser keeps only unary minus.
+    while matches!(marks.peek(), Some(Mark::Unary(b'+'))) {
+        marks.next();
+        hint.pluses += 1;
     }
-    match e {
-        Expr::Aggregate(a) => {
-            let param = a
-                .param
-                .as_ref()
-                .map(|p| pretty(p, level + 1) + ",\n")
-                .unwrap_or_default();
-            format!(
-                "{pad}{}(\n{param}{}\n{pad})",
-                aggregate_op(a),
-                pretty(&a.expr, level + 1)
-            )
+    match (e, marks.next()?) {
+        (Expr::NumberLiteral(_), Mark::Number(text)) => hint.number = Some(text),
+        (Expr::StringLiteral(_), Mark::Str(bytes)) => hint.string = Some(bytes),
+        (Expr::Unary(u), Mark::Unary(b'-')) => annotate(&u.expr, marks, hints)?,
+        (Expr::Paren(p), Mark::Node) => annotate(&p.expr, marks, hints)?,
+        (Expr::Subquery(s), Mark::Node) => annotate(&s.expr, marks, hints)?,
+        (Expr::Aggregate(a), Mark::Node) => {
+            if let Some(p) = &a.param {
+                annotate(p, marks, hints)?
+            }
+            annotate(&a.expr, marks, hints)?
         }
-        Expr::Binary(b) => format!(
-            "{}\n{pad}{}\n{}",
-            pretty(&b.lhs, level + 1),
-            binary_op(b),
-            pretty(&b.rhs, level + 1)
-        ),
-        Expr::Call(c) => {
-            let args = c.args.args.iter().map(|a| pretty(a, level + 1));
-            format!(
-                "{pad}{}(\n{}\n{pad})",
-                c.func.name,
-                args.collect::<Vec<_>>().join(",\n")
-            )
+        (Expr::Binary(b), Mark::Node) => {
+            annotate(&b.lhs, marks, hints)?;
+            annotate(&b.rhs, marks, hints)?
         }
-        Expr::Paren(p) => format!("{pad}(\n{}\n{pad})", pretty(&p.expr, level + 1)),
-        Expr::Subquery(s) => pretty(&s.expr, level) + &subquery_suffix(s),
-        Expr::Unary(u) => format!("{pad}-{}", pretty(&u.expr, level).trim()),
-        _ => pad + &whole,
+        (Expr::Call(c), Mark::Node) => {
+            for a in &c.args.args {
+                annotate(a, marks, hints)?
+            }
+        }
+        (
+            Expr::VectorSelector(_) | Expr::MatrixSelector(_) | Expr::Extension(_),
+            Mark::Selector(values),
+        ) => hint.values = Some(values),
+        _ => return None,
     }
+    hints.insert(key(e), hint);
+    Some(())
+}
+
+/// format_query's answer: Go's Pretty(0) of the query's tree.
+pub fn format(expr: &Expr, query: &str) -> String {
+    Printer::new(expr, query).pretty(expr, 0)
 }
 
 #[cfg(test)]
@@ -303,9 +439,15 @@ mod tests {
                 "max_over_time(x[5m:1m] offset 1w)",
             ),
             ("x @ 1700000000", "x @ 1700000000.000"),
+            ("+temp", "+temp"),
+            ("+-temp", "+-temp"),
+            ("offset - 1m", "offset - 1m"),
+            ("x offset 1m > -1h30m", "x offset 1m > -1h30m"),
+            ("count_values(\"\\xff\", x)", "count_values(\"\\xff\", x)"),
+            ("+1", "1"),
         ] {
             let expr = super::super::parse_expr(query).unwrap();
-            assert_eq!(super::pretty(&expr, 0), printed, "{query}");
+            assert_eq!(super::format(&expr, query), printed, "{query}");
         }
         let long = format!(
             "sum(rate({}[5m])) / sum(rate({}[5m]))",
@@ -314,7 +456,7 @@ mod tests {
         );
         let expr = super::super::parse_expr(&long).unwrap();
         assert_eq!(
-            super::pretty(&expr, 0),
+            super::format(&expr, &long),
             format!(
                 "  sum(rate({}[5m]))\n/\n  sum(rate({}[5m]))",
                 "a".repeat(60),

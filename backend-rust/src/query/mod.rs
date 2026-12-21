@@ -285,7 +285,7 @@ fn format_query(query: &str) -> Result {
         400 => parameter("query", e.1),
         _ => e,
     })?;
-    answer(json!(pretty::pretty(&expr, 0)), vec![])
+    answer(json!(pretty::format(&expr, query)), vec![])
 }
 
 fn metadata(app: &App, project: &str, form: &params::Form) -> Result {

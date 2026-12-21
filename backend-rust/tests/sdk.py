@@ -48,6 +48,20 @@ class Sdk(unittest.TestCase):
             f("POST","rules",dict(name="Invalid",settings=settings),422)
         self.assertEqual(len(f("GET","rules")["data"]),1)
 
+    def test_key_order(self):
+        f=self.f
+        f("POST","rules",dict(name="Both",settings=dict(signals=dict(console=dict(mode="stream"),network=dict(mode="off")))),201)
+        cap=f("POST","captures",dict(target=dict(kind="user",value="test"),durationMinutes=10),201)
+        capture_keys=["deliveredAt","appliedAt","receivedAt","id","projectId","label","conditions","actions","expiresAt",
+            "cancelledAt","createdBy","createdAt","active","status"]
+        self.assertEqual(list(cap),capture_keys)
+        self.assertEqual(list(f("GET","captures")["data"][0]),capture_keys)
+        result=f("POST","preview",dict(attributes={"user.id":"test"}))
+        self.assertEqual(list(result),["configHash","heartbeatIntervalSeconds","matchedCaptures","matchedRules","settings"])
+        self.assertEqual(list(result["settings"]),["schemaVersion","signals","captures"])
+        self.assertEqual(list(result["settings"]["signals"]),["network","console"])
+        self.assertEqual(list(result["settings"]["captures"][0]),["id","until","lookbackSeconds","signals","replay"])
+
     def test_documents(self):
         def refused(message,**doc):
             self.assertEqual(self.c.call("POST","sdk-config/rules",dict(name="Doc",**doc),status=422,scoped=True),

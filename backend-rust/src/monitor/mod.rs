@@ -106,19 +106,25 @@ fn row(r: &Row, base: &str) -> rusqlite::Result<Value> {
     let config = r.get::<_, Value>("config")?;
     let created_by = || r.get::<_, Option<i64>>("created_by");
     Ok(match base {
-        CHECKS => json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"checkType":s("check_type")?,
+        CHECKS => {
+            json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"checkType":s("check_type")?,
             "enabled":enabled,"intervalSeconds":n("interval_seconds")?,"timeoutSeconds":n("timeout_seconds")?,
             "config":config,"failureThreshold":n("failure_threshold")?,"currentStatus":s("current_status")?,
             "consecutiveFailures":n("consecutive_failures")?,"lastRunAt":date("last_run_at")?,
             "lastStateChangeAt":date("last_state_change_at")?,"nextRunAt":date("next_run_at")?,
-            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?}),
-        RULES => json!({"id":n("id")?,"projectId":s("project_id")?,"channelId":n("channel_id")?,"name":s("name")?,
+            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?})
+        }
+        RULES => {
+            json!({"id":n("id")?,"projectId":s("project_id")?,"channelId":n("channel_id")?,"name":s("name")?,
             "ruleType":s("rule_type")?,"config":config,"enabled":enabled,"cooldownMinutes":n("cooldown_minutes")?,
             "severity":s("severity")?,"snoozedUntil":date("snoozed_until")?,"createdBy":created_by()?,
-            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?}),
-        _ => json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"channelType":s("channel_type")?,
+            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?})
+        }
+        _ => {
+            json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"channelType":s("channel_type")?,
             "config":config,"enabled":enabled,"createdBy":created_by()?,
-            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?}),
+            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?})
+        }
     })
 }
 fn find(db: &Connection, base: &str, project: &str, id: i64) -> Result<Option<Value>> {

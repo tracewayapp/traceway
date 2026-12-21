@@ -112,6 +112,7 @@ class Sso(unittest.TestCase):
         self.assertEqual(org['timezone'],'UTC')
         self.assertEqual(org['role'],'owner')
         self.assertEqual(org['name'],'Lab')
+        self.assertEqual(list(org),['id','name','role','timezone'])
 
 
 if __name__ == '__main__':

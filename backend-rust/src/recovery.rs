@@ -73,7 +73,9 @@ pub fn pending(db: &Connection, org: i64) -> Result {
         .query_map([org], invitation)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for item in &mut items {
-        item.as_object_mut().unwrap().shift_remove("organizationName");
+        item.as_object_mut()
+            .unwrap()
+            .shift_remove("organizationName");
     }
     Ok(Value::Array(items))
 }

@@ -144,7 +144,12 @@ pub fn handle(
                 .map(|h| number(h, "userId"))
                 .chain(shifts.iter().map(|h| h.user_id));
             let named = ids
-                .map(|u| (u.to_string(), members.get(&u).cloned().unwrap_or(Value::Null)))
+                .map(|u| {
+                    (
+                        u.to_string(),
+                        members.get(&u).cloned().unwrap_or(Value::Null),
+                    )
+                })
                 .collect::<BTreeMap<_, _>>();
             Ok(
                 json!({"final":shifts,"from":from,"layers":layers,"schedule":{"id":key,"name":s["name"],"teamId":s["teamId"],"timezone":s["timezone"]},"to":to,"users":named}),

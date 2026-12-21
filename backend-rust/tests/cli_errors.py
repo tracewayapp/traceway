@@ -60,8 +60,6 @@ class Errors(unittest.TestCase):
         """Run one command with both CLIs of an edition and return the shared (stdout, stderr, code)."""
         args = [*args, *(["--project", self.c.project] if project else [])]
         go, rust = [self.run_cli(os.environ[key], args, stdin, env, tty) for key in EDITIONS[write]]
-        if go != rust and os.getenv("SHOW"):
-            print("CLI", write, tty, args[:-2] if project else args, "\n  GO:", repr(go)[:600], "\n  RS:", repr(rust)[:600])
         with self.subTest(args=args, write=write, tty=tty):
             self.assertEqual(go, rust)
         return go
@@ -79,8 +77,6 @@ class Errors(unittest.TestCase):
             finally:
                 rpc.close()
         for call, go, rust in zip(calls, *answers):
-            if go != rust and os.getenv("SHOW"):
-                print("MCP", write, call, "\n  GO:", repr(go)[:600], "\n  RS:", repr(rust)[:600])
             with self.subTest(tool=call, write=write):
                 self.assertEqual(go, rust)
         return answers[0]
@@ -210,11 +206,35 @@ class Errors(unittest.TestCase):
             ["pages", "ack"], ["pages", "ack", "0"], ["pages", "ack", "x"], ["pages", "resolve", "0"],
             ["alerts", "enable", "0"], ["alerts", "disable", "x"], ["alerts", "snooze", "0"],
             ["alerts", "snooze", "1", "--minutes", "0"], ["alerts", "snooze", "1", "--minutes", "x"],
+            ["alerts", "snooze", "1", "--minutes", "-1"],
             ["monitors", "run", "0"], ["monitors", "run"],
             ["post-mortems", "update", "0", "--title", "x"], ["post-mortems", "create"],
             ["opamp", "rules", "delete", "0"], ["opamp", "rules", "reorder"], ["opamp", "rules", "reorder", "x"],
             ["exceptions", "archive"], ["exceptions", "unarchive"],
-            ["dashboards", "embed", "0"], ["tokens", "create"], ["tokens", "create", " "],
+            ["dashboards", "embed", "0"], ["tokens", "create"], ["tokens", "create", "--name", " "],
+            ["tokens", "create", "--name", "x", "--expires-in-days", "0"], ["tokens", "create", "--name", "x" * 101],
+            ["tokens", "create", "--name", "x", "--expires-in-days", "4000"],
+            ["dashboards", "embed", "1", "--timeframe", "0d"], ["dashboards", "embed", "1", "--from", "x"],
+            ["dashboards", "embed", "1", "--from", iso(AT)], ["dashboards", "embed", "1", "--tag", "x"],
+            ["dashboards", "embed", "1", "--tag", "x="], ["dashboards", "embed", "1", "--tag", "__name__=x"],
+            ["dashboards", "embed", "1", "--theme", "blue"], ["dashboards", "embed", "1", "--expires-in-days", "91"],
+            ["dashboards", "embed", "1", "--timeframe", "7d", "--from", iso(AT), "--to", iso(AT + 60)],
+            ["dashboards", "embed", "1", "--expires-in-days", "2", "--expires-at", iso(AT)],
+            ["dashboards", "embed", "1", "--from", iso(AT + 60), "--to", iso(AT)],
+            ["dashboards", "export", "0"], ["post-mortems", "show", "x"],
+            ["post-mortems", "update", "1"], ["post-mortems", "update", "1", "--incident", "2", "--unlink-incident"],
+            ["post-mortems", "update", "1", "--content-file", team], ["post-mortems", "update", "1", "--content-file", "/nope"],
+            ["post-mortems", "create", "--title", "x", "--content-file", "/nope"],
+            ["opamp", "rules", "update", "0", "--file", team, "--expected-updated-at", iso(AT)],
+            ["opamp", "rules", "update", "1", "--file", self.file(dict(name="x", conditions={}, settings={})),
+             "--expected-updated-at", "yesterday"],
+            ["opamp", "rules", "create", "--file", team], ["opamp", "rules", "create", "--file", self.file(dict(name=1))],
+            ["opamp", "rules", "create", "--file", self.file(dict(name="x", other=1))],
+            ["opamp", "rules", "create", "--file", self.file([])],
+            ["teams", "create", *org, "--file", "/nope"], ["teams", "create", *org, "--file", self.file("")],
+            ["teams", "create", *org, "--file", self.file("{")], ["teams", "create", *org, "--file", self.file("{}{}")],
+            ["teams", "create", *org, "--file", self.file("[1,]")], ["teams", "create", *org, "--file", self.file("1x")],
+            ["teams", "create", *org, "--file", self.file('{"a":tru}')], ["teams", "create", *org, "--file", self.file('"\\q"')],
             ["endpoints", "mark-slow"], ["endpoints", "mark-slow", "GET /x", "--offset-ms", "-1"],
         ]
         for args in cases:
@@ -223,6 +243,27 @@ class Errors(unittest.TestCase):
         for args in [["teams", "validate", "update", "0", "--file", team], ["teams", "update", "0", *org, "--file", team],
                      ["slos", "show", "0"]]:
             self.same(False, *args)
+        self.mcp(True, [
+            ("acknowledge_page", dict(id=0)), ("acknowledge_page", {}), ("resolve_page", dict(id=-1)),
+            ("set_notification_rule_enabled", dict(id=0, enabled=True)),
+            ("snooze_notification_rule", dict(id=1, duration_minutes=-1)), ("snooze_notification_rule", dict(id=0)),
+            ("run_check", dict(id=0)), ("create_post_mortem", dict(title="")), ("create_post_mortem", dict(title=" ")),
+            ("update_post_mortem", dict(id=0)), ("update_post_mortem", dict(id=1, content_md="x")),
+            ("update_post_mortem", dict(id=1, incident_id=2, unlink_incident=True)),
+            ("set_slow_endpoint", dict(endpoint="")), ("create_dashboard_embed", dict(id=0)),
+            ("create_dashboard_embed", dict(id=1, timeframe="0d")), ("create_read_token", dict(name="")),
+            ("import_dashboards", dict(data=[])), ("delete_sdk_config_rule", dict(id=0)),
+            ("reorder_sdk_config_rules", dict(ids=[0])),
+            ("create_dashboard_embed", dict(id=1, **{"from": "x"})), ("create_dashboard_embed", dict(id=1, expires_at="x")),
+            ("create_dashboard_embed", dict(id=1, tag_filters={"a": ""})), ("create_dashboard_embed", dict(id=1, theme="x")),
+            ("create_dashboard_embed", dict(id=1, expires_in_days=91)),
+            ("create_dashboard_embed", dict(id=1, **{"from": iso(AT)})),
+            ("create_sdk_config_rule", dict(name=" ", conditions={}, settings={})),
+            ("update_sdk_config_rule", dict(id=1, name="x", conditions={}, settings={}, expected_updated_at="x")),
+            ("update_sdk_config_rule", dict(id=0, name="x", conditions={}, settings={})),
+        ])
+        self.mcp(False, [("get_check", dict(id=0)), ("get_page", dict(id=0)), ("get_post_mortem", dict(id=0)),
+                         ("export_dashboard", dict(id=0))])
 
     def test_bodies(self):
         bodies = [
@@ -325,7 +366,16 @@ class Errors(unittest.TestCase):
             ["post-mortems", "create", "--title", "Outage"], ["post-mortems", "update", "1", "--title", "x"],
             ["opamp", "rules", "delete", "1"], ["opamp", "rules", "reorder", "2", "1"],
             ["exceptions", "archive", "0123456789abcdef"], ["exceptions", "unarchive", "0123456789abcdef", "fedcba9876543210"],
-            ["dashboards", "embed", "1"], ["tokens", "create", "laptop"], ["tokens", "create", "ci", "--expires-in-days", "30"],
+            ["dashboards", "embed", "1"], ["dashboards", "embed", "1", "--expires-in-days", "1"],
+            ["dashboards", "embed", "1", "--expires-in-days", "3", "--timeframe", "7d", "--tag", "a=b", "--theme", "light"],
+            ["dashboards", "embed", "1", "--expires-at", "2027-01-01T10:00:00+02:00"],
+            ["dashboards", "import", "--file", self.file(dict(name="x", widgets=[]))],
+            ["dashboards", "import", "--mode", "upsert", "--file", self.file(dict(name="x <y>", widgets=[]))],
+            ["opamp", "rules", "create", "--file", self.file(dict(name="A&B", enabled=True, conditions={},
+                                                                  settings=dict(schemaVersion=1)))],
+            ["opamp", "rules", "update", "3", "--expected-updated-at", iso(AT),
+             "--file", self.file(dict(name="x", conditions=dict(all=[]), settings={}))],
+            ["post-mortems", "create", "--title", "Outage \"one\""], ["tokens", "create", "--name", "laptop"], ["tokens", "create", "--name", " ci <x> ", "--expires-in-days", "30"],
             ["endpoints", "mark-slow", "GET /orders", "--offset-ms", "250"], ["endpoints", "mark-slow", "GET /orders"],
         ]
         for args in cases:
@@ -333,8 +383,9 @@ class Errors(unittest.TestCase):
             self.same(True, *args, "--output", "table")
             self.same(True, *args, stdin="n\n", tty=True)
             self.same(True, *args, stdin="\n", tty=True)
-        self.same(True, "teams", "create", *org, "--file", team, stdin="yes\n", tty=True)
-        self.same(True, "teams", "list", *org)
+        for answer in ["yes\n", " Y \n", "y\x04\x04"]:
+            self.same(True, "pages", "ack", "999", stdin=answer, tty=True)
+            self.same(True, "teams", "delete", "9", *org, stdin=answer, tty=True)
         for value in ["1", "yes", "TRUE", "no"]:
             self.same(True, "teams", "delete", "9", *org, env=dict(TRACEWAY_ASSUME_YES=value))
 

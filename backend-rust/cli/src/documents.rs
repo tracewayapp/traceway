@@ -7,7 +7,7 @@ pub enum Dashboards {
     List,
     Library,
     Export {
-        id: i64,
+        id: String,
     },
     Validate {
         #[arg(long)]
@@ -20,7 +20,7 @@ pub enum Dashboards {
         mode: String,
     },
     Embed {
-        id: i64,
+        id: String,
         #[arg(long)]
         timeframe: Option<String>,
         #[arg(long)]
@@ -37,17 +37,110 @@ pub enum Dashboards {
         expires_in_days: Option<i64>,
     },
 }
-pub fn validate(path: &str, mode: &str) -> Result {
+pub(super) struct Embed {
+    pub timeframe: String,
+    pub theme: String,
+    pub tags: serde_json::Map<String, Value>,
+    pub from: Option<chrono::DateTime<Utc>>,
+    pub to: Option<chrono::DateTime<Utc>>,
+    pub expires_at: Option<chrono::DateTime<Utc>>,
+    pub days: i64,
+}
+impl Embed {
+    pub fn check(&self) -> Result {
+        let fixed = self.from.is_some() || self.to.is_some();
+        let shape = |t: &str| {
+            let t = t.strip_prefix("last").unwrap_or(t);
+            t.len() >= 2
+                && t.ends_with(['m', 'h', 'd'])
+                && t.as_bytes()[0] != b'0'
+                && t[..t.len() - 1].bytes().all(|b| b.is_ascii_digit())
+        };
+        let problem = if !self.timeframe.is_empty() && fixed {
+            "use a relative timeframe or an explicit from and to range, not both"
+        } else if !self.timeframe.is_empty() && !shape(&self.timeframe) {
+            "timeframe must be a positive whole number followed by m, h or d, such as 30m, 42h or 7d"
+        } else if self.from.is_some() != self.to.is_some() {
+            "a fixed range needs both from and to"
+        } else if fixed && self.to < self.from {
+            "to must not be before from"
+        } else if self.days != 0 && self.expires_at.is_some() {
+            "use an expiry in days or an expiry timestamp, not both"
+        } else if !(0..=90).contains(&self.days) {
+            "the expiry must be between 1 and 90 days"
+        } else if !matches!(self.theme.as_str(), "" | "light" | "dark") {
+            "theme must be light or dark"
+        } else if self.tags.len() > 20 {
+            "at most 20 tag filters can be applied"
+        } else if self
+            .tags
+            .iter()
+            .any(|(k, v)| k.trim().is_empty() || v.as_str().is_some_and(str::is_empty))
+        {
+            "a tag filter needs a non-empty tag and value"
+        } else if self.tags.contains_key("__name__") {
+            "__name__ cannot be a tag filter"
+        } else {
+            ""
+        };
+        if !problem.is_empty() {
+            return Err(usage(problem));
+        }
+        let mut body = json!({});
+        if let (Some(a), Some(b)) = (self.from, self.to) {
+            let stamp =
+                |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+            body["from"] = json!(stamp(a));
+            body["to"] = json!(stamp(b));
+        }
+        if !self.tags.is_empty() {
+            body["tagFilters"] = Value::Object(self.tags.clone());
+        }
+        if self.days != 0 {
+            body["expiresInDays"] = json!(self.days);
+        }
+        if let Some(t) = self.expires_at {
+            body["expiresAt"] = json!(t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        }
+        Ok(body)
+    }
+    pub fn query(&self) -> Vec<(&'static str, &str)> {
+        let mut q = vec![];
+        if !self.theme.is_empty() {
+            q.push(("theme", self.theme.as_str()))
+        }
+        if !self.timeframe.is_empty() {
+            q.push(("timeframe", self.timeframe.as_str()))
+        }
+        q
+    }
+    pub fn validity(&self) -> String {
+        match (self.days, self.expires_at) {
+            (1, _) => "for 1 day".to_owned(),
+            (d, _) if d > 1 => format!("for {d} days"),
+            (_, Some(t)) => format!(
+                "until {}",
+                t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            ),
+            _ => "for five minutes".to_owned(),
+        }
+    }
+}
+pub fn validate(path: &str, mode: &str) -> Result<(Value, String)> {
+    let body = read_file(path)?;
+    let data = gojson::document(body.as_bytes()).map_err(usage)?;
+    let raw = body.trim_matches([' ', '\t', '\n', '\r']).to_owned();
     if !matches!(mode, "create" | "upsert") {
         return Err(usage("mode must be create or upsert"));
     }
-    let body = read_file(path)?;
-    if body.len() > 5 << 20 {
+    if !data.is_object() {
+        return Err(usage("dashboard data must be a JSON object"));
+    }
+    if raw.len() > 5 << 20 {
         return Err(usage("dashboard data exceeds 5 MiB"));
     }
-    let data: Value = serde_json::from_str(&body).map_err(|e| usage(e.to_string()))?;
     validate_import(&data, mode)?;
-    Ok(data)
+    Ok((data, raw))
 }
 pub(super) fn validate_import(data: &Value, mode: &str) -> Result<()> {
     if !matches!(mode, "create" | "upsert") {
@@ -143,10 +236,6 @@ pub(super) fn validate_import(data: &Value, mode: &str) -> Result<()> {
     }
     Ok(())
 }
-fn timestamp(s: &str) -> Result<chrono::DateTime<Utc>> {
-    s.parse()
-        .map_err(|_| usage("expected an RFC 3339 timestamp"))
-}
 impl Dashboards {
     pub fn run<const WRITE: bool>(
         &self,
@@ -158,12 +247,17 @@ impl Dashboards {
         match self {
             Self::List => session.request("dashboards", &params, None),
             Self::Library => session.request("dashboards/library", &[], None),
-            Self::Export { id } if *id > 0 => {
+            Self::Export { id } => {
+                let id = int_arg(id, "dashboard id")?;
                 session.request(&format!("dashboards/{id}/export"), &params, None)
             }
             Self::Import { file, mode } if WRITE => {
-                let data = validate(file, mode)?;
-                confirm(args, format!("Import dashboards in {mode} mode?"))?;
+                let (data, raw) = validate(file, mode)?;
+                let mut summary = "Import dashboards into the selected project's organization and apply them to this project.".to_owned();
+                if mode == "upsert" {
+                    summary += " Matching names (case-insensitive) replace the entire dashboard in EVERY project using it; there is no concurrent-edit check.";
+                }
+                confirm(args, &[summary, raw])?;
                 session.request(
                     "dashboards/import",
                     &params,
@@ -179,70 +273,47 @@ impl Dashboards {
                 to,
                 expires_at,
                 expires_in_days,
-            } if WRITE && *id > 0 => {
-                let mut body = json!({});
-                let mut tags = json!({});
+            } if WRITE => {
+                let id = int_arg(id, "dashboard id")?;
+                if expires_in_days.is_some_and(|d| d < 1) {
+                    return Err(usage("--expires-in-days must be between 1 and 90"));
+                }
+                let mut stamps = vec![];
+                for (flag, value) in [("from", from), ("to", to), ("expires-at", expires_at)] {
+                    let parsed = match value.as_deref().filter(|v| !v.is_empty()) {
+                        None => None,
+                        Some(v) => Some(go_time(v).ok_or_else(|| {
+                            usage(format!(
+                                "--{flag} must be an RFC 3339 timestamp such as 2026-06-23T14:30:00Z"
+                            ))
+                        })?),
+                    };
+                    stamps.push(parsed);
+                }
+                let mut tags = serde_json::Map::new();
                 for pair in tag {
                     let (key, value) = pair
                         .split_once('=')
-                        .filter(|(k, v)| !k.is_empty() && !v.is_empty() && *k != "__name__")
-                        .ok_or_else(|| usage("expected a nonempty --tag key=value"))?;
-                    tags[key] = json!(value);
+                        .ok_or_else(|| usage(format!("--tag {} must be key=value", quote(pair))))?;
+                    tags.insert(key.into(), json!(value));
                 }
-                if tags.as_object().unwrap().len() > 20 {
-                    return Err(usage("at most 20 tags"));
-                }
-                body["tagFilters"] = tags;
-                if let Some(t) = theme {
-                    if !matches!(t.as_str(), "light" | "dark") {
-                        return Err(usage("theme must be light or dark"));
-                    }
-                    params.push(("theme", t));
-                }
-                if let Some(t) = timeframe {
-                    let raw = t.strip_prefix("last").unwrap_or(t);
-                    let factor = match raw.as_bytes().last() {
-                        Some(b'm') => 1,
-                        Some(b'h') => 60,
-                        Some(b'd') => 1440,
-                        _ => return Err(usage("invalid timeframe")),
-                    };
-                    if !raw[..raw.len() - 1]
-                        .parse::<i64>()
-                        .is_ok_and(|n| (1..=731 * 1440 / factor).contains(&n))
-                    {
-                        return Err(usage("invalid timeframe"));
-                    }
-                    params.push(("timeframe", t));
-                }
-                match (from, to) {
-                    (Some(a), Some(b)) if timeframe.is_none() => {
-                        let range = timestamp(b)? - timestamp(a)?;
-                        if range < chrono::Duration::zero() || range > chrono::Duration::days(731) {
-                            return Err(usage("invalid range"));
-                        }
-                        body["from"] = json!(a);
-                        body["to"] = json!(b);
-                    }
-                    (None, None) => {}
-                    _ => return Err(usage("use --from and --to together or --timeframe")),
-                }
-                match (expires_at, expires_in_days) {
-                    (Some(s), None)
-                        if timestamp(s)? > Utc::now()
-                            && timestamp(s)? <= Utc::now() + chrono::Duration::days(90) =>
-                    {
-                        body["expiresAt"] = json!(s)
-                    }
-                    (None, Some(days @ 1..=90)) => body["expiresInDays"] = json!(days),
-                    (None, None) => {}
-                    _ => return Err(usage("choose one future expiration within 90 days")),
-                }
+                let embed = Embed {
+                    timeframe: timeframe.clone().unwrap_or_default(),
+                    theme: theme.clone().unwrap_or_default(),
+                    tags,
+                    from: stamps[0],
+                    to: stamps[1],
+                    expires_at: stamps[2],
+                    days: expires_in_days.unwrap_or_default(),
+                };
+                let body = embed.check()?;
+                params.extend(embed.query());
+                let validity = embed.validity();
                 confirm(
                     args,
-                    format!(
-                        "Anyone with this link can view dashboard {id} until it expires. Issue link?"
-                    ),
+                    &[format!(
+                        "About to issue a read-only link to dashboard {id} of the selected project, valid {validity}. Anyone holding it can view the dashboard without a Traceway account, and it cannot be revoked on its own."
+                    )],
                 )?;
                 let mut v = session.request(
                     &format!("dashboards/{id}/embed-token"),
@@ -281,11 +352,11 @@ pub enum PostMortems {
         tag: Vec<String>,
     },
     Show {
-        id: i64,
+        id: String,
     },
     Create(Fields),
     Update {
-        id: i64,
+        id: String,
         #[command(flatten)]
         fields: Fields,
         #[arg(long)]
@@ -302,7 +373,7 @@ impl PostMortems {
         project: &str,
     ) -> Result {
         let mut params = vec![("projectId", project)];
-        let (fields, path, mut body, method) = match self {
+        match self {
             Self::List {
                 pagination,
                 search,
@@ -316,42 +387,77 @@ impl PostMortems {
                     params.push(("search", q))
                 }
                 params.extend(tag.iter().map(|t| ("tag", t.as_str())));
-                return session.request("post-mortems", &params, None);
+                session.request("post-mortems", &params, None)
             }
-            Self::Show { id } if *id > 0 => {
-                return session.request(&format!("post-mortems/{id}"), &params, None);
+            Self::Show { id } => {
+                let id = int_arg(id, "post-mortem id")?;
+                session.request(&format!("post-mortems/{id}"), &params, None)
             }
-            Self::Create(fields) if WRITE => (fields, "post-mortems".into(), json!({}), "POST"),
+            Self::Create(fields) if WRITE => {
+                let title = fields.title.clone().unwrap_or_default();
+                let mut body = json!({"title":title});
+                if !fields.tag.is_empty() {
+                    body["tags"] = json!(fields.tag)
+                }
+                if let Some(v) = fields.incident {
+                    body["incidentId"] = json!(v)
+                }
+                if let Some(path) = &fields.content_file {
+                    body["contentMd"] = json!(content(path)?)
+                }
+                confirm(
+                    args,
+                    &[format!("About to create post-mortem {}.", quote(&title))],
+                )?;
+                session.method("POST", "post-mortems", &params, Some(body))
+            }
             Self::Update {
                 id,
                 fields,
                 expected_updated_at,
                 unlink_incident,
-            } if WRITE && *id > 0 => {
-                if fields.incident.is_some() && *unlink_incident {
-                    return Err(usage("conflicting incident options"));
-                }
-                if fields.content_file.is_some() && expected_updated_at.is_none() {
-                    return Err(usage(
-                        "--expected-updated-at is required when replacing the body",
+            } if WRITE => {
+                let id = int_arg(id, "post-mortem id")?;
+                let binary = "traceway-write";
+                let text = fields.content_file.as_deref().map(content).transpose()?;
+                let incident = fields.incident.filter(|n| *n > 0);
+                let expected = expected_updated_at.as_deref().unwrap_or_default();
+                if incident.is_some() && *unlink_incident {
+                    return Err(bare(
+                        2,
+                        "usage_error",
+                        "pass --incident or --unlink-incident, not both",
                     ));
                 }
-                if fields.content_file.is_none()
-                    && fields.title.is_none()
+                if text.is_some() && expected.is_empty() {
+                    return Err(usage_hint(
+                        "--content-file replaces the whole body, so --expected-updated-at is required",
+                        format!(
+                            "pass the updatedAt from the '{binary} post-mortems show <id>' your revision is based on"
+                        ),
+                    ));
+                }
+                if fields.title.is_none()
+                    && text.is_none()
                     && fields.tag.is_empty()
-                    && fields.incident.is_none()
+                    && incident.is_none()
                     && !*unlink_incident
                 {
-                    return Err(usage("nothing to update"));
+                    return Err(usage_hint(
+                        "nothing to update",
+                        format!(
+                            "{binary} post-mortems update <id> --title <title> | --content-file <file> --expected-updated-at <t> | --tag <tag> | --incident <id> | --unlink-incident"
+                        ),
+                    ));
                 }
-                if let Some(v) = expected_updated_at {
-                    timestamp(v)?;
-                }
+                confirm(args, &[format!("About to update post-mortem {id}.")])?;
                 let path = format!("post-mortems/{id}");
                 let mut b = session.request(&path, &params, None)?;
-                b["expectedUpdatedAt"] = expected_updated_at
-                    .as_ref()
-                    .map_or_else(|| b["updatedAt"].clone(), |v| json!(v));
+                b["expectedUpdatedAt"] = if expected.is_empty() {
+                    b["updatedAt"].clone()
+                } else {
+                    json!(expected)
+                };
                 select(
                     &mut b,
                     &[
@@ -365,23 +471,30 @@ impl PostMortems {
                 if *unlink_incident {
                     b["incidentId"] = Value::Null
                 }
-                (fields, path, b, "PUT")
+                if let Some(v) = &fields.title {
+                    b["title"] = json!(v)
+                }
+                if !fields.tag.is_empty() {
+                    b["tags"] = json!(fields.tag)
+                }
+                if let Some(v) = incident {
+                    b["incidentId"] = json!(v)
+                }
+                if let Some(v) = text {
+                    b["contentMd"] = json!(v)
+                }
+                session.method("PUT", &path, &params, Some(b))
             }
-            _ => return Err(usage("invalid post-mortem command or id")),
-        };
-        if let Some(v) = &fields.title {
-            body["title"] = json!(v)
+            _ => Err(usage("invalid post-mortem command or id")),
         }
-        if !fields.tag.is_empty() {
-            body["tags"] = json!(fields.tag)
-        }
-        if let Some(v) = fields.incident {
-            body["incidentId"] = json!(v)
-        }
-        if let Some(path) = &fields.content_file {
-            body["contentMd"] = json!(read_file(path)?)
-        }
-        confirm(args, "Save this post-mortem?".into())?;
-        session.method(method, &path, &params, Some(body))
     }
+}
+fn content(path: &str) -> Result<String> {
+    read_file(path).map_err(|e| {
+        bare(
+            2,
+            "usage_error",
+            format!("reading --content-file: {}", e.message),
+        )
+    })
 }

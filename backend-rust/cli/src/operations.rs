@@ -304,7 +304,12 @@ pub fn register(mut root: Command, write: bool) -> Command {
                 action = timeline(action);
             }
             if op.action == "snooze" {
-                action = action.arg(flag("minutes").default_value("60"));
+                action = action.arg(
+                    flag("minutes")
+                        .default_value("60")
+                        .allow_negative_numbers(true)
+                        .value_parser(clap::value_parser!(i64)),
+                );
             }
             group = group.subcommand(action);
         }
@@ -313,8 +318,7 @@ pub fn register(mut root: Command, write: bool) -> Command {
                 Command::new("validate")
                     .about("Check request structure offline")
                     .arg(Arg::new("action").required(true))
-                    .arg(Arg::new("id"))
-                    .arg(Arg::new("child"))
+                    .arg(Arg::new("rest").num_args(0..))
                     .arg(flag("file").required(true))
                     .arg(flag("organization")),
             ));
@@ -354,239 +358,424 @@ impl FromArgMatches for Invocation {
     }
 }
 
-fn positive(v: &str, name: &str) -> Result<i64> {
-    v.parse()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| usage(format!("{name} must be a positive integer")))
-}
-fn range(from: &str, to: &str, days: Option<i64>) -> Result<()> {
-    let parse = |s| {
-        chrono::DateTime::parse_from_rfc3339(s).map_err(|_| usage("expected RFC3339 timestamps"))
-    };
-    let (a, b) = (parse(from)?, parse(to)?);
-    if b <= a || days.is_some_and(|d| b - a > chrono::Duration::days(d)) {
-        return Err(usage("invalid time range"));
-    }
-    Ok(())
-}
 pub fn read_file(path: &str) -> Result<String> {
-    let mut data = String::new();
+    let mut data = vec![];
     if path == "-" {
-        io::stdin().read_to_string(&mut data).map_err(io_error)?;
+        io::stdin().read_to_end(&mut data).map_err(io_error)?;
     } else {
-        data = std::fs::read_to_string(path).map_err(|e| usage(e.to_string()))?
+        let mut file = std::fs::File::open(path).map_err(|e| usage(go_io("open", path, &e)))?;
+        file.read_to_end(&mut data)
+            .map_err(|e| usage(go_io("read", path, &e)))?;
     }
-    Ok(data)
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+fn go_io(op: &str, path: &str, e: &io::Error) -> String {
+    let reason = match e.raw_os_error() {
+        Some(2) => "no such file or directory".into(),
+        Some(13) => "permission denied".into(),
+        Some(21) => "is a directory".into(),
+        Some(20) => "not a directory".into(),
+        _ => e.to_string(),
+    };
+    format!("{op} {path}: {reason}")
 }
 pub fn document(path: &str) -> Result {
-    serde_json::from_str(&read_file(path)?).map_err(|e| usage(e.to_string()))
+    gojson::document(read_file(path)?.as_bytes()).map_err(usage)
 }
 fn contains(words: &str, key: &str) -> bool {
     words.split_whitespace().any(|word| word == key)
 }
-fn status_page(action: &str, obj: &serde_json::Map<String, Value>) -> Result<()> {
-    let required = ["name", "slug", "checkIds", "expectedUpdatedAt"];
-    let required = &required[..if action == "update" { 4 } else { 3 }];
-    let known = |k: &str| required.contains(&k) || contains("isPublic description customDomain", k);
-    if let Some(k) = obj.keys().find(|k| !known(k)) {
-        return Err(usage(format!("unknown status-pages field {k:?}")));
+fn alerting(op: &Operation) -> bool {
+    !matches!(
+        (op.resource, op.action),
+        ("monitors", "list" | "show" | "run") | ("alerts", "enable" | "disable" | "snooze")
+    )
+}
+fn label(op: &Operation) -> &'static str {
+    match (op.resource, op.action) {
+        ("monitors", _) if !alerting(op) => "monitor id",
+        ("alerts", _) if !alerting(op) => "rule id",
+        _ => "id",
+    }
+}
+fn ordered(a: &Value, b: &Value) -> bool {
+    match (
+        go_time(a.as_str().unwrap_or_default()),
+        go_time(b.as_str().unwrap_or_default()),
+    ) {
+        (Some(a), Some(b)) => a < b,
+        _ => false,
+    }
+}
+fn int(v: &Value) -> Option<i64> {
+    if v.is_null() { Some(0) } else { v.as_i64() }
+}
+fn ints(v: &Value) -> Option<Vec<i64>> {
+    v.as_array()?.iter().map(int).collect()
+}
+fn validate_request(
+    op: &Operation,
+    org: &str,
+    id: i64,
+    child: i64,
+    from: &str,
+    to: &str,
+    body: Option<&Value>,
+) -> std::result::Result<(), String> {
+    if op.scope == Scope::Organization && !org.parse::<i64>().is_ok_and(|n| n >= 1) {
+        return Err("organizationId must be a positive integer".into());
+    }
+    if op.path.contains(":id") && id < 1 {
+        return Err("id must be a positive integer".into());
+    }
+    if op.path.contains(":child") && child < 1 {
+        return Err("childId must be a positive integer".into());
+    }
+    if op.action == "timeline" {
+        let fine = match (go_time(from), go_time(to)) {
+            (Some(a), Some(b)) => a < b && b - a <= chrono::Duration::days(62),
+            _ => false,
+        };
+        if !fine {
+            return Err(
+                "timeline requires RFC3339 from/to, ordered and at most 62 days apart".into(),
+            );
+        }
+    }
+    if op.body {
+        return validate_body(op.resource, op.action, body);
+    }
+    if body.is_some() {
+        return Err("this operation does not accept a body".into());
+    }
+    Ok(())
+}
+fn validate_body(
+    resource: &str,
+    action: &str,
+    body: Option<&Value>,
+) -> std::result::Result<(), String> {
+    let Some(Value::Object(obj)) = body else {
+        return Err("body must be a JSON object".into());
+    };
+    let (fields, required) = match resource {
+        "channels" => ("name channelType config enabled", "name channelType config"),
+        "alerts" => (
+            "channelId name ruleType config cooldownMinutes severity",
+            "channelId name ruleType config",
+        ),
+        "teams" => match action {
+            "set-members" => ("userIds", "userIds"),
+            "set-projects" => ("projectIds", "projectIds"),
+            _ => ("name description memberUserIds projectIds", "name"),
+        },
+        "schedules" if action == "create-override" => {
+            ("userId startAt endAt", "userId startAt endAt")
+        }
+        "schedules" => (
+            "teamId name description timezone definition",
+            "teamId name timezone definition",
+        ),
+        "escalation-policies" => ("name definition", "name definition"),
+        "contact-methods" => match action {
+            "update" if obj.is_empty() => return Err("at least one field is required".into()),
+            "update" => ("methodType config enabled", ""),
+            "verify" => ("code", "code"),
+            _ => ("methodType config enabled", "methodType config"),
+        },
+        "notification-chains" => ("high low", "high low"),
+        "notification-history" => ("pagination search fromDate toDate", "pagination"),
+        "monitors" if action == "create" => (
+            "name checkType intervalSeconds timeoutSeconds failureThreshold config enabled",
+            "name intervalSeconds timeoutSeconds failureThreshold checkType config",
+        ),
+        "monitors" => (
+            "name checkType intervalSeconds timeoutSeconds failureThreshold config enabled",
+            "name intervalSeconds timeoutSeconds failureThreshold",
+        ),
+        "slos" => match action {
+            "preview" => ("sliKind sliConfig bucketMinutes", "sliKind sliConfig"),
+            "series" => ("fromDate toDate intervalMinutes", "fromDate toDate"),
+            _ => (
+                "name description sliKind sliConfig targetPercent windowDays bucketMinutes enabled",
+                "name sliKind sliConfig targetPercent windowDays",
+            ),
+        },
+        "status-pages" if action == "update" => (
+            "name slug isPublic checkIds description customDomain expectedUpdatedAt",
+            "name slug checkIds expectedUpdatedAt",
+        ),
+        "status-pages" => (
+            "name slug isPublic checkIds description customDomain",
+            "name slug checkIds",
+        ),
+        _ => ("", ""),
+    };
+    if let Some(k) = obj.keys().find(|k| !contains(fields, k)) {
+        return Err(format!("unknown {resource} field {}", quote(k)));
     }
     if let Some(k) = required
-        .iter()
-        .find(|k| obj.get(**k).is_none_or(Value::is_null))
+        .split_whitespace()
+        .find(|k| obj.get(*k).is_none_or(Value::is_null))
     {
-        return Err(usage(format!("{k} is required")));
+        return Err(format!("{k} is required"));
     }
     for (k, v) in obj {
-        let problem = match k.as_str() {
-            "isPublic" if !v.is_boolean() => "must be a boolean",
-            // Go's time.Time only reads the upper-case RFC 3339 separators.
-            "expectedUpdatedAt"
-                if !v.as_str().is_some_and(|s| {
-                    !s.contains(['t', 'z', ' ']) && chrono::DateTime::parse_from_rfc3339(s).is_ok()
-                }) =>
-            {
-                "must be an RFC3339 timestamp from the status page list"
+        let k = k.as_str();
+        match k {
+            "name" | "checkType" | "channelType" | "ruleType" | "methodType" | "timezone"
+            | "code" | "description" | "severity" | "startAt" | "endAt" | "search" | "fromDate"
+            | "toDate" | "sliKind" | "slug" | "customDomain" => {
+                let Some(value) = v.as_str() else {
+                    return Err(format!("{k} must be a string"));
+                };
+                if k == "code" && !(value.len() == 6 && value.bytes().all(|c| c.is_ascii_digit())) {
+                    return Err("code must contain exactly six ASCII digits".into());
+                }
+                if !matches!(
+                    k,
+                    "description" | "search" | "severity" | "fromDate" | "toDate" | "customDomain"
+                ) && value.trim().is_empty()
+                {
+                    return Err(format!("{k} must not be empty"));
+                }
             }
-            "checkIds" => {
-                let ids = v.as_array().filter(|ids| {
-                    (1..=50).contains(&ids.len())
-                        && ids.iter().all(|id| id.is_null() || id.as_i64().is_some())
+            "config" | "definition" | "sliConfig" if !v.is_object() => {
+                return Err(format!("{k} must be a JSON object"));
+            }
+            "channelId" | "teamId" | "userId" | "cooldownMinutes" => {
+                let floor = i64::from(k != "cooldownMinutes");
+                if v.is_null() || v.as_i64().is_none_or(|n| n < floor) {
+                    let kind = if k == "cooldownMinutes" {
+                        "non-negative"
+                    } else {
+                        "positive"
+                    };
+                    return Err(format!("{k} must be a {kind} integer"));
+                }
+            }
+            "intervalSeconds" | "timeoutSeconds" | "failureThreshold" => {
+                let (low, high) = match k {
+                    "intervalSeconds" => (30, 86400),
+                    "timeoutSeconds" => (1, 120),
+                    _ => (1, 10),
+                };
+                if int(v).is_none_or(|n| n < low || n > high) {
+                    return Err(format!("{k} must be an integer between {low} and {high}"));
+                }
+            }
+            "targetPercent" if v.as_f64().is_none_or(|f| f <= 0. || f >= 100.) => {
+                return Err("targetPercent must be a number above 0 and below 100".into());
+            }
+            "windowDays" if !matches!(v.as_i64(), Some(7 | 30 | 90)) => {
+                return Err("windowDays must be 7, 30 or 90".into());
+            }
+            "bucketMinutes" if !matches!(v.as_i64(), Some(1 | 5 | 15 | 60)) => {
+                return Err("bucketMinutes must be 1, 5, 15 or 60".into());
+            }
+            "intervalMinutes" if v.as_i64().is_none_or(|n| n < 1) => {
+                return Err("intervalMinutes must be a positive integer".into());
+            }
+            "enabled" | "isPublic" if !v.is_boolean() => {
+                return Err(format!("{k} must be a boolean"));
+            }
+            "expectedUpdatedAt" if !v.is_null() && v.as_str().and_then(go_time).is_none() => {
+                return Err(
+                    "expectedUpdatedAt must be an RFC3339 timestamp from the status page list"
+                        .into(),
+                );
+            }
+            "checkIds" => match ints(v) {
+                Some(ids) if (1..=50).contains(&ids.len()) => {
+                    if ids.iter().any(|id| *id < 1) {
+                        return Err(format!("{k} must contain positive monitor IDs"));
+                    }
+                }
+                _ => return Err(format!("{k} must be an array of 1 to 50 monitor IDs")),
+            },
+            "userIds" | "memberUserIds" => match ints(v) {
+                Some(ids) => {
+                    if ids.iter().any(|id| *id < 1) {
+                        return Err(format!("{k} must contain positive integers"));
+                    }
+                }
+                None => return Err(format!("{k} must be an array of positive integers")),
+            },
+            "projectIds" => {
+                let ids: Option<Vec<&str>> = v.as_array().and_then(|a| {
+                    a.iter()
+                        .map(|i| if i.is_null() { Some("") } else { i.as_str() })
+                        .collect()
                 });
                 match ids {
-                    None => "must be an array of 1 to 50 monitor IDs",
-                    Some(ids) if ids.iter().any(|id| id.as_i64().is_none_or(|n| n < 1)) => {
-                        "must contain positive monitor IDs"
+                    Some(ids) if ids.iter().any(|id| id.trim().is_empty()) => {
+                        return Err("projectIds must not contain empty IDs".into());
                     }
-                    _ => continue,
+                    Some(_) => {}
+                    None => return Err("projectIds must be an array of project IDs".into()),
                 }
             }
-            "isPublic" | "expectedUpdatedAt" => continue,
-            _ => match v.as_str() {
-                None => "must be a string",
-                Some(s) if s.trim().is_empty() && matches!(k.as_str(), "name" | "slug") => {
-                    "must not be empty"
-                }
-                _ => continue,
-            },
+            _ => {}
+        }
+    }
+    if let Some(raw) = obj.get("sliKind") {
+        let kind = raw.as_str().unwrap_or_default();
+        if !contains("endpoint span task monitor metric session", kind) {
+            return Err(
+                "sliKind must be one of: endpoint, span, task, monitor, metric, session".into(),
+            );
+        }
+        if kind == "metric" && !obj.contains_key("bucketMinutes") {
+            return Err("bucketMinutes is required for a metric SLO (1, 5, 15 or 60)".into());
+        }
+        let allowed = match kind {
+            "endpoint" => "endpoint good latencyThresholdMs",
+            "span" => "serviceName name kind attributes good latencyThresholdMs",
+            "task" => "taskName",
+            "monitor" => "checkIds",
+            "metric" => "metricName aggregation operator threshold tags missingIsBad type query",
+            _ => "appVersion includeMessages",
         };
-        return Err(usage(format!("{k} {problem}")));
+        if let Some(k) = obj
+            .get("sliConfig")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|c| c.keys())
+            .find(|k| !contains(allowed, k))
+        {
+            return Err(format!(
+                "unknown {kind} sliConfig field {} (allowed: {})",
+                quote(k),
+                allowed.replace(' ', ", ")
+            ));
+        }
+    }
+    if resource == "slos" && action == "series" && !ordered(&obj["fromDate"], &obj["toDate"]) {
+        return Err("fromDate/toDate must be ordered RFC3339 timestamps".into());
+    }
+    if resource == "notification-chains" {
+        for k in ["high", "low"] {
+            let Some(steps) = obj[k]
+                .as_array()
+                .filter(|steps| steps.iter().all(|s| s.is_object() || s.is_null()))
+            else {
+                return Err(format!("{k} must be an array of notification steps"));
+            };
+            for step in steps.iter().filter_map(Value::as_object) {
+                if let Some(field) = step
+                    .keys()
+                    .find(|f| !matches!(f.as_str(), "id" | "contactMethodId" | "delayMinutes"))
+                {
+                    return Err(format!("unknown notification step field {}", quote(field)));
+                }
+            }
+            let read = |step: &Value, key: &str| int(step.get(key).unwrap_or(&Value::Null));
+            let parsed: Option<Vec<(i64, i64)>> = steps
+                .iter()
+                .map(|s| {
+                    read(s, "id")?;
+                    Some((read(s, "contactMethodId")?, read(s, "delayMinutes")?))
+                })
+                .collect();
+            let Some(parsed) = parsed.filter(|p| p.len() <= 10) else {
+                return Err(format!(
+                    "{k} must be an array of at most 10 notification steps"
+                ));
+            };
+            if parsed
+                .iter()
+                .any(|(method, delay)| *method < 1 || !(0..=120).contains(delay))
+            {
+                return Err(format!(
+                    "{k} steps require positive contactMethodId and delayMinutes between 0 and 120"
+                ));
+            }
+        }
+    }
+    if action == "create-override" && !ordered(&obj["startAt"], &obj["endAt"]) {
+        return Err("startAt/endAt must be ordered RFC3339 timestamps".into());
+    }
+    if resource == "notification-history" {
+        let p = &obj["pagination"];
+        let fine = p.is_object()
+            && int(&p["page"]).is_some_and(|n| n >= 1)
+            && int(&p["pageSize"]).is_some_and(|n| (1..=100).contains(&n));
+        if !fine {
+            return Err("pagination requires page >= 1 and pageSize between 1 and 100".into());
+        }
     }
     Ok(())
 }
 fn status_page_notes(action: &str, body: Option<&Value>) -> String {
+    if action == "delete" {
+        return "; this permanently deletes the page's manual incidents and their timeline updates. Monitor incidents are kept".into();
+    }
     let Some(page) = body else {
-        return " This permanently deletes the page's manual incidents and their timeline updates. Monitor incidents are kept.".into();
+        return String::new();
     };
     let text = |k: &str| page[k].as_str().unwrap_or_default().trim().to_lowercase();
     let mut notes =
-        " The page is private: without isPublic true its public address answers 404.".to_owned();
+        "; the page is private: without isPublic true its public address answers 404".to_owned();
     if page["isPublic"] == true {
-        notes = format!(" This page is PUBLIC at /status/{}", text("slug"));
+        notes = format!("; this page is PUBLIC at /status/{}", text("slug"));
         let domain = text("customDomain");
         if !domain.is_empty() {
             notes += &format!(" with custom domain {domain}");
         }
-        notes += ".";
     }
     if action == "update" {
-        notes += " Changing slug or customDomain changes the page's public address.";
+        notes += "; changing slug or customDomain changes the page's public address";
     }
     notes
 }
-fn validate(resource: &str, action: &str, body: &Value) -> Result<()> {
-    let obj = body
-        .as_object()
-        .ok_or_else(|| usage("body must be a JSON object"))?;
-    if resource == "status-pages" {
-        return status_page(action, obj);
+fn summary(op: &Operation, id: i64, org: &str, minutes: i64, body: Option<&Value>) -> String {
+    let (resource, action) = (op.resource, op.action);
+    match (resource, action) {
+        ("monitors", "run") => return format!("About to queue a run of monitor {id}."),
+        ("alerts", "enable" | "disable") => return format!("About to {action} alert rule {id}."),
+        ("alerts", "snooze") if minutes == 0 => {
+            return format!("About to clear the snooze on alert rule {id}.");
+        }
+        ("alerts", "snooze") => {
+            return format!("About to snooze alert rule {id} for {minutes} minutes.");
+        }
+        _ => {}
     }
-    let (required, optional) = match (resource, action) {
-        ("monitors", "create") => (
-            "name checkType intervalSeconds timeoutSeconds failureThreshold config",
-            "enabled",
-        ),
-        ("monitors", _) => (
-            "name intervalSeconds timeoutSeconds failureThreshold",
-            "checkType config enabled",
-        ),
-        ("channels", _) => ("name channelType config", "enabled"),
-        ("alerts", _) => ("name channelId ruleType config", "severity cooldownMinutes"),
-        ("teams", "set-members") => ("userIds", ""),
-        ("teams", "set-projects") => ("projectIds", ""),
-        ("teams", _) => ("name", "description memberUserIds projectIds"),
-        ("schedules", "create-override") => ("userId startAt endAt", ""),
-        ("schedules", _) => ("teamId name timezone definition", "description"),
-        ("escalation-policies", _) => ("name definition", ""),
-        ("contact-methods", "verify") => ("code", ""),
-        ("contact-methods", "update") => ("", "methodType config enabled"),
-        ("contact-methods", _) => ("methodType config", "enabled"),
-        ("notification-chains", _) => ("high low", ""),
-        ("notification-history", _) => ("pagination", "search fromDate toDate"),
-        ("slos", "series") => ("fromDate toDate", "intervalMinutes"),
-        ("slos", "preview") => ("sliKind sliConfig", "bucketMinutes"),
-        ("slos", _) => (
-            "name sliKind sliConfig targetPercent windowDays",
-            "description enabled bucketMinutes",
-        ),
-        _ => return Err(usage("unexpected JSON body")),
+    let mut s = format!("About to {action} {resource}");
+    if op.path.contains(":id") {
+        s += &format!(" {id}");
+    }
+    match op.scope {
+        Scope::Organization => s += &format!(" in organization {org}"),
+        Scope::User => s += " for your own account",
+        Scope::Project => {}
+    }
+    if matches!(
+        action,
+        "update" | "replace" | "set-members" | "set-projects"
+    ) {
+        s += "; this replaces the submitted configuration";
+    }
+    s += match (resource, action) {
+        ("slos", "update") => {
+            "; changing sliKind, sliConfig or bucketMinutes resets the SLO's history and error budget"
+        }
+        ("slos", "delete") => "; the alert rules that reference it are permanently deleted too",
+        ("monitors", "delete") => {
+            "; it disappears from status pages, its queued and claimed run records and incidents are deleted, and its open monitor-down pages are resolved"
+        }
+        ("channels", "delete") => "; ALL attached notification rules are permanently deleted too",
+        _ => "",
     };
-    if obj.is_empty() {
-        return Err(usage("at least one field is required"));
+    if resource == "status-pages" {
+        s += &status_page_notes(action, body);
     }
-    for key in required.split_whitespace() {
-        if body[key].is_null() {
-            return Err(usage(format!("{key} is required")));
-        }
+    if matches!(action, "test" | "resend-code")
+        || (resource, action) == ("contact-methods", "create")
+    {
+        s += "; this may send a real notification";
     }
-    for (k, v) in obj {
-        if !contains(required, k) && !contains(optional, k) {
-            return Err(usage(format!("unknown {resource} field {k:?}")));
-        }
-        let n = v.as_i64().unwrap_or(-1);
-        let valid = match k.as_str() {
-            "config" | "definition" | "sliConfig" => v.is_object(),
-            "intervalSeconds" => (30..=86400).contains(&n),
-            "timeoutSeconds" => (1..=120).contains(&n),
-            "failureThreshold" => (1..=10).contains(&n),
-            "intervalMinutes" | "channelId" | "teamId" | "userId" => n > 0,
-            "cooldownMinutes" => n >= 0,
-            "targetPercent" => v.as_f64().is_some_and(|f| f > 0. && f < 100.),
-            "windowDays" => matches!(n, 7 | 30 | 90),
-            "bucketMinutes" => matches!(n, 1 | 5 | 15 | 60),
-            "enabled" => v.is_boolean(),
-            "description" | "severity" | "search" | "fromDate" | "toDate" => v.is_string(),
-            "code" => v
-                .as_str()
-                .is_some_and(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_digit())),
-            "userIds" | "memberUserIds" => v
-                .as_array()
-                .is_some_and(|a| a.iter().all(|v| v.as_i64().is_some_and(|i| i > 0))),
-            "projectIds" => v.as_array().is_some_and(|a| {
-                a.iter()
-                    .all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
-            }),
-            "high" | "low" => v.as_array().is_some_and(|a| {
-                a.len() <= 10
-                    && a.iter().all(|step| {
-                        step.as_object().is_some_and(|o| {
-                            o.keys()
-                                .all(|k| contains("id contactMethodId delayMinutes", k))
-                        }) && step["contactMethodId"].as_i64().is_some_and(|n| n > 0)
-                            && (step.get("delayMinutes").is_none()
-                                || step["delayMinutes"].as_u64().is_some_and(|n| n <= 120))
-                    })
-            }),
-            "pagination" => {
-                v["page"].as_u64().is_some_and(|n| n > 0)
-                    && v["pageSize"]
-                        .as_u64()
-                        .is_some_and(|n| (1..=100).contains(&n))
-            }
-            _ => v.as_str().is_some_and(|s| !s.trim().is_empty()),
-        };
-        if !valid {
-            return Err(usage(format!("invalid {k}")));
-        }
-    }
-    if let Some(kind) = body["sliKind"].as_str() {
-        let keys = match kind {
-            "endpoint" => "endpoint good latencyThresholdMs",
-            "span" => "serviceName name kind attributes good latencyThresholdMs",
-            "task" => "taskName",
-            "session" => "appVersion includeMessages",
-            "monitor" => "checkIds",
-            "metric" if body["bucketMinutes"].is_null() => {
-                return Err(usage("bucketMinutes required for metric SLOs"));
-            }
-            "metric" => "metricName aggregation operator threshold tags missingIsBad",
-            _ => return Err(usage("invalid sliKind")),
-        };
-        if let Some(k) = body["sliConfig"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .find(|k| !contains(keys, k))
-        {
-            return Err(usage(format!("unknown {kind} sliConfig field {k:?}")));
-        }
-    }
-    if action == "create-override" {
-        range(
-            body["startAt"].as_str().unwrap(),
-            body["endAt"].as_str().unwrap(),
-            None,
-        )?;
-    }
-    if action == "series" {
-        range(
-            body["fromDate"].as_str().unwrap(),
-            body["toDate"].as_str().unwrap(),
-            None,
-        )?;
-    }
-    Ok(())
+    s + "."
 }
 
 impl Invocation {
@@ -602,57 +791,84 @@ impl Invocation {
     }
     pub fn run<const WRITE: bool>(&self, args: &Args) -> Result {
         let offline = self.action == "validate";
-        let action = if offline {
-            self.value("action")
+        let (op, positional) = if offline {
+            let action = self.value("action");
+            let op = operations()
+                .into_iter()
+                .find(|op| op.resource == self.resource && op.action == action && alerting(op))
+                .ok_or_else(|| {
+                    usage(format!(
+                        "unsupported {} action {}",
+                        self.resource,
+                        quote(action)
+                    ))
+                })?;
+            let rest: Vec<&str> = self
+                .matches
+                .get_many::<String>("rest")
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            let count =
+                1 + usize::from(op.path.contains(":id")) + usize::from(op.path.contains(":child"));
+            if rest.len() + 1 != count {
+                return Err(usage(format!("expected {count} positional arguments")));
+            }
+            (op, rest)
         } else {
-            &self.action
+            let op = operations()
+                .into_iter()
+                .find(|op| op.resource == self.resource && op.action == self.action)
+                .ok_or_else(|| usage("unknown action"))?;
+            (op, vec![self.value("id"), self.value("child")])
         };
-        let op = operations()
-            .into_iter()
-            .find(|op| op.resource == self.resource && op.action == action)
-            .ok_or_else(|| usage("unknown action"))?;
         if op.write && !WRITE && !offline {
             return Err(usage("Use traceway-write for mutations"));
         }
-        let mut path = op.path;
-        for (marker, field) in [(":id", "id"), (":child", "child")] {
-            let value = self.value(field);
-            if path.contains(marker) {
-                let id = positive(value, field)?;
-                path = path.replace(marker, &id.to_string());
-            } else if !value.is_empty() {
-                return Err(usage("unexpected id"));
-            }
-        }
-        if op.scope == Scope::Organization {
-            let org = positive(self.value("organization"), "organizationId")?;
-            path = format!("organizations/{org}/{path}")
-        }
-        let mut query = vec![];
-        if action == "timeline" {
-            let (from, to) = (self.value("from"), self.value("to"));
-            range(from, to, Some(62))?;
-            query.extend([("from", from), ("to", to)]);
-        }
+        let org = self.value("organization");
+        let id = match op.path.contains(":id") {
+            true => int_arg(positional[0], label(&op))?,
+            false => 0,
+        };
+        let child = match op.path.contains(":child") {
+            true => int_arg(positional[1], "override id")?,
+            false => 0,
+        };
         let body = if op.body {
-            let doc = document(self.value("file"))?;
-            validate(&self.resource, action, &doc)?;
-            Some(doc)
-        } else if op.method == "POST" {
-            Some(match action {
-                "enable" | "disable" => json!({"enabled":action=="enable"}),
-                "snooze" => {
-                    json!({"durationMinutes":self.value("minutes").parse::<u64>().map_err(|_|usage("invalid minutes"))?})
-                }
-                _ => json!({}),
-            })
+            Some(document(self.value("file"))?)
         } else {
             None
         };
+        let (from, to) = (self.value("from"), self.value("to"));
+        if alerting(&op) {
+            validate_request(&op, org, id, child, from, to, body.as_ref()).map_err(usage)?;
+        }
         if offline {
             return Ok(
                 json!({"valid":true,"validation":"structure only; server validates references and nested configuration"}),
             );
+        }
+        let minutes = self
+            .matches
+            .try_get_one::<i64>("minutes")
+            .ok()
+            .flatten()
+            .copied()
+            .unwrap_or_default();
+        if op.action == "snooze" && minutes < 0 {
+            let binary = if WRITE { "traceway-write" } else { "traceway" };
+            return Err(usage_hint(
+                "--minutes must be 0 or greater",
+                format!("{binary} alerts snooze <id> --minutes 60"),
+            ));
+        }
+        let mut path = op
+            .path
+            .replace(":id", &id.to_string())
+            .replace(":child", &child.to_string());
+        if op.scope == Scope::Organization {
+            path = format!("organizations/{org}/{path}")
         }
         let mut session = Session::load(WRITE, args.profile.as_deref())?;
         session.require_profile()?;
@@ -661,72 +877,87 @@ impl Invocation {
         } else {
             project(&session, args).unwrap_or_default()
         };
-        query.push(("projectId", &project_id));
+        let query = if op.action == "timeline" {
+            vec![
+                ("from", from),
+                ("projectId", project_id.as_str()),
+                ("to", to),
+            ]
+        } else {
+            vec![("projectId", project_id.as_str())]
+        };
         if op.write {
-            let notes;
-            let consequence = match (op.resource, action) {
-                ("status-pages", _) => {
-                    notes = status_page_notes(action, body.as_ref());
-                    &notes
-                }
-                ("channels", "delete") => " All attached rules will be deleted.",
-                ("monitors", "delete") => {
-                    " This removes incidents and queued runs and resolves open monitor pages."
-                }
-                ("slos", "delete") => " Referencing alerts will be deleted.",
-                ("slos", "update") => " Changing the definition may reset SLO history.",
-                ("contact-methods", "create") | (_, "resend-code" | "test") => {
-                    " This can send a real notification."
-                }
-                (_, "update" | "replace" | "set-members" | "set-projects") => {
-                    " This replaces the submitted configuration."
-                }
-                _ => "",
-            };
-            confirm(
-                args,
-                format!("Confirm {action} on {path} for project {project_id}?{consequence}"),
-            )?;
+            confirm(args, &[summary(&op, id, org, minutes, body.as_ref())])?;
         }
+        let body = body.or_else(|| {
+            (op.method == "POST").then(|| match op.action {
+                "enable" | "disable" => json!({"enabled":op.action=="enable"}),
+                "snooze" => json!({"durationMinutes":minutes}),
+                _ => json!({}),
+            })
+        });
         session.method(op.method, &path, &query, body)
     }
 }
 
-pub(super) fn mcp(pair: &str, a: &Value) -> Result<(&'static str, String, Option<Value>, bool)> {
-    let (resource, action) = pair
-        .split_once('/')
-        .ok_or_else(|| usage("Invalid operation"))?;
+fn whole_numbers(v: &Value) -> Value {
+    match v {
+        Value::Number(n) if n.as_i64().is_none() && n.as_u64().is_none() => match n.as_f64() {
+            Some(f) if f.fract() == 0. && f.abs() < 1e21 && f.abs() <= i64::MAX as f64 => {
+                json!(f as i64)
+            }
+            _ => v.clone(),
+        },
+        Value::Array(items) => Value::Array(items.iter().map(whole_numbers).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), whole_numbers(v)))
+                .collect(),
+        ),
+        _ => v.clone(),
+    }
+}
+pub(super) fn mcp_scoped(pair: &str) -> bool {
+    operations()
+        .into_iter()
+        .find(|o| pair.split_once('/') == Some((o.resource, o.action)))
+        .is_some_and(|op| op.write || op.scope == Scope::Project)
+}
+pub(super) fn mcp(pair: &str, a: &Value) -> Result<(&'static str, String, Option<Value>)> {
     let op = operations()
         .into_iter()
-        .find(|o| o.resource == resource && o.action == action)
+        .find(|o| pair.split_once('/') == Some((o.resource, o.action)))
         .ok_or_else(|| usage("Unknown operation"))?;
-    let id = |name: &str| {
-        a[name]
-            .as_i64()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| usage(format!("{name} must be a positive integer")))
+    let number = |k: &str| a[k].as_i64().unwrap_or_default();
+    let org = match number("organization_id") {
+        0 => String::new(),
+        n => n.to_string(),
     };
-    let mut path = op.path;
+    let (id, child) = (number("id"), number("child_id"));
+    let body = (!a["data"].is_null()).then(|| whole_numbers(&a["data"]));
+    validate_request(
+        &op,
+        &org,
+        id,
+        child,
+        a["from"].as_str().unwrap_or_default(),
+        a["to"].as_str().unwrap_or_default(),
+        body.as_ref(),
+    )
+    .map_err(usage)?;
+    let mut path = op
+        .path
+        .replace(":id", &id.to_string())
+        .replace(":child", &child.to_string());
     if op.scope == Scope::Organization {
-        path = format!("organizations/{}/{path}", id("organization_id")?)
-    }
-    for (marker, key) in [(":id", "id"), (":child", "child_id")] {
-        if path.contains(marker) {
-            path = path.replace(marker, &id(key)?.to_string())
-        }
+        path = format!("organizations/{org}/{path}")
     }
     let body = if op.body {
-        validate(resource, action, &a["data"])?;
-        Some(a["data"].clone())
+        body
     } else if op.method == "POST" {
         Some(json!({}))
     } else {
         None
     };
-    Ok((
-        op.method,
-        path,
-        body,
-        op.write || op.scope == Scope::Project,
-    ))
+    Ok((op.method, path, body))
 }

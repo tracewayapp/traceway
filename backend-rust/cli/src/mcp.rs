@@ -232,30 +232,45 @@ impl Server {
                 .request("GET", "personal-access-tokens", &[], None)
                 .map(|data| json!({"data":data}));
         }
+        let no_project = || {
+            fail(
+                2,
+                "no_project",
+                format!(
+                    "no project selected. Hint: pass project_id (find ids with list_projects) or set a default with '{} projects use <id>' on the host",
+                    if self.write {
+                        "traceway-write"
+                    } else {
+                        "traceway"
+                    }
+                ),
+            )
+        };
         if let Some(pair) = CATALOG["operations"][name].as_str() {
-            let (method, path, body, scoped) = operations::mcp(pair, a)?;
-            if scoped {
-                if project.is_empty() {
-                    return Err(fail(
-                        2,
-                        "no_project",
-                        "no project selected. Hint: pass project_id (find ids with list_projects)",
-                    ));
-                }
-                query.push(("projectId", project.as_str()))
+            let scoped = operations::mcp_scoped(pair);
+            if scoped && project.is_empty() {
+                return Err(no_project());
             }
+            let (method, path, body) = operations::mcp(pair, a)?;
             if name == "get_oncall_timeline" {
-                query.extend([("from", field(a, "from")), ("to", field(a, "to"))])
+                query.push(("from", field(a, "from")))
+            }
+            query.push((
+                "projectId",
+                if scoped {
+                    project.as_str()
+                } else {
+                    field(a, "project_id")
+                },
+            ));
+            if name == "get_oncall_timeline" {
+                query.push(("to", field(a, "to")))
             }
             return self.request(method, &path, &query, body);
         }
         if !matches!(name, "dashboard_library" | "get_trace") {
             if project.is_empty() {
-                return Err(fail(
-                    2,
-                    "no_project",
-                    "no project selected. Hint: pass project_id (find ids with list_projects)",
-                ));
+                return Err(no_project());
             }
             query.push(("projectId", project.as_str()))
         }
@@ -428,6 +443,12 @@ impl Server {
                 "sdk-config/preview".into()
             }
             "reorder_sdk_config_rules" => {
+                if a["ids"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id.as_i64().is_none_or(|n| n < 1)))
+                {
+                    return Err(usage("ids must be a positive integer"));
+                }
                 method = "PUT";
                 body = Some(input);
                 "sdk-config/rules/reorder".into()
@@ -438,6 +459,7 @@ impl Server {
             }
             "update_sdk_config_rule" => {
                 let id = id()?;
+                sdk_rule(a)?;
                 chrono::DateTime::parse_from_rfc3339(field(&input,"expectedUpdatedAt"))
                     .map_err(|_| usage("expected_updated_at must be the updatedAt timestamp from list_sdk_config_rules"))?;
                 input.as_object_mut().unwrap().remove("id");
@@ -447,11 +469,13 @@ impl Server {
             }
             "update_post_mortem" => {
                 let path = format!("post-mortems/{}", id()?);
-                if !input["contentMd"].is_null() && input["expectedUpdatedAt"].is_null() {
-                    return Err(usage("expected_updated_at is required"));
+                if !a["content_md"].is_null() && field(a, "expected_updated_at").is_empty() {
+                    return Err(usage(
+                        "content_md replaces the whole body, so expected_updated_at is required: pass the updatedAt from the get_post_mortem your revision is based on",
+                    ));
                 }
                 if a["unlink_incident"] == true
-                    && a["incident_id"].as_i64().is_some_and(|id| id != 0)
+                    && a["incident_id"].as_i64().is_some_and(|id| id > 0)
                 {
                     return Err(usage("pass incident_id or unlink_incident, not both"));
                 }
@@ -478,16 +502,35 @@ impl Server {
                 path
             }
             "create_dashboard_embed" => {
-                for k in ["timeframe", "theme"] {
-                    if let Some(v) = a[k].as_str() {
-                        query.push((k, v));
-                        input.as_object_mut().unwrap().remove(k);
-                    }
+                let id = id()?;
+                let mut stamps = vec![];
+                for key in ["from", "to", "expires_at"] {
+                    let raw = field(a, key);
+                    stamps.push(match raw {
+                        "" => None,
+                        raw => Some(go_time(raw).ok_or_else(|| {
+                            usage(format!(
+                                "{key} must be an RFC 3339 timestamp such as 2026-06-23T14:30:00Z"
+                            ))
+                        })?),
+                    })
                 }
-                input.as_object_mut().unwrap().remove("id");
-                body = Some(input);
-                format!("dashboards/{}/embed-token", id()?)
+                let embed = documents::Embed {
+                    timeframe: field(a, "timeframe").into(),
+                    theme: field(a, "theme").into(),
+                    tags: a["tag_filters"].as_object().cloned().unwrap_or_default(),
+                    from: stamps[0],
+                    to: stamps[1],
+                    expires_at: stamps[2],
+                    days: a["expires_in_days"].as_i64().unwrap_or_default(),
+                };
+                body = Some(embed.check()?);
+                for (k, _) in embed.query() {
+                    query.push((k, field(a, k)))
+                }
+                format!("dashboards/{id}/embed-token")
             }
+
             _ => {
                 let path = match name {
                     "archive_exceptions" => "exception-stack-traces/archive".into(),
@@ -512,8 +555,14 @@ impl Server {
                         }
                         "personal-access-tokens".into()
                     }
+                    "create_post_mortem" if field(a, "title").is_empty() => {
+                        return Err(usage("title is required"));
+                    }
                     "create_post_mortem" => "post-mortems".into(),
-                    "create_sdk_config_rule" => "sdk-config/rules".into(),
+                    "create_sdk_config_rule" => {
+                        sdk_rule(a)?;
+                        "sdk-config/rules".into()
+                    }
                     "import_dashboards" => {
                         let mode = a["mode"]
                             .as_str()
@@ -534,7 +583,13 @@ impl Server {
                     "set_notification_rule_enabled" => {
                         format!("notification-rules/{}/toggle", id()?)
                     }
-                    "snooze_notification_rule" => format!("notification-rules/{}/snooze", id()?),
+                    "snooze_notification_rule" => {
+                        let id = id()?;
+                        if a["duration_minutes"].as_i64().is_some_and(|n| n < 0) {
+                            return Err(usage("duration_minutes must be 0 or greater"));
+                        }
+                        format!("notification-rules/{id}/snooze")
+                    }
                     "run_check" => format!("synthetics/checks/{}/run", id()?),
                     _ => return Err(usage("Unknown tool")),
                 };
@@ -589,6 +644,17 @@ impl Server {
         }
         Ok(out)
     }
+}
+fn sdk_rule(a: &Value) -> Result<()> {
+    if field(a, "name").trim().is_empty()
+        || !a["conditions"].is_object()
+        || !a["settings"].is_object()
+    {
+        return Err(usage(
+            "name, conditions and settings are required; use {} conditions for all clients",
+        ));
+    }
+    Ok(())
 }
 fn camel(a: &Value) -> Value {
     let mut out = json!({});

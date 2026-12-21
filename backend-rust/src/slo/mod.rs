@@ -153,7 +153,7 @@ fn config(req: &Value) -> Result<(Value, i64)> {
                 }
                 attrs.push(json!({"key":key,"value":a["value"]}));
             }
-            json!({"name":trimmed("name"),"serviceName":trimmed("serviceName"),"kind":v["kind"],"attributes":attrs,"good":v["good"],"latencyThresholdMs":good()?})
+            json!({"serviceName":trimmed("serviceName"),"name":trimmed("name"),"kind":v["kind"],"attributes":attrs,"good":v["good"],"latencyThresholdMs":good()?})
         }
         "task" => json!({"taskName":trimmed("taskName")}),
         "session" => {
@@ -187,7 +187,7 @@ fn config(req: &Value) -> Result<(Value, i64)> {
                 other => other,
             };
             let query = trimmed("query");
-            let tags: Query = v["tags"]
+            let tags: std::collections::BTreeMap<String, String> = v["tags"]
                 .as_object()
                 .into_iter()
                 .flatten()
@@ -248,7 +248,7 @@ fn config(req: &Value) -> Result<(Value, i64)> {
             if !source.is_empty() {
                 json!({"type":source,"query":query,"tags":tags,"operator":v["operator"],"threshold":v["threshold"],"missingIsBad":v["missingIsBad"]==true})
             } else {
-                json!({"metricName":name,"aggregation":agg,"operator":v["operator"],"threshold":v["threshold"],"tags":tags,"missingIsBad":v["missingIsBad"]==true})
+                json!({"metricName":name,"tags":tags,"aggregation":agg,"operator":v["operator"],"threshold":v["threshold"],"missingIsBad":v["missingIsBad"]==true})
             }
         }
     };
@@ -361,7 +361,7 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
             .cloned()
             .collect::<Vec<_>>();
         if method == "GET" {
-            return Ok(json!({"slo":old,"rules":rules}));
+            return Ok(json!({"rules":rules,"slo":old}));
         }
         for rule in rules {
             let rid = num(&rule, "id");

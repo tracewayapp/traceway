@@ -363,7 +363,7 @@ pub fn preview(app: &App, p: &str, kind: &str, cfg: &Value, step: i64) -> Result
     })?;
     let (g, n) = sum(&points, from);
     Ok(
-        json!({"from":instant(from),"to":instant(to),"good":g,"total":n,"sli":(n>0).then(||100.*g as f64/n as f64)}),
+        json!({"from":instant(from),"good":g,"sli":(n>0).then(||100.*g as f64/n as f64),"to":instant(to),"total":n}),
     )
 }
 fn stored(app: &App, p: &str, id: i64, from: i64, to: i64, step: i64) -> Result<Counts> {

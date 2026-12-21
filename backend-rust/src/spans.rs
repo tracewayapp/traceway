@@ -821,14 +821,16 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
     }
     let (from, to) = window(c).map_err(|_| bad())?;
     if let Some(span) = span {
-        let (_, fields) = details::graph::attributes(
+        let read = details::graph::attributes(
             &*app.store()?,
             [&p.id, &trace, &from, &to],
             std::iter::once(span.as_str()),
             32 << 20,
-        )?
-        .remove(&span)
-        .ok_or(err(404, "Span not found"))?;
+        );
+        let fields = match read {
+            Err(e) if details::graph::limited(&e) => String::new(),
+            read => read?.remove(&span).ok_or(err(404, "Span not found"))?.1,
+        };
         if fields.is_empty() {
             return Ok(json!({"attributes":{},"attributesOmitted":true}));
         }
@@ -842,7 +844,6 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut spans = Vec::new();
     let db = app.store()?;
     let loading = monitoring::span("loading trace spans");
     let _failing = monitoring::error_context("error loading trace spans");
@@ -865,23 +866,27 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         )
     };
     let mut stmt = db.prepare(&format!("SELECT {},{preview} FROM {sql}
-        ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT 20001",details::graph::COLUMNS))?;
+        ORDER BY (status_code=2) DESC,(parent_span_id='' OR span_kind IN (2,5)) DESC,duration DESC,span_id LIMIT 20001{}",details::graph::COLUMNS,details::graph::LIMITS))?;
     let mut args = projects
         .iter()
         .map(|(id, _)| id.as_str())
         .collect::<Vec<_>>();
     args.extend([trace.as_str(), &from, &to]);
-    let mut rows = stmt.query(params_from_iter(args))?;
-    while let Some(row) = rows.next()? {
-        spans.push(topology(row, true)?)
-    }
-    drop(rows);
+    let read = stmt
+        .query_map(params_from_iter(args), |row| topology(row, true))
+        .and_then(|rows| rows.collect());
+    let (mut spans, too_large): (Vec<Value>, _) = match read {
+        Err(e) if details::graph::limited(&e) => (vec![], true),
+        read => (read?, false),
+    };
     drop(stmt);
     drop(loading);
-    if spans.is_empty() {
+    if spans.is_empty() && !too_large {
         return Err(err(404, "Trace not found"));
     }
-    let status = if spans.len() > 20000 {
+    let status = if too_large {
+        json!({"state":"unavailable","reasons":["read_limit"]})
+    } else if spans.len() > 20000 {
         spans.truncate(20000);
         json!({"state":"partial","reasons":["row_limit","most_important"]})
     } else {

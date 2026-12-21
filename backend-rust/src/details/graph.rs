@@ -6,6 +6,25 @@ pub const COLUMNS: &str = "project_id,trace_id,span_id,parent_span_id,name,durat
 const MAX_ROWS: usize = 20000;
 const PER_SPAN: usize = 256 << 10;
 const BUDGET: usize = 32 << 20;
+/// What one trace read may cost on ClickHouse (Go's otelReadSettings). Past it the read stops, and the graph
+/// answers without what it could not read.
+pub const LIMITS: &str = if cfg!(feature = "pgch") {
+    " SETTINGS max_execution_time=10,max_rows_to_read=1000000,max_bytes_to_read=268435456,max_memory_usage=268435456,read_overflow_mode='throw',timeout_overflow_mode='throw'"
+} else {
+    ""
+};
+pub fn limited(e: &impl std::fmt::Display) -> bool {
+    let text = e.to_string();
+    let code = text
+        .split_once("code: ")
+        .and_then(|(_, t)| t.split_once(','));
+    let codes = ["158", "159", "160", "241", "307", "396"];
+    let hit = cfg!(feature = "pgch") && code.is_some_and(|(c, _)| codes.contains(&c));
+    if hit {
+        monitoring::capture_error("otel span graph read hit a limit", &text)
+    }
+    hit
+}
 pub struct Graphs<'a> {
     db: &'a telemetry::Connection,
     remaining: usize,
@@ -23,29 +42,44 @@ impl<'a> Graphs<'a> {
         let from = stamp(at - chrono::Duration::hours(24));
         let to = stamp(at + chrono::Duration::hours(24));
         let params = [project, trace, &from, &to];
-        let (mut spans, truncated) = self.subtree(params, root, None)?;
+        let (mut spans, truncated) = match self.subtree(params, root, None) {
+            Err(e) if limited(&e) => {
+                let status = json!({"state":"unavailable","reasons":["read_limit"]});
+                return Ok(json!({"spanGraphStatus":status,"spans":[]}));
+            }
+            read => read?,
+        };
         let mut reasons = vec![];
         if truncated {
             reasons.push("row_limit");
             if self.anchors > 0 {
                 self.anchors -= 1;
-                let (anchored, _) = self.subtree(params, root, Some(at))?;
-                if anchored.len() > spans.len() {
-                    spans = anchored
+                match self.subtree(params, root, Some(at)) {
+                    Err(e) if limited(&e) => {}
+                    read => {
+                        let (anchored, _) = read?;
+                        if anchored.len() > spans.len() {
+                            spans = anchored
+                        }
+                    }
                 }
             }
         }
         let mut omitted = 0;
         for chunk in spans.chunks_mut(4000) {
+            let ids = chunk.iter().map(|s| field(s, "spanId"));
             let mut attrs = if self.remaining == 0 {
                 HashMap::new()
             } else {
-                attributes(
-                    self.db,
-                    params,
-                    chunk.iter().map(|s| field(s, "spanId")),
-                    self.remaining,
-                )?
+                match attributes(self.db, params, ids, self.remaining) {
+                    Err(e) if limited(&e) => {
+                        for s in chunk {
+                            omit(s, "attributes_unavailable", &mut reasons, &mut omitted)
+                        }
+                        continue;
+                    }
+                    read => read?,
+                }
             };
             for s in chunk {
                 let Some((bytes, fields)) = attrs.remove(field(s, "spanId")) else {
@@ -88,18 +122,17 @@ impl<'a> Graphs<'a> {
         params: [&str; 4],
         root: &str,
         anchor: Option<DateTime<Utc>>,
-    ) -> Result<(Vec<Value>, bool)> {
-        let mut scope = String::from("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
+    ) -> telemetry::Result<(Vec<Value>, bool)> {
+        let mut sql = spans::winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
         let mut args = params.to_vec();
         let lower;
         if let Some(at) = anchor {
-            scope.push_str(" AND recorded_at>=?");
+            sql.push_str(" AND recorded_at>=?");
             lower = stamp(at);
             args.push(&lower)
         }
-        let sql = spans::winning(&scope);
         let mut stmt = self.db.prepare(&format!(
-            "SELECT {COLUMNS} FROM {sql} ORDER BY recorded_at,span_id LIMIT 20001"
+            "SELECT {COLUMNS} FROM {sql} ORDER BY recorded_at,span_id LIMIT 20001{LIMITS}"
         ))?;
         let mut rows = stmt.query(params_from_iter(args))?;
         let mut items = Vec::new();
@@ -148,6 +181,24 @@ impl<'a> Graphs<'a> {
         ))
     }
 }
+/// The parent of every span of a trace, or of none when the read is too large.
+pub fn parents(
+    db: &telemetry::Connection,
+    params: [&str; 4],
+) -> telemetry::Result<HashMap<String, String>> {
+    let sql = spans::winning("project_id=? AND trace_id=? AND recorded_at BETWEEN ? AND ?");
+    let read = || {
+        db.prepare(&format!(
+            "SELECT span_id,parent_span_id FROM {sql} ORDER BY recorded_at,span_id LIMIT 20001{LIMITS}"
+        ))?
+        .query_map(params_from_iter(params), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+    };
+    match read() {
+        Err(e) if limited(&e) => Ok(HashMap::new()),
+        read => read,
+    }
+}
 fn omit(s: &mut Value, reason: &'static str, reasons: &mut Vec<&'static str>, omitted: &mut usize) {
     s["attributesOmitted"] = json!(true);
     *omitted += 1;
@@ -160,7 +211,7 @@ pub fn attributes<'a>(
     params: [&'a str; 4],
     ids: impl Iterator<Item = &'a str>,
     budget: usize,
-) -> Result<HashMap<String, (usize, String)>> {
+) -> telemetry::Result<HashMap<String, (usize, String)>> {
     let args = params.into_iter().chain(ids).collect::<Vec<_>>();
     let marks = vec!["?"; args.len() - 4].join(",");
     let scope = spans::winning(&format!(
@@ -178,7 +229,7 @@ pub fn attributes<'a>(
         FROM (SELECT span_id,encoded,nbytes,sum(CASE WHEN nbytes>{PER_SPAN} THEN 0 ELSE nbytes END)
         OVER (ORDER BY recorded_at,span_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running
         FROM (SELECT span_id,recorded_at,encoded,{bytes} AS nbytes
-        FROM (SELECT span_id,recorded_at,{encoded} AS encoded FROM {scope}) AS fields) AS sized) AS limited");
+        FROM (SELECT span_id,recorded_at,{encoded} AS encoded FROM {scope}) AS fields) AS sized) AS limited{LIMITS}");
     let mut stmt = db.prepare(&query)?;
     let mut rows = stmt.query(params_from_iter(args))?;
     let mut result = HashMap::new();

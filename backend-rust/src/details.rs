@@ -675,18 +675,8 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
         // A service between promoted spans may have no promoted entities of its own.
         let from = stamp(first - chrono::Duration::hours(24));
         let to = stamp(first + chrono::Duration::hours(24));
-        let sql = spans::winning(scope);
-        let mut stmt = db.prepare(&format!(
-            "SELECT span_id,parent_span_id FROM {sql} ORDER BY recorded_at,span_id LIMIT 20000"
-        ))?;
         for (project, _) in &projects {
-            let mut rows = stmt.query(telemetry::params![project, trace, from, to])?;
-            while let Some(r) = rows.next()? {
-                let parent: String = r.get(1)?;
-                if !parent.is_empty() {
-                    parents.insert(r.get(0)?, parent);
-                }
-            }
+            parents.extend(graph::parents(&db, [project, &trace, &from, &to])?);
         }
     }
     let ids = nodes

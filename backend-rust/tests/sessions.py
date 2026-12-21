@@ -1,12 +1,9 @@
 """Sessions: a recorded end stays, lists sort by the duration shown, and a refused report leaves nothing behind."""
-import json
-import os
 import time
 import unittest
-import urllib.request
 from uuid import UUID
 
-from server import AT, CLICKHOUSE, EMPTY, PAGE, WINDOW, fresh, iso
+from server import AT, CLICKHOUSE, EMPTY, PAGE, WINDOW, clickhouse, fresh, iso
 
 
 def session(n):
@@ -19,15 +16,6 @@ def event(name, sid, at, start=None, **extra):
         fields["traceway.session.started_at"] = str(int(start * 1000))
     return dict(eventName=name, timeUnixNano=str(int(at * 1000) * 10**6), severityNumber=9,
                 attributes=[dict(key=k, value=dict(stringValue=v)) for k, v in fields.items()])
-
-
-def clickhouse(sql):
-    """Runs a statement on the case's own ClickHouse."""
-    settings = json.loads(os.environ["TEST_DATABASES"])
-    request = urllib.request.Request(settings["CLICKHOUSE_HTTP_URL"] + "/?database=" + settings["CLICKHOUSE_DATABASE"],
-        sql.encode(), {"X-ClickHouse-User": settings["CLICKHOUSE_USERNAME"], "X-ClickHouse-Key": settings["CLICKHOUSE_PASSWORD"]})
-    with urllib.request.urlopen(request) as answer:
-        return answer.read().decode()
 
 
 class Sessions(unittest.TestCase):

@@ -120,7 +120,7 @@ def main():
         names = loader.getTestCaseNames(Workflows)
         if edit:
             names = ["test_" + name for name in ("account", "setup", "queries", "members", "details",
-                "issues", "endpoints", "oncall", "operations", "documents", "extra")]
+                "issues", "endpoints", "oncall", "operations", "status_pages", "documents", "extra")]
         suite = unittest.TestSuite(Workflows(name) for name in names)
         if not unittest.TextTestRunner().run(suite).wasSuccessful():
             raise SystemExit(1)

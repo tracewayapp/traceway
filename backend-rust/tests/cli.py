@@ -291,6 +291,59 @@ class Cli(unittest.TestCase):
             change(resource, "delete", "1")
             self.assertEqual(run(resource, "list")[key], [])
 
+    def test_status_pages(self):
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        check = dict(name="API", checkType="http", config=dict(url="http://127.0.0.1:1/"),
+                     enabled=False, intervalSeconds=60, timeoutSeconds=1, failureThreshold=1)
+        self.c.call("POST", "synthetics/checks", check, scoped=True, status=201)
+        for edit in (True, False):
+            self.login(write=edit)
+        org = ["--organization", str(self.org)]
+        page = dict(name="Shop", slug="shop", checkIds=[1])
+
+        def validate(action, body, *args, code=0):
+            return self.cli("status-pages", "validate", action, *args, *org, "--file", "-",
+                            stdin=json.dumps(body), code=code)
+
+        def change(action, *args, body=None, code=0):
+            opts = ["--file", "-"] if body is not None else []
+            return self.cli("status-pages", action, *args, *org, *opts, "--yes", write=True,
+                            stdin=json.dumps(body) if body is not None else "", code=code)
+
+        def pages():
+            return self.cli("status-pages", "list", *org)["statusPages"]
+
+        self.assertTrue(validate("create", page)["valid"])
+        self.assertTrue(validate("update", dict(page, expectedUpdatedAt="2026-01-01T00:00:00Z"), "1")["valid"])
+        for action, body in [("create", dict(page, typo=1)), ("create", dict(name="Shop", slug="shop")),
+                             ("create", dict(page, checkIds=[])), ("create", dict(page, checkIds=[0])),
+                             ("create", dict(page, isPublic="yes")), ("create", dict(page, name=" ")),
+                             ("create", dict(page, expectedUpdatedAt="2026-01-01T00:00:00Z")),
+                             ("update", page), ("update", dict(page, expectedUpdatedAt="yesterday"))]:
+            with self.subTest(action=action, body=body):
+                self.assertEqual(validate(action, body, *(["1"] if action == "update" else []), code=2), "usage_error")
+        self.assertEqual(self.cli("status-pages", "list", code=2), "usage_error")
+        self.assertEqual(pages(), [])
+        self.assertEqual(change("create", body=page, code=2), "no_project")
+        self.cli("projects", "use", self.c.project, write=True)
+        self.assertEqual(self.cli("status-pages", "create", *org, "--file", "-", write=True,
+                                  stdin=json.dumps(page), code=2), "usage_error")
+        made = change("create", body=page)
+        self.assertEqual((made["name"], made["slug"], made["isPublic"], made["checkIds"]), ("Shop", "shop", False, [1]))
+        self.assertEqual(pages(), [made])
+        stale = dict(page, name="Late", expectedUpdatedAt="2020-01-01T00:00:00Z")
+        self.assertEqual(change("update", "1", body=stale, code=1), "api_error")
+        change("update", "1", body=page, code=2)
+        saved = change("update", "1", body=dict(page, name="Store", isPublic=True, customDomain="Status.Example.com",
+                                                expectedUpdatedAt=made["updatedAt"]))
+        self.assertEqual((saved["name"], saved["isPublic"], saved["customDomain"]), ("Store", True, "status.example.com"))
+        self.assertEqual(pages(), [saved])
+        self.assertEqual(change("update", "9", body=dict(page, expectedUpdatedAt=saved["updatedAt"]), code=5), "not_found")
+        self.assertEqual(self.cli("status-pages", "delete", "1", *org, write=True, code=2), "usage_error")
+        change("delete", "1")
+        self.assertEqual(pages(), [])
+        self.assertEqual(change("delete", "1", code=5), "not_found")
+
     def test_operations(self):
         check = {"name":"API","checkType":"http","config":{"url":"http://127.0.0.1:1/"},
                  "enabled":False,"intervalSeconds":60,"timeoutSeconds":1,"failureThreshold":1}

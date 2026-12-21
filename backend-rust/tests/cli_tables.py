@@ -23,6 +23,9 @@ class Tables(unittest.TestCase):
         c.call("POST","synthetics/checks",dict(name="Paused",enabled=False,checkType="http",
                 intervalSeconds=3600,timeoutSeconds=3,failureThreshold=2,config=dict(url="http://127.0.0.1:1/")),
                 scoped=True,status=201)
+        c.call("POST","organizations/1/status-pages",dict(name="Shop status",slug="shop",isPublic=True,
+                checkIds=[1],description="Checkout and search",customDomain="status.shop.example"),status=201)
+        c.call("POST","organizations/1/status-pages",dict(name="Internal",slug="internal",checkIds=[1]),status=201)
         env=dict(PATH=os.environ["PATH"],HOME=self.enterContext(tempfile.TemporaryDirectory()),
                  TRACEWAY_TOKEN=c.token, TRACEWAY_PROJECT=c.project,TRACEWAY_URL=f"http://127.0.0.1:{c.conn.port}")
         subprocess.run([os.environ["GO_CLI"],"login","--url",env["TRACEWAY_URL"],"--username",
@@ -53,6 +56,8 @@ class Tables(unittest.TestCase):
         c.call("POST","otel/v1/traces",payload(),token=c.ingest)
         ai=top("ai-traces/trace?traceName=assistant")
         for args in [x.split() for x in cases]+[
+                ["status-pages","list","--organization","1"],
+                ["status-pages","list","--organization","1","--fields","name,slug"],
                 ["endpoints","requests","GET /orders"],["endpoints","slow","GET /orders"],
                 ["endpoints","show",ROOT,*when],["traces","show",HEX,*when],
                 ["tasks","show",task["id"],*when],["sessions","show",SESSION,"--started-at",iso(AT)],

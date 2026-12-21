@@ -1,8 +1,11 @@
 //! Shared result decoding and parameter binding for the PostgreSQL + ClickHouse build.
 mod clickhouse;
+mod pool;
 mod postgres;
 pub mod repair;
 pub use clickhouse::TRANSIENT;
+pub use pool::{Lease, READERS, Reader, Readers};
+pub use postgres::UNAVAILABLE;
 use rusqlite::{
     Error, Result, ToSql,
     types::{FromSql, ToSqlOutput, Value, ValueRef},
@@ -14,8 +17,9 @@ fn failure(e: impl std::fmt::Display) -> Error {
 }
 
 pub fn open() -> anyhow::Result<(Connection, Connection)> {
-    let ch = clickhouse::Store::open()?;
-    let pg = postgres::Store::open()?;
+    let ch = clickhouse::Store::connect()?;
+    let pg = postgres::Store::connect(false)?;
+    pg.migrate(|| ch.migrate())?;
     Ok((Connection::Pg(pg), Connection::Ch(ch)))
 }
 
@@ -142,6 +146,16 @@ impl Connection {
             Self::Pg(pg) => pg.rollback(),
             Self::Ch(ch) => ch.discard(),
         }
+    }
+    /// Opens the session again when the server closed it. Only for a session outside a transaction.
+    pub fn revive(&mut self) -> Result<()> {
+        if let Self::Pg(pg) = self
+            && !pg.alive()
+        {
+            crate::monitoring::log("PostgreSQL closed the connection, opening a new one");
+            *pg = postgres::Store::connect(false)?;
+        }
+        Ok(())
     }
     pub fn try_clone(&self) -> Result<Self> {
         match self {

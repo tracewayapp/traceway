@@ -356,7 +356,7 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
     }
     if part == "breached-count" {
         return Ok(
-            json!({"count":app.db()?.query_row("SELECT COUNT(*) FROM slos WHERE project_id=? AND enabled=true AND status='breached'",[p],|r|r.get::<_,i64>(0))?}),
+            json!({"count":app.read()?.query_row("SELECT COUNT(*) FROM slos WHERE project_id=? AND enabled=true AND status='breached'",[p],|r|r.get::<_,i64>(0))?}),
         );
     }
     let _publish = if method == "GET" {

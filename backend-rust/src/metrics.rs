@@ -79,7 +79,7 @@ pub fn validate(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
 }
 pub(super) fn registry(app: &App, id: &str) -> Result<BTreeMap<String, (String, String)>> {
     Ok(app
-        .db()?
+        .read()?
         .prepare_cached(
             "SELECT name,metric_type,coalesce(unit,'') FROM metric_registry WHERE project_id=?",
         )?
@@ -462,7 +462,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         .parse::<i64>()
         .map_err(|_| err(400, "organizationId query param is required"))?;
     let ids = {
-        let db = app.db()?;
+        let db = app.read()?;
         if !db
             .prepare("SELECT 1 FROM organization_users WHERE organization_id=? AND user_id=?")?
             .exists([org, user])?

@@ -603,11 +603,13 @@ pub fn ingest(
         .flat_map(|f| f.stack_traces.iter().flatten())
         .filter_map(|e| e.trace_id.as_deref().and_then(id))
         .collect();
-    let (drop_probes, custom, framework): (bool, Value, String) = app.db()?.query_row(
-        "SELECT drop_healthy_healthchecks,healthcheck_paths,framework FROM projects WHERE id=?",
-        [project],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+    let (drop_probes, custom, framework) = app.known.native.or_last(project, || {
+        Ok(app.read()?.query_row(
+            "SELECT drop_healthy_healthchecks,healthcheck_paths,framework FROM projects WHERE id=?",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?)
+    })?;
     let custom: Vec<String> = serde_json::from_value(custom).unwrap_or_default();
     let client = matches!(
         framework.as_str(),
@@ -781,7 +783,7 @@ pub fn ingest(
 
 /// AutoRegisterMetrics: a metric seen for the first time gets a registry entry with its default
 /// type and unit. Like Go's background registration, a failure only goes unreported.
-fn register(app: &App, project: &str, names: BTreeSet<String>) {
+fn register(app: &App, project: &str, seen: BTreeSet<String>) {
     let defaults = |name: &str| match name {
         "go.num_gc" => ("counter", "count"),
         "go.gc_pause" => ("counter", "ns"),
@@ -790,12 +792,10 @@ fn register(app: &App, project: &str, names: BTreeSet<String>) {
         "go.go_routines" | "go.heap_objects" => ("gauge", "count"),
         _ => ("gauge", ""),
     };
-    let Ok(db) = app.db() else { return };
-    for name in names {
+    let mut names = ingest::Names::default();
+    for name in seen {
         let (kind, unit) = defaults(&name);
-        let _ = db.execute(
-            "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
-            params![project, name, kind, unit, now()],
-        );
+        names.see(&name, kind, unit);
     }
+    names.register(app, project);
 }

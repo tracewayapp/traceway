@@ -66,7 +66,7 @@ pub fn create(app: &App, c: &Call, user: &auth::Identity) -> Result {
 }
 
 pub fn list(app: &App, user: i64) -> Result {
-    let rows=app.db()?.prepare_cached("SELECT id,prefix,name,scope,last_used_at,expires_at,created_at
+    let rows=app.read()?.prepare_cached("SELECT id,prefix,name,scope,last_used_at,expires_at,created_at
         FROM personal_access_tokens WHERE user_id=? AND revoked=false ORDER BY created_at DESC")?
         .query_map([user],|r|Ok(json!({
             "id":r.get::<_,String>(0)?,"prefix":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
@@ -80,7 +80,7 @@ pub fn connections(app: &App, user: i64) -> Result {
     let mut seen = std::collections::HashSet::new();
     let mut rows = vec![];
     for row in app
-        .db()?
+        .read()?
         .prepare_cached(
             "SELECT rt.family_id,rt.client_id,COALESCE(oc.name,''),rt.scope,rt.created_at
             FROM refresh_tokens rt LEFT JOIN oauth_clients oc ON oc.id=rt.client_id

@@ -32,7 +32,7 @@ pub fn access(app: &App, c: &Call, user: i64) -> Result<Project> {
     .filter(|v| !v.is_nil())
     .ok_or(err(400, ""))?
     .to_string();
-    app.db()?
+    app.read()?
         .query_row(
             &format!("SELECT p.organization_id,m.role,r.role {MEMBERSHIP} AND p.id=?"),
             params![user, id],

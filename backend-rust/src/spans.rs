@@ -147,11 +147,13 @@ fn healthchecks(
     batch: &ExportTraceServiceRequest,
     suppress: bool,
 ) -> Result<HashSet<Key>> {
-    let (enabled, custom): (bool, Value) = app.db()?.query_row(
-        "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
-        [id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (enabled, custom) = app.known.probes.or_last(id, || {
+        Ok(app.read()?.query_row(
+            "SELECT drop_healthy_healthchecks,healthcheck_paths FROM projects WHERE id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    })?;
     let mut removed = HashSet::new();
     if !enabled || suppress {
         return Ok(removed);
@@ -774,7 +776,7 @@ pub fn graph(app: &App, c: &Call, p: &account::Project) -> Result {
         return Ok(json!({"attributes":attributes}));
     }
     let projects = app
-        .db()?
+        .read()?
         .prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY created_at")?
         .query_map([p.org], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))

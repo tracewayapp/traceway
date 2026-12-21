@@ -130,8 +130,15 @@ pub(super) fn evaluate(
     if observations.is_empty() {
         return Ok(());
     }
-    let mut cooldowns = app.issue_cooldowns.guard();
-    cooldowns.retain(|_, until| *until > Instant::now());
+    let held = {
+        let mut cooldowns = app.issue_cooldowns.guard();
+        cooldowns.retain(|_, until| *until > Instant::now());
+        cooldowns
+            .keys()
+            .filter(|(id, _)| *id == rule.id)
+            .map(|(_, token)| token.clone())
+            .collect::<BTreeSet<_>>()
+    };
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let lock = if cfg!(feature = "pgch") {
@@ -178,10 +185,7 @@ pub(super) fn evaluate(
         } else {
             reported.entry(token).or_insert(s.sample);
         }
-        if s.breached
-            && !cooling.contains(token.as_str())
-            && !cooldowns.contains_key(&(rule.id, token.clone()))
-        {
+        if s.breached && !cooling.contains(token.as_str()) && !held.contains(token) {
             due.push((token, s.sample.unwrap()));
         }
     }
@@ -253,11 +257,11 @@ pub(super) fn evaluate(
     drop(db);
     super::super::wake();
     if let Some(until) = Instant::now().checked_add(Duration::from_secs(seconds as u64)) {
+        let mut cooldowns = app.issue_cooldowns.guard();
         for (key, _) in due {
             cooldowns.insert((rule.id, key.clone()), until);
         }
     }
-    drop(cooldowns);
     for item in history.into_inner() {
         item.record(app, &rule.project)?;
     }

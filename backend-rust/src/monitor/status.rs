@@ -592,7 +592,7 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
                     &e.1,
                 );
                 partial = true;
-                list(&*app.db()?, CHECKS, &p)
+                list(&*app.read()?, CHECKS, &p)
             })?;
             for mut item in data["checks"].take().as_array_mut().unwrap().drain(..) {
                 let fields = item.as_object_mut().unwrap();
@@ -633,7 +633,7 @@ pub fn public(app: &App, c: &Call) -> Result<Response> {
     } else {
         "Status page not found"
     };
-    let db = app.db()?;
+    let db = app.read()?;
     let page = db
         .query_row(
             "SELECT * FROM status_pages WHERE slug=? AND is_public=true",

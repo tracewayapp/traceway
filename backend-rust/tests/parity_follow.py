@@ -33,18 +33,25 @@ def histogram(name, points):
 
 
 class Proxy:
-    """Forwards a port to ClickHouse until closed, when every connection drops and new ones are refused."""
+    """Forwards a port to a database until closed, when every connection drops and new ones are refused.
+    While `hold` is cleared nothing is forwarded."""
     def __init__(self, port):
         self.upstream = int(port)
-        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = 0
+        self.hold = threading.Event()
+        self.hold.set()
+        self.open()
+
+    def open(self):
+        self.listener = socket.create_server(("127.0.0.1", self.port))
         self.port = self.listener.getsockname()[1]
         self.sockets = []
-        threading.Thread(target=self.accept, daemon=True).start()
+        threading.Thread(target=self.accept, args=(self.listener,), daemon=True).start()
 
-    def accept(self):
+    def accept(self, listener):
         while True:
             try:
-                client, _ = self.listener.accept()
+                client, _ = listener.accept()
             except OSError:
                 return
             server = socket.create_connection(("127.0.0.1", self.upstream))
@@ -54,10 +61,10 @@ class Proxy:
             for a, b in ((client, server), (server, client)):
                 threading.Thread(target=self.pump, args=(a, b), daemon=True).start()
 
-    @staticmethod
-    def pump(a, b):
+    def pump(self, a, b):
         try:
             while data := a.recv(65536):
+                self.hold.wait()
                 b.sendall(data)
         except OSError:
             pass

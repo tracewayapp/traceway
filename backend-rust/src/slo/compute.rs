@@ -563,7 +563,7 @@ fn refresh(app: &App, _interval: u64) -> Result<bool> {
         .slo_owned
         .store(owned.len() as u64, std::sync::atomic::Ordering::Relaxed);
     let objectives = app
-        .db()?
+        .read()?
         .prepare("SELECT * FROM slos WHERE enabled=true")?
         .query_map([], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;

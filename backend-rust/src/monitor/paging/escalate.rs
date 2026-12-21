@@ -118,7 +118,7 @@ pub fn test_page(tx: &Connection, project: &str, channel: &Value) -> Result<()> 
 
 pub fn tick(app: &App) -> Result<bool> {
     let ids = app
-        .db()?
+        .read()?
         .prepare("SELECT id FROM pages WHERE status='open' AND next_escalation_at<=? ORDER BY next_escalation_at,id")?
         .query_map([now()], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;

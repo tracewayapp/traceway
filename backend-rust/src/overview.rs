@@ -80,7 +80,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         data["engine"] = json!({"dbSizeBytes":size(&dbfile),"walSizeBytes":size(&format!("{dbfile}.wal")),"memoryUsedBytes":memory.unwrap_or(0),
             "readPoolInUse":in_use,"readPoolWaitCount":waits,"readPoolWaitMs":wait_ms});
     }
-    if let Ok(db) = app.db() {
+    if let Ok(db) = app.read() {
         let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).ok();
         data["outbox"] = json!({"pending":count("SELECT count(*) FROM notification_outbox WHERE status='pending'"),"sending":count("SELECT count(*) FROM notification_outbox WHERE status='sending'"),"failedRows":count("SELECT count(*) FROM notification_outbox WHERE status='failed'")});
         let due = db
@@ -264,7 +264,7 @@ pub fn home(app: &App, p: &str) -> Result {
     let mut has_data = recent.as_array().is_some_and(|r| !r.is_empty()) || !endpoints.is_null();
     if !has_data {
         let _checking = monitoring::span("checking project data");
-        let created=app.db()?.query_row("SELECT o.created_at FROM organizations o JOIN projects p ON p.organization_id=o.id WHERE p.id=?",[p],|r|r.get::<_,String>(0))?;
+        let created=app.read()?.query_row("SELECT o.created_at FROM organizations o JOIN projects p ON p.organization_id=o.id WHERE p.id=?",[p],|r|r.get::<_,String>(0))?;
         has_data = date(&display_date(created))? <= to - chrono::Duration::hours(72);
         if !has_data {
             let db = app.store()?;
@@ -584,7 +584,7 @@ pub fn incidents(app: &App, c: &Call, user: i64) -> Result<()> {
         return Ok(());
     };
     let member = match org.parse::<i64>() {
-        Ok(org) => members::role(&*app.db()?, org, user)?.is_some(),
+        Ok(org) => members::role(&*app.read()?, org, user)?.is_some(),
         Err(_) => false,
     };
     if c.method != "POST" || !member {
@@ -618,7 +618,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
         .parse::<i64>()
         .map_err(|_| invalid())?;
     let projects = {
-        let db = app.db()?;
+        let db = app.read()?;
         if members::role(&db, org, user)?.is_none() {
             return Err(err(403, "Access denied"));
         }

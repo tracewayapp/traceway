@@ -34,7 +34,7 @@ struct Rule {
     project_name: String,
 }
 fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<()> {
-    let rules=app.db()?.prepare("SELECT r.id,r.name,r.rule_type,r.severity,r.cooldown_minutes,r.config,c.name,CAST(c.config AS TEXT),p.name,c.channel_type
+    let rules=app.read()?.prepare("SELECT r.id,r.name,r.rule_type,r.severity,r.cooldown_minutes,r.config,c.name,CAST(c.config AS TEXT),p.name,c.channel_type
         FROM notification_rules r JOIN notification_channels c ON c.id=r.channel_id AND c.project_id=r.project_id
         JOIN projects p ON p.id=r.project_id WHERE r.project_id=? AND r.rule_type IN ('new_error','error_regression')
         AND r.enabled=true AND c.enabled=true AND c.channel_type IN ('webhook','email','slack','telegram','github','pushover','escalation') AND (r.snoozed_until IS NULL OR r.snoozed_until<=?)")?
@@ -43,9 +43,18 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
     if rules.is_empty() {
         return Ok(());
     }
-    let mut cooldowns = app.issue_cooldowns.guard();
-    cooldowns.retain(|_, until| *until > Instant::now());
     for (hash, batch) in counts {
+        let rules: Vec<_> = {
+            let mut cooldowns = app.issue_cooldowns.guard();
+            cooldowns.retain(|_, until| *until > Instant::now());
+            rules
+                .iter()
+                .filter(|rule| !cooldowns.contains_key(&(rule.id, hash.clone())))
+                .collect()
+        };
+        if rules.is_empty() {
+            continue;
+        }
         let store = app.store()?;
         let archived: i64 = store.query_row(
             "SELECT count(*) FROM archived_exceptions WHERE project_id=? AND exception_hash=?",
@@ -123,9 +132,6 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
         details.push_str(&format!("\n\nView details: {url}"));
         for rule in &rules {
             let key = (rule.id, hash.clone());
-            if cooldowns.contains_key(&key) {
-                continue;
-            }
             let (title, headline) = if rule.kind == "new_error" {
                 let ignore = rule.config["ignorePatterns"]
                     .as_array()
@@ -165,37 +171,55 @@ fn evaluate(app: &App, project: &str, counts: BTreeMap<String, i64>) -> Result<(
             let email = json!({"Template":rule.kind,"Exception":{"ErrorType":kind,"ProjectName":rule.project_name,"ExceptionId":id,"Hash":hash,"OccurredAt":occurred,"AppVersion":version,"ServerName":server,"TraceLabel":trace_label,"TraceName":trace_name,"StackTrace":stack,"Attributes":fields}});
             let msg = json!({"Subject":format!("[{}] {title}: {kind}",rule.project_name),"Body":format!("{headline}: {kind}{details}"),
                 "Email":email,"Severity":severity,"RuleName":rule.name,"RuleType":rule.kind,"DedupToken":hash,"URL":url});
-            if rule.adapter_type == "escalation" {
-                let mut db = app.db()?;
-                let tx = db.transaction()?;
-                let (status, error) =
-                    match paging::trigger(&tx, project, rule.id, &rule.adapter, &msg)? {
-                        paging::PageOutcome::MissingPolicy(reason) => ("failed", reason),
-                        paging::PageOutcome::Opened => ("sent", String::new()),
-                        _ => ("deduped", String::new()),
-                    };
-                tx.commit()?;
-                drop(db);
-                let history = delivery::PageHistory {
-                    rule: rule.id,
-                    kind: rule.kind.clone(),
-                    channel: rule.channel.clone(),
-                    message: msg,
-                    status,
-                    error,
-                };
-                if let Err(e) = history.record(app, project) {
-                    monitoring::capture_error("failed to record fired notification", &e.1)
+            // Taken before the alert is written, so of two uploads of one new error a single one fires.
+            let cooldown = Duration::from_secs((rule.cooldown.max(0) as u64).saturating_mul(60));
+            if let Some(until) = Instant::now().checked_add(cooldown) {
+                match app.issue_cooldowns.guard().entry(key.clone()) {
+                    std::collections::hash_map::Entry::Occupied(e) if *e.get() > Instant::now() => {
+                        continue;
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut e) => {
+                        e.insert(until);
+                    }
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(until);
+                    }
                 }
-            } else {
-                app.db()?.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![rule.adapter_type,rule.adapter,msg,now(),rule.id,project,rule.channel])?;
+            }
+            if let Err(e) = alert(app, project, rule, msg) {
+                app.issue_cooldowns.guard().remove(&key);
+                return Err(e);
             }
             super::wake();
-            let duration = Duration::from_secs((rule.cooldown.max(0) as u64).saturating_mul(60));
-            if let Some(until) = Instant::now().checked_add(duration) {
-                cooldowns.insert(key, until);
-            }
         }
+    }
+    Ok(())
+}
+
+fn alert(app: &App, project: &str, rule: &Rule, msg: Value) -> Result<()> {
+    if rule.adapter_type == "escalation" {
+        let mut db = app.db()?;
+        let tx = db.transaction()?;
+        let (status, error) = match paging::trigger(&tx, project, rule.id, &rule.adapter, &msg)? {
+            paging::PageOutcome::MissingPolicy(reason) => ("failed", reason),
+            paging::PageOutcome::Opened => ("sent", String::new()),
+            _ => ("deduped", String::new()),
+        };
+        tx.commit()?;
+        drop(db);
+        let history = delivery::PageHistory {
+            rule: rule.id,
+            kind: rule.kind.clone(),
+            channel: rule.channel.clone(),
+            message: msg,
+            status,
+            error,
+        };
+        if let Err(e) = history.record(app, project) {
+            monitoring::capture_error("failed to record fired notification", &e.1)
+        }
+    } else {
+        app.db()?.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![rule.adapter_type,rule.adapter,msg,now(),rule.id,project,rule.channel])?;
     }
     Ok(())
 }

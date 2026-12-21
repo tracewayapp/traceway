@@ -1,13 +1,45 @@
 use super::*;
 use libpq::{Format, Status};
 use std::ffi::CString;
+use std::time::{Duration, Instant};
+
+// An error of the connection and not of the statement: ingest answers it with 503 and Retry-After.
+pub const UNAVAILABLE: &str = "postgres unavailable";
+
+/// golang-migrate's database.GenerateAdvisoryLockId for its default migrations table.
+fn migrate_lock(schema: &str, database: &str) -> u32 {
+    let mut crc = flate2::Crc::new();
+    crc.update(format!("{schema}\0schema_migrations\0{database}").as_bytes());
+    crc.sum().wrapping_mul(1_486_364_155)
+}
 
 pub struct Store {
     conn: libpq::Connection,
     pub last: Cell<i64>,
 }
 impl Store {
-    pub fn open() -> anyhow::Result<Self> {
+    /// A session as it is, with no migrations: the writer after its connection was lost, or a reader.
+    ///
+    /// While the server is unreachable one caller a second tries it and the others fail at once, so
+    /// requests are refused quickly instead of each waiting out the connect timeout.
+    pub fn connect(read_only: bool) -> Result<Self> {
+        static DOWN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+        {
+            let mut down = crate::unwind::Lock::guard(&DOWN);
+            if let Some(since) = down.as_mut() {
+                if since.elapsed() < Duration::from_secs(1) {
+                    return Err(failure(format!(
+                        "{UNAVAILABLE}: the last attempt to connect failed"
+                    )));
+                }
+                *since = Instant::now();
+            }
+        }
+        let result = Self::dial(read_only);
+        *crate::unwind::Lock::guard(&DOWN) = result.is_err().then(Instant::now);
+        result
+    }
+    fn dial(read_only: bool) -> Result<Self> {
         let opts = [
             ("host", setting("POSTGRES_HOST", "localhost")),
             ("port", setting("POSTGRES_PORT", "5432")),
@@ -15,17 +47,55 @@ impl Store {
             ("password", setting("POSTGRES_PASSWORD", "")),
             ("dbname", setting("POSTGRES_DATABASE", "traceway")),
             ("sslmode", setting("POSTGRES_SSLMODE", "disable")),
+            ("application_name", "traceway".into()),
+            // A server that vanished without closing the connection must not hold a session for the
+            // kernel's quarter of an hour.
+            ("connect_timeout", "10".into()),
+            ("keepalives_idle", "30".into()),
+            ("keepalives_interval", "10".into()),
+            ("keepalives_count", "3".into()),
+            ("tcp_user_timeout", "60000".into()),
         ];
         let conn = libpq::Connection::with_params(
             &opts.iter().map(|(k, v)| (*k, v.as_str())).collect(),
             false,
         )
-        .map_err(failure)?;
+        .map_err(|e| failure(format!("{UNAVAILABLE}: {e}")))?;
         let db = Self {
             conn,
             last: Cell::new(0),
         };
         db.command("SET TIME ZONE 'UTC'")?;
+        if read_only {
+            db.command("SET default_transaction_read_only = on")?;
+        }
+        Ok(db)
+    }
+    /// False once the server has closed the session, which reading its goodbye finds out.
+    pub fn alive(&self) -> bool {
+        (0..2).all(|_| self.conn.consume_input().is_ok())
+            && self.conn.status() == libpq::connection::Status::Ok
+    }
+    /// Runs the migrations of both stores under the lock golang-migrate takes, so a Go server that
+    /// starts on the same database never migrates at the same time.
+    pub fn migrate(&self, others: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        let names: String = self
+            .query(
+                "SELECT current_schema() || '|' || current_database()",
+                vec![],
+            )?
+            .first()
+            .ok_or(Error::QueryReturnedNoRows)?
+            .get(0)?;
+        let (schema, database) = names.split_once('|').unwrap_or(("public", &names));
+        let lock = migrate_lock(schema, database);
+        self.command(&format!("SELECT pg_advisory_lock({lock})"))?;
+        let result = self.own_migrations().and_then(|()| others());
+        self.command(&format!("SELECT pg_advisory_unlock({lock})"))?;
+        result
+    }
+    fn own_migrations(&self) -> anyhow::Result<()> {
+        let db = self;
         db.command("BEGIN")?;
         db.command("SELECT pg_advisory_xact_lock(824737010)")?;
         db.command("CREATE TABLE IF NOT EXISTS schema_migrations(version bigint PRIMARY KEY,dirty boolean NOT NULL)")?;
@@ -47,7 +117,15 @@ impl Store {
             }
         }
         db.command("COMMIT")?;
-        Ok(db)
+        Ok(())
+    }
+    /// The error of a statement, marked as worth a retry when it is the connection that failed.
+    fn lost(&self, e: Error) -> Error {
+        if self.conn.status() == libpq::connection::Status::Ok {
+            e
+        } else {
+            failure(format!("{UNAVAILABLE}: {e}"))
+        }
     }
     fn check(result: libpq::PQResult) -> Result<libpq::PQResult> {
         if matches!(result.status(), Status::CommandOk | Status::TuplesOk) {
@@ -80,11 +158,15 @@ impl Store {
             "COMMIT" | "ROLLBACK" => sql::end_tx("postgresql", "main"),
             _ => {
                 return sql::traced("postgresql", "main", sql, 0, || {
-                    Self::check(self.conn.exec(sql)).map(|_| ())
+                    Self::check(self.conn.exec(sql))
+                        .map(|_| ())
+                        .map_err(|e| self.lost(e))
                 });
             }
         }
-        Self::check(self.conn.exec(sql)).map(|_| ())
+        Self::check(self.conn.exec(sql))
+            .map(|_| ())
+            .map_err(|e| self.lost(e))
     }
     fn run(&self, sql: &str, args: Vec<Value>) -> Result<libpq::PQResult> {
         let statement = placeholders(sql, |n, _| format!("${n}"));
@@ -108,6 +190,7 @@ impl Store {
                 self.conn
                     .exec_params(&statement, &[], &values, &[], Format::Text),
             )
+            .map_err(|e| self.lost(e))
         })
     }
     pub fn execute(&self, sql: &str, args: Vec<Value>) -> Result<usize> {
@@ -172,5 +255,13 @@ impl Store {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn migrations_take_the_lock_golang_migrate_takes() {
+        assert_eq!(super::migrate_lock("public", "traceway"), 3_115_116_942);
     }
 }

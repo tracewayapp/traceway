@@ -100,11 +100,13 @@ impl Batch {
     }
 }
 fn project(app: &App, p: &str) -> Result<(String, BTreeSet<String>)> {
-    let (name, extra): (String, Value) = app.db()?.query_row(
-        "SELECT name,profile_label_allowlist FROM projects WHERE id=?",
-        [p],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (name, extra) = app.known.profiles.or_last(p, || {
+        Ok(app.read()?.query_row(
+            "SELECT name,profile_label_allowlist FROM projects WHERE id=?",
+            [p],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    })?;
     let mut keys = BTreeSet::from(["endpoint".into()]);
     for key in extra
         .as_array()

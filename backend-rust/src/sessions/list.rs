@@ -48,7 +48,7 @@ const SEARCH: gobind::Fields = &[
 
 fn trigger_ids(app: &App, p: &str, id: i64) -> Result<Vec<String>> {
     let settings = app
-        .db()?
+        .read()?
         .query_row(
             "SELECT settings FROM sdk_config_rules WHERE project_id=? AND id=?",
             params![p, id],

@@ -231,27 +231,51 @@ fn decode<T: prost::Message + Default + serde::de::DeserializeOwned>(
         otlp_json(data, !c.path.ends_with("/metrics"))
     }
 }
-pub fn authorize(app: &App, token: &str) -> Result<(String, bool, bool)> {
+/// The project a telemetry token belongs to.
+#[derive(Clone)]
+pub struct Project {
+    pub id: String,
+    /// It uploads source maps or symbols.
+    pub symbols: bool,
+    /// A browser or mobile project.
+    pub client: bool,
+    pub org: Option<i64>,
+}
+pub fn authorize(app: &App, token: &str) -> Result<Project> {
     if token.is_empty() {
         return Err(err(401, ""));
     }
-    let (id, org): ((String, bool, bool), Option<i64>) = app
-        .db()?
-        .query_row(
-            "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id FROM projects WHERE token=?",
-            [token],
-            |r| Ok(((r.get(0)?, r.get(1)?,r.get(2)?), r.get(3)?)),
-        )
-        .optional()?
-        .ok_or(err(401, ""))?;
-    monitoring::request_attr("project_id", &id.0);
-    if let Some(org) = org {
+    let project = app.known.tokens.or_last(&auth::hash(token), || {
+        app.read()?
+            .query_row(
+                "SELECT id,source_map_token IS NOT NULL,framework IN ('react','svelte','vuejs','jquery','react-native','flutter','ios','android'),organization_id FROM projects WHERE token=?",
+                [token],
+                |r| Ok(Project { id: r.get(0)?, symbols: r.get(1)?, client: r.get(2)?, org: r.get(3)? }),
+            )
+            .optional()?
+            .ok_or(err(401, ""))
+    }).map_err(retryable)?;
+    monitoring::request_attr("project_id", &project.id);
+    if let Some(org) = project.org {
         monitoring::request_attr("organization_id", &org.to_string());
     }
-    Ok(id)
+    Ok(project)
+}
+/// A store that is briefly unavailable answers 503, which exporters retry and a 500 they do not.
+fn retryable(e: Error) -> Error {
+    if e.0 == 500 && e.2.is_some() {
+        Error(503, String::new(), e.2)
+    } else {
+        e
+    }
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
-    let (id, enabled, client) = c.ingest_project.as_ref().ok_or(err(401, ""))?;
+    let Project {
+        id,
+        symbols: enabled,
+        client,
+        ..
+    } = c.ingest_project.as_ref().ok_or(err(401, ""))?;
     let _ingesting = monitoring::ingesting();
     let limit = if *client && c.path.ends_with("/metrics") {
         65536
@@ -318,13 +342,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     ) {
         return profiles::ingest(app, c, id, data);
     }
-    let retry = |e: Error| {
-        if e.0 == 500 && e.2.is_some() {
-            Error(503, String::new(), e.2)
-        } else {
-            e
-        }
-    };
+    let retry = retryable;
     let started = Instant::now();
     if c.path.ends_with("/traces") {
         let batch: ExportTraceServiceRequest = decode(data, c)?;
@@ -609,13 +627,13 @@ pub fn otel_id(bytes: &[u8], n: usize) -> String {
         String::new()
     }
 }
-#[cfg(any(feature = "pgch", feature = "duckdb"))]
+#[cfg(feature = "duckdb")]
 pub struct Writers {
     next: std::sync::atomic::AtomicUsize,
     writers: Vec<Mutex<telemetry::Connection>>,
 }
 
-#[cfg(any(feature = "pgch", feature = "duckdb"))]
+#[cfg(feature = "duckdb")]
 impl Writers {
     pub fn new(db: &telemetry::Connection) -> anyhow::Result<Self> {
         let n = std::thread::available_parallelism()
@@ -636,13 +654,13 @@ impl Writers {
     }
 }
 
+#[cfg(feature = "duckdb")]
 fn log_store<'a>(
     app: &'a App,
-    _batch: &ExportLogsServiceRequest,
+    batch: &ExportLogsServiceRequest,
 ) -> Result<std::sync::MutexGuard<'a, telemetry::Connection>> {
     // Events can upsert sessions or link issues. Keep those transactions serialized.
-    #[cfg(any(feature = "pgch", feature = "duckdb"))]
-    if _batch
+    if batch
         .resource_logs
         .iter()
         .flat_map(|r| &r.scope_logs)
@@ -667,7 +685,10 @@ fn logs(
     let events = monitor::Events::default();
     let mut captures = sdk::progress::Captures::default();
     let mut sessions = sessions::Batch::default();
+    #[cfg(feature = "duckdb")]
     let mut db = log_store(app, &batch)?;
+    #[cfg(not(feature = "duckdb"))]
+    let mut db = app.store()?;
     let tx = db.transaction()?;
     #[cfg(feature = "duckdb")]
     let mut stmt = tx.appender("log_records")?;
@@ -798,15 +819,12 @@ const TAGS: &[&str] = &[
 ];
 
 fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()> {
-    let mut main = app.db()?;
     use metrics::histogram::{Batch, Histogram, Sample};
+    let mut names = Names::default();
+    let mut register = |name: &str, kind: &'static str, unit: &str| names.see(name, kind, unit);
+    let mut db = app.store()?;
     let mut cache = app.histograms.guard();
     let mut histograms = Batch::default();
-    let registry = main.transaction()?;
-    let register = |name: &str, kind: &str, unit: &str| {
-        registry.execute("INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",params![id,name,kind,unit,now()])
-    };
-    let mut db = app.store()?;
     let tx = db.transaction()?;
     let mut stmt = tx.prepare_cached(
         "INSERT INTO metric_points(project_id,name,value,tags,recorded_at) VALUES(?,?,?,?,?)",
@@ -834,11 +852,11 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                         s.data_points,
                     ),
                     Some(Data::Histogram(h)) => {
-                        register(&m.name, "histogram", &m.unit)?;
+                        register(&m.name, "histogram", &m.unit);
                         let avg = format!("{}.avg", m.name);
                         let count = format!("{}.count", m.name);
-                        register(&avg, "gauge", &m.unit)?;
-                        register(&count, "counter", "count")?;
+                        register(&avg, "gauge", &m.unit);
+                        register(&count, "counter", "count");
                         for p in h.data_points {
                             let tags = tags_of(&p.attributes);
                             let ts = otel_time(p.time_unix_nano);
@@ -876,7 +894,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                         continue;
                     }
                     Some(Data::ExponentialHistogram(h)) => {
-                        register(&m.name, "histogram", &m.unit)?;
+                        register(&m.name, "histogram", &m.unit);
                         for p in h.data_points {
                             let tags = tags_of(&p.attributes);
                             histograms.insert(
@@ -896,7 +914,7 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
                     }
                     _ => continue,
                 };
-                register(&m.name, kind, &m.unit)?;
+                register(&m.name, kind, &m.unit);
                 for point in points {
                     let n = match point.value {
                         Some(Number::AsInt(v)) => v as f64,
@@ -919,8 +937,65 @@ fn metrics(app: &App, id: &str, batch: ExportMetricsServiceRequest) -> Result<()
         }
     }
     drop(stmt);
-    registry.commit()?;
-    tx.commit()?;
-    histograms.commit(&mut cache);
+    // The next upload of a cumulative series is differenced against this one, so it is remembered
+    // before the write, which may take a while, and forgotten again if the write fails.
+    let undo = histograms.commit(&mut cache);
+    drop(cache);
+    if let Err(e) = tx.commit() {
+        undo.revert(&mut app.histograms.guard());
+        return Err(e.into());
+    }
+    drop(db);
+    names.register(app, id);
     Ok(())
+}
+
+/// The metrics of an upload, for the registry the dashboard reads types and units from. The first
+/// definition of a name stays.
+#[derive(Default)]
+pub struct Names(BTreeMap<String, (&'static str, String)>);
+impl Names {
+    pub fn see(&mut self, name: &str, kind: &'static str, unit: &str) {
+        if !self.0.contains_key(name) {
+            self.0.insert(name.to_owned(), (kind, unit.to_owned()));
+        }
+    }
+    /// After the points are stored, and never a reason to refuse them: the sender would send them again.
+    pub fn register(self, app: &App, project: &str) {
+        const REMEMBERED: usize = 200_000;
+        let missing: Vec<_> = {
+            let known = app.registered.guard();
+            self.0
+                .into_iter()
+                .filter(|(name, _)| !known.contains(&(project.to_owned(), name.clone())))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let write = || -> Result<()> {
+            let mut db = app.db()?;
+            let tx = db.transaction()?;
+            for (name, (kind, unit)) in &missing {
+                tx.execute(
+                    "INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+                    params![project, name, kind, unit, now()],
+                )?;
+            }
+            Ok(tx.commit()?)
+        };
+        if let Err(e) = write() {
+            monitoring::capture_error("failed to auto-register OTLP metrics", &e.1);
+            return;
+        }
+        let mut known = app.registered.guard();
+        if known.len() + missing.len() > REMEMBERED {
+            known.clear();
+        }
+        known.extend(
+            missing
+                .into_iter()
+                .map(|(name, _)| (project.to_owned(), name)),
+        );
+    }
 }

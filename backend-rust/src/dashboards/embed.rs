@@ -45,7 +45,7 @@ impl Claims {
         json!({"expiresAt":DateTime::from_timestamp(self.exp,0),"expiresInSeconds":self.exp-Utc::now().timestamp()})
     }
     fn board(&self, app: &App, gone: &str) -> Result<Board> {
-        let db = app.db()?;
+        let db = app.read()?;
         if !db
             .prepare("SELECT 1 FROM project_dashboards WHERE dashboard_id=? AND project_id=?")?
             .exists(params![self.dashboard_id, self.project_id.to_string()])?

@@ -41,12 +41,6 @@ impl Reset for duckdb::Connection {
         }
     }
 }
-#[cfg(feature = "duckdb")]
-impl Reset for crate::monitoring::duck::Connection {
-    fn reset(&mut self) {
-        (**self).reset()
-    }
-}
 #[cfg(feature = "pgch")]
 impl Reset for crate::remote::Connection {
     fn reset(&mut self) {

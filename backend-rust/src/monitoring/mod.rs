@@ -42,6 +42,7 @@ pub static MAIN_POOL: Pool = Pool {
     waits: AtomicU64::new(0),
     wait_ns: AtomicU64::new(0),
 };
+#[cfg(not(feature = "pgch"))]
 pub static TELEMETRY_POOL: Pool = Pool {
     name: "telemetry",
     waits: AtomicU64::new(0),
@@ -770,23 +771,49 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
         }
         b.cpu = Some((cpu, now));
     }
-    for (pool, (busy, waits, wait_ms), keys) in [
-        (
+    const MAIN: [&str; 2] = ["main.wait_count", "main.wait_ms"];
+    let (busy, waits, wait_ms) = MAIN_POOL.stats(&app.main);
+    #[cfg(not(feature = "pgch"))]
+    let pools = {
+        let telemetry = TELEMETRY_POOL.stats(&app.telemetry);
+        [
+            ("main", MAIN, 1, 1_u64, busy, waits, wait_ms),
+            (
+                "telemetry",
+                ["telemetry.wait_count", "telemetry.wait_ms"],
+                1,
+                1,
+                telemetry.0,
+                telemetry.1,
+                telemetry.2,
+            ),
+        ]
+    };
+    #[cfg(feature = "pgch")]
+    let pools = {
+        let (open, in_use, waited, wait_ns) = app.readers.stats();
+        let leased = crate::remote::Lease::in_use();
+        metric("traceway.ch.pool.in_use", leased as f64);
+        [(
             "main",
-            MAIN_POOL.stats(&app.main),
-            ["main.wait_count", "main.wait_ms"],
-        ),
-        (
-            "telemetry",
-            TELEMETRY_POOL.stats(&app.telemetry),
-            ["telemetry.wait_count", "telemetry.wait_ms"],
-        ),
-    ] {
+            MAIN,
+            1 + crate::remote::READERS as u64,
+            1 + open,
+            busy + in_use,
+            waits + waited,
+            wait_ms + wait_ns / 1_000_000,
+        )]
+    };
+    for (pool, keys, max, open, busy, waits, wait_ms) in pools {
         let tags = [("pool", pool)];
-        metric_tags("traceway.db.pool.open", 1., &tags);
+        metric_tags("traceway.db.pool.open", open as f64, &tags);
         metric_tags("traceway.db.pool.in_use", busy as f64, &tags);
-        metric_tags("traceway.db.pool.idle", 1. - busy as f64, &tags);
-        metric_tags("traceway.db.pool.max_open", 1., &tags);
+        metric_tags(
+            "traceway.db.pool.idle",
+            open.saturating_sub(busy) as f64,
+            &tags,
+        );
+        metric_tags("traceway.db.pool.max_open", max as f64, &tags);
         for (key, name, total) in [
             (keys[0], "traceway.db.pool.wait_count.delta", waits),
             (keys[1], "traceway.db.pool.wait_ms.delta", wait_ms),

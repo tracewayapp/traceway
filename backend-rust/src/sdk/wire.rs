@@ -183,14 +183,14 @@ fn flatten(d: Description) -> Query {
     attrs
 }
 pub fn poll(app: &App, c: &Call) -> Result<Response> {
-    let p = &c.ingest_project.as_ref().ok_or(err(401, ""))?.0;
+    let p = &c.ingest_project.as_ref().ok_or(err(401, ""))?.id;
     if !c.protobuf {
         return Err(err(
             415,
             "OpAMP over HTTP needs Content-Type: application/x-protobuf; WebSocket is not supported",
         ));
     }
-    check(&*app.db()?, p).map_err(|e| match e.0 {
+    check(&*app.read()?, p).map_err(|e| match e.0 {
         403 => err(
             403,
             "OpAMP is only available for browser, Flutter, iOS, Android and React Native projects",
@@ -248,7 +248,7 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
         return Ok(response.response());
     };
     let attrs = flatten(d);
-    let db = app.db()?;
+    let db = app.read()?;
     let Ok(result) = evaluate(&db, p, &attrs, &uid) else {
         response.error = Some(Failure {
             code: 2,

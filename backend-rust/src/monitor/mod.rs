@@ -469,6 +469,7 @@ fn edit(
             params![project, id],
         )?;
         tx.commit()?;
+        drop(db);
         if reset {
             rules::clear(app, id)?;
         }
@@ -672,7 +673,7 @@ pub fn handle(app: &App, c: &Call, p: &account::Project, user: &auth::Identity) 
     if action == "results" || base == "notification-history" {
         return history(app, c, &p.id, id);
     }
-    let db = app.db()?;
+    let db = app.read()?;
     match base {
         "synthetics/open-count" => Ok(
             json!({"count":db.query_row("SELECT count(*) FROM synthetic_checks WHERE project_id=? AND enabled=true AND current_status='down'",[&p.id],|r|r.get::<_,i64>(0))?}),
@@ -859,7 +860,7 @@ fn aggregate_range(app: &App, input: &Value, project: &str, id: i64) -> Result {
     if id > 0 {
         return Ok(json!({"series":groups.into_values().collect::<Vec<_>>()}));
     }
-    let mut data = list(&*app.db()?, CHECKS, project)?;
+    let mut data = list(&*app.read()?, CHECKS, project)?;
     for item in data["checks"].as_array_mut().unwrap() {
         item["aggregates"] = groups.remove(&number(item, "id")).unwrap_or(Value::Null);
     }

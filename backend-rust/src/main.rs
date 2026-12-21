@@ -27,6 +27,7 @@ mod issues;
 mod logs;
 mod mcp;
 mod members;
+mod memory;
 mod metrics;
 mod monitor;
 mod monitoring;
@@ -128,6 +129,8 @@ impl From<rusqlite::Error> for Error {
                 "sqlite_busy",
                 #[cfg(feature = "pgch")]
                 remote::TRANSIENT,
+                #[cfg(feature = "pgch")]
+                remote::UNAVAILABLE,
             ],
         )
     }
@@ -307,21 +310,55 @@ struct App {
     polls: admission::Admission,
     report_limit: usize,
     main: Mutex<Connection>,
+    #[cfg(feature = "pgch")]
+    readers: remote::Readers,
     telemetry: Mutex<telemetry::Connection>,
-    #[cfg(any(feature = "pgch", feature = "duckdb"))]
+    #[cfg(feature = "duckdb")]
     log_writers: ingest::Writers,
     secret: String,
     url: String,
     limiter: Mutex<HashMap<String, (Instant, u32)>>,
+    /// Never held while the main database is waited for: editing a rule clears its cooldowns.
     issue_cooldowns: Mutex<HashMap<(i64, String), Instant>>,
     histograms: Mutex<metrics::histogram::Cache>,
     rotations: Mutex<HashMap<String, (Instant, Value)>>,
+    /// Metric names known to be in the registry, by project.
+    registered: Mutex<std::collections::HashSet<(String, String)>>,
+    known: Known,
+}
+/// The project settings ingest reads (`memory`).
+#[derive(Default)]
+struct Known {
+    tokens: memory::Memory<ingest::Project>,
+    probes: memory::Memory<(bool, Value)>,
+    native: memory::Memory<(bool, Value, String)>,
+    languages: memory::Memory<(Value, Value)>,
+    profiles: memory::Memory<(String, Value)>,
 }
 
 impl App {
+    /// The main database, for whoever may write. There is one such session, so keep it briefly.
     fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
-        monitoring::MAIN_POOL.lock(&self.main)
+        #[cfg_attr(not(feature = "pgch"), allow(unused_mut))]
+        let mut db = monitoring::MAIN_POOL.lock(&self.main)?;
+        #[cfg(feature = "pgch")]
+        db.revive()?;
+        Ok(db)
     }
+    /// The main database for a lookup. On PostgreSQL it waits for no writer and cannot write.
+    #[cfg(feature = "pgch")]
+    fn read(&self) -> Result<remote::Reader<'_>> {
+        Ok(self.readers.get()?)
+    }
+    #[cfg(not(feature = "pgch"))]
+    fn read(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.db()
+    }
+    #[cfg(feature = "pgch")]
+    fn store(&self) -> Result<remote::Lease> {
+        Ok(remote::Lease::new(self.telemetry.guard().try_clone()?))
+    }
+    #[cfg(not(feature = "pgch"))]
     fn store(&self) -> Result<std::sync::MutexGuard<'_, telemetry::Connection>> {
         monitoring::TELEMETRY_POOL.lock(&self.telemetry)
     }
@@ -354,7 +391,7 @@ struct Call {
     sso_cookie: String,
     host: String,
     ip: IpAddr,
-    ingest_project: Option<(String, bool, bool)>,
+    ingest_project: Option<ingest::Project>,
     country: String,
     method: String,
     path: String,
@@ -461,7 +498,7 @@ impl Call {
             }
             ("GET", "health/deep") => return overview::health(app, self),
             ("GET", "has-organizations") => {
-                json!({"hasOrganizations":app.db()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
+                json!({"hasOrganizations":app.read()?.prepare_cached("SELECT 1 FROM organizations")?.exists([])?})
             }
             ("POST", "forgot-password") => recovery::reset(app, self)?,
             ("POST" | "GET", p) if p.starts_with("password-reset/") => recovery::reset(app, self)?,
@@ -533,12 +570,14 @@ impl Call {
                         tokens::revoke(app, self, user.id)?
                     }
                     ("GET", "projects") => {
-                        Value::Array(account::projects(&*app.db()?, user.id, &app.url)?)
+                        Value::Array(account::projects(&*app.read()?, user.id, &app.url)?)
                     }
                     ("POST", "auth/finish-setup" | "organizations") => {
                         sso::create(app, self, user.id)?
                     }
-                    ("GET", "me/login-bundle") => account::bundle(&*app.db()?, user.id, &app.url)?,
+                    ("GET", "me/login-bundle") => {
+                        account::bundle(&*app.read()?, user.id, &app.url)?
+                    }
                     ("GET", "me/preferences")
                     | ("PUT", "me/preferences/span-viewer" | "me/preferences/language") => {
                         account::preferences(app, self, user.id)?
@@ -862,7 +901,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let client = path == "otel/v1/metrics" && ingest_project.as_ref().is_some_and(|p| p.2);
+    let client = path == "otel/v1/metrics" && ingest_project.as_ref().is_some_and(|p| p.client);
     let max = if client { 65536 } else { max };
     let prefetch = if ingest && !client {
         app.gate.prefetch(
@@ -978,7 +1017,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     let mut cut = None;
     // OpAMP refuses the content type and the project before it reads the body.
     let refused_poll =
-        poll && !(call.protobuf && call.ingest_project.as_ref().is_some_and(|p| p.2));
+        poll && !(call.protobuf && call.ingest_project.as_ref().is_some_and(|p| p.client));
     if !(method == "GET" && protocol.is_some() || refused_poll) {
         let reading = monitoring::start_span("ingest.read_body").filter(|_| prefetch.is_some());
         let started = Instant::now();
@@ -1489,7 +1528,9 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
             .and_then(|v| v.checked_mul(1024 * 1024))
             .unwrap_or(64 * 1024 * 1024),
         main: Mutex::new(main_db),
-        #[cfg(any(feature = "pgch", feature = "duckdb"))]
+        #[cfg(feature = "pgch")]
+        readers: Default::default(),
+        #[cfg(feature = "duckdb")]
         log_writers: ingest::Writers::new(&telemetry_db)?,
         telemetry: Mutex::new(telemetry_db),
         secret,
@@ -1498,6 +1539,8 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
         issue_cooldowns: Mutex::default(),
         histograms: Mutex::default(),
         rotations: Mutex::default(),
+        registered: Mutex::default(),
+        known: Known::default(),
     };
     let app = Arc::new(app);
     auth::start_touches(&app);

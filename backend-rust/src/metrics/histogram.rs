@@ -209,9 +209,10 @@ impl Batch {
         let squares = h.count;
         write(db, s, h, squares)
     }
-    pub fn commit(self, cache: &mut Cache) {
+    pub fn commit(self, cache: &mut Cache) -> Undo {
+        let mut undo = Undo(Vec::new());
         if self.0.is_empty() {
-            return;
+            return undo;
         }
         let time = Instant::now();
         if cache.0.len() + self.0.len() > 50000 {
@@ -219,8 +220,28 @@ impl Batch {
         }
         for (k, h) in self.0 {
             if cache.0.len() < 50000 || cache.0.contains_key(&k) {
-                cache.0.insert(k, (time, h));
+                let before = cache.0.insert(k.clone(), (time, h));
+                undo.0.push((k, time, before));
             }
+        }
+        undo
+    }
+}
+
+/// What a batch replaced in the cache.
+pub struct Undo(Vec<Replaced>);
+type Replaced = (Key, Instant, Option<(Instant, Histogram)>);
+impl Undo {
+    /// For a batch that was not stored. A series another upload has moved on since stays as it is.
+    pub fn revert(self, cache: &mut Cache) {
+        for (key, time, before) in self.0 {
+            if cache.0.get(&key).is_none_or(|(at, _)| *at != time) {
+                continue;
+            }
+            match before {
+                Some(before) => cache.0.insert(key, before),
+                None => cache.0.remove(&key),
+            };
         }
     }
 }

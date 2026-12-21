@@ -8,6 +8,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, HashSet},
     io::Write,
+    time::Duration,
 };
 
 // ClickHouse's default max_partitions_per_insert_block. Async inserts are checked per flush, which mixes
@@ -166,7 +167,7 @@ impl Store {
         }
     }
 
-    pub fn open() -> anyhow::Result<Self> {
+    pub fn connect() -> anyhow::Result<Self> {
         let url = http_url(
             &setting("CLICKHOUSE_HTTP_URL", ""),
             &setting("CLICKHOUSE_SERVER", ""),
@@ -181,6 +182,12 @@ impl Store {
             // clickhouse-go speaks the native protocol straight to the server, never through a proxy.
             client: traceway_rust::egress::trusted(Client::builder().no_proxy())
                 .redirect(reqwest::redirect::Policy::none())
+                // Go's DialTimeout and clickhouse-go's ReadTimeout; the default is 30 seconds in all.
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(300))
+                // Shorter than ClickHouse keeps an idle connection (10 seconds in older versions), so
+                // an insert is never written to one the server has just closed.
+                .pool_idle_timeout(Duration::from_secs(5))
                 .build()?,
             url,
             user: setting("CLICKHOUSE_USERNAME", "default"),
@@ -189,6 +196,10 @@ impl Store {
             batches: RefCell::default(),
             partitions: RefCell::default(),
         };
+        Ok(db)
+    }
+    pub fn migrate(&self) -> anyhow::Result<()> {
+        let db = self;
         db.send("CREATE TABLE IF NOT EXISTS schema_migrations(version Int64, dirty UInt8, sequence UInt64) ENGINE=MergeTree ORDER BY sequence",vec![])?;
         let current = db.query(
             "SELECT version,dirty FROM schema_migrations ORDER BY sequence DESC LIMIT 1",
@@ -218,7 +229,7 @@ impl Store {
                 }
             }
         }
-        Ok(db)
+        Ok(())
     }
     fn send(&self, sql: &str, data: Vec<u8>) -> Result<Vec<u8>> {
         self.request(sql, data, &[])
@@ -294,10 +305,31 @@ impl Store {
     }
     pub fn flush(&self) -> Result<()> {
         self.partitions.take();
-        for (sql, rows) in self.batches.take().unwrap_or_default() {
-            self.send(&sql, rows)?;
-        }
-        Ok(())
+        let mut batches = self.batches.take().unwrap_or_default().into_iter();
+        let Some((sql, rows)) = batches.next() else {
+            return Ok(());
+        };
+        // Each table waits for its own async insert flush, so they are written at the same time.
+        std::thread::scope(|scope| {
+            let others = batches
+                .map(|(sql, rows)| {
+                    let db = self.writer();
+                    std::thread::Builder::new()
+                        .stack_size(2 << 20)
+                        .spawn_scoped(scope, move || db.send(&sql, rows).map(drop))
+                })
+                .collect::<Vec<_>>();
+            let mut result = self.send(&sql, rows).map(drop);
+            for other in others {
+                let written = match other.map(std::thread::ScopedJoinHandle::join) {
+                    Ok(Ok(written)) => written,
+                    Ok(Err(panic)) => std::panic::resume_unwind(panic),
+                    Err(e) => Err(unavailable(e)),
+                };
+                result = result.and(written);
+            }
+            result
+        })
     }
     pub fn execute(&self, sql: &str, mut args: Vec<Value>) -> Result<usize> {
         if sql.starts_with("DELETE FROM ") {
@@ -417,7 +449,9 @@ impl Store {
         let sql=sql.replace("SELECT otlp FROM","SELECT base64Encode(resource_pb),base64Encode(scope_pb),base64Encode(span_pb) FROM")
             .replace("otlp DESC","span_version DESC").replace("instr(","position(");
         let raw = sql.starts_with("SELECT base64Encode(resource_pb)");
-        let (sql, params) = bind(&sql, &args)?;
+        let (sql, mut params) = bind(&sql, &args)?;
+        // Go's connection setting. Commands go without it: a migration or a rollup repair may run longer.
+        params.push(("max_execution_time".into(), "60".into()));
         let data = self.request(&format!("{sql} FORMAT JSONCompact"), vec![], &params)?;
         let result: Json = crate::go_json::from_slice(&data).map_err(failure)?;
         let meta = result["meta"]

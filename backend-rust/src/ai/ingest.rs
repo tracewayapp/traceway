@@ -29,16 +29,18 @@ fn words(s: &str) -> Vec<String> {
 pub struct Matcher(BTreeMap<String, Vec<String>>);
 impl Matcher {
     pub fn load(app: &App, p: &str) -> Result<Self> {
-        let (mut languages, terms) = app.db()?.query_row(
-            "SELECT ai_flagged_languages,ai_flagged_terms FROM projects WHERE id=?",
-            [p],
-            |r| {
-                Ok((
-                    r.get::<_, crate::go_json::Column>(0).map(|c| c.0)?,
-                    r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
-                ))
-            },
-        )?;
+        let (mut languages, terms) = app.known.languages.or_last(p, || {
+            Ok(app.read()?.query_row(
+                "SELECT ai_flagged_languages,ai_flagged_terms FROM projects WHERE id=?",
+                [p],
+                |r| {
+                    Ok((
+                        r.get::<_, crate::go_json::Column>(0).map(|c| c.0)?,
+                        r.get::<_, crate::go_json::Column>(1).map(|c| c.0)?,
+                    ))
+                },
+            )?)
+        })?;
         if languages.is_null() {
             languages = json!(["en"]);
         }

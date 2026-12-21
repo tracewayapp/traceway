@@ -36,7 +36,7 @@ fn window_label(n: i64) -> String {
 fn slo_alert(app: &App, r: &Rule) -> Result<()> {
     let cfg = &r.cfg;
     let id = number(cfg, "sloId");
-    let Some((name,target,days,step,computed,enabled,remaining))=app.db()?.query_row(
+    let Some((name,target,days,step,computed,enabled,remaining))=app.read()?.query_row(
         "SELECT name,target_percent,window_days,bucket_minutes,last_bucket_at IS NOT NULL,enabled,budget_remaining FROM slos WHERE project_id=? AND id=?",
         params![r.project,id], |row|Ok((row.get::<_,String>(0)?,row.get::<_,f64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,bool>(4)?,row.get::<_,bool>(5)?,row.get::<_,Option<f64>>(6)?))).optional()? else {return Ok(())};
     let mut alert = json!({"ProjectName":r.project_name,"ScopeLabel":"SLO","Scope":name});

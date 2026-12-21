@@ -147,7 +147,7 @@ fn site(app: &App, host: &str) -> Result<Option<(String, String, String)>> {
     {
         return Ok(None);
     }
-    Ok(app.db()?.query_row("SELECT name,slug,description FROM status_pages WHERE custom_domain=? AND is_public=true",[host],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?)
+    Ok(app.read()?.query_row("SELECT name,slug,description FROM status_pages WHERE custom_domain=? AND is_public=true",[host],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?)
 }
 
 pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {

@@ -77,7 +77,7 @@ fn touch(id: &str, used: Option<&str>) {
 pub fn identity(app: &App, token: &str) -> Result<Identity> {
     let unauthorized = || err(401, "");
     let user = if token.starts_with("twp_") || token.starts_with("tww_") {
-        let db = app.db()?;
+        let db = app.read()?;
         let (pat, used): (Identity, Option<String>) = db.query_row("SELECT p.user_id,p.id,p.scope,p.last_used_at FROM personal_access_tokens p JOIN users u ON u.id=p.user_id WHERE p.token_hash=? AND p.revoked=false AND (p.expires_at IS NULL OR p.expires_at>?)",
             params![hash(token),now()],|r|Ok((Identity{id:r.get(0)?,kind:"pat",reference:r.get(1)?,scope:r.get(2)?},r.get(3)?))).optional()?.ok_or_else(unauthorized)?;
         touch(&pat.reference, used.as_deref());
@@ -165,7 +165,7 @@ pub fn guard(app: &App, c: &mut Call, (scope, role): (&str, &str)) -> Result<()>
                 "projectId must belong to the organization in the request path",
             ));
         }
-        if !app.db()?.query_row(
+        if !app.read()?.query_row(
             "SELECT agent_write_enabled FROM organizations WHERE id=?",
             [p.org],
             |r| r.get::<_, bool>(0),
@@ -189,7 +189,7 @@ pub fn guard(app: &App, c: &mut Call, (scope, role): (&str, &str)) -> Result<()>
             .nth(1)
             .and_then(|v| v.parse().ok())
             .ok_or_else(|| err(400, "Invalid organization ID"))?;
-        let member = members::role(&*app.db()?, org, user.id)?;
+        let member = members::role(&*app.read()?, org, user.id)?;
         if role == "Admin" && !matches!(member.as_deref(), Some("owner" | "admin")) {
             return Err(err(403, "Admin or owner access required"));
         }

@@ -206,7 +206,7 @@ pub async fn upload(app: Arc<App>, req: Request, token: String) -> Result<Respon
     let lookup = app.clone();
     let project = match crate::blocking(move || -> Result<String> {
         lookup
-            .db()?
+            .read()?
             .query_row(
                 "SELECT id FROM projects WHERE source_map_token=?",
                 [token],

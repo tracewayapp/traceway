@@ -471,11 +471,9 @@ pub fn observe(
 }
 
 fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
-    let mut main = app.db()?;
-    let registry = main.transaction()?;
+    let mut names = BTreeMap::new();
     let mut db = app.store()?;
     let tx = db.transaction()?;
-    let mut registered = HashSet::new();
     for (key, cell) in cells {
         let Key {
             project,
@@ -485,10 +483,12 @@ fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
         } = key;
         let distribution = cell.histogram.count > 0.;
         let kind = if distribution { "histogram" } else { "counter" };
-        if registered.insert((project.clone(), name.clone())) {
-            let unit = catalog(&name).map_or(if distribution { "" } else { "count" }, |m| m.0);
-            registry.execute("INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT(project_id,name) DO UPDATE SET metric_type=excluded.metric_type WHERE metric_registry.metric_type='gauge' AND excluded.metric_type='histogram'",params![project,name,kind,unit,now()])?;
-        }
+        names
+            .entry((project.clone(), name.clone()))
+            .or_insert_with(|| {
+                let unit = catalog(&name).map_or(if distribution { "" } else { "count" }, |m| m.0);
+                (kind, unit)
+            });
         let seconds = minute * 60;
         let at = stamp(DateTime::from_timestamp(seconds, 0).ok_or_else(invalid)?);
         if cell.count > 0. {
@@ -513,7 +513,40 @@ fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
         }
     }
     tx.commit()?;
-    registry.commit()?;
+    drop(db);
+    // The cells are stored: a registry that cannot be written now is written by a later flush.
+    if let Err(e) = register(app, names) {
+        monitoring::capture_error("failed to auto-register OTLP metrics", &e.1)
+    }
+    Ok(())
+}
+
+fn register(app: &App, names: BTreeMap<(String, String), (&str, &str)>) -> Result<()> {
+    let known = |project: &str, name: &str, kind: &str| (project.into(), format!("{name}\0{kind}"));
+    let missing: Vec<_> = {
+        let registered = app.registered.guard();
+        names
+            .into_iter()
+            .filter(|((project, name), (kind, _))| {
+                !registered.contains(&known(project, name, kind))
+            })
+            .collect()
+    };
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    for ((project, name), (kind, unit)) in &missing {
+        tx.execute("INSERT INTO metric_registry(project_id,name,metric_type,unit,created_at) VALUES(?,?,?,?,?) ON CONFLICT(project_id,name) DO UPDATE SET metric_type=excluded.metric_type WHERE metric_registry.metric_type='gauge' AND excluded.metric_type='histogram'",params![project,name,kind,unit,now()])?;
+    }
+    tx.commit()?;
+    drop(db);
+    app.registered.guard().extend(
+        missing
+            .iter()
+            .map(|((project, name), (kind, _))| known(project, name, kind)),
+    );
     Ok(())
 }
 

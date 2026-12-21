@@ -170,7 +170,7 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
         return Err(err(400, "wholeTrace requires a traceId"));
     }
     let projects = if q.whole_trace {
-        app.db()?
+        app.read()?
             .prepare("SELECT id FROM projects WHERE organization_id=?")?
             .query_map([p.org], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?

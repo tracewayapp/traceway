@@ -572,7 +572,7 @@ pub fn distributed(app: &App, c: &Call, user: i64) -> Result {
             .filter(|at| !gobind::zero(at))
     }
     .unwrap_or_else(Utc::now);
-    let projects=app.db()?.prepare("SELECT p.id,p.name FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?")?.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let projects=app.read()?.prepare("SELECT p.id,p.name FROM projects p JOIN organization_users m ON m.organization_id=p.organization_id WHERE m.user_id=?")?.query_map([user],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let delta = chrono::Duration::hours(48);
     let from = stamp(at.checked_sub_signed(delta).ok_or_else(invalid)?);
     let to = stamp(at.checked_add_signed(delta).ok_or_else(invalid)?);

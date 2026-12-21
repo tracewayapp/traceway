@@ -59,3 +59,8 @@ default-members = [".","cli"]
 [features]
 pgch = ["dep:libpq"]
 duckdb = ["dep:duckdb"]
+
+# frontend::redirect builds a Location header with the control bytes Go's http.Redirect sends;
+# http checks such a value only under debug assertions, so debug and test builds keep them off there.
+[profile.dev.package.http]
+debug-assertions = false

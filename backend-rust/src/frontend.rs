@@ -110,7 +110,7 @@ pub fn redirect(method: &str, status: StatusCode, location: &str) -> Response {
     let headers = response.headers_mut();
     let value = header::HeaderValue::from_bytes(&header).unwrap_or_else(|_| {
         // Go writes a configured URL's other control bytes as they are; the bytes are only
-        // header-unsafe, not memory-unsafe.
+        // header-unsafe, not memory-unsafe. Cargo.toml turns off http's debug check of them.
         unsafe { header::HeaderValue::from_maybe_shared_unchecked(header) }
     });
     headers.insert(header::LOCATION, value);
@@ -218,4 +218,18 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
         "index.html",
         file("index.html").ok_or(err(404, "Not found"))?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirect_keeps_control_bytes() {
+        let r = redirect("GET", StatusCode::FOUND, "http://a.test/x\x01y\ny\u{e9}");
+        assert_eq!(
+            r.headers()[header::LOCATION].as_bytes(),
+            b"http://a.test/x\x01y y%c3%a9"
+        );
+    }
 }

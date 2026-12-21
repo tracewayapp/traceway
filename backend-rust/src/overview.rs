@@ -197,7 +197,7 @@ pub fn home(app: &App, p: &str) -> Result {
             }
         }
     }
-    Ok(json!({"hasData":has_data,"recentIssues":recent,"worstEndpoints":endpoints}))
+    Ok(json!({"recentIssues":recent,"worstEndpoints":endpoints,"hasData":has_data}))
 }
 const METRICS: [(&str, &str, &str, &str, f64, f64); 11] = [
     ("requests", "Requests", "count", "", 100., 10.),
@@ -429,7 +429,7 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
                 points.entry(t).or_default().add(v.get(), 1)
             }
             if i >= 4 {
-                servers.push(json!({"serverName":server,"trend":trend(values),"value":value}))
+                servers.push(json!({"serverName":server,"value":value,"trend":trend(values)}))
             }
         }
         let v = if i < 2 {
@@ -444,19 +444,20 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
         } else {
             "healthy"
         };
-        let mut item = json!({"id":id,"name":name,"value":v,"unit":unit,"trend":trend(&points),"change24h":change(v,prev.values[i].get()),"status":status});
+        let mut item = json!({"id":id,"name":name,"value":v,"unit":unit,"trend":trend(&points)});
         if !servers.is_empty() {
             item["servers"] = json!(servers)
         } else if i >= 4 {
             item["trend"] = Value::Null
         }
+        item["change24h"] = json!(change(v, prev.values[i].get()));
+        item["status"] = json!(status);
         metrics.push(item)
     }
-    let mut result = json!({"metrics":metrics,"lastUpdated":now});
-    if c.path != "metrics/stats" {
-        result["availableServers"] = json!(current.servers)
+    if c.path == "metrics/stats" {
+        return Ok(json!({"metrics":metrics,"lastUpdated":now}));
     }
-    Ok(result)
+    Ok(json!({"metrics":metrics,"availableServers":current.servers,"lastUpdated":now}))
 }
 pub fn org_path(c: &Call) -> bool {
     matches!(

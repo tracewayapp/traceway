@@ -84,7 +84,7 @@ impl HttpBody for Relay {
             .map(|frame| frame.map(|r| r.map(http_body::Frame::data)))
     }
     fn size_hint(&self) -> http_body::SizeHint {
-        self.hint.clone()
+        self.hint
     }
 }
 /// Go's server reads up to 256 KB of a body its handler left unread, so the connection stays open

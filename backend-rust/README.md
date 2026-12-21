@@ -73,6 +73,8 @@ export PORTS=8082 SQLITE_PATH="$data/traceway.db"
 
 The server listens on all IPv4 interfaces on the configured PORTS. The default is 80 and 8082. Use an isolated host for testing. A busy port produces a warning if another listener succeeds. The embedded builds create separate application and telemetry databases. Keep the same signing key across restarts. Use disposable files. Starting the server applies migrations. Never open a live deployment's database or run two processes on the same pair of files.
 
+An answer of 500 or above prints one line with the method, the route, the status, the time it took and the cause. Failures in the background print as `ERROR:` lines, or are exported when [self-monitoring](#self-monitoring) is on. There is no line per request, which the Go server prints.
+
 Open the dashboard at http://127.0.0.1:8082/. For a manual trial, run the following in a second Bash terminal in `backend-rust/`. This creates an isolated account and CLI profile. Registration requires an empty database. The login URL is explicit because the CLI defaults to the hosted service.
 
 ```sh
@@ -244,4 +246,4 @@ SERVER="$package/traceway-server-pgch" TEST_REAL_LEASE=1 python3 tests/storage.p
 | Extensions | An application next to the server: its routes, limits, ingest permissions, usage reports, registration and alert hooks, its restart and outage | Other applications than the example and Traceway Cloud |
 | Operations | Docker images, static build, local Linux package, bundled UI and status domains, bootstrap, trusted proxies, body progress and admission, self-monitoring requests, handler spans, statements, tasks, exceptions, logs and metrics on the server and the runner, shutdown export, log caps, local file expiry, histogram compaction, three storage configurations, in-place Go upgrades and cross-runtime restarts | The self-monitoring metrics without a Rust counterpart, online migrations and repair jobs |
 
-Main database writes share one connection, as they do on SQLite in Go; reads have their own. SQLite telemetry uses one writer. The two databases commit independently, and a ClickHouse write can fail after another table has been written. The test runs use disposable data and local services: no run here has carried production traffic.
+Main database writes share one connection, as they do on SQLite in Go; reads have their own. SQLite telemetry uses one writer. The two databases commit independently, and a ClickHouse write can fail after another table has been written. Statistics are computed in the database, with two exceptions that need memory for what they read: endpoint and task lists on SQLite hold the durations of one group at a time, and the AI lists on SQLite and DuckDB hold every group before they cut the page. A latency rule leaves out event streams, which the Go server counts. The test runs use disposable data and local services: no run here has carried production traffic.

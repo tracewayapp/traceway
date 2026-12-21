@@ -138,6 +138,19 @@ class Organization(unittest.TestCase):
         self.assertNotIn("synthetics",health)
         self.assertEqual((health["outbox"]["pending"],health["slo"]["freshness"]["enabled"]),(0,0))
 
+    @unittest.skipIf(CLICKHOUSE, "opens the main database file")
+    def test_failure_is_logged(self):
+        """The cause of a 500 is in the log. Rust prints the route instead of a path that holds a token."""
+        with closing(sqlite3.connect(self.c.directory/"traceway.db")) as db:
+            db.execute("ALTER TABLE invitations RENAME TO gone")
+        self.c.call("GET","invitations/secret-token",status=500)
+        self.c.output.seek(0)
+        text = self.c.output.read().decode()
+        self.assertIn("no such table: invitations",text)
+        if "[GIN" not in text:
+            self.assertRegex(text,r"ERROR: GET /api/invitations/:token answered 500 after \d+ ms: .*no such table")
+            self.assertNotIn("secret-token",text)
+
 
 if __name__ == "__main__":
     unittest.main()

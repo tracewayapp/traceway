@@ -660,7 +660,7 @@ pub fn ingest(
     let begun = monitoring::now();
     let mut rows = 0;
     // Time spent writing spans, endpoints, tasks, sessions, exceptions and metric points.
-    let mut writes = [(Duration::ZERO, false); 6];
+    let mut writes = [(std::time::Duration::ZERO, false); 6];
     let mut timed = |kind: usize, t: Instant| {
         writes[kind].0 += t.elapsed();
         writes[kind].1 = true;
@@ -739,7 +739,7 @@ pub fn ingest(
     }
     // Go writes each kind after converting every frame: the conversion span ends where the
     // write time starts, and each kind's writes follow in Go's order.
-    let written: Duration = writes.iter().map(|w| w.0).sum();
+    let written: std::time::Duration = writes.iter().map(|w| w.0).sum();
     let mut at = begun + started.elapsed().saturating_sub(written).as_nanos() as u64;
     if let Some(span) = converting {
         span.end_at(at);

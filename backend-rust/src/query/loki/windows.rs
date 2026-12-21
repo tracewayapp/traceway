@@ -98,7 +98,8 @@ impl Ranks {
     fn new(samples: &[f64]) -> Self {
         let mut values = samples.to_vec();
         values.sort_by(f64::total_cmp);
-        values.dedup_by(|a, b| a == b || a.is_nan() && b.is_nan());
+        // The same order as the lookups in `update`: -0 and 0 are separate leaves.
+        values.dedup_by(|a, b| a.total_cmp(b).is_eq());
         let leaves = values.len().max(1).next_power_of_two();
         Self {
             values,
@@ -209,6 +210,33 @@ pub(super) fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_zeros_and_nans_have_their_own_ranks() {
+        for values in [[0., -0.], [f64::NAN, -f64::NAN]] {
+            let samples: Vec<(i64, f64)> = values.iter().map(|v| (1_000_000_000, *v)).collect();
+            evaluate("quantile_over_time", 0.5, 60_000_000_000, 0, &[1000], &samples);
+        }
+    }
+
+    #[test]
+    fn values_and_durations_read_like_go() {
+        use super::super::{blank_comments, parse::go_float, parse_duration};
+        for (text, read) in [("1.5", Some(1.5)), ("-0", Some(-0.)), ("+Inf", Some(f64::INFINITY))] {
+            assert_eq!(go_float(text), read);
+        }
+        for text in ["-NaN", "+nan", "1e400", "-1e309", "1_0"] {
+            assert_eq!(go_float(text), None, "{text}");
+        }
+        assert!(go_float("NaN").is_some_and(f64::is_nan));
+        for text in ["-1", "nan", "inf", "1e20", "1e400"] {
+            assert!(parse_duration(text).is_err(), "{text}");
+        }
+        assert_eq!(
+            blank_comments("a # [x] €\n{b=\"#\"}[5m]"),
+            "a          \n{b=\"#\"}[5m]"
+        );
+    }
 
     #[test]
     fn windows_match_direct_computation() {

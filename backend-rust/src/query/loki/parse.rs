@@ -258,6 +258,20 @@ pub fn logfmt(mut raw: &str) -> Result<Apply> {
     }))
 }
 
+/// Go's `strconv.ParseFloat`, which reads NaN only unsigned and refuses a number past the f64 range.
+pub(super) fn go_float(s: &str) -> Option<f64> {
+    let f = s.parse::<f64>().ok()?;
+    let word = s.trim_start_matches(['+', '-']);
+    let refused = if f.is_nan() {
+        word.len() != s.len()
+    } else {
+        f.is_infinite()
+            && !word.eq_ignore_ascii_case("inf")
+            && !word.eq_ignore_ascii_case("infinity")
+    };
+    (!refused).then_some(f)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Number,
@@ -268,7 +282,7 @@ impl Kind {
     fn number(self, raw: &str) -> Option<f64> {
         let s = raw.trim();
         match self {
-            Self::Number => s.parse().ok(),
+            Self::Number => go_float(s),
             Self::Bytes => {
                 let i = s.find(char::is_alphabetic).unwrap_or(s.len());
                 let x = s[..i].trim().parse::<f64>().ok()?;

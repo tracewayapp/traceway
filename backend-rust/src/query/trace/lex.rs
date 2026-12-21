@@ -330,7 +330,8 @@ fn parse_go_duration(s: &str) -> Option<i64> {
                 return None;
             }
         }
-        d += v;
+        // Go's time.ParseDuration adds in a uint64 that wraps, so two halves of 2^64 make 0.
+        d = d.wrapping_add(v);
         if d > LIMIT {
             return None;
         }

@@ -227,7 +227,7 @@ fn expression(query: &str) -> Result<Expr> {
             ),
         ));
     }
-    promql::expression(query).map_err(|e| err(400, &e))?;
+    promql::evaluable(query).map_err(|e| err(400, &e))?;
     parse_expr(query)
 }
 
@@ -273,7 +273,14 @@ pub fn api(app: &App, c: &Call, project: &str, log: bool, endpoint: &str) -> Res
 }
 
 fn format_query(query: &str) -> Result {
-    let expr = expression(query).map_err(|e| match e.0 {
+    let parsed = if query.len() > 16384 {
+        expression(query)
+    } else {
+        promql::expression(query)
+            .map_err(|e| err(400, &e))
+            .and_then(|_| parse_expr(query))
+    };
+    let expr = parsed.map_err(|e| match e.0 {
         400 => parameter("query", e.1),
         _ => e,
     })?;
@@ -889,10 +896,13 @@ fn parse_dashboard(query: &str, step: i64, range: i64) -> Result<Expr> {
         )));
     }
     let expanded = expand(query, step, range);
-    let expr = parse_expr(&expanded).map_err(|e| match VARIABLE.find(&expanded) {
-        Some(v) => variable_error(v.as_str()),
-        None => validation(&e.1),
-    })?;
+    let expr = promql::evaluable(&expanded)
+        .map_err(|e| err(400, &e))
+        .and_then(|_| parse_expr(&expanded))
+        .map_err(|e| match VARIABLE.find(&expanded) {
+            Some(v) => variable_error(v.as_str()),
+            None => validation(&e.1),
+        })?;
     if let Some(v) = variable_in(&expr, false) {
         return Err(variable_error(&v));
     }

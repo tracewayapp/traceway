@@ -1,6 +1,8 @@
 """Resolve the same Mach-O and Dart DWARF files as the Go fixture tests."""
 import re
+import struct
 import unittest
+import zlib
 from pathlib import Path
 from server import AT, PAGE, WINDOW, fresh, iso, logs
 
@@ -65,6 +67,65 @@ class Dwarf(unittest.TestCase):
                 self.upload(data, "app-arm64.symbols", 422, debug_id="abcd")
                 self.upload(data, "app-arm64.symbols")
                 self.check_stack(fixture)
+
+    def test_malformed_elf(self):
+        """debug/elf, debug/dwarf, compress/zlib and internal/zstd refusals of a Dart symbols file."""
+        self.start("flutter")
+        good = (FIXTURES/"dart/fixtures/dartaot-macos-arm64-dart3.10.1/app.debug.elf").read_bytes()
+        shoff = struct.unpack_from("<Q", good, 40)[0]
+        def put(data, off, fmt, value):
+            data = bytearray(data)
+            struct.pack_into(fmt, data, off, value)
+            return bytes(data)
+        def field(i, off, fmt, value, data=good):
+            return put(data, shoff + 64 * i + off, fmt, value)
+        def compressed(i, kind, body, size=None):
+            off, length = struct.unpack_from("<QQ", good, shoff + 64 * i + 24)
+            chdr = struct.pack("<IIQQ", kind, 0, length if size is None else size, 1)
+            data = field(i, 8, "<Q", 0x800, good + chdr + body)
+            data = field(i, 24, "<Q", len(good), data)
+            return field(i, 32, "<Q", len(chdr) + len(body), data)
+        info = struct.unpack_from("<Q", good, shoff + 64 * 14 + 24)[0]
+        abbrev = struct.unpack_from("<Q", good, shoff + 64 * 13 + 24)[0]
+        raw = lambda i: good[struct.unpack_from("<Q", good, shoff + 64 * i + 24)[0]:][:struct.unpack_from("<Q", good, shoff + 64 * i + 32)[0]]
+        elf, dwarf, syms = "not an ELF file: ", "reading DWARF: ", "reading symbols: "
+        for data, error in [
+            (good[:10], elf + "cannot read ELF identifier 'EOF' in record at byte 0x0"),
+            (good[:60], elf + "EOF"),
+            (put(good, 20, "<I", 0x40), elf + "mismatched ELF version 'EV_CURRENT+63' in record at byte 0x0"),
+            (put(good, 20, "<I", 0x101), None),
+            (put(good, 58, "<H", 10), elf + "invalid ELF shentsize '10' in record at byte 0x0"),
+            (put(good, 62, "<H", 40), elf + "invalid ELF shstrndx '40' in record at byte 0x0"),
+            (field(3, 0, "<I", 0xfffff), elf + f"bad section name index '1048575' in record at byte {shoff + 192:#x}"),
+            (field(10, 4, "<I", 1), elf + f"invalid ELF section name string table type 'SHT_PROGBITS' in record at byte {shoff + 640:#x}"),
+            (field(14, 32, "<Q", 2**63), elf + f"invalid section size '-9223372036854775808' in record at byte {shoff + 896:#x}"),
+            (put(good, info + 4, "<H", 0x909), dwarf + "decoding dwarf section info at offset 0x4: cannot determine byte order"),
+            (put(good, info + 4, "<H", 7), dwarf + "decoding dwarf section info at offset 0x6: unsupported DWARF version 7"),
+            (put(good, abbrev + 4, "B", 0x30), dwarf + "decoding dwarf section abbrev at offset 0x5: cannot determine class of unknown attribute form"),
+            (field(14, 32, "<Q", 3), dwarf + "decoding dwarf section info at offset 0x3: too short"),
+            (field(14, 4, "<I", 8), dwarf + "unexpected read from SHT_NOBITS section"),
+            (field(14, 8, "<Q", 0x802), dwarf + f"SHF_COMPRESSED applies only to non-allocable sections 'COMPRESS_ZSTD+80478' in record at byte {info:#x}"),
+            (compressed(14, 1, zlib.compress(raw(14))), None),
+            (compressed(14, 1, zlib.compress(raw(14))[:40]), dwarf + "unexpected EOF"),
+            (compressed(14, 1, b"\x78\x9c\xff\xff"), dwarf + "flate: corrupt input before offset 1"),
+            (compressed(14, 1, b"\x78\x9d"), dwarf + "zlib: invalid header"),
+            (compressed(14, 3, b""), dwarf + f"unknown compression type 'COMPRESS_ZSTD+1' in record at byte {len(good):#x}"),
+            (compressed(14, 2, b"\x00\x00\x00\x00"), dwarf + "zstd decompression error at 0: invalid magic number"),
+            (compressed(14, 2, b"\x28\xb5\x2f\xfd\x08"), dwarf + "zstd decompression error at 4: reserved bit set in frame header descriptor"),
+            (put(field(4, 4, "<I", 4, field(4, 44, "<I", 14)), 16, "<H", 1), dwarf + "length of relocation section is not a multiple of 24"),
+            (put(put(field(4, 4, "<I", 4, field(4, 44, "<I", 14)), 16, "<H", 1), 18, "<H", 0x1234), dwarf + "applyRelocations: not implemented"),
+            (field(12, 32, "<Q", 35207), syms + "length of symbol section is not a multiple of Sym64Size"),
+            (field(12, 40, "<I", 99), syms + "cannot load string table section: section has invalid string table link"),
+            (field(12, 4, "<I", 1), syms + "no symbol section"),
+        ]:
+            with self.subTest(error=error):
+                if error is None:
+                    self.upload(data, "app-arm64.symbols")
+                    continue
+                answer = self.c.call("POST", "symbols/upload", b"--test\r\nContent-Disposition: form-data; name=\"files\"; "
+                                     b"filename=\"app-arm64.symbols\"\r\n\r\n" + data + b"\r\n--test--\r\n", token=self.token,
+                                     status=422, headers={"Content-Type": "multipart/form-data; boundary=test"})
+                self.assertEqual(answer, {"error": "app-arm64.symbols is not a valid Dart symbols file: " + error})
 
     def test_flutter(self):
         self.start("flutter")

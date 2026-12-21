@@ -1,5 +1,7 @@
 use super::*;
 pub mod dwarf;
+mod dwarf_check;
+mod elf;
 mod form;
 mod jsstack;
 mod macho;

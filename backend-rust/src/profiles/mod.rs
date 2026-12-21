@@ -2,7 +2,7 @@ use super::*;
 use plan::field as text;
 use std::collections::{BTreeMap, BTreeSet};
 mod gunzip;
-pub use gunzip::read_all as gunzip;
+pub use gunzip::{read_all as gunzip, zlib};
 mod legacy;
 mod otlp;
 mod parse;

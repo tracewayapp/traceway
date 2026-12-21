@@ -237,6 +237,9 @@ impl Inflate<'_> {
             let (mut length, n) = match v {
                 0..=255 => {
                     self.out.push(v as u8);
+                    if self.out.len() > self.limit {
+                        return Ok(());
+                    }
                     continue;
                 }
                 256 => return Ok(()),
@@ -308,6 +311,9 @@ impl Inflate<'_> {
                     for _ in 0..n {
                         let c = self.byte()?;
                         self.out.push(c);
+                        if self.out.len() > self.limit {
+                            return Ok(());
+                        }
                     }
                 }
                 1 => self.block(&fixed, None, base)?,
@@ -424,6 +430,65 @@ fn members(input: &[u8], mut pos: usize, limit: usize) -> Result<Option<Vec<u8>>
             return Ok(Some(out));
         }
     }
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &c in data {
+        a = (a + u32::from(c)) % 65521;
+        b = (b + a) % 65521;
+    }
+    b << 16 | a
+}
+
+/// The first `want` bytes a compress/zlib reader yields from `input`, and the error it stops on
+/// before that many, if any.
+pub fn zlib(input: &[u8], want: u64) -> (Vec<u8>, Option<String>) {
+    let fail = |e: &str| (vec![], Some(e.to_string()));
+    let Some(head) = input.get(..2) else {
+        return fail("unexpected EOF");
+    };
+    if head[0] & 0x0f != 8 || head[0] >> 4 > 7 || u16::from_be_bytes([head[0], head[1]]) % 31 != 0 {
+        return fail("zlib: invalid header");
+    }
+    let mut pos = 2;
+    if head[1] & 0x20 != 0 {
+        let Some(sum) = input.get(2..6) else {
+            return fail("unexpected EOF");
+        };
+        if u32::from_be_bytes(sum.try_into().unwrap()) != 1 {
+            return fail("zlib: invalid dictionary");
+        }
+        pos = 6;
+    }
+    let limit = usize::try_from(want)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(1);
+    let mut inflate = Inflate {
+        limit,
+        input,
+        pos,
+        start: pos,
+        b: 0,
+        nb: 0,
+        out: vec![],
+    };
+    let result = inflate.stream(limit);
+    let (out, pos) = (inflate.out, inflate.pos);
+    if out.len() as u64 >= want {
+        return (out, None);
+    }
+    if let Err(e) = result {
+        return (out, Some(e.text()));
+    }
+    let error = match input.get(pos..pos + 4) {
+        None => Some("unexpected EOF".into()),
+        Some(sum) if u32::from_be_bytes(sum.try_into().unwrap()) != adler32(&out) => {
+            Some("zlib: invalid checksum".into())
+        }
+        _ => None,
+    };
+    (out, error)
 }
 
 #[cfg(test)]

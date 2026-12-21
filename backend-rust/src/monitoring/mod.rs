@@ -13,7 +13,7 @@ pub mod sql;
 pub use otel::{
     Ctx, Task, attr, blocking, capture, capture_ctx, capture_error, count, current, enabled, fatal,
     flush, log, log_fields, log_local, max, message, record_error, request_attr, scoped, span,
-    stop, task, within,
+    start_span, stop, task, within,
 };
 
 pub fn metric(name: &str, value: f64) {
@@ -742,6 +742,36 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
     if !tick.is_multiple_of(3) {
         return;
     }
+    let [received, accepted, dropped, saturated, failures] = volume();
+    metric("traceway.ingest.logs.received_30s", received as f64);
+    metric("traceway.ingest.logs.accepted_30s", accepted as f64);
+    metric("traceway.ingest.logs.dropped_30s", dropped as f64);
+    metric(
+        "traceway.ingest.logs.limiter_saturated_30s",
+        saturated as f64,
+    );
+    metric("traceway.ingest.failures_30s", failures as f64);
+    metric(
+        "traceway.ingest.in_flight",
+        IN_FLIGHT.load(Ordering::Relaxed) as f64,
+    );
+    if let Some((entries, bytes, parse_ms, counts)) = symbols::cache_stats() {
+        metric("traceway.sourcemap.entries", entries as f64);
+        metric("traceway.sourcemap.bytes", bytes as f64);
+        metric("traceway.sourcemap.parse_ms", parse_ms);
+        for (name, total) in [
+            "traceway.sourcemap.hits.delta",
+            "traceway.sourcemap.misses.delta",
+            "traceway.sourcemap.evictions.delta",
+            "traceway.sourcemap.load_failures.delta",
+            "traceway.sourcemap.not_found.delta",
+        ]
+        .into_iter()
+        .zip(counts)
+        {
+            emit_delta(b, name, total);
+        }
+    }
     emit_delta(
         b,
         "traceway.ingest.admission_rejected.delta",
@@ -816,8 +846,24 @@ fn report(app: &App, b: &mut Baselines, tick: u64) {
         && let Some(at) = last.get("at").and_then(Value::as_str)
         && b.slo_tick.as_deref() != Some(at)
     {
-        metric("traceway.slo.tick.duration_ms", number(&last["durationMs"]));
-        metric("traceway.slo.tick.slos", number(&last["slos"]));
+        for (name, key) in [
+            ("traceway.slo.tick.duration_ms", "durationMs"),
+            ("traceway.slo.tick.compute_ms", "computeMs"),
+            ("traceway.slo.tick.store_ms", "storeMs"),
+            ("traceway.slo.tick.snapshot_ms", "snapshotMs"),
+            ("traceway.slo.tick.slos", "slos"),
+            ("traceway.slo.tick.buckets", "buckets"),
+            ("traceway.slo.tick.full_snapshots", "fullSnapshots"),
+        ] {
+            metric(name, number(&last[key]))
+        }
+        if let Some(slowest) = last.get("slowest").and_then(Value::as_object) {
+            metric_tags(
+                "traceway.slo.tick.slowest_ms",
+                number(&slowest["durationMs"]),
+                &[("kind", slowest["kind"].as_str().unwrap_or_default())],
+            );
+        }
         b.slo_tick = Some(at.to_owned());
     }
     for (name, key) in [

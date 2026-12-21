@@ -211,6 +211,13 @@ fn healthchecks(
         .into_iter()
         .filter(|(trace, _)| !failing.contains(trace))
         .collect();
+    if !pending.is_empty() {
+        monitoring::count(
+            "traceway.ingest.healthchecks_dropped",
+            pending.len() as i64,
+            &[("signal", "traces")],
+        );
+    }
     while let Some(key) = pending.pop() {
         if retained.contains(&key) || !removed.insert(key.clone()) {
             continue;

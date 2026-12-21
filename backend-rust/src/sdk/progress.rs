@@ -49,11 +49,24 @@ impl Progress {
                             batch.insert(key);
                         }
                     }
-                    if batch.is_empty() {
-                        continue;
-                    }
-                    if let Err(e) = write(&app, &batch) {
-                        monitoring::capture_error("capture progress failed", &e.1);
+                    let written = monitoring::task("captureprogress.record", |t| {
+                        if batch.is_empty() {
+                            t.skip();
+                            return false;
+                        }
+                        write(&app, &batch)
+                            .map_err(|e| {
+                                monitoring::capture_error(
+                                    &format!(
+                                        "recording progress of {} capture stages",
+                                        batch.len()
+                                    ),
+                                    &e.1,
+                                )
+                            })
+                            .is_ok()
+                    });
+                    if !written {
                         continue;
                     }
                     if recent.len() + batch.len() > 65536 {

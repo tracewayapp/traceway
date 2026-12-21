@@ -985,7 +985,34 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     if method == "GET" && protocol.is_some() {
         unread = Some(body);
     } else {
-        call.body = match body::read(body, path, max, ingest).await {
+        let reading = monitoring::start_span("ingest.read_body").filter(|_| prefetch.is_some());
+        let started = Instant::now();
+        let read = body::read(body, path, max, ingest).await;
+        if let Some(span) = reading {
+            span.end();
+            if let Ok(bytes) = &read {
+                let network = started.elapsed().as_millis().to_string();
+                monitoring::request_attr("ingest.body.prefetched", "true");
+                monitoring::request_attr("ingest.body.wire_bytes", &bytes.len().to_string());
+                monitoring::request_attr("ingest.body.network_ms", &network);
+                monitoring::max(
+                    "traceway.ingest.body.network_ms",
+                    started.elapsed().as_millis() as f64,
+                    &[],
+                );
+            }
+        }
+        if ingest && let Err(e) = &read {
+            let reason = match e.0 {
+                413 => "body_too_large",
+                408 | 503 => "body_too_slow",
+                _ => "client_aborted",
+            };
+            monitoring::request_attr("ingest.rejection_reason", reason);
+            monitoring::request_attr("ingest.content_length", header("content-length"));
+            monitoring::count("traceway.ingest.body_rejected", 1, &[("reason", reason)]);
+        }
+        call.body = match read {
             Ok(bytes) => bytes,
             Err(e) => {
                 if call.audit {

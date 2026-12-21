@@ -742,6 +742,16 @@ pub fn finished(
     hold_or_deliver(parent.0.hold.as_ref(), span);
 }
 
+/// An INTERNAL child of the current span that is not made current: for work that awaits,
+/// whose thread can change. The caller ends it.
+pub fn start_span(name: &str) -> Option<Ctx> {
+    current().map(|parent| Ctx::new(parent.0.trace, Some(&parent), None, name, INTERNAL, now()))
+}
+impl Ctx {
+    pub fn set_str(&self, key: &str, value: &str) {
+        self.set(string(key, value))
+    }
+}
 /// An INTERNAL child of the current span (Go's traceway.StartSpan), current until dropped.
 pub struct SpanGuard(Option<(Ctx, Entered)>);
 pub fn span(name: &str) -> SpanGuard {

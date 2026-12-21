@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -15,34 +14,13 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql"
 	"github.com/prometheus/prometheus/promql/parser"
-	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
-	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
 
 // MetricSourcePromQL is the source type of a widget source that holds a PromQL
 // query instead of a metric name and aggregation.
 const MetricSourcePromQL = "promql"
-
-// loadMetricRegistry reads the registry within ctx's deadline: the read changes
-// nothing, so a query that timed out or was abandoned need not wait for the main
-// DB's connection.
-func loadMetricRegistry(ctx context.Context, projectId uuid.UUID) ([]*models.MetricRegistry, error) {
-	return db.ExecuteCancellableTransaction(ctx, func(tx *sql.Tx) ([]*models.MetricRegistry, error) {
-		return transactional.MetricRegistryRepository.FindByProject(tx, projectId)
-	})
-}
-
-func registryCounters(registry []*models.MetricRegistry) map[string]bool {
-	counters := make(map[string]bool)
-	for _, r := range registry {
-		if r.MetricType == models.MetricTypeCounter {
-			counters[r.Name] = true
-		}
-	}
-	return counters
-}
 
 // promSeriesKey names a series of a PromQL result in a widget's legend.
 func promSeriesKey(lset labels.Labels) string {
@@ -73,55 +51,11 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 		}
 	}
 
-	series := make(map[string][]models.TimeSeriesPoint)
-	seriesLabels := make(map[string]labels.Labels)
+	var series map[string][]models.TimeSeriesPoint
+	var seriesLabels map[string]labels.Labels
 	var problem string
 	err = promquery.Run(ctx, preq, func(res promquery.Result) error {
-		switch v := res.Value.(type) {
-		case promql.Matrix:
-			if req.WholeRange {
-				problem = rangeVectorProblem
-				return nil
-			}
-			for _, s := range v {
-				if len(s.Histograms) > 0 {
-					problem = histogramResultProblem
-					return nil
-				}
-				points := make([]models.TimeSeriesPoint, 0, len(s.Floats))
-				for _, p := range s.Floats {
-					if finite(p.F) {
-						points = append(points, models.TimeSeriesPoint{Timestamp: time.UnixMilli(p.T).UTC(), Value: p.F})
-					}
-				}
-				if len(points) == 0 {
-					continue
-				}
-				key := promSeriesKey(s.Metric)
-				series[key] = points
-				seriesLabels[key] = s.Metric.Copy()
-			}
-		case promql.Vector:
-			for _, s := range v {
-				if s.H != nil {
-					problem = histogramResultProblem
-					return nil
-				}
-				if !finite(s.F) {
-					continue
-				}
-				key := promSeriesKey(s.Metric)
-				series[key] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(s.T).UTC(), Value: s.F}}
-				seriesLabels[key] = s.Metric.Copy()
-			}
-		case promql.Scalar:
-			if !finite(v.V) {
-				return nil
-			}
-			series["__all__"] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(v.T).UTC(), Value: v.V}}
-		default:
-			problem = fmt.Sprintf("the query returns a %s; a widget needs a number per series", res.Value.Type())
-		}
+		series, seriesLabels, problem = widgetSeries(res.Value, req.WholeRange)
 		return nil
 	})
 	if err != nil {
@@ -144,6 +78,62 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 		return nil, false, http.StatusUnprocessableEntity, problem, nil
 	}
 
+	series, truncated := limitWidgetSeries(series, seriesLabels, req.hideQueryText)
+	return series, truncated, 0, "", nil
+}
+
+// widgetSeries turns the result of a widget's query into its series, keyed by
+// their labels, or reports why a widget cannot show it.
+func widgetSeries(value parser.Value, wholeRange bool) (map[string][]models.TimeSeriesPoint, map[string]labels.Labels, string) {
+	series := make(map[string][]models.TimeSeriesPoint)
+	seriesLabels := make(map[string]labels.Labels)
+	switch v := value.(type) {
+	case promql.Matrix:
+		if wholeRange {
+			return nil, nil, rangeVectorProblem
+		}
+		for _, s := range v {
+			if len(s.Histograms) > 0 {
+				return nil, nil, histogramResultProblem
+			}
+			points := make([]models.TimeSeriesPoint, 0, len(s.Floats))
+			for _, p := range s.Floats {
+				if finite(p.F) {
+					points = append(points, models.TimeSeriesPoint{Timestamp: time.UnixMilli(p.T).UTC(), Value: p.F})
+				}
+			}
+			if len(points) == 0 {
+				continue
+			}
+			key := promSeriesKey(s.Metric)
+			series[key] = points
+			seriesLabels[key] = s.Metric.Copy()
+		}
+	case promql.Vector:
+		for _, s := range v {
+			if s.H != nil {
+				return nil, nil, histogramResultProblem
+			}
+			if !finite(s.F) {
+				continue
+			}
+			key := promSeriesKey(s.Metric)
+			series[key] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(s.T).UTC(), Value: s.F}}
+			seriesLabels[key] = s.Metric.Copy()
+		}
+	case promql.Scalar:
+		if finite(v.V) {
+			series["__all__"] = []models.TimeSeriesPoint{{Timestamp: time.UnixMilli(v.T).UTC(), Value: v.V}}
+		}
+	default:
+		return nil, nil, fmt.Sprintf("the query returns a %s; a widget needs a number per series", value.Type())
+	}
+	return series, seriesLabels, ""
+}
+
+// limitWidgetSeries keeps the first metricQueryMaxGroups series, and for a viewer
+// who must not see the query, names them by the labels that tell them apart.
+func limitWidgetSeries(series map[string][]models.TimeSeriesPoint, seriesLabels map[string]labels.Labels, hideQueryText bool) (map[string][]models.TimeSeriesPoint, bool) {
 	truncated := false
 	if len(series) > metricQueryMaxGroups {
 		keys := make([]string, 0, len(series))
@@ -156,10 +146,10 @@ func queryPromQLSeries(ctx context.Context, projectId uuid.UUID, q MetricQueryIt
 		}
 		truncated = true
 	}
-	if req.hideQueryText {
+	if hideQueryText {
 		series = keyByVaryingLabels(series, seriesLabels)
 	}
-	return series, truncated, 0, "", nil
+	return series, truncated
 }
 
 func finite(f float64) bool {

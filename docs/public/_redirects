@@ -1,3 +1,17 @@
+/                              /client                       301
+/learn/collector-symbolicator  /symbolicator/opentelemetry   301
+/learn/symbolication-js        /symbolicator/javascript      301
+/learn/symbolicator-library    /symbolicator/library         301
+
+/client/otel-cloudflare        /client/otel/cloudflare       301
+/learn/endpoints               /learn/traces                 301
+/server/docker                 /server/all-in-one            301
+/getting-started/main-concepts /learn                        301
+/getting-started/go-client     /client/otel/go               301
+/go-client/gin/quickstart      /client/otel/go               301
+/go-client/gin/configuration   /client/otel/go               301
+/go-client/segments            /client/otel/traces           301
+
 # OTel-based backend guides moved under /client/otel when the backend docs were
 # consolidated onto one OpenTelemetry path. Keep these until the old URLs stop
 # showing up in referrers.

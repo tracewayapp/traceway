@@ -55,7 +55,7 @@ func (r *metricRegistryRepository) EnsureRegistered(tx *sql.Tx, projectId uuid.U
 	return nil
 }
 
-func (r *metricRegistryRepository) FindByProject(tx *sql.Tx, projectId uuid.UUID) ([]*models.MetricRegistry, error) {
+func (r *metricRegistryRepository) FindByProject(tx lit.Executor, projectId uuid.UUID) ([]*models.MetricRegistry, error) {
 	return lit.SelectNamed[models.MetricRegistry](
 		tx,
 		"SELECT id, project_id, name, metric_type, unit, description, created_at FROM metric_registry WHERE project_id = :project_id ORDER BY name ASC",

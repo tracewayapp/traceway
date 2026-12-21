@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { useRouter } from 'next/router'
+import Link from 'next/link'
 import { useSdk, SDK_OPTIONS } from './SdkContext'
 
 const SDK_QUICK_START = {
@@ -17,7 +17,6 @@ const SDK_QUICK_START = {
 }
 
 export default function SdkSelector() {
-  const router = useRouter()
   const { sdk, setSdk } = useSdk()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -80,20 +79,17 @@ export default function SdkSelector() {
           <ul className="sdk-selector-list">
             {filtered.map((option) => (
               <li key={option.value}>
-                <button
+                <Link
+                  href={SDK_QUICK_START[option.value]}
                   className={`sdk-selector-option ${option.value === sdk ? 'active' : ''}`}
                   onClick={() => {
                     setSdk(option.value)
                     setOpen(false)
                     setSearch('')
-                    const href = SDK_QUICK_START[option.value]
-                    if (href) {
-                      router.push(href)
-                    }
                   }}
                 >
                   {option.label}
-                </button>
+                </Link>
               </li>
             ))}
             {filtered.length === 0 && (

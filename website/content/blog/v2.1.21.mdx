@@ -1,0 +1,11 @@
+---
+title: "Backend v2.1.21"
+date: "2026-12-15"
+version: "2.1.21"
+---
+
+- TraceQL: dashboard widgets can now chart request counts, error rates and latency percentiles directly from stored spans.
+- Grafana dashboard import now supports Tempo panels with TraceQL metrics queries.
+- CLI and local MCP: update to 2.1.21 to import dashboards containing TraceQL widgets.
+- The full and minimal Docker images are now available for ARM64.
+- Fix: Pushover notifications rejected with HTTP 400 are no longer retried.

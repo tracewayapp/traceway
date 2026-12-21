@@ -1,0 +1,11 @@
+---
+title: "Backend v2.1.20"
+date: "2026-12-13"
+version: "2.1.20"
+---
+
+- LogQL: Grafana can query any project's logs as a Loki data source, and dashboard widgets take LogQL metric queries.
+- SLOs can be scored by a PromQL or LogQL query, and Grafana import keeps Loki panels as LogQL widgets.
+- Status pages can be created, edited and deleted from traceway-write and the write MCP server.
+- CLI and local MCP: update to 2.1.20 to import dashboards with LogQL widgets and to create PromQL or LogQL SLOs.
+- Fix: $__interval and $__range in PromQL widgets now keep millisecond precision instead of rounding to whole seconds.

@@ -1,0 +1,81 @@
+---
+title: "How the Grinch Stole Open Source Coffee"
+date: "2026-12-15"
+category: "engineering"
+cover: "/blog/how-the-grinch-stole-open-source-coffee/og.png"
+author: "dusan"
+image: "/blog/how-the-grinch-stole-open-source-coffee/og.png"
+description: "Or how I accidentally built a gift card farming platform."
+---
+
+For Christmas, I wanted to buy a coffee for the people who use Traceway, the open source observability platform I maintain.
+
+This was also a marketing experiment. We sell a hosted version, and I wanted to get the word out, hear honest feedback and collect a few testimonials for the website.
+
+The deal was simple. Tell me about your experience with Traceway and I'd send you a $5 gift card. One per person. We'd only publish your review with permission, and we'd disclose the gift card.
+
+You could tell me my software was terrible and still get a coffee.
+
+## Business was booming
+
+In the first seven days, we got **2 reviews**.
+
+Then my wife and I went out for ramen.
+
+**101 more reviews in 10 minutes.**
+
+![A Traceway chart showing review emails climbing from 2 to 103 in ten minutes while bowls of ramen level off at 2.](/blog/how-the-grinch-stole-open-source-coffee/lunch.png)
+
+*Recreated in Traceway. I don't usually monitor my lunch.*
+
+My phone was blowing up. For one beautiful moment, I thought we'd made the front page of Hacker News.
+
+I opened the reviews.
+
+Ah.
+
+The bots had found the gift cards.
+
+## The economics of a $5 coffee
+
+We had rate limits, email verification, duplicate checks and manual approval before any money changed hands.
+
+A reasonably sophisticated security model for buying someone a cappuccino, or so I thought.
+
+Except I'd defined a person as an email address.
+
+In unrelated news, email addresses are free.
+
+## The incident response
+
+I shut off submissions, restarted the backend and checked the endpoint.
+
+```http
+HTTP/1.1 410 Gone
+```
+
+Beautiful. Back to my ramen.
+
+**New review.**
+
+Hang on.
+
+**New review.**
+
+I'd closed the form, but every submission already had a confirmation link sitting in an inbox. Clicking it triggered the email to me.
+
+Those links were valid for 48 hours.
+
+I'd implemented a graceful shutdown for the scammers.
+
+## Christmas is back on
+
+After briefly considering a ban on all of Gmail, I disabled confirmations too. My phone finally went quiet.
+
+We're now invite-only. If you've used Traceway, [email me for an invite](mailto:dusan@tracewayapp.com).
+
+The gift cards are still $5. Negative feedback is still welcome. And I'm still buying.
+
+Merry Christmas, everyone. ❤️
+
+P.S. To whoever automated this, if you're running a distributed system at that scale, you might genuinely benefit from an observability platform.

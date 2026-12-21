@@ -54,6 +54,9 @@ func alertingTestBody(resource, action string) json.RawMessage {
 	if resource == "slos" && action == "series" {
 		return json.RawMessage(`{"fromDate":"2026-01-01T00:00:00Z","toDate":"2026-01-02T00:00:00Z"}`)
 	}
+	if resource == "status-pages" && action == "update" {
+		return json.RawMessage(`{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":"2026-01-01T00:00:00.123456Z"}`)
+	}
 	return json.RawMessage(map[string]string{
 		"monitors": `{"name":"Health","checkType":"http","intervalSeconds":60,"timeoutSeconds":5,"failureThreshold":2,"config":{"url":"https://example.com/health"}}`,
 		"channels": `{"name":"Ops","channelType":"email","config":{}}`,
@@ -61,7 +64,8 @@ func alertingTestBody(resource, action string) json.RawMessage {
 		"teams":    `{"name":"Ops"}`, "schedules": `{"teamId":1,"name":"Primary","timezone":"UTC","definition":{}}`,
 		"escalation-policies": `{"name":"Primary","definition":{}}`, "contact-methods": `{"methodType":"email","config":{}}`,
 		"notification-chains": `{"high":[],"low":[]}`, "notification-history": `{"pagination":{"page":1,"pageSize":20}}`,
-		"slos": `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"availability"},"targetPercent":99.9,"windowDays":30}`,
+		"slos":         `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"availability"},"targetPercent":99.9,"windowDays":30}`,
+		"status-pages": `{"name":"Acme status","slug":"acme-status","isPublic":true,"checkIds":[3],"description":"Availability","customDomain":""}`,
 	}[resource])
 }
 func TestAlertingConfigurationValidation(t *testing.T) {
@@ -86,6 +90,8 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 		{"notification-history", "list", `{"pagination":{"page":1,"pageSize":0}}`, false},
 		{"teams", "create", `{"name":"Ops","unknown":true}`, false},
 		{"slos", "create", `{"name":"INP","sliKind":"metric","sliConfig":{"metricName":"browser.web_vital.inp","aggregation":"distribution","operator":"lte","threshold":200},"targetPercent":90,"windowDays":30,"bucketMinutes":1}`, true},
+		{"slos", "preview", `{"sliKind":"metric","sliConfig":{"type":"promql","query":"sum(up)","operator":"gt","threshold":0},"bucketMinutes":5}`, true},
+		{"slos", "create", `{"name":"Errors","sliKind":"metric","sliConfig":{"type":"logql","query":"sum(count_over_time({service_name=\"api\"}[$__auto]))","operator":"lt","threshold":10},"bucketMinutes":5,"targetPercent":99,"windowDays":7}`, true},
 		{"slos", "create", `{"name":"INP","sliKind":"metric","sliConfig":{},"targetPercent":90,"windowDays":30}`, false},
 		{"slos", "create", `{"name":"Crash free","sliKind":"session","sliConfig":{},"targetPercent":100,"windowDays":30}`, false},
 		{"slos", "create", `{"name":"Crash free","sliKind":"session","sliConfig":{},"targetPercent":99.5,"windowDays":14}`, false},
@@ -98,6 +104,22 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 		{"slos", "create", `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"latency","latencyThresholdMs":300},"targetPercent":99,"windowDays":7}`, true},
 		{"slos", "create", `{"name":"Checkout","sliKind":"endpoint","sliConfig":{"endpoint":"POST /api/checkout","good":"availability","tags":{"env":"prod"}},"targetPercent":99,"windowDays":7}`, false},
 		{"slos", "preview", `{"sliKind":"metric","sliConfig":{"metricName":"queue.depth","aggregation":"max","operator":"lt","threshold":100,"tag":{"queue":"mail"}},"bucketMinutes":5}`, false},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3]}`, true},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":"2026-01-01T00:00:00Z"}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3]}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":"invalid"}`, false},
+		{"status-pages", "update", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"expectedUpdatedAt":null}`, false},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":true,"description":"Availability","customDomain":"status.acme.com"}`, true},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":false,"customDomain":""}`, true},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status"}`, false},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[]}`, false},
+		{"status-pages", "create", `{"name":"Acme status","slug":"acme-status","checkIds":[0]}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":["3"]}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":[3.5]}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":3}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":[3],"isPublic":"true"}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"","checkIds":[3]}`, false},
+		{"status-pages", "update", `{"expectedUpdatedAt":"2026-01-01T00:00:00Z","name":"Acme status","slug":"acme-status","checkIds":[3],"logoKey":"x"}`, false},
 	} {
 		req := AlertingRequest{ProjectID: "project", OrganizationID: "1", ID: 1, Body: json.RawMessage(tc.body)}
 		if err := ValidateAlertingRequest(tc.resource, tc.action, req); (err == nil) != tc.valid {
@@ -111,5 +133,16 @@ func TestAlertingConfigurationValidation(t *testing.T) {
 	}
 	if err := ValidateAlertingRequest("anything", "delete", AlertingRequest{ProjectID: "p"}); err == nil {
 		t.Error("unallowlisted operation accepted")
+	}
+	// A page shows at most 50 monitors; the server would answer 422 for more.
+	tooMany := `{"name":"Acme status","slug":"acme-status","checkIds":[` + strings.Repeat("1,", 50) + `1]}`
+	if err := ValidateAlertingRequest("status-pages", "create", AlertingRequest{ProjectID: "p", OrganizationID: "1", Body: json.RawMessage(tooMany)}); err == nil || err.Error() != "checkIds must be an array of 1 to 50 monitor IDs" {
+		t.Errorf("expected checkIds limit error for 51 IDs, got %v", err)
+	}
+	if err := ValidateAlertingRequest("status-pages", "list", AlertingRequest{ProjectID: "p", OrganizationID: "1"}); err != nil {
+		t.Errorf("status-pages list rejected: %v", err)
+	}
+	if err := ValidateAlertingRequest("status-pages", "create", AlertingRequest{ProjectID: "p", OrganizationID: "1", Body: json.RawMessage(`{"name":"Acme status","slug":"acme-status","checkIds":[]}`)}); err == nil {
+		t.Error("empty checkIds accepted")
 	}
 }

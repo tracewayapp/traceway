@@ -5,17 +5,33 @@ description: "Connect a coding agent to Traceway over MCP to investigate product
 # Connect an AI Agent
 
 import { Tabs } from "nextra/components";
+import { ConnectAgent } from "../../components/ConnectAgent";
 
-Connect your coding agent to Traceway and it can look into production for you: find what is failing, read the stack trace and the logs around it, see which endpoint got slow and when, and check who is on call. It can also instrument a new repository for you. It works with Claude Code, Cursor, Codex and every other client that speaks [MCP](https://modelcontextprotocol.io).
+Ask your coding agent to investigate an error, explain a slow request, or check who is on call. Pick your tool to connect it:
 
-Every Traceway instance serves an MCP server at `/mcp`, so there is nothing to install. The connection gives your agent read tools, a guide to the product, and the [Traceway skills](#the-skills). It is read only. To let an agent change things, see [Agent Write Access](/learn/agent-write-access).
+<ConnectAgent />
 
-| | What you do | How often |
-|---|---|---|
-| **1** | [Add the server](#step-1-add-the-server-to-your-mcp-client) to your MCP client | Once per client |
-| **2** | [Approve the connection](#step-2-approve-the-connection) in a browser, on any device | Once per client |
+## Set up from the dashboard
 
-After that you ask your agent in plain language. The [example prompts](#example-prompts) show what to type.
+Open a project in Traceway and select **Connection** in the sidebar. Click **Connect agent** in the box at the top. The same box appears on the dashboard while a project has no data yet, and when you set up your first projects. Once an agent is connected, the box names it and offers **Connect another tool**.
+
+<picture className="agent-connection-shot" data-theme="light">
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" />
+  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." />
+</picture>
+<picture className="agent-connection-shot" data-theme="dark">
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" />
+  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." />
+</picture>
+
+Pick your coding tool in the dialog. Your agent gets read-only access across all your organizations. You don’t need to share a password or project token.
+
+1. Add Traceway using the command, install button or server URL shown for your tool. If you prefer to have your agent do the setup, select **Use a prompt instead** where available, then copy and send the prompt to your agent.
+2. Follow the sign-in instructions for your tool. In Claude Code, type `/mcp`, select the Traceway server and choose **Authenticate**. Check the account, organizations and requested access in your browser before clicking **Approve**.
+
+The dialog shows the connected tool automatically. Ask your agent **Which Traceway projects can you see?**
+
+For the CLI, write access or a self-hosted instance behind a proxy, follow the steps below and see [Agent Write Access](/learn/agent-write-access).
 
 ## Step 1: Add the server to your MCP client
 

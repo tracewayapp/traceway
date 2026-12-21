@@ -116,6 +116,19 @@ describe('slo-math', () => {
 			})
 		).toBe('avg(cpu) < 90 · 5m slices');
 		expect(
+			sliSummary({
+				sliKind: 'metric',
+				bucketMinutes: 5,
+				sliConfig: {
+					type: 'promql',
+					query: 'sum(up)',
+					operator: 'gte',
+					threshold: 2,
+					missingIsBad: true
+				}
+			})
+		).toBe('PromQL · sum(up) ≥ 2 · 5m slices');
+		expect(
 			sliSummary({ sliKind: 'monitor', bucketMinutes: 1, sliConfig: { checkIds: [1, 2] } })
 		).toBe('2 monitors');
 	});

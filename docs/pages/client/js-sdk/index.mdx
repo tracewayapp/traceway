@@ -8,19 +8,19 @@ import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 <SetupSkillBanner note="It adds the Traceway browser SDK and the source map upload to your release build, and checks that data arrives." />
 
-This reference covers version 2.1.0 of the browser SDK and its framework wrappers. The SDK is built on OpenTelemetry and takes [remote collection settings](/learn/remote-config). Upgrading from 2.0 or 1.x? See [Upgrading](/client/js-sdk/migration).
+This reference covers version 2.2.0 of the browser SDK and its framework wrappers. The SDK is built on OpenTelemetry and takes [remote collection settings](/learn/remote-config). See [Upgrading](/client/js-sdk/migration) for changes since 2.1 and migration steps for older apps.
 
 The Traceway JavaScript SDK is the browser side of [Real User Monitoring](/learn/rum). It captures exceptions and messages, measures web vitals, route changes and requests as [performance metrics](/learn/client-metrics), reports sessions, and keeps breadcrumbs and session replay on the device until an error, a trigger or a capture asks for them.
 
 ## Packages
 
-| Package                 | Description                                             |
-| ----------------------- | ------------------------------------------------------- |
-| `@tracewayapp/frontend` | Core browser SDK (framework-agnostic)                   |
-| `@tracewayapp/react`    | React bindings with Provider, Error Boundary, and hooks |
-| `@tracewayapp/vue`      | Vue 3 plugin and composables                            |
-| `@tracewayapp/svelte`   | Svelte context-based integration                        |
-| `@tracewayapp/jquery`   | jQuery integration with automatic AJAX error capture    |
+| Package | Guide |
+| --- | --- |
+| `@tracewayapp/frontend` | [Initialize the browser SDK](/client/js-sdk/initialization) |
+| `@tracewayapp/react` | [Set up React](/client/react), [catch rendering errors](/client/react/error-boundary) and [use hooks](/client/react/hooks) |
+| `@tracewayapp/vue` | [Install the Vue 3 plugin](/client/vue) and [use composables](/client/vue/composables) |
+| `@tracewayapp/svelte` | [Set up Svelte](/client/svelte) and [share context with child components](/client/svelte/context) |
+| `@tracewayapp/jquery` | [Capture jQuery errors and AJAX requests](/client/jquery) |
 
 ## Installation
 

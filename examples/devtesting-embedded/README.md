@@ -10,8 +10,10 @@ go run .
 
 Then:
 - App: http://localhost:8080/cdn (no build step) or http://localhost:8080 (requires `cd frontend && npm install && npm run build` first)
-- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
+- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `HOPSCOTCH_API_KEY` or `OPENROUTER_API_KEY` in `.env`)
 - Dashboard: http://localhost:8082 — login `admin@localhost.com` / `admin`
+
+The demo listens on all network interfaces and does not authenticate chat callers. Run it only on a trusted network or behind an access boundary; anyone who can reach it can use the configured provider key.
 
 ## Ports and storage
 
@@ -76,16 +78,30 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # NODECODE_API_KEY=sk-nc-...
 # NODECODE_MODEL=nodecode-cyber-v1
 
+# Atlara, local-first OpenAI-compatible API (https://cloud.atlara.ai/docs)
+# ATLARA_API_KEY=...
+# ATLARA_MODEL=DeepSeek-V4.1-Flash
+
+# Atlas Cloud (https://www.atlascloud.ai)
+# ATLASCLOUD_API_KEY=...
+# ATLASCLOUD_MODEL=deepseek-ai/deepseek-v4-flash
+
+# Hopscotch (https://docs.hopscotchlabs.ai/integrations/overview), model IDs use provider/model
+# HOPSCOTCH_API_KEY=...
+# HOPSCOTCH_MODEL=z-ai/glm-5.3
+
 # OpenRouter (https://openrouter.ai)
 # OPENROUTER_API_KEY=sk-or-...
 # OPENROUTER_MODEL=anthropic/claude-sonnet-5
 ```
 
-Set one provider API key. If multiple keys are set, the example checks them in this order: `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `UBERLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, then `OPENROUTER_API_KEY`.
+Set one provider API key. If you set more than one, the app uses the first provider in the list above with a key.
+The model settings show each provider's default. To override it, set the matching `_MODEL` variable.
+Restart the app after editing `.env` and check the model at the top of `/chat` before sending a message.
 
 How it maps to Traceway:
 
-- Every LLM call emits a `gen_ai.*` span into the `Backend API` project, with real token counts and cost from the gateway's usage accounting.
+- Every LLM call emits a `gen_ai.*` span into the `Backend API` project, with token counts and cost when the gateway includes them in the response.
 - The chat session id becomes `gen_ai.conversation.id`, so each browser conversation shows up on the Conversations tab. The persona picker sets `user.id` for the Users tab.
 - The main **Support Chat Agent** has fake tools (`get_weather`, `lookup_order`, `get_server_time`) plus two delegation tools that run sub-agents in the same conversation: **Research Sub-Agent** (with `search_knowledge_base`) and **Math Sub-Agent** (with a real `calculate` evaluator). Each agent is a separate trace name on the AI Traces tab.
 - Tool executions run in plain child spans (no `gen_ai.*` attributes) so they appear in the trace waterfall without inflating conversation turn counts; the tool calls themselves are parsed from the completion payloads.

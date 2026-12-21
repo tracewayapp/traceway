@@ -44,7 +44,7 @@ func ExpandVariables(query string, interval, rng time.Duration) string {
 }
 
 func promDuration(d time.Duration) string {
-	return model.Duration(max(d.Round(time.Second), time.Second)).String()
+	return model.Duration(max(d.Truncate(time.Millisecond), time.Millisecond)).String()
 }
 
 var variableRe = regexp.MustCompile(`\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*`)

@@ -268,12 +268,12 @@ func (c *prometheusAPIController) run(ctx *gin.Context, req promquery.Request) {
 		return
 	}
 	defer cancel()
-	registry, err := loadMetricRegistry(qctx, req.ProjectId)
+	registry, err := promquery.LoadRegistry(qctx, req.ProjectId)
 	if err != nil {
 		registryFailed(ctx, qctx, err)
 		return
 	}
-	req.Counters = registryCounters(registry)
+	req.Counters = promquery.Counters(registry)
 
 	spanCtx, span := traceway.StartSpan(qctx, "promql query")
 	err = promquery.Run(spanCtx, req, func(res promquery.Result) error {
@@ -468,7 +468,7 @@ func (c *prometheusAPIController) Metadata(ctx *gin.Context) {
 	}
 	rctx, cancel := context.WithTimeout(ctx.Request.Context(), promquery.QueryTimeout)
 	defer cancel()
-	registry, err := loadMetricRegistry(rctx, projectId)
+	registry, err := promquery.LoadRegistry(rctx, projectId)
 	if err != nil {
 		registryFailed(ctx, rctx, err)
 		return

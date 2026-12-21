@@ -8,7 +8,8 @@ const GIVING_API = (
 
 export const GIVING_ENDS = "January 7, 2027";
 
-export const TESTIMONIAL_MIN = 40;
+export const TESTIMONIAL_MIN = 80;
+export const TESTIMONIAL_MIN_SENTENCES = 3;
 export const TESTIMONIAL_MAX = 2000;
 export const NAME_MAX = 100;
 export const ROLE_MAX = 120;
@@ -17,7 +18,8 @@ const GENERIC_ERROR =
   "Something went wrong on our side. Try again in a minute.";
 
 export type GivingResponse<T> =
-  { ok: true; data: T } | { ok: false; status: number; error: string };
+  | { ok: true; data: T }
+  | { ok: false; status: number; error: string };
 
 export async function postGiving<T = unknown>(
   path: string,
@@ -59,45 +61,20 @@ export async function postGiving<T = unknown>(
   };
 }
 
-// The dashboard card and the review email link here with the person's name and
-// email in the fragment (#name=...&email=...), so the form starts filled in.
-// The fragment never reaches a server, a log or a Referer header, and it is
-// removed from the address as soon as it is read.
-type Prefill = { name: string; email: string };
-
-function takePrefill(): Prefill {
-  if (typeof window === "undefined" || !window.location.hash) {
-    return { name: "", email: "" };
+// Match the Cloud validator. A period inside a URL or a number is not a
+// boundary, and a run of punctuation only ends one sentence.
+export function sentenceCount(text: string): number {
+  let count = 0;
+  let hasWords = false;
+  for (const match of text.matchAll(
+    /[\p{L}\p{N}]|[。！？]|[.!?](?=["'”’)}\]]*(?:\s|$))/gu,
+  )) {
+    if (/[\p{L}\p{N}]/u.test(match[0])) {
+      hasWords = true;
+    } else if (hasWords) {
+      count++;
+      hasWords = false;
+    }
   }
-  const params = new URLSearchParams(window.location.hash.slice(1));
-  const name = (params.get("name") ?? "").trim().slice(0, NAME_MAX);
-  const raw = (params.get("email") ?? "").trim();
-  const email =
-    raw.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) ? raw : "";
-  if (params.has("name") || params.has("email")) {
-    window.history.replaceState(
-      null,
-      "",
-      window.location.pathname + window.location.search,
-    );
-  }
-  return { name, email };
-}
-
-// Read once, then kept, so React sees the same object on every render. On the
-// server (static export) there is nothing to read.
-let prefill: Prefill | null = null;
-const NO_PREFILL: Prefill = { name: "", email: "" };
-
-export function prefillSnapshot(): Prefill {
-  prefill ??= takePrefill();
-  return prefill;
-}
-
-export function serverPrefill(): Prefill {
-  return NO_PREFILL;
-}
-
-export function subscribePrefill(): () => void {
-  return () => {};
+  return count;
 }

@@ -87,9 +87,10 @@ type queryable struct {
 	store     Store
 	projectId uuid.UUID
 	// step is the resolution of the samples read (a shared.SeriesStep*).
-	step     int
-	counters map[string]bool
-	refs     names
+	step                    int
+	counters                map[string]bool
+	requireDistinctCounters bool
+	refs                    names
 }
 
 func (q *queryable) Querier(mint, maxt int64) (storage.Querier, error) {
@@ -321,7 +322,7 @@ func (q *querier) selectSeries(ctx context.Context, from, to time.Time, step int
 		}
 		return set, nil
 	}
-	if set.series, err = mergeDuplicateSeries(ctx, set.series, pick); err != nil {
+	if set.series, err = mergeDuplicateSeries(ctx, set.series, pick, q.requireDistinctCounters); err != nil {
 		return nil, err
 	}
 	if len(set.series) > maxSeriesPerSelector {
@@ -533,7 +534,7 @@ func (q *querier) buildHistograms(ctx context.Context, all []*series) error {
 // interleaved, and two samples at one time are combined the way the read picked
 // its rollup value. Each takes time in the number of samples, not in samples
 // times series, so that a thousand series joined into one stay cheap.
-func mergeDuplicateSeries(ctx context.Context, all []*series, pick shared.SeriesPick) ([]*series, error) {
+func mergeDuplicateSeries(ctx context.Context, all []*series, pick shared.SeriesPick, requireDistinctCounters bool) ([]*series, error) {
 	byKey := make(map[string][]*series, len(all))
 	order := make([]string, 0, len(all))
 	for _, s := range all {
@@ -567,6 +568,9 @@ func mergeDuplicateSeries(ctx context.Context, all []*series, pick shared.Series
 			}
 			out = append(out, &series{lset: group[0].lset, histogram: true, stored: stored})
 		case group[0].counter:
+			if requireDistinctCounters {
+				return nil, errors.New("multiple counters map to the same PromQL labels; use distinct, nonempty labels for each counter")
+			}
 			out = append(out, &series{lset: group[0].lset, floats: sumCounters(group), counter: true})
 		default:
 			out = append(out, &series{lset: group[0].lset, floats: interleaveGauges(group, pick)})

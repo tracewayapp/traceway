@@ -124,14 +124,21 @@ func metricBuckets(ctx context.Context, slo *models.SLO, cfg *models.MetricSLICo
 	if cfg.Aggregation == models.SLOAggregationDistribution {
 		return distributionBuckets(ctx, slo, cfg, from, to, bucketMinutes)
 	}
-	series, err := telemetry.MetricPointRepository.QueryTimeSeries(ctx, slo.ProjectId, cfg.MetricName, from, to, bucketMinutes, cfg.Aggregation, cfg.Tags, "", 1)
-	if err != nil {
-		return nil, err
-	}
 	values := map[int64]float64{}
-	for _, points := range series {
-		for _, point := range points {
-			values[point.Timestamp.Unix()] = point.Value
+	if cfg.Type != "" {
+		if err := querySlices(ctx, slo, cfg, from, to, values); err != nil {
+			return nil, err
+		}
+	} else {
+		series, err := telemetry.MetricPointRepository.QueryTimeSeries(ctx, slo.ProjectId, cfg.MetricName, from, to, bucketMinutes, cfg.Aggregation, cfg.Tags, "", 1)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, points := range series {
+			for _, point := range points {
+				values[point.Timestamp.Unix()] = point.Value
+			}
 		}
 	}
 	bucket := time.Duration(bucketMinutes) * time.Minute

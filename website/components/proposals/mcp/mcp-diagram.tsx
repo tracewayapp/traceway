@@ -14,7 +14,7 @@ const SIGNALS = [
   { name: "Traces", tool: "get_trace", href: "/product/traces" },
   { name: "Endpoints", tool: "list_endpoints", href: "/product/observability" },
   { name: "Metrics", tool: "query_metrics", href: "/product/metrics" },
-  { name: "Sessions", tool: "get_session", href: "/product/session-replay" },
+  { name: "Sessions", tool: "get_session", href: "/product/rum#replay" },
   { name: "Monitors", tool: "list_checks", href: "/product/monitors" },
   { name: "On-call", tool: "get_oncall_now", href: "/product/on-call" },
   { name: "SLOs", tool: "list_slos", href: "/product/slos" },

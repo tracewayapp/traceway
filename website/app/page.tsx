@@ -78,13 +78,17 @@ export default function Home() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(STRUCTURED_DATA).replace(/</g, "\\u003c") }}
       />
 
-      <HomeHero />
+      {/* Identical gradient stops keep Chromium painting every tile the same way.
+          Solid-color tiles can appear darker on color-managed displays. */}
+      <div className="bg-ink-0 bg-linear-to-b from-ink-0 to-ink-0">
+        <HomeHero />
 
-      <section className="overflow-x-clip pt-8 pb-24 md:pb-28" aria-label="Product screens">
-        <div className="wrap">
-          <ProductCarousel />
-        </div>
-      </section>
+        <section className="overflow-x-clip pt-8 pb-24 md:pb-28" aria-label="Product screens">
+          <div className="wrap">
+            <ProductCarousel />
+          </div>
+        </section>
+      </div>
 
       <div className="band-light">
         <div className="relative">

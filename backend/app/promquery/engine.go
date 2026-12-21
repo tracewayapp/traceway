@@ -109,6 +109,9 @@ type Request struct {
 	TagFilters map[string]string
 	// Counters names the metrics registered as monotonic counters.
 	Counters map[string]bool
+	// RequireDistinctCounters prevents a read-relative merged counter from
+	// influencing a value persisted across overlapping query windows.
+	RequireDistinctCounters bool
 	// LookbackDelta, when set, replaces the five minutes an instant selector looks
 	// back for a sample; a read of coarse rollups still looks back two of them.
 	LookbackDelta time.Duration
@@ -155,7 +158,7 @@ func Run(ctx context.Context, req Request, consume func(Result) error) error {
 		baseLookback = req.LookbackDelta
 	}
 	step, lookback, notes := readPlan(store, expr, req.Start, req.End, req.Step, baseLookback)
-	q := &queryable{store: store, projectId: req.ProjectId, step: step, counters: req.Counters, refs: referencedNames(expr)}
+	q := &queryable{store: store, projectId: req.ProjectId, step: step, counters: req.Counters, requireDistinctCounters: req.RequireDistinctCounters, refs: referencedNames(expr)}
 	opts := promql.NewPrometheusQueryOpts(false, lookback, nil)
 
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)

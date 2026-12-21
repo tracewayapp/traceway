@@ -50,7 +50,7 @@ func InitRequireProjectAccess() {
 }
 
 // extractProjectId reads a :projectId path parameter, else ?projectId=. A
-// Prometheus client appends its API paths to a base URL and cannot add a query,
+// Prometheus or Loki client appends its API paths to a base URL and cannot add a query,
 // and a path that names a project must not serve another one.
 func extractProjectId(c *gin.Context) uuid.UUID {
 	projectIdStr := c.Param("projectId")

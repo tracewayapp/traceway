@@ -88,6 +88,7 @@ What the deployment needs:
 - `STORAGE_TYPE=s3`. With local storage, a source map uploaded through one instance exists only on that instance's disk. See [Blob Storage](/server/storage).
 - `TRUSTED_PROXIES` lists the load balancer. Otherwise every instance sees the balancer's address as the client and all visitors share one rate-limit bucket.
 - Migrations run at startup. Roll instances out one at a time so a single instance applies them before the others start.
+- Any backend can run an HTTP monitor. If the rollout crosses versions that handle the `Host` header differently, [pause affected monitors](/learn/monitors#configuration) before starting.
 
 Two caches stay per instance: the source map artifact cache and the symbolicator's negative cache, which retries a failed artifact within at most 15 minutes on the instances that did not receive the upload. See [Symbolicator performance](/symbolicator/performance).
 

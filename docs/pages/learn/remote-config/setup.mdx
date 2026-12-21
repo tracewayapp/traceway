@@ -9,7 +9,7 @@ import { Callout, Steps } from "nextra/components";
 This page takes a browser app from install to its first rule, trigger and capture. How the pieces fit together is on [Remote SDK Config](/learn/remote-config); every field of the settings document is in the [settings reference](/learn/remote-config/reference).
 
 <Callout type="info">
-  You need `@tracewayapp/frontend` 2.0 or later, or the React, Vue, Svelte or jQuery wrapper of the same version, and a React, Vue, Svelte or jQuery project in Traceway. The examples use the start call of 2.1.0, `init({ token })`. The **Data Collection** page is also shown for Flutter, Android and iOS projects; those apps take the same rules from the 2.x SDKs, set up as in the [Flutter](/client/flutter#remote-config), [Android](/client/android#remote-config) and [iOS](/client/ios#remote-config) guides. For replay alone, each platform has a **Configure Session Capture** tutorial, for example [JavaScript](/client/js-sdk/session-capture) and [Android](/client/android/session-capture).
+  You need `@tracewayapp/frontend` 2.0 or later, or the React, Vue, Svelte or jQuery wrapper of the same version, and a React, Vue, Svelte or jQuery project in Traceway. The examples use `init({ token })`, available since 2.1.0. The **Data Collection** page is also shown for Flutter, Android and iOS projects; those apps take the same rules from the 2.x SDKs, set up as in the [Flutter](/client/flutter#remote-config), [Android](/client/android#remote-config) and [iOS](/client/ios#remote-config) guides. For replay alone, each platform has a **Configure Session Capture** tutorial, for example [JavaScript](/client/js-sdk/session-capture) and [Android](/client/android/session-capture).
 </Callout>
 
 <Steps>
@@ -242,6 +242,6 @@ In the browser, `Traceway.getInstanceId()` returns the device id to capture or p
 
 ## Check a session’s SDK version
 
-Open a session and read the **SDK** row of its overview, separate from **App version**: the platform and the exact SDK package version that V2 session logs report, such as `JavaScript 2.1.0`, `Flutter 2.1.0`, `Android 2.1.0` or `iOS 2.1.0`. Browser sessions received through legacy ingestion read `JavaScript v1 · legacy ingestion`. Historical sessions without version metadata read **Not reported**; missing metadata does not prove that a session used v1.
+Open a session and read the **SDK** row of its overview, separate from **App version**: the platform and the exact SDK package version that V2 session logs report, such as `JavaScript 2.2.0`, `Flutter 2.1.0`, `Android 2.1.0` or `iOS 2.1.0`. Browser sessions received through legacy ingestion read `JavaScript v1 · legacy ingestion`. Historical sessions without version metadata read **Not reported**; missing metadata does not prove that a session used v1.
 
 OpAMP rules and targeted captures require the JavaScript SDK v2, the Flutter, Android or iOS SDK 2.x, or the React Native SDK 2.1 or later. V1 clients continue ingesting normally but do not apply remote settings.

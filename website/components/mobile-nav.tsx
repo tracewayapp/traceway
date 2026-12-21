@@ -23,7 +23,7 @@ const SECONDARY: (NavItem & { external?: boolean })[] = [
   { title: "Blog", href: "/blog" },
   { title: "Releases", href: "/releases" },
   { title: "AI SRE Bench", href: "/benchmarks" },
-  { title: "Docs", href: "https://docs.tracewayapp.com", external: true },
+  { title: "Docs", href: "https://docs.tracewayapp.com/client", external: true },
   { title: "GitHub", href: GITHUB_URL, external: true },
   { title: "Discord", href: DISCORD_URL, external: true },
 ];

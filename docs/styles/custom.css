@@ -92,6 +92,19 @@ html[class~="dark"] {
   --code-punctuation: #9a9aa3;
 }
 
+.agent-connection-shot {
+  display: block;
+  margin-top: 1rem;
+  overflow: hidden;
+  border: 1px solid var(--hair);
+  border-radius: 0.5rem;
+}
+
+html.dark .agent-connection-shot[data-theme="light"],
+html:not(.dark) .agent-connection-shot[data-theme="dark"] {
+  display: none;
+}
+
 /* Nextra sets its shiki variables on :root and .dark (and again under
    @supports for lab colors); html:root and html.dark outrank both. */
 html:root,
@@ -347,6 +360,7 @@ html:root .nextra-nav-container-blur.nextra-nav-container-blur {
 }
 
 @media (scripting: enabled) {
+  .nextra-sidebar-container li:has(> :is(a, button) > [data-sdk-hidden]),
   .nextra-sidebar-container li:has(> :is(a, button) > .learn-page-title[data-collapsed]) {
     display: none;
   }
@@ -851,6 +865,7 @@ li:has(> .sdk-selector) > span:first-child {
 }
 
 .sdk-selector-option {
+  text-decoration: none;
   display: block;
   width: 100%;
   padding: 6px 8px;
@@ -1250,6 +1265,7 @@ li:has(> .sdk-selector) > span:first-child {
 }
 
 .framework-picker-card {
+  text-decoration: none;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1695,5 +1711,248 @@ html[class~="dark"] .nextra-banner-container {
   }
   .giving-strip-arrow {
     display: inline;
+  }
+}
+
+/* =========================================================================
+   Connect your coding agent (top of /learn/ai-agents and /learn/mcp), the
+   docs twin of the dashboard's connect dialog
+   ========================================================================= */
+
+.connect-agent {
+  container-type: inline-size;
+  margin-top: 24px;
+  padding: 18px 20px;
+  border: 1px solid var(--hair-2);
+  border-radius: 12px;
+  background: var(--ink-1);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--fg-1);
+}
+
+.connect-agent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.connect-agent-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg-0);
+}
+
+.connect-agent-tool select {
+  padding-block: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.connect-agent-where {
+  display: inline-flex;
+  margin-left: auto;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.connect-agent .connect-agent-where button {
+  padding: 4px 10px;
+  font-size: 12.5px;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.connect-agent .connect-agent-where button[aria-pressed="true"] {
+  color: #fff;
+  background: var(--a1);
+}
+
+.connect-agent-address {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+
+.connect-agent-address input {
+  width: 100%;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--fg-0);
+  background: var(--ink-0);
+  border: 1px solid var(--hair-2);
+  border-radius: 7px;
+}
+
+.connect-agent-address input[aria-invalid="true"] {
+  border-color: #e5484d;
+}
+
+.connect-agent-access {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+
+.connect-agent-access svg {
+  flex: none;
+}
+
+.connect-agent-steps {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connect-agent-num {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #fff;
+  background: var(--a1);
+  border-radius: 999px;
+}
+
+.connect-agent-step-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 500;
+  color: var(--fg-0);
+}
+
+.connect-agent-copy {
+  display: grid;
+  gap: 8px;
+}
+
+.connect-agent-copy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.connect-agent .connect-agent-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #fff !important;
+  text-decoration: none !important;
+  background: var(--a1);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.connect-agent .connect-agent-btn:hover {
+  filter: brightness(1.1);
+}
+
+.connect-agent .connect-agent-btn--lg {
+  padding: 8px 14px;
+  font-size: 14px;
+}
+
+.connect-agent .connect-agent-value {
+  display: block;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--fg-0);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: var(--ink-0);
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+}
+
+.connect-agent-word {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.connect-agent-note {
+  margin: 8px 0 0;
+}
+
+.connect-agent-step-2 {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.connect-agent-step-2 p {
+  margin: 0;
+}
+
+.connect-agent-step-2 code {
+  padding: 1px 5px;
+  font-size: 12.5px;
+  background: var(--ink-3);
+  border-radius: 4px;
+}
+
+.connect-agent .connect-agent-toggle {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--a2);
+  cursor: pointer;
+}
+
+.connect-agent-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.connect-agent-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  font-size: 13px;
+  color: var(--fg-2);
+  border-top: 1px solid var(--hair-2);
+}
+
+.connect-agent-foot a {
+  color: var(--a2);
+}
+
+@container (min-width: 560px) {
+  .connect-agent-value,
+  .connect-agent-note,
+  .connect-agent-toggle {
+    margin-left: 36px;
+  }
+}
+
+@container (max-width: 420px) {
+  .connect-agent-where {
+    margin-left: 0;
   }
 }

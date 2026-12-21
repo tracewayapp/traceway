@@ -6,7 +6,7 @@ import { ArrowRight } from "lucide-react";
 
 import { AuroraBackground } from "@/components/aurora-background";
 import { AgentDebugTerminal } from "@/components/agent-debug-terminal";
-import { SkillInstallCommand } from "@/components/skill-install-command";
+import { ConnectAgentPanel } from "@/components/agents/connect-agent";
 import { TopShade } from "@/components/band-decor";
 import { ThreeWays } from "@/components/agents/three-ways";
 import { DemoVideo } from "@/components/agents/demo-video";
@@ -37,33 +37,33 @@ export const metadata: Metadata = {
 export default function AgentsPage() {
   return (
     <main className="relative">
-      <section className="hero relative isolate">
+      <section className="hero relative isolate max-sm:pt-8">
         <AuroraBackground variant="hero" />
         <div className="wrap relative z-10">
-          <div className="grid items-center gap-12 pt-6 lg:grid-cols-[minmax(0,10fr)_minmax(0,11fr)] lg:gap-14">
-            <div className="min-w-0">
-              <h1 style={{ fontSize: "clamp(38px, 4.4vw, 62px)" }}>
-                Your coding agent <em>can debug production now.</em>
-              </h1>
-              <p className="hero-sub text-pretty">
-                Traceway&apos;s skills, CLI and MCP server hand Claude Code, Codex or Cursor your errors, traces and
-                logs.
-              </p>
-              <div className="mt-8">
-                <SkillInstallCommand size="lg" className="w-full max-w-[520px]" />
-              </div>
-              <div className="hero-cta-row">
-                <Link href={CLOUD_REGISTER_URL} className="btn btn-accent">
-                  Start for free <ArrowRight className="h-4 w-4" />
-                </Link>
-                <Link href="/benchmarks" className="btn btn-ghost">
-                  See the benchmark
-                </Link>
-              </div>
+          <div className="max-w-[860px] sm:pt-6">
+            <h1 style={{ fontSize: "clamp(38px, 4.4vw, 62px)" }}>
+              Your coding agent <em>can debug production now.</em>
+            </h1>
+            <p className="hero-sub text-pretty max-sm:text-[17px]">
+              Give Claude Code, Codex or Cursor access to your errors, traces and logs in Traceway.
+            </p>
+            <div className="hero-cta-row">
+              <Link href={CLOUD_REGISTER_URL} className="btn btn-accent">
+                Get started <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link href="/benchmarks" className="btn btn-ghost">
+                See the benchmark
+              </Link>
             </div>
-            <div className="min-w-0">
-              <AgentDebugTerminal className="w-full [&_.term-body]:pb-12" />
-              <AiCanSeeCard className="relative z-10 mx-auto -mt-6 w-[calc(100%-2rem)] max-w-none sm:w-[calc(100%-4rem)]" />
+          </div>
+          <div className="mt-12 grid gap-6 lg:grid-cols-2">
+            <div className="min-w-0 rounded-xl border border-hair-2 bg-ink-1/80 p-4 backdrop-blur sm:p-5">
+              <ConnectAgentPanel />
+            </div>
+            {/* The video card hangs over the terminal's bottom edge, so the terminal keeps room under its last line. */}
+            <div className="relative min-w-0">
+              <AgentDebugTerminal className="w-full lg:h-full [&_.term-body]:pb-12 lg:[&_.term-body]:pb-16" />
+              <AiCanSeeCard className="relative z-10 mx-4 -mt-6 w-auto max-w-none sm:mx-8 lg:absolute lg:inset-x-8 lg:bottom-0 lg:mx-0 lg:mt-0 lg:translate-y-[40%]" />
             </div>
           </div>
         </div>

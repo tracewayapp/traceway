@@ -420,6 +420,8 @@ An alert never holds the monitor back. If a rule's alert cannot be queued, the m
 
 ### SLO Burn Rate
 
+To alert on a [PromQL or LogQL expression](/learn/slos#promql-and-logql-objectives), first define a Metric SLO with that query. The burn-rate and budget rules use its saved good and total slice counts.
+
 Fires when an [SLO](/learn/slos) spends its error budget faster than the threshold over both the long and the short window, and sends a recovery notice once either window drops below it. Both windows must burn: the short one keeps a burn that already ended from paging, the long one keeps a one-minute blip from paging. The short window also ends the alert soon after the burn stops, so the Long preset does not stay firing for days. The rule fires once when the condition starts and again only after it cleared, so it never re-pages every poll. The recovery notice is always Info.
 
 | Option | Default | Description |

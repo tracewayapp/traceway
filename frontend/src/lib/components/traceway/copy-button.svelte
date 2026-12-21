@@ -8,7 +8,9 @@
 		text: string | (() => string);
 		label?: string;
 		copiedLabel?: string;
+		onCopyError?: () => void;
 		size?: 'sm' | 'default';
+		variant?: 'outline' | 'default';
 		bare?: boolean;
 		class?: string;
 		iconClass?: string;
@@ -19,7 +21,9 @@
 		text,
 		label,
 		copiedLabel = m.shell_copied(),
+		onCopyError,
 		size = 'sm',
+		variant = 'outline',
 		bare = false,
 		class: className,
 		iconClass = 'h-4 w-4',
@@ -31,7 +35,14 @@
 
 	async function copy() {
 		const value = typeof text === 'function' ? text() : text;
-		await navigator.clipboard.writeText(value);
+		try {
+			await navigator.clipboard.writeText(value);
+		} catch (error) {
+			if (!onCopyError) throw error;
+			copied = false;
+			onCopyError();
+			return;
+		}
 		copied = true;
 		clearTimeout(timer);
 		timer = setTimeout(() => (copied = false), 2000);
@@ -56,9 +67,11 @@
 		<span class="sr-only">{title}</span>
 	</button>
 {:else}
-	<Button variant="outline" {size} class={className} onclick={copy} {title}>
+	<Button {variant} {size} class={className} onclick={copy} {title}>
 		{#if copied}
-			<Check class={cn(iconClass, 'text-green-500', label ? 'mr-2' : '')} />
+			<Check
+				class={cn(iconClass, variant === 'outline' && 'text-green-500', label ? 'mr-2' : '')}
+			/>
 			{#if label}{copiedLabel}{/if}
 		{:else}
 			<Copy class={cn(iconClass, label ? 'mr-2' : '')} />

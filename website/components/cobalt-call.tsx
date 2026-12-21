@@ -6,7 +6,7 @@ type CallLink = { label: string; text: string; href: string };
 export function CobaltCall({
   title = "See it on your stack.",
   description = "Bring your architecture to a 30-minute call. We'll show you the parts you'd use.",
-  docsHref = "https://docs.tracewayapp.com",
+  docsHref = "https://docs.tracewayapp.com/client",
   links,
 }: {
   title?: React.ReactNode;

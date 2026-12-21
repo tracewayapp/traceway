@@ -366,7 +366,8 @@ type TagMatcher struct {
 // AnchoredPattern is the pattern a regexp matcher matches the whole value with;
 // Prometheus anchors it the same way and lets . match a newline.
 func (m TagMatcher) AnchoredPattern() string {
-	return "^(?s:" + m.Value + ")$"
+	// ClickHouse 24.8 misses matches with scoped flags such as ^(?s:tar.*)$.
+	return "(?s)^(?:" + m.Value + ")$"
 }
 
 // CompileTagMatchers returns a function that applies matchers to a tag set.

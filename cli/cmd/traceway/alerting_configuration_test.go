@@ -13,12 +13,13 @@ func TestAlertingReadCommandsBothEditions(t *testing.T) {
 	for _, args := range [][]string{
 		{"channels", "list"}, {"teams", "list", "--organization", "1"}, {"schedules", "show", "1", "--organization", "1"},
 		{"contact-methods", "list"}, {"notification-chains", "show"}, {"oncall", "current"}, {"organization-members", "list", "--organization", "1"},
+		{"status-pages", "list", "--organization", "1"},
 	} {
 		if _, stderr, err := runCmd(t, "", args...); err != nil {
 			t.Fatalf("%v: %v %s", args, err, stderr)
 		}
 	}
-	if calls != 7 {
+	if calls != 8 {
 		t.Fatalf("requests=%d", calls)
 	}
 }

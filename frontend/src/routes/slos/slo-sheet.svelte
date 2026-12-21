@@ -73,9 +73,17 @@
 
 	let checkIds = $state<string[]>([]);
 
+	let metricSource = $state<'metric' | 'promql' | 'logql'>('metric');
+	let metricQuery = $state('');
+	const sourceOptions = $derived([
+		{ value: 'metric', label: m.slos_field_metric() },
+		{ value: 'promql', label: m.dashboards_source_promql() },
+		{ value: 'logql', label: m.dashboards_source_logql() }
+	]);
 	let metricName = $state('');
 	let metricTags = $state<Record<string, string>>({});
 	let metricAggregation = $state<MetricAggregation>('avg');
+	const distribution = $derived(metricSource === 'metric' && metricAggregation === 'distribution');
 	let metricOperator = $state<MetricOperator>('lt');
 	let metricThreshold = $state('');
 	let sliceMinutes = $state('5');
@@ -199,6 +207,8 @@
 		spanLatencyMs = '500';
 		taskName = '';
 		checkIds = [];
+		metricSource = 'metric';
+		metricQuery = '';
 		metricName = '';
 		metricTags = {};
 		splitBy = '';
@@ -245,6 +255,8 @@
 				checkIds = ((cfg.checkIds as number[]) ?? []).map(String);
 				break;
 			case 'metric':
+				metricSource = cfg.type === 'logql' || cfg.type === 'promql' ? cfg.type : 'metric';
+				metricQuery = (cfg.query as string) ?? '';
 				metricName = (cfg.metricName as string) ?? '';
 				metricTags = { ...((cfg.tags as Record<string, string>) ?? {}) };
 				metricAggregation = (cfg.aggregation as MetricAggregation) ?? 'avg';
@@ -435,12 +447,12 @@
 				return { checkIds: checkIds.map(Number) };
 			case 'metric':
 				return {
-					metricName: metricName.trim(),
-					tags: metricTags,
-					aggregation: metricAggregation,
+					...(metricSource === 'metric'
+						? { metricName: metricName.trim(), tags: metricTags, aggregation: metricAggregation }
+						: { type: metricSource, query: metricQuery.trim() }),
 					operator: metricOperator,
 					threshold: String(metricThreshold ?? '').trim() === '' ? null : Number(metricThreshold),
-					missingIsBad: metricAggregation === 'distribution' ? false : missingIsBad
+					missingIsBad: distribution ? false : missingIsBad
 				};
 			case 'session':
 				return { appVersion: sessionAppVersion.trim(), includeMessages };
@@ -506,7 +518,7 @@
 			if (isEditing && slo) {
 				await api.put(`/slos/${slo.id}`, payload, projectQuery());
 				toast.success(m.slos_updated_toast(), { position: 'top-center' });
-			} else if (sliKind === 'metric' && splitBy) {
+			} else if (sliKind === 'metric' && metricSource === 'metric' && splitBy) {
 				const values = (await loadMetricTagValues(splitBy)).filter((v) => v && v !== 'other');
 				if (values.length === 0) {
 					error = m.slos_split_no_values({ dimension: splitBy });
@@ -795,76 +807,119 @@
 					</div>
 				{:else if sliKind === 'metric'}
 					<div class="space-y-2">
-						<Label for="slo-metric">{m.slos_field_metric()}</Label>
-						<Input
-							id="slo-metric"
-							list="slo-metric-options"
-							bind:value={metricName}
-							placeholder={!isFrontendProject
-								? 'system.cpu.utilization'
-								: isReactNativeProject
-									? 'app.request.duration'
-									: isAppProject
-										? 'app.start.duration'
-										: 'browser.web_vital.lcp'}
-							disabled={loading}
-						/>
-						<datalist id="slo-metric-options">
-							{#each metrics as metric (metric.name)}
-								<option value={metric.name}></option>
-							{/each}
-						</datalist>
-					</div>
-					{#if metricTagKeys.length > 0}
-						<div class="space-y-2">
-							<Label>{m.slos_field_tag_filters()}</Label>
-							<TagFilter
-								tagKeys={metricTagKeys}
-								activeFilters={metricTags}
-								onFilterChange={(filters) => (metricTags = filters)}
-								onLoadTagValues={loadMetricTagValues}
-							/>
-						</div>
-					{/if}
-					{#if !isEditing && splitKeys.length > 0}
-						<div class="space-y-2">
-							<Label for="slo-split">{m.slos_field_one_slo_per()}</Label>
-							<Select.Root type="single" bind:value={splitBy} disabled={loading}>
-								<Select.Trigger id="slo-split" class="w-full">
-									{splitBy || m.slos_no_split()}
-								</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="">{m.slos_no_split()}</Select.Item>
-									{#each splitKeys as key (key)}
-										<Select.Item value={key}>{key}</Select.Item>
-									{/each}
-								</Select.Content>
-							</Select.Root>
-							{#if splitBy}
-								<p class="text-xs text-muted-foreground">
-									{m.slos_split_help({ dimension: splitBy })}
-								</p>
-							{/if}
-						</div>
-					{/if}
-					<div class="grid gap-4 sm:grid-cols-3">
-						<div class="space-y-2">
-							<Label
-								>{metricAggregation === 'distribution'
-									? m.slos_field_counts()
-									: m.slos_field_aggregate_per_slice()}</Label
+						<Label for="slo-source">{m.slos_field_source()}</Label>
+						<Select.Root type="single" bind:value={metricSource} disabled={loading}>
+							<Select.Trigger id="slo-source" class="w-full"
+								>{labelOf(sourceOptions, metricSource, m.slos_field_metric())}</Select.Trigger
 							>
-							<Select.Root type="single" bind:value={metricAggregation} disabled={loading}>
-								<Select.Trigger class="w-full">
-									{labelOf(aggregationOptions, metricAggregation, m.slos_agg_avg())}
-								</Select.Trigger>
-								<Select.Content>
-									{#each aggregationOptions as option (option.value)}
-										<Select.Item value={option.value}>{option.label}</Select.Item>
-									{/each}
-								</Select.Content>
-							</Select.Root>
+							<Select.Content>
+								{#each sourceOptions as option (option.value)}
+									<Select.Item value={option.value}>{option.label}</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+					{#if metricSource !== 'metric'}
+						<div class="space-y-2">
+							<Label for="slo-query"
+								>{metricSource === 'logql'
+									? m.dashboards_widget_logql_aria()
+									: m.dashboards_widget_promql_aria()}</Label
+							>
+							<textarea
+								id="slo-query"
+								class="w-full rounded-md border bg-background p-3 font-mono text-sm"
+								rows="4"
+								spellcheck="false"
+								disabled={loading}
+								bind:value={metricQuery}
+								placeholder={metricSource === 'logql'
+									? m.slos_query_logql_example({
+											selector: '{service_name="api", detected_level="error"}'
+										})
+									: m.slos_query_promql_example()}
+							></textarea>
+							<p class="text-xs text-muted-foreground">{m.slos_query_help()}</p>
 						</div>
+					{:else}
+						<div class="space-y-2">
+							<Label for="slo-metric">{m.slos_field_metric()}</Label>
+							<Input
+								id="slo-metric"
+								list="slo-metric-options"
+								bind:value={metricName}
+								placeholder={!isFrontendProject
+									? 'system.cpu.utilization'
+									: isReactNativeProject
+										? 'app.request.duration'
+										: isAppProject
+											? 'app.start.duration'
+											: 'browser.web_vital.lcp'}
+								disabled={loading}
+							/>
+							<datalist id="slo-metric-options">
+								{#each metrics as metric (metric.name)}
+									<option value={metric.name}></option>
+								{/each}
+							</datalist>
+						</div>
+						{#if metricTagKeys.length > 0}
+							<div class="space-y-2">
+								<Label>{m.slos_field_tag_filters()}</Label>
+								<TagFilter
+									tagKeys={metricTagKeys}
+									activeFilters={metricTags}
+									onFilterChange={(filters) => (metricTags = filters)}
+									onLoadTagValues={loadMetricTagValues}
+								/>
+							</div>
+						{/if}
+						{#if !isEditing && splitKeys.length > 0}
+							<div class="space-y-2">
+								<Label for="slo-split">{m.slos_field_one_slo_per()}</Label>
+								<Select.Root type="single" bind:value={splitBy} disabled={loading}>
+									<Select.Trigger id="slo-split" class="w-full">
+										{splitBy || m.slos_no_split()}
+									</Select.Trigger>
+									<Select.Content>
+										<Select.Item value="">{m.slos_no_split()}</Select.Item>
+										{#each splitKeys as key (key)}
+											<Select.Item value={key}>{key}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+								{#if splitBy}
+									<p class="text-xs text-muted-foreground">
+										{m.slos_split_help({ dimension: splitBy })}
+									</p>
+								{/if}
+							</div>
+						{/if}
+					{/if}
+					<div
+						class={metricSource === 'metric'
+							? 'grid gap-4 sm:grid-cols-3'
+							: 'grid gap-4 sm:grid-cols-2'}
+					>
+						{#if metricSource === 'metric'}
+							<div class="space-y-2">
+								<Label
+									>{metricAggregation === 'distribution'
+										? m.slos_field_counts()
+										: m.slos_field_aggregate_per_slice()}</Label
+								>
+								<Select.Root type="single" bind:value={metricAggregation} disabled={loading}>
+									<Select.Trigger class="w-full">
+										{labelOf(aggregationOptions, metricAggregation, m.slos_agg_avg())}
+									</Select.Trigger>
+									<Select.Content>
+										{#each aggregationOptions as option (option.value)}
+											<Select.Item value={option.value}>{option.label}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+							</div>
+						{/if}
 						<div class="space-y-2">
 							<Label>{m.slos_field_good_when_value()}</Label>
 							<Select.Root type="single" bind:value={metricOperator} disabled={loading}>
@@ -904,7 +959,7 @@
 								</Select.Content>
 							</Select.Root>
 						</div>
-						{#if metricAggregation === 'distribution'}
+						{#if distribution}
 							<p class="pt-7 text-xs text-muted-foreground">
 								{#if isReactNativeProject}
 									{m.slos_dist_help_rn()}

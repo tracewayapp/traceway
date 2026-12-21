@@ -23,6 +23,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/dbtest"
 	"github.com/tracewayapp/traceway/backend/v2/app/middleware"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
+	"github.com/tracewayapp/traceway/backend/v2/app/promquery"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/telemetry"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
 )
@@ -378,7 +379,7 @@ func TestPrometheusRequestsEndWithTheClient(t *testing.T) {
 	if code, body := promServe(t, router, req); code != statusClientClosedRequest || body.ErrorType != "canceled" {
 		t.Fatalf("%d %+v", code, body)
 	}
-	if _, err := loadMetricRegistry(ctx, projectId); err == nil {
+	if _, err := promquery.LoadRegistry(ctx, projectId); err == nil {
 		t.Fatal("a registry read must end with its context")
 	}
 }

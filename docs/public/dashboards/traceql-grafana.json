@@ -1,0 +1,37 @@
+{
+  "title": "Server spans",
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Server spans in selected range",
+      "datasource": { "type": "tempo", "uid": "tempo" },
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "metricsQueryType": "instant",
+          "query": "{ kind = server } | count_over_time()"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "P95 latency by HTTP route",
+      "datasource": { "type": "tempo", "uid": "tempo" },
+      "gridPos": { "x": 8, "y": 0, "w": 16, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "metricsQueryType": "range",
+          "query": "{ kind = server && span.http.route != nil } | quantile_over_time(duration, 0.95) by (span.http.route)"
+        }
+      ]
+    }
+  ]
+}

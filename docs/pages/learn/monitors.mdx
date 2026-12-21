@@ -115,6 +115,8 @@ Sends one request and judges the answer.
 | **Body** | A request body and its `Content-Type`, for `POST`, `PUT`, `PATCH` and `DELETE` |
 | **Expected results** | What counts as healthy, see below |
 
+To check one site behind a load balancer, enter the load balancer URL, for example `http://192.0.2.10:8080/health`, and set the `Host` header to the site's hostname, such as `shop.example.com`. The URL still determines the connection address, port and TLS server name. With TLS verification enabled, the certificate must cover the hostname or IP address in the URL. A redirect to a different origin uses that destination's own host.
+
 Everything under **Expected results** is optional, and a probe is up only when every expectation you set holds:
 
 - **Status codes**: a list such as `200, 204`. Left empty, any code below 400 passes.
@@ -177,7 +179,7 @@ Anyone who opens `https://status.acme.com` sees the status page at `/`, whether 
 Use this on Traceway Cloud, or on a self-hosted instance when you would rather not touch the proxy. Status pages are allowed to be framed by any site, so you host one small HTML file that fills the whole window with the status page.
 
 1. Leave **Custom domain (optional)** empty on the status page and note its slug.
-2. Save the file below as `index.html` and replace `acme` with your slug. On a self-hosted instance, also replace `https://cloud.tracewayapp.com` with your own Traceway URL.
+2. Save the file below as `index.html`. Set the iframe’s `src` to the public URL of your status page. On Traceway Cloud, use `https://cloud.tracewayapp.com` followed by `/status/` and your slug.
 3. Host it at `status.acme.com` on any static host with HTTPS, such as Cloudflare Pages, Netlify, GitHub Pages, or an S3 bucket behind CloudFront.
 
 ```html filename="index.html"
@@ -206,7 +208,7 @@ Use this on Traceway Cloud, or on a self-hosted instance when you would rather n
   </head>
   <body>
     <iframe
-      src="https://cloud.tracewayapp.com/status/acme"
+      src="https://traceway.example.com/status/acme"
       title="Acme status"
     ></iframe>
   </body>
@@ -276,7 +278,7 @@ Monitors feed a full incident-management workflow, covered in depth in [Incident
 
 ## Monitors in the CLI and for AI agents
 
-The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create HTTP and TCP monitors and manage, pause, resume, delete or run existing monitors. Browser probes execute Playwright code with the runner’s permissions. Write the test by hand, test it manually, review it and create the monitor in the dashboard. Edit its script and environment there. Agents can update an existing browser monitor’s name, schedule and state by omitting `config`. Manage status pages in the dashboard.
+The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create HTTP and TCP monitors and manage, pause, resume, delete or run existing monitors. Browser probes execute Playwright code with the runner’s permissions. Write the test by hand, test it manually, review it and create the monitor in the dashboard. Edit its script and environment there. Agents can update an existing browser monitor’s name, schedule and state by omitting `config`. With agent write access they also configure the organization’s status pages: title, slug, shown monitors, description, public visibility and custom domain. Recording incidents and posting public timeline updates on a status page stays in the dashboard, because that is public content a person should sign off.
 
 ```bash
 # Every monitor of the project with its current status
@@ -294,9 +296,19 @@ traceway-write monitors delete <id>
 
 # Queue a run now
 traceway-write monitors run <id>
+
+# The organization's status pages
+traceway status-pages list --organization <organizationId>
+traceway-write status-pages create --organization <organizationId> --file status-page.json
+traceway-write status-pages update <id> --organization <organizationId> --file status-page.json
+traceway-write status-pages delete <id> --organization <organizationId>
 ```
 
-The MCP read tools are `list_checks` and `get_check`. The write server adds `create_check`, `update_check`, `delete_check` and `run_check`.
+To update a status page, list the pages first and copy the selected page’s `updatedAt` into `expectedUpdatedAt` in the JSON file or MCP `data` object. Send the full configuration. Omitting `isPublic` makes the page private, and omitting `customDomain` clears the domain. If someone changed the page, the server returns HTTP 409. Read the page again and review the changes before retrying.
+
+Deleting a status page permanently removes its manual incidents and their timeline updates. Monitor incidents remain available.
+
+The MCP read tools are `list_checks` and `get_check`. The write server adds `create_check`, `update_check`, `delete_check` and `run_check`. For status pages, `list_status_pages` reads them and the write server adds `create_status_page`, `update_status_page` and `delete_status_page`.
 
 Every monitor of all the organization's projects, with uptime, latency and incident history, is on the [Organization Overview](/learn/organization-overview#monitors).
 
@@ -343,6 +355,10 @@ SYNTHETICS_RUNNER_SECRET=               # shared runner credential; required for
 ```
 
 When private targets are allowed (the default), HTTP probes honor the standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables, so monitors work on instances that can only reach the internet through an egress proxy. With `SYNTHETICS_ALLOW_PRIVATE_TARGETS=false` the proxy is deliberately ignored: the private-address guard vets the exact address being dialed, and a proxy tunnel would blind it. On Traceway Cloud, monitors can only target public addresses; the guard is always on there.
+
+For an `http://` URL with a different `Host` header, an HTTP or HTTPS proxy must allow `CONNECT` to the URL's host and port. If the proxy refuses the tunnel, the run fails. This keeps the probe from checking a different server by mistake. **Skip TLS verification** also applies to the certificate of an HTTPS proxy.
+
+**Upgrades and rollbacks.** Older backends ignore a custom `Host` and can close an incident if the default site is healthy. Before mixing versions or rolling back, pause monitors that depend on this header and let active probes finish. Resume them only when every backend supports the override. On an older version, use a URL that selects the intended site on its own.
 
 Run results follow the telemetry retention of your deployment (the SQLite/DuckDB retention worker, or a 90-day TTL on ClickHouse).
 

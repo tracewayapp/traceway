@@ -425,3 +425,123 @@ func TestDistributionSLIThresholdEquality(t *testing.T) {
 		}
 	}
 }
+
+func TestQuerySLISlicesAndWorker(t *testing.T) {
+	project := setupSLODB(t)
+	ctx := context.Background()
+	end := time.Now().UTC().Truncate(5 * time.Minute)
+	start := end.Add(-15 * time.Minute)
+	var logs []models.LogRecord
+	var points []models.MetricPoint
+	for _, minute := range []int{1, 5, 12} {
+		at := start.Add(time.Duration(minute) * time.Minute)
+		logs = append(logs, models.LogRecord{ProjectId: project, Id: uuid.New(), Timestamp: at, ServiceName: "api", Body: "failed"})
+		points = append(points, models.MetricPoint{ProjectId: project, Name: "queue.depth", Value: 1, RecordedAt: at, Tags: map[string]string{"node": "a"}})
+	}
+	logs = append(logs, models.LogRecord{ProjectId: uuid.New(), Id: uuid.New(), Timestamp: end, ServiceName: "api", Body: "failed"})
+	if err := telemetry.LogRecordRepository.InsertAsync(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.MetricPointRepository.InsertAsync(ctx, points); err != nil {
+		t.Fatal(err)
+	}
+	for _, config := range []string{
+		`{"type":"logql","query":"sum(count_over_time({service_name=\"api\"} |= \"failed\" [$__auto]))","operator":"lt","threshold":2,"missingIsBad":true}`,
+		`{"type":"promql","query":"sum(sum_over_time(queue_depth[$__range]))","operator":"lt","threshold":2,"missingIsBad":true}`,
+	} {
+		entity := createTestSLO(t, project, "metric", config, 99, 7, 5)
+		entity.SliSince = &start
+		got, err := ComputeBuckets(ctx, entity, start, end)
+		if err != nil || len(got) != 3 || got[0].Good != 0 || got[0].Total != 1 || got[1].Total != 1 || got[1].Good != 0 || got[2].Good != 1 || !got[2].Bucket.Equal(end.Add(-5*time.Minute)) {
+			t.Fatalf("%s: %+v %v", config, got, err)
+		}
+		RunOnce(ctx, end.Add(time.Second))
+		saved := reloadSLO(t, entity.Id)
+		if saved.CurrentSli == nil || *saved.CurrentSli != 50 || saved.Status != models.SLOStatusBreached {
+			t.Fatalf("%s: %+v", config, saved)
+		}
+	}
+}
+
+func TestQuerySLIRejectsMultipleValues(t *testing.T) {
+	project := setupSLODB(t)
+	end := time.Now().UTC().Truncate(time.Minute)
+	entity := createTestSLO(t, project, "metric", `{"type":"promql","query":"vector(1) or label_replace(vector(2), \"job\", \"b\", \"job\", \".*\")","operator":"gt","threshold":0}`, 99, 7, 1)
+	if _, err := ComputeBuckets(context.Background(), entity, end.Add(-time.Minute), end); err == nil {
+		t.Fatal("silently selected one series")
+	} else if _, ok := err.(*QueryProblem); !ok {
+		t.Fatal(err)
+	}
+}
+
+func TestQuerySLIStorageKind(t *testing.T) {
+	project := setupSLODB(t)
+	const query = `{"type":"promql","query":"vector(1)","operator":"gt","threshold":0}`
+	entity := createTestSLO(t, project, "metric", query, 99, 7, 5)
+	check := func(want string) {
+		t.Helper()
+		var kind string
+		if err := db.DB.QueryRow("SELECT sli_kind FROM slos WHERE id = ?", entity.Id).Scan(&kind); err != nil || kind != want {
+			t.Fatalf("stored kind %q, want %q: %v", kind, want, err)
+		}
+		if got := reloadSLO(t, entity.Id); got.SliKind != "metric" || string(got.SliConfig) != string(entity.SliConfig) {
+			t.Fatalf("round trip: %+v", got)
+		}
+		if kind != "metric" {
+			if _, err := models.ParseSLIConfig(kind, entity.SliConfig); err == nil {
+				t.Fatal("unmapped query kind must stop workers that do not recognize it")
+			}
+		}
+	}
+	check("metric_query")
+	update := func(config string) {
+		entity.SliConfig = models.JSONText(config)
+		if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) { return struct{}{}, transactional.SLORepository.Update(tx, entity) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(`{"metricName":"queue","aggregation":"avg","operator":"gt","threshold":0}`)
+	check("metric")
+	update(query)
+	check("metric_query")
+}
+
+func TestQuerySLICounterResetAcrossReads(t *testing.T) {
+	project := setupSLODB(t)
+	if _, err := db.ExecuteTransaction(func(tx *sql.Tx) (struct{}, error) {
+		return struct{}{}, transactional.MetricRegistryRepository.EnsureRegisteredWithUnits(tx, project, []transactional.MetricRegistrationEntry{{Name: "requests", MetricType: models.MetricTypeCounter}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	end := time.Now().UTC().Truncate(time.Minute)
+	var points []models.MetricPoint
+	for _, sample := range []struct {
+		minutes int
+		value   float64
+	}{{40, 100}, {30, 150}, {20, 10}, {1, 30}} {
+		points = append(points, models.MetricPoint{ProjectId: project, Name: "requests", Tags: map[string]string{}, Value: sample.value, RecordedAt: end.Add(-time.Duration(sample.minutes) * time.Minute)})
+	}
+	if err := telemetry.MetricPointRepository.InsertAsync(t.Context(), points); err != nil {
+		t.Fatal(err)
+	}
+	entity := createTestSLO(t, project, "metric", `{"type":"promql","query":"requests","operator":"lt","threshold":100}`, 99, 7, 1)
+	for _, window := range []time.Duration{time.Hour, time.Minute} {
+		got, err := ComputeBuckets(t.Context(), entity, end.Add(-window), end)
+		if err != nil || len(got) == 0 || got[len(got)-1].Good != 1 {
+			t.Fatalf("reset for window %s: %v %v", window, got, err)
+		}
+	}
+	// Prometheus drops empty labels, so these two stored counters would
+	// otherwise be merged into a total relative to the start of the read.
+	duplicate := points[len(points)-1]
+	duplicate.Tags = map[string]string{"node": ""}
+	if err := telemetry.MetricPointRepository.InsertAsync(t.Context(), []models.MetricPoint{duplicate}); err != nil {
+		t.Fatal(err)
+	}
+	for _, window := range []time.Duration{time.Hour, time.Minute} {
+		_, err := ComputeBuckets(t.Context(), entity, end.Add(-window), end)
+		if _, ok := err.(*QueryProblem); !ok {
+			t.Fatalf("ambiguous counter for window %s: %v", window, err)
+		}
+	}
+}

@@ -387,7 +387,7 @@ Set the dashboard time picker to the last 15 minutes.
 The SDK does not run on Flutter web: it needs dart:io. In a web build `Traceway.run` prints one line and runs the app without the SDK. For the web build, create a separate browser project (React, Svelte, Vue.js or jQuery in the framework picker; a Flutter project is a mobile project) and add the JS SDK to `web/index.html` with that project's token:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2.1.0/dist/traceway.iife.global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2.2.0/dist/traceway.iife.global.js"></script>
 <script>
   Traceway.init({ token: "YOUR_TOKEN" });
 </script>

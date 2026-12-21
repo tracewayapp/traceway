@@ -93,13 +93,6 @@ const logAttributeChartTimeout = 30 * time.Second
 
 const logAttributeKeyMaxLength = 256
 
-// Max time range allowed for body search without any other selector. Keeps a
-// naïve "find all logs containing 'error' for the past 30 days" query from
-// scanning the full body column. The slack matters: the frontend's "24h"
-// preset rounds the range end up to the end of the current minute, so the
-// received range is slightly over 24h and must not trip the gate.
-const bodySearchUnscopedMaxRange = 24*time.Hour + 5*time.Minute
-
 func (l logController) List(c *gin.Context) {
 	projectId, err := middleware.GetProjectId(c)
 	if err != nil {
@@ -341,7 +334,7 @@ func (l logController) searchParams(c *gin.Context, projectId uuid.UUID, request
 			request.ScopeName != "" ||
 			request.Body != "" ||
 			len(request.AttributeFilters) > 0
-		rangeTooWide := request.ToDate.Sub(request.FromDate) > bodySearchUnscopedMaxRange
+		rangeTooWide := request.ToDate.Sub(request.FromDate) > shared.UnscopedBodySearchRange
 		if !hasSelector && rangeTooWide {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{
 				"error": "Body search over more than 24 hours requires a filter (service, severity, trace, or attribute). Narrow the time range or add a filter to continue.",

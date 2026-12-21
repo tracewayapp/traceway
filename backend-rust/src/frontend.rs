@@ -97,19 +97,23 @@ pub fn redirect(method: &str, status: StatusCode, location: &str) -> Response {
         }
         url = query.map_or_else(|| path.clone(), |q| format!("{path}?{q}"));
     }
-    let header = url
+    let header: Vec<u8> = url
         .bytes()
-        .map(|b| {
-            if b < 0x80 {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
+        .flat_map(|b| match b {
+            b'\r' | b'\n' => vec![b' '],
+            0..0x80 => vec![b],
+            _ => format!("%{b:02x}").into_bytes(),
         })
-        .collect::<String>();
+        .collect();
+    let header = header.trim_ascii().to_vec();
     let mut response = status.into_response();
     let headers = response.headers_mut();
-    headers.insert(header::LOCATION, header.parse().unwrap());
+    let value = header::HeaderValue::from_bytes(&header).unwrap_or_else(|_| {
+        // Go writes a configured URL's other control bytes as they are; the bytes are only
+        // header-unsafe, not memory-unsafe.
+        unsafe { header::HeaderValue::from_maybe_shared_unchecked(header) }
+    });
+    headers.insert(header::LOCATION, value);
     if matches!(method, "GET" | "HEAD") {
         headers.insert(
             header::CONTENT_TYPE,

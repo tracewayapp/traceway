@@ -24,6 +24,12 @@ class Target(BaseHTTPRequestHandler):
     def answer(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode() if length else ""
+        if self.path == "/":
+            # Local port scanners probe every new listener at /; no test uses that path.
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.server.seen.append(dict(method=self.command, path=self.path, host=self.headers.get("Host"),
                                      body=body, headers=[(k.lower(), v) for k, v in self.headers.items()]))
         status, location, payload = self.server.routes.get(self.path, (self.server.status, None, b"ok"))

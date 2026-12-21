@@ -48,6 +48,36 @@ class Sdk(unittest.TestCase):
             f("POST","rules",dict(name="Invalid",settings=settings),422)
         self.assertEqual(len(f("GET","rules")["data"]),1)
 
+    def test_documents(self):
+        def refused(message,**doc):
+            self.assertEqual(self.c.call("POST","sdk-config/rules",dict(name="Doc",**doc),status=422,scoped=True),
+                             dict(error=message))
+        invalid="settings are not a valid document: json: "
+        refused(invalid+'unknown field "zzz"',settings=dict(zzz=1,enabled="x"))
+        refused(invalid+"cannot unmarshal string into Go struct field Settings.enabled of type bool",settings=dict(enabled="x",zzz=1))
+        refused(invalid+"cannot unmarshal string into Settings.triggers.0 of type sdkconfig.Trigger",settings=dict(triggers=["x"]))
+        refused(invalid+"cannot unmarshal number 1.5 into Go struct field Settings.buffer.maxBytes of type int64",
+                settings=dict(buffer=dict(maxBytes=1.5)))
+        refused(invalid+"cannot unmarshal string into Go value of type sdkconfig.Settings",settings="x")
+        refused("captures are created from the dashboard and cannot be part of a rule",settings=dict(captures=[{}]))
+        refused("limits come from the organization's plan and cannot be part of a rule",settings=dict(limits={}))
+        refused("signals.console.mode must be off, buffer or stream",settings=dict(signals=dict(console=dict(mode="x"))))
+        refused("metrics.sampleRate must be 0 or between 0.001 and 1",settings=dict(metrics=dict(sampleRate=.0001)))
+        refused("triggers[1]: duplicate id \"a\"",settings=dict(triggers=[dict(id="a"),dict(id="a")]))
+        refused("triggers[0]: steps[0].match: matcher lists cannot contain null",settings=dict(triggers=[dict(
+            id="a",steps=[dict(match=dict(all=[None]))],actions=[dict(type="emit",eventName="e")])]))
+        refused('conditions[0]: op "bad" is not one of eq, neq, in, not_in, contains, icontains, starts_with, glob, exists, not_exists, gt, gte, lt, lte, version',
+                conditions=dict(all=[dict(key="a",op="bad",value="x")]))
+        refused("conditions are not a valid document: json: cannot unmarshal string into Go struct field Conditions.rollout.percent of type float64",
+                conditions=dict(rollout=dict(percent="5")))
+        refused("conditions[0]: gt needs a number",conditions=dict(all=[dict(key="a",op="gt",value="0x10")]))
+        made=self.c.call("POST","sdk-config/rules",b'{"Name":"Doc","settings":{"SIGNALS":{"console":{"mode":"off"}},"signals":{"errors":{"mode":"off"}},'
+                         b'"triggers":[],"sessions":null},"conditions":{"all":[{"key":"a","op":"gt","value":"1_000"}],"all":[{"key":"b","op":"exists"}]}}',
+                         status=201,scoped=True)
+        self.assertEqual(made["settings"],dict(schemaVersion=1,signals=dict(errors=dict(mode="off"),console=dict(mode="off"))))
+        self.assertEqual(made["conditions"],dict(all=[dict(key="b",op="exists",value="1_000")]))
+        self.assertNotIn("triggers",self.c.call("POST","sdk-config/preview",dict(attributes={}),scoped=True)["settings"])
+
     def test_wire(self):
         f=self.f
         uid=uuid4()

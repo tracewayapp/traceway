@@ -1,5 +1,6 @@
 use super::*;
 use account::Project;
+mod doc;
 mod policy;
 pub mod progress;
 pub mod reasons;
@@ -101,15 +102,6 @@ struct CaptureRequest {
     lookback_seconds: Option<f64>,
     replay: Option<bool>,
     label: Option<String>,
-}
-#[derive(Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
-struct RuleRequest {
-    expected_updated_at: Option<String>,
-    name: Option<String>,
-    enabled: Option<bool>,
-    conditions: Value,
-    settings: Value,
 }
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -263,22 +255,31 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
         ("POST", ["rules"]) => None,
         _ => return Err(missing()),
     };
-    let req: RuleRequest = bind(&c.body)?;
-    let name = req.name.as_deref().unwrap_or_default();
+    let members = doc::members(&c.body)?;
+    let field = |name, pointer| doc::scalar(&members, name, pointer);
+    let (name, enabled, expected) = (
+        field("name", false)?,
+        field("enabled", true)?.and_then(|v| v.as_bool()),
+        field("expectedUpdatedAt", false)?,
+    );
+    let name = name.as_ref().and_then(Value::as_str).unwrap_or_default();
     if name.trim().is_empty() || name.len() > 100 {
         return Err(validation(
             "name is required and must be at most 100 characters",
         ));
     }
     let name = name.trim();
-    let conditions = policy::conditions(req.conditions)?.to_string();
-    let settings = policy::settings(req.settings)?.to_string();
+    let conditions = doc::conditions(doc::member(&members, "conditions"))?.to_string();
+    let settings = doc::settings(doc::member(&members, "settings"))?.to_string();
     lock()?;
     let list = rules(db, p)?;
     let time = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
     let id = if let Some(id) = id {
         let old = list.iter().find(|r| r["id"] == id).ok_or_else(missing)?;
-        let expected = req.expected_updated_at.as_deref().unwrap_or_default();
+        let expected = expected
+            .as_ref()
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if expected.is_empty() && user.kind != "session" {
             return Err(validation(
                 "expectedUpdatedAt is required for agent updates; use updatedAt from the rule list",
@@ -294,7 +295,7 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
                 "Rule changed since it was read; list rules again and reapply the change",
             ));
         }
-        let enabled = req.enabled.unwrap_or(old["enabled"] == true);
+        let enabled = enabled.unwrap_or(old["enabled"] == true);
         db.execute("UPDATE sdk_config_rules SET name=?,enabled=?,conditions=?,settings=?,updated_at=? WHERE id=? AND project_id=?",params![name,enabled,conditions,settings,time,id,p])?;
         id
     } else {
@@ -306,7 +307,7 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
             .and_then(|r| r["position"].as_i64())
             .unwrap_or(-1)
             + 1;
-        db.query_row("INSERT INTO sdk_config_rules(project_id,name,position,enabled,conditions,settings,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![p,name,pos,req.enabled.unwrap_or(true),conditions,settings,user.id,time,time],|r|r.get(0))?
+        db.query_row("INSERT INTO sdk_config_rules(project_id,name,position,enabled,conditions,settings,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",params![p,name,pos,enabled.unwrap_or(true),conditions,settings,user.id,time,time],|r|r.get(0))?
     };
     rules(db, p)?
         .into_iter()

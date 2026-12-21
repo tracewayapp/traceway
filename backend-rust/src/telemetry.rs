@@ -10,7 +10,7 @@ pub use rusqlite::{Connection, Result, Row, ToSql, params, params_from_iter};
 pub use rusqlite::{Result, ToSql, params};
 
 #[cfg(not(feature = "pgch"))]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(any(not(test), feature = "duckdb"), allow(dead_code))]
 pub fn open(path: &str) -> anyhow::Result<Connection> {
     let mut db = open_store(path)?;
     migrate(&mut db)?;

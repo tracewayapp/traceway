@@ -981,7 +981,7 @@ fn underscores_ok(s: &str) -> bool {
     let b = s.trim_start_matches(['+', '-']).as_bytes();
     let (mut saw, mut i, mut hex) = (b'^', 0, false);
     if b.len() >= 2 && b[0] == b'0' && matches!(b[1].to_ascii_lowercase(), b'b' | b'o' | b'x') {
-        (i, saw, hex) = (2, b'0', b[1].to_ascii_lowercase() == b'x');
+        (i, saw, hex) = (2, b'0', b[1].eq_ignore_ascii_case(&b'x'));
     }
     while i < b.len() {
         let c = b[i];

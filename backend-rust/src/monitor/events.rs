@@ -2,15 +2,28 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-#[derive(Default)]
-pub struct Events(RefCell<BTreeMap<String, i64>>);
+pub struct Events<'a> {
+    counts: RefCell<BTreeMap<String, i64>>,
+    upload: &'a companion::Upload,
+}
 
-impl Events {
-    pub fn add(&self, hash: String) {
-        *self.0.borrow_mut().entry(hash).or_default() += 1
+impl<'a> Events<'a> {
+    pub fn new(upload: &'a companion::Upload) -> Self {
+        Self {
+            counts: Default::default(),
+            upload,
+        }
+    }
+    /// Whether the plan still stores exceptions.
+    pub fn allowed(&self) -> bool {
+        self.upload.allowed.exceptions
+    }
+    pub fn add(&self, hash: String, stack: &str, version: &str, message: bool) {
+        self.upload.exception(&hash, stack, version, message);
+        *self.counts.borrow_mut().entry(hash).or_default() += 1
     }
     pub fn publish(self, app: &App, project: &str) {
-        let counts = self.0.into_inner();
+        let counts = self.counts.into_inner();
         if counts.is_empty() {
             return;
         }

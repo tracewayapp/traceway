@@ -314,12 +314,13 @@ fn retryable(e: Error) -> Error {
     }
 }
 pub fn export(app: &App, c: &Call) -> Result<Response> {
+    let project = c.ingest_project.as_ref().ok_or(err(401, ""))?;
     let Project {
         id,
         symbols: enabled,
         client,
-        ..
-    } = c.ingest_project.as_ref().ok_or(err(401, ""))?;
+        org,
+    } = project;
     let _ingesting = monitoring::ingesting();
     let limit = if *client && c.path.ends_with("/metrics") {
         65536
@@ -378,7 +379,8 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     };
     drop(reading);
     if matches!(c.path.as_str(), "report" | "recordings") {
-        return native::ingest(app, c.ip, id, data, c.path == "recordings", *enabled, parse);
+        let recordings = c.path == "recordings";
+        return native::ingest(app, c.ip, (id, *org), data, recordings, *enabled, parse);
     }
     if matches!(
         c.path.as_str(),
@@ -386,6 +388,8 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
     ) {
         return profiles::ingest(app, c, id, data);
     }
+    let upload = companion::Upload::new(*org, id);
+    let allowed = upload.allowed;
     let retry = retryable;
     let started = Instant::now();
     if c.path.ends_with("/traces") {
@@ -398,11 +402,15 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             .sum();
         let decoded = started.elapsed();
         let _failing = monitoring::error_context("error inserting OTEL spans");
-        let answer = spans::export(app, id, batch, c.protobuf, *enabled, *client)
+        let answer = spans::export(app, id, batch, c.protobuf, *enabled, *client, &upload)
             .map(|answer| plain(answer, c.protobuf))
             .map_err(retry)?;
         let stored = started.elapsed() - decoded;
         monitoring::ingest_batch("traces", "traces", decoded, stored, rows, data.len());
+        if !(allowed.data && allowed.exceptions) {
+            upload.limited();
+        }
+        upload.stored(data.len());
         return Ok(answer);
     }
     if c.path.ends_with("/logs") {
@@ -422,23 +430,36 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
         };
         {
             let _failing = monitoring::error_context("error inserting OTEL log records");
-            logs(app, id, batch, *enabled, *client, c, &outcome).map_err(retry)?;
+            logs(app, project, batch, c, &outcome, &upload).map_err(retry)?;
         }
+        let kept = if allowed.data {
+            n as usize - outcome.dropped
+        } else {
+            0
+        };
+        if !(allowed.data && allowed.exceptions) {
+            upload.limited();
+        }
+        upload.stored(data.len());
         monitoring::ingest_batch(
             "logs",
             "log_records",
             decoded,
             started.elapsed() - decoded,
-            n as usize - outcome.dropped,
+            kept,
             data.len(),
         );
-        monitoring::logs_accepted(n as usize - outcome.dropped);
+        monitoring::logs_accepted(kept);
         if *client {
             monitoring::logs_dropped(outcome.dropped, outcome.saturated);
         }
         return Ok(plain(outcome.response(c.protobuf), c.protobuf));
     } else if *client {
         let batch = decode(data, c)?;
+        if !allowed.data {
+            upload.limited();
+            return Ok(plain(accepted(), c.protobuf));
+        }
         let mut pipeline = app.client_metrics.guard();
         let before = pipeline.observed;
         pipeline.ingest(id, c.ip, &c.country, batch);
@@ -452,8 +473,13 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             accepted as usize,
             data.len(),
         );
+        upload.stored(data.len());
     } else {
         let batch: ExportMetricsServiceRequest = decode(data, c)?;
+        if !allowed.data {
+            upload.limited();
+            return Ok(plain(accepted(), c.protobuf));
+        }
         let rows = metric_points(&batch);
         let decoded = started.elapsed();
         {
@@ -468,6 +494,7 @@ pub fn export(app: &App, c: &Call) -> Result<Response> {
             rows,
             data.len(),
         );
+        upload.stored(data.len());
     }
     if c.protobuf {
         return Ok(([("content-type", "application/x-protobuf")], "").into_response());
@@ -718,15 +745,22 @@ fn log_store<'a>(
 
 fn logs(
     app: &App,
-    id: &str,
+    project: &Project,
     batch: ExportLogsServiceRequest,
-    symbols_enabled: bool,
-    client: bool,
     c: &Call,
     outcome: &client_logs::Outcome,
+    upload: &companion::Upload,
 ) -> Result<()> {
+    let Project {
+        id,
+        symbols: symbols_enabled,
+        client,
+        ..
+    } = project;
+    let (symbols_enabled, client) = (*symbols_enabled, *client);
     let ip = c.ip;
-    let events = monitor::Events::default();
+    let kept = upload.allowed.data;
+    let events = monitor::Events::new(upload);
     let mut captures = sdk::progress::Captures::default();
     let mut sessions = sessions::Batch::default();
     #[cfg(feature = "duckdb")]
@@ -784,17 +818,23 @@ fn logs(
                 };
                 let ids = symbols::ids(&log.attributes).or_else(|| symbols::ids(&resource_fields));
                 source.symbolicate_record(&mut fields, ids.as_ref());
-                if client && event.starts_with("browser.") {
+                if kept && client && event.starts_with("browser.") {
                     found.extend(client_metrics::vitals(&event, ts, &res, &fields));
                 }
-                captures.observe(&fields);
-                if event == "traceway.trigger.fired"
+                if kept {
+                    captures.observe(&fields);
+                }
+                if kept
+                    && event == "traceway.trigger.fired"
                     && let Err(e) = sdk::reasons::record(&tx, id, ts, &fields, &res)
                 {
                     monitoring::capture_error("replay trigger could not be saved", &e.1)
                 }
                 sessions.record(&event, ts, &fields, &res, &scope.name, &scope.version);
                 source.log(&tx, ts, &event, &body, &mut fields, &log.attributes)?;
+                if !kept {
+                    continue;
+                }
                 let n = log.severity_number as u8;
                 let label = if log.severity_text.is_empty() {
                     ["", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]

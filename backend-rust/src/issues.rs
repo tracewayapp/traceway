@@ -177,7 +177,7 @@ fn exception_id(kvs: &[KeyValue]) -> Option<Uuid> {
 }
 
 pub struct Source<'a> {
-    pub events: &'a monitor::Events,
+    pub events: &'a monitor::Events<'a>,
     pub symbols_enabled: bool,
     pub client: bool,
     pub project: &'a str,
@@ -422,6 +422,9 @@ impl Source<'_> {
     }
 
     fn write(&self, db: &telemetry::Connection, issue: Issue<'_>) -> Result<()> {
+        if !self.events.allowed() {
+            return Ok(());
+        }
         let recorded = if issue.ts == 0 || issue.ts > 4_294_967_295_000_000_000 {
             now()
         } else {
@@ -431,7 +434,8 @@ impl Source<'_> {
             (id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at,
             attributes, app_version, server_name, is_message, session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
             .execute(telemetry::params![issue.id.to_string(),self.project,self.trace,self.span,issue.kind,issue.hash,issue.stack,recorded,json!(issue.stored),issue.version,string_attr(self.resource_raw,"service.name"),issue.message,issue.session])?;
-        self.events.add(issue.hash);
+        self.events
+            .add(issue.hash, &issue.stack, issue.version, issue.message);
         Ok(())
     }
 }

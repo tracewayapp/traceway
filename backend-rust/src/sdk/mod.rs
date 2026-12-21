@@ -55,7 +55,13 @@ fn captures(db: &Connection, p: &str) -> Result<Vec<Value>> {
         Ok(json!({"deliveredAt":delivered,"appliedAt":applied,"receivedAt":received,"id":r.get::<_,String>(0)?,"projectId":p,"label":r.get::<_,String>(1)?,"conditions":r.get::<_, crate::go_json::Column>(2).map(|c| c.0)?,"actions":r.get::<_, crate::go_json::Column>(3).map(|c| c.0)?,"expiresAt":expires,"cancelledAt":cancelled,"createdBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"active":active,"status":status}))
     })?.collect::<rusqlite::Result<_>>()?)
 }
-fn evaluate(db: &Connection, p: &str, attrs: &Query, uid: &Uuid) -> Result {
+fn evaluate(
+    db: &Connection,
+    p: &str,
+    attrs: &Query,
+    uid: &Uuid,
+    allowed: companion::Permission,
+) -> Result {
     let mut matched = vec![];
     let mut settings = json!({"schemaVersion":1});
     for r in rules(db, p)? {
@@ -83,6 +89,7 @@ fn evaluate(db: &Connection, p: &str, attrs: &Query, uid: &Uuid) -> Result {
     if !ids.is_empty() {
         settings["captures"] = json!(overlays)
     }
+    policy::limit(&mut settings, allowed);
     let body = policy::render("settings", &settings);
     let hash = auth::hash(&body);
     let settings: Value = crate::go_json::from_str(&body).map_err(internal)?;
@@ -178,7 +185,13 @@ fn create_capture(db: &Connection, p: &str, user: i64, body: &[u8]) -> Result {
         .find(|r| r["id"] == id)
         .ok_or(err(500, ""))
 }
-fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
+fn manage(
+    db: &Connection,
+    c: &Call,
+    p: &str,
+    user: &auth::Identity,
+    allowed: companion::Permission,
+) -> Result {
     check(db, p)?;
     let method = c.method.as_str();
     let parts = c.path.split('/').skip(1).collect::<Vec<_>>();
@@ -205,7 +218,7 @@ fn manage(db: &Connection, c: &Call, p: &str, user: &auth::Identity) -> Result {
             {
                 attrs.insert("service.instance.id".into(), instance);
             }
-            return evaluate(db, p, &attrs, &uid);
+            return evaluate(db, p, &attrs, &uid, allowed);
         }
         ("GET", ["rules"]) => {
             return Ok(json!({"data":rules(db,p)?,"heartbeatIntervalSeconds":heartbeat()}));
@@ -326,9 +339,15 @@ pub fn handle(app: &App, c: &Call, p: &Project, user: &auth::Identity) -> Result
     if write && p.readonly {
         return Err(err(403, "Access denied"));
     }
+    // Asked before the database is taken, which the companion may need to answer.
+    let allowed = if c.path == "sdk-config/preview" {
+        companion::permission(Some(p.org))
+    } else {
+        companion::ALL
+    };
     let mut db = app.db()?;
     let tx = db.transaction()?;
-    let result = manage(&tx, c, &p.id, user)?;
+    let result = manage(&tx, c, &p.id, user, allowed)?;
     if write {
         changed(&tx, "sdk_config_changed", &p.id)?;
     }

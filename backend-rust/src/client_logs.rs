@@ -196,13 +196,13 @@ impl Outcome {
         &self,
         db: &telemetry::Connection,
         project: &str,
-        events: &monitor::Events,
+        events: &monitor::Events<'_>,
     ) -> Result<()> {
-        if let Some(fields) = &self.review {
+        if let Some(fields) = self.review.as_ref().filter(|_| events.allowed()) {
             let hash = fingerprint::hash(REVIEW, true);
             db.prepare_cached("INSERT INTO exceptions_v2 (id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
               .execute(telemetry::params![Uuid::new_v4().to_string(),project,"","","",hash,REVIEW,now(),json!(fields),"","",true,self.session])?;
-            events.add(hash);
+            events.add(hash, REVIEW, "", true);
         }
         Ok(())
     }

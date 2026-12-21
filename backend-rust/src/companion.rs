@@ -14,6 +14,7 @@ use axum::{
 use futures_util::StreamExt;
 use plan::field;
 use serde::Serialize;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -195,7 +196,7 @@ impl Companion {
             .get::<http1::Target>()
             .ok_or_else(missing)?;
         // As the client wrote it: an escaped slash is not a slash to the application's router.
-        let path = String::from_utf8_lossy(&target.url.raw_path);
+        let path = target.url.escaped_path();
         let query = String::from_utf8_lossy(&target.url.raw_query);
         let mark = if query.is_empty() { "" } else { "?" };
         let url: url::Url = format!("{}{path}{mark}{query}", self.base)
@@ -206,11 +207,8 @@ impl Companion {
         if !url.path().starts_with("/api/") || unescape_path(url.path()) != unescape_path(&path) {
             return Err(missing());
         }
-        let has_body = parts.headers.contains_key(header::TRANSFER_ENCODING)
-            || parts
-                .headers
-                .get(header::CONTENT_LENGTH)
-                .is_some_and(|n| n != "0");
+        // The server takes Transfer-Encoding out of the headers, like Go's.
+        let has_body = http_body::Body::size_hint(&body).exact() != Some(0);
         let mut headers = parts.headers;
         hop_by_hop(&mut headers);
         for name in ["forwarded", "x-real-ip"] {
@@ -315,8 +313,9 @@ impl Companion {
                 if age < FRESH || (age < USABLE && known.asking) {
                     return known.value;
                 }
-                if age < USABLE {
-                    known.asking = true;
+                known.asking = true;
+                // An old refusal would drop an upload the plan pays for again.
+                if age < USABLE && known.value == ALL {
                     let value = known.value;
                     self.runtime
                         .spawn(async move { self.learn(org, self.ask(org).await) });
@@ -432,7 +431,7 @@ fn describe(e: &reqwest::Error) -> String {
     text
 }
 
-/// Go's IngestPermissionFor. Call it from a blocking thread.
+/// Go's IngestPermissionFor, up to a second old. Call it from a blocking thread.
 pub fn permission(org: Option<i64>) -> Permission {
     match (get(), org) {
         (Some(companion), Some(org)) => companion.permission(org),
@@ -447,10 +446,75 @@ pub fn limit(kind: &str, id: i64, pending: usize) -> Result<()> {
     get().map_or(Ok(()), |companion| companion.limit(kind, id, pending))
 }
 
-/// Go's BroadcastReport.
-pub fn report(report: impl FnOnce() -> Report) {
-    if let Some(companion) = get() {
-        companion.add(report())
+/// What one upload may store, and what it did: Go's IngestPermissionFor and BroadcastReport.
+pub struct Upload {
+    pub allowed: Permission,
+    report: Option<RefCell<Report>>,
+}
+impl Upload {
+    /// Call it from a blocking thread that holds no database session.
+    pub fn new(org: Option<i64>, project: &str) -> Self {
+        Self {
+            allowed: permission(org),
+            report: org.filter(|_| get().is_some()).map(|organization_id| {
+                RefCell::new(Report {
+                    organization_id,
+                    project_id: project.into(),
+                    ..Default::default()
+                })
+            }),
+        }
+    }
+    fn note(&self, f: impl FnOnce(&mut Report)) {
+        if let Some(report) = &self.report {
+            f(&mut report.borrow_mut())
+        }
+    }
+    /// Counts an upload the plan kept something of from being stored.
+    pub fn limited(&self) {
+        if let Some(report) = &self.report {
+            monitoring::count(
+                "traceway.ingest.rate_limited",
+                1,
+                &[("org_id", &report.borrow().organization_id.to_string())],
+            );
+        }
+    }
+    pub fn endpoint(&self) {
+        self.note(|r| r.endpoint_count += 1)
+    }
+    pub fn task(&self) {
+        self.note(|r| r.task_count += 1)
+    }
+    pub fn recording(&self, bytes: usize) {
+        self.note(|r| {
+            r.recording_count += 1;
+            r.recording_bytes += bytes;
+        })
+    }
+    pub fn exception(&self, hash: &str, stack: &str, version: &str, message: bool) {
+        self.note(|r| {
+            r.error_count += 1;
+            r.exceptions.push(Exception {
+                project_id: r.project_id.clone(),
+                exception_hash: hash.into(),
+                stack_trace: stack.into(),
+                app_version: version.into(),
+                is_message: message,
+            })
+        })
+    }
+    /// Reports what is in the store now. An upload that failed reports nothing.
+    pub fn stored(self, telemetry_bytes: usize) {
+        if let (Some(companion), Some(report)) = (get(), self.report) {
+            let mut report = report.into_inner();
+            if self.allowed.data {
+                report.telemetry_bytes = telemetry_bytes;
+            }
+            if report.telemetry_bytes > 0 || report.error_count > 0 || report.recording_count > 0 {
+                companion.add(report)
+            }
+        }
     }
 }
 

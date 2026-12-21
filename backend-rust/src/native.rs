@@ -132,7 +132,7 @@ fn attr(key: &str, value: &str) -> KeyValue {
 }
 
 struct Batch<'a> {
-    events: &'a monitor::Events,
+    events: &'a monitor::Events<'a>,
     ip: String,
     js: bool,
     mobile: Option<&'a str>,
@@ -317,7 +317,8 @@ impl Batch<'_> {
         let key = Uuid::new_v4();
         self.db.prepare_cached("INSERT INTO exceptions_v2(id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![key.to_string(),self.project,trace,trace,if e.is_task{"task"}else{"endpoint"},hash,e.stack_trace,recorded(e.recorded_at),json!(e.attributes.unwrap_or_default()),self.version,self.server,e.is_message,session])?;
-        self.events.add(hash);
+        self.events
+            .add(hash, &e.stack_trace, self.version, e.is_message);
         Ok(key)
     }
     fn recording(
@@ -571,7 +572,7 @@ fn refusal(data: &[u8], go_type: &str) -> Error {
 pub fn ingest(
     app: &App,
     ip: IpAddr,
-    project: &str,
+    (project, org): (&str, Option<i64>),
     data: &[u8],
     recordings: bool,
     symbols_enabled: bool,
@@ -632,7 +633,20 @@ pub fn ingest(
             | "ios"
             | "react-native"
     );
-    let events = monitor::Events::default();
+    let upload = companion::Upload::new(org, project);
+    let allowed = upload.allowed;
+    let refused = if recordings {
+        !allowed.replay
+    } else {
+        !(allowed.data && allowed.exceptions)
+    };
+    if refused {
+        upload.limited();
+        if recordings {
+            return Ok(Json(json!({})).into_response());
+        }
+    }
+    let events = monitor::Events::new(&upload);
     let mut db = app.store()?;
     let tx = db.transaction()?;
     let batch = Batch {
@@ -662,6 +676,7 @@ pub fn ingest(
     let mut clips = HashMap::new();
     let mut names = BTreeSet::new();
     let mut replays = vec![];
+    let mut replay_bytes = 0;
     // Go converts every frame, then writes; here rows are written as frames convert, so the
     // conversion span covers the writes and the batch's store time is the commit.
     let converting = (!recordings)
@@ -692,6 +707,14 @@ pub fn ingest(
                 );
                 continue;
             }
+            if !allowed.data {
+                continue;
+            }
+            if run.is_task {
+                upload.task()
+            } else {
+                upload.endpoint()
+            }
             rows += 2 + run.spans.as_ref().map_or(0, |s| s.iter().flatten().count());
             let (t, task) = (Instant::now(), run.is_task);
             let _failing = monitoring::error_context(if task {
@@ -711,6 +734,9 @@ pub fn ingest(
         }
         let resolving = (!recordings).then(|| monitoring::span("report.resolve_stack_traces"));
         for e in frame.stack_traces.into_iter().flatten() {
+            if !allowed.exceptions {
+                continue;
+            }
             rows += 1;
             let clip = e.session_recording_id.clone();
             let t = Instant::now();
@@ -722,7 +748,7 @@ pub fn ingest(
             }
         }
         drop(resolving);
-        for m in frame.metrics.into_iter().flatten() {
+        for m in frame.metrics.into_iter().flatten().filter(|_| allowed.data) {
             let mut tags = m.tags.unwrap_or_default();
             if !batch.server.is_empty() {
                 tags.insert("server_name".into(), batch.server.to_owned());
@@ -741,7 +767,15 @@ pub fn ingest(
             } else {
                 clips.get(&segment.exception_id).copied()
             };
-            replays.extend(batch.recording(ids.as_ref(), segment, key.unwrap_or_default())?);
+            let Some(job) = batch.recording(ids.as_ref(), segment, key.unwrap_or_default())? else {
+                continue;
+            };
+            replay_bytes += job.body.len();
+            // Without exceptions on the plan nothing leads to the clip of one outside a session.
+            if allowed.replay && (allowed.exceptions || !recordings || job.session.is_some()) {
+                upload.recording(job.body.len());
+                replays.push(job);
+            }
         }
     }
     // Go writes each kind after converting every frame: the conversion span ends where the
@@ -789,6 +823,11 @@ pub fn ingest(
     }
     register(app, project, names);
     events.publish(app, project);
+    upload.stored(if recordings {
+        0
+    } else {
+        data.len().saturating_sub(replay_bytes)
+    });
     Ok(Json(json!({})).into_response())
 }
 

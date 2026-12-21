@@ -59,6 +59,10 @@ maxminddb = "0.34"
 members = ["cli"]
 default-members = [".","cli"]
 
+# musl's own allocator serves one thread at a time.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
+
 [features]
 pgch = ["dep:libpq", "dep:lz4_flex"]
 duckdb = ["dep:duckdb"]

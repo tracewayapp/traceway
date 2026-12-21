@@ -183,7 +183,8 @@ fn flatten(d: Description) -> Query {
     attrs
 }
 pub fn poll(app: &App, c: &Call) -> Result<Response> {
-    let p = &c.ingest_project.as_ref().ok_or(err(401, ""))?.id;
+    let project = c.ingest_project.as_ref().ok_or(err(401, ""))?;
+    let p = &project.id;
     if !c.protobuf {
         return Err(err(
             415,
@@ -248,8 +249,9 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
         return Ok(response.response());
     };
     let attrs = flatten(d);
+    let allowed = companion::permission(project.org);
     let db = app.read()?;
-    let Ok(result) = evaluate(&db, p, &attrs, &uid) else {
+    let Ok(result) = evaluate(&db, p, &attrs, &uid, allowed) else {
         response.error = Some(Failure {
             code: 2,
             message: "remote config is temporarily unavailable".into(),

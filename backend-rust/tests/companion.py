@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 
-from server import AT, Client, iso, logs, serve
+from server import AT, Client, iso, logs, metrics, serve
 
 COMPANION = os.getenv("COMPANION")
 SECOND = dict(email="second@example.com", organizationName="Second")
@@ -105,6 +105,14 @@ def raw(c, method, target, body=None, headers=None, chunks=None):
         return r.status, r.headers, r.read()
     finally:
         conn.close()
+
+
+def span(name, kind, key):
+    ident = key.encode().hex().ljust(16, "0")[:16]
+    method = [dict(key="http.request.method", value=dict(stringValue="GET")),
+              dict(key="http.route", value=dict(stringValue=name.split(" ")[-1]))]
+    return dict(traceId=ident * 2, spanId=ident, name=name, kind=kind, startTimeUnixNano=str(AT * 10**9),
+                endTimeUnixNano=str(AT * 10**9 + 10**7), attributes=method if kind == 2 else [])
 
 
 class Companion(unittest.TestCase):
@@ -245,6 +253,111 @@ class Companion(unittest.TestCase):
                 self.assertRegex(alert["DeliveryID"], delivery)
                 self.assertIn("OrderError", alert["Subject"] + alert["Body"])
             self.assertEqual(len(state(c)["alerts"]), 2)
+
+    def usage(self, c, check):
+        """What the application was told of the project's uploads, once `check` holds for it."""
+        got = lambda: (state(c)["usage"] or {}).get(c.project)
+        until(lambda: (u := got()) and check(u), 6)
+        return got()
+
+    def test_usage(self):
+        with application() as c:
+            c.register()
+            path = lambda name: "otel/v1/" + name
+            sizes = 0
+            def upload(name, body):
+                nonlocal sizes
+                body = json.dumps(body).encode()
+                sizes += len(body)
+                c.call("POST", path(name), body, token=c.ingest)
+            upload("logs", logs(5))
+            upload("metrics", metrics())
+            spans = [span("GET /orders", 2, "one"), span("GET /orders", 2, "two"), span("work", 5, "three"), span("inner", 1, "four")]
+            stack = "OrderError: broken\n    main.go:12"
+            spans[0]["events"] = [dict(name="exception", timeUnixNano=str(AT * 10**9), attributes=[
+                dict(key="exception.type", value=dict(stringValue="OrderError")),
+                dict(key="exception.stacktrace", value=dict(stringValue=stack))])]
+            trace = lambda spans: dict(resourceSpans=[dict(resource=dict(attributes=[
+                dict(key="service.name", value=dict(stringValue="orders")),
+                dict(key="service.version", value=dict(stringValue="1.2.3"))]), scopeSpans=[dict(spans=spans)])])
+            upload("traces", trace(spans))
+            usage = self.usage(c, lambda u: u["TaskCount"])
+            self.assertEqual((usage["EndpointCount"], usage["TaskCount"], usage["ErrorCount"], usage["RecordingCount"]), (2, 1, 1, 0))
+            self.assertEqual(usage["TelemetryBytes"], sizes)
+            exception = usage["Exceptions"][0]
+            self.assertEqual((exception["projectId"], exception["appVersion"], exception["isMessage"]), (c.project, "1.2.3", False))
+            self.assertIn("OrderError: broken", exception["stackTrace"])
+            issue = c.call("POST", "exception-stack-traces", dict(fromDate=iso(AT - 60), toDate=iso(AT + 60), orderBy="last_seen",
+                           pagination=dict(page=1, pageSize=5)), scoped=True)["data"][0]["exceptionHash"]
+            self.assertEqual(exception["exceptionHash"], issue)
+            # The native protocol: what a replay weighs is not telemetry.
+            session = "0b5d3a5e-6d0e-4d5e-9a55-111111111111"
+            segment = dict(sessionId=session, segmentIndex=0, events=[dict(type=4, data="x" * 4000)], logs=[], actions=[],
+                           startedAt=iso(AT), endedAt=iso(AT + 5))
+            body = json.dumps(dict(appVersion="2", collectionFrames=[dict(
+                traces=[dict(id="0b5d3a5e-6d0e-4d5e-9a55-222222222222", endpoint="GET /native", duration=5, statusCode=200, recordedAt=iso(AT))],
+                stackTraces=[dict(stackTrace="hello", isMessage=True, recordedAt=iso(AT))],
+                sessions=[dict(id=session, startedAt=iso(AT))], sessionRecordings=[segment])])).encode()
+            c.call("POST", "report", body, token=c.ingest)
+            after = self.usage(c, lambda u: u["RecordingCount"])
+            self.assertEqual((after["EndpointCount"], after["ErrorCount"], after["RecordingCount"]), (3, 2, 1))
+            self.assertGreater(after["RecordingBytes"], 4000)
+            self.assertEqual(after["TelemetryBytes"] - sizes, len(body) - after["RecordingBytes"])
+            self.assertTrue(after["Exceptions"][-1]["isMessage"])
+            c.call("POST", "recordings", dict(segments=[dict(segment, segmentIndex=1)]), token=c.ingest)
+            last = self.usage(c, lambda u: u["RecordingCount"] == 2)
+            self.assertEqual((last["RecordingCount"], last["TelemetryBytes"]), (2, after["TelemetryBytes"]))
+            # An upload that is refused is not counted.
+            c.call("POST", path("logs"), b"{", token=c.ingest, status=400)
+            time.sleep(1.2)
+            self.assertEqual(self.usage(c, lambda u: True), last)
+
+    def test_plan_ran_out(self):
+        with application() as c:
+            c.register()
+            def store(exceptions, data):
+                allow(c, exceptions=exceptions, data=data)
+                time.sleep(2.2)
+                c.call("POST", "otel/v1/logs", logs(2), token=c.ingest)
+                c.call("POST", "otel/v1/metrics", metrics(), token=c.ingest)
+                c.call("POST", "report", dict(collectionFrames=[dict(
+                    traces=[dict(id="", endpoint=f"GET /{exceptions}/{data}", duration=5, statusCode=200, recordedAt=iso(AT))],
+                    stackTraces=[dict(stackTrace=f"Error{exceptions}{data}: x\n    main.go:12", recordedAt=iso(AT))])]), token=c.ingest)
+                bad = span(f"GET /otel/{exceptions}/{data}", 2, f"{exceptions}{data}"[:8])
+                bad["events"] = [dict(name="exception", timeUnixNano=str(AT * 10**9), attributes=[
+                    dict(key="exception.stacktrace", value=dict(stringValue=f"Otel{exceptions}{data}: x\n    main.go:12"))])]
+                c.call("POST", "otel/v1/traces", dict(resourceSpans=[dict(scopeSpans=[dict(spans=[bad])])]), token=c.ingest)
+                window = dict(fromDate=iso(AT - 60), toDate=iso(AT + 180), pagination=dict(page=1, pageSize=50))
+                issues = c.call("POST", "exception-stack-traces", dict(window, orderBy="last_seen"), scoped=True)["data"] or []
+                endpoints = c.call("POST", "endpoints/grouped", dict(window, orderBy="count"), scoped=True)["data"] or []
+                return len(issues), len(endpoints), len(c.query()["data"] or [])
+            self.assertEqual(store(False, False), (0, 0, 0))
+            self.assertIsNone((state(c)["usage"] or {}).get(c.project, dict(Exceptions=None))["Exceptions"])
+            self.assertEqual(store(True, False), (2, 0, 0))
+            self.assertEqual(store(False, True), (2, 2, 2))
+            self.assertEqual(store(True, True), (4, 4, 4))
+            usage = self.usage(c, lambda u: u["ErrorCount"] == 4)
+            self.assertEqual((usage["EndpointCount"], usage["ErrorCount"]), (4, 4))
+            # A client's SDK is told not to send what would be dropped.
+            browser = c.call("POST", "projects", dict(name="Shop", framework="react"), scoped=True, status=201)
+            c.project, c.ingest = browser["id"], browser["token"]
+            c.call("POST", "sdk-config/rules", dict(name="All", enabled=True, conditions=dict(all=[]), settings=dict(
+                schemaVersion=1, signals=dict(console=dict(mode="stream")), replay=dict(mode="stream"))), scoped=True, status=201)
+            preview = lambda: c.call("POST", "sdk-config/preview", dict(attributes={}), scoped=True)["settings"]
+            free = preview()
+            self.assertNotIn("limits", free)
+            allow(c, exceptions=False, data=False, replay=False)
+            time.sleep(2.2)
+            until(lambda: "limits" in preview())
+            limited = preview()
+            self.assertEqual((limited["replay"]["mode"], limited["metrics"], limited["signals"]["console"]["mode"]),
+                             ("off", dict(enabled=False), "off"))
+            self.assertEqual(limited["limits"], dict(replay="off", metrics="off", signals={k: "off" for k in
+                "console custom errors longTasks messages navigation network resourceTiming routeTiming userActions webVitals".split()}))
+            segment = dict(sessionId="0b5d3a5e-6d0e-4d5e-9a55-111111111111", segmentIndex=0, events=[dict(type=4)], startedAt=iso(AT))
+            c.call("POST", "recordings", dict(segments=[segment]), token=c.ingest)
+            time.sleep(1.5)
+            self.assertNotIn(c.project, state(c)["usage"])
 
     @unittest.skipUnless(COMPANION, "the Go backend refuses the registration instead")
     def test_failing_hook_runs_again(self):

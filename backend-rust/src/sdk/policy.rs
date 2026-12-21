@@ -6,6 +6,7 @@ fn fields(name: &str) -> &'static str {
             "schemaVersion enabled signals sessions replay metrics buffer triggers captures limits"
         }
         "signals" => SIGNALS,
+        "limits" => "signals replay metrics",
         "sessions" => "enabled baselineSampleRate",
         "replay" => "mode sessionSampleRate maskAllInputs captureMode images",
         "metrics" => "enabled sampleRate flushSeconds",
@@ -18,6 +19,29 @@ fn fields(name: &str) -> &'static str {
         "match" | "any" | "all" | "not" => "event key op value values all any not",
         "attributes" => "",
         _ => "mode sampleRate minSeverity",
+    }
+}
+/// Go's ApplyPermission: switches off what the plan would drop at ingest anyway. The same goes into
+/// `limits`, so that a capture cannot bring it back.
+pub fn limit(settings: &mut Value, allowed: companion::Permission) {
+    if !allowed.replay {
+        settings["replay"]["mode"] = json!("off");
+        settings["limits"]["replay"] = json!("off");
+    }
+    if !allowed.data {
+        settings["metrics"]["enabled"] = json!(false);
+        settings["limits"]["metrics"] = json!("off");
+    }
+    for name in SIGNALS.split(' ') {
+        let kept = if matches!(name, "errors" | "messages") {
+            allowed.exceptions
+        } else {
+            allowed.data
+        };
+        if !kept {
+            settings["signals"][name]["mode"] = json!("off");
+            settings["limits"]["signals"][name] = json!("off");
+        }
     }
 }
 // The SDK acknowledges the SHA-256 of the serialized bytes. Preserve Go field order.
@@ -65,7 +89,11 @@ pub fn render(key: &str, v: &Value) -> String {
             format!(
                 "{{{}}}",
                 keys.into_iter()
-                    .map(|k| format!("{}:{}", json!(k), render(k, &o[k])))
+                    .map(|k| {
+                        // A map in Go, which writes its keys sorted.
+                        let of = if key == "limits" { "limited" } else { k };
+                        format!("{}:{}", json!(k), render(of, &o[k]))
+                    })
                     .collect::<Vec<_>>()
                     .join(",")
             )

@@ -1,5 +1,10 @@
 #[cfg(all(feature = "duckdb", feature = "pgch"))]
 compile_error!("choose one telemetry backend");
+
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod account;
 mod admission;
 mod ai;

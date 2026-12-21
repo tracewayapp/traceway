@@ -271,12 +271,15 @@ pub fn export(
     protobuf: bool,
     symbols_enabled: bool,
     client: bool,
+    upload: &companion::Upload,
 ) -> Result<Response> {
     let started = Instant::now();
+    let kept = upload.allowed.data;
     let mut captures = sdk::progress::Captures::default();
     let project = Uuid::parse_str(id).map_err(internal)?;
     let removed = healthchecks(app, id, &batch, client)?;
     let matcher = if !client
+        && kept
         && batch
             .resource_spans
             .iter()
@@ -291,7 +294,7 @@ pub fn export(
     let mut ai_calls = vec![];
     let mut payloads = vec![];
     let inserts = inserts(&batch);
-    let issue_events = monitor::Events::default();
+    let issue_events = monitor::Events::new(upload);
     let mut db = app.store()?;
     let mut rejected = 0;
     let mut refused = 0;
@@ -350,24 +353,28 @@ pub fn export(
                     });
                     let duration = end.saturating_sub(start).min(i64::MAX as u64) as i64;
                     let mut fields = attrs(&s.attributes);
-                    captures.observe(&fields);
-                    fields.remove("exception.stacktrace");
-                    let payload = ResourceSpans {
-                        resource: resource.resource.clone(),
-                        schema_url: resource.schema_url.clone(),
-                        scope_spans: vec![ScopeSpans {
-                            scope: group.scope.clone(),
-                            schema_url: group.schema_url.clone(),
-                            spans: vec![s.clone()],
-                        }],
+                    if kept {
+                        captures.observe(&fields);
                     }
-                    .encode_to_vec();
+                    fields.remove("exception.stacktrace");
                     let status = s.status.clone().unwrap_or_default();
-                    let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
-                    let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
-                    tx.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp"))?.execute(telemetry::params![
+                    if kept {
+                        let payload = ResourceSpans {
+                            resource: resource.resource.clone(),
+                            schema_url: resource.schema_url.clone(),
+                            scope_spans: vec![ScopeSpans {
+                                scope: group.scope.clone(),
+                                schema_url: group.schema_url.clone(),
+                                spans: vec![s.clone()],
+                            }],
+                        }
+                        .encode_to_vec();
+                        let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
+                        let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
+                        tx.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp"))?.execute(telemetry::params![
                     id,trace,span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(ingest::stored_attrs(&s.attributes)),
                     json!({"attributes":data}),json!({"attributes":attrs(&scope.attributes),"name":scope.name,"version":scope.version}),json!(events),json!(links),payload])?;
+                    }
                     let class = if client
                         || frontend
                         || string_attr(&s.attributes, "traceway.collection.source") == "diagnostic"
@@ -395,13 +402,19 @@ pub fn export(
                                 .or_else(|| int_attr(&s.attributes, "http.response_content_length"))
                                 .unwrap_or_default() as i32;
                             let stream = streaming(&s.attributes, code);
-                            tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            if kept {
+                                upload.endpoint();
+                                tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             telemetry::params![occurrence,id,trace,span,parent,name,duration,at,code,size,client_ip,json!(fields),version,service,stream,root])?;
+                            }
                             "endpoint"
                         }
                         Kind::Task => {
-                            tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            if kept {
+                                upload.task();
+                                tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client_ip,json!(fields),version,service,root])?;
+                            }
                             "task"
                         }
                         Kind::Ai => {

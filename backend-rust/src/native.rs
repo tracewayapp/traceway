@@ -408,25 +408,49 @@ fn payload<T: serde::de::DeserializeOwned + Default>(data: &[u8]) -> Result<T> {
     let mut decoder = serde_json::Deserializer::from_slice(data);
     Option::<T>::deserialize(&mut decoder)
         .map(Option::unwrap_or_default)
-        .map_err(|e| {
-            let bytes = data.trim_ascii_start();
-            if bytes.is_empty() {
-                return err(400, "EOF");
-            }
-            if e.is_eof() {
-                return err(400, "unexpected EOF");
-            }
-            if bytes[0].is_ascii_control() {
-                return err(
-                    400,
-                    &format!(
-                        "invalid character '\\x{:02x}' looking for beginning of value",
-                        bytes[0]
-                    ),
-                );
-            }
-            invalid()
-        })
+        .map_err(|_| refusal(data))
+}
+/// Go's answer for a report that does not decode: the decoder's syntax error, a timestamp's
+/// parse error, then `CollectionFrame.Validate`.
+fn refusal(data: &[u8]) -> Error {
+    if let Some(message) = gobind::syntax(data) {
+        return err(400, &message);
+    }
+    let Ok(v) = decode::<Value>(data) else {
+        return invalid();
+    };
+    fn bad_time(v: &Value) -> Option<String> {
+        match v {
+            Value::Object(m) => m.iter().find_map(|(k, v)| match (k.as_str(), v) {
+                ("recordedAt" | "startTime" | "startedAt" | "endedAt", Value::String(s)) => {
+                    gobind::time(s).err()
+                }
+                _ => bad_time(v),
+            }),
+            Value::Array(items) => items.iter().find_map(bad_time),
+            _ => None,
+        }
+    }
+    if let Some(message) = bad_time(&v) {
+        return err(400, &message);
+    }
+    let nulls = |frame: &Value, key: &str| {
+        frame[key]
+            .as_array()
+            .is_some_and(|items| items.iter().any(Value::is_null))
+    };
+    for frame in v["collectionFrames"].as_array().into_iter().flatten() {
+        if frame.is_null() {
+            return err(400, "collection frame must not be null");
+        }
+        if nulls(frame, "stackTraces") {
+            return err(400, "exception must not be null");
+        }
+        if nulls(frame, "sessions") {
+            return err(400, "session must not be null");
+        }
+    }
+    invalid()
 }
 pub fn ingest(
     app: &App,

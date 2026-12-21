@@ -285,14 +285,16 @@ fn clean(values: &Value, key: &str) -> Result<Option<Value>> {
         return Ok(None);
     }
     let raw: Vec<String> = serde_json::from_value(values.clone()).map_err(|_| invalid())?;
-    let max = match key {
-        "healthcheckPaths" => 50,
-        "profileLabelAllowlist" => 20,
-        "aiFlaggedTerms" => 200,
-        _ => usize::MAX,
+    let limit = match key {
+        "healthcheckPaths" => Some((50, "healthcheck paths")),
+        "profileLabelAllowlist" => Some((20, "profile label keys")),
+        "aiFlaggedTerms" => Some((200, "flagged terms")),
+        _ => None,
     };
-    if raw.len() > max {
-        return Err(validation(&format!("At most {max} entries are allowed")));
+    if let Some((max, what)) = limit
+        && raw.len() > max
+    {
+        return Err(validation(&format!("At most {max} {what} are allowed")));
     }
     let mut out = Vec::new();
     for x in raw {
@@ -310,20 +312,38 @@ fn clean(values: &Value, key: &str) -> Result<Option<Value>> {
                 }
                 let path = s.strip_prefix('*').unwrap_or(s);
                 let path = path.strip_suffix('*').unwrap_or(path);
-                if !path.starts_with('/') || path.contains('*') || path == "/" && path != s {
-                    return Err(validation("Invalid healthcheck path or wildcard"));
+                if !path.starts_with('/') {
+                    return Err(validation(
+                        "Healthcheck paths must start with / (a leading or trailing * is allowed as a wildcard)",
+                    ));
+                }
+                if path.contains('*') {
+                    return Err(validation(
+                        "Wildcards are only allowed as a single leading or trailing *",
+                    ));
+                }
+                if path == "/" && path != s {
+                    return Err(validation(
+                        "Wildcard healthcheck paths need at least one character besides /",
+                    ));
                 }
             }
             "profileLabelAllowlist" => {
                 if s.eq_ignore_ascii_case("endpoint") {
                     continue;
                 }
-                if s.len() > 100
-                    || !s
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                if s.chars().count() > 100 {
+                    return Err(validation(
+                        "Profile label keys must be at most 100 characters",
+                    ));
+                }
+                if !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
                 {
-                    return Err(validation("Invalid profile label key"));
+                    return Err(validation(
+                        "Profile label keys may only contain letters, numbers, and . _ : -",
+                    ));
                 }
             }
             "aiFlaggedTerms" => {

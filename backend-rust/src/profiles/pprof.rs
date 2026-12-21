@@ -62,7 +62,19 @@ pub fn decode(
         flate2::read::GzDecoder::new(bytes)
             .take(limit as u64 + 1)
             .read_to_end(&mut unzipped)
-            .map_err(|_| invalid())?;
+            .map_err(|e| {
+                let cause = if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                    "unexpected EOF"
+                } else if e.to_string().contains("checksum") {
+                    "gzip: invalid checksum"
+                } else {
+                    "gzip: invalid header"
+                };
+                err(
+                    400,
+                    &format!("profiling: parse pprof: decompressing profile: {cause}"),
+                )
+            })?;
         if unzipped.len() > limit {
             return Err(err(413, "request body exceeds the size limit"));
         }
@@ -71,10 +83,16 @@ pub fn decode(
         bytes
     };
     let bad = || err(400, "profiling: parse pprof: malformed profile");
-    let p = Profile::decode(data).map_err(|_| bad())?;
+    let parsing = |cause: &str| {
+        err(
+            400,
+            &format!("profiling: parse pprof: parsing profile: {cause}"),
+        )
+    };
     if data.is_empty() {
-        return Err(bad());
+        return Err(parsing("empty input file"));
     }
+    let p = Profile::decode(data).map_err(|_| parsing("unrecognized profile format"))?;
     batch.time(p.start, p.duration);
     let string = |i: i64| {
         p.strings

@@ -136,9 +136,18 @@ pub fn env_proxy(target: &Url) -> Option<Url> {
         "http" if env::var("REQUEST_METHOD").is_err() => any(["HTTP_PROXY", "http_proxy"])?,
         _ => return None,
     };
-    let proxy = match Url::parse(&raw) {
-        Ok(u) if u.has_host() => u,
-        _ => Url::parse(&format!("http://{raw}")).ok()?,
+    // httpproxy's parseProxy: a value url.Parse refuses is ignored, one without a scheme or
+    // host is retried with http:// in front, and failing that kept as it parsed.
+    let prefixed = format!("http://{raw}");
+    let proxy = match crate::oauth::go_url(&raw) {
+        Some((scheme, host, _)) if !scheme.is_empty() && !host.is_empty() => {
+            Url::parse(&raw).ok()?
+        }
+        first => match crate::oauth::go_url(&prefixed) {
+            Some(_) => Url::parse(&prefixed).ok()?,
+            None if first.is_some() => Url::parse(&raw).ok()?,
+            None => return None,
+        },
     };
     let host = match target.host()? {
         url::Host::Domain(name) => name.to_owned(),
@@ -352,6 +361,7 @@ fn decode(s: &str) -> String {
     while i < bytes.len() {
         let hex = bytes
             .get(i + 1..i + 3)
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
             .and_then(|h| std::str::from_utf8(h).ok())
             .and_then(|h| u8::from_str_radix(h, 16).ok());
         match (bytes[i], hex) {

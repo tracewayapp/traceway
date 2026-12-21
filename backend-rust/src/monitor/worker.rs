@@ -336,6 +336,22 @@ fn probe(
             req = req.header("Content-Type", ct)
         }
     }
+    if host.is_none()
+        && !network::restricted()
+        && let Ok(target) = url::Url::parse(text(cfg, "url").trim())
+        && let Some(proxy) = host::env_proxy(&target)
+        && !proxy.has_host()
+        && !matches!(proxy.scheme(), "http" | "https" | "socks5" | "socks5h")
+    {
+        // Go's transport dials a host-less proxy at ":0".
+        let m = method.to_ascii_uppercase();
+        return Err(format!(
+            "{}{} {:?}: proxyconnect tcp: dial tcp :0: connect: connection refused",
+            &m[..1],
+            m[1..].to_ascii_lowercase(),
+            target.as_str()
+        ));
+    }
     let sent = Instant::now();
     let response = match &host {
         None => req.send().map_err(|e| e.without_url().to_string()),

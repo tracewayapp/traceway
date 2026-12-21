@@ -111,7 +111,7 @@ fn host(scheme: &str, host: &str) -> Option<String> {
     }
 }
 /// Go's url.Parse, reduced to what validateRedirectURI reads: scheme, host and fragment.
-fn go_url(raw: &str) -> Option<(String, String, String)> {
+pub(crate) fn go_url(raw: &str) -> Option<(String, String, String)> {
     let (u, fragment) = raw.split_once('#').unwrap_or((raw, ""));
     if u.bytes().any(|b| b < b' ' || b == 0x7f) {
         return None;

@@ -1313,6 +1313,7 @@ impl<'a> Parser<'a> {
         let mut k = 0;
         let hex = |k: usize| {
             s.get(k..k + 4)
+                .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
                 .and_then(|h| std::str::from_utf8(h).ok())
                 .and_then(|h| u32::from_str_radix(h, 16).ok())
         };

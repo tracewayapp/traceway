@@ -203,6 +203,69 @@ impl Window<'_> {
         values.retain(|_, v: &mut f64| v.is_finite());
         Ok(values)
     }
+    fn distribution(&self, app: &App) -> Result<Counts> {
+        let Self {
+            p,
+            cfg: v,
+            step,
+            from,
+            to,
+            ..
+        } = *self;
+        let op = text(v, "operator");
+        let mut threshold = v["threshold"].as_f64().ok_or_else(invalid)?;
+        if matches!(op, "lt" | "gte") {
+            threshold = threshold.next_down()
+        }
+        let buckets = if cfg!(feature = "pgch") {
+            "toJSONString(mapFromArrays(tupleElement(buckets,1),tupleElement(buckets,2)))"
+        } else {
+            "buckets"
+        };
+        let db = app.store()?;
+        let mut stmt = db.prepare(&format!(
+            "SELECT {},{},cnt,total,min_val,max_val,zero_cnt,{buckets} FROM metric_histograms WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?",
+            telemetry::bucket(step),
+            metrics::histogram::dimensions()
+        ))?;
+        let mut rows = stmt.query(bind![
+            p,
+            text(v, "metricName"),
+            stamp(instant(from)),
+            stamp(instant(to))
+        ])?;
+        let mut merged = BTreeMap::<i64, metrics::histogram::Histogram>::new();
+        while let Some(row) = rows.next()? {
+            let tags: Value = row.get(1)?;
+            let at: i64 = row.get(0)?;
+            let h = metrics::histogram::Histogram {
+                count: row.get(2)?,
+                total: row.get(3)?,
+                min: row.get(4)?,
+                max: row.get(5)?,
+                zero: row.get(6)?,
+                buckets: serde_json::from_str(&row.get::<_, String>(7)?).map_err(internal)?,
+            };
+            let filtered = v["tags"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .any(|(k, x)| tags[k] != *x);
+            if !filtered && h.count > 0. && at >= from && at < to {
+                merged.entry(at).or_default().merge(h)
+            }
+        }
+        Ok(merged
+            .into_iter()
+            .map(|(at, h)| {
+                let mut good = h.ratio(threshold) * h.count;
+                if matches!(op, "gt" | "gte") {
+                    good = h.count - good
+                }
+                (at, (good.round() as i64, h.count.round() as i64))
+            })
+            .collect())
+    }
     fn metric(&self, app: &App) -> Result<Counts> {
         let Self {
             p,
@@ -213,9 +276,11 @@ impl Window<'_> {
             since,
             ..
         } = *self;
+        if v["aggregation"] == "distribution" {
+            return self.distribution(app);
+        }
         let op = text(v, "operator");
         let threshold = v["threshold"].as_f64().ok_or_else(invalid)?;
-        let dist = v["aggregation"] == "distribution";
         let good = |value: f64| match op {
             "lt" => value < threshold,
             "lte" => value <= threshold,
@@ -232,70 +297,35 @@ impl Window<'_> {
         }
         while t < to {
             let end = (t + 1440 * step).min(to);
-            let mut item = json!({"name":v["metricName"],"tagFilters":v["tags"],"aggregation":v["aggregation"]});
-            let mut items = vec![];
-            if dist {
-                item["aggregation"] = json!("count");
-                items.push(item.clone());
-                item["aggregation"] = json!("good_ratio");
-                item["threshold"] = json!(if matches!(op, "lt" | "gte") {
-                    threshold.next_down()
-                } else {
-                    threshold
-                });
-            }
-            items.push(item);
-            let query = json!({"queries":items,"intervalMinutes":step/60,"from":instant(t),"to":instant(end)-chrono::Duration::nanoseconds(1)});
+            let item = json!({"name":v["metricName"],"tagFilters":v["tags"],"aggregation":v["aggregation"]});
+            let query = json!({"queries":[item],"intervalMinutes":step/60,"from":instant(t),"to":instant(end)-chrono::Duration::nanoseconds(1)});
             let result = metrics::execute(
                 app,
                 p,
                 &serde_json::to_vec(&query).map_err(internal)?,
                 false,
             )?;
-            for (i, r) in result["results"]
+            for pt in result["results"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .enumerate()
+                .flat_map(|r| r["series"].as_object())
+                .flat_map(|m| m.values())
+                .flat_map(|s| s.as_array())
+                .flatten()
             {
-                for pt in r["series"]
-                    .as_object()
-                    .into_iter()
-                    .flat_map(|m| m.values())
-                    .flat_map(|s| s.as_array())
-                    .flatten()
-                {
-                    let at = date(text(pt, "timestamp"))?.timestamp();
-                    if at < t || at >= end {
-                        continue;
-                    }
-                    let value = pt["value"].as_f64().ok_or_else(invalid)?;
-                    if dist {
-                        let row = out.entry(at).or_default();
-                        if i == 0 {
-                            row.1 = value.round() as i64
-                        } else {
-                            let ratio = if matches!(op, "gt" | "gte") {
-                                1. - value
-                            } else {
-                                value
-                            };
-                            row.0 = (ratio * row.1 as f64).round() as i64
-                        }
-                    } else {
-                        out.insert(at, (good(value) as i64, 1));
-                    }
+                let at = date(text(pt, "timestamp"))?.timestamp();
+                if at >= t && at < end {
+                    out.insert(at, (good(pt["value"].as_f64().ok_or_else(invalid)?) as i64, 1));
                 }
             }
             t = end
         }
         // Like Go, every slice of a value metric is a bucket, an empty one when the value is missing.
-        if !dist {
-            let missing_is_bad = v["missingIsBad"] == true;
-            for t in (from..to).step_by(step as usize) {
-                out.entry(t)
-                    .or_insert((0, i64::from(missing_is_bad && t >= since)));
-            }
+        let missing_is_bad = v["missingIsBad"] == true;
+        for t in (from..to).step_by(step as usize) {
+            out.entry(t)
+                .or_insert((0, i64::from(missing_is_bad && t >= since)));
         }
         Ok(out)
     }
@@ -322,7 +352,7 @@ pub fn preview(app: &App, p: &str, kind: &str, cfg: &Value, step: i64) -> Result
     }
     .compute(app)
     .map_err(|e| {
-        if e.0 == 503 {
+        if e.0 == 503 || e.0 == 504 {
             err(504, "SLO preview timed out.")
         } else {
             e
@@ -354,13 +384,30 @@ fn stored(app: &App, p: &str, id: i64, from: i64, to: i64, step: i64) -> Result<
     Ok(points)
 }
 pub fn series(app: &App, p: &str, id: i64, req: &Value) -> Result {
-    let to = date(text(req, "toDate"))?.timestamp();
-    let from = date(text(req, "fromDate"))?
-        .timestamp()
-        .max(to - 91 * 86400);
+    if !super::typed(
+        req,
+        &[
+            ("fromDate", super::Ty::Str),
+            ("toDate", super::Ty::Str),
+            ("intervalMinutes", super::Ty::Int),
+        ],
+    ) {
+        return Err(invalid());
+    }
+    let now = Utc::now();
+    let bound = |k: &str, fallback: DateTime<Utc>| match text(req, k) {
+        "" => Ok(fallback),
+        raw => DateTime::parse_from_rfc3339(raw)
+            .map(|d| d.with_timezone(&Utc))
+            .map_err(|_| err(400, &format!("Invalid {k}"))),
+    };
+    let from = bound("fromDate", now - chrono::Duration::hours(24))?;
+    let to = bound("toDate", now)?;
     if to <= from {
         return Err(validation("toDate must be after fromDate."));
     }
+    let to = to.timestamp();
+    let from = from.timestamp().max(to - 91 * 86400);
     let interval = num(req, "intervalMinutes");
     let step =
         if interval < 1 { 60 } else { interval.min(1440) }.max((to - from + 119999) / 120000) * 60;

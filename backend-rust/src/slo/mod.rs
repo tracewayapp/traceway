@@ -28,51 +28,130 @@ fn text<'a>(v: &'a Value, k: &str) -> &'a str {
 fn num(v: &Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or_default()
 }
+#[derive(Clone, Copy)]
+pub(crate) enum Ty {
+    Str,
+    Num,
+    Int,
+    Bool,
+}
+use Ty::*;
+fn fits(v: &Value, ty: Ty) -> bool {
+    v.is_null()
+        || match ty {
+            Str => v.is_string(),
+            Num => v.is_number(),
+            Int => v.is_i64(),
+            Bool => v.is_boolean(),
+        }
+}
+/// Whether Go's decoder takes the document into a struct with these fields.
+pub(crate) fn typed(v: &Value, fields: &[(&str, Ty)]) -> bool {
+    (v.is_object() || v.is_null()) && fields.iter().all(|(k, ty)| fits(&v[*k], *ty))
+}
+fn decodes(kind: &str, v: &Value) -> bool {
+    let list = |k: &str, ok: &dyn Fn(&Value) -> bool| {
+        v[k].is_null() || v[k].as_array().is_some_and(|a| a.iter().all(ok))
+    };
+    match kind {
+        "endpoint" => typed(
+            v,
+            &[("endpoint", Str), ("good", Str), ("latencyThresholdMs", Num)],
+        ),
+        "span" => {
+            typed(
+                v,
+                &[
+                    ("serviceName", Str),
+                    ("name", Str),
+                    ("kind", Int),
+                    ("good", Str),
+                    ("latencyThresholdMs", Num),
+                ],
+            ) && v["kind"].as_i64().is_none_or(|k| i32::try_from(k).is_ok())
+                && list("attributes", &|a| {
+                    typed(a, &[("key", Str), ("value", Str)])
+                })
+        }
+        "task" => typed(v, &[("taskName", Str)]),
+        "monitor" => typed(v, &[]) && list("checkIds", &|id| fits(id, Int)),
+        "session" => typed(v, &[("appVersion", Str), ("includeMessages", Bool)]),
+        _ => {
+            typed(
+                v,
+                &[
+                    ("type", Str),
+                    ("query", Str),
+                    ("metricName", Str),
+                    ("aggregation", Str),
+                    ("operator", Str),
+                    ("threshold", Num),
+                    ("missingIsBad", Bool),
+                ],
+            ) && (v["tags"].is_null()
+                || v["tags"]
+                    .as_object()
+                    .is_some_and(|t| t.values().all(|x| fits(x, Str))))
+        }
+    }
+}
 fn config(req: &Value) -> Result<(Value, i64)> {
-    let v = &req["sliConfig"];
     let kind = text(req, "sliKind");
-    if !v.is_object() {
+    if !matches!(
+        kind,
+        "endpoint" | "span" | "task" | "monitor" | "metric" | "session"
+    ) {
+        return Err(validation(
+            "SLI kind must be one of: endpoint, span, task, monitor, metric, session.",
+        ));
+    }
+    let Some(v) = req.get("sliConfig") else {
         return Err(validation("SLI configuration is required."));
+    };
+    if !decodes(kind, v) {
+        return Err(validation("The SLI configuration is not valid JSON."));
     }
     let trimmed = |k| text(v, k).trim();
+    let good = || match text(v, "good") {
+        "availability" => Ok(0.),
+        "latency" => v["latencyThresholdMs"]
+            .as_f64()
+            .filter(|x| *x > 0.)
+            .ok_or_else(|| validation("Latency threshold must be above 0 ms.")),
+        _ => Err(validation(
+            "Good condition must be availability or latency.",
+        )),
+    };
     let mut step = 1;
     let cfg = match kind {
-        "endpoint" | "span" => {
-            let ms = match text(v, "good") {
-                "availability" => 0.,
-                "latency" => v["latencyThresholdMs"]
-                    .as_f64()
-                    .filter(|x| *x > 0.)
-                    .ok_or_else(|| validation("Latency threshold must be above 0 ms."))?,
-                _ => {
+        "endpoint" => {
+            json!({"endpoint":trimmed("endpoint"),"good":v["good"],"latencyThresholdMs":good()?})
+        }
+        "span" => {
+            if !v["kind"].is_null() && !matches!(v["kind"].as_i64(), Some(0..=5)) {
+                return Err(validation("Span kind must be between 0 and 5."));
+            }
+            let list = v["attributes"].as_array().map_or(&[][..], |a| a);
+            if list.len() > 10 {
+                return Err(validation("At most 10 attribute filters are allowed."));
+            }
+            let mut attrs = vec![];
+            for a in list {
+                let key = text(a, "key").trim();
+                if key.is_empty() {
+                    return Err(validation("Attribute filters need a key."));
+                }
+                if key.contains(['"', '\\']) || key.len() > 256 {
                     return Err(validation(
-                        "Good condition must be availability or latency.",
+                        "Attribute keys cannot contain quotes or backslashes.",
                     ));
                 }
-            };
-            if kind == "endpoint" {
-                json!({"endpoint":trimmed("endpoint"),"good":v["good"],"latencyThresholdMs":ms})
-            } else {
-                if !v["kind"].is_null() && !matches!(v["kind"].as_i64(), Some(0..=5)) {
-                    return Err(validation("Span kind must be between 0 and 5."));
+                if text(a, "value").is_empty() {
+                    return Err(validation("An attribute filter needs a value."));
                 }
-                let mut attrs = vec![];
-                for a in v["attributes"].as_array().into_iter().flatten() {
-                    let key = text(a, "key").trim();
-                    if key.is_empty()
-                        || key.contains(['"', '\\'])
-                        || key.len() > 256
-                        || text(a, "value").is_empty()
-                    {
-                        return Err(validation("Invalid attribute filter."));
-                    }
-                    attrs.push(json!({"key":key,"value":a["value"]}));
-                }
-                if attrs.len() > 10 {
-                    return Err(validation("At most 10 attribute filters are allowed."));
-                }
-                json!({"name":trimmed("name"),"serviceName":trimmed("serviceName"),"kind":v["kind"],"attributes":attrs,"good":v["good"],"latencyThresholdMs":ms})
+                attrs.push(json!({"key":key,"value":a["value"]}));
             }
+            json!({"name":trimmed("name"),"serviceName":trimmed("serviceName"),"kind":v["kind"],"attributes":attrs,"good":v["good"],"latencyThresholdMs":good()?})
         }
         "task" => json!({"taskName":trimmed("taskName")}),
         "session" => {
@@ -98,7 +177,7 @@ fn config(req: &Value) -> Result<(Value, i64)> {
             }
             json!({"checkIds":ids})
         }
-        "metric" => {
+        _ => {
             let name = trimmed("metricName");
             let agg = text(v, "aggregation");
             let source = match text(v, "type") {
@@ -106,11 +185,12 @@ fn config(req: &Value) -> Result<(Value, i64)> {
                 other => other,
             };
             let query = trimmed("query");
-            let tags = if v["tags"].is_null() {
-                Query::new()
-            } else {
-                serde_json::from_value(v["tags"].clone()).map_err(|_| invalid())?
-            };
+            let tags: Query = v["tags"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, x)| (k.clone(), x.as_str().unwrap_or_default().into()))
+                .collect();
             if !source.is_empty() || !query.is_empty() {
                 if !matches!(source, "promql" | "logql") {
                     return Err(validation("Choose promql or logql for a query source."));
@@ -131,6 +211,18 @@ fn config(req: &Value) -> Result<(Value, i64)> {
                     return Err(validation(
                         "Aggregation must be one of: avg, min, max, sum, last, distribution.",
                     ));
+                }
+                if let Some((_, max)) = client_metrics::catalog(name) {
+                    if max != 0. && agg != "distribution" {
+                        return Err(validation(
+                            "Use Every observation for a client distribution metric.",
+                        ));
+                    }
+                    if max == 0. && agg == "distribution" {
+                        return Err(validation(
+                            "Every observation requires a distribution metric, not a counter.",
+                        ));
+                    }
                 }
                 if agg == "distribution" && v["missingIsBad"] == true {
                     return Err(validation(
@@ -156,11 +248,6 @@ fn config(req: &Value) -> Result<(Value, i64)> {
             } else {
                 json!({"metricName":name,"aggregation":agg,"operator":v["operator"],"threshold":v["threshold"],"tags":tags,"missingIsBad":v["missingIsBad"]==true})
             }
-        }
-        _ => {
-            return Err(validation(
-                "SLI kind must be one of: endpoint, span, task, monitor, metric, session.",
-            ));
         }
     };
     Ok((cfg, step))
@@ -202,11 +289,38 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
     let method = c.method.as_str();
     let mut path = c.path.split('/').skip(1);
     let part = path.next().unwrap_or_default();
+    let id = if matches!(part, "" | "preview" | "breached-count") {
+        0
+    } else {
+        part.parse::<i64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| err(400, "Invalid SLO id"))?
+    };
     let req: Value = if matches!(method, "POST" | "PUT") {
         parse(&c.body)?
     } else {
         Value::Null
     };
+    if path.next() == Some("series") {
+        return compute::series(app, p, id, &req);
+    }
+    let fields: &[(&str, Ty)] = if part == "preview" {
+        &[("sliKind", Str), ("bucketMinutes", Int)]
+    } else {
+        &[
+            ("name", Str),
+            ("description", Str),
+            ("sliKind", Str),
+            ("targetPercent", Num),
+            ("windowDays", Int),
+            ("bucketMinutes", Int),
+            ("enabled", Bool),
+        ]
+    };
+    if !typed(&req, fields) {
+        return Err(invalid());
+    }
     if part == "preview" {
         let (cfg, step) = config(&req)?;
         compute::validate(&cfg, step)?;
@@ -216,17 +330,6 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
         return Ok(
             json!({"count":app.db()?.query_row("SELECT COUNT(*) FROM slos WHERE project_id=? AND enabled=true AND status='breached'",[p],|r|r.get::<_,i64>(0))?}),
         );
-    }
-    let id = if part.is_empty() {
-        0
-    } else {
-        part.parse::<i64>()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| err(400, "Invalid SLO id"))?
-    };
-    if path.next() == Some("series") {
-        return compute::series(app, p, id, &req);
     }
     let _publish = if method == "GET" {
         None

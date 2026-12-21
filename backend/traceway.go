@@ -6,6 +6,7 @@ type Option = cmd.Option
 
 var (
 	Run                = cmd.Run
+	RunCompanion       = cmd.RunCompanion
 	Shutdown           = cmd.Shutdown
 	ShutdownOnSignal   = cmd.ShutdownOnSignal
 	WithPort           = cmd.WithPort

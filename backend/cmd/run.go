@@ -18,6 +18,7 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/cache"
 	"github.com/tracewayapp/traceway/backend/v2/app/chdb"
 	"github.com/tracewayapp/traceway/backend/v2/app/clientmetrics"
+	"github.com/tracewayapp/traceway/backend/v2/app/companion"
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/controllers"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
@@ -97,36 +98,7 @@ func run(standalone bool, opts ...Option) {
 
 	selfMonitoringToken := startSelfMonitoring(cfg.MonitoringTracewayURL)
 
-	if err := services.InitJWT(); err != nil {
-		// A missing signing key is a configuration mistake, not a crash: print
-		// something actionable instead of burying the message under a panic
-		// stack trace. The standalone binary deliberately has no default -- a
-		// key committed to the repo would be identical in every clone.
-		exitOnMisconfiguration("FATAL: "+err.Error(), "Generate one with: openssl rand -hex 32")
-	}
-
-	trustedNets, proxyErr := trustedProxyNets(cfg.TrustedProxyList())
-	if proxyErr != nil {
-		exitOnMisconfiguration("FATAL: invalid TRUSTED_PROXIES: "+proxyErr.Error(), "Use comma-separated IP addresses or CIDR ranges, for example 10.0.0.0/8,203.0.113.7")
-	}
-
-	err := db.Init()
-	if err != nil {
-		panic(fmt.Errorf("error connecting to database: %w", err))
-	}
-
-	err = chdb.Init()
-	if err != nil {
-		panic(fmt.Errorf("error connecting to chdb: %w", err))
-	}
-
-	models.Init(db.Driver)
-
-	if err := storage.Init(); err != nil {
-		panic(fmt.Errorf("failed to initialize storage: %w", err))
-	}
-
-	runStartupMigrations(cfg.DBType, standalone)
+	trustedNets := openStores(cfg, standalone)
 
 	if o == nil {
 		runBootstrap(cfg.BootstrapFile)
@@ -169,21 +141,10 @@ func run(standalone bool, opts ...Option) {
 		}
 	}
 
-	middleware.InitUseClientAuth()
-	middleware.InitUseAppAuth()
-	middleware.InitRequireWriteAccess()
-	middleware.InitRequireProjectAccess()
-	middleware.InitRequireAdminAccess()
-	middleware.InitRequireOrganizationAccess()
-	middleware.InitUseSourceMapAuth()
-	middleware.InitUseRunnerAuth()
-
-	services.InitEmail()
-	services.InitTurnstile()
-	services.InitOAuth()
-
-	for _, hook := range PostStartupHooks {
-		hook(ctx)
+	startExtensions(ctx)
+	if cfg.DBType == "postgres" && len(controllers.PostRegistrationHooks)+len(controllers.PostRegistrationRequestHooks) > 0 {
+		// Left by a server that ran with a companion before this one (app/companion).
+		companion.StartEvents(ctx, time.Minute)
 	}
 
 	outbox.RegisterSender(notifications.AdapterSend)
@@ -322,6 +283,64 @@ func run(standalone bool, opts ...Option) {
 	notifySystemd(ctx)
 	config.Logln("Starting server on " + listeners[0].Addr().String())
 	serveHTTP(router, listeners[0])
+}
+
+// openStores is the start both Run and RunCompanion need: the signing key, the databases, their
+// migrations and storage.
+func openStores(cfg *config.Cfg, standalone bool) []*net.IPNet {
+	if err := services.InitJWT(); err != nil {
+		// A missing signing key is a configuration mistake, not a crash: print
+		// something actionable instead of burying the message under a panic
+		// stack trace. The standalone binary deliberately has no default -- a
+		// key committed to the repo would be identical in every clone.
+		exitOnMisconfiguration("FATAL: "+err.Error(), "Generate one with: openssl rand -hex 32")
+	}
+
+	trustedNets, proxyErr := trustedProxyNets(cfg.TrustedProxyList())
+	if proxyErr != nil {
+		exitOnMisconfiguration("FATAL: invalid TRUSTED_PROXIES: "+proxyErr.Error(), "Use comma-separated IP addresses or CIDR ranges, for example 10.0.0.0/8,203.0.113.7")
+	}
+
+	err := db.Init()
+	if err != nil {
+		panic(fmt.Errorf("error connecting to database: %w", err))
+	}
+
+	err = chdb.Init()
+	if err != nil {
+		panic(fmt.Errorf("error connecting to chdb: %w", err))
+	}
+
+	models.Init(db.Driver)
+
+	if err := storage.Init(); err != nil {
+		panic(fmt.Errorf("failed to initialize storage: %w", err))
+	}
+
+	runStartupMigrations(cfg.DBType, standalone)
+
+	return trustedNets
+}
+
+// startExtensions prepares what a request handler of an extension uses, then runs the
+// PostStartupHooks.
+func startExtensions(ctx context.Context) {
+	middleware.InitUseClientAuth()
+	middleware.InitUseAppAuth()
+	middleware.InitRequireWriteAccess()
+	middleware.InitRequireProjectAccess()
+	middleware.InitRequireAdminAccess()
+	middleware.InitRequireOrganizationAccess()
+	middleware.InitUseSourceMapAuth()
+	middleware.InitUseRunnerAuth()
+
+	services.InitEmail()
+	services.InitTurnstile()
+	services.InitOAuth()
+
+	for _, hook := range PostStartupHooks {
+		hook(ctx)
+	}
 }
 
 func runStartupMigrations(dbType string, standalone bool) {

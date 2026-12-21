@@ -318,7 +318,7 @@ func (a oauthController) FinishSetup(c *gin.Context) {
 		return
 	}
 
-	if err := runPostRegistrationHooks(c, tx, org, user); err != nil {
+	if err := RunPostRegistrationHooks(c, tx, org, user); err != nil {
 		c.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("FinishSetup: post-registration hook: %w", err))
 		return
 	}

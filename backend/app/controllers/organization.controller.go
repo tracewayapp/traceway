@@ -240,7 +240,7 @@ func (c *organizationController) Create(ctx *gin.Context) {
 		return
 	}
 
-	if err := runPostRegistrationHooks(ctx, tx, org, user); err != nil {
+	if err := RunPostRegistrationHooks(ctx, tx, org, user); err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, traceway.NewStackTraceErrorf("post-registration hook failed: %w", err))
 		return
 	}

@@ -110,7 +110,8 @@ def check():
 
     docker("stop", "-t", "20", tag)
     code = docker("inspect", "-f", "{{.State.ExitCode}}", tag)
-    assert code in ("0", "143"), f"exit code {code} after SIGTERM\n{docker('logs', tag)}"
+    # As PID 1 the signal it raises again is ignored, so it ends with 1, like Go. 137 is Docker's kill.
+    assert code in ("1", "143"), f"exit code {code} after SIGTERM\n{docker('logs', tag, check=False)}"
     docker("start", tag)
     wait("the restarted server", healthy)
     wait("the telemetry after a restart", stored, 30)
@@ -123,7 +124,8 @@ try:
     check()
     print(f"{image} ({storage}): ok")
 except BaseException:
-    print(subprocess.run(["docker", "logs", "--tail", "60", tag], capture_output=True, text=True))
+    log = subprocess.run(["docker", "logs", "--tail", "60", tag], capture_output=True, text=True)
+    print(log.stdout + log.stderr)
     raise
 finally:
     docker("rm", "-fv", tag, f"{tag}-pg", f"{tag}-ch", check=False)

@@ -99,9 +99,12 @@ struct Recordings {
     segments: Vec<Option<Segment>>,
 }
 
+/// Go's zero time, which a missing one decodes to.
+fn year_one() -> DateTime<Utc> {
+    DateTime::from_timestamp_secs(-62_135_596_800).unwrap_or_default()
+}
 fn recorded(t: Option<DateTime<Utc>>) -> String {
-    t.map(stamp)
-        .unwrap_or_else(|| "0001-01-01T00:00:00.000000000Z".into())
+    stamp(t.unwrap_or_else(year_one))
 }
 fn id(s: &str) -> Option<Uuid> {
     Uuid::parse_str(s).ok().filter(|v| !v.is_nil())
@@ -268,21 +271,28 @@ impl Batch<'_> {
         }
         Ok(())
     }
-    fn session(&self, s: Session, client: bool) -> Result<()> {
-        let mut fields = s.attributes.unwrap_or_default();
-        fields.insert("client.ip".into(), self.ip.clone());
-        if client {
-            fields.insert("traceway.sdk.generation".into(), "1".into());
-        }
-        let duration = s.ended_at.zip(s.started_at).map_or(0, |(end, start)| {
-            (end - start).num_nanoseconds().unwrap_or_default().max(0)
+    fn sessions(&self, rows: Vec<Session>, client: bool) -> Result<()> {
+        let sessions = rows.into_iter().map(|s| {
+            let mut attrs = s.attributes.unwrap_or_default();
+            attrs.insert("client.ip".into(), self.ip.clone());
+            if client {
+                attrs.insert("traceway.sdk.generation".into(), "1".into());
+            }
+            sessions::Session {
+                id: Uuid::parse_str(&s.id)
+                    .unwrap_or_else(|_| Uuid::new_v4())
+                    .to_string(),
+                start: s.started_at.unwrap_or_else(year_one),
+                end: s.ended_at,
+                duration: s.ended_at.zip(s.started_at).map_or(0, |(end, start)| {
+                    (end - start).num_nanoseconds().unwrap_or_default().max(0)
+                }),
+                attrs,
+                version: self.version.into(),
+                server: self.server.into(),
+            }
         });
-        self.db.prepare_cached("INSERT INTO sessions(id,project_id,started_at,ended_at,duration,client_ip,attributes,app_version,server_name,trace_id)
-            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
-            duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE sessions.duration END,
-            attributes=excluded.attributes,app_version=excluded.app_version,server_name=excluded.server_name,trace_id=''
-            WHERE sessions.project_id=excluded.project_id")?.execute(telemetry::params![Uuid::parse_str(&s.id).unwrap_or_else(|_|Uuid::new_v4()).to_string(),self.project,recorded(s.started_at),s.ended_at.map(stamp),duration,self.ip,json!(fields),self.version,self.server,""])?;
-        Ok(())
+        sessions::save(self.db, self.project, sessions.collect(), &self.ip)
     }
     fn exception(&self, mut e: Exception) -> Result<Uuid> {
         let trace = e
@@ -312,11 +322,10 @@ impl Batch<'_> {
     }
     fn recording(
         &self,
-        uploads: &recordings::Queue,
         ids: Option<&Fields>,
         mut item: Segment,
         exception: Uuid,
-    ) -> Result<()> {
+    ) -> Result<Option<recordings::Job>> {
         let session = Uuid::parse_str(&item.session_id)
             .ok()
             .map(|s| s.to_string());
@@ -328,7 +337,7 @@ impl Batch<'_> {
         } else if !exception.is_nil() {
             format!("recordings/{}/{exception}.json", self.project)
         } else {
-            return Ok(());
+            return Ok(None);
         };
         let mut keep = false;
         for v in [&mut item.events, &mut item.logs, &mut item.actions] {
@@ -340,7 +349,7 @@ impl Batch<'_> {
             }
         }
         if !keep {
-            return Ok(());
+            return Ok(None);
         }
         if self.js
             && let Some(entries) = item.logs.as_array_mut()
@@ -355,7 +364,7 @@ impl Batch<'_> {
                 }
             }
         }
-        uploads.enqueue(recordings::Job {
+        Ok(Some(recordings::Job {
             project: self.project.to_string(),
             exception,
             key,
@@ -364,8 +373,7 @@ impl Batch<'_> {
             session,
             index: item.segment_index,
             end: item.ended_at.map(stamp),
-        });
-        Ok(())
+        }))
     }
 }
 
@@ -653,6 +661,7 @@ pub fn ingest(
     };
     let mut clips = HashMap::new();
     let mut names = BTreeSet::new();
+    let mut replays = vec![];
     // Go converts every frame, then writes; here rows are written as frames convert, so the
     // conversion span covers the writes and the batch's store time is the commit.
     let converting = (!recordings)
@@ -693,10 +702,11 @@ pub fn ingest(
             batch.run(run, trace)?;
             timed(if task { 2 } else { 1 }, t);
         }
-        for session in frame.sessions.into_iter().flatten() {
+        let sessions = frame.sessions.unwrap_or_default();
+        if !sessions.is_empty() {
             let t = Instant::now();
             let _failing = monitoring::error_context("error upserting sessions");
-            batch.session(session, client)?;
+            batch.sessions(sessions, client)?;
             timed(3, t);
         }
         let resolving = (!recordings).then(|| monitoring::span("report.resolve_stack_traces"));
@@ -731,12 +741,7 @@ pub fn ingest(
             } else {
                 clips.get(&segment.exception_id).copied()
             };
-            batch.recording(
-                &app.recordings,
-                ids.as_ref(),
-                segment,
-                key.unwrap_or_default(),
-            )?;
+            replays.extend(batch.recording(ids.as_ref(), segment, key.unwrap_or_default())?);
         }
     }
     // Go writes each kind after converting every frame: the conversion span ends where the
@@ -764,6 +769,9 @@ pub fn ingest(
         }
     }
     let converted = started.elapsed();
+    // Go writes the spans first: when that fails nothing else is stored, so the SDK's retry repeats no row.
+    #[cfg(feature = "pgch")]
+    tx.flush_table("spans_v2")?;
     tx.commit()?;
     if !recordings {
         monitoring::ingest_batch(
@@ -776,6 +784,9 @@ pub fn ingest(
         );
     }
     drop(db);
+    for replay in replays {
+        app.recordings.enqueue(replay);
+    }
     register(app, project, names);
     events.publish(app, project);
     Ok(Json(json!({})).into_response())

@@ -38,6 +38,12 @@ impl Deref for Transaction<'_> {
     }
 }
 impl Transaction<'_> {
+    pub fn flush_table(&self, table: &str) -> Result<()> {
+        match self.db {
+            Connection::Pg(_) => Ok(()),
+            Connection::Ch(ch) => ch.flush_table(table),
+        }
+    }
     pub fn commit(self) -> Result<()> {
         match self.db {
             Connection::Pg(pg) => pg.command("COMMIT")?,

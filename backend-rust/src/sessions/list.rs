@@ -92,6 +92,9 @@ fn activity(
     from: Time,
     to: Time,
 ) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
     let lower = stamp(from - Delta::days(1));
     let upper = stamp(to + Delta::days(1));
     let args = [p, &lower, &upper]
@@ -163,6 +166,60 @@ pub(super) fn attach_reasons(
     Ok(())
 }
 
+/// The recordings to join the sessions `s` with, and the milliseconds `resolve` arrives at for each, to
+/// sort by (Go's sessionDurationSortKey).
+fn by_duration(table: &str) -> (String, String) {
+    let (max, idle) = (MAX.num_minutes(), IDLE.num_minutes());
+    let cap = MAX.num_milliseconds();
+    let (at, span, last, key);
+    if cfg!(feature = "pgch") {
+        at = "coalesce(r.ended_at,toDateTime64(r.recorded_at,3))";
+        span =
+            format!("maxIfOrNull({at},{at}<=toDateTime64(o.started_at,3)+INTERVAL {max} MINUTE)");
+        last = format!(
+            "greatest(if(assumeNotNull(a.last_activity)>toDateTime64(s.started_at,3)+INTERVAL {max} MINUTE,
+             assumeNotNull(coalesce(a.span_activity,toDateTime64(s.started_at,3))),assumeNotNull(a.last_activity)),toDateTime64(s.started_at,3))"
+        );
+        key = format!(
+            "if(a.last_activity IS NULL,least(intDiv(s.duration,1000000),{cap}),
+             least(toInt64(dateDiff('millisecond',toDateTime64(s.started_at,3),if(s.ended_at>{last} AND s.ended_at<{last}+INTERVAL {idle} MINUTE,
+             toDateTime64(assumeNotNull(s.ended_at),3),{last}))),{cap}))"
+        );
+    } else if cfg!(feature = "duckdb") {
+        at = "coalesce(r.ended_at,r.recorded_at)";
+        span = format!("max(CASE WHEN {at}<=o.started_at+INTERVAL {max} MINUTE THEN {at} END)");
+        last = format!(
+            "greatest(CASE WHEN a.last_activity>s.started_at+INTERVAL {max} MINUTE THEN coalesce(a.span_activity,s.started_at)
+             ELSE a.last_activity END,s.started_at)"
+        );
+        key = format!(
+            "CASE WHEN a.last_activity IS NULL THEN least(CAST(s.duration//1000000 AS BIGINT),{cap})
+             ELSE least(epoch_ms(CASE WHEN s.ended_at>{last} AND s.ended_at<{last}+INTERVAL {idle} MINUTE
+             THEN s.ended_at ELSE {last} END)-epoch_ms(s.started_at),{cap}) END"
+        );
+    } else {
+        at = "coalesce(r.ended_at,r.recorded_at)";
+        span = format!(
+            "max(CASE WHEN julianday({at})<=julianday(o.started_at)+{max}/1440.0 THEN {at} END)"
+        );
+        last = format!(
+            "max(CASE WHEN julianday(a.last_activity)>julianday(s.started_at)+{max}/1440.0 THEN coalesce(a.span_activity,s.started_at)
+             ELSE a.last_activity END,s.started_at)"
+        );
+        key = format!(
+            "CASE WHEN a.last_activity IS NULL THEN min(s.duration/1000000,{cap})
+             ELSE min(CAST(round((julianday(CASE WHEN s.ended_at>{last} AND julianday(s.ended_at)<julianday({last})+{idle}/1440.0
+             THEN s.ended_at ELSE {last} END)-julianday(s.started_at))*86400000) AS INTEGER),{cap}) END"
+        );
+    }
+    let join = format!(
+        "LEFT JOIN (SELECT r.session_id AS sid,max({at}) AS last_activity,{span} AS span_activity FROM session_recordings r
+         JOIN (SELECT id,started_at FROM {table} WHERE project_id=? AND started_at BETWEEN ? AND ?) AS o ON o.id=r.session_id
+         WHERE r.project_id=? AND r.recorded_at BETWEEN ? AND ? GROUP BY r.session_id) AS a ON a.sid=s.id"
+    );
+    (join, key)
+}
+
 pub fn read(app: &App, c: &Call, p: &str, table: &str) -> Result {
     let mut q: List = gobind::read(&c.body, "SessionSearchRequest", SEARCH)?;
     let offset = q.base.pagination.offset()?;
@@ -196,44 +253,38 @@ pub fn read(app: &App, c: &Call, p: &str, table: &str) -> Result {
         "FROM {table} WHERE project_id=? AND started_at BETWEEN ? AND ?{}",
         filter(&q, p, &mut args)
     );
-    let duration = q.base.order_by == "duration";
-    let mut data = Vec::new();
     let limit = q.base.pagination.page_size;
-    let order = if q.base.sort_direction == "asc" {
+    let direction = if q.base.sort_direction == "asc" {
         "ASC"
     } else {
         "DESC"
     };
-    let suffix = if duration {
-        String::new()
+    let count = db.query_row(
+        &format!("SELECT count(*) {sql}"),
+        params_from_iter(&args),
+        |r| r.get(0),
+    )?;
+    let order = if q.base.order_by == "duration" {
+        let (join, key) = by_duration(table);
+        let days = [stamp(from - Delta::days(1)), stamp(to + Delta::days(1))];
+        args.extend([p.to_string(), stamp(from), stamp(to), p.to_string()]);
+        args.extend(days);
+        format!("SELECT s.* FROM (SELECT * {sql}) AS s {join} ORDER BY {key}")
     } else {
-        format!(" LIMIT {limit} OFFSET {offset}")
+        format!("SELECT * {sql} ORDER BY started_at")
     };
-    let mut stmt = db.prepare(&format!(
-        "SELECT * {sql} ORDER BY started_at {order}{suffix}"
-    ))?;
-    let mut rows = stmt.query(params_from_iter(&args))?;
-    while let Some(r) = rows.next()? {
-        data.push(session_row(r)?)
-    }
-    for chunk in data.chunks_mut(200) {
-        activity(&db, p, chunk, from, to)?
-    }
-    let total = if duration {
-        let total = data.len();
-        data.sort_by_key(|s| s["duration"].as_i64().unwrap_or_default());
-        if order == "DESC" {
-            data.reverse()
-        }
-        data = data.into_iter().skip(offset).take(limit).collect();
-        total
+    let nulls = if cfg!(feature = "pgch") {
+        " SETTINGS join_use_nulls=1"
     } else {
-        db.query_row(
-            &format!("SELECT count(*) {sql}"),
-            params_from_iter(args),
-            |r| r.get(0),
-        )?
+        ""
     };
+    let mut data = db
+        .prepare(&format!(
+            "{order} {direction} LIMIT {limit} OFFSET {offset}{nulls}"
+        ))?
+        .query_map(params_from_iter(&args), session_row)?
+        .collect::<telemetry::Result<Vec<_>>>()?;
+    activity(&db, p, &mut data, from, to)?;
     attach_reasons(&db, p, &mut data)?;
-    Ok(json!({"data":go_list(data),"pagination":q.base.pagination.response(total)}))
+    Ok(json!({"data":go_list(data),"pagination":q.base.pagination.response(count)}))
 }

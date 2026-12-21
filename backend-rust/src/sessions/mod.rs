@@ -9,14 +9,14 @@ const MAX: Delta = Delta::minutes(65);
 const IDLE: Delta = Delta::minutes(15);
 type Time = DateTime<Utc>;
 type Attributes = BTreeMap<String, String>;
-struct Session {
-    id: String,
-    start: Time,
-    end: Option<Time>,
-    duration: i64,
-    attrs: Attributes,
-    version: String,
-    server: String,
+pub struct Session {
+    pub id: String,
+    pub start: Time,
+    pub end: Option<Time>,
+    pub duration: i64,
+    pub attrs: Attributes,
+    pub version: String,
+    pub server: String,
 }
 #[derive(Default)]
 pub struct Batch(BTreeMap<String, Session>);
@@ -105,20 +105,79 @@ impl Batch {
         );
     }
     pub fn write(self, db: &telemetry::Connection, p: &str, ip: IpAddr) -> Result<()> {
-        for mut s in self.0.into_values() {
+        let mut sessions = self.0.into_values().collect::<Vec<_>>();
+        for s in &mut sessions {
             s.attrs.insert("client.ip".into(), ip.to_string());
-            save(db, p, &s, ip.to_string())?;
         }
-        Ok(())
+        save(db, p, sessions, &ip.to_string())
     }
 }
-fn save(db: &telemetry::Connection, p: &str, s: &Session, ip: String) -> Result<()> {
-    db.prepare_cached("INSERT INTO sessions(id,project_id,started_at,ended_at,duration,client_ip,attributes,app_version,server_name,trace_id)
-        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
-        duration=CASE WHEN excluded.ended_at IS NOT NULL THEN excluded.duration ELSE sessions.duration END,
+// Rows are ranked by version in ClickHouse, and one that records an end ranks above every one that does
+// not: an update that missed an end written at the same moment must not survive it.
+const END_LEAD: Delta = Delta::days(100 * 365);
+/// Stores the sessions. An end that is recorded stays when a later update comes without one.
+pub fn save(db: &telemetry::Connection, p: &str, rows: Vec<Session>, ip: &str) -> Result<()> {
+    let mut ends = recorded_ends(db, p, &rows)?;
+    let (column, value) = if cfg!(feature = "pgch") {
+        (",version", ",?")
+    } else {
+        ("", "")
+    };
+    let mut stmt = db.prepare_cached(&format!("INSERT INTO sessions(id,project_id,started_at,ended_at,duration,client_ip,attributes,app_version,server_name,trace_id{column})
+        VALUES(?,?,?,?,?,?,?,?,?,?{value}) ON CONFLICT(id) DO UPDATE SET ended_at=coalesce(excluded.ended_at,sessions.ended_at),
+        duration=CASE WHEN excluded.duration>0 THEN excluded.duration ELSE sessions.duration END,
         attributes=excluded.attributes,app_version=excluded.app_version,server_name=excluded.server_name,trace_id=''
-        WHERE sessions.project_id=excluded.project_id")?.execute(telemetry::params![s.id,p,stamp(s.start),s.end.map(stamp),s.duration,ip,json!(s.attrs),s.version,s.server,""])?;
+        WHERE sessions.project_id=excluded.project_id"))?;
+    for s in rows {
+        let mut end = s.end.map(stamp);
+        let mut duration = s.duration;
+        if end.is_none()
+            && let Some(stored) = ends.remove(&(s.id.clone(), s.start.timestamp()))
+        {
+            (end, duration) = (Some(stored.0), stored.1)
+        }
+        let attrs = json!(s.attrs);
+        let start = stamp(s.start);
+        if cfg!(feature = "pgch") {
+            let lead = end.as_ref().map_or(Delta::zero(), |_| END_LEAD);
+            let version = stamp(Utc::now() + lead);
+            stmt.execute(telemetry::params![
+                s.id, p, start, end, duration, ip, attrs, s.version, s.server, "", version
+            ])?;
+        } else {
+            stmt.execute(telemetry::params![
+                s.id, p, start, end, duration, ip, attrs, s.version, s.server, ""
+            ])?;
+        }
+    }
     Ok(())
+}
+type Ends = HashMap<(String, i64), (String, i64)>;
+/// ClickHouse has no upsert: the end and duration it holds for each session that arrives without one, by
+/// the id and start (in whole seconds, as stored) that make a row.
+fn recorded_ends(db: &telemetry::Connection, p: &str, rows: &[Session]) -> Result<Ends> {
+    let open = rows.iter().filter(|s| s.end.is_none()).collect::<Vec<_>>();
+    let starts = || open.iter().map(|s| s.start);
+    let (Some(first), Some(last)) = (starts().min(), starts().max()) else {
+        return Ok(Ends::new());
+    };
+    if !cfg!(feature = "pgch") {
+        return Ok(Ends::new());
+    }
+    let sql = format!(
+        "SELECT toString(id),toUnixTimestamp(started_at),argMax(assumeNotNull(ended_at),version),argMax(duration,version) FROM sessions
+         WHERE project_id=? AND started_at BETWEEN ? AND ? AND id IN ({}) AND ended_at IS NOT NULL GROUP BY id,started_at",
+        vec!["?"; open.len()].join(",")
+    );
+    let window = [p.into(), stamp(first - Delta::seconds(1)), stamp(last)];
+    let args = window.into_iter().chain(open.iter().map(|s| s.id.clone()));
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(telemetry::params_from_iter(args))?;
+    let mut ends = Ends::new();
+    while let Some(r) = rows.next()? {
+        ends.insert((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?));
+    }
+    Ok(ends)
 }
 struct Segment {
     path: String,

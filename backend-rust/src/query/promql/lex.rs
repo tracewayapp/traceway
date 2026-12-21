@@ -441,7 +441,7 @@ impl<'a> Lexer<'a> {
                     self.emit(DURATION);
                     return Some(State::Statements);
                 }
-                let text = quote(self.input[self.start..self.pos].as_bytes());
+                let text = quote(&self.input.as_bytes()[self.start..self.pos]);
                 self.error(format!("bad number or duration syntax: {text}"))
             }
             State::KeywordOrIdentifier => {
@@ -471,10 +471,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn followed_by_left_paren(&self) -> bool {
-        self.input[self.pos..]
-            .chars()
-            .find(|c| !is_space(Some(*c)))
-            == Some('(')
+        self.input[self.pos..].chars().find(|c| !is_space(Some(*c))) == Some('(')
     }
 
     fn scan_duration_keyword(&mut self) -> bool {
@@ -579,7 +576,8 @@ impl<'a> Lexer<'a> {
                     self.got_colon = true;
                     return Some(State::Statements);
                 }
-                if matches!(c, Some('s' | 'S' | 'r' | 'R' | 'm' | 'M')) && self.scan_duration_keyword()
+                if matches!(c, Some('s' | 'S' | 'r' | 'R' | 'm' | 'M'))
+                    && self.scan_duration_keyword()
                 {
                     return Some(State::Statements);
                 }
@@ -665,7 +663,7 @@ impl<'a> Lexer<'a> {
                     return self.error(format!(
                         "unexpected character after '!' inside braces: {}",
                         rune(n)
-                    ))
+                    ));
                 }
             },
             Some('{') => return self.error("unexpected left brace '{'".into()),
@@ -858,7 +856,7 @@ impl<'a> Lexer<'a> {
                 return self.error(format!(
                     "unexpected character in duration expression: {}",
                     rune(c)
-                ))
+                ));
             }
         }
         Some(State::DurationExpr)

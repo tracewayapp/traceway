@@ -9,10 +9,10 @@ mod windows;
 use super::*;
 pub use api::api;
 pub(super) use api::go_duration;
-pub(super) use syntax::go_regex_error;
 use plan::{Field, Kind, LEVELS, UNKNOWN_SERVICE};
 use regex::Regex;
 use std::time::Instant;
+pub(super) use syntax::go_regex_error;
 
 type Apply = Box<dyn FnMut(&mut Vec<Line>) -> Result<()>>;
 

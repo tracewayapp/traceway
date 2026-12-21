@@ -350,7 +350,8 @@ fn binary(node: &mut Option<Node>) -> Step<&mut Binary> {
 }
 
 fn out_of_range(val: f64) -> bool {
-    val > 9223372036.854775808 || val < -9223372036.854775808
+    let limit = (1u64 << 63) as f64 / 1e9;
+    val > limit || val < -limit
 }
 
 fn go_float(x: f64) -> String {
@@ -403,7 +404,9 @@ fn model_duration(s: &str) -> Result<i64, String> {
         }
         let n: u64 = rest[..digits].parse().map_err(|_| invalid())?;
         rest = &rest[digits..];
-        let end = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(rest.len());
         let unit = &rest[..end];
         rest = &rest[end..];
         if unit.is_empty() {
@@ -422,7 +425,7 @@ fn model_duration(s: &str) -> Result<i64, String> {
                     "unknown unit {} in duration {}",
                     quote(unit.as_bytes()),
                     quote(s.as_bytes())
-                ))
+                ));
             }
         };
         if order <= last {
@@ -497,7 +500,10 @@ fn position(query: &str, pos: i64) -> String {
     }
     let head = &query.as_bytes()[..pos as usize];
     let line = 1 + head.iter().filter(|b| **b == b'\n').count();
-    let last = head.iter().rposition(|b| *b == b'\n').map_or(-1, |i| i as i64);
+    let last = head
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(-1, |i| i as i64);
     format!("{line}:{}", pos - last)
 }
 
@@ -528,10 +534,7 @@ impl<'a> Parser<'a> {
 
     fn first_error(&self) -> Option<String> {
         self.errors.first().map(|(pos, message)| {
-            format!(
-                "{}: parse error: {message}",
-                position(self.lex.input, *pos)
-            )
+            format!("{}: parse error: {message}", position(self.lex.input, *pos))
         })
     }
 
@@ -672,11 +675,7 @@ impl<'a> Parser<'a> {
                     at(&ACT, g)
                 } else {
                     let s = at(&ACT, j);
-                    if at(&CHK, s) != -lhs {
-                        at(&ACT, g)
-                    } else {
-                        s
-                    }
+                    if at(&CHK, s) != -lhs { at(&ACT, g) } else { s }
                 };
                 val = self.action(n, dollars)?;
                 continue 'stack;
@@ -692,7 +691,11 @@ impl<'a> Parser<'a> {
             return f;
         }
         let hex = val.len() > 1 && val[1..].starts_with(['x', 'X']);
-        let overflow = !hex && val.replace('_', "").parse::<f64>().is_ok_and(f64::is_infinite);
+        let overflow = !hex
+            && val
+                .replace('_', "")
+                .parse::<f64>()
+                .is_ok_and(f64::is_infinite);
         let why = if overflow {
             "value out of range"
         } else {
@@ -716,7 +719,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn aggregate(&mut self, op: &Item, modifier: Option<Node>, args: Option<Node>, overread: bool) -> Step<Node> {
+    fn aggregate(
+        &mut self,
+        op: &Item,
+        modifier: Option<Node>,
+        args: Option<Node>,
+        overread: bool,
+    ) -> Step<Node> {
         if !matches!(modifier, Some(Node::Aggregate { .. })) {
             return Err(Panic);
         }
@@ -732,11 +741,17 @@ impl<'a> Parser<'a> {
             range,
         };
         if args.is_empty() {
-            self.err(range.0, "no arguments for aggregate expression provided".into());
+            self.err(
+                range.0,
+                "no arguments for aggregate expression provided".into(),
+            );
             return Ok(node);
         }
         let mut wanted = 1;
-        if matches!(op.typ, TOPK | BOTTOMK | COUNT_VALUES | QUANTILE | LIMITK | LIMIT_RATIO) {
+        if matches!(
+            op.typ,
+            TOPK | BOTTOMK | COUNT_VALUES | QUANTILE | LIMITK | LIMIT_RATIO
+        ) {
             if matches!(op.typ, LIMITK | LIMIT_RATIO) {
                 let name = type_str(op.typ).unwrap_or_default();
                 self.err(range.0, format!("{name}() is experimental and must be enabled with --enable-feature=promql-experimental-functions"));
@@ -764,7 +779,13 @@ impl<'a> Parser<'a> {
         Ok(node)
     }
 
-    fn binary(&mut self, lhs: Option<Node>, op: &Item, modifiers: Option<Node>, rhs: Option<Node>) -> Step<Node> {
+    fn binary(
+        &mut self,
+        lhs: Option<Node>,
+        op: &Item,
+        modifiers: Option<Node>,
+        rhs: Option<Node>,
+    ) -> Step<Node> {
         let Some(Node::Binary(mut b)) = modifiers else {
             return Err(Panic);
         };
@@ -852,7 +873,10 @@ impl<'a> Parser<'a> {
                 _ => return Ok(()),
             },
             Node::Subquery { .. } => {
-                self.err(start, format!("{name} modifier is not supported for subqueries"));
+                self.err(
+                    start,
+                    format!("{name} modifier is not supported for subqueries"),
+                );
                 return Ok(());
             }
             _ => {
@@ -868,7 +892,10 @@ impl<'a> Parser<'a> {
             selector.smoothed
         };
         if conflict {
-            self.err(start, "anchored and smoothed modifiers cannot be used together".into());
+            self.err(
+                start,
+                "anchored and smoothed modifiers cannot be used together".into(),
+            );
         }
         Ok(())
     }
@@ -877,10 +904,13 @@ impl<'a> Parser<'a> {
     fn at(&mut self, node: &mut Option<Node>, timestamp: Option<f64>, preprocessor: i32) -> Step {
         let node = node.as_mut().ok_or(Panic)?;
         let start = node.range().0;
-        if let Some(ts) = timestamp {
-            if !ts.is_finite() || ts >= i64::MAX as f64 || ts <= i64::MIN as f64 {
-                self.err(start, format!("timestamp out of bounds for @ modifier: {}", go_float(ts)));
-            }
+        if let Some(ts) = timestamp
+            && (!ts.is_finite() || ts >= i64::MAX as f64 || ts <= i64::MIN as f64)
+        {
+            self.err(
+                start,
+                format!("timestamp out of bounds for @ modifier: {}", go_float(ts)),
+            );
         }
         let (at, current, end) = match node {
             Node::Vector(v) => (&mut v.at, &mut v.preprocessor, &mut v.range.1),
@@ -917,7 +947,10 @@ impl<'a> Parser<'a> {
 
     fn unary_duration(&mut self, op: &Item, node: Option<Node>, wrapped: bool) -> Node {
         let Ok(mut e) = expr(node) else {
-            self.err(op.pos, "expected number literal or duration expression".into());
+            self.err(
+                op.pos,
+                "expected number literal or duration expression".into(),
+            );
             return zero();
         };
         if wrapped {
@@ -947,7 +980,10 @@ impl<'a> Parser<'a> {
                 }
             }
             _ => {
-                self.err(op.pos, "expected number literal or duration expression".into());
+                self.err(
+                    op.pos,
+                    "expected number literal or duration expression".into(),
+                );
                 zero()
             }
         }
@@ -956,10 +992,14 @@ impl<'a> Parser<'a> {
     fn function(&mut self, name: &Item, args: Option<Node>) -> Step<Node> {
         let func = FUNCTIONS.iter().find(|f| f.name == name.val).copied();
         match func {
-            None => self.err(name.pos, format!("unknown function with name {}", quote(name.val.as_bytes()))),
-            Some(f) if f.experimental => {
-                self.err(name.pos, format!("function {} is not enabled", quote(name.val.as_bytes())))
-            }
+            None => self.err(
+                name.pos,
+                format!("unknown function with name {}", quote(name.val.as_bytes())),
+            ),
+            Some(f) if f.experimental => self.err(
+                name.pos,
+                format!("function {} is not enabled", quote(name.val.as_bytes())),
+            ),
             _ => {}
         }
         Ok(Node::Call {
@@ -980,8 +1020,12 @@ impl<'a> Parser<'a> {
             3 => self.err(0, "no expression found in input".into()),
             4 | 5 => self.result = take(&mut d, 1),
             7 => self.unexpected("", ""),
-            23 => v.node = Some(self.aggregate(&v.item, take(&mut d, 1), take(&mut d, 2), false)?),
-            24 => v.node = Some(self.aggregate(&v.item, take(&mut d, 2), take(&mut d, 1), false)?),
+            23 => {
+                v.node = Some(self.aggregate(&v.item, take(&mut d, 1), take(&mut d, 2), false)?)
+            }
+            24 => {
+                v.node = Some(self.aggregate(&v.item, take(&mut d, 2), take(&mut d, 1), false)?)
+            }
             25 => {
                 let placeholder = aggregate_placeholder();
                 v.node = Some(self.aggregate(&v.item, placeholder, take(&mut d, 1), true)?)
@@ -989,7 +1033,8 @@ impl<'a> Parser<'a> {
             26 => {
                 self.unexpected("aggregation", "");
                 let placeholder = aggregate_placeholder();
-                v.node = Some(self.aggregate(&v.item, placeholder, Some(Node::List(vec![])), false)?)
+                v.node =
+                    Some(self.aggregate(&v.item, placeholder, Some(Node::List(vec![])), false)?)
             }
             27 | 28 => v.node = aggregate_placeholder(),
             29..=46 => {
@@ -1019,7 +1064,11 @@ impl<'a> Parser<'a> {
             54 | 55 => {
                 let include = d[2].strings.take().unwrap_or_default();
                 let b = binary(&mut v.node)?;
-                b.card = if n == 54 { Card::ManyToOne } else { Card::OneToMany };
+                b.card = if n == 54 {
+                    Card::ManyToOne
+                } else {
+                    Card::OneToMany
+                };
                 b.include = include
             }
             57..=59 => {
@@ -1052,7 +1101,10 @@ impl<'a> Parser<'a> {
             70 => {
                 let unquoted = unquote(&v.item.val);
                 if unquoted.is_empty() || std::str::from_utf8(&unquoted).is_err() {
-                    self.err(v.item.pos, format!("invalid label name for grouping: {}", quote(&unquoted)))
+                    self.err(
+                        v.item.pos,
+                        format!("invalid label name for grouping: {}", quote(&unquoted)),
+                    )
                 }
                 v.item.pos += 1;
                 v.item.val = String::from_utf8_lossy(&unquoted).into_owned()
@@ -1084,7 +1136,10 @@ impl<'a> Parser<'a> {
                 v.node = Some(Node::List(args))
             }
             82 => v.node = Some(Node::List(vec![expr(v.node.take())?])),
-            83 => self.err(d[1].item.pos, "trailing commas not allowed in function call args".into()),
+            83 => self.err(
+                d[1].item.pos,
+                "trailing commas not allowed in function call args".into(),
+            ),
             84 => {
                 v.node = Some(Node::Paren {
                     expr: Box::new(expr(take(&mut d, 1))?),
@@ -1156,9 +1211,15 @@ impl<'a> Parser<'a> {
                 })
             }
             98 => self.unexpected("subquery selector", "\"]\""),
-            99 => self.unexpected("subquery selector", "number, duration, step(), range(), or \"]\""),
+            99 => self.unexpected(
+                "subquery selector",
+                "number, duration, step(), range(), or \"]\"",
+            ),
             100 => self.unexpected("subquery or range", "\":\" or \"]\""),
-            101 => self.unexpected("subquery or range selector", "number, duration, step(), or range()"),
+            101 => self.unexpected(
+                "subquery or range selector",
+                "number, duration, step(), or range()",
+            ),
             102 => {
                 v.node = Some(match take(&mut d, 1) {
                     Some(Node::Number { mut val, range }) => {
@@ -1203,7 +1264,11 @@ impl<'a> Parser<'a> {
                     107 => (d[1].matchers.take().unwrap_or_default(), d[3].item.end()),
                     _ => (vec![], d[1].item.end()),
                 };
-                v.node = Some(Node::Vector(selector(String::new(), matchers, (v.item.pos, close))))
+                v.node = Some(Node::Vector(selector(
+                    String::new(),
+                    matchers,
+                    (v.item.pos, close),
+                )))
             }
             109 => {
                 if let (Some(list), Some(m)) = (v.matchers.as_mut(), d[2].matcher.take()) {
@@ -1350,7 +1415,11 @@ impl<'a> Parser<'a> {
                 let op = d[1].item.clone();
                 let by_zero = matches!(rhs, Some(Node::Number { val, .. }) if val == 0.0);
                 v.node = Some(if matches!(n, 302 | 303) && by_zero {
-                    let what = if n == 302 { "division by zero" } else { "modulo by zero" };
+                    let what = if n == 302 {
+                        "division by zero"
+                    } else {
+                        "modulo by zero"
+                    };
                     self.err(op.pos, what.into());
                     zero()
                 } else {
@@ -1420,10 +1489,16 @@ impl<'a> Parser<'a> {
                 let set = matches!(b.op, LAND | LOR | LUNLESS);
                 let name = quote(type_str(b.op).unwrap_or_default().as_bytes());
                 if b.returns_bool && !comparison {
-                    self.err(op_start, "bool modifier can only be used on comparison operators".into())
+                    self.err(
+                        op_start,
+                        "bool modifier can only be used on comparison operators".into(),
+                    )
                 }
                 if comparison && !b.returns_bool && rhs.ty() == S && lhs.ty() == S {
-                    self.err(op_start, "comparisons between scalars must use BOOL modifier".into())
+                    self.err(
+                        op_start,
+                        "comparisons between scalars must use BOOL modifier".into(),
+                    )
                 }
                 if set && b.card == Card::OneToOne {
                     b.card = Card::ManyToMany
@@ -1433,25 +1508,42 @@ impl<'a> Parser<'a> {
                         if l1 == l2 && b.on {
                             self.err(
                                 op_start,
-                                format!("label {} must not occur in ON and GROUP clause at once", quote(l1.as_bytes())),
+                                format!(
+                                    "label {} must not occur in ON and GROUP clause at once",
+                                    quote(l1.as_bytes())
+                                ),
                             )
                         }
                     }
                 }
                 if lt != S && lt != V {
                     let at = lhs.range().0;
-                    self.err(at, "binary expression must contain only scalar and instant vector types".into())
+                    self.err(
+                        at,
+                        "binary expression must contain only scalar and instant vector types"
+                            .into(),
+                    )
                 }
                 if rt != S && rt != V {
                     let at = rhs.range().0;
-                    self.err(at, "binary expression must contain only scalar and instant vector types".into())
+                    self.err(
+                        at,
+                        "binary expression must contain only scalar and instant vector types"
+                            .into(),
+                    )
                 }
                 if (lt != V || rt != V) && b.matching {
                     if !b.labels.is_empty() {
-                        self.err(start, "vector matching only allowed between instant vectors".into())
+                        self.err(
+                            start,
+                            "vector matching only allowed between instant vectors".into(),
+                        )
                     }
                     if b.fill {
-                        self.err(start, "filling in missing series only allowed between instant vectors".into())
+                        self.err(
+                            start,
+                            "filling in missing series only allowed between instant vectors".into(),
+                        )
                     }
                     b.matching = false
                 } else if set {
@@ -1462,11 +1554,17 @@ impl<'a> Parser<'a> {
                         self.err(start, "set operations must always be many-to-many".into())
                     }
                     if b.fill {
-                        self.err(start, "filling in missing series not allowed for set operators".into())
+                        self.err(
+                            start,
+                            "filling in missing series not allowed for set operators".into(),
+                        )
                     }
                 }
                 if (lt == S || rt == S) && set {
-                    self.err(start, format!("set operator {name} not allowed in binary scalar expression"))
+                    self.err(
+                        start,
+                        format!("set operator {name} not allowed in binary scalar expression"),
+                    )
                 }
             }
             Node::Call { func, args, .. } => {
@@ -1477,15 +1575,28 @@ impl<'a> Parser<'a> {
                 let name = quote(f.name.as_bytes());
                 if f.variadic == 0 {
                     if nargs != got {
-                        self.err(start, format!("expected {nargs} argument(s) in call to {name}, got {got}"))
+                        self.err(
+                            start,
+                            format!("expected {nargs} argument(s) in call to {name}, got {got}"),
+                        )
                     }
                 } else {
                     let na = nargs - 1;
                     if na > got {
-                        self.err(start, format!("expected at least {na} argument(s) in call to {name}, got {got}"))
+                        self.err(
+                            start,
+                            format!(
+                                "expected at least {na} argument(s) in call to {name}, got {got}"
+                            ),
+                        )
                     } else if f.variadic > 0 && na + f.variadic < got {
                         let most = na + f.variadic;
-                        self.err(start, format!("expected at most {most} argument(s) in call to {name}, got {got}"))
+                        self.err(
+                            start,
+                            format!(
+                                "expected at most {most} argument(s) in call to {name}, got {got}"
+                            ),
+                        )
                     }
                 }
                 for (i, arg) in args.iter_mut().enumerate() {
@@ -1528,7 +1639,13 @@ impl<'a> Parser<'a> {
             Node::Subquery { expr, .. } => {
                 let t = self.check(expr);
                 if t != V {
-                    self.err(start, format!("subquery is only allowed on instant vector, got {} instead", raw(t)))
+                    self.err(
+                        start,
+                        format!(
+                            "subquery is only allowed on instant vector, got {} instead",
+                            raw(t)
+                        ),
+                    )
                 }
             }
             Node::Matrix { selector, .. } => {
@@ -1547,11 +1664,16 @@ impl<'a> Parser<'a> {
                         }
                     }
                 } else if s.matchers.iter().all(|m| m.is_match("")) {
-                    self.err(start, "vector selector must contain at least one non-empty matcher".into())
+                    self.err(
+                        start,
+                        "vector selector must contain at least one non-empty matcher".into(),
+                    )
                 }
             }
             Node::Number { .. } | Node::Str { .. } => {}
-            Node::Duration { .. } => self.err(start, "unknown node type: *parser.DurationExpr".into()),
+            Node::Duration { .. } => {
+                self.err(start, "unknown node type: *parser.DurationExpr".into())
+            }
         }
         typ
     }

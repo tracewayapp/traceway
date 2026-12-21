@@ -3,6 +3,10 @@ use axum::body::{Body, Bytes};
 use std::convert::Infallible;
 use tokio::sync::watch;
 use traceway_cli::mcp::Server;
+/// The version Go's server reports over HTTP, written into Go's own initialize answer.
+static SERVER_VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"("serverInfo":\{[^{}]*"version":)"[^"]*""#).unwrap()
+});
 
 struct Session {
     user: i64,
@@ -809,7 +813,8 @@ async fn post(
                         quote(method)
                     ),
                 )
-            } else if let Some(((raw, _), Ty::Struct(kind, _))) = params.as_ref().zip(params_type(method))
+            } else if let Some(((raw, _), Ty::Struct(kind, _))) =
+                params.as_ref().zip(params_type(method))
                 && let Err(e) = Parser::new(raw).typed(0, &params_type(method).unwrap_or(Ty::Any))
             {
                 failed(
@@ -832,28 +837,29 @@ async fn post(
             ) {
                 failed(-32601, &format!("method not found: {}", quote(method)))
             } else if method == "logging/setLevel" {
-                (Some(json!({})), None)
+                (Some("{}".to_string()), None)
             } else if method == "subscriptions/listen" {
                 failed(
                     -32602,
                     "invalid params: missing required 'notifications' field",
                 )
             } else {
-                let request = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params.as_ref().map(|p| &p.1)});
-                let mut reply = server.rpc(&request).unwrap_or_default();
-                if let Some(info) = reply.pointer_mut("/result/serverInfo/version") {
-                    *info = "0.0.1".into();
-                }
-                match reply.get("error") {
-                    Some(e) => (
+                let (raw, p) = params
+                    .as_ref()
+                    .map_or((&b"null"[..], &Value::Null), |p| (&p.0[..], &p.1));
+                match server.answer(method, raw, p) {
+                    traceway_cli::mcp::Answer::Result(text) if method == "initialize" => (
+                        Some(
+                            SERVER_VERSION
+                                .replace_all(&text, "${1}\"0.0.1\"")
+                                .into_owned(),
+                        ),
                         None,
-                        Some((
-                            e["code"].as_i64().unwrap_or_default(),
-                            e["message"].as_str().unwrap_or_default().to_string(),
-                            e.get("data").map(Value::to_string),
-                        )),
                     ),
-                    None => (Some(reply["result"].clone()), None),
+                    traceway_cli::mcp::Answer::Result(text) => (Some(text), None),
+                    traceway_cli::mcp::Answer::Error(code, message, data) => {
+                        (None, Some((code, message, data)))
+                    }
                 }
             };
             let data = match (result, error) {

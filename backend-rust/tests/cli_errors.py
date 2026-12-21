@@ -1,0 +1,343 @@
+"""Both CLIs and both MCP servers against one server: error codes, texts, hints and exit codes,
+argument errors and the confirmation prompt must be identical."""
+import json
+import os
+import pty
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from contextlib import closing
+from mcp import Stdio, init
+from server import AT, REGISTRATION, fresh, iso
+
+EDITIONS = {False: ("GO_CLI", "CLI"), True: ("GO_WRITE", "WRITE_CLI")}
+
+
+def closed_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Errors(unittest.TestCase):
+    def setUp(self):
+        self.c = self.enterContext(fresh())
+        self.org = self.c.register()["organizations"][0]["id"]
+        self.url = f"http://127.0.0.1:{self.c.conn.port}"
+        self.home = self.enterContext(tempfile.TemporaryDirectory())
+        self.env = dict(PATH=os.environ["PATH"], HOME=self.home)
+        for write in EDITIONS:
+            subprocess.run([os.environ[EDITIONS[write][0]], "login", "--url", self.url, "--username",
+                            REGISTRATION["email"], "--password-stdin"], input=REGISTRATION["password"] + "\n",
+                           check=True, env=self.env, text=True, capture_output=True, timeout=10)
+        self.files = self.enterContext(tempfile.TemporaryDirectory())
+
+    def file(self, body):
+        path = os.path.join(self.files, f"{len(os.listdir(self.files))}.json")
+        with open(path, "w") as f:
+            f.write(body if isinstance(body, str) else json.dumps(body))
+        return path
+
+    def run_cli(self, binary, args, stdin, env, tty):
+        env = dict(self.env, **(env or {}))
+        if not tty:
+            p = subprocess.run([binary, *args], input=stdin or "", env=env, capture_output=True, text=True, timeout=20)
+            return p.stdout, p.stderr, p.returncode
+        master, slave = pty.openpty()
+        try:
+            p = subprocess.Popen([binary, *args], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 env=env, text=True)
+            os.close(slave)
+            os.write(master, stdin.encode())
+            out, err = p.communicate(timeout=20)
+        finally:
+            os.close(master)
+        return out, err, p.returncode
+
+    def same(self, write, *args, stdin=None, env=None, tty=False, project=True):
+        """Run one command with both CLIs of an edition and return the shared (stdout, stderr, code)."""
+        args = [*args, *(["--project", self.c.project] if project else [])]
+        go, rust = [self.run_cli(os.environ[key], args, stdin, env, tty) for key in EDITIONS[write]]
+        if go != rust and os.getenv("SHOW"):
+            print("CLI", write, tty, args[:-2] if project else args, "\n  GO:", repr(go)[:600], "\n  RS:", repr(rust)[:600])
+        with self.subTest(args=args, write=write, tty=tty):
+            self.assertEqual(go, rust)
+        return go
+
+    def mcp(self, write, calls, url=None, token=None):
+        """Call tools on both MCP servers of an edition and compare the text and isError of every answer."""
+        answers = []
+        for key in EDITIONS[write]:
+            rpc = Stdio(os.environ[key], url or self.url, token or self.c.token, self.c.project)
+            try:
+                rpc.call("initialize", **init())
+                rpc.call("notifications/initialized")
+                answers.append([(r["content"][0]["text"], bool(r.get("isError")))
+                                for r in (rpc.call("tools/call", name=name, arguments=a) for name, a in calls)])
+            finally:
+                rpc.close()
+        for call, go, rust in zip(calls, *answers):
+            if go != rust and os.getenv("SHOW"):
+                print("MCP", write, call, "\n  GO:", repr(go)[:600], "\n  RS:", repr(rust)[:600])
+            with self.subTest(tool=call, write=write):
+                self.assertEqual(go, rust)
+        return answers[0]
+
+    def state(self, write, **changes):
+        path = os.path.join(self.home, ".local/state", "traceway-write" if write else "traceway", "state.json")
+        with open(path) as f:
+            data = json.load(f)
+        data["profiles"]["default"].update(changes)
+        with open(path, "w") as f:
+            json.dump(data, f)
+
+    def config(self, write, **changes):
+        path = os.path.join(self.home, ".config", "traceway-write" if write else "traceway", "config.json")
+        with open(path) as f:
+            data = json.load(f)
+        data["profiles"]["default"].update(changes)
+        with open(path, "w") as f:
+            json.dump(data, f)
+
+    def page_body(self, **extra):
+        return dict(name="Shop", slug="shop", checkIds=[1], **extra)
+
+    def test_status_answers(self):
+        team = self.file(dict(name="Support"))
+        for output in [[], ["--output", "table"], ["--output", "yaml"]]:
+            self.same(True, "teams", "create", "--organization", str(self.org), "--file", team, "--yes", *output)
+        scoped = self.c.call("POST", "login", dict(email=REGISTRATION["email"], password=REGISTRATION["password"],
+                                                   scope="traceway:write"))["token"]
+        self.mcp(True, [("create_team", dict(organization_id=self.org, data=dict(name="Support")))], token=scoped)
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        self.c.call("POST", "synthetics/checks", dict(name="Shop", checkType="tcp", intervalSeconds=3600, enabled=False,
+                    timeoutSeconds=3, failureThreshold=2, config=dict(host="127.0.0.1", port=1)), scoped=True, status=201)
+        self.c.call("POST", f"organizations/{self.org}/status-pages", self.page_body(), status=201)
+        stale = iso(AT)
+        for output in [[], ["--output", "table"]]:
+            for write, args in [
+                (False, ["slos", "show", "999"]),
+                (False, ["pages", "show", "999"]),
+                (False, ["monitors", "show", "999"]),
+                (False, ["schedules", "show", "999", "--organization", str(self.org)]),
+                (False, ["teams", "list", "--organization", "999"]),
+                (False, ["exceptions", "show", "0123456789abcdef"]),
+                (True, ["teams", "update", "999", "--organization", str(self.org), "--file", team, "--yes"]),
+                (True, ["pages", "ack", "999", "--yes"]),
+                (True, ["monitors", "run", "999", "--yes"]),
+                (True, ["alerts", "enable", "999", "--yes"]),
+                (True, ["post-mortems", "update", "999", "--title", "x", "--yes"]),
+                (True, ["status-pages", "update", "1", "--organization", str(self.org), "--yes",
+                        "--file", self.file(self.page_body(expectedUpdatedAt=stale))]),
+                (True, ["status-pages", "create", "--organization", str(self.org), "--yes",
+                        "--file", self.file(dict(self.page_body(), slug="other", checkIds=[999]))]),
+                (True, ["status-pages", "create", "--organization", str(self.org), "--yes",
+                        "--file", self.file(self.page_body())]),
+                (True, ["schedules", "timeline", "1", "--organization", str(self.org),
+                        "--from", iso(AT), "--to", iso(AT + 3600)]),
+            ]:
+                self.same(write, *args, *output)
+        self.mcp(False, [("get_slo", dict(id=999)), ("get_check", dict(id=999)), ("get_page", dict(id=999)),
+                         ("list_teams", dict(organization_id=999)),
+                         ("get_oncall_schedule", dict(organization_id=self.org, id=999))])
+        self.mcp(True, [("update_team", dict(organization_id=self.org, id=999, data=dict(name="x"))),
+                        ("acknowledge_page", dict(id=999)), ("run_check", dict(id=999)),
+                        ("update_status_page", dict(organization_id=self.org, id=1,
+                                                    data=self.page_body(expectedUpdatedAt=stale))),
+                        ("create_status_page", dict(organization_id=self.org, data=dict(self.page_body(), slug="other",
+                                                                                         checkIds=[999]))),
+                        ("create_status_page", dict(organization_id=self.org, data=self.page_body()))])
+        with closing(sqlite3.connect(self.c.directory / "traceway.db")) as db:
+            db.execute("DROP TABLE status_pages")
+        for output in [[], ["--output", "table"]]:
+            self.same(False, "status-pages", "list", "--organization", str(self.org), *output)
+        self.mcp(False, [("list_status_pages", dict(organization_id=self.org))])
+        self.mcp(True, [("delete_status_page", dict(organization_id=self.org, id=1))])
+
+    def test_credentials(self):
+        port = closed_port()
+        missing = "6f9d4d0a-4c55-4a56-9d0e-3f1f6f7a2b10"
+        for output in [[], ["--output", "table"]]:
+            self.same(False, "sessions", "show", missing, *output)
+            self.same(False, "sessions", "show", missing, "--started-at", iso(AT), *output)
+        self.mcp(False, [("get_session", dict(id=missing)), ("get_session", dict(id=missing, started_at=iso(AT)))])
+        for write in EDITIONS:
+            self.same(write, "login", "--url", self.url, "--username", REGISTRATION["email"], "--password-stdin",
+                      stdin="wrong\n", project=False)
+        self.mcp(False, [("list_projects", {}), ("list_slos", {})], token="bogus")
+        self.mcp(True, [("create_team", dict(organization_id=self.org, data=dict(name="x")))], token="bogus")
+        self.mcp(False, [("list_projects", {}), ("list_slos", {})], url=f"http://127.0.0.1:{port}")
+        self.mcp(True, [("update_team", dict(organization_id=self.org, id=1, data=dict(name="x")))],
+                 url=f"http://127.0.0.1:{port}")
+        for write in EDITIONS:
+            self.state(write, jwt="bogus", refresh_token="bogus")
+            for output in [[], ["--output", "table"]]:
+                self.same(write, "slos", "list", *output)
+                self.same(write, "projects", "list", *output, project=False)
+                self.same(write, "slos", "list", "--profile", "default", *output)
+            self.state(write, credential_kind="pat", refresh_token="")
+            self.same(write, "slos", "list")
+            self.config(write, url=f"http://127.0.0.1:{port}")
+            for output in [[], ["--output", "table"]]:
+                self.same(write, "slos", "list", *output)
+                self.same(write, "status-pages", "list", "--organization", "1", *output)
+
+    def test_arguments(self):
+        org = ["--organization", str(self.org)]
+        team = self.file(dict(name="Support"))
+        cases = [
+            ["teams", "update"], ["teams", "update", "0", *org, "--file", team],
+            ["teams", "update", "x", *org, "--file", team], ["teams", "update", "-1", *org, "--file", team],
+            ["teams", "update", "1", *org], ["teams", "delete", "0", *org], ["teams", "delete", "1", "2", *org],
+            ["teams", "create", *org, "--file", team, "extra"],
+            ["teams", "create", "--file", team], ["teams", "create", "--organization", "0", "--file", team],
+            ["teams", "create", "--organization", "x", "--file", team],
+            ["teams", "set-members", "0", *org, "--file", team],
+            ["schedules", "delete-override", "1", "0", *org], ["schedules", "delete-override", "0", "1", *org],
+            ["schedules", "delete-override", "1", *org],
+            ["schedules", "timeline", "1", *org], ["schedules", "timeline", "1", *org, "--from", iso(AT)],
+            ["slos", "show", "0"], ["slos", "series", "0", "--file", team], ["slos", "delete", "abc"],
+            ["monitors", "delete", "0"], ["channels", "test", "0"], ["contact-methods", "verify", "0", "--file", team],
+            ["teams", "validate"], ["teams", "validate", "frob"], ["teams", "validate", "update", "--file", team],
+            ["teams", "validate", "update", "0", "--file", team], ["teams", "validate", "update", "1", "2", "--file", team],
+            ["teams", "validate", "create", "1", "--file", team], ["teams", "validate", "create", "--file", team],
+            ["teams", "validate", "create", *org, "--file", team], ["teams", "validate", "update", "1", *org],
+            ["schedules", "validate", "delete-override", "1", "0", *org, "--file", team],
+            ["schedules", "validate", "create-override", "1", *org, "--file", team],
+            ["status-pages", "validate", "delete", "1", *org, "--file", team],
+            ["pages", "ack"], ["pages", "ack", "0"], ["pages", "ack", "x"], ["pages", "resolve", "0"],
+            ["alerts", "enable", "0"], ["alerts", "disable", "x"], ["alerts", "snooze", "0"],
+            ["alerts", "snooze", "1", "--minutes", "0"], ["alerts", "snooze", "1", "--minutes", "x"],
+            ["monitors", "run", "0"], ["monitors", "run"],
+            ["post-mortems", "update", "0", "--title", "x"], ["post-mortems", "create"],
+            ["opamp", "rules", "delete", "0"], ["opamp", "rules", "reorder"], ["opamp", "rules", "reorder", "x"],
+            ["exceptions", "archive"], ["exceptions", "unarchive"],
+            ["dashboards", "embed", "0"], ["tokens", "create"], ["tokens", "create", " "],
+            ["endpoints", "mark-slow"], ["endpoints", "mark-slow", "GET /x", "--offset-ms", "-1"],
+        ]
+        for args in cases:
+            for output in [[], ["--output", "table"]]:
+                self.same(True, *args, *output)
+        for args in [["teams", "validate", "update", "0", "--file", team], ["teams", "update", "0", *org, "--file", team],
+                     ["slos", "show", "0"]]:
+            self.same(False, *args)
+
+    def test_bodies(self):
+        bodies = [
+            ("teams", "create", "[]"), ("teams", "create", "null"), ("teams", "create", "{}"),
+            ("teams", "create", dict(name="")), ("teams", "create", dict(name=" ")), ("teams", "create", dict(name=1)),
+            ("teams", "create", dict(name="x", bogus=1)), ("teams", "create", dict(name=None)),
+            ("teams", "create", dict(name="x", memberUserIds=[0])), ("teams", "create", dict(name="x", memberUserIds="x")),
+            ("teams", "create", dict(name="x", projectIds=[""])), ("teams", "create", dict(name="x", projectIds=[1])),
+            ("teams", "set-members", dict(userIds=None)), ("teams", "set-projects", {}),
+            ("channels", "create", dict(name="x", channelType="email", config=[])),
+            ("channels", "create", dict(name="x", channelType="", config={})),
+            ("channels", "create", dict(name="x", channelType="email", config={}, enabled="yes")),
+            ("alerts", "create", dict(name="x", channelId=0, ruleType="new_error", config={})),
+            ("alerts", "create", dict(name="x", channelId=1, ruleType="new_error", config={}, cooldownMinutes=-1)),
+            ("alerts", "create", dict(name="x", channelId=1.5, ruleType="new_error", config={})),
+            ("schedules", "create", dict(teamId=1, name="x", timezone="", definition={})),
+            ("schedules", "create-override", dict(userId=1, startAt="x", endAt="y")),
+            ("schedules", "create-override", dict(userId=1, startAt=iso(AT + 60), endAt=iso(AT))),
+            ("escalation-policies", "create", dict(name="x", definition="x")),
+            ("contact-methods", "update", {}), ("contact-methods", "verify", dict(code="12345")),
+            ("contact-methods", "verify", dict(code="12345a")), ("contact-methods", "create", dict(methodType="email")),
+            ("notification-chains", "replace", dict(high=[], low=None)),
+            ("notification-chains", "replace", dict(high=[dict(contactMethodId=1, delayMinutes=500)], low=[])),
+            ("notification-chains", "replace", dict(high=[dict(contactMethodId=1, other=1)], low=[])),
+            ("notification-chains", "replace", dict(high="x", low=[])),
+            ("notification-history", "list", dict(pagination=dict(page=0, pageSize=10))),
+            ("monitors", "create", dict(name="x", checkType="http", intervalSeconds=10, timeoutSeconds=3,
+                                        failureThreshold=2, config={})),
+            ("monitors", "create", dict(name="x", checkType="http", intervalSeconds=60, timeoutSeconds=0,
+                                        failureThreshold=2, config={})),
+            ("monitors", "update", dict(name="x", intervalSeconds=60, timeoutSeconds=3, failureThreshold=11)),
+            ("slos", "create", dict(name="x", sliKind="frob", sliConfig={}, targetPercent=99, windowDays=30)),
+            ("slos", "create", dict(name="x", sliKind="metric", sliConfig={}, targetPercent=99, windowDays=30)),
+            ("slos", "create", dict(name="x", sliKind="task", sliConfig=dict(other=1), targetPercent=99, windowDays=30)),
+            ("slos", "create", dict(name="x", sliKind="task", sliConfig={}, targetPercent=100, windowDays=30)),
+            ("slos", "create", dict(name="x", sliKind="task", sliConfig={}, targetPercent=99, windowDays=14)),
+            ("slos", "create", dict(name="x", sliKind="metric", sliConfig={}, targetPercent=99, windowDays=30,
+                                    bucketMinutes=2)),
+            ("slos", "series", dict(fromDate=iso(AT + 60), toDate=iso(AT))),
+            ("slos", "series", dict(fromDate=iso(AT), toDate=iso(AT + 60), intervalMinutes=0)),
+            ("slos", "preview", dict(sliKind="task", sliConfig={}, name="x")),
+            ("status-pages", "create", dict(name="x", slug="abc", checkIds=[])),
+            ("status-pages", "create", dict(name="x", slug="abc", checkIds=[0])),
+            ("status-pages", "create", dict(name="x", slug="abc", checkIds=[1], isPublic="yes")),
+            ("status-pages", "create", dict(name="", slug="abc", checkIds=[1])),
+            ("status-pages", "update", dict(name="x", slug="abc", checkIds=[1], expectedUpdatedAt="yesterday")),
+            ("status-pages", "update", dict(name="x", slug="abc", checkIds=[1])),
+        ]
+        for resource, action, body in bodies:
+            org = ["--organization", str(self.org)] if resource in ("teams", "schedules", "escalation-policies",
+                                                                   "status-pages") else []
+            ids = {"update": ["1"], "set-members": ["1"], "set-projects": ["1"], "create-override": ["1"],
+                   "verify": ["1"], "series": ["1"]}.get(action, [])
+            path = self.file(body)
+            self.same(True, resource, action, *ids, *org, "--file", path, "--yes")
+            self.same(False, resource, "validate", action, *ids, *org, "--file", path)
+            tool = None
+            if resource in ("teams", "status-pages") and action in ("create", "update"):
+                tool = f"{action}_{resource.replace('-', '_')[:-1]}"
+            if tool:
+                data = json.loads(path and open(path).read())
+                args = dict(organization_id=self.org, data=data, **({"id": 1} if action == "update" else {}))
+                if isinstance(data, dict):
+                    self.mcp(True, [(tool, args)])
+        self.mcp(True, [
+            ("create_team", dict(organization_id=0, data=dict(name="x"))),
+            ("create_team", dict(organization_id=-1, data=dict(name="x"))),
+            ("update_team", dict(organization_id=self.org, id=0, data=dict(name="x"))),
+            ("update_team", dict(organization_id=self.org, data=dict(name="x"))),
+            ("delete_oncall_override", dict(organization_id=self.org, id=1, child_id=0)),
+            ("delete_oncall_override", dict(organization_id=self.org, id=1)),
+            ("create_team", dict(organization_id=self.org)),
+            ("create_team", dict(organization_id=self.org, data={})),
+            ("delete_team", dict(organization_id=self.org, id=1, data=dict(name="x"))),
+            ("get_oncall_timeline", dict(organization_id=self.org, id=1, **{"from": "x", "to": "y"})),
+        ])
+        self.mcp(False, [("list_teams", dict(organization_id=0)), ("list_teams", {}),
+                         ("get_slo", dict(id=0)), ("get_slo", {})])
+
+    def test_confirmation(self):
+        self.c.call("PUT", f"organizations/{self.org}/agent-access", dict(agentWriteEnabled=True))
+        org = ["--organization", str(self.org)]
+        team = self.file(dict(name="Support"))
+        page = self.file(dict(name="Shop", slug="shop", checkIds=[1], isPublic=True, customDomain=" Status.Example "))
+        cases = [
+            ["teams", "create", *org, "--file", team], ["teams", "update", "1", *org, "--file", team],
+            ["teams", "delete", "1", *org], ["teams", "set-members", "1", *org, "--file", self.file(dict(userIds=[1]))],
+            ["status-pages", "create", *org, "--file", page], ["status-pages", "delete", "1", *org],
+            ["status-pages", "create", *org, "--file", self.file(dict(name="Shop", slug="shop", checkIds=[1]))],
+            ["slos", "delete", "1"], ["slos", "update", "1", "--file", self.file(dict(name="x", sliKind="task",
+                sliConfig={}, targetPercent=99, windowDays=30))],
+            ["monitors", "delete", "1"], ["channels", "delete", "1"], ["channels", "test", "1"],
+            ["contact-methods", "create", "--file", self.file(dict(methodType="email", config={}))],
+            ["contact-methods", "resend-code", "1"], ["notification-chains", "replace",
+                                                      "--file", self.file(dict(high=[], low=[]))],
+            ["schedules", "delete-override", "1", "2", *org],
+            ["pages", "ack", "1"], ["pages", "resolve", "1"], ["pages", "resolve", "1", "--archive-issue"],
+            ["alerts", "enable", "1"], ["alerts", "disable", "1"], ["alerts", "snooze", "1"],
+            ["alerts", "snooze", "1", "--minutes", "0"], ["monitors", "run", "1"],
+            ["post-mortems", "create", "--title", "Outage"], ["post-mortems", "update", "1", "--title", "x"],
+            ["opamp", "rules", "delete", "1"], ["opamp", "rules", "reorder", "2", "1"],
+            ["exceptions", "archive", "0123456789abcdef"], ["exceptions", "unarchive", "0123456789abcdef", "fedcba9876543210"],
+            ["dashboards", "embed", "1"], ["tokens", "create", "laptop"], ["tokens", "create", "ci", "--expires-in-days", "30"],
+            ["endpoints", "mark-slow", "GET /orders", "--offset-ms", "250"], ["endpoints", "mark-slow", "GET /orders"],
+        ]
+        for args in cases:
+            self.same(True, *args)
+            self.same(True, *args, "--output", "table")
+            self.same(True, *args, stdin="n\n", tty=True)
+            self.same(True, *args, stdin="\n", tty=True)
+        self.same(True, "teams", "create", *org, "--file", team, stdin="yes\n", tty=True)
+        self.same(True, "teams", "list", *org)
+        for value in ["1", "yes", "TRUE", "no"]:
+            self.same(True, "teams", "delete", "9", *org, env=dict(TRACEWAY_ASSUME_YES=value))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,6 +26,7 @@ pub struct Server {
     base: String,
     project: String,
     write: bool,
+    auth_hint: String,
 }
 impl Server {
     pub fn bearer(
@@ -48,6 +49,7 @@ impl Server {
             base,
             project,
             write,
+            auth_hint: "the access token was rejected; re-authenticate this MCP connection from your client (OAuth clients refresh automatically; PAT setups need a new token)".into(),
         })
     }
     fn catalog(&self) -> &'static Value {
@@ -167,7 +169,21 @@ impl Server {
                             json!({"content":[{"type":"text","text":result.to_string()}],"structuredContent":result})
                         }
                         Err(e) => {
-                            json!({"content":[{"type":"text","text":format!("error={}: {}",if e.kind=="usage_error"{"invalid_argument"}else{e.kind},e.message)}],"isError":true})
+                            let hint = match e.kind {
+                                "token_expired" => &self.auth_hint,
+                                "connection_failed" => &e.hint,
+                                _ => "",
+                            };
+                            let kind = if e.kind == "usage_error" {
+                                "invalid_argument"
+                            } else {
+                                e.kind
+                            };
+                            let mut text = format!("error={kind}: {}", e.message);
+                            if !hint.is_empty() {
+                                text += &format!(". Hint: {hint}")
+                            }
+                            json!({"content":[{"type":"text","text":text}],"isError":true})
                         }
                     },
                 }
@@ -311,6 +327,15 @@ impl Server {
                 };
                 if name != "get_session" && field(a, "recorded_at").is_empty() {
                     return Err(usage("recorded_at is required"));
+                }
+                if name == "get_session" && field(a, "started_at").trim().is_empty() {
+                    let list = |body| self.request("POST", "sessions", &query, Some(body));
+                    let Some(start) = session_start(key, list)? else {
+                        return Err(usage(format!(
+                            "no session {key} started in the last 30 days: pass started_at for an older session, or check project_id"
+                        )));
+                    };
+                    input["startedAt"] = start;
                 }
                 input.as_object_mut().unwrap().remove("id");
                 body = Some(input);
@@ -590,14 +615,16 @@ pub(super) fn stdio(write: bool, args: &Args) -> Result<()> {
         std::env::var("TRACEWAY_TOKEN"),
     ) {
         let url = url.trim_end_matches('/').to_string();
-        Server::bearer(
+        let mut server = Server::bearer(
             url.clone(),
             url,
             token,
             std::env::var("TRACEWAY_PROJECT").unwrap_or_default(),
             write,
         )
-        .map_err(io_error)?
+        .map_err(io_error)?;
+        server.auth_hint = "the TRACEWAY_TOKEN this server was started with is expired or revoked; rotate it and restart the MCP server".into();
+        server
     } else {
         let profile = Session::load(write, args.profile.as_deref())?;
         profile.require()?;
@@ -606,6 +633,10 @@ pub(super) fn stdio(write: bool, args: &Args) -> Result<()> {
             project: project(&profile, args).unwrap_or_default(),
             access: Access::Profile(Box::new(profile)),
             write,
+            auth_hint: format!(
+                "run '{} login' in a terminal on the host, then reconnect this MCP server",
+                if write { "traceway-write" } else { "traceway" }
+            ),
         }
     };
     let mut out = io::stdout().lock();

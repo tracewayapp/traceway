@@ -65,83 +65,148 @@ pub(super) fn validate_import(data: &Value, mode: &str) -> Result<()> {
     } else {
         std::slice::from_ref(data)
     };
+    if !data.is_object() {
+        return Err(usage("dashboard data must be a JSON object"));
+    }
+    for (d, doc) in docs.iter().enumerate() {
+        validate_dashboard(doc).map_err(|e| usage(format!("dashboard {}: {e}", d + 1)))?;
+    }
+    Ok(())
+}
+fn validate_dashboard(doc: &Value) -> std::result::Result<(), String> {
     let text = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-    for doc in docs {
+    let string = |v: &Value| v.is_null() || v.is_string();
+    let widgets_typed = match &doc["widgets"] {
+        Value::Null => true,
+        Value::Array(a) => a.iter().all(|w| {
+            w.is_null()
+                || w.as_object()
+                    .is_some_and(|_| ["id", "title", "widgetType"].iter().all(|k| string(&w[*k])))
+        }),
+        _ => false,
+    };
+    if !(doc.is_null() || doc.is_object())
+        || !string(&doc["name"])
+        || !string(&doc["description"])
+        || !(doc["schemaVersion"].is_null() || doc["schemaVersion"].is_i64())
+        || !widgets_typed
+    {
+        return Err("invalid document".into());
+    }
+    let version = doc["schemaVersion"].as_i64().unwrap_or_default();
+    if version != 0 && version != 1 {
+        return Err(format!("unsupported schemaVersion {version}"));
+    }
+    let name = doc["name"].as_str().unwrap_or_default().trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err("name must contain 1 to 100 characters".into());
+    }
+    let widgets = doc["widgets"]
+        .as_array()
+        .filter(|a| a.len() <= 100)
+        .ok_or("widgets must be an array of at most 100 widgets (use [] for an empty dashboard)")?;
+    for (i, w) in widgets.iter().enumerate() {
+        let i = i + 1;
+        let kind = w["widgetType"].as_str().unwrap_or_default();
+        if !text(&w["title"]) {
+            return Err(format!("widget {i} needs a title"));
+        }
         if !matches!(
-            doc.get("schemaVersion").map(Value::as_i64),
-            None | Some(Some(0 | 1))
+            kind,
+            "line_chart"
+                | "area_chart"
+                | "stacked_area"
+                | "bar_chart"
+                | "single_value"
+                | "gauge"
+                | "table"
+                | "rating_bar"
+                | "breakdown_table"
         ) {
-            return Err(usage("unsupported schemaVersion"));
+            return Err(format!(
+                "widget {i} has unsupported widgetType {}",
+                serde_json::to_string(kind).unwrap_or_default()
+            ));
         }
-        if !(1..=100).contains(
-            &doc["name"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .chars()
-                .count(),
-        ) {
-            return Err(usage("name must contain 1 to 100 characters"));
+        if w["config"].to_string().len() > 32 * 1024 {
+            return Err(format!("widget {i} config exceeds 32 KiB"));
         }
-        let widgets = doc["widgets"]
-            .as_array()
-            .filter(|a| a.len() <= 100)
-            .ok_or_else(|| usage("widgets must be an array of at most 100 widgets"))?;
-        for w in widgets {
-            let kind = w["widgetType"].as_str().unwrap_or_default();
-            if !text(&w["title"])
-                || !matches!(
-                    kind,
-                    "line_chart"
-                        | "area_chart"
-                        | "stacked_area"
-                        | "bar_chart"
-                        | "single_value"
-                        | "gauge"
-                        | "table"
-                        | "rating_bar"
-                        | "breakdown_table"
-                )
-            {
-                return Err(usage("invalid widget title or type"));
-            }
-            if w["config"].to_string().len() > 32768 {
-                return Err(usage("widget config exceeds 32 KiB"));
-            }
-            for s in w["config"]["sources"]
-                .as_array()
-                .filter(|a| !a.is_empty())
-                .ok_or_else(|| usage("widget needs at least one source"))?
-            {
-                if s["type"] == "promql" {
-                    if !text(&s["query"]) || matches!(kind, "rating_bar" | "breakdown_table") {
-                        return Err(usage("invalid PromQL source"));
-                    }
-                } else if s["type"] != "metric"
-                    || !text(&s["name"])
-                    || !matches!(
-                        s["aggregation"].as_str().unwrap_or_default(),
-                        "" | "min"
-                            | "max"
-                            | "sum"
-                            | "avg"
-                            | "count"
-                            | "last"
-                            | "rate"
-                            | "p50"
-                            | "p75"
-                            | "p90"
-                            | "p95"
-                            | "p99"
-                            | "good_ratio"
-                    )
-                {
-                    return Err(usage("invalid metric source"));
+        let config = &w["config"];
+        let sources = match config {
+            Value::Object(_) => match &config["sources"] {
+                Value::Array(a) if a.iter().all(typed_source) => a.as_slice(),
+                _ => &[],
+            },
+            _ => &[],
+        };
+        if sources.is_empty() {
+            return Err(format!(
+                "widget {i} needs config.sources with at least one metric"
+            ));
+        }
+        for (j, s) in sources.iter().enumerate() {
+            let j = j + 1;
+            let typ = s["type"].as_str().unwrap_or_default();
+            if matches!(typ, "promql" | "logql" | "traceql") {
+                if matches!(kind, "rating_bar" | "breakdown_table") {
+                    return Err(format!(
+                        "widget {i} source {j}: {kind} widgets take metric sources only"
+                    ));
                 }
+                if !text(&s["query"]) {
+                    return Err(format!(
+                        "widget {i} source {j}: a {typ} source needs a query"
+                    ));
+                }
+                continue;
+            }
+            if typ != "metric" || !text(&s["name"]) {
+                return Err(format!(
+                    "widget {i} source {j} needs type metric and a name, or type promql, logql or traceql and a query"
+                ));
+            }
+            let aggregation = s["aggregation"].as_str().unwrap_or_default();
+            if !aggregation.is_empty() && !AGGREGATIONS.contains(&aggregation) {
+                return Err(format!(
+                    "widget {i} source {j}: unsupported aggregation {}; use one of {}",
+                    serde_json::to_string(aggregation).unwrap_or_default(),
+                    AGGREGATIONS.join(", ")
+                ));
             }
         }
     }
     Ok(())
+}
+const AGGREGATIONS: [&str; 13] = [
+    "avg",
+    "sum",
+    "count",
+    "min",
+    "max",
+    "rate",
+    "last",
+    "p50",
+    "p75",
+    "p90",
+    "p95",
+    "p99",
+    "good_ratio",
+];
+/// Whether a source decodes into the fields Go's client reads from it.
+fn typed_source(s: &Value) -> bool {
+    let Some(fields) = s.as_object() else {
+        return s.is_null();
+    };
+    fields.iter().all(|(k, v)| match k.as_str() {
+        "type" | "name" | "query" | "aggregation" | "groupBy" => v.is_null() || v.is_string(),
+        "instant" | "complement" => v.is_null() || v.is_boolean(),
+        "tagFilters" => {
+            v.is_null()
+                || v.as_object()
+                    .is_some_and(|m| m.values().all(|t| t.is_null() || t.is_string()))
+        }
+        _ => true,
+    })
 }
 fn timestamp(s: &str) -> Result<chrono::DateTime<Utc>> {
     s.parse()

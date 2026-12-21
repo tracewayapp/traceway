@@ -20,9 +20,10 @@ fn unit(s: &str) -> &str {
 
 const MAX_QUERY: usize = 16384;
 static TEMPLATE_VARIABLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*\]\]").unwrap());
-static VARIABLE_NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:\$(\w+)|\$\{(\w+)(?::regex)?\}|\[\[(\w+)\]\])$").unwrap());
+    LazyLock::new(|| Regex::new(r"\$\{?[A-Za-z_]\w*|\[\[[A-Za-z_]\w*(?::[^\]]+)?\]\]").unwrap());
+static VARIABLE_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:\$(\w+)|\$\{(\w+)(?::regex)?\}|\[\[(\w+)(?::regex)?\]\])$").unwrap()
+});
 
 /// Go's strconv.Quote, so a bound matcher reads as the saved selection.
 pub(super) fn quote(s: &str) -> String {
@@ -151,7 +152,7 @@ impl Variables {
                 return plugin.to_lowercase();
             }
             let uid = uid.to_lowercase();
-            if uid == "loki" || uid == "prometheus" {
+            if matches!(uid.as_str(), "loki" | "prometheus" | "tempo") {
                 return uid;
             }
         }
@@ -407,6 +408,105 @@ fn fallback(expr: &str, legend: &str, panel: &str, warnings: &mut Vec<String>) -
     }
     Some(source)
 }
+impl Variables {
+    /// Keeps a Tempo panel's TraceQL metrics query as a traceql source. A
+    /// search, or a query builder target, finds traces, which a widget cannot
+    /// draw.
+    fn tempo(&self, target: &Value, panel: &str) -> (Option<Value>, String) {
+        let skipped = |why: &str| (None, format!("Skipped a Tempo query of {panel}: {why}."));
+        let text = |k: &str| match &target[k] {
+            Value::Null => Some(String::new()),
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        };
+        let (Some(query_type), Some(query)) = (text("queryType"), text("query")) else {
+            return skipped("only TraceQL queries written as text can be converted");
+        };
+        if !query_type.is_empty() && query_type != "traceql" {
+            return skipped("only TraceQL queries written as text can be converted");
+        }
+        let mode = match text("metricsQueryType") {
+            Some(m) if matches!(m.as_str(), "" | "range" | "instant") => m,
+            _ => return skipped("expected range or instant mode"),
+        };
+        let query = query.trim();
+        if query.is_empty() {
+            return skipped("no TraceQL text");
+        }
+        let too_long = format!("the query exceeds {MAX_QUERY} bytes");
+        if query.len() > MAX_QUERY {
+            return skipped(&too_long);
+        }
+        let (b, mut out, mut pinned) = (query.as_bytes(), Vec::new(), Vec::new());
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] != b'"' && b[i] != b'`' {
+                if out.len() == MAX_QUERY {
+                    return skipped(&too_long);
+                }
+                out.push(b[i]);
+                i += 1;
+                continue;
+            }
+            let end = quoted_end(query, i);
+            let mut operand = &query[i..end];
+            if operand.len() < 2 || operand.as_bytes()[operand.len() - 1] != b[i] {
+                return skipped("unterminated string");
+            }
+            if TEMPLATE_VARIABLE.is_match(operand) {
+                let reference = &operand[1..operand.len() - 1];
+                let prefix = query[..i].trim();
+                let selected = self.values.get(&reference_name(reference));
+                operand = match selected {
+                    Some(s) if prefix.ends_with("=~") || prefix.ends_with("!~") => &s.pattern,
+                    Some(s) if !s.exact.is_empty() && prefix.ends_with('=') => &s.exact,
+                    _ => {
+                        return skipped(
+                            "it uses an embedded variable or a variable without a saved selection. Traceway has no dashboard variables",
+                        );
+                    }
+                };
+                pinned.push(reference.to_string());
+            }
+            if operand.len() > MAX_QUERY - out.len() {
+                return skipped(&too_long);
+            }
+            out.extend_from_slice(operand.as_bytes());
+            i = end;
+        }
+        let query = String::from_utf8(out).unwrap_or_default();
+        if TEMPLATE_VARIABLE.is_match(&query) {
+            return skipped("unresolved dashboard variable");
+        }
+        match query::traceql_metrics(&query) {
+            Err(e) => return skipped(&e),
+            Ok(false) => {
+                return skipped(
+                    "it searches traces, and a widget charts TraceQL metrics queries only",
+                );
+            }
+            Ok(true) => {}
+        }
+        let mut source = json!({"type":"traceql","query":query});
+        if mode == "instant" {
+            source["instant"] = json!(true);
+        }
+        let legend = field(target, "legendFormat").trim();
+        if !matches!(legend, "" | "__auto") && !legend.contains("{{") {
+            source["label"] = json!(legend)
+        }
+        if pinned.is_empty() {
+            return (Some(source), String::new());
+        }
+        (
+            Some(source),
+            format!(
+                "Fixed {} at the saved selection in {panel}. Traceway has no dashboard variables.",
+                pinned.join(", ")
+            ),
+        )
+    }
+}
 fn flatten<'a>(input: &'a Value, out: &mut Vec<&'a Value>) {
     for panel in input.as_array().into_iter().flatten() {
         if field(panel, "type") == "row" {
@@ -449,14 +549,37 @@ fn convert_panel(
     };
     let mut sources = vec![];
     for target in panel["targets"].as_array().into_iter().flatten() {
-        let mut expr = field(target, "expr").trim().to_string();
-        if target["hide"] == true || expr.is_empty() {
+        if target["hide"] == true {
             continue;
         }
         let ds = vars.datasource(target, panel);
+        if ds == "tempo" || matches!(ds.as_str(), "" | "mixed") && target["queryType"] == "traceql"
+        {
+            let (source, warning) = vars.tempo(target, &label);
+            if !warning.is_empty() {
+                warnings.push(warning);
+            }
+            if let Some(source) = source {
+                if source["instant"] != true
+                    && let Value::String(step) = &target["step"]
+                    && !step.trim().is_empty()
+                {
+                    warnings.push(format!(
+                        "The TraceQL query in {label} uses the dashboard interval instead of Grafana's step {}.",
+                        quote(step)
+                    ));
+                }
+                sources.push(source);
+            }
+            continue;
+        }
+        let mut expr = field(target, "expr").trim().to_string();
+        if expr.is_empty() {
+            continue;
+        }
         if !matches!(ds.as_str(), "" | "prometheus" | "loki") {
             warnings.push(format!(
-                "Skipped a query of {label}: only Prometheus and Loki queries can be converted."
+                "Skipped a query of {label}: only Prometheus, Loki and Tempo queries can be converted."
             ));
             continue;
         }
@@ -556,10 +679,18 @@ pub(super) fn convert(
     if input.is_null() {
         return Err(invalid());
     }
-    let root = input
-        .get("dashboard")
-        .filter(|v| !v.is_null())
-        .unwrap_or(input);
+    if !matches!(input["kind"], Value::Null | Value::String(_))
+        || !matches!(input["spec"], Value::Null | Value::Object(_))
+    {
+        return Err(validation(
+            "The file is not a valid Grafana dashboard export.",
+        ));
+    }
+    let root = match input.get("dashboard").filter(|v| !v.is_null()) {
+        Some(d) => d,
+        None if input["kind"] == "Dashboard" && input["spec"].is_object() => &input["spec"],
+        None => input,
+    };
     if !root.is_object() || !root["panels"].is_null() && !root["panels"].is_array() {
         return Err(validation(
             "The file is not a valid Grafana dashboard export.",
@@ -570,17 +701,23 @@ pub(super) fn convert(
     let mut def = Definition::default();
     let mut panels = vec![];
     flatten(&root["panels"], &mut panels);
+    if panels.is_empty() {
+        warnings
+            .push("No panels found. Export the dashboard in Grafana’s Classic JSON format.".into());
+    }
     for panel in panels {
         if let Some(w) = convert_panel(panel, &vars, &mut warnings)? {
             def.widgets.push(w);
         }
     }
+    let refused = |message: &str| error_body(422, json!({"error": message, "warnings": warnings}));
     if def.widgets.is_empty() {
-        return Err(validation(
+        return Err(refused(
             "No panels could be converted from this Grafana dashboard.",
         ));
     }
-    def.clean(true)?;
+    def.clean(true)
+        .map_err(|e| if e.0 == 422 { refused(&e.1) } else { e })?;
     let mut name = field(root, "title")
         .trim()
         .chars()

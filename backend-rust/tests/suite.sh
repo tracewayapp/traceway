@@ -79,6 +79,7 @@ python3 tests/distributions.py
 python3 tests/prom_histogram.py
 python3 tests/prom_metadata.py
 python3 tests/parity_promql.py
+python3 tests/traceql.py
 python3 tests/parity_loki.py
 python3 tests/checks_accounts.py
 python3 tests/checks_sdk_setup.py

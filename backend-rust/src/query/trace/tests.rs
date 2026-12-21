@@ -1202,3 +1202,75 @@ fn histogram_bucket_power_of_two_boundaries() {
         );
     }
 }
+
+// engine_sqlite_test.go: TestMetricBudgetsAndMissingBuckets, over memory traces.
+
+#[test]
+fn metric_budgets() {
+    let start = DateTime::from_timestamp_nanos(BASE_NS as i64);
+    let traces: Vec<Trace> = ["a", "b", "c"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            memory_trace(
+                i,
+                &[TestSpan {
+                    status: if i == 0 { 2 } else { 0 },
+                    dur_ms: 10 + i as u64,
+                    ..named(name, -1)
+                }],
+            )
+        })
+        .collect();
+    let ctx = Ctx::background();
+    for (points, series) in [(3, 100), (1000, 1)] {
+        for text in [
+            "{} | count_over_time() by (name)",
+            "{} | quantile_over_time(duration,.5,.9)",
+            "{} | compare({status=error})",
+        ] {
+            let q = parse(text).unwrap();
+            let mut m = Metrics::new(MetricsRequest {
+                project_id: uuid::Uuid::nil(),
+                query: &q,
+                start,
+                end: start + TimeDelta::minutes(1),
+                step: TimeDelta::minutes(1),
+            })
+            .unwrap()
+            .with_limits(points, series);
+            let result = traces
+                .iter()
+                .try_for_each(|t| m.observe_trace(&ctx, t))
+                .and_then(|()| m.finish(&ctx).map(|_| ()));
+            assert_eq!(
+                result.map_err(|e| e.kind),
+                Err(ErrorType::Execution),
+                "{text} with limits {points}, {series}"
+            );
+        }
+    }
+}
+
+// engine_sqlite_test.go: TestTraceReadRange.
+
+#[test]
+fn trace_read_range() {
+    let t0 = DateTime::from_timestamp(1_767_268_800, 0).unwrap();
+    let ns = TimeDelta::nanoseconds(1);
+    let min = DateTime::from_timestamp_nanos(i64::MIN);
+    let max = DateTime::from_timestamp_nanos(i64::MAX);
+    for (start, end) in [
+        (t0, t0 + MAX_RANGE + ns),
+        (t0, t0 - ns),
+        (min + MAX_RANGE, min + MAX_RANGE + TimeDelta::seconds(1)),
+        (max - TimeDelta::seconds(1), max),
+    ] {
+        assert_eq!(
+            validate_range(start, end).map_err(|e| e.kind),
+            Err(ErrorType::BadData),
+            "{start} {end}"
+        );
+    }
+    assert!(validate_range(t0, t0 + MAX_RANGE).is_ok());
+}

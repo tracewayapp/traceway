@@ -201,6 +201,7 @@ impl<'a> Metrics<'a> {
     }
 
     /// Lets a test lower the limits on what a query may produce.
+    #[cfg(test)]
     pub fn with_limits(mut self, max_points: usize, max_series: usize) -> Metrics<'a> {
         self.store.max_points = max_points;
         self.store.max_series = max_series;
@@ -431,6 +432,7 @@ pub(super) fn histogram_bucket(v: f64) -> f64 {
 
 /// Interpolates linearly between the closest ranks, as Prometheus'
 /// quantile_over_time does.
+#[cfg(test)]
 pub(super) fn quantile(values: &mut [f64], q: f64) -> f64 {
     values.sort_by(f64::total_cmp);
     sorted_quantile(values, q)

@@ -213,6 +213,40 @@ class Errors(unittest.TestCase):
                 self.same(True, "post-mortems", "update", "1", "--title", "x", "--yes", *output, env=dict(HOME=home))
             self.mcp(True, [("update_post_mortem", dict(id=1, title="x"))], url=url, token="x")
 
+    def test_legacy_config(self):
+        """A config in the old single-file shape is migrated into a state file by every command
+        that reads the config; the read CLI's projects use reads the state only, while the write
+        CLI reads the config on every start to decide whether to show its Cloud commands."""
+        for write in EDITIONS:
+            folder = "traceway-write" if write else "traceway"
+            for steps in [[["projects", "list"]], [["slos", "list", "--project", self.c.project]],
+                          [["projects", "use", "other"], ["projects", "list"]],
+                          [["profiles", "list"]], [["logout"], ["projects", "list"]], [["version"]], [["nope"]]]:
+                seen = []
+                for key in EDITIONS[write]:
+                    home = self.enterContext(tempfile.TemporaryDirectory())
+                    os.makedirs(os.path.join(home, ".config", folder))
+                    with open(os.path.join(home, ".config", folder, "config.json"), "w") as f:
+                        json.dump(dict(current_profile="default", profiles=dict(
+                            default=dict(url=self.url, username="owner", jwt=self.c.token, current_project_id=self.c.project),
+                            spare=dict(url=self.url, username="spare"))), f)
+                    outputs = []
+                    for step in steps:
+                        out, err, code = self.run_cli(os.environ[key], step, "", dict(HOME=home), False)
+                        outputs.append((json.loads(out) if out.startswith(("[", "{")) else out, err, code))
+                    files = {}
+                    for base, name in [(".config", "config.json"), (".local/state", "state.json")]:
+                        path = os.path.join(home, base, folder, name)
+                        files[name] = None
+                        if os.path.exists(path):
+                            with open(path) as f:
+                                files[name] = json.load(f)
+                    seen.append((outputs, files))
+                with self.subTest(steps=steps, write=write):
+                    self.maxDiff = None
+                    self.assertEqual(seen[0][1], seen[1][1])
+                    self.assertEqual(seen[0], seen[1])
+
     def test_unreadable_profile_files(self):
         for write in EDITIONS:
             folder = "traceway-write" if write else "traceway"

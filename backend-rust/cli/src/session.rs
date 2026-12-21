@@ -238,6 +238,61 @@ fn load(path: &Path, what: &str) -> std::result::Result<Value, String> {
         Err(e) => Err(format!("reading {what}: {e}")),
     }
 }
+fn paths(write: bool) -> (PathBuf, PathBuf) {
+    let dir = if write { "traceway-write" } else { "traceway" };
+    let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    let path = |key: &str, default: &str, file: &str| {
+        env::var_os(key)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(default))
+            .join(dir)
+            .join(file)
+    };
+    (
+        path("XDG_CONFIG_HOME", ".config", "config.json"),
+        path("XDG_STATE_HOME", ".local/state", "state.json"),
+    )
+}
+/// The write CLI's command tree asks config.Load whether the profile is Traceway Cloud before it
+/// parses anything, so every invocation of it migrates an old config, whatever comes of it.
+pub fn migrate_on_start() {
+    let (config, state) = paths(true);
+    if let Ok(c) = load(&config, "config") {
+        let _ = legacy(c, &config, &state);
+    }
+}
+/// config.Load's migration of the old single-file shape: a config that names the current profile,
+/// or a profile holding a token or a project, moves those into a new state file and is rewritten
+/// with the URL and username alone.
+fn legacy(
+    config: Value,
+    config_path: &Path,
+    state_path: &Path,
+) -> std::result::Result<Value, String> {
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
+    let profiles = config["profiles"].as_object().cloned().unwrap_or_default();
+    let current = text(&config, "current_profile");
+    let kept = |p: &Value| !text(p, "jwt").is_empty() || !text(p, "current_project_id").is_empty();
+    if current.is_empty() && !profiles.values().any(kept) {
+        return Ok(config);
+    }
+    let mut state = json!({"current_profile":current,"profiles":{}});
+    let mut clean = json!({"profiles":{}});
+    for (name, p) in &profiles {
+        if kept(p) {
+            let mut moved = json!({"jwt":text(p, "jwt")});
+            if !text(p, "current_project_id").is_empty() {
+                moved["current_project_id"] = json!(text(p, "current_project_id"))
+            }
+            state["profiles"][name] = moved;
+        }
+        clean["profiles"][name] = json!({"url":text(p, "url"),"username":text(p, "username")});
+    }
+    save(state_path, &state).map_err(|e| format!("migrating state: {}", e.message))?;
+    save(config_path, &clean).map_err(|e| format!("saving migrated config: {}", e.message))?;
+    Ok(clean)
+}
 fn save(path: &Path, data: &Value) -> Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let failed = |e: std::io::Error| fail(2, "silent", format!("saving {}: {e}", path.display()));
@@ -419,19 +474,19 @@ fn line() -> Result<String> {
 }
 impl Session {
     pub fn load(write: bool, profile: Option<&str>) -> Result<Self> {
-        let dir = if write { "traceway-write" } else { "traceway" };
-        let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
-        let path = |key: &str, default: &str, file: &str| {
-            env::var_os(key)
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(default))
-                .join(dir)
-                .join(file)
-        };
-        let config_path = path("XDG_CONFIG_HOME", ".config", "config.json");
-        let state_path = path("XDG_STATE_HOME", ".local/state", "state.json");
-        let (config, state) = (load(&config_path, "config"), load(&state_path, "state"));
+        Self::open(write, profile, true)
+    }
+    /// `migrate` is false for the commands that read only the state file, as Go's `projects use`.
+    pub fn open(write: bool, profile: Option<&str>, migrate: bool) -> Result<Self> {
+        let (config_path, state_path) = paths(write);
+        let config = load(&config_path, "config").and_then(|c| {
+            if migrate {
+                legacy(c, &config_path, &state_path)
+            } else {
+                Ok(c)
+            }
+        });
+        let state = load(&state_path, "state");
         let broken = match (&config, &state) {
             (Err(e), _) => Some(format!("loading config: {e}")),
             (_, Err(e)) => Some(format!("loading state: {e}")),

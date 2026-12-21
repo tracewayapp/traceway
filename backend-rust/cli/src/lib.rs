@@ -376,7 +376,13 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         }
         _ => {}
     }
-    let mut session = Session::load(WRITE, args.profile.as_deref())?;
+    let only_state = matches!(
+        args.cmd,
+        Cmd::Projects {
+            action: Choose::Use { .. }
+        }
+    );
+    let mut session = Session::open(WRITE, args.profile.as_deref(), !only_state)?;
     match &args.cmd {
         Cmd::Projects {
             action: Choose::Use { .. },
@@ -760,6 +766,9 @@ fn quit(e: Failure, output: Option<&str>) -> ! {
 }
 pub fn run<const WRITE: bool>() {
     let name = if WRITE { "traceway-write" } else { "traceway" };
+    if WRITE {
+        session::migrate_on_start()
+    }
     let mut cmd = operations::register(Args::command().name(name).bin_name(name), WRITE);
     if !WRITE {
         for (resource, actions) in [

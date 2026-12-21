@@ -213,6 +213,31 @@ class Errors(unittest.TestCase):
                 self.same(True, "post-mortems", "update", "1", "--title", "x", "--yes", *output, env=dict(HOME=home))
             self.mcp(True, [("update_post_mortem", dict(id=1, title="x"))], url=url, token="x")
 
+    def test_mcp_environment(self):
+        for write in EDITIONS:
+            for env, args in [(dict(TRACEWAY_URL=self.url), []), (dict(TRACEWAY_TOKEN="x"), []),
+                              (dict(TRACEWAY_URL="", TRACEWAY_TOKEN=""), ["--profile", "p"]),
+                              (dict(TRACEWAY_URL=self.url, TRACEWAY_TOKEN="tww_x"), []),
+                              (dict(TRACEWAY_URL=self.url, TRACEWAY_TOKEN="x"), ["--profile", "p"]),
+                              (dict(TRACEWAY_URL=self.url), ["--profile", "p"]),
+                              (dict(TRACEWAY_URL=self.url), ["--profile", ""])]:
+                self.same(write, "mcp", *args, env=env, project=False)
+        for key in EDITIONS[False]:
+            rpc = Stdio.__new__(Stdio)
+            rpc.home, rpc.seq = tempfile.TemporaryDirectory(), 0
+            rpc.process = subprocess.Popen([os.environ[key], "mcp", "--project", self.c.project], stdin=subprocess.PIPE,
+                                           stdout=subprocess.PIPE, text=True, env=dict(
+                                               PATH=os.environ["PATH"], HOME=rpc.home.name, TRACEWAY_URL=self.url,
+                                               TRACEWAY_TOKEN=self.c.token,
+                                               TRACEWAY_PROJECT="00000000-0000-0000-0000-000000000000"))
+            try:
+                rpc.call("initialize", **init())
+                rpc.call("notifications/initialized")
+                self.assertEqual(rpc.call("tools/call", name="list_slos", arguments={})["content"][0]["text"],
+                                 '{"slos":[]}', key)
+            finally:
+                rpc.close()
+
     def test_legacy_config(self):
         """A config in the old single-file shape is migrated into a state file by every command
         that reads the config; the read CLI's projects use reads the state only, while the write

@@ -77,6 +77,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use traceway_rust::egress;
 use uuid::Uuid;
 
 include!(concat!(env!("OUT_DIR"), "/migrations.rs"));

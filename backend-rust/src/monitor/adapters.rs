@@ -299,27 +299,8 @@ pub fn send(kind: &str, cfg: &Value, msg: &Value) -> std::result::Result<(), Fai
         "github" if msg["Recovered"] == true => return Ok(()),
         _ => (),
     }
-    let mut builder = Client::builder().user_agent("Traceway").no_proxy();
-    if matches!(kind, "sms" | "pushover")
-        && let Ok(proxy) = env::var("HTTPS_PROXY")
-    {
-        builder = builder.proxy(
-            reqwest::Proxy::https(proxy)
-                .map_err(|_| Failure("Invalid HTTPS proxy".into(), true))?,
-        );
-    }
-    if kind == "pushover"
-        && let Some(path) = env::var_os("SSL_CERT_FILE")
-        && let Ok(pem) = std::fs::read(path)
-        && let Ok(certs) = reqwest::Certificate::from_pem_bundle(&pem)
-    {
-        for cert in certs {
-            builder = builder.add_root_certificate(cert)
-        }
-    }
-    let client = builder
+    let client = egress::builder()
         .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
     let request = request(&client, kind, cfg, msg)

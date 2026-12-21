@@ -6,8 +6,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use openssl::ssl::{SslConnector, SslMethod, SslStream, SslVerifyMode};
 use reqwest::blocking::{Client, Request, Response};
 use reqwest::header::{
-    AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, HeaderValue,
-    LOCATION, PROXY_AUTHORIZATION, REFERER, TRANSFER_ENCODING, WWW_AUTHENTICATE,
+    AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, HOST, HeaderValue, LOCATION,
+    PROXY_AUTHORIZATION, REFERER, WWW_AUTHENTICATE,
 };
 use reqwest::{Method, StatusCode};
 use std::io::{ErrorKind, Read, Write};
@@ -124,90 +124,12 @@ fn address(u: &Url) -> String {
     )
 }
 
-/// http.ProxyFromEnvironment: the proxy Go's transport would use for this URL.
-pub fn env_proxy(target: &Url) -> Option<Url> {
-    let any = |names: [&str; 2]| {
-        names
-            .iter()
-            .find_map(|name| env::var(name).ok().filter(|v| !v.is_empty()))
-    };
-    let raw = match target.scheme() {
-        "https" => any(["HTTPS_PROXY", "https_proxy"])?,
-        "http" if env::var("REQUEST_METHOD").is_err() => any(["HTTP_PROXY", "http_proxy"])?,
-        _ => return None,
-    };
-    let proxy = match Url::parse(&raw) {
-        Ok(u) if u.has_host() => u,
-        _ => Url::parse(&format!("http://{raw}")).ok()?,
-    };
-    let host = match target.host()? {
-        url::Host::Domain(name) => name.to_owned(),
-        url::Host::Ipv4(ip) => ip.to_string(),
-        url::Host::Ipv6(ip) => ip.to_string(),
-    };
-    let ip = host.parse::<IpAddr>().ok();
-    if host == "localhost" || ip.is_some_and(|ip| ip.is_loopback()) {
-        return None;
-    }
-    let port = target
-        .port_or_known_default()
-        .map(|p| p.to_string())
-        .unwrap_or_default();
-    let no_proxy = any(["NO_PROXY", "no_proxy"]).unwrap_or_default();
-    for entry in no_proxy.split(',') {
-        let entry = entry.trim().to_lowercase();
-        if entry.is_empty() {
-            continue;
-        }
-        if entry == "*" {
-            return None;
-        }
-        if let (Some(ip), Ok(net)) = (ip, entry.parse::<ipnet::IpNet>()) {
-            if net.contains(&ip) {
-                return None;
-            }
-            continue;
-        }
-        let (name, wanted) = match entry.rsplit_once(':') {
-            Some((name, p))
-                if !name.is_empty() && (name.starts_with('[') || !name.contains(':')) =>
-            {
-                (name.trim_start_matches('[').trim_end_matches(']'), p)
-            }
-            _ => (entry.as_str(), ""),
-        };
-        let port_matches = wanted.is_empty() || wanted == port;
-        if let Ok(listed) = name.parse::<IpAddr>() {
-            if ip == Some(listed) && port_matches {
-                return None;
-            }
-            continue;
-        }
-        let name = name
-            .strip_prefix('*')
-            .filter(|n| n.starts_with('.'))
-            .unwrap_or(name);
-        let suffix = if name.starts_with('.') {
-            name.to_owned()
-        } else {
-            format!(".{name}")
-        };
-        if !name.is_empty()
-            && (host.ends_with(&suffix) || (!name.starts_with('.') && host == name))
-            && port_matches
-        {
-            return None;
-        }
-    }
-    Some(proxy)
-}
-
-/// Sends the probe hop by hop, as reqwest's redirect handling would, with the Host override
-/// on every request to the configured origin.
+/// Sends the probe as Go's client does, following redirects hop by hop when asked, with the Host
+/// override (if any) on every request to the configured origin.
 pub fn send(
     client: &Client,
     base: Request,
-    host: &str,
+    host: Option<&str>,
     follow: bool,
     skip_verify: bool,
     deadline: Instant,
@@ -220,47 +142,56 @@ pub fn send(
     };
     let mut url = origin.clone();
     let mut method = base.method().clone();
-    let mut headers = base.headers().clone();
     let mut body = true;
+    let mut strip = false;
     let mut previous: Vec<Url> = vec![];
     loop {
         let mut req = base.try_clone().ok_or("builder error")?;
         *req.method_mut() = method.clone();
-        *req.headers_mut() = headers.clone();
         if !body {
             *req.body_mut() = None;
         }
         *req.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
         if let Some(last) = previous.last() {
             let h = req.headers_mut();
-            if url.host_str() != last.host_str()
-                || url.port_or_known_default() != last.port_or_known_default()
-            {
+            if strip {
                 for name in [AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, WWW_AUTHENTICATE] {
                     h.remove(name);
                 }
                 h.remove("cookie2");
+                h.remove("proxy-authenticate");
             }
-            if !(url.scheme() == "http" && last.scheme() == "https") {
+            if !body {
+                for name in [CONTENT_ENCODING, CONTENT_TYPE] {
+                    h.remove(name);
+                }
+                h.remove("content-language");
+                h.remove("content-location");
+            }
+            if !(last.scheme() == "https" && url.scheme() == "http") && !h.contains_key(REFERER) {
                 let mut referer = last.clone();
                 let _ = referer.set_username("");
                 let _ = referer.set_password(None);
-                referer.set_fragment(None);
                 if let Ok(value) = referer.as_str().parse() {
                     h.insert(REFERER, value);
                 }
             }
         }
         *req.url_mut() = url.clone();
-        if same_origin(&url, &origin) {
+        let written = match url.port() {
+            Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
+            None => url.host_str().unwrap_or_default().to_owned(),
+        };
+        if let Some(host) = host.filter(|h| *h != written && same_origin(&url, &origin)) {
             let value = HeaderValue::from_str(host).map_err(|_| INVALID)?;
             req.headers_mut().insert(HOST, value);
             let proxy = if url.scheme() == "http" && !network::restricted() {
-                env_proxy(&url)
+                egress::proxy_for(&url)
             } else {
                 None
             };
-            if let Some(proxy) = proxy.filter(|p| !p.scheme().starts_with("socks5")) {
+            // A SOCKS proxy connects to the URL's address, so the client takes it like any request.
+            if let Some(proxy) = proxy.filter(|p| !p.scheme().starts_with("socks")) {
                 let mut auth = req
                     .headers_mut()
                     .remove(PROXY_AUTHORIZATION)
@@ -289,59 +220,66 @@ pub fn send(
         if !follow {
             return Ok(response);
         }
-        match response.status() {
-            StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND => {
-                if method == Method::POST {
-                    method = Method::GET;
-                    body = false;
-                    payload(&mut headers);
-                }
-            }
-            StatusCode::SEE_OTHER => {
-                if method != Method::HEAD {
+        // redirectBehavior: 301, 302 and 303 turn anything but GET and HEAD into a GET without a body.
+        body = match response.status() {
+            StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND | StatusCode::SEE_OTHER => {
+                if method != Method::GET && method != Method::HEAD {
                     method = Method::GET;
                 }
-                body = false;
-                payload(&mut headers);
+                false
             }
-            StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT => {}
+            StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT => true,
             _ => return Ok(response),
-        }
-        let Some(next) = response
-            .headers()
-            .get(LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|loc| url.join(loc).ok())
-        else {
-            return Ok(response);
         };
+        let location = match response.headers().get(LOCATION) {
+            Some(value) if !value.is_empty() => {
+                String::from_utf8_lossy(value.as_bytes()).into_owned()
+            }
+            _ => return Ok(response),
+        };
+        let next = url.join(&location).map_err(|e| {
+            format!(
+                "{op} {:?}: failed to parse Location header {location:?}: {e}",
+                url.as_str()
+            )
+        })?;
+        let named = |u: &Url| {
+            u.host_str()
+                .unwrap_or_default()
+                .trim_matches(['[', ']'])
+                .to_owned()
+        };
+        let authority = |u: &Url| (u.host_str().map(str::to_owned), u.port());
+        if !strip && authority(&origin) != authority(&next) {
+            let (sub, parent) = (named(&next), named(&origin));
+            strip = !(sub == parent
+                || (!sub.contains([':', '%']) && sub.ends_with(&format!(".{parent}"))));
+        }
         previous.push(url.clone());
-        let blocked = network::restricted()
-            && match next.host() {
-                Some(url::Host::Ipv4(ip)) => network::private(ip.into()),
-                Some(url::Host::Ipv6(ip)) => network::private(ip.into()),
-                Some(url::Host::Domain(_)) => false,
-                None => true,
-            };
-        let limit = if network::restricted() { 9 } else { 10 };
-        if previous.len() > limit || blocked {
-            return Err("error following redirect".into());
+        if previous.len() >= 10 {
+            return Err(format!("{op} {location:?}: stopped after 10 redirects"));
         }
         if !matches!(next.scheme(), "http" | "https") {
-            return Err("builder error".into());
+            return Err(format!(
+                "{op} {:?}: unsupported protocol scheme {:?}",
+                next.as_str(),
+                next.scheme()
+            ));
+        }
+        if network::restricted() {
+            let ip = match next.host() {
+                Some(url::Host::Ipv4(ip)) => Some(IpAddr::from(ip)),
+                Some(url::Host::Ipv6(ip)) => Some(IpAddr::from(ip)),
+                _ => None,
+            };
+            if let Some(ip) = ip.filter(|ip| network::private(*ip)) {
+                return Err(format!(
+                    "{op} {:?}: destination \"{ip}\" resolves to a private address",
+                    next.as_str()
+                ));
+            }
         }
         url = next;
-    }
-}
-
-fn payload(headers: &mut reqwest::header::HeaderMap) {
-    for name in [
-        CONTENT_TYPE,
-        CONTENT_LENGTH,
-        CONTENT_ENCODING,
-        TRANSFER_ENCODING,
-    ] {
-        headers.remove(name);
     }
 }
 

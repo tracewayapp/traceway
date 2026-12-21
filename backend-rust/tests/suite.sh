@@ -10,6 +10,7 @@ python3 tests/dwarf.py
 python3 tests/monitors.py
 python3 tests/probes.py
 python3 tests/monitor_host.py
+python3 tests/egress.py
 python3 tests/runner.py
 if [[ -n ${SYNTHETICS_PLAYWRIGHT_DIR:-} ]]; then
     python3 tests/browser.py Browser.test_embedded

@@ -75,23 +75,3 @@ impl Resolve for PublicDns {
         })
     }
 }
-
-pub fn redirects() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= 10 {
-            return attempt.error("too many redirects");
-        }
-        // IP literals bypass DNS resolution in the HTTP client.
-        let blocked = match attempt.url().host() {
-            Some(url::Host::Ipv4(ip)) => private(ip.into()),
-            Some(url::Host::Ipv6(ip)) => private(ip.into()),
-            Some(url::Host::Domain(_)) => false,
-            None => true,
-        };
-        if blocked {
-            attempt.error("private address")
-        } else {
-            attempt.follow()
-        }
-    })
-}

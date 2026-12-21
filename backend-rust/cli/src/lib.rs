@@ -1,5 +1,6 @@
 mod args;
 mod documents;
+mod gojson;
 mod issues;
 pub mod mcp;
 mod operations;
@@ -22,6 +23,8 @@ struct Failure {
     kind: &'static str,
     message: String,
     hint: String,
+    fixed: bool,
+    detail: String,
 }
 type Result<T = Value> = std::result::Result<T, Failure>;
 fn fail(code: i32, kind: &'static str, message: impl Into<String>) -> Failure {
@@ -30,10 +33,82 @@ fn fail(code: i32, kind: &'static str, message: impl Into<String>) -> Failure {
         kind,
         message: message.into(),
         hint: String::new(),
+        fixed: false,
+        detail: String::new(),
+    }
+}
+fn bare(code: i32, kind: &'static str, message: impl Into<String>) -> Failure {
+    Failure {
+        fixed: true,
+        ..fail(code, kind, message)
     }
 }
 fn usage(msg: impl Into<String>) -> Failure {
     fail(2, "usage_error", msg)
+}
+fn usage_hint(msg: impl Into<String>, hint: impl Into<String>) -> Failure {
+    let mut e = bare(2, "usage_error", msg);
+    e.hint = hint.into();
+    e
+}
+fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c)
+            }
+            '\x07' => out.push_str("\\a"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\x0b' => out.push_str("\\v"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32))
+            }
+            c if c.is_control() || (!c.is_ascii() && c.is_whitespace()) => {
+                out.push_str(&format!("\\u{:04x}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+fn int_arg(value: &str, label: &str) -> Result<i64> {
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| {
+            bare(
+                2,
+                "usage_error",
+                format!(
+                    "invalid {label} {}: must be a positive integer",
+                    quote(value)
+                ),
+            )
+        })
+}
+fn go_time(s: &str) -> Option<chrono::DateTime<Utc>> {
+    if s.contains(['t', 'z', ' ']) {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+fn go_json(s: &str) -> String {
+    serde_json::to_string(s)
+        .unwrap()
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
 }
 fn io_error(e: impl std::fmt::Display) -> Failure {
     fail(1, "io_error", e.to_string())
@@ -64,22 +139,92 @@ fn select(row: &mut Value, fields: &[&str]) {
         obj.retain(|key, _| fields.contains(&key.as_str()))
     }
 }
-fn confirm(args: &Args, prompt: String) -> Result<()> {
-    if args.yes {
+fn confirm(args: &Args, summary: &[String]) -> Result<()> {
+    use std::io::{BufRead, Write};
+    let assume = std::env::var("TRACEWAY_ASSUME_YES").unwrap_or_default();
+    if args.yes || matches!(assume.trim().to_lowercase().as_str(), "1" | "true" | "yes") {
         return Ok(());
     }
     if !io::stdin().is_terminal() {
-        return Err(usage("pass --yes to confirm this change"));
+        return Err(usage_hint(
+            "refusing to perform mutation without confirmation",
+            "pass --yes or set TRACEWAY_ASSUME_YES=1",
+        ));
     }
-    eprintln!("{prompt} [y/N]");
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer).map_err(io_error)?;
-    if !matches!(answer.trim(), "y" | "Y" | "yes") {
-        return Err(usage("Cancelled"));
+    let mut out = io::stdout().lock();
+    for line in summary {
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = write!(out, "Continue? [y/N] ");
+    let _ = out.flush();
+    let mut answer = vec![];
+    io::stdin()
+        .lock()
+        .read_until(b'\n', &mut answer)
+        .map_err(|e| {
+            usage_hint(
+                format!("failed to read confirmation: {e}"),
+                "pass --yes to skip the prompt",
+            )
+        })?;
+    if !matches!(
+        String::from_utf8_lossy(&answer)
+            .trim()
+            .to_lowercase()
+            .as_str(),
+        "y" | "yes"
+    ) {
+        return Err(bare(2, "usage_error", "confirmation declined"));
     }
     Ok(())
 }
+fn canonical_uuid(id: &str) -> Option<String> {
+    let raw = match id.len() {
+        38 if id.starts_with('{') && id.ends_with('}') => id.get(1..37)?,
+        45 if id.get(..9)?.eq_ignore_ascii_case("urn:uuid:") => id.get(9..)?,
+        _ => id,
+    };
+    let hex = match raw.len() {
+        36 if [8, 13, 18, 23].iter().all(|&i| raw.as_bytes()[i] == b'-') => raw.replace('-', ""),
+        32 => raw.to_owned(),
+        _ => return None,
+    };
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let h = hex.to_ascii_lowercase();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    ))
+}
+fn session_start(id: &str, list: impl FnOnce(Value) -> Result) -> Result<Option<Value>> {
+    let id = canonical_uuid(id).unwrap_or_else(|| id.to_owned());
+    let now = Utc::now();
+    let window = |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    let page = list(json!({
+        "fromDate": window(now - chrono::Duration::days(30)),
+        "toDate": window(now),
+        "pagination": {"page": 1, "pageSize": 10},
+        "search": id,
+    }))?;
+    Ok(page["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| {
+            s["id"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(&id))
+        })
+        .map(|s| s["startedAt"].clone()))
+}
 fn show(
+    binary: &str,
     session: &mut Session,
     project: &[(&str, &str)],
     resource: &str,
@@ -99,6 +244,20 @@ fn show(
         }] = json!(t);
     } else if resource != "sessions" {
         return Err(usage("--recorded-at is required"));
+    } else {
+        let list = |body| session.request("sessions", project, Some(body));
+        let Some(start) = session_start(key, list)? else {
+            let mut e = bare(
+                5,
+                "not_found",
+                "no session with this id started in the last 30 days",
+            );
+            e.hint = format!(
+                "pass --started-at for an older session, or check the project ({binary} sessions list --since 7d)"
+            );
+            return Err(e);
+        };
+        body["startedAt"] = start;
     }
     let mut result = session.request(&format!("{resource}/{key}"), project, Some(body))?;
     if resource == "ai-traces" {
@@ -107,6 +266,7 @@ fn show(
     Ok(result)
 }
 fn execute<const WRITE: bool>(args: &Args) -> Result {
+    let name = if WRITE { "traceway-write" } else { "traceway" };
     if let Cmd::Setup { action } = &args.cmd {
         return action.run();
     }
@@ -134,15 +294,69 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
             return Err(usage("organizationId must be a positive integer"));
         }
         Cmd::Tokens {
-            action: TokenCmd::Create { name, .. },
-        } if name.trim().is_empty() => return Err(usage("a token name is required")),
+            action:
+                TokenCmd::Create {
+                    name,
+                    expires_in_days,
+                },
+        } => {
+            let days = expires_in_days.unwrap_or_default();
+            let name = name.trim();
+            if expires_in_days.is_some() && days < 1 {
+                return Err(usage("--expires-in-days must be between 1 and 3650"));
+            }
+            if name.is_empty() {
+                return Err(usage("a token name is required"));
+            }
+            if name.chars().count() > 100 {
+                return Err(usage("the token name must be 100 characters or fewer"));
+            }
+            if days > 3650 {
+                return Err(usage(
+                    "the expiry must be between 1 and 3650 days, or 0 for none",
+                ));
+            }
+        }
         Cmd::PostMortems {
             action: documents::PostMortems::Create(fields),
-        } if fields.title.as_deref().is_none_or(|t| t.trim().is_empty()) => {
-            let mut e = usage("--title is required");
-            e.hint =
-                "traceway-write post-mortems create --title <title> --content-file notes.md".into();
-            return Err(e);
+        } if fields.title.as_deref().unwrap_or_default().is_empty() => {
+            return Err(usage_hint(
+                "--title is required",
+                format!("{name} post-mortems create --title <title> --content-file notes.md"),
+            ));
+        }
+        Cmd::Pages {
+            action: PageCmd::Show { id } | PageCmd::Ack { id } | PageCmd::Resolve { id, .. },
+        } => {
+            int_arg(id, "page id")?;
+        }
+        Cmd::Dashboards {
+            action: documents::Dashboards::Export { id } | documents::Dashboards::Embed { id, .. },
+        } => {
+            int_arg(id, "dashboard id")?;
+        }
+        Cmd::PostMortems {
+            action: documents::PostMortems::Show { id } | documents::PostMortems::Update { id, .. },
+        } => {
+            int_arg(id, "post-mortem id")?;
+        }
+        Cmd::Opamp {
+            action:
+                sdk::Command::Rules {
+                    action: sdk::Rules::Delete { id },
+                },
+        } => {
+            int_arg(id, "rule id")?;
+        }
+        Cmd::Opamp {
+            action:
+                sdk::Command::Rules {
+                    action: sdk::Rules::Reorder { ids },
+                },
+        } => {
+            for id in ids {
+                int_arg(id, "rule id")?;
+            }
         }
         _ => {}
     }
@@ -151,7 +365,14 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
         Cmd::Version => unreachable!(),
         Cmd::Traces {
             action: ShowCmd::Show { id, recorded_at },
-        } => show(&mut session, &[], "distributed-traces", id, recorded_at),
+        } => show(
+            name,
+            &mut session,
+            &[],
+            "distributed-traces",
+            id,
+            recorded_at,
+        ),
         Cmd::Login(login) => session.login(login, WRITE),
         Cmd::Logout => session.logout(),
         Cmd::Profiles { action } => session.profiles(action),
@@ -181,9 +402,18 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                         &project,
                         Some(json!({"status":status,"pagination":pagination.body()?})),
                     ),
-                    PageCmd::Show { id } => session.request(&format!("pages/{id}"), &project, None),
+                    PageCmd::Show { id } => {
+                        let id = int_arg(id, "page id")?;
+                        session.request(&format!("pages/{id}"), &project, None)
+                    }
                     PageCmd::Ack { id } if WRITE => {
-                        confirm(args, format!("Acknowledge page {id}?"))?;
+                        let id = int_arg(id, "page id")?;
+                        confirm(
+                            args,
+                            &[format!(
+                                "About to acknowledge page {id}. Escalation stops for everyone."
+                            )],
+                        )?;
                         session.request(
                             &format!("pages/{id}/acknowledge"),
                             &project,
@@ -191,12 +421,15 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                         )
                     }
                     PageCmd::Resolve { id, archive_issue } if WRITE => {
-                        let extra = if *archive_issue {
-                            " and archive its issue"
+                        let id = int_arg(id, "page id")?;
+                        let summary = if *archive_issue {
+                            format!(
+                                "About to resolve page {id} and archive the issue it was opened for."
+                            )
                         } else {
-                            ""
+                            format!("About to resolve page {id}.")
                         };
-                        confirm(args, format!("Resolve page {id}{extra}?"))?;
+                        confirm(args, &[summary])?;
                         session.request(
                             &format!("pages/{id}/resolve"),
                             &project,
@@ -224,27 +457,25 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                 Cmd::Tokens {
                     action:
                         TokenCmd::Create {
-                            name,
+                            name: raw_name,
                             expires_in_days,
                         },
                 } if WRITE => {
-                    let name = name.trim();
-                    if name.is_empty() || name.chars().count() > 100 {
-                        return Err(usage("Name must have 1 to 100 characters"));
-                    }
+                    let name = raw_name.trim();
                     let mut body = json!({"name":name,"scope":"read"});
-                    let lifetime = if let Some(days) = expires_in_days {
-                        if !(1..=3650).contains(days) {
-                            return Err(usage("--expires-in-days must be between 1 and 3650"));
+                    let validity = match expires_in_days {
+                        Some(days) if *days > 0 => {
+                            body["expiresInDays"] = json!(days);
+                            format!("It expires in {days} days")
                         }
-                        body["expiresInDays"] = json!(days);
-                        format!("expires in {days} days")
-                    } else {
-                        "never expires".to_string()
+                        _ => "It never expires".to_string(),
                     };
                     confirm(
                         args,
-                        format!("Create read-only personal access token {name:?} that {lifetime}?"),
+                        &[format!(
+                            "About to create the read-only personal access token {} for your account. {validity}; only the dashboard can revoke it.",
+                            quote(raw_name)
+                        )],
                     )?;
                     session.request("personal-access-tokens", &project, Some(body))
                 }
@@ -287,19 +518,19 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                 }
                 Cmd::Sessions {
                     action: SessionCmd::Show { id, started_at },
-                } => show(&mut session, &project, "sessions", id, started_at),
+                } => show(name, &mut session, &project, "sessions", id, started_at),
                 Cmd::Sessions {
                     action: SessionCmd::List(rows),
                 } => session.request("sessions", &project, Some(rows.body(true)?)),
                 Cmd::Tasks {
                     action: ShowCmd::Show { id, recorded_at },
-                } => show(&mut session, &project, "tasks", id, recorded_at),
+                } => show(name, &mut session, &project, "tasks", id, recorded_at),
                 Cmd::AiTraces {
                     action: ShowCmd::Show { id, recorded_at },
-                } => show(&mut session, &project, "ai-traces", id, recorded_at),
+                } => show(name, &mut session, &project, "ai-traces", id, recorded_at),
                 Cmd::Endpoints {
                     action: EndpointCmd::Show { id, recorded_at },
-                } => show(&mut session, &project, "endpoints", id, recorded_at),
+                } => show(name, &mut session, &project, "endpoints", id, recorded_at),
                 Cmd::Endpoints {
                     action: EndpointCmd::Requests { endpoint, rows },
                 } => session.request(
@@ -363,7 +594,17 @@ fn execute<const WRITE: bool>(args: &Args) -> Result {
                 } if WRITE => {
                     confirm(
                         args,
-                        format!("Change the accepted latency of {endpoint:?} to {offset_ms}ms?"),
+                        &[if *offset_ms == 0 {
+                            format!(
+                                "About to remove the expected-slow mark from {}.",
+                                quote(endpoint)
+                            )
+                        } else {
+                            format!(
+                                "About to set the accepted latency of {} to {offset_ms}ms.",
+                                quote(endpoint)
+                            )
+                        }],
                     )?;
                     session.request(
                         "endpoints/slow",
@@ -472,9 +713,16 @@ fn quit(e: Failure, output: Option<&str>) -> ! {
         }
         std::process::exit(e.code)
     }
+    let hint = if e.hint.is_empty() {
+        String::new()
+    } else {
+        format!(",\"hint\":{}", go_json(&e.hint))
+    };
     eprintln!(
-        "{}",
-        json!({"error":e.kind,"message":e.message,"hint":e.hint,"exit_code":e.code})
+        "{{\"error\":{},\"message\":{}{hint},\"exit_code\":{}}}",
+        go_json(e.kind),
+        go_json(&e.message),
+        e.code
     );
     std::process::exit(e.code)
 }
@@ -556,7 +804,14 @@ pub fn run<const WRITE: bool>() {
     match execute::<WRITE>(&args) {
         Ok(value) => render::<WRITE>(value, &args),
         Err(mut e) => {
-            if e.hint.is_empty() {
+            if e.kind == "token_expired" && e.hint.is_empty() {
+                e.hint = match &args.profile {
+                    Some(profile) if !profile.is_empty() => {
+                        format!("{name} login --profile {profile}")
+                    }
+                    _ => format!("{name} login"),
+                }
+            } else if e.hint.is_empty() && !e.fixed {
                 e.hint = match e.kind {
                     "not_authenticated" => format!("{name} login"),
                     "no_project" => format!("{name} projects use <project-id> (or pass --project)"),

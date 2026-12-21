@@ -86,33 +86,94 @@ pub(super) fn send_method(
     if !token.is_empty() {
         req = req.bearer_auth(token)
     }
-    let res = req
-        .query(query)
-        .send()
-        .map_err(|e| fail(3, "connection_error", e.without_url().to_string()))?;
-    let status = res.status();
-    let data = res.json::<Value>().unwrap_or(Value::Null);
-    if !status.is_success() {
-        let (code, kind) = match status.as_u16() {
-            401 if path == "login" => (4, "not_authenticated"),
-            401 => (4, "token_expired"),
-            403 => (4, "forbidden"),
-            404 => (5, "not_found"),
-            429 => (6, "rate_limited"),
-            400 | 422 => (2, "usage_error"),
-            ..500 => (1, "api_error"),
-            _ => (7, "server_error"),
-        };
-        return Err(fail(
-            code,
-            kind,
-            data["error"].as_str().unwrap_or(status.as_str()),
-        ));
+    let request = req.query(query).build().map_err(io_error)?;
+    let shown = request.url().to_string();
+    let res = client
+        .execute(request)
+        .map_err(|e| unreachable_server(method, &shown, &e))?;
+    let status = res.status().as_u16();
+    let text = res.text().unwrap_or_default();
+    if !(200..300).contains(&status) {
+        let login = path == "login" || path.starts_with("auth/device/");
+        return Err(classify(status, &text, login));
     }
+    let data = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
     if data.is_null() {
         return Err(fail(7, "server_error", "invalid JSON response"));
     }
     Ok(data)
+}
+pub(super) fn classify(status: u16, text: &str, login: bool) -> Failure {
+    let detail = serde_json::from_str::<Value>(text).unwrap_or_default()["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mut e = match status {
+        401 if login => bare(4, "not_authenticated", "invalid email or password"),
+        401 => bare(4, "token_expired", "session expired or invalid"),
+        403 if detail.is_empty() => bare(4, "forbidden", "permission denied"),
+        403 => bare(4, "forbidden", detail.clone()),
+        404 => bare(5, "not_found", "resource not found"),
+        429 => bare(
+            6,
+            "rate_limited",
+            "rate limit exceeded \u{2014} slow down or retry later",
+        ),
+        _ => {
+            let body = text.trim();
+            let message = if body.is_empty() {
+                format!("traceway API error: status {status}")
+            } else {
+                format!("traceway API error: status {status}: {body}")
+            };
+            if status >= 500 {
+                bare(7, "server_error", message)
+            } else {
+                bare(1, "api_error", message)
+            }
+        }
+    };
+    e.detail = detail;
+    e
+}
+fn unreachable_server(method: &str, url: &str, e: &reqwest::Error) -> Failure {
+    use std::error::Error;
+    let op = format!("{}{}", &method[..1], method[1..].to_lowercase());
+    let mut cause = e.source();
+    let mut last = e.to_string();
+    let mut reason = None;
+    while let Some(c) = cause {
+        last = c.to_string();
+        if let Some(io) = c.downcast_ref::<io::Error>()
+            && io.kind() == io::ErrorKind::ConnectionRefused
+        {
+            let parsed = url::Url::parse(url).ok();
+            let host = parsed
+                .as_ref()
+                .and_then(|u| u.host_str())
+                .unwrap_or_default();
+            let port = parsed
+                .as_ref()
+                .and_then(|u| u.port_or_known_default())
+                .unwrap_or_default();
+            reason = Some(format!(
+                "dial tcp {host}:{port}: connect: connection refused"
+            ));
+        }
+        cause = c.source();
+    }
+    if e.is_timeout() {
+        reason = Some(
+            "context deadline exceeded (Client.Timeout exceeded while awaiting headers)".into(),
+        )
+    }
+    let mut f = bare(
+        3,
+        "connection_failed",
+        format!("{op} {}: {}", quote(url), reason.unwrap_or(last)),
+    );
+    f.hint = "check that the Traceway URL is reachable and the network is up".into();
+    f
 }
 fn line() -> Result<String> {
     let mut s = String::new();
@@ -367,7 +428,10 @@ impl Session {
         if !matches!(&result,Err(e) if e.kind=="token_expired") {
             return result;
         }
-        let Some(refresh) = self.state()["refresh_token"].as_str() else {
+        let Some(refresh) = self.state()["refresh_token"]
+            .as_str()
+            .filter(|t| !t.is_empty() && self.state()["credential_kind"] == "device")
+        else {
             return result;
         };
         let tokens = send(
@@ -378,7 +442,14 @@ impl Session {
             &[],
             Some(&json!({"grant_type":"refresh_token","refresh_token":refresh})),
         )
-        .map_err(|_| auth_error("Session expired"))?;
+        .map_err(|e| match e.kind {
+            "token_expired" => e,
+            _ if e.detail == "invalid_grant" => classify(401, "", false),
+            _ => e,
+        })?;
+        if tokens["access_token"].as_str().is_none_or(str::is_empty) {
+            return Err(classify(401, "", false));
+        }
         let mut latest = load(&self.state_path)?;
         let p = &mut latest["profiles"][&self.name];
         if p["refresh_token"] == refresh {
@@ -406,6 +477,7 @@ fn device_login(client: &Client, base: &str, write: bool, manual: bool) -> Resul
     } else {
         "traceway-cli"
     };
+    let binary = if write { "traceway-write" } else { "traceway" };
     let start = send(
         client,
         base,
@@ -413,7 +485,20 @@ fn device_login(client: &Client, base: &str, write: bool, manual: bool) -> Resul
         "",
         &[],
         Some(&json!({"client_id":id})),
-    )?;
+    )
+    .map_err(|e| {
+        if e.kind != "not_found" {
+            return e;
+        }
+        let mut e = bare(4, "device_login_unsupported", "this server does not support the browser device-login flow (it may be running an older Traceway version)");
+        e.hint = format!("{binary} login --password");
+        e
+    })?;
+    let ended = |kind, message| {
+        let mut e = bare(4, kind, message);
+        e.hint = format!("{binary} login");
+        e
+    };
     let invalid = || fail(7, "server_error", "invalid device authorization response");
     let device = start["device_code"]
         .as_str()
@@ -459,12 +544,12 @@ fn device_login(client: &Client, base: &str, write: bool, manual: bool) -> Resul
             break;
         }
         match send(client, base, "auth/device/token", "", &[], Some(&body)) {
-            Err(e) if e.kind == "rate_limited" || e.message == "slow_down" => interval += 5,
-            Err(e) if e.message == "authorization_pending" => continue,
-            Err(e) if e.message == "access_denied" => {
-                return Err(fail(4, "access_denied", "the login request was denied"));
+            Err(e) if e.kind == "rate_limited" || e.detail == "slow_down" => interval += 5,
+            Err(e) if e.detail == "authorization_pending" => continue,
+            Err(e) if e.detail == "access_denied" => {
+                return Err(ended("access_denied", "the login request was denied"));
             }
-            Err(e) if e.message == "expired_token" => break,
+            Err(e) if e.detail == "expired_token" => break,
             Ok(reply)
                 if !reply["access_token"].is_string() || !reply["refresh_token"].is_string() =>
             {
@@ -473,8 +558,7 @@ fn device_login(client: &Client, base: &str, write: bool, manual: bool) -> Resul
             result => return result,
         }
     }
-    Err(fail(
-        4,
+    Err(ended(
         "device_code_expired",
         "the login request expired before it was approved",
     ))

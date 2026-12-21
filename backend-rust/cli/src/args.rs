@@ -548,13 +548,13 @@ pub enum PageCmd {
         pagination: Pagination,
     },
     Show {
-        id: i64,
+        id: String,
     },
     Ack {
-        id: i64,
+        id: String,
     },
     Resolve {
-        id: i64,
+        id: String,
         #[arg(long)]
         archive_issue: bool,
     },

@@ -58,10 +58,12 @@ pub fn run<const WRITE: bool>(
             } else {
                 "unarchive"
             };
-            confirm(
-                args,
-                format!("Confirm {verb} of exception groups {hashes:?}?"),
-            )?;
+            let mut summary = vec![format!(
+                "About to {verb} {} exception group(s):",
+                hashes.len()
+            )];
+            summary.extend(hashes.iter().map(|h| format!("  - {h}")));
+            confirm(args, &summary)?;
             session.request(
                 &format!("{base}/{verb}"),
                 project,

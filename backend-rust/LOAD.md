@@ -196,6 +196,10 @@ The runs above send logs. `tests/upload_times.py` sends every other kind of uplo
 TEST_TELEMETRY=duckdb SERVER=/path/to/server python3 tests/upload_times.py
 ```
 
+## Memory
+
+On glibc the server hands freed memory back every ten seconds (`malloc_trim`). Without that, glibc kept what the threads of finished requests had freed: two writers and three readers for 40 seconds left the SQLite build at 1,165 MB of its own memory, of which about 200 MB was in use. With it the same load peaks at 500 to 750 MB, as Go does, and falls to about 100 MB afterwards. Musl builds use mimalloc and have no need of it.
+
 ## Reproduction
 
 Run from backend-rust/ with SERVER pointing to the appropriate standalone binary and TMPDIR pointing to a scratch volume with several GiB free. Each invocation starts an isolated instance. PostgreSQL and ClickHouse need initdb, pg_ctl and clickhouse on PATH. The Go executable is built from f11723ebc. DuckDB and ClickHouse use their own build variants.

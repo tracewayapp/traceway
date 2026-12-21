@@ -1524,6 +1524,21 @@ fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
 // parentheses) never overflows it. Every thread here gets room for the same.
 const STACK: usize = 256 << 20;
 
+// glibc keeps what the threads of finished requests freed, under load more than the server uses.
+#[cfg(target_env = "gnu")]
+fn return_freed_memory() -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("freed-memory".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(Duration::from_secs(10));
+                // SAFETY: no arguments to get wrong, and it locks each heap it works on.
+                unsafe { libc::malloc_trim(0) };
+            }
+        })?;
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let _ = dotenvy::from_path(".env");
     if env::var("RUST_MIN_STACK")
@@ -1672,6 +1687,8 @@ async fn serve(reporter: Option<monitoring::Reporter>) -> anyhow::Result<()> {
     monitor::start(&app);
     slo::start(&app, wakeups);
     retention::start(&app);
+    #[cfg(target_env = "gnu")]
+    return_freed_memory()?;
     moveover::start(&app);
     recordings::start(&app, uploads);
     client_metrics::start(&app);

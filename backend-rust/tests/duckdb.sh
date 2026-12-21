@@ -20,8 +20,9 @@ if [[ -n ${PEER:-} ]]; then
     GO_SERVER="$PEER" python3 tests/upgrade.py
     RESTART="$PEER" python3 tests/contract.py Persistence
     RESTART="$PEER" python3 tests/series.py Grouped.test_restart
-    SERVER="$PEER" RESTART="$SERVER" python3 tests/contract.py Persistence
-    SERVER="$PEER" RESTART="$SERVER" python3 tests/series.py Grouped.test_restart
+    rust_server="$SERVER"
+    SERVER="$PEER" RESTART="$rust_server" python3 tests/contract.py Persistence
+    SERVER="$PEER" RESTART="$rust_server" python3 tests/series.py Grouped.test_restart
 fi
 python3 tests/load.py --clients 16 --batch 256 --requests 64 --audit --require-all
 if [[ -n ${PEER:-} ]]; then

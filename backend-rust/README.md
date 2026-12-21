@@ -221,7 +221,7 @@ package=${archive%.tar.gz}
 tests/upgrade.sh "$package"
 ```
 
-With the current migrations, SQLite advances from 97 to 101, PostgreSQL from 177 to 183 and ClickHouse from 122 to 127. The embedded telemetry schemas are already current in this release. The test checks their migration histories and file identities. This covers a stopped-server upgrade.
+With the current migrations, SQLite advances from 97 to 102, PostgreSQL from 177 to 185 and ClickHouse from 122 to 127. The embedded telemetry schemas are already current in this release. The test checks their migration histories and file identities. This covers a stopped-server upgrade.
 
 `tests/pgch.sh` runs `tests/crash.py` against two Rust replicas and, with a Go peer, both mixed pairs. It kills one server with SIGKILL while a PostgreSQL trigger blocks an insert before commit. The survivor must accept a retry without duplicating the row, take over the dead replica's SLO shards after expiry and compute availability from its committed telemetry. A replacement must restore the 32/32 split. The database processes stay up throughout.
 

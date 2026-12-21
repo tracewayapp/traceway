@@ -97,13 +97,19 @@ fn unavailable(e: impl std::fmt::Display) -> Error {
 }
 
 fn async_insert() -> bool {
-    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        matches!(
-            setting("CH_ASYNC_INSERT", "").trim(),
-            "1" | "t" | "T" | "TRUE" | "true" | "True"
-        )
-    });
-    *ON
+    // Go's strconv.ParseBool.
+    let set = |name| match setting(name, "").as_str() {
+        "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
+        "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),
+        _ => None,
+    };
+    // The second is Go's chdb.AsyncInsertDefault, which an embedding application sets in its code.
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        set("CH_ASYNC_INSERT")
+            .or_else(|| set("CH_ASYNC_INSERT_DEFAULT"))
+            .unwrap_or_default()
+    })
 }
 
 // The HTTP interface of the server Go reaches over the native protocol: 8123, or 8443 with TLS. Like Go,

@@ -503,6 +503,8 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
         crate::go_json::order(&mut result, &["token", "user", "project"]);
     }
     tx.commit()?;
+    drop(db);
+    companion::organization_ready();
     Ok(result)
 }
 

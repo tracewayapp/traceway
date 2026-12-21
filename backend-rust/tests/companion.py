@@ -133,6 +133,7 @@ class Companion(unittest.TestCase):
                 self.assertEqual(answer["ip"], "203.0.113.9")
                 self.assertEqual(answer["headers"]["Cookie"], ["tw_ref=abc; other=1"])
                 self.assertEqual(answer["headers"]["X-Custom"], ["kept"])
+                answer_headers = answer["headers"]
                 self.assertEqual(headers.get_all("Set-Cookie"), ["a=1", "b=2"])
                 self.assertEqual((headers["X-Example"], headers["Content-Type"]), ("one", "application/json; charset=utf-8"))
                 self.assertEqual(headers.get_all("X-Frame-Options"), ["DENY"])
@@ -142,6 +143,10 @@ class Companion(unittest.TestCase):
             self.assertEqual((status, json.loads(answer)["body"]), (418, "one two three"))
             status, headers, answer = raw(c, "HEAD", "/api/example/echo/")
             self.assertEqual((status, answer, headers["X-Example"]), (418, b"", "one"))
+            self.assertNotIn("X-Traceway-Server", answer_headers)
+            status, _, answer = raw(c, "GET", "/api/example/core", headers={
+                "Authorization": "Bearer " + c.token, "X-Traceway-Server": "127.0.0.1:1"})
+            self.assertEqual((status, [p["id"] for p in json.loads(answer)]), (200, [c.project]))
             status, headers, answer = raw(c, "GET", "/api/example/redirect")
             self.assertEqual((status, headers["Location"]), (302, "https://example.com/next?a=b"))
             status, _, answer = raw(c, "GET", "/api/example/large")
@@ -215,14 +220,15 @@ class Companion(unittest.TestCase):
             c.call("POST", "register", {**dict(password="testing-123", name="Owner", timezone="UTC"),
                                         "email": "owner@example.com", "organizationName": "Labs"},
                    status=201, headers={"Cookie": "tw_ref=partner; x=1"})
-            self.assertEqual(until(lambda: state(c)["created"]), ["Labs by owner@example.com"])
+            # The page after a registration shows what the hooks created, so they ran by now.
+            self.assertEqual(state(c)["created"], ["Labs by owner@example.com"])
             self.assertIn("tw_ref=partner", state(c)["cookies"][0])
             # Cloud mode takes a second organization.
             second = Client(c.conn.port)
             second.register(**SECOND)
-            self.assertTrue(until(lambda: "Second by second@example.com" in state(c)["created"]))
+            self.assertIn("Second by second@example.com", state(c)["created"])
             second.call("POST", "organizations", dict(name="Third", timezone="UTC"), status=201)
-            self.assertTrue(until(lambda: "Third by second@example.com" in state(c)["created"]))
+            self.assertIn("Third by second@example.com", state(c)["created"])
             c.call("POST", "register", dict(password="testing-123", name="Owner", timezone="UTC", email="owner@example.com",
                                             organizationName="Again"), status=409)
             time.sleep(1.5)

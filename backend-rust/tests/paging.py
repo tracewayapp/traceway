@@ -160,6 +160,44 @@ class Paging(unittest.TestCase):
         self.assertEqual(len(self.api(self.root+"overview/pages",dict(PAGE,status="resolved"))["data"]),1)
         self.assertEqual(len(self.api("pages",PAGE)["data"]),1)
 
+    def test_key_order(self):
+        keys=lambda o:",".join(o)
+        self.assertEqual(keys(self.api("oncall/current")),"oncall,schedules,team")
+        setup(self.c,self.org)
+        page_keys=("id,organizationId,projectId,policyId,policySnapshot,ruleId,ruleName,ruleType,subject,body,url,"
+            "severity,urgency,status,eventCount,lastEventAt,escalationLevel,repeatIteration,nextEscalationAt,"
+            "lastEscalatedAt,acknowledgedBy,acknowledgedVia,acknowledgedAt,resolvedBy,resolvedAt,createdAt,updatedAt,issueHash")
+        self.assertEqual(keys(self.api("pages",PAGE)["data"][0]),page_keys)
+        self.api("pages/1/acknowledge",{})
+        detail=self.api("pages/1")
+        self.assertEqual(keys(detail),"notifications,page,users")
+        self.assertEqual(keys(detail["page"]),page_keys+",acknowledgedByName")
+        overview=self.api(self.root+"overview/pages",dict(PAGE,status=""))
+        self.assertEqual(keys(overview),"data,openPagesCount,pagination")
+        self.assertEqual(keys(overview["data"][0]),page_keys+",acknowledgedByName,projectName")
+        self.assertEqual(keys(self.api("pages/1/resolve",{})),"archivedIssue,message")
+        self.assertEqual(keys(self.api("pages/bulk-resolve",dict(ids=[1])) ),"archivedIssues,resolved")
+        self.assertEqual(keys(self.api("notification-channels")["channels"][0]),
+            "id,projectId,name,channelType,config,enabled,createdBy,createdAt,updatedAt")
+        self.assertEqual(keys(self.api("notification-rules")["rules"][0]),"id,projectId,channelId,name,ruleType,config,"
+            "enabled,cooldownMinutes,severity,snoozedUntil,createdBy,createdAt,updatedAt,channelName,channelType")
+        self.api(self.root+"teams",dict(name="Core",memberUserIds=[1],projectIds=[self.c.project]),status=201)
+        team_keys="id,organizationId,name,description,createdAt,updatedAt,memberCount,projectCount,scheduleCount"
+        self.assertEqual(keys(self.api(self.root+"teams")["teams"][0]),team_keys+",members,projects")
+        layer=dict(name="Day",rotationType="daily",rotationStart="2024-01-01",handoffTime="09:00",userIds=[1])
+        self.api(self.root+"schedules",dict(name="Core",teamId=1,timezone="UTC",definition=dict(layers=[layer])),status=201)
+        self.assertEqual(keys(self.api(self.root+"schedules/1")),"overrides,schedule")
+        timeline=self.api(self.root+"schedules/1/timeline?from=2026-03-07T00:00:00Z&to=2026-03-09T00:00:00Z")
+        self.assertEqual(keys(timeline),"final,from,layers,schedule,to,users")
+        self.assertEqual(keys(timeline["users"]),"1")
+        now=self.api(self.root+"oncall/now")["teams"][0]
+        self.assertEqual(keys(now["team"]),team_keys)
+        self.assertEqual(keys(now["schedules"][0]),"id,name,oncall,until,nextUp,nextAt")
+        self.assertEqual(keys(now["schedules"][0]["oncall"][0]),"userId,name,email")
+        current=self.api("oncall/current")
+        self.assertEqual((keys(current),keys(current["team"]),keys(current["schedules"][0]),keys(current["oncall"][0])),
+            ("team,schedules,oncall","id,organizationId,name,description,createdAt,updatedAt","id,name","userId,name,email"))
+
 
 if __name__=="__main__":
     unittest.main()

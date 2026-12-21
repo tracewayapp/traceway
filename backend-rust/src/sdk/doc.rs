@@ -517,7 +517,13 @@ fn marshal(k: K, v: &Value) -> Value {
         }
         (K::List(e), Value::Array(a)) => Value::Array(a.iter().map(|x| marshal(*e, x)).collect()),
         (K::Map(e), Value::Object(o)) => {
-            Value::Object(o.iter().map(|(k, x)| (k.clone(), marshal(*e, x))).collect())
+            let sorted = o.iter().collect::<std::collections::BTreeMap<_, _>>();
+            Value::Object(
+                sorted
+                    .into_iter()
+                    .map(|(k, x)| (k.clone(), marshal(*e, x)))
+                    .collect(),
+            )
         }
         _ => v.clone(),
     }

@@ -75,7 +75,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
         sql.push_str(" ORDER BY m.updated_at DESC,m.id DESC");
         Ok(db.prepare(&sql)?.query_map([&p.id],|r|{
             let tags:Vec<String>=crate::go_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
-            Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":p.org,"projectId":p.id,"title":r.get::<_,String>(1)?,"contentMd":r.get::<_,String>(2)?,"tags":tags,"incidentId":r.get::<_,Option<i64>>(4)?,"createdBy":r.get::<_,Option<i64>>(5)?,"updatedBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"updatedAt":display_date(r.get(8)?),"createdByName":r.get::<_,Option<String>>(9)?,"updatedByName":r.get::<_,Option<String>>(10)?}))
+            Ok(json!({"id":r.get::<_,i64>(0)?,"organizationId":p.org,"projectId":p.id,"incidentId":r.get::<_,Option<i64>>(4)?,"title":r.get::<_,String>(1)?,"contentMd":r.get::<_,String>(2)?,"tags":tags,"createdBy":r.get::<_,Option<i64>>(5)?,"updatedBy":r.get::<_,Option<i64>>(6)?,"createdAt":display_date(r.get(7)?),"updatedAt":display_date(r.get(8)?),"createdByName":r.get::<_,Option<String>>(9)?,"updatedByName":r.get::<_,Option<String>>(10)?}))
         })?.collect::<rusqlite::Result<_>>()?)
     };
     if method == "GET" && id.is_none() {
@@ -114,7 +114,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
             .skip(page.offset()?)
             .take(page.page_size)
             .map(|mut row| {
-                row.as_object_mut().unwrap().remove("contentMd");
+                row.as_object_mut().unwrap().shift_remove("contentMd");
                 row
             })
             .collect::<Vec<_>>();
@@ -229,7 +229,7 @@ fn post_mortem(db: &Connection, c: &Call, p: &Project, user: i64, parts: &[&str]
     let mut row = load(Some(key))?.pop().ok_or_else(missing)?;
     if id.is_none() {
         for k in ["createdByName", "updatedByName"] {
-            row.as_object_mut().unwrap().remove(k);
+            row.as_object_mut().unwrap().shift_remove(k);
         }
     }
     Ok(row)

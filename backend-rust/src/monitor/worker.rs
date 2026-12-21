@@ -673,7 +673,9 @@ pub fn start(app: &Arc<App>) {
                 if state.executor.stopped() {
                     break;
                 }
-                if !execute(&state, &state.executor.owner).unwrap_or(false) {
+                if !crate::unwind::tick(|| execute(&state, &state.executor.owner))
+                    .is_some_and(|r| r.unwrap_or(false))
+                {
                     std::thread::sleep(Duration::from_millis(150))
                 }
             }
@@ -683,7 +685,9 @@ pub fn start(app: &Arc<App>) {
     let escalation = rules::poll_seconds("ONCALL_POLL_SECONDS", 30);
     std::thread::spawn(move || {
         while let Some(state) = pager.upgrade() {
-            monitoring::task("oncall.escalate", |t| t.outcome(&paging::tick(&state)));
+            crate::unwind::tick(|| {
+                monitoring::task("oncall.escalate", |t| t.outcome(&paging::tick(&state)))
+            });
             drop(state);
             ESCALATOR.wait(Duration::from_secs(escalation));
         }
@@ -692,13 +696,15 @@ pub fn start(app: &Arc<App>) {
     let drain = rules::poll_seconds("OUTBOX_POLL_SECONDS", 15);
     std::thread::spawn(move || {
         while let Some(state) = sender.upgrade() {
-            while monitoring::task("outbox.drain", |t| {
-                let result = delivery::drain(&state);
-                t.outcome(&result);
-                result
-            })
-            .unwrap_or(false)
-            {}
+            let pass = || {
+                monitoring::task("outbox.drain", |t| {
+                    let result = delivery::drain(&state);
+                    t.outcome(&result);
+                    result
+                })
+                .unwrap_or(false)
+            };
+            while crate::unwind::tick(pass).unwrap_or(false) {}
             drop(state);
             OUTBOX.wait(Duration::from_secs(drain));
         }
@@ -711,7 +717,9 @@ pub fn start(app: &Arc<App>) {
             if state.executor.stopped() {
                 break;
             }
-            monitoring::task("synthetics.schedule", |t| t.outcome(&schedule(&state)));
+            crate::unwind::tick(|| {
+                monitoring::task("synthetics.schedule", |t| t.outcome(&schedule(&state)))
+            });
         }
     });
 }

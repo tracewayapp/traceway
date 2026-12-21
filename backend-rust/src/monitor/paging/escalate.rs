@@ -57,7 +57,7 @@ pub fn trigger(
     {
         return Ok(PageOutcome::Deduped);
     }
-    let policy = serde_json::from_str::<Value>(config)
+    let policy = crate::go_json::from_str::<Value>(config)
         .map(|cfg| number(&cfg, "policyId"))
         .unwrap_or_default();
     if policy == 0 {

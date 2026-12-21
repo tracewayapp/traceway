@@ -28,16 +28,16 @@ pub(crate) static ESCALATOR: Signal =
     Signal(std::sync::Mutex::new(false), std::sync::Condvar::new());
 impl Signal {
     pub fn notify(&self) {
-        if let Ok(mut woken) = self.0.lock() {
-            *woken = true;
-            self.1.notify_all();
-        }
+        *self.0.guard() = true;
+        self.1.notify_all();
     }
     pub fn wait(&self, timeout: Duration) {
-        let Ok(woken) = self.0.lock() else { return };
-        if let Ok((mut woken, _)) = self.1.wait_timeout_while(woken, timeout, |woken| !*woken) {
-            *woken = false;
-        }
+        let woken = self.0.guard();
+        let (mut woken, _) = self
+            .1
+            .wait_timeout_while(woken, timeout, |woken| !*woken)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *woken = false;
     }
 }
 pub(crate) fn wake() {
@@ -103,27 +103,30 @@ fn row(r: &Row, base: &str) -> rusqlite::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let date = |k: &str| r.get::<_, Option<String>>(k).map(|d| d.map(display_date));
     let n = |k: &str| r.get::<_, i64>(k);
-    let mut value = json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,
-        "enabled":r.get::<_,bool>("enabled")?,"config":r.get::<_,Value>("config")?,
-        "createdAt":date("created_at")?,"updatedAt":date("updated_at")?});
-    let additional = match base {
-        CHECKS => json!({"checkType":s("check_type")?,"currentStatus":s("current_status")?,
-            "intervalSeconds":n("interval_seconds")?,"timeoutSeconds":n("timeout_seconds")?,
-            "failureThreshold":n("failure_threshold")?,"consecutiveFailures":n("consecutive_failures")?,
-            "lastRunAt":date("last_run_at")?,"lastStateChangeAt":date("last_state_change_at")?,"nextRunAt":date("next_run_at")?}),
+    let enabled = r.get::<_, bool>("enabled")?;
+    let config = r.get::<_, Value>("config")?;
+    let created_by = || r.get::<_, Option<i64>>("created_by");
+    Ok(match base {
+        CHECKS => {
+            json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"checkType":s("check_type")?,
+            "enabled":enabled,"intervalSeconds":n("interval_seconds")?,"timeoutSeconds":n("timeout_seconds")?,
+            "config":config,"failureThreshold":n("failure_threshold")?,"currentStatus":s("current_status")?,
+            "consecutiveFailures":n("consecutive_failures")?,"lastRunAt":date("last_run_at")?,
+            "lastStateChangeAt":date("last_state_change_at")?,"nextRunAt":date("next_run_at")?,
+            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?})
+        }
         RULES => {
-            json!({"channelId":n("channel_id")?,"ruleType":s("rule_type")?,"cooldownMinutes":n("cooldown_minutes")?,
-            "severity":s("severity")?,"snoozedUntil":date("snoozed_until")?,"createdBy":r.get::<_,Option<i64>>("created_by")?})
+            json!({"id":n("id")?,"projectId":s("project_id")?,"channelId":n("channel_id")?,"name":s("name")?,
+            "ruleType":s("rule_type")?,"config":config,"enabled":enabled,"cooldownMinutes":n("cooldown_minutes")?,
+            "severity":s("severity")?,"snoozedUntil":date("snoozed_until")?,"createdBy":created_by()?,
+            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?})
         }
         _ => {
-            json!({"channelType":s("channel_type")?,"createdBy":r.get::<_,Option<i64>>("created_by")?})
+            json!({"id":n("id")?,"projectId":s("project_id")?,"name":s("name")?,"channelType":s("channel_type")?,
+            "config":config,"enabled":enabled,"createdBy":created_by()?,
+            "createdAt":date("created_at")?,"updatedAt":date("updated_at")?})
         }
-    };
-    value
-        .as_object_mut()
-        .unwrap()
-        .extend(additional.as_object().unwrap().clone());
-    Ok(value)
+    })
 }
 fn find(db: &Connection, base: &str, project: &str, id: i64) -> Result<Option<Value>> {
     let sql = format!("SELECT * FROM {} WHERE project_id=? AND id=?", table(base));
@@ -155,8 +158,8 @@ pub(crate) fn list(db: &Connection, base: &str, project: &str) -> Result {
         .query_map([project], |r| {
             let mut item = row(r, base)?;
             if base == RULES {
-                item["channelType"] = json!(r.get::<_, String>("channel_type")?);
                 item["channelName"] = json!(r.get::<_, String>("channel_name")?);
+                item["channelType"] = json!(r.get::<_, String>("channel_type")?);
             }
             Ok(item)
         })?
@@ -173,8 +176,8 @@ fn get_check(db: &Connection, project: &str, id: i64) -> Result {
     let mut statement=db.prepare("SELECT i.*, (SELECT id FROM post_mortems p WHERE p.incident_id=i.id) pm, (SELECT count(*) FROM incident_updates u WHERE u.incident_id=i.id) n FROM check_incidents i WHERE check_id=? ORDER BY started_at DESC,id DESC LIMIT 20")?;
     let incidents=statement.query_map(params![id],|r|Ok(json!({
         "id":r.get::<_,i64>("id")?,"checkId":id,"projectId":r.get::<_,Option<String>>("project_id")?,"statusPageId":r.get::<_,Option<i64>>("status_page_id")?,
-        "startedAt":display_date(r.get("started_at")?),"resolvedAt":r.get::<_,Option<String>>("resolved_at")?.map(display_date),
-        "errorMessage":r.get::<_,String>("error_message")?,"title":r.get::<_,String>("title")?,
+        "title":r.get::<_,String>("title")?,"startedAt":display_date(r.get("started_at")?),
+        "resolvedAt":r.get::<_,Option<String>>("resolved_at")?.map(display_date),"errorMessage":r.get::<_,String>("error_message")?,
         "updatesCount":r.get::<_,i64>("n")?,"postMortemId":r.get::<_,Option<i64>>("pm")?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"check":check,"incidents":incidents}))
@@ -571,7 +574,7 @@ fn edit(
         let raw = gobind::member(&c.body, "config");
         let cfg = &raw
             .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
+            .and_then(|raw| crate::go_json::from_str(raw).ok())
             .unwrap_or_default();
         if kind == "escalation" {
             let policy = number(cfg, "policyId");
@@ -760,7 +763,7 @@ fn history(app: &App, c: &Call, project: &str, id: i64) -> Result {
         let s=|k:&str|r.get::<_,String>(k);
         let n=|k:&str|r.get::<_,i64>(k);
         Ok(if id>0{json!({"runId":n("run_id")?,"checkType":s("check_type")?,"recordedAt":display_date(s("recorded_at")?),"executedAt":display_date(s("executed_at")?),"status":s("status")?,"latencyMs":r.get::<_,f64>("latency_ms")?,"statusCode":n("status_code")?,"errorMessage":s("error_message")?,"executedBy":s("executed_by")?,"screenshotKey":s("screenshot_key")?,"outputKey":s("output_key")?,"tlsDaysRemaining":n("tls_days_remaining")?})}
-        else{json!({"ruleId":n("rule_id")?,"ruleName":s("rule_name")?,"ruleType":s("rule_type")?,"channelName":s("channel_name")?,"channelType":s("channel_type")?,"severity":s("severity")?,"subject":s("subject")?,"body":s("body")?,"status":s("status")?,"errorMessage":s("error_message")?,"url":s("url")?,"createdAt":display_date(s("fired_at")?)})})
+        else{json!({"ruleId":n("rule_id")?,"ruleType":s("rule_type")?,"ruleName":s("rule_name")?,"channelType":s("channel_type")?,"channelName":s("channel_name")?,"severity":s("severity")?,"subject":s("subject")?,"body":s("body")?,"status":s("status")?,"errorMessage":s("error_message")?,"url":s("url")?,"createdAt":display_date(s("fired_at")?)})})
     })?.collect::<telemetry::Result<Vec<_>>>()?;
     Ok(
         json!({"data":data,"pagination":{"page":page,"pageSize":size,"total":total,"totalPages":(total+size-1)/size}}),
@@ -825,14 +828,13 @@ fn aggregate_range(app: &App, input: &Value, project: &str, id: i64) -> Result {
             let total: i64 = r.get(1)?;
             let up: i64 = r.get(2)?;
             let missed: i64 = r.get(3)?;
-            let mut row =
-                json!({"total":total,"up":up,"missed":missed,"avgLatencyMs":r.get::<_,f64>(4)?});
-            if id > 0 {
-                row["bucket"] = json!(DateTime::from_timestamp(key, 0).ok_or_else(invalid)?);
-                row["maxLatencyMs"] = json!(r.get::<_, f64>(5)?);
+            let avg = r.get::<_, f64>(4)?;
+            let row = if id > 0 {
+                json!({"bucket":DateTime::from_timestamp(key, 0).ok_or_else(invalid)?,"total":total,"up":up,
+                    "missed":missed,"avgLatencyMs":avg,"maxLatencyMs":r.get::<_, f64>(5)?})
             } else {
-                row["down"] = json!(total - up - missed);
-            }
+                json!({"total":total,"up":up,"down":total - up - missed,"missed":missed,"avgLatencyMs":avg})
+            };
             groups.insert(key, row);
         }
     }

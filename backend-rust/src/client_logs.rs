@@ -133,7 +133,7 @@ pub fn throttle(
     if counts == [0; 3] {
         return Ok(Outcome::default());
     }
-    let mut guard = app.client_logs.lock().map_err(internal)?;
+    let mut guard = app.client_logs.guard();
     let limit = guard.limit;
     let (mut allowed, flag, saturated) = guard.admit(project, ip, counts, Instant::now());
     drop(guard);

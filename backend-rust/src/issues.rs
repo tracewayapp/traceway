@@ -517,11 +517,13 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
     if let Some(id) = path.strip_prefix("exception-stack-traces/by-id/") {
         let id =
             Uuid::parse_str(&gobind::unescape(id)).map_err(|_| err(400, "Invalid exception id"))?;
-        let at = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
-            v["recordedAt"]
-                .as_str()
-                .and_then(|at| gobind::time(at).ok())
-        });
+        let at = crate::go_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| {
+                v["recordedAt"]
+                    .as_str()
+                    .and_then(|at| gobind::time(at).ok())
+            });
         let db = app.store()?;
         let loading = traced.then(|| monitoring::span("loading exception by id"));
         let _failing = traced.then(|| monitoring::error_context("error loading the exception"));
@@ -538,7 +540,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
         let mut reply = json!({"exception":item});
         drop(db);
         attach(app, project, &item, &mut reply);
-        return Ok(reply);
+        return Ok(crate::go_json::sorted(reply));
     }
     if let Some(hash) = path.strip_prefix("exception-stack-traces/") {
         let hash = &gobind::unescape(hash);
@@ -568,6 +570,17 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
             attach(app, project, item, &mut reply);
         }
         reply["occurrences"] = Value::Array(rows);
+        crate::go_json::order(
+            &mut reply,
+            &[
+                "group",
+                "occurrences",
+                "pagination",
+                "sessionRecording",
+                "relatedEntity",
+                "sessionId",
+            ],
+        );
         return Ok(reply);
     }
     let q: Search = if org {
@@ -660,7 +673,7 @@ fn listing(app: &App, path: &str, body: &[u8], project: &str, org: bool, traced:
     let mut data = Vec::new();
     for (hash, stack, first, last, count) in groups {
         let mut item = json!({"exceptionHash":hash,"stackTrace":stack,
-            "firstSeen":first,"lastSeen":last,"count":count});
+            "lastSeen":last,"firstSeen":first,"count":count});
         if let Some(points) = points.get(&hash) {
             item["hourlyTrend"] = json!(points);
         }
@@ -797,7 +810,7 @@ pub(crate) fn owner(app: &App, p: &str, item: &Value) -> Result<Option<Value>> {
         let mut rows = stmt.query(telemetry::params![p, trace, from, to])?;
         while let Some(r) = rows.next()? {
             let key: String = r.get(0)?;
-            let info = json!({"id":r.get::<_,String>(1)?,"traceId":trace,"traceType":kind,"name":r.get::<_,String>(2)?,"duration":r.get::<_,i64>(3)?,"recordedAt":display_date(r.get(4)?),"statusCode":r.get::<_,i64>(5)?});
+            let info = json!({"traceType":kind,"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"statusCode":r.get::<_,i64>(5)?,"duration":r.get::<_,i64>(3)?,"recordedAt":display_date(r.get(4)?),"traceId":trace});
             if key == span {
                 return Ok(Some(info));
             }

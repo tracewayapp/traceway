@@ -80,7 +80,9 @@ fn window(c: &Call) -> Result<chrono::Duration> {
     Ok(chrono::Duration::minutes(count * factor))
 }
 fn options(body: &[u8]) -> Result<Options> {
-    let mut values = serde_json::Deserializer::from_slice(body).into_iter::<Value>();
+    let mut values = crate::go_json::reader(body)
+        .map_err(|_| err(400, "Invalid embed options"))?
+        .into_iter::<Value>();
     let Some(first) = values.next() else {
         return Ok(Options::default());
     };
@@ -186,7 +188,7 @@ pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
         "/embed/dashboard?dashboard={}{theme}#token={token}",
         claims.sub
     ));
-    Ok(result)
+    Ok(crate::go_json::sorted(result))
 }
 pub fn read(app: &App, c: &Call) -> Result {
     let parts = c.path.split('/').collect::<Vec<_>>();
@@ -275,17 +277,26 @@ pub fn read(app: &App, c: &Call) -> Result {
                     "complement" => v == true,
                     _ => false,
                 });
+                let mut source = Value::Object(std::mem::take(obj));
+                crate::go_json::order(
+                    &mut source,
+                    &["type", "aggregation", "groupBy", "label", "complement"],
+                );
+                *s = source;
             }
+        }
+        if w.config.get("sources").is_some() {
+            w.config = crate::go_json::sorted(std::mem::take(&mut w.config))
         }
     }
     let mut result = claims.expiry();
-    result["name"] = json!(b.name);
-    result["widgets"] = json!(b.def.widgets);
     result["from"] = json!(claims.from);
+    result["name"] = json!(b.name);
     result["to"] = json!(claims.to);
     if claims.rolling {
         claims.rolling = false;
         result["widgetToken"] = json!(claims.sign(app)?)
     }
+    result["widgets"] = json!(b.def.widgets);
     Ok(result)
 }

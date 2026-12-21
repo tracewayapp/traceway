@@ -181,20 +181,16 @@ impl Stats {
         } else {
             (self.durations.iter().map(|&v| v as f64).sum::<f64>() / count as f64) as i64
         };
-        let mut row = json!({"count":count,"hasRoot":self.root,"hasNonRoot":self.child,"lastSeen":display_date(self.last.clone()),
-            "avgDuration":avg,"p50Duration":self.percentile(0.5),"p95Duration":self.percentile(0.95)});
+        let last = display_date(self.last.clone());
+        let (p50, p95) = (self.percentile(0.5), self.percentile(0.95));
         if task {
-            row["taskName"] = json!(name)
-        } else {
-            let p99 = self.percentile(0.99);
-            let (impact, reason) = self.impact(&name, p99);
-            row["endpoint"] = json!(name);
-            row["isStream"] = json!(self.stream);
-            row["impact"] = json!(impact);
-            row["impactReason"] = json!(reason);
-            row["p99Duration"] = json!(p99);
+            return json!({"taskName":name,"count":count,"p50Duration":p50,"p95Duration":p95,"avgDuration":avg,
+                "lastSeen":last,"hasRoot":self.root,"hasNonRoot":self.child});
         }
-        row
+        let p99 = self.percentile(0.99);
+        let (impact, reason) = self.impact(&name, p99);
+        json!({"endpoint":name,"count":count,"p50Duration":p50,"p95Duration":p95,"p99Duration":p99,"avgDuration":avg,
+            "lastSeen":last,"impact":impact,"impactReason":reason,"isStream":self.stream,"hasRoot":self.root,"hasNonRoot":self.child})
     }
 }
 // Impact of every non-streaming endpoint, as the impact score alert rules read it.

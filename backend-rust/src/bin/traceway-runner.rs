@@ -93,44 +93,50 @@ fn main() -> Result<()> {
                             return;
                         };
                         let check = job["checkId"].as_i64().unwrap_or_default();
-                        monitoring::task("browser_run", |t| {
-                            t.set("check_id", &check.to_string());
-                            t.set("run_id", &id.to_string());
-                            let result = harness.run(job);
-                            if let Some(e) = result["errorMessage"]
-                                .as_str()
-                                .and_then(|m| m.strip_prefix("browser run failed to start: "))
-                            {
-                                monitoring::capture_ctx(format!(
-                                    "browser run {id} (check {check}) failed to start: {e}"
-                                ));
-                            }
-                            t.set("status", result["status"].as_str().unwrap_or_default());
-                            let mut failure = String::new();
-                            for retry in 0..3 {
-                                if retry > 0 {
-                                    thread::sleep(Duration::from_secs(retry))
-                                }
-                                match post(&format!("results/{id}"))
-                                    .timeout(Duration::from_secs(30))
-                                    .json(&result)
-                                    .send()
+                        let run = || {
+                            monitoring::task("browser_run", |t| {
+                                t.set("check_id", &check.to_string());
+                                t.set("run_id", &id.to_string());
+                                let result = harness.run(job);
+                                if let Some(e) = result["errorMessage"]
+                                    .as_str()
+                                    .and_then(|m| m.strip_prefix("browser run failed to start: "))
                                 {
-                                    Ok(resp) if resp.status().is_success() => return,
-                                    Ok(resp) => {
-                                        failure = format!("result rejected: {}", resp.status());
-                                        if !resp.status().is_server_error() {
-                                            break;
-                                        }
-                                    }
-                                    Err(e) => failure = e.to_string(),
+                                    monitoring::capture_ctx(format!(
+                                        "browser run {id} (check {check}) failed to start: {e}"
+                                    ));
                                 }
-                            }
-                            eprintln!("failed to report result for run {id}");
-                            monitoring::capture_ctx(format!(
-                                "failed to report result for run {id} (check {check}): {failure}"
-                            ));
-                        })
+                                t.set("status", result["status"].as_str().unwrap_or_default());
+                                let mut failure = String::new();
+                                for retry in 0..3 {
+                                    if retry > 0 {
+                                        thread::sleep(Duration::from_secs(retry))
+                                    }
+                                    match post(&format!("results/{id}"))
+                                        .timeout(Duration::from_secs(30))
+                                        .json(&result)
+                                        .send()
+                                    {
+                                        Ok(resp) if resp.status().is_success() => return,
+                                        Ok(resp) => {
+                                            failure = format!("result rejected: {}", resp.status());
+                                            if !resp.status().is_server_error() {
+                                                break;
+                                            }
+                                        }
+                                        Err(e) => failure = e.to_string(),
+                                    }
+                                }
+                                eprintln!("failed to report result for run {id}");
+                                monitoring::capture_ctx(format!(
+                                    "failed to report result for run {id} (check {check}): {failure}"
+                                ));
+                            })
+                        };
+                        // Like Go's executeGuarded: a panicking job leaves the worker polling.
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
+                            eprintln!("run {id} (check {check}): panicked");
+                        }
                     });
                 }
             });

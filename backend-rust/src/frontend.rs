@@ -173,9 +173,7 @@ pub async fn handle(app: Arc<App>, req: Request) -> Result<Response> {
         .unwrap_or_default()
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    let status = tokio::task::spawn_blocking(move || site(&app, &host))
-        .await
-        .map_err(internal)??;
+    let status = crate::blocking(move || site(&app, &host)).await??;
     if let Some((title, slug, description)) = status {
         if !name.is_empty() {
             return Ok(redirect(req.method().as_str(), StatusCode::FOUND, "/"));

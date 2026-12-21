@@ -514,6 +514,7 @@ struct Parser<'a> {
     last_closing: i64,
     errors: Vec<(i64, String)>,
     result: Option<Node>,
+    whole_ms: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -525,6 +526,7 @@ impl<'a> Parser<'a> {
             last_closing: 0,
             errors: vec![],
             result: None,
+            whole_ms: false,
         }
     }
 
@@ -1149,7 +1151,7 @@ impl<'a> Parser<'a> {
             85 | 285 | 297 => {
                 if let Some(Node::Number { val, range }) = &v.node {
                     let (val, start) = (*val, range.0);
-                    if n == 85 && val <= 0.0 {
+                    if n == 85 && (val <= 0.0 || self.whole_ms && (val * 1000.0).trunc() <= 0.0) {
                         self.err(start, "duration must be greater than 0".into());
                         v.node = Some(zero())
                     } else if n != 85 && out_of_range(val) {
@@ -1755,8 +1757,19 @@ fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 
 // Go's parser.ParseExpr, as far as its answer: the text of its first error.
 pub fn expression(query: &str) -> Result<(), String> {
+    parse_expression(query, false)
+}
+
+// What a query answers before it runs: Go parses the query again from its text, where a range
+// is written in whole milliseconds, so one under 1ms reads as 0s.
+pub fn evaluable(query: &str) -> Result<(), String> {
+    parse_expression(query, true)
+}
+
+fn parse_expression(query: &str, whole_ms: bool) -> Result<(), String> {
     deep(|| {
         let mut p = Parser::new(query, START_EXPRESSION);
+        p.whole_ms = whole_ms;
         if p.run().is_err() {
             return Err("unexpected error".to_string());
         }

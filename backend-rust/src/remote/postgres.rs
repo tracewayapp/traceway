@@ -68,6 +68,11 @@ impl Store {
             })))
         }
     }
+    pub fn rollback(&self) {
+        if self.conn.transaction_status() != libpq::transaction::Status::Idle {
+            let _ = self.command("ROLLBACK");
+        }
+    }
     pub fn command(&self, sql: &str) -> Result<()> {
         use crate::monitoring::sql;
         match sql {

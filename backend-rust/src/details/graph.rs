@@ -68,7 +68,7 @@ impl<'a> Graphs<'a> {
                 } else {
                     self.remaining = self.remaining.saturating_sub(bytes);
                     if fields != "{}" && fields != "null" {
-                        s["attributes"] = serde_json::from_str(&fields).map_err(internal)?;
+                        s["attributes"] = crate::go_json::from_str(&fields).map_err(internal)?;
                     }
                 }
             }
@@ -81,7 +81,7 @@ impl<'a> Graphs<'a> {
         if omitted > 0 {
             status["omittedAttributes"] = json!(omitted)
         }
-        Ok(json!({"spans":spans,"spanGraphStatus":status}))
+        Ok(json!({"spanGraphStatus":status,"spans":spans}))
     }
     fn subtree(
         &self,

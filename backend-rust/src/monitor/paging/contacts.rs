@@ -116,7 +116,7 @@ pub fn handle(
     let raw = gobind::member(&c.body, "config");
     let given = raw
         .as_deref()
-        .map(|raw| serde_json::from_str::<Value>(raw).unwrap_or_default());
+        .map(|raw| crate::go_json::from_str::<Value>(raw).unwrap_or_default());
     let old = row.clone();
     if path_key.is_none() {
         if kind == "sms" && !sms::enabled() {

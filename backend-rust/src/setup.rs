@@ -89,8 +89,10 @@ fn resolve(db: &Connection, org: i64, ids: &Value, url: &str) -> Result {
     let mut items = vec![];
     for entry in ids.as_array().ok_or_else(invalid)? {
         if let Some(item)=db.query_row("SELECT name,framework,token,source_map_token FROM projects WHERE organization_id=? AND id=?",params![org,field(entry,"id")],|r|{
-            let mut item=json!({"name":r.get::<_,String>(0)?,"framework":r.get::<_,String>(1)?,"token":r.get::<_,String>(2)?,"backendUrl":url,"id":entry["id"],"status":entry["status"]});
+            let mut item=json!({"id":entry["id"],"name":r.get::<_,String>(0)?,"framework":r.get::<_,String>(1)?,"token":r.get::<_,String>(2)?});
             if let Some(token)=r.get::<_,Option<String>>(3)?{item["sourceMapToken"]=json!(token)}
+            item["backendUrl"]=json!(url);
+            item["status"]=entry["status"].clone();
             Ok(item)
         }).optional()?{items.push(item)}
     }
@@ -131,14 +133,14 @@ pub fn session(app: &App, c: &Call) -> Result {
             v["projects"] = resolve(
                 &tx,
                 org,
-                &serde_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
+                &crate::go_json::from_str(result.as_deref().unwrap_or("[]")).map_err(internal)?,
                 &app.url,
             )?
         }
         "rejected" => v["reason"] = json!(reason),
         _ => {}
     }
-    Ok(v)
+    Ok(crate::go_json::sorted(v))
 }
 
 pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
@@ -173,7 +175,7 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                     [user, org],
                 )?;
                 tx.execute("INSERT INTO setup_tokens(id,token_hash,prefix,user_id,organization_id,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),auth::hash(&token),prefix,user,org,now(),end])?;
-                json!({"token":token,"prefix":prefix,"organizationId":org,"expiresAt":end,"backendUrl":app.url})
+                json!({"token":token,"prefix":prefix,"expiresAt":end,"organizationId":org,"backendUrl":app.url})
             }
         }
         "setup/drafts" => {
@@ -192,10 +194,23 @@ pub fn dashboard(app: &App, c: &Call, user: i64) -> Result {
                 draft["projects"] = resolve(
                     &tx,
                     org,
-                    &serde_json::from_str(&s).map_err(internal)?,
+                    &crate::go_json::from_str(&s).map_err(internal)?,
                     &app.url,
                 )?
             }
+            crate::go_json::order(
+                &mut draft,
+                &[
+                    "id",
+                    "status",
+                    "payload",
+                    "createdAt",
+                    "requestedByEmail",
+                    "rejectReason",
+                    "backendUrl",
+                    "projects",
+                ],
+            );
             json!({"draft":draft})
         }
         path => {

@@ -127,7 +127,7 @@ fn reply_error(id: &str, code: i64, message: &str, data: Option<String>) -> Stri
 }
 /// Go's `json.Marshal` of a value decoded into `any`: keys sorted, HTML characters escaped and
 /// every number a float64.
-fn marshal(v: &Value) -> String {
+pub(crate) fn marshal(v: &Value) -> String {
     match v {
         Value::Object(map) => format!(
             "{{{}}}",
@@ -365,7 +365,7 @@ impl Server {
                 }
                 Answer::Result(match self.tool(name, a) {
                     Ok(result) => {
-                        let out = marshal(&result);
+                        let out = marshal(&crate::gotypes::sorted_all(result));
                         format!(
                             "{{\"content\":[{{\"type\":\"text\",\"text\":{}}}],\"structuredContent\":{out}}}",
                             marshal(&json!(out))
@@ -837,7 +837,7 @@ impl Server {
                     };
                     input["startedAt"] = start;
                 }
-                input.as_object_mut().unwrap().remove("id");
+                input.as_object_mut().unwrap().shift_remove("id");
                 body = Some(input);
                 format!("{base}/{key}")
             }
@@ -947,7 +947,7 @@ impl Server {
                 sdk_rule(a)?;
                 chrono::DateTime::parse_from_rfc3339(field(&input,"expectedUpdatedAt"))
                     .map_err(|_| usage("expected_updated_at must be the updatedAt timestamp from list_sdk_config_rules"))?;
-                input.as_object_mut().unwrap().remove("id");
+                input.as_object_mut().unwrap().shift_remove("id");
                 method = "PUT";
                 body = Some(input);
                 format!("sdk-config/rules/{id}")

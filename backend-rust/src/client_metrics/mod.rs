@@ -71,7 +71,8 @@ fn bucket(x: f64) -> i32 {
 }
 impl Pipeline {
     pub fn health(&self) -> Value {
-        let mut dropped = self.dropped.clone();
+        let mut dropped: std::collections::BTreeMap<_, _> =
+            self.dropped.iter().map(|(k, v)| (*k, *v)).collect();
         for reason in [
             "unknown_metric",
             "cardinality",
@@ -86,9 +87,9 @@ impl Pipeline {
         ] {
             dropped.entry(reason).or_default();
         }
-        json!({"requests":self.requests,"observations":self.observed,"duplicatePayloads":self.duplicates,"foldedDimensions":self.folded,
-        "flushes":self.flushes,"lastFlushMs":self.flush_ms,"lastFlushRows":self.flush_rows,"cells":self.cells.len(),
-        "maxCells":setting("CLIENT_METRICS_MAX_CELLS",500000),"dropped":dropped,"droppedTotal":self.dropped.values().sum::<usize>()})
+        json!({"requests":self.requests,"observations":self.observed,"cells":self.cells.len(),
+        "maxCells":setting("CLIENT_METRICS_MAX_CELLS",500000),"foldedDimensions":self.folded,"flushes":self.flushes,
+        "lastFlushMs":self.flush_ms,"lastFlushRows":self.flush_rows,"duplicatePayloads":self.duplicates,"dropped":dropped,"droppedTotal":self.dropped.values().sum::<usize>()})
     }
     fn drop_n(&mut self, reason: &'static str, n: usize) {
         *self.dropped.entry(reason).or_default() += n;
@@ -435,13 +436,9 @@ pub fn observe(
         {
             fields.insert("url.path".into(), path.into());
         }
-        app.client_metrics.lock().map_err(internal)?.add(
-            &src,
-            name,
-            ts,
-            fields,
-            Measurement::Event(v),
-        );
+        app.client_metrics
+            .guard()
+            .add(&src, name, ts, fields, Measurement::Event(v));
         Ok(())
     };
     match event {
@@ -521,15 +518,15 @@ fn store(app: &App, cells: HashMap<Key, Cell>) -> Result<()> {
 }
 
 pub fn flush(app: &App) -> Result<()> {
-    let _flushing = app.client_flush.lock().map_err(internal)?;
+    let _flushing = app.client_flush.guard();
     let start = Instant::now();
-    let cells = std::mem::take(&mut app.client_metrics.lock().map_err(internal)?.cells);
+    let cells = std::mem::take(&mut app.client_metrics.guard().cells);
     if cells.is_empty() {
         return Ok(());
     }
     let n = cells.len();
     let result = store(app, cells);
-    let mut state = app.client_metrics.lock().map_err(internal)?;
+    let mut state = app.client_metrics.guard();
     state.flushes += 1;
     state.flush_ms = start.elapsed().as_millis();
     state.flush_rows = n;
@@ -545,7 +542,7 @@ pub fn start(app: &Arc<App>) {
         loop {
             std::thread::sleep(period);
             let Some(app) = weak.upgrade() else { break };
-            if let Err(e) = flush(&app) {
+            if let Some(Err(e)) = crate::unwind::tick(|| flush(&app)) {
                 monitoring::capture_error("client metrics flush failed", &e.1)
             }
         }

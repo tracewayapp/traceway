@@ -361,7 +361,7 @@ fn read(row: &telemetry::Row, table: &str) -> telemetry::Result<Legacy> {
         Ok(parse_time(&row.get::<_, String>(key(c).as_str())?).unwrap_or_default())
     };
     let raw: String = row.get("attributes")?;
-    let fields = serde_json::from_str::<Fields>(&raw).unwrap_or_default();
+    let fields = crate::go_json::from_str::<Fields>(&raw).unwrap_or_default();
     let at = time("recorded_at")?;
     let string = |c: &str| {
         row.get::<_, Option<String>>(key(c).as_str())
@@ -1193,7 +1193,7 @@ pub fn run(app: &App, oldest: Option<DateTime<Utc>>, workers: usize, page: usize
                         return;
                     }
                     let current = {
-                        let Ok(mut next) = days.lock() else { return };
+                        let mut next = days.guard();
                         if *next < first {
                             return;
                         }
@@ -1203,9 +1203,7 @@ pub fn run(app: &App, oldest: Option<DateTime<Utc>>, workers: usize, page: usize
                     };
                     if let Err(e) = move_day(current) {
                         stop.store(true, Ordering::Relaxed);
-                        if let Ok(mut slot) = failure.lock() {
-                            slot.get_or_insert(e);
-                        }
+                        failure.guard().get_or_insert(e);
                         return;
                     }
                 }
@@ -1311,7 +1309,7 @@ pub fn start(app: &Arc<App>) {
         loop {
             let Some(app) = weak.upgrade() else { return };
             let current = oldest_for_run(oldest, retention_days(), Utc::now());
-            if let Err(e) = run(&app, current, count, PAGE) {
+            if let Some(Err(e)) = crate::unwind::tick(|| run(&app, current, count, PAGE)) {
                 log(&format!("stopped, retrying in 1h0m0s: {e:#}"));
                 monitoring::capture(format!("V2 move-over stopped: {e:#}"));
             }

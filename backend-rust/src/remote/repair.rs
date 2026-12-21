@@ -673,18 +673,20 @@ pub fn start(app: &Arc<crate::App>) {
     std::thread::spawn(move || {
         loop {
             let Some(app) = weak.upgrade() else { return };
-            let finished = crate::monitoring::task("retention.metric_rollup_repair", |t| {
-                run(&app, t).unwrap_or_else(|e| {
-                    crate::monitoring::log(&format!(
-                        "WARNING: metric rollup repair: could not take the lock, retrying in 1h0m0s: {e}"
-                    ));
-                    crate::monitoring::capture_ctx(format!(
-                        "metric rollup repair: taking the lock: {e}"
-                    ));
-                    false
+            let finished = crate::unwind::tick(|| {
+                crate::monitoring::task("retention.metric_rollup_repair", |t| {
+                    run(&app, t).unwrap_or_else(|e| {
+                        crate::monitoring::log(&format!(
+                            "WARNING: metric rollup repair: could not take the lock, retrying in 1h0m0s: {e}"
+                        ));
+                        crate::monitoring::capture_ctx(format!(
+                            "metric rollup repair: taking the lock: {e}"
+                        ));
+                        false
+                    })
                 })
             });
-            if finished {
+            if finished == Some(true) {
                 return;
             }
             drop(app);

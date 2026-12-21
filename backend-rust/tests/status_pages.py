@@ -389,6 +389,8 @@ class Status(unittest.TestCase):
         data = dict(name=" Test ",slug="shop",isPublic=False,checkIds=[check["id"]],description="Desc")
         request(pages,dict(data,checkIds=[]),status=422)
         page = request(pages,data,status=201)
+        page_keys = ["id","organizationId","slug","name","isPublic","checkIds","description","logoKey","customDomain","createdAt","updatedAt"]
+        self.assertEqual(list(page),page_keys)
         request(pages,data,status=422)
         url = pages+"/"+str(page["id"])
         self.assertEqual(request(pages)["statusPages"][0]["name"],"Test")
@@ -412,8 +414,13 @@ class Status(unittest.TestCase):
         request(path,dict(title="Shop offline"),"PUT")
         request(updates,dict(status="bad"),status=422)
         update = request(updates,dict(status="resolved",message="Fixed"),status=201)
+        self.assertEqual(list(update),["id","incidentId","status","message","createdBy","createdAt"])
         self.assertIsNotNone(request(updates)["incident"]["resolvedAt"])
+        self.assertEqual([list(request(updates)),list(request(updates)["updates"][0])],
+                         [["incident","updates"],list(update)])
         history = request(q)
+        self.assertEqual(list(history),["data","pagination","statusPage"])
+        self.assertEqual(list(request(pages)["statusPages"][0]),page_keys)
         self.assertEqual(history["data"][0]["updatesCount"],2)
         self.assertEqual(request(q+"?page=0&pageSize=500")["pagination"],dict(page=1,pageSize=100,total=1,totalPages=1))
         self.assertEqual(request(q+"?page=-2&pageSize=0")["pagination"],dict(page=1,pageSize=25,total=1,totalPages=1))
@@ -424,6 +431,8 @@ class Status(unittest.TestCase):
         public = c.call("GET","status/shop",token="")
         self.assertTrue(public["hasLogo"])
         entry, = public["pastIncidents"]
+        self.assertEqual(list(public["checks"][0]),["name","checkType","status","uptimePct","days","incidents"])
+        self.assertEqual(list(entry["updates"][0]),["status","message","createdAt"])
         self.assertEqual(entry["updates"][0]["message"],"Fixed")
         for key in ["id","errorMessage","projectId","checkId"]:
             self.assertNotIn(key,entry)

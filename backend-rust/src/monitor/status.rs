@@ -33,9 +33,9 @@ fn id(s: &str) -> Result<i64> {
 fn page(r: &Row) -> rusqlite::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     Ok(
-        json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"name":s("name")?,
- "slug":s("slug")?,"isPublic":r.get::<_,bool>("is_public")?,"description":s("description")?,
- "checkIds":r.get::<_,Value>("check_ids")?,"customDomain":s("custom_domain")?,"logoKey":s("logo_key")?,
+        json!({"id":r.get::<_,i64>("id")?,"organizationId":r.get::<_,i64>("organization_id")?,"slug":s("slug")?,
+ "name":s("name")?,"isPublic":r.get::<_,bool>("is_public")?,"checkIds":r.get::<_,Value>("check_ids")?,
+ "description":s("description")?,"logoKey":s("logo_key")?,"customDomain":s("custom_domain")?,
  "createdAt":display_date(s("created_at")?),"updatedAt":display_date(s("updated_at")?)}),
     )
 }
@@ -282,7 +282,7 @@ fn history(db: &Connection, org: i64, pg: Option<&Value>, days: bool) -> Result<
 }
 fn update(r: &Row) -> rusqlite::Result<Value> {
     Ok(
-        json!({"id":r.get::<_,i64>("id")?,"incidentId":r.get::<_,i64>("incident_id")?,"message":r.get::<_,String>("message")?,"status":r.get::<_,String>("status")?,"createdBy":r.get::<_,Option<i64>>("created_by")?,"createdAt":display_date(r.get("created_at")?)}),
+        json!({"id":r.get::<_,i64>("id")?,"incidentId":r.get::<_,i64>("incident_id")?,"status":r.get::<_,String>("status")?,"message":r.get::<_,String>("message")?,"createdBy":r.get::<_,Option<i64>>("created_by")?,"createdAt":display_date(r.get("created_at")?)}),
     )
 }
 fn timeline(db: &Connection, key: i64) -> Result<Vec<Value>> {
@@ -408,7 +408,7 @@ fn listing(db: &Connection, org: i64, c: &Call, pg: Option<&Value>) -> Result {
         })
     };
     let offset = pagination.offset()?;
-    let mut result = json!({"pagination":pagination.response(list.len()),"data":list.into_iter().skip(offset).take(pagination.page_size).collect::<Vec<_>>()});
+    let mut result = json!({"data":list.iter().skip(offset).take(pagination.page_size).collect::<Vec<_>>(),"pagination":pagination.response(list.len())});
     if let Some(pg) = pg {
         result["statusPage"] = json!({"id":pg["id"],"name":pg["name"]})
     }
@@ -580,7 +580,10 @@ pub fn handle(app: &App, c: &Call, user: &auth::Identity) -> Result<Response> {
                 list(&*app.db()?, CHECKS, &p)
             })?;
             for mut item in data["checks"].take().as_array_mut().unwrap().drain(..) {
-                item["projectName"] = json!(name);
+                let fields = item.as_object_mut().unwrap();
+                let aggregates = fields.shift_remove("aggregates").unwrap_or_default();
+                fields.insert("projectName".into(), json!(name));
+                fields.insert("aggregates".into(), aggregates);
                 checks.push(item);
             }
         }
@@ -647,7 +650,7 @@ pub fn public(app: &App, c: &Call) -> Result<Response> {
         for u in &mut updates {
             u.as_object_mut()
                 .unwrap()
-                .retain(|k, _| matches!(k.as_str(), "message" | "createdAt" | "status"))
+                .retain(|k, _| matches!(k.as_str(), "status" | "message" | "createdAt"))
         }
         let mut title = text(item, "title").to_string();
         if title.is_empty() {
@@ -690,7 +693,7 @@ pub fn public(app: &App, c: &Call) -> Result<Response> {
         } else {
             "unknown"
         };
-        *check = json!({"name":check["name"],"checkType":check["checkType"],"status":status,"days":days,"incidents":incidents,"uptimePct":(measured>0).then(||100.*up as f64/measured as f64)})
+        *check = json!({"name":check["name"],"checkType":check["checkType"],"status":status,"uptimePct":(measured>0).then(||100.*up as f64/measured as f64),"days":days,"incidents":incidents})
     }
     Ok(Json(json!({"name":page["name"],"description":page["description"],"hasLogo":has_logo,"checks":checks,"pastIncidents":past,"generatedAt":time})).into_response())
 }

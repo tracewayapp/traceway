@@ -22,21 +22,23 @@ pub fn row(r: &telemetry::Row) -> telemetry::Result<Value> {
     let s = |k: &str| r.get::<_, String>(k);
     let n = |k: &str| r.get::<_, i64>(k);
     let f = |k: &str| r.get::<_, f64>(k);
-    let mut result = json!({"id":s("id")?,"projectId":s("project_id")?,"traceId":s("trace_id")?,"spanId":s("span_id")?,
+    let attrs = r.get::<_, Value>("attributes")?;
+    let mut result = json!({"id":s("id")?,"projectId":s("project_id")?,
  "recordedAt":display_date(s("recorded_at")?),"duration":n("duration")?,"statusCode":n("status_code")?,
  "model":s("model")?,"responseModel":s("response_model")?,"provider":s("provider")?,"operation":s("operation")?,
  "inputTokens":n("input_tokens")?,"outputTokens":n("output_tokens")?,"totalTokens":n("total_tokens")?,"cachedTokens":n("cached_tokens")?,"reasoningTokens":n("reasoning_tokens")?,
  "inputCost":f("input_cost")?,"outputCost":f("output_cost")?,"totalCost":f("total_cost")?,"traceName":s("trace_name")?,"userId":s("user_id")?,
  "finishReason":s("finish_reason")?,"serverName":s("server_name")?,"appVersion":s("app_version")?,"storageKey":s("storage_key")?,
- "attributes":null,"isRoot":r.get::<_,bool>("is_root")?,"conversationId":s("conversation_id")?,"toolCallCount":n("tool_call_count")?,
- "toolNames":list(s("tool_names")?.split(',').map(String::from)),"flagged":r.get::<_,bool>("flagged")?,"flaggedTerms":list(s("flagged_terms")?.split(',').map(String::from))});
+ "attributes":if attrs.as_object().is_some_and(|o| !o.is_empty()) { attrs } else { Value::Null },
+ "traceId":s("trace_id")?,"spanId":s("span_id")?});
     let parent = s("parent_span_id")?;
     if !parent.is_empty() {
         result["parentSpanId"] = json!(parent)
     }
-    let attrs = r.get::<_, Value>("attributes")?;
-    if attrs.as_object().is_some_and(|o| !o.is_empty()) {
-        result["attributes"] = attrs
+    let rest = json!({"isRoot":r.get::<_,bool>("is_root")?,"conversationId":s("conversation_id")?,"toolCallCount":n("tool_call_count")?,
+ "toolNames":list(s("tool_names")?.split(',').map(String::from)),"flagged":r.get::<_,bool>("flagged")?,"flaggedTerms":list(s("flagged_terms")?.split(',').map(String::from))});
+    if let (Some(row), Value::Object(rest)) = (result.as_object_mut(), rest) {
+        row.extend(rest)
     }
     Ok(result)
 }
@@ -44,7 +46,7 @@ fn payload(v: &Value) -> Option<Value> {
     let project = Uuid::parse_str(text(v, "projectId")).ok()?;
     let id = Uuid::parse_str(text(v, "id")).ok()?;
     let data = storage::read(format!("ai-traces/{project}/{id}.json")).ok()?;
-    serde_json::from_slice(&data).ok()
+    crate::go_json::from_slice(&data).ok()
 }
 fn one(app: &App, p: &str, c: &Call) -> Result {
     let id = Uuid::parse_str(&gobind::unescape(&c.path[10..]))
@@ -61,10 +63,11 @@ fn one(app: &App, p: &str, c: &Call) -> Result {
     drop(rows);
     drop(stmt);
     drop(db);
-    let mut response = json!({"aiTrace":call,"spanGraphStatus":graph["spanGraphStatus"]});
+    let mut response = json!({"spanGraphStatus":graph["spanGraphStatus"]});
     if graph["hasSpans"] == true {
         response["spans"] = graph["spans"].clone()
     }
+    response["aiTrace"] = call.clone();
     if let Some(data) = payload(&call) {
         response["conversation"] = data
     }
@@ -88,18 +91,20 @@ fn percentile(rows: &[Value], k: &str, f: f64) -> f64 {
 fn stats(rows: &[Value], minutes: f64, group: bool) -> Value {
     let n = rows.len().max(1) as f64;
     let scale = if group { 1. } else { 1e6 };
-    let mut s = json!({"count":rows.len(),"avgDuration":sum(rows,"duration")/n/scale,"p95Duration":percentile(rows,"duration",0.95)/scale,"totalTokens":sum(rows,"totalTokens"),"totalCost":sum(rows,"totalCost"),"avgInputTokens":sum(rows,"inputTokens")/n,"avgOutputTokens":sum(rows,"outputTokens")/n});
     let median = percentile(rows, "duration", 0.5) / scale;
+    let (avg, p95) = (
+        sum(rows, "duration") / n / scale,
+        percentile(rows, "duration", 0.95) / scale,
+    );
+    let (tokens, cost) = (sum(rows, "totalTokens"), sum(rows, "totalCost"));
+    let (input, output) = (sum(rows, "inputTokens") / n, sum(rows, "outputTokens") / n);
     if group {
-        s["p50Duration"] = json!(median);
-        s["lastSeen"] = rows.last().unwrap()["recordedAt"].clone();
-        s["hasRoot"] = json!(rows.iter().any(|r| r["isRoot"] == true));
-        s["hasNonRoot"] = json!(rows.iter().any(|r| r["isRoot"] == false));
-        s["traceName"] = rows[0]["traceName"].clone()
-    } else {
-        s["medianDuration"] = json!(median);
-        s["throughput"] = json!(rows.len() as f64 / minutes.max(1.));
+        return json!({"traceName":rows[0]["traceName"],"count":rows.len(),"p50Duration":median,"p95Duration":p95,"avgDuration":avg,
+            "totalTokens":tokens,"totalCost":cost,"avgInputTokens":input,"avgOutputTokens":output,"lastSeen":rows.last().unwrap()["recordedAt"],
+            "hasRoot":rows.iter().any(|r| r["isRoot"] == true),"hasNonRoot":rows.iter().any(|r| r["isRoot"] == false)});
     }
+    let s = json!({"count":rows.len(),"avgDuration":avg,"medianDuration":median,"p95Duration":p95,"totalTokens":tokens,"totalCost":cost,
+        "avgInputTokens":input,"avgOutputTokens":output,"throughput":rows.len() as f64 / minutes.max(1.)});
     s
 }
 fn collect(rows: &[Value], k: &str) -> Value {
@@ -111,18 +116,28 @@ fn collect(rows: &[Value], k: &str) -> Value {
     )
 }
 fn conversation(rows: &[Value], detail: bool) -> Value {
-    let mut v = json!({"userId":rows.iter().map(|x|text(x,"userId")).find(|s|!s.is_empty()).unwrap_or_default(),
- "turns":rows.len(),"totalTokens":sum(rows,"totalTokens"),"totalCost":sum(rows,"totalCost"),
- "toolCallCount":sum(rows,"toolCallCount"),"models":list(rows.iter().map(|x|text(x,"model").into())),
- "flagged":rows.iter().any(|r|r["flagged"]==true),"flaggedTerms":collect(rows,"flaggedTerms"),
- "firstSeen":rows[0]["recordedAt"],"lastSeen":rows.last().unwrap()["recordedAt"]});
+    let user = rows
+        .iter()
+        .map(|x| text(x, "userId"))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    let (tokens, cost, tools) = (
+        sum(rows, "totalTokens"),
+        sum(rows, "totalCost"),
+        sum(rows, "toolCallCount"),
+    );
+    let models = list(rows.iter().map(|x| text(x, "model").into()));
+    let flagged = rows.iter().any(|r| r["flagged"] == true);
+    let (first, last) = (&rows[0]["recordedAt"], &rows.last().unwrap()["recordedAt"]);
     if detail {
-        v["avgDuration"] = json!(sum(rows, "duration") / rows.len() as f64 / 1e6)
+        json!({"turns":rows.len(),"totalTokens":tokens,"totalCost":cost,"toolCallCount":tools,
+            "avgDuration":sum(rows, "duration") / rows.len() as f64 / 1e6,"models":models,"flagged":flagged,
+            "flaggedTerms":collect(rows,"flaggedTerms"),"userId":user,"firstSeen":first,"lastSeen":last})
     } else {
-        v["toolNames"] = collect(rows, "toolNames");
-        v["conversationId"] = rows[0]["conversationId"].clone()
+        json!({"conversationId":rows[0]["conversationId"],"userId":user,"turns":rows.len(),"totalTokens":tokens,
+            "totalCost":cost,"toolCallCount":tools,"toolNames":collect(rows,"toolNames"),"models":models,"flagged":flagged,
+            "flaggedTerms":collect(rows,"flaggedTerms"),"firstSeen":first,"lastSeen":last})
     }
-    v
 }
 fn grouped(rows: Vec<Value>, k: &str) -> BTreeMap<String, Vec<Value>> {
     let mut m = BTreeMap::<String, Vec<Value>>::new();
@@ -139,10 +154,10 @@ fn users(conversations: Vec<Value>) -> Vec<Value> {
  let n=rows.len()as f64;
  let turns=sum(&rows,"turns");
  let cost=sum(&rows,"totalCost");
- json!({"userId":user,"conversationCount":rows.len(),"avgTurns":turns/n,"totalCalls":turns,
- "totalCost":cost,"avgCostPerConversation":cost/n,"totalTokens":sum(&rows,"totalTokens"),
- "lastSeen":rows.iter().map(|r|text(r,"lastSeen")).max(),"flaggedConversationCount":rows.iter().filter(|v|v["flagged"]==true).count(),
- "medianTurns":percentile(&rows,"turns",0.5),"minTurns":percentile(&rows,"turns",0.)})
+ json!({"userId":user,"conversationCount":rows.len(),"totalCalls":turns,"avgTurns":turns/n,
+ "minTurns":percentile(&rows,"turns",0.),"medianTurns":percentile(&rows,"turns",0.5),"avgCostPerConversation":cost/n,"totalCost":cost,
+ "flaggedConversationCount":rows.iter().filter(|v|v["flagged"]==true).count(),"totalTokens":sum(&rows,"totalTokens"),
+ "lastSeen":rows.iter().map(|r|text(r,"lastSeen")).max()})
  }).collect()
 }
 fn matches(v: &Value, q: &Value) -> bool {
@@ -237,8 +252,12 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
             return Err(err(404, "Conversation not found"));
         }
         let stats = conversation(&rows, true);
-        for turn in rows.iter_mut().take(200) {
-            let data = payload(turn).unwrap_or_default();
+        for (i, turn) in rows.iter_mut().enumerate() {
+            let data = if i < 200 {
+                payload(turn).unwrap_or_default()
+            } else {
+                Value::Null
+            };
             turn["input"] = json!(text(&data, "input"));
             turn["output"] = json!(text(&data, "output"));
         }
@@ -333,5 +352,9 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
                     .collect::<Vec<_>>()
             )
         };
+    crate::go_json::order(
+        &mut result,
+        &["data", "stats", "pagination", "thresholds", "facets"],
+    );
     Ok(result)
 }

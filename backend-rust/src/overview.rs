@@ -153,7 +153,7 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         } else {
             Some(1)
         });
-        let tick = app.health.slo_tick.lock().map_err(internal)?.clone();
+        let tick = app.health.slo_tick.guard().clone();
         data["slo"]["lastTickAt"] = json!(
             tick.as_ref()
                 .and_then(|t| date(field(t, "at")).ok())
@@ -161,7 +161,81 @@ pub fn health_snapshot(app: &App) -> Result<(StatusCode, Json<Value>)> {
         );
         data["slo"]["lastTick"] = tick.unwrap_or(Value::Null);
     }
-    data["clientMetrics"] = app.client_metrics.lock().map_err(internal)?.health();
+    data["clientMetrics"] = app.client_metrics.guard().health();
+    use crate::go_json::order;
+    order(
+        &mut data,
+        &[
+            "chReachable",
+            "chUptimeSec",
+            "partsCount",
+            "partsByTable",
+            "activeMerges",
+            "longestMergeSec",
+            "errorsRecent",
+            "memoryUsageBytes",
+            "memoryTotalBytes",
+            "telemetryBackend",
+            "droppedRows",
+            "droppedRowsTotal",
+            "insertFailures",
+            "ingestRejected",
+            "spanPartitionTimeFallbacks",
+            "engine",
+            "outbox",
+            "synthetics",
+            "slo",
+            "clientMetrics",
+        ],
+    );
+    if let Some(outbox) = data.get_mut("outbox") {
+        order(
+            outbox,
+            &[
+                "pending",
+                "sending",
+                "oldestPendingAgeSec",
+                "failedRows",
+                "sentTotal",
+                "terminalFailuresTotal",
+            ],
+        );
+    }
+    if let Some(synthetics) = data.get_mut("synthetics") {
+        order(
+            synthetics,
+            &[
+                "browserMode",
+                "queuedRuns",
+                "claimedRuns",
+                "oldestQueuedAgeSec",
+                "checksDown",
+                "runnersOnline",
+                "executedTotal",
+                "missedTotal",
+            ],
+        );
+    }
+    if let Some(slo) = data.get_mut("slo") {
+        order(
+            slo,
+            &[
+                "computedTotal",
+                "errorsTotal",
+                "timeoutsTotal",
+                "lastTickAt",
+                "runningForSec",
+                "ownedShards",
+                "instances",
+                "lastTick",
+                "freshness",
+            ],
+        );
+        order(
+            &mut slo["freshness"],
+            &["enabled", "stale", "maxStalenessSec", "backfillPending"],
+        );
+    }
     Ok((status, Json(data)))
 }
 pub fn home(app: &App, p: &str) -> Result {
@@ -175,7 +249,7 @@ pub fn home(app: &App, p: &str) -> Result {
     })?["data"]
         .take();
     for item in recent.as_array_mut().into_iter().flatten() {
-        item.as_object_mut().unwrap().remove("hourlyTrend");
+        item.as_object_mut().unwrap().shift_remove("hourlyTrend");
     }
     drop(failing);
     let _failing = monitoring::error_context("error loading worst endpoints");
@@ -212,7 +286,7 @@ pub fn home(app: &App, p: &str) -> Result {
             }
         }
     }
-    Ok(json!({"hasData":has_data,"recentIssues":recent,"worstEndpoints":endpoints}))
+    Ok(json!({"recentIssues":recent,"worstEndpoints":endpoints,"hasData":has_data}))
 }
 const METRICS: [(&str, &str, &str, &str, f64, f64); 11] = [
     ("requests", "Requests", "count", "", 100., 10.),
@@ -460,7 +534,7 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
                 points.entry(t).or_default().add(v.get(), 1)
             }
             if i >= 4 {
-                servers.push(json!({"serverName":server,"trend":trend(values),"value":value}))
+                servers.push(json!({"serverName":server,"value":value,"trend":trend(values)}))
             }
         }
         let v = if i < 2 {
@@ -475,19 +549,22 @@ pub fn metrics(app: &App, c: &Call, p: &str) -> Result {
         } else {
             "healthy"
         };
-        let mut item = json!({"id":id,"name":name,"value":v,"unit":unit,"trend":trend(&points),"change24h":change(v,prev.values[i].get()),"status":status});
+        let mut item = json!({"id":id,"name":name,"value":v,"unit":unit,"trend":trend(&points)});
         if !servers.is_empty() {
             item["servers"] = json!(servers)
         } else if i >= 4 {
             item["trend"] = Value::Null
         }
+        item["change24h"] = json!(change(v, prev.values[i].get()));
+        item["status"] = json!(status);
         metrics.push(item)
     }
-    let mut result = json!({"metrics":metrics,"lastUpdated":now});
-    if c.path != "metrics/stats" {
-        result["availableServers"] = go_list(current.servers.into_iter().map(Value::from).collect())
+    if c.path == "metrics/stats" {
+        return Ok(json!({"metrics":metrics,"lastUpdated":now}));
     }
-    Ok(result)
+    Ok(
+        json!({"metrics":metrics,"availableServers":go_list(current.servers.into_iter().map(Value::from).collect()),"lastUpdated":now}),
+    )
 }
 pub fn org_path(c: &Call) -> bool {
     matches!(
@@ -567,7 +644,7 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
                 }
             }
         }
-        return Ok(json!({"servers":data,"partial":partial,"refreshedAt":now}));
+        return Ok(json!({"partial":partial,"refreshedAt":now,"servers":data}));
     }
     use monitor::paging::{instant, string, zero};
     let input: Value = decode(&c.body).map_err(|_| invalid())?;
@@ -673,8 +750,19 @@ pub fn organization(app: &App, c: &Call, user: i64) -> Result {
     }
     let mut pagination = page.response(total);
     pagination["totalPages"] = json!(total.div_ceil(page.page_size).min(1000 / page.page_size));
-    Ok(json!({"data":data,"partial":partial,"pagination":pagination}))
+    Ok(json!({"data":data,"pagination":pagination,"partial":partial}))
 }
+const HOST_FIELDS: [(&str, &str); 9] = [
+    ("hostName", "host.name"),
+    ("hostId", "host.id"),
+    ("hostArch", "host.arch"),
+    ("osType", "os.type"),
+    ("osDescription", "os.description"),
+    ("cloudProvider", "cloud.provider"),
+    ("cloudRegion", "cloud.region"),
+    ("k8sClusterName", "k8s.cluster.name"),
+    ("k8sNodeName", "k8s.node.name"),
+];
 #[derive(Default)]
 struct Host {
     last: i64,
@@ -730,17 +818,7 @@ fn servers(
         };
         let host = hosts.entry(server.into()).or_default();
         host.last = t;
-        for (field_name, label) in [
-            ("hostName", "host.name"),
-            ("hostId", "host.id"),
-            ("hostArch", "host.arch"),
-            ("osType", "os.type"),
-            ("osDescription", "os.description"),
-            ("cloudProvider", "cloud.provider"),
-            ("cloudRegion", "cloud.region"),
-            ("k8sClusterName", "k8s.cluster.name"),
-            ("k8sNodeName", "k8s.node.name"),
-        ] {
+        for (field_name, label) in HOST_FIELDS {
             if !field(&tags, label).is_empty() || !host.meta.contains_key(field_name) {
                 host.meta
                     .insert(field_name.into(), field(&tags, label).into());
@@ -773,9 +851,9 @@ fn servers(
         let cpu = if otel { "cpu" } else { "cpu.used_pcnt" };
         let mem = last("memory")
             .or_else(|| Some(100. * last("mem.used")? / last("mem.total").filter(|n| *n > 0.)?));
-        let mut item = json!({"serverName":server,"projectName":name,"projectId":p,"dashboardId":dashboard,"cpuPct":last(cpu),"memoryPct":mem,"diskPct":last("rw").or_else(||last("fs")),"networkRxBps":rate("rx"),"networkTxBps":rate("tx"),"lastReportedAt":time(h.last),"trend":h.points.get(cpu).map(trend).unwrap_or_default(),"telemetrySource":if otel{"otel"}else{"sdk"}});
-        for (k, v) in h.meta {
-            item[k] = json!(v)
+        let mut item = json!({"serverName":server,"projectId":p,"projectName":name,"cpuPct":last(cpu),"memoryPct":mem,"diskPct":last("rw").or_else(||last("fs")),"networkRxBps":rate("rx"),"networkTxBps":rate("tx"),"lastReportedAt":time(h.last),"trend":h.points.get(cpu).map(trend).unwrap_or_default(),"telemetrySource":if otel{"otel"}else{"sdk"},"dashboardId":dashboard});
+        for (k, _) in HOST_FIELDS {
+            item[k] = json!(h.meta.get(k).map_or("", String::as_str))
         }
         result.push(item)
     }

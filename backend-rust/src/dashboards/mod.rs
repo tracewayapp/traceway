@@ -121,7 +121,7 @@ struct Board {
 // Go writes JSON as bytes, which SQLite stores as a BLOB even for a TEXT column.
 const COLUMNS: &str = "d.id,d.organization_id,d.name,d.description,d.template_key,d.created_at,d.updated_at,CAST(d.definition AS TEXT) AS definition";
 fn decode(r: &Row) -> rusqlite::Result<Board> {
-    let def: Definition = serde_json::from_str(&r.get::<_, String>(7)?)
+    let def: Definition = crate::go_json::from_str(&r.get::<_, String>(7)?)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     Ok(Board {
         id: r.get(0)?,
@@ -214,13 +214,14 @@ fn taken(db: &Connection, org: i64, name: &str, exclude: i64) -> Result<bool> {
 }
 impl Board {
     fn summary(&self) -> Value {
-        json!({"id":self.id,"organizationId":self.org,"name":self.name,"description":self.description,"templateKey":self.key})
+        json!({"id":self.id,"name":self.name,"description":self.description,"organizationId":self.org,"templateKey":self.key})
     }
     fn export(&self) -> Value {
-        let mut v = json!({"name":self.name,"widgets":self.def.widgets,"schemaVersion":1});
+        let mut v = json!({"schemaVersion":1,"name":self.name});
         if !self.description.is_empty() {
             v["description"] = json!(self.description)
         }
+        v["widgets"] = json!(self.def.widgets);
         v
     }
     fn save(&mut self, db: &Connection, user: i64) -> Result<()> {
@@ -316,7 +317,7 @@ fn install(db: &Connection, org: i64, user: i64, key: &str, project: &str) -> Re
         let suffix = format!(" {i}");
         name = stem.chars().take(100 - suffix.len()).collect::<String>() + &suffix;
     }
-    let mut def: Definition = serde_json::from_str(&data).map_err(internal)?;
+    let mut def: Definition = crate::go_json::from_str(&data).map_err(internal)?;
     def.clean(false)?;
     let mut board = Board {
         id: 0,
@@ -363,7 +364,8 @@ fn templates(db: &Connection, c: &Call) -> Result {
         {
             continue;
         }
-        let def: Definition = serde_json::from_str(&r.get::<_, String>(4)?).map_err(internal)?;
+        let def: Definition =
+            crate::go_json::from_str(&r.get::<_, String>(4)?).map_err(internal)?;
         items.push(json!({"key":key,"name":name,"description":desc,"category":cat,"widgetCount":def.widgets.len()}));
     }
     Ok(json!({"templates":items}))
@@ -376,7 +378,7 @@ fn organizations(db: &Connection, user: i64) -> Result {
         let id = r.get(0)?;
         let mut boards = vec![];
         for b in library(db, id)? {
-            boards.push(json!({"id":b.id,"name":b.name,"description":b.description,"templateKey":b.key,"updatedAt":b.updated,"widgetCount":b.def.widgets.len(),"appliedProjectIds":b.applied(db)?}))
+            boards.push(json!({"id":b.id,"name":b.name,"description":b.description,"templateKey":b.key,"widgetCount":b.def.widgets.len(),"appliedProjectIds":b.applied(db)?,"updatedAt":b.updated}))
         }
         list.push(json!({"id":id,"name":r.get::<_,String>(1)?,"role":r.get::<_,String>(2)?,"dashboards":boards}))
     }
@@ -481,7 +483,7 @@ fn import(
         b.apply(db, user, projects, false)?;
         result.push(b.summary());
     }
-    Ok(json!({"dashboards":result,"created":result.len()-updated,"updated":updated}))
+    Ok(json!({"created":result.len()-updated,"dashboards":result,"updated":updated}))
 }
 fn projects(ids: &Option<Vec<Uuid>>, p: Option<&Project>) -> Vec<String> {
     ids.as_ref()
@@ -555,7 +557,7 @@ pub fn handle(
                 return populate(db, p.org, user, &p.id, &name, &framework);
             }
             return Ok(
-                json!({"framework":framework,"canPopulateDefaults":items.is_empty()&&default_key(&framework).is_some(),"dashboards":items}),
+                json!({"canPopulateDefaults":items.is_empty()&&default_key(&framework).is_some(),"dashboards":items,"framework":framework}),
             );
         }
         ("POST", ["dashboard-templates", key, "install"]) => {
@@ -672,10 +674,8 @@ pub fn handle(
     match (method, tail) {
         ("GET", ["export"]) => Ok(b.export()),
         ("GET", []) => {
-            let mut v = b.summary();
-            v["appliedProjectIds"] = json!(b.applied(db)?);
-            v["createdAt"] = json!(b.created);
-            v["updatedAt"] = json!(b.updated);
+            let mut v = json!({"id":b.id,"organizationId":b.org,"name":b.name,"description":b.description,"templateKey":b.key,
+                "createdAt":b.created,"updatedAt":b.updated,"appliedProjectIds":b.applied(db)?});
             let stars=db.prepare("SELECT widget_id FROM starred_dashboard_widgets WHERE dashboard_id=? AND project_id=?")?.query_map(params![b.id,p.map(|x|x.id.as_str())],|r|r.get(0))?.collect::<rusqlite::Result<HashSet<String>>>()?;
             v["widgets"] = Value::Array(
                 b.def

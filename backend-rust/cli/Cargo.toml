@@ -12,5 +12,5 @@ tempfile = "3"
 serde_yaml = "0.9"
 humantime = "2"
 chrono = { version = "0.4", features = ["serde"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 url = "2"

@@ -1,6 +1,7 @@
 //! What Go's backend/app/traceway package reports: request, task, child and statement spans,
 //! exceptions with their frames, log records and metrics, exported over OTLP/HTTP as gzipped
 //! protobuf every five seconds like the Go SDK's batch processors and periodic reader.
+use super::unwind::Lock;
 use opentelemetry_proto::tonic::{
     collector::{
         logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
@@ -185,7 +186,10 @@ pub fn start(endpoint: String, auth: String, service: Option<&str>) -> String {
     });
     std::thread::Builder::new()
         .name("self-monitoring".into())
-        .spawn(move || export(endpoint, auth, resource, rx))
+        .spawn(move || {
+            // A panicking export starts over with what is still queued.
+            while super::unwind::tick(|| export(&endpoint, &auth, &resource, &rx)).is_none() {}
+        })
         .expect("self-monitoring thread");
     service
 }
@@ -226,7 +230,7 @@ fn scope(name: &str, version: &str) -> Option<InstrumentationScope> {
     })
 }
 
-fn export(base: String, auth: String, resource: Resource, rx: mpsc::Receiver<Event>) {
+fn export(base: &str, auth: &str, resource: &Resource, rx: &mpsc::Receiver<Event>) {
     let client = crate::egress::builder()
         .timeout(Duration::from_secs(10))
         .build();
@@ -239,7 +243,7 @@ fn export(base: String, auth: String, resource: Resource, rx: mpsc::Receiver<Eve
         let Ok(body) = gz.finish() else { return };
         let result = client
             .post(format!("{base}/{signal}"))
-            .header("Authorization", &auth)
+            .header("Authorization", auth)
             .header("Content-Type", "application/x-protobuf")
             .header("Content-Encoding", "gzip")
             .body(body)
@@ -476,7 +480,7 @@ fn tags(t: &[(&str, &str)]) -> Tags {
 /// CaptureMetricWithTags: the last value per tag set in an export interval.
 pub fn gauge(name: &str, value: f64, t: &[(&str, &str)]) {
     if enabled()
-        && let Ok(mut m) = INSTRUMENTS.lock()
+        && let mut m = INSTRUMENTS.guard()
     {
         m.gauges.insert((name.into(), tags(t)), value);
     }
@@ -484,7 +488,7 @@ pub fn gauge(name: &str, value: f64, t: &[(&str, &str)]) {
 /// CaptureMetricMax: the largest value per tag set in an export interval.
 pub fn max(name: &str, value: f64, t: &[(&str, &str)]) {
     if enabled()
-        && let Ok(mut m) = INSTRUMENTS.lock()
+        && let mut m = INSTRUMENTS.guard()
     {
         let slot = m.maxes.entry((name.into(), tags(t))).or_insert(value);
         if value > *slot {
@@ -495,14 +499,15 @@ pub fn max(name: &str, value: f64, t: &[(&str, &str)]) {
 /// CaptureCount: a delta counter.
 pub fn count(name: &str, n: i64, t: &[(&str, &str)]) {
     if enabled()
-        && let Ok(mut m) = INSTRUMENTS.lock()
+        && let mut m = INSTRUMENTS.guard()
     {
         *m.counts.entry((name.into(), tags(t))).or_default() += n;
     }
 }
 /// Adds metrics read at each collection (start of the process, previous collection, now).
 pub fn observe(f: impl Fn(u64, u64, u64) -> Vec<Metric> + Send + 'static) {
-    if let Ok(mut o) = OBSERVERS.lock() {
+    {
+        let mut o = OBSERVERS.guard();
         o.push(Box::new(f));
     }
 }
@@ -554,10 +559,7 @@ fn collect(started: u64, previous: u64, at: u64) -> Vec<ScopeMetrics> {
         gauges,
         maxes,
         counts,
-    } = INSTRUMENTS
-        .lock()
-        .map(|mut m| std::mem::take(&mut *m))
-        .unwrap_or_default();
+    } = std::mem::take(&mut *INSTRUMENTS.guard());
     let gauge = |points| {
         Data::Gauge(Gauge {
             data_points: points,
@@ -590,9 +592,10 @@ fn collect(started: u64, previous: u64, at: u64) -> Vec<ScopeMetrics> {
         });
     }
     let runtime: Vec<Metric> = OBSERVERS
-        .lock()
-        .map(|o| o.iter().flat_map(|f| f(started, previous, at)).collect())
-        .unwrap_or_default();
+        .guard()
+        .iter()
+        .flat_map(|f| f(started, previous, at))
+        .collect();
     if !runtime.is_empty() {
         scopes.push(ScopeMetrics {
             scope: scope(RUNTIME_SCOPE, ""),
@@ -738,9 +741,7 @@ impl Ctx {
     }
     /// Go's SetAttributes: a key set again replaces its value.
     pub fn set(&self, attr: KeyValue) {
-        if let Ok(mut span) = self.0.span.lock()
-            && let Some(span) = span.as_mut()
-        {
+        if let Some(span) = self.0.span.guard().as_mut() {
             match span.attributes.iter_mut().find(|a| a.key == attr.key) {
                 Some(existing) => *existing = attr,
                 None => span.attributes.push(attr),
@@ -749,9 +750,7 @@ impl Ctx {
     }
     fn exception(&self, attrs: Vec<KeyValue>, message: &str) {
         self.0.failed.store(true, Ordering::Relaxed);
-        if let Ok(mut span) = self.0.span.lock()
-            && let Some(span) = span.as_mut()
-        {
+        if let Some(span) = self.0.span.guard().as_mut() {
             span.events.push(SpanEvent {
                 time_unix_nano: now(),
                 name: "exception".into(),
@@ -765,7 +764,7 @@ impl Ctx {
         }
     }
     pub fn end_at(&self, end: u64) {
-        let Some(mut span) = self.0.span.lock().ok().and_then(|mut s| s.take()) else {
+        let Some(mut span) = self.0.span.guard().take() else {
             return;
         };
         span.end_time_unix_nano = end;
@@ -773,9 +772,7 @@ impl Ctx {
             deliver(Event::Span(true, span));
         } else if self.0.task_root {
             let held = self.0.hold.as_ref().and_then(|h| {
-                h.lock()
-                    .ok()
-                    .map(|mut h| (std::mem::take(&mut h.spans), h.released))
+                Some(h.guard()).map(|mut h| (std::mem::take(&mut h.spans), h.released))
             });
             let (spans, released) = held.unwrap_or_default();
             let failed = span.status.as_ref().is_some_and(|s| s.code == ERROR);
@@ -799,7 +796,7 @@ impl Ctx {
 }
 fn hold_or_deliver(hold: Option<&Arc<Mutex<Hold>>>, span: Span) {
     if let Some(hold) = hold
-        && let Ok(mut h) = hold.lock()
+        && let mut h = hold.guard()
         && !h.released
     {
         h.spans.push(span);
@@ -1029,9 +1026,7 @@ pub fn request(info: RequestInfo) -> Option<Ctx> {
     ));
     attrs.push(string("network.protocol.version", info.version));
     attrs.push(string("http.route", info.route));
-    if let Ok(mut span) = ctx.0.span.lock()
-        && let Some(span) = span.as_mut()
-    {
+    if let Some(span) = ctx.0.span.guard().as_mut() {
         span.attributes = attrs;
     }
     Some(ctx)
@@ -1046,9 +1041,11 @@ pub fn respond(ctx: Ctx, status: u16, body_size: Option<u64>, stream: bool) {
     let errors = if status >= 500 && !panicked {
         ctx.0
             .errors
-            .lock()
-            .map(|e| e.last().cloned().into_iter().collect::<Vec<_>>())
-            .unwrap_or_default()
+            .guard()
+            .last()
+            .cloned()
+            .into_iter()
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -1059,9 +1056,7 @@ pub fn respond(ctx: Ctx, status: u16, body_size: Option<u64>, stream: bool) {
         ctx.set(int("http.response.body.size", size as i64));
     }
     ctx.set(int("http.response.status_code", status.into()));
-    if let Ok(mut span) = ctx.0.span.lock()
-        && let Some(span) = span.as_mut()
-    {
+    if let Some(span) = ctx.0.span.guard().as_mut() {
         if status >= 500 {
             span.status = Some(Status {
                 code: ERROR,
@@ -1095,7 +1090,7 @@ impl Task {
     /// CaptureExceptionContext on the task span.
     pub fn fail(&self, e: impl std::fmt::Debug) {
         let Some(ctx) = &self.ctx else { return };
-        let recorded = ctx.0.errors.lock().ok().and_then(|mut e| e.pop());
+        let recorded = ctx.0.errors.guard().pop();
         let (message, frames) = recorded.unwrap_or_else(|| {
             let text = format!("{e:?}");
             describe(
@@ -1253,7 +1248,8 @@ pub fn record_error(message: &str) {
     LAST_ERROR.with(|l| l.replace(Some(entry.clone())));
     if let Some(ctx) = current() {
         let target = ctx.0.root.clone().unwrap_or(ctx);
-        if let Ok(mut errors) = target.0.errors.lock() {
+        {
+            let mut errors = target.0.errors.guard();
             errors.push(entry);
         }
     }

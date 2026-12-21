@@ -200,7 +200,7 @@ fn playback(p: &str, keys: Vec<String>, merge: bool) -> Value {
             break;
         }
         budget -= file.len();
-        let Ok(mut v) = serde_json::from_slice::<Value>(&file) else {
+        let Ok(mut v) = crate::go_json::from_slice::<Value>(&file) else {
             continue;
         };
         if v.is_array() {
@@ -280,7 +280,7 @@ fn resolve(row: &mut Value, segments: &[Segment]) -> Result<Time> {
     {
         row["endedAt"] = json!(end)
     } else {
-        row.as_object_mut().unwrap().remove("endedAt");
+        row.as_object_mut().unwrap().shift_remove("endedAt");
     }
     Ok(if past { end } else { limit })
 }

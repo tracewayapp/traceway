@@ -356,7 +356,7 @@ fn compact(app: &App) -> Result<bool> {
                 min: row.get(3)?,
                 max: row.get(4)?,
                 zero: row.get(5)?,
-                buckets: serde_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
+                buckets: crate::go_json::from_str(&row.get::<_, String>(6)?).map_err(internal)?,
             });
             *squares += row.get::<_, f64>(7)?;
         }
@@ -378,7 +378,7 @@ fn every(app: &Arc<App>, period: Duration, work: impl Fn(&App) + Send + 'static)
     std::thread::spawn(move || {
         loop {
             let Some(app) = weak.upgrade() else { break };
-            work(&app);
+            crate::unwind::tick(|| work(&app));
             drop(app);
             std::thread::sleep(period);
         }

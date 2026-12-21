@@ -62,7 +62,8 @@ impl Queue {
         if full {
             self.counters.dropped.fetch_add(1, Relaxed);
         }
-        if full && let Ok(mut last) = self.last_drop.lock() {
+        if full {
+            let mut last = self.last_drop.guard();
             last.1 += 1;
             if last
                 .0

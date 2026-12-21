@@ -217,7 +217,7 @@ impl Provider {
 
 fn role(info: &Value) -> Option<&'static str> {
     let path = setting("OIDC_ROLE_CLAIM");
-    let map: Value = serde_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
+    let map: Value = crate::go_json::from_str(&setting("OIDC_ROLE_MAP")).ok()?;
     let claim = path.split('.').fold(info, |v, k| &v[k]);
     let groups = claim
         .as_array()
@@ -484,7 +484,7 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
     )?;
     let id = tx.last_insert_rowid();
     tx.execute("INSERT INTO organization_users(user_id,organization_id,role,created_at) VALUES (?,?,'owner',?)",params![user,id,now()])?;
-    let mut result = json!({"id":id,"name":name,"timezone":timezone,"role":"owner"});
+    let mut result = json!({"id":id,"name":name,"role":"owner","timezone":timezone});
     if setup {
         if !project.is_empty() {
             account::insert_project(&tx, id, project, framework, user, 400)?;
@@ -497,6 +497,7 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
             result["project"]["healthcheckPaths"] = Value::Null;
             result["project"]["role"] = json!("");
         }
+        crate::go_json::order(&mut result, &["token", "user", "project"]);
     }
     tx.commit()?;
     Ok(result)

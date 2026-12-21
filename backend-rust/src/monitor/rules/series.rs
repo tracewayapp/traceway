@@ -130,7 +130,7 @@ pub(super) fn evaluate(
     if observations.is_empty() {
         return Ok(());
     }
-    let mut cooldowns = app.issue_cooldowns.lock().map_err(internal)?;
+    let mut cooldowns = app.issue_cooldowns.guard();
     cooldowns.retain(|_, until| *until > Instant::now());
     let mut db = app.db()?;
     let tx = db.transaction()?;

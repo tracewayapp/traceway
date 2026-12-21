@@ -26,6 +26,8 @@ def probe(server):
                 r=c.conn.getresponse()
                 raw=r.read()
                 mime=r.getheader("content-type","").split(";")[0]
+                # Go's protobuf library writes a space or a no-break space after "proto:" depending on the build.
+                raw=raw.replace("\u00a0".encode(),b" ")
                 value=json.loads(raw) if raw and mime=="application/json" else raw
                 out[signal,name]=r.status,mime,value,r.getheader("Retry-After"),r.getheader("X-Traceway-Discarded")
     return out

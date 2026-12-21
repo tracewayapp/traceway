@@ -106,12 +106,11 @@ impl Reply {
             Some(_) => StatusCode::BAD_REQUEST,
             None => StatusCode::OK,
         };
-        (
-            status,
-            [("content-type", "application/x-protobuf")],
+        gobind::data(
+            status.as_u16(),
+            "application/x-protobuf",
             self.encode_to_vec(),
         )
-            .into_response()
     }
     fn bad(message: &str) -> Response {
         Self {
@@ -198,6 +197,9 @@ pub fn poll(app: &App, c: &Call) -> Result<Response> {
         ),
         _ => e,
     })?;
+    if gobind::cut().is_some() {
+        return Ok(Reply::bad("unreadable body"));
+    }
     let mut bytes = vec![];
     let raw = if c.gzip {
         if flate2::read::MultiGzDecoder::new(c.body.as_slice())

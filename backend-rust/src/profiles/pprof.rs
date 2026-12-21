@@ -1,6 +1,6 @@
 use super::*;
 use prost::Message;
-use std::io::{Read, Write};
+use std::io::Write;
 
 #[derive(Message, Clone)]
 pub(super) struct Pair {
@@ -57,89 +57,24 @@ pub fn decode(
     allow: &BTreeSet<String>,
     limit: usize,
 ) -> Result<Batch> {
-    let mut unzipped = Vec::new();
-    let data = if bytes.starts_with(&[31, 139]) {
-        flate2::read::GzDecoder::new(bytes)
-            .take(limit as u64 + 1)
-            .read_to_end(&mut unzipped)
-            .map_err(|e| {
-                let cause = if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                    "unexpected EOF"
-                } else if e.to_string().contains("checksum") {
-                    "gzip: invalid checksum"
-                } else {
-                    "gzip: invalid header"
-                };
-                err(
-                    400,
-                    &format!("profiling: parse pprof: decompressing profile: {cause}"),
-                )
-            })?;
-        if unzipped.len() > limit {
-            return Err(err(413, "request body exceeds the size limit"));
-        }
-        &unzipped[..]
-    } else {
-        bytes
-    };
-    let bad = || err(400, "profiling: parse pprof: malformed profile");
-    let parsing = |cause: &str| {
-        err(
-            400,
-            &format!("profiling: parse pprof: parsing profile: {cause}"),
-        )
-    };
-    if data.is_empty() {
-        return Err(parsing("empty input file"));
-    }
-    let p = Profile::decode(data).map_err(|_| parsing("unrecognized profile format"))?;
-    batch.time(p.start, p.duration);
-    let string = |i: i64| {
-        p.strings
-            .get(i as usize)
-            .map(String::as_str)
-            .ok_or_else(bad)
-    };
-    let mut funcs = BTreeMap::new();
-    for f in p.functions {
-        if f.id == 0 || funcs.insert(f.id, string(f.name)?).is_some() {
-            return Err(bad());
-        }
-    }
-    let mut locs = BTreeMap::new();
-    for loc in p.locations {
-        let mut lines = vec![];
-        for line in loc.lines {
-            if line.key != 0 {
-                lines.push(*funcs.get(&(line.key as u64)).ok_or_else(bad)?)
-            }
-        }
-        if loc.id == 0 || locs.insert(loc.id, lines).is_some() {
-            return Err(bad());
-        }
-    }
+    let p = super::parse::parse(bytes, limit)
+        .map_err(|e| err(400, &format!("profiling: parse pprof: {e}")))?
+        .ok_or_else(|| err(413, "request body exceeds the size limit"))?;
+    batch.time(p.time_nanos, p.duration_nanos);
     for s in p.samples {
-        if s.values.len() != p.types.len() {
-            return Err(bad());
-        }
         let mut frames = vec![];
-        for loc in s.locations.iter().rev() {
-            for name in locs.get(loc).ok_or_else(bad)?.iter().rev() {
-                batch.charge(name)?;
-                frames.push(name.to_string())
-            }
+        for name in s.frames.iter().rev() {
+            batch.charge(name)?;
+            frames.push(name.clone())
         }
         let mut labels = Labels::new();
-        for pair in s.labels {
-            let key = string(pair.key)?;
-            if pair.value != 0 && allow.contains(key) {
-                labels
-                    .entry(key.to_string())
-                    .or_insert(string(pair.value)?.to_string());
+        for (key, value) in s.labels {
+            if allow.contains(&key) {
+                labels.entry(key).or_insert(value);
             }
         }
-        for (t, v) in p.types.iter().zip(s.values) {
-            batch.add(string(t.key)?, string(t.value)?, &frames, &labels, v)?;
+        for ((name, unit), &v) in p.types.iter().zip(&s.values) {
+            batch.add(name, unit, &frames, &labels, v)?;
         }
     }
     Ok(batch)

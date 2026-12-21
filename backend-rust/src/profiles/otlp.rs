@@ -141,12 +141,9 @@ fn string(attr: &Option<AnyValue>) -> Option<&String> {
 }
 pub fn decode(data: &[u8], protobuf: bool, allow: &BTreeSet<String>) -> Result<Vec<Batch>> {
     let request = if protobuf {
-        Export::decode(data).map_err(|_| {
-            err(
-                400,
-                "profiling: unmarshal otlp profiles: proto: cannot parse invalid wire-format data",
-            )
-        })?
+        let fail = |e: &str| err(400, &format!("profiling: unmarshal otlp profiles: {e}"));
+        let clean = crate::protowire::check(&crate::protowire::PROFILES, data).map_err(fail)?;
+        Export::decode(&clean[..]).map_err(|_| fail(crate::protowire::DECODE))?
     } else {
         let mut v = ingest::otlp_json(data, false)?;
         normalize(&mut v);

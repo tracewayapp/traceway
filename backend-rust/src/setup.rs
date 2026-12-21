@@ -105,6 +105,9 @@ pub fn session(app: &App, c: &Call) -> Result {
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let (user,org,email,name)=tx.query_row("SELECT s.user_id,s.organization_id,u.email,o.name FROM setup_tokens s JOIN users u ON u.id=s.user_id JOIN organizations o ON o.id=s.organization_id JOIN organization_users m ON m.user_id=s.user_id AND m.organization_id=s.organization_id WHERE m.role<>'readonly' AND s.token_hash=? AND s.expires_at>?",params![auth::hash(&c.token),now()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?.ok_or(err(401,""))?;
+    if gobind::cut().is_some() {
+        return Err(err(400, "Could not read request body"));
+    }
     if c.path == "setup/session" {
         let items=tx.prepare("SELECT id,name,framework FROM projects WHERE organization_id=? ORDER BY created_at")?.query_map([org],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"framework":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(

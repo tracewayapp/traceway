@@ -53,6 +53,7 @@ python3 tests/origin.py
 python3 tests/self_monitor.py
 python3 tests/request_limits.py
 REFERENCE="$reference/server" python3 tests/robustness.py
+python3 tests/http1.py
 python3 tests/rate_limits.py
 python3 tests/gates.py
 python3 tests/middleware.py

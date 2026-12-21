@@ -118,7 +118,28 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
     let req = if c.method == "GET" {
         c.query.clone()
     } else {
-        auth::parameters(c)?
+        use gobind::Go::Text;
+        const FIELDS: gobind::Fields = &[
+            ("client_id", Text),
+            ("redirect_uri", Text),
+            ("state", Text),
+            ("code_challenge", Text),
+            ("code_challenge_method", Text),
+            ("resource", Text),
+            ("scope", Text),
+        ];
+        let fields = if c.path == "oauth/approve" {
+            FIELDS
+        } else {
+            &FIELDS[..3]
+        };
+        let input = gobind::bind(&c.body, "", fields).map_err(|_| err(400, "invalid_request"))?;
+        input
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+            .collect()
     };
     let client = get(&req, "client_id");
     let mut db = app.db()?;

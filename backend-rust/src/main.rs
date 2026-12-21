@@ -753,8 +753,11 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     if req.method() == "OPTIONS" {
         return Err(err(404, "Not found"));
     }
-    // gin routes Go's URL.Path, the request path with its escapes decoded.
-    let decoded = unescape_path(path).unwrap_or_default();
+    // gin routes Go's URL.Path, the request path with its escapes decoded, whole.
+    let decoded = match req.extensions().get::<http1::Target>() {
+        Some(t) => String::from_utf8_lossy(&t.url.path).into_owned(),
+        None => unescape_path(path).unwrap_or_default(),
+    };
     let Some(route) = routes::pattern(req.method().as_str(), decoded.get(4..).unwrap_or_default())
     else {
         return routes::redirect_or_missing(&req);
@@ -888,7 +891,8 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let query = http1::url::parse_query(parts.uri.query().unwrap_or(""));
+    let raw_query = http1::raw_query(&parts).into_owned();
+    let query = http1::url::parse_query(&raw_query);
     let mut call = Call {
         project: None,
         user: None,
@@ -920,7 +924,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .map(|(_, v)| v.clone())
             .collect(),
         query: query.into_iter().rev().collect(),
-        raw: parts.uri.query().unwrap_or("").into(),
+        raw: raw_query,
         token,
         body: Vec::new(),
         gzip: if matches!(path, "report" | "recordings" | "profiles/ingest") {

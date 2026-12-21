@@ -69,6 +69,14 @@ pub fn path(parts: &http::request::Parts) -> String {
     }
 }
 
+/// Go's URL.RawQuery of a request, whole: the `Uri` is cut at 65534 bytes.
+pub fn raw_query(parts: &http::request::Parts) -> std::borrow::Cow<'_, str> {
+    match parts.extensions.get::<Target>() {
+        Some(t) => String::from_utf8_lossy(&t.url.raw_query),
+        None => parts.uri.query().unwrap_or("").into(),
+    }
+}
+
 pub async fn serve<S>(listener: TcpListener, service: S, mut stop: watch::Receiver<bool>)
 where
     S: tower::Service<http::Request<Body>, Response = Response, Error = std::convert::Infallible>

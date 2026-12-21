@@ -131,13 +131,13 @@ fn attr(key: &str, value: &str) -> KeyValue {
     }
 }
 
-struct Batch<'a> {
+struct Batch<'a, 't> {
     events: &'a monitor::Events<'a>,
     ip: String,
     js: bool,
     mobile: Option<&'a str>,
     android_build: Option<&'a str>,
-    db: &'a telemetry::Connection,
+    rows: &'a telemetry::Inserts<'t>,
     project: &'a str,
     server: &'a str,
     version: &'a str,
@@ -153,7 +153,7 @@ struct Node<'a> {
     duration: i64,
     fields: Fields,
 }
-impl Batch<'_> {
+impl Batch<'_, '_> {
     fn span(&self, mut node: Node<'_>) -> Result<()> {
         let start = node
             .at
@@ -221,9 +221,7 @@ impl Batch<'_> {
         } else {
             ingest::otel_time(start)
         };
-        self.db.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,
-             end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp"))?
-            .execute(telemetry::params![self.project,trace,span,parent,node.name,node.kind,node.status,self.server,start.to_string(),end.to_string(),node.duration,at,json!(node.fields),metadata,r#"{"attributes":{}}"#,payload])?;
+        self.rows.span(self.project,&trace,"span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp",telemetry::params![span,parent,node.name,node.kind,node.status,self.server,start.to_string(),end.to_string(),node.duration,at,json!(node.fields),metadata,r#"{"attributes":{}}"#,payload])?;
         Ok(())
     }
     fn run(&self, run: Run, trace: Uuid) -> Result<()> {
@@ -231,8 +229,7 @@ impl Batch<'_> {
         let fields = run.attributes.unwrap_or_default();
         let at = recorded(run.recorded_at);
         if run.is_task {
-            self.db.prepare_cached("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![trace.to_string(),self.project,hex,hex,run.endpoint,run.duration,at,run.client_ip,json!(fields),self.version,self.server])?;
+            self.rows.add("tasks_v2","id,project_id,trace_id,span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name",telemetry::params![trace.to_string(),self.project,hex,hex,run.endpoint,run.duration,at,run.client_ip,json!(fields),self.version,self.server])?;
         } else {
             let endpoint = if run.status_code as i16 == 404 {
                 "UNMATCHED"
@@ -242,8 +239,7 @@ impl Batch<'_> {
             let stream = fields
                 .get("traceway.is_stream")
                 .is_some_and(|s| s == "true");
-            self.db.prepare_cached("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![trace.to_string(),self.project,hex,hex,endpoint,run.duration,at,run.status_code as i16,run.body_size as i32,run.client_ip,json!(fields),self.version,self.server,stream])?;
+            self.rows.add("endpoints_v2","id,project_id,trace_id,span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream",telemetry::params![trace.to_string(),self.project,hex,hex,endpoint,run.duration,at,run.status_code as i16,run.body_size as i32,run.client_ip,json!(fields),self.version,self.server,stream])?;
         }
         self.span(Node {
             trace,
@@ -292,7 +288,7 @@ impl Batch<'_> {
                 server: self.server.into(),
             }
         });
-        sessions::save(self.db, self.project, sessions.collect(), &self.ip)
+        sessions::save(self.rows.db, self.project, sessions.collect(), &self.ip)
     }
     fn exception(&self, mut e: Exception) -> Result<Uuid> {
         let trace = e
@@ -315,8 +311,25 @@ impl Batch<'_> {
         }
         let hash = fingerprint::hash(&e.stack_trace, e.is_message);
         let key = Uuid::new_v4();
-        self.db.prepare_cached("INSERT INTO exceptions_v2(id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(telemetry::params![key.to_string(),self.project,trace,trace,if e.is_task{"task"}else{"endpoint"},hash,e.stack_trace,recorded(e.recorded_at),json!(e.attributes.unwrap_or_default()),self.version,self.server,e.is_message,session])?;
+        self.rows.add(
+            "exceptions_v2",
+            issues::EXCEPTION,
+            telemetry::params![
+                key.to_string(),
+                self.project,
+                trace,
+                trace,
+                if e.is_task { "task" } else { "endpoint" },
+                hash,
+                e.stack_trace,
+                recorded(e.recorded_at),
+                json!(e.attributes.unwrap_or_default()),
+                self.version,
+                self.server,
+                e.is_message,
+                session
+            ],
+        )?;
         self.events
             .add(hash, &e.stack_trace, self.version, e.is_message);
         Ok(key)
@@ -649,6 +662,7 @@ pub fn ingest(
     let events = monitor::Events::new(&upload);
     let mut db = app.store()?;
     let tx = db.transaction()?;
+    let stored = telemetry::Inserts::new(&tx);
     let batch = Batch {
         events: &events,
         ip: ip.to_string(),
@@ -668,7 +682,7 @@ pub fn ingest(
                     | "remix"
                     | "react-native"
             ),
-        db: &tx,
+        rows: &stored,
         project,
         server: &input.server_name,
         version: &input.app_version,
@@ -792,6 +806,7 @@ pub fn ingest(
         let _failing = monitoring::error_context("error inserting metricPointsToInsert");
         points.finish()?;
     }
+    stored.finish()?;
     // Go writes each kind after converting every frame: the conversion span ends where the
     // write time starts, and each kind's writes follow in Go's order.
     let written: std::time::Duration = writes.iter().map(|w| w.0).sum();

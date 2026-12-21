@@ -441,7 +441,7 @@ pub fn upload(payloads: Vec<Payload>) {
 impl CallData<'_> {
     pub fn store(
         &self,
-        db: &telemetry::Connection,
+        rows: &telemetry::Inserts<'_>,
         s: &Span,
         fields: &Fields,
         payloads: &mut Vec<Payload>,
@@ -550,7 +550,7 @@ impl CallData<'_> {
                     && !STANDARD.iter().any(|prefix| k.starts_with(prefix))
             })
             .collect::<BTreeMap<_, _>>();
-        db.execute("INSERT INTO ai_traces_v2(id,project_id,trace_id,span_id,parent_span_id,recorded_at,duration,status_code,model,response_model,provider,operation,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens,input_cost,output_cost,total_cost,trace_name,user_id,finish_reason,server_name,app_version,storage_key,attributes,is_root,conversation_id,tool_call_count,tool_names,flagged,flagged_terms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![
+        rows.add("ai_traces_v2","id,project_id,trace_id,span_id,parent_span_id,recorded_at,duration,status_code,model,response_model,provider,operation,input_tokens,output_tokens,total_tokens,cached_tokens,reasoning_tokens,input_cost,output_cost,total_cost,trace_name,user_id,finish_reason,server_name,app_version,storage_key,attributes,is_root,conversation_id,tool_call_count,tool_names,flagged,flagged_terms",telemetry::params![
  self.uuid,self.project,self.trace,self.span,self.parent,self.at,self.duration,self.status as u8,a.text(&["gen_ai.request.model","llm.request.model_name","llm.model_name"]),a.text(&["gen_ai.response.model","llm.response.model_name"]),a.text(&["gen_ai.system","gen_ai.provider.name","llm.provider","llm.system"]),a.text(&["gen_ai.operation.name"]),prompt,completion,total,cached,reasoning,input_cost,output_cost,sum,name,user,finish,self.service,self.version,key,json!(custom),self.parent.is_empty(),conversation,tool_count,names,!terms.is_empty(),terms])?;
         Ok(json!({"cost":sum,"name":name,"conversation":conversation,"terms":terms,"user":user}))
     }

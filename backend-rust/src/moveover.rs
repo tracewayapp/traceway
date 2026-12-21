@@ -615,7 +615,7 @@ fn otlp_span_id(id: &str) -> Outcome<Vec<u8>> {
     Ok(result)
 }
 
-fn insert_span(db: &telemetry::Connection, s: &SpanRow) -> Outcome {
+fn insert_span(rows: &telemetry::Inserts<'_>, s: &SpanRow) -> Outcome {
     let trace = hex::decode(&s.trace).unwrap_or_default();
     anyhow::ensure!(
         trace.len() == 16 && trace.iter().any(|b| *b != 0),
@@ -691,12 +691,7 @@ fn insert_span(db: &telemetry::Connection, s: &SpanRow) -> Outcome {
     } else {
         ingest::otel_time(start)
     };
-    db.prepare_cached(&telemetry::span_insert(
-        "span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp",
-    ))?
-    .execute(telemetry::params![
-        s.project.to_string(),
-        s.trace,
+    rows.span(&s.project.to_string(),&s.trace,"span_id,parent_span_id,name,span_kind,status_code,service_name,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,span_attributes,resource,scope,otlp",telemetry::params![
         s.span,
         s.parent,
         s.name,
@@ -715,7 +710,7 @@ fn insert_span(db: &telemetry::Connection, s: &SpanRow) -> Outcome {
     Ok(())
 }
 
-fn insert_entity(db: &telemetry::Connection, table: &str, e: &Entity) -> Outcome {
+fn insert_entity(rows: &telemetry::Inserts<'_>, table: &str, e: &Entity) -> Outcome {
     let mut columns = vec![
         "id",
         "project_id",
@@ -741,14 +736,8 @@ fn insert_entity(db: &telemetry::Connection, table: &str, e: &Entity) -> Outcome
     }
     columns.extend(carried(table).iter().map(|(c, _)| *c));
     values.extend(e.row.carried.iter().cloned());
-    let sql = format!(
-        "INSERT INTO {}({}) VALUES({})",
-        destination(table),
-        columns.join(","),
-        vec!["?"; columns.len()].join(",")
-    );
-    db.prepare_cached(&sql)?
-        .execute(telemetry::params_from_iter(values))?;
+    let row: Vec<_> = values.iter().map(|v| v as &dyn telemetry::ToSql).collect();
+    rows.add(destination(table), &columns.join(","), &row)?;
     Ok(())
 }
 
@@ -973,15 +962,17 @@ impl Mover<'_> {
         }
         let mut db = self.app.store().map_err(fail)?;
         let tx = db.transaction()?;
+        let stored = telemetry::Inserts::new(&tx);
         for span in &spans {
-            insert_span(&tx, span)?;
+            insert_span(&stored, span)?;
         }
         // An entity that is stored vouches for its span when a resumed day skips it.
         #[cfg(feature = "pgch")]
         tx.flush_table("spans_v2")?;
         for entity in &entities {
-            insert_entity(&tx, table, entity)?;
+            insert_entity(&stored, table, entity)?;
         }
+        stored.finish()?;
         tx.commit()?;
         Ok(())
     }

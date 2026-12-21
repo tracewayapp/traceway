@@ -610,7 +610,7 @@ static FIELDS: LazyLock<String> = LazyLock::new(|| {
 pub(crate) struct Writer<'a>(telemetry::Inserter<'a>);
 impl<'a> Writer<'a> {
     pub fn new(db: &'a telemetry::Connection) -> Self {
-        Self(telemetry::Inserter::new(db, "metric_histograms", &FIELDS))
+        Self(telemetry::Inserter::new(db, "metric_histograms", FIELDS.as_str()))
     }
     pub fn add(
         &mut self,

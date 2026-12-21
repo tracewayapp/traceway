@@ -1,3 +1,5 @@
+use std::{borrow::Cow, cell::RefCell};
+
 #[cfg(feature = "duckdb")]
 pub use super::monitoring::duck::Connection;
 #[cfg(feature = "pgch")]
@@ -155,17 +157,6 @@ pub fn epoch(column: &str) -> String {
     }
 }
 
-pub fn span_insert(fields: &str) -> String {
-    let args = vec!["?"; fields.split(',').count()].join(",");
-    if cfg!(feature = "duckdb") {
-        format!(
-            "INSERT INTO spans_v2(project_id,trace_id,{fields},trace_key) VALUES(?,?,{args},?1||':'||?2)"
-        )
-    } else {
-        format!("INSERT INTO spans_v2(project_id,trace_id,{fields}) VALUES(?,?,{args})")
-    }
-}
-
 pub fn bucket(step: i64) -> String {
     bucket_of("recorded_at", step)
 }
@@ -230,15 +221,19 @@ type Writer<'a> = rusqlite::CachedStatement<'a>;
 pub struct Inserter<'a> {
     db: &'a Connection,
     table: &'static str,
-    columns: &'static str,
+    columns: Cow<'static, str>,
     writer: Option<Writer<'a>>,
 }
 impl<'a> Inserter<'a> {
-    pub fn new(db: &'a Connection, table: &'static str, columns: &'static str) -> Self {
+    pub fn new(
+        db: &'a Connection,
+        table: &'static str,
+        columns: impl Into<Cow<'static, str>>,
+    ) -> Self {
         Self {
             db,
             table,
-            columns,
+            columns: columns.into(),
             writer: None,
         }
     }
@@ -271,5 +266,55 @@ impl<'a> Inserter<'a> {
             writer.flush()?;
         }
         Ok(())
+    }
+}
+
+/// The rows one transaction inserts, by table.
+pub struct Inserts<'a> {
+    pub db: &'a Connection,
+    tables: RefCell<Vec<Inserter<'a>>>,
+}
+impl<'a> Inserts<'a> {
+    pub fn new(db: &'a Connection) -> Self {
+        Self {
+            db,
+            tables: RefCell::default(),
+        }
+    }
+    pub fn add(&self, table: &'static str, columns: &str, row: &[&dyn ToSql]) -> Result<()> {
+        let mut tables = self.tables.borrow_mut();
+        let known = tables
+            .iter()
+            .position(|t| t.table == table && t.columns == columns);
+        let at = known.unwrap_or(tables.len());
+        if known.is_none() {
+            tables.push(Inserter::new(self.db, table, columns.to_owned()));
+        }
+        tables[at].add(row)
+    }
+    /// A span: `columns` and `row` hold what follows its project and trace.
+    pub fn span(
+        &self,
+        project: &str,
+        trace: &str,
+        columns: &str,
+        row: &[&dyn ToSql],
+    ) -> Result<()> {
+        let mut all: Vec<&dyn ToSql> = vec![&project, &trace];
+        all.extend_from_slice(row);
+        if cfg!(feature = "duckdb") {
+            let key = format!("{project}:{trace}");
+            all.push(&key);
+            let columns = format!("project_id,trace_id,{columns},trace_key");
+            return self.add("spans_v2", &columns, &all);
+        }
+        self.add("spans_v2", &format!("project_id,trace_id,{columns}"), &all)
+    }
+    /// Before the transaction commits, as an inserter's.
+    pub fn finish(self) -> Result<()> {
+        self.tables
+            .into_inner()
+            .into_iter()
+            .try_for_each(Inserter::finish)
     }
 }

@@ -282,7 +282,7 @@ impl Source<'_> {
     }
     pub fn log(
         &self,
-        db: &telemetry::Connection,
+        rows: &telemetry::Inserts<'_>,
         ts: u64,
         event: &str,
         body: &str,
@@ -345,7 +345,7 @@ impl Source<'_> {
             ),
         };
         self.write(
-            db,
+            rows,
             Issue {
                 id,
                 ts,
@@ -362,7 +362,7 @@ impl Source<'_> {
 
     pub fn span_events(
         &self,
-        db: &telemetry::Connection,
+        rows: &telemetry::Inserts<'_>,
         span: &Span,
         kind: &str,
         fields: &Fields,
@@ -396,7 +396,7 @@ impl Source<'_> {
                 .unwrap_or_default();
             let hash = fingerprint::hash(&stack, message);
             self.write(
-                db,
+                rows,
                 Issue {
                     id: exception_id(raw).unwrap_or_else(Uuid::new_v4),
                     ts,
@@ -421,7 +421,7 @@ impl Source<'_> {
         Ok(())
     }
 
-    fn write(&self, db: &telemetry::Connection, issue: Issue<'_>) -> Result<()> {
+    fn write(&self, rows: &telemetry::Inserts<'_>, issue: Issue<'_>) -> Result<()> {
         if !self.events.allowed() {
             return Ok(());
         }
@@ -430,15 +430,32 @@ impl Source<'_> {
         } else {
             otel_time(issue.ts)
         };
-        db.prepare_cached("INSERT INTO exceptions_v2
-            (id, project_id, trace_id, span_id, trace_type, exception_hash, stack_trace, recorded_at,
-            attributes, app_version, server_name, is_message, session_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
-            .execute(telemetry::params![issue.id.to_string(),self.project,self.trace,self.span,issue.kind,issue.hash,issue.stack,recorded,json!(issue.stored),issue.version,string_attr(self.resource_raw,"service.name"),issue.message,issue.session])?;
+        rows.add(
+            "exceptions_v2",
+            EXCEPTION,
+            telemetry::params![
+                issue.id.to_string(),
+                self.project,
+                self.trace,
+                self.span,
+                issue.kind,
+                issue.hash,
+                issue.stack,
+                recorded,
+                json!(issue.stored),
+                issue.version,
+                string_attr(self.resource_raw, "service.name"),
+                issue.message,
+                issue.session
+            ],
+        )?;
         self.events
             .add(issue.hash, &issue.stack, issue.version, issue.message);
         Ok(())
     }
 }
+/// The columns of an occurrence, in the order every writer binds them.
+pub const EXCEPTION: &str = "id,project_id,trace_id,span_id,trace_type,exception_hash,stack_trace,recorded_at,attributes,app_version,server_name,is_message,session_id";
 struct Issue<'a> {
     id: Uuid,
     ts: u64,

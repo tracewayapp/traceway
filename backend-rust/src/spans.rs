@@ -301,6 +301,7 @@ pub fn export(
     let ingested = now();
     for insert in 0..=inserts.values().copied().max().unwrap_or(0) {
         let tx = db.transaction()?;
+        let rows = telemetry::Inserts::new(&tx);
         for resource in &batch.resource_spans {
             let res = resource.resource.clone().unwrap_or_default();
             let data = attrs(&res.attributes);
@@ -371,8 +372,7 @@ pub fn export(
                         .encode_to_vec();
                         let events:Vec<_>=s.events.iter().map(|e|json!({"name":e.name,"timeUnixNano":e.time_unix_nano.to_string(),"attributes":attrs(&e.attributes),"droppedAttributesCount":e.dropped_attributes_count})).collect();
                         let links:Vec<_>=s.links.iter().map(|l|json!({"traceId":hex::encode(&l.trace_id),"spanId":hex::encode(&l.span_id),"attributes":attrs(&l.attributes),"traceState":l.trace_state,"flags":l.flags})).collect();
-                        tx.prepare_cached(&telemetry::span_insert("span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp"))?.execute(telemetry::params![
-                    id,trace,span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(ingest::stored_attrs(&s.attributes)),
+                        rows.span(id,&trace,"span_id,parent_span_id,name,span_kind,status_code,status_message,service_name,scope_name,scope_version,start_time_unix_nano,end_time_unix_nano,duration,recorded_at,trace_state,flags,dropped_attributes_count,dropped_events_count,dropped_links_count,resource_schema_url,scope_schema_url,span_attributes,resource,scope,events,links,otlp",telemetry::params![span,parent,s.name,s.kind,status.code,status.message,service,scope.name,scope.version,start.to_string(),end.to_string(),duration,at,s.trace_state,s.flags,s.dropped_attributes_count,s.dropped_events_count,s.dropped_links_count,resource.schema_url,group.schema_url,json!(ingest::stored_attrs(&s.attributes)),
                     json!({"attributes":data}),json!({"attributes":attrs(&scope.attributes),"name":scope.name,"version":scope.version}),json!(events),json!(links),payload])?;
                     }
                     let class = if client
@@ -404,16 +404,14 @@ pub fn export(
                             let stream = streaming(&s.attributes, code);
                             if kept {
                                 upload.endpoint();
-                                tx.execute("INSERT INTO endpoints_v2(id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            telemetry::params![occurrence,id,trace,span,parent,name,duration,at,code,size,client_ip,json!(fields),version,service,stream,root])?;
+                                rows.add("endpoints_v2","id,project_id,trace_id,span_id,parent_span_id,endpoint,duration,recorded_at,status_code,body_size,client_ip,attributes,app_version,server_name,is_stream,is_root",telemetry::params![occurrence,id,trace,span,parent,name,duration,at,code,size,client_ip,json!(fields),version,service,stream,root])?;
                             }
                             "endpoint"
                         }
                         Kind::Task => {
                             if kept {
                                 upload.task();
-                                tx.execute("INSERT INTO tasks_v2(id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client_ip,json!(fields),version,service,root])?;
+                                rows.add("tasks_v2","id,project_id,trace_id,span_id,parent_span_id,task_name,duration,recorded_at,client_ip,attributes,app_version,server_name,is_root",telemetry::params![occurrence,id,trace,span,parent,s.name,duration,at,client_ip,json!(fields),version,service,root])?;
                             }
                             "task"
                         }
@@ -435,7 +433,7 @@ pub fn export(
                                         matcher,
                                     }
                                     .store(
-                                        &tx,
+                                        &rows,
                                         s,
                                         &fields,
                                         &mut payloads,
@@ -460,10 +458,11 @@ pub fn export(
                         resource_raw: &res.attributes,
                         version,
                     }
-                    .span_events(&tx, s, kind, &fields)?;
+                    .span_events(&rows, s, kind, &fields)?;
                 }
             }
         }
+        rows.finish()?;
         tx.commit()?;
     }
     drop(db);

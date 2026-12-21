@@ -772,6 +772,7 @@ fn logs(
     let mut stmt = tx.appender("log_records")?;
     #[cfg(not(feature="duckdb"))]
     let mut stmt=tx.prepare_cached("INSERT INTO log_records(id,project_id,timestamp,trace_id,span_id,trace_flags,severity_text,severity_number,service_name,body,resource_schema_url,resource_attributes,scope_schema_url,scope_name,scope_version,scope_attributes,log_attributes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?;
+    let rows = telemetry::Inserts::new(&tx);
     let mut vitals = vec![];
     for resource in batch.resource_logs {
         let mut found = vec![];
@@ -831,7 +832,7 @@ fn logs(
                     monitoring::capture_error("replay trigger could not be saved", &e.1)
                 }
                 sessions.record(&event, ts, &fields, &res, &scope.name, &scope.version);
-                source.log(&tx, ts, &event, &body, &mut fields, &log.attributes)?;
+                source.log(&rows, ts, &event, &body, &mut fields, &log.attributes)?;
                 if !kept {
                     continue;
                 }
@@ -876,7 +877,8 @@ fn logs(
     stmt.flush()?;
     drop(stmt);
     sessions.write(&tx, id, ip)?;
-    outcome.record(&tx, id, &events)?;
+    outcome.record(&rows, id, &events)?;
+    rows.finish()?;
     tx.commit()?;
     drop(db);
     // Only once the upload is stored: a client resends one that failed.

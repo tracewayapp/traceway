@@ -188,7 +188,10 @@ fn date(s: &str) -> Result<DateTime<Utc>> {
 }
 fn display_date(s: String) -> String {
     let s = s.replace(" +0000 UTC", "Z").replace(' ', "T");
-    let s = if s.len() >= 19 && !s[19..].contains(['Z', '+', '-']) {
+    let s = if s
+        .get(19..)
+        .is_some_and(|rest| !rest.contains(['Z', '+', '-']))
+    {
         format!("{s}Z")
     } else {
         s
@@ -750,7 +753,8 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
     }
     // gin routes Go's URL.Path, the request path with its escapes decoded.
     let decoded = unescape_path(path).unwrap_or_default();
-    let Some(route) = routes::pattern(req.method().as_str(), &decoded[4..]) else {
+    let Some(route) = routes::pattern(req.method().as_str(), decoded.get(4..).unwrap_or_default())
+    else {
         return routes::redirect_or_missing(&req);
     };
     let (parts, body) = req.into_parts();

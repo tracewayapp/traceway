@@ -158,11 +158,9 @@ fn object(items: &[(String, Doc)], fields: Fields, path: &str, old: Option<Value
     };
     for (key, v) in items {
         let exact = fields.iter().find(|f| f.0 == key);
-        let Some((name, kind)) = exact.or_else(|| {
-            fields
-                .iter()
-                .find(|f| f.0.eq_ignore_ascii_case(key))
-        }) else {
+        let Some((name, kind)) =
+            exact.or_else(|| fields.iter().find(|f| f.0.eq_ignore_ascii_case(key)))
+        else {
             continue;
         };
         if matches!(v, Doc::Null) {
@@ -366,7 +364,9 @@ pub fn unescape(s: &str) -> String {
             i += 1;
             continue;
         }
-        let hex = s.get(i + 1..i + 3).filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()));
+        let hex = s
+            .get(i + 1..i + 3)
+            .filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()));
         let Some(byte) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) else {
             return s.into();
         };

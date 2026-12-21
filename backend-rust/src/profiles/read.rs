@@ -297,7 +297,9 @@ pub fn query(app: &App, c: &Call, p: &str) -> Result<Response> {
         }
         if !field("appVersion").is_empty() && field("appVersion") != version
             || !field("serverName").is_empty() && field("serverName") != host
-            || body["labels"].as_object().is_some_and(|f| f.iter().any(|(k, v)| attrs[k] != *v))
+            || body["labels"]
+                .as_object()
+                .is_some_and(|f| f.iter().any(|(k, v)| attrs[k] != *v))
         {
             continue;
         }

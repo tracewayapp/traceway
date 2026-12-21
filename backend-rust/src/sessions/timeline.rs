@@ -22,9 +22,7 @@ pub(super) fn load(db: &telemetry::Connection, p: &str, id: &str, q: &Query) -> 
         }
     };
     if b - a > Delta::hours(3) {
-        return Err(validation(
-            "the timeline window can span at most 3 hours",
-        ));
+        return Err(validation("the timeline window can span at most 3 hours"));
     }
     let newest = match q.get("anchor").map_or("start", String::as_str) {
         "start" => false,

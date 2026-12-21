@@ -138,9 +138,15 @@ pub fn query(app: &App, c: &Call, p: &account::Project) -> Result {
     }
     let selector = q.min_severity > 0
         || !q.attribute_filters.is_empty()
-        || [&q.service_name, &q.trace_id, &q.span_id, &q.scope_name, &q.body]
-            .iter()
-            .any(|s| !s.is_empty());
+        || [
+            &q.service_name,
+            &q.trace_id,
+            &q.span_id,
+            &q.scope_name,
+            &q.body,
+        ]
+        .iter()
+        .any(|s| !s.is_empty());
     if !q.search.is_empty()
         && matches!(q.search_type.as_str(), "" | "body")
         && !selector

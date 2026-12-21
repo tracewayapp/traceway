@@ -248,14 +248,18 @@ pub fn handle(app: &App, c: &Call, p: &str) -> Result {
         );
         let mut stmt = db.prepare(&sql)?;
         let mut rows = stmt.query(telemetry::params![p, id])?;
-        let row = run(rows.next()?.ok_or(err(
+        let row = run(
+            rows.next()?.ok_or(err(
                 404,
                 if task {
                     "Task not found"
                 } else {
                     "Endpoint not found"
                 },
-            ))?, task, true)?;
+            ))?,
+            task,
+            true,
+        )?;
         return detail(&db, row, task);
     }
     let field = if task { "taskName" } else { "endpoint" };

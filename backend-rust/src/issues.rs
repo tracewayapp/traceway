@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(feature = "duckdb")]
 use duckdb::OptionalExt;
+use gobind::Go;
 use ingest::{otel_time, string_attr};
 use opentelemetry_proto::tonic::{
     common::v1::{KeyValue, any_value::Value as Field},
@@ -456,8 +457,18 @@ struct Search {
     order_by: String,
     include_archived: bool,
     pagination: groups::Page,
-    recorded_at: Option<DateTime<Utc>>,
 }
+const SEARCH: gobind::Fields = &[
+    ("fromDate", Go::Time),
+    ("toDate", Go::Time),
+    ("orderBy", Go::Text),
+    ("pagination", gobind::PAGE),
+    ("search", Go::Text),
+    ("searchType", Go::Text),
+    ("includeArchived", Go::Flag),
+];
+const PAGE: gobind::Fields = &[("pagination", gobind::PAGE)];
+const CHANGE: gobind::Fields = &[("hashes", Go::Texts), ("resolvePages", Go::Flag)];
 
 const BASE: &str = "exception-stack-traces";
 
@@ -498,16 +509,21 @@ pub fn read(app: &App, c: &Call, project: &str) -> Result {
     list(app, &c.path, &c.body, project, false)
 }
 pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Result {
-    let q: Search = parse(body)?;
-    let db = app.store()?;
     let missing = || err(404, "Exception not found");
     if let Some(id) = path.strip_prefix("exception-stack-traces/by-id/") {
-        let id = Uuid::parse_str(id).map_err(|_| err(400, "Invalid exception id"))?;
+        let id =
+            Uuid::parse_str(&gobind::unescape(id)).map_err(|_| err(400, "Invalid exception id"))?;
+        let at = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
+            v["recordedAt"]
+                .as_str()
+                .and_then(|at| gobind::time(at).ok())
+        });
+        let db = app.store()?;
         let item = db
             .query_row(
                 "SELECT * FROM exceptions_v2 WHERE project_id=? AND id=?
             ORDER BY recorded_at=? DESC LIMIT 1",
-                telemetry::params![project, id.to_string(), q.recorded_at.map(stamp)],
+                telemetry::params![project, id.to_string(), at.map(stamp)],
                 occurrence,
             )
             .optional()?
@@ -517,13 +533,17 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         attach(app, project, &item, &mut reply);
         return Ok(reply);
     }
-    let offset = if org && q.pagination.page == 1 && q.pagination.page_size <= 1000 {
-        0
-    } else {
-        q.pagination.offset()?
-    };
-    let size = q.pagination.page_size;
     if let Some(hash) = path.strip_prefix("exception-stack-traces/") {
+        let hash = &gobind::unescape(hash);
+        let q = gobind::read(body, "ExceptionDetailRequest", PAGE).unwrap_or(Search {
+            pagination: groups::Page {
+                page: 1,
+                page_size: 20,
+            },
+            ..Search::default()
+        });
+        let (size, offset) = (q.pagination.page_size, q.pagination.offset()?);
+        let db = app.store()?;
         let group=db.query_row(&format!("SELECT {STACK}, MAX(recorded_at), MIN(recorded_at), COUNT(*)
             FROM exceptions_v2 WHERE project_id=? AND exception_hash=? GROUP BY exception_hash"),
             [project,hash], |r| Ok(json!({"exceptionHash":hash,"stackTrace":r.get::<_,String>(0)?,
@@ -540,6 +560,18 @@ pub fn list(app: &App, path: &str, body: &[u8], project: &str, org: bool) -> Res
         reply["occurrences"] = Value::Array(rows);
         return Ok(reply);
     }
+    let q: Search = if org {
+        parse(body)?
+    } else {
+        gobind::read(body, "ExceptionSearchRequest", SEARCH)?
+    };
+    let offset = if org && q.pagination.page == 1 && q.pagination.page_size <= 1000 {
+        0
+    } else {
+        q.pagination.offset()?
+    };
+    let size = q.pagination.page_size;
+    let db = app.store()?;
     let from = stamp(date(&q.from_date)?);
     let to = stamp(date(&q.to_date)?);
     let column = match q.order_by.trim_end_matches("_asc") {
@@ -622,7 +654,7 @@ pub fn archive(app: &App, c: &Call, p: &account::Project, user: &auth::Identity)
         hashes: Vec<String>,
         resolve_pages: bool,
     }
-    let change: Change = parse(&c.body)?;
+    let change: Change = gobind::read(&c.body, "ArchiveRequest", CHANGE)?;
     let archive = c.path.ends_with("/archive");
     if change.hashes.is_empty() {
         return Err(err(400, "hashes array is required"));

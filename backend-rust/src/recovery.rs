@@ -91,7 +91,9 @@ pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
     match (c.method.as_str(), &parts[3..]) {
         ("GET", []) => Ok(Json(pending(&tx, org)?).into_response()),
         ("DELETE", [id]) => {
-            let key = id.parse::<i64>().map_err(|_| invalid())?;
+            let key = id
+                .parse::<i64>()
+                .map_err(|_| err(400, "Invalid invitation ID"))?;
             let (owner, status) = tx
                 .query_row(
                     "SELECT organization_id,status FROM invitations WHERE id=?",
@@ -109,7 +111,10 @@ pub fn admin(app: &App, c: &Call, user: i64) -> Result<Response> {
                     [key],
                 )? == 0
             {
-                return Err(err(409, "Invitation already accepted"));
+                return Err(err(
+                    409,
+                    "The invitation has already been accepted. Remove the member instead.",
+                ));
             }
             tx.commit()?;
             Ok(Json(json!({"message":"Invitation revoked"})).into_response())
@@ -177,14 +182,27 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
     } else {
         Value::Null
     };
+    let id = if mine && !key.is_empty() {
+        key.parse::<i64>()
+            .map_err(|_| err(400, "Invalid invitation ID"))?
+    } else {
+        0
+    };
     let mut db = app.db()?;
     let tx = db.transaction()?;
     let (email, verified) = if existing {
-        tx.query_row(
-            "SELECT email,email_verified_at IS NOT NULL FROM users WHERE id=?",
-            [user],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
-        )?
+        let found = tx
+            .query_row(
+                "SELECT email,email_verified_at IS NOT NULL FROM users WHERE id=?",
+                [user],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+            )
+            .optional()?;
+        match found {
+            Some(found) => found,
+            None if mine => return Err(err(401, "")),
+            None => return Err(rusqlite::Error::QueryReturnedNoRows.into()),
+        }
     } else {
         (String::new(), false)
     };
@@ -202,7 +220,6 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
     }
     let missing = || err(404, "Invitation not found");
     let v = if mine {
-        let id = key.parse::<i64>().map_err(|_| invalid())?;
         tx.query_row(&format!("{SELECT} WHERE i.id=?"), [id], invitation)
     } else {
         tx.query_row(&format!("{SELECT} WHERE i.token=?"), [key], invitation)
@@ -245,7 +262,7 @@ pub fn accept(app: &App, c: &Call) -> Result<Response> {
     }
     let org = v["organizationId"].as_i64().ok_or_else(invalid)?;
     if members::role(&tx, org, user)?.is_some() {
-        return Err(err(409, "Already a member"));
+        return Err(err(409, "You are already a member of this organization"));
     }
     if tx.execute(
         "UPDATE invitations SET status='accepted',accepted_at=? WHERE id=? AND status='pending'",

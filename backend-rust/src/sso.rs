@@ -392,7 +392,13 @@ pub fn browser(app: &App, c: &Call) -> Result<Response> {
 
 pub fn create(app: &App, c: &Call, user: i64) -> Result {
     let setup = c.path == "auth/finish-setup";
-    let v: Value = parse(&c.body)?;
+    let v: Value = parse(&c.body).map_err(|error| {
+        if setup {
+            error
+        } else {
+            err(400, "Organization name is required")
+        }
+    })?;
     let name = field(&v, if setup { "organizationName" } else { "name" });
     let timezone = field(&v, "timezone").trim();
     if setup && (name.is_empty() || timezone.is_empty()) {
@@ -421,6 +427,13 @@ pub fn create(app: &App, c: &Call, user: i64) -> Result {
     }
     let mut db = app.db()?;
     let tx = db.transaction()?;
+    if setup
+        && !tx
+            .prepare("SELECT 1 FROM users WHERE id=?")?
+            .exists([user])?
+    {
+        return Err(err(401, ""));
+    }
     if setup
         && tx
             .prepare("SELECT 1 FROM organization_users WHERE user_id=?")?

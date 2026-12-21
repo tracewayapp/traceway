@@ -164,6 +164,9 @@ fn preference(key: &str, bytes: &[u8]) -> Result {
     }
 }
 pub fn preferences(app: &App, c: &Call, user: i64) -> Result {
+    if user == 0 {
+        return Err(err(401, ""));
+    }
     let db = app.db()?;
     if c.method == "GET" {
         let read = |key: &str, default: Value| -> Result {

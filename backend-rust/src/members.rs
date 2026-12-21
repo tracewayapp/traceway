@@ -82,7 +82,7 @@ pub fn handle(app: &App, c: &Call, user: i64) -> Result {
     let method = c.method.as_str();
     let target = match (method, parts.as_slice()) {
         ("GET", ["settings"]) => {
-            let (org_info,enabled)=tx.query_row("SELECT name,timezone,created_at,agent_write_enabled FROM organizations WHERE id=?",[org],|r|Ok((json!({"id":org,"name":r.get::<_,String>(0)?,"timezone":r.get::<_,String>(1)?,"createdAt":display_date(r.get(2)?)}),r.get::<_,bool>(3)?)))?;
+            let (org_info,enabled)=tx.query_row("SELECT name,timezone,created_at,agent_write_enabled FROM organizations WHERE id=?",[org],|r|Ok((json!({"id":org,"name":r.get::<_,String>(0)?,"timezone":r.get::<_,String>(1)?,"createdAt":display_date(r.get(2)?)}),r.get::<_,bool>(3)?))).optional()?.ok_or(err(404, "Organization not found"))?;
             return Ok(
                 json!({"organization":org_info,"members":members(&tx,org)?,"invitations":recovery::pending(&tx,org)?,"agentWriteEnabled":enabled,"userRole":admin}),
             );

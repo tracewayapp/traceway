@@ -45,7 +45,7 @@ pub fn consent(app: &App, c: &Call, user: i64) -> Result {
     let code = if c.method == "GET" {
         get(&c.query, "user_code").to_uppercase()
     } else {
-        let body: Value = parse(&c.body)?;
+        let body: Value = parse(&c.body).unwrap_or_default();
         body["user_code"]
             .as_str()
             .unwrap_or_default()

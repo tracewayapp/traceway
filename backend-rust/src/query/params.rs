@@ -162,7 +162,7 @@ pub fn unicode(c: char) -> String {
     }
 }
 
-fn underscores_ok(s: &[u8]) -> bool {
+pub fn underscores_ok(s: &[u8]) -> bool {
     let mut s = s;
     if let [b'+' | b'-', rest @ ..] = s {
         s = rest

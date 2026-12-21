@@ -7,6 +7,7 @@ mod engine;
 mod loki;
 mod modifiers;
 mod params;
+mod promql;
 #[allow(dead_code, unused_imports)]
 mod trace;
 pub use loki::validate_widget as validate_logql_widget;
@@ -188,6 +189,7 @@ fn expression(query: &str) -> Result<Expr> {
             ),
         ));
     }
+    promql::expression(query).map_err(|e| err(400, &e))?;
     parse_expr(query)
 }
 
@@ -299,7 +301,7 @@ fn series(
                 ),
             ));
         }
-        sets.push(engine::store::matchers(&selector(s)?));
+        sets.push(promql::selector_matchers(s).map_err(|e| err(400, &e))?);
     }
     if endpoint == "series" && sets.is_empty() {
         return Err(err(400, "no match[] parameter provided"));

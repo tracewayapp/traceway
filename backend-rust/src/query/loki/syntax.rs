@@ -262,7 +262,7 @@ fn lex(input: &str) -> Result<Vec<Token>> {
 }
 
 // What the regex crate says about a pattern, in the words of Go's regexp/syntax.
-fn go_regex_error(pattern: &str, message: &str) -> String {
+pub(crate) fn go_regex_error(pattern: &str, message: &str) -> String {
     let lines: Vec<&str> = message.lines().collect();
     let reason = lines
         .last()

@@ -36,6 +36,7 @@ fn target(app: &App, resource: &str) -> Result<()> {
     Ok(())
 }
 pub fn register(app: &App, c: &Call) -> Result {
+    c.no_store(true);
     #[derive(Deserialize)]
     struct Request {
         client_name: String,

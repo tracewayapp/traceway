@@ -290,8 +290,13 @@ struct Call {
     uid: String,
     form: bool,
     categorize: bool,
+    no_store: std::sync::atomic::AtomicU8,
 }
 impl Call {
+    fn no_store(&self, pragma: bool) {
+        self.no_store
+            .store(1 + pragma as u8, std::sync::atomic::Ordering::Relaxed);
+    }
     fn user(&self) -> Result<&auth::Identity> {
         self.user.as_ref().ok_or_else(|| err(401, ""))
     }
@@ -896,6 +901,7 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
             .split(',')
             .any(|s| s.trim() == "categorize-labels"),
         form: content.starts_with("application/x-www-form-urlencoded"),
+        no_store: Default::default(),
     };
     if let Some(policy) = auth::policy(&call) {
         let app = app.clone();
@@ -958,7 +964,17 @@ async fn process(app: Arc<App>, ip: IpAddr, req: Request) -> Result<Response> {
                 .as_ref()
                 .map_or_else(|e| e.0, |r| r.status().as_u16()),
         );
-        result
+        let no_store = call.no_store.into_inner();
+        if no_store == 0 {
+            return result;
+        }
+        let mut response = result.unwrap_or_else(|e| error_response(None, e));
+        let h = response.headers_mut();
+        h.insert("cache-control", "no-store".parse().unwrap());
+        if no_store == 2 {
+            h.insert("pragma", "no-cache".parse().unwrap());
+        }
+        Ok(response)
     })
     .await
     .map_err(internal)?
@@ -1008,14 +1024,11 @@ async fn handle(
         || req.uri().path().starts_with("/status/")
         || req.uri().path() == "/embed/dashboard";
     let poll = req.uri().path() == "/api/otel/v1/opamp";
-    let embed = req.uri().path().starts_with("/api/embedded-dashboards/")
-        || req.uri().path().ends_with("/embed-token");
     let upload = matches!(
         req.uri().path(),
         "/api/sourcemaps/upload" | "/api/symbols/upload"
     );
     let cors = routes::cors(req.uri().path());
-    let oauth = req.uri().path().starts_with("/api/auth/");
     let ingest = req.uri().path().starts_with("/api/otel/")
         || matches!(
             req.uri().path(),
@@ -1068,10 +1081,6 @@ async fn handle(
                 "Mcp-Session-Id, WWW-Authenticate".parse().unwrap(),
             );
         }
-    }
-    if oauth || embed {
-        h.insert("cache-control", "no-store".parse().unwrap());
-        h.insert("pragma", "no-cache".parse().unwrap());
     }
     if (status == 429 || status == 503) && !h.contains_key("retry-after") {
         h.insert(

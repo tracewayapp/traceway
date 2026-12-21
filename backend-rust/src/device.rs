@@ -17,6 +17,7 @@ fn client(id: &str) -> Result<Client> {
 
 pub fn start(app: &App, c: &Call) -> Result {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    c.no_store(true);
     let client = client(get(&auth::parameters(c).unwrap_or_default(), "client_id"))?;
     let token = auth::opaque("");
     let mut code = Uuid::new_v4().as_bytes()[..8]

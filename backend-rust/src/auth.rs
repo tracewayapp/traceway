@@ -435,6 +435,7 @@ pub fn grant(app: &App, c: &Call) -> Result {
     let req = if c.path == "auth/logout" {
         parameters(c).unwrap_or_default()
     } else {
+        c.no_store(true);
         parameters(c)?
     };
     if c.path != "auth/logout" && get(&req, "grant_type") == "authorization_code" {

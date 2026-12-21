@@ -82,6 +82,7 @@ pub fn issue(app: &App, c: &Call, p: &Project, id: &str) -> Result {
     if p.readonly {
         return Err(denied());
     }
+    c.no_store(false);
     let dashboard_id = id.parse::<i64>().map_err(|_| invalid())?;
     let theme = match get(&c.query, "theme") {
         "" => "".into(),
@@ -158,6 +159,7 @@ pub fn read(app: &App, c: &Call) -> Result {
         ["widgets", id] => Some(*id),
         _ => return Err(missing()),
     };
+    c.no_store(false);
     let mut policy = Validation::default();
     policy.leeway = 0;
     policy.set_audience(&[AUD]);

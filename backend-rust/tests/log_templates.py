@@ -50,6 +50,34 @@ class Templates(unittest.TestCase):
                 result,=self.api("query_range",q)["result"]
                 self.assertEqual(result["values"][0][1],expected)
 
+    def test_characters(self):
+        v,msg='"héllño"','"a界🚀"'
+        for expression,expected in [
+            (f'trunc 0 {v}',''), (f'trunc 2 {v}','hé'), (f'trunc -2 {v}','ño'),
+            (f'trunc 6 {v}','héllño'), (f'trunc -6 {v}','héllño'), (f'trunc -99 {v}','héllño'),
+            ('trunc -1 ""',''), ('trunc -2 "hello"','lo'), ('substr 1 4 "hello"','ell'),
+            (f'{msg} | trunc -2','界🚀'), (f'{msg} | substr 1 3','界🚀'),
+            (f'substr 0 2 {v}','hé'), (f'substr 1 5 {v}','éllñ'), (f'substr 4 -1 {v}','ño'),
+            (f'substr -1 2 {v}','hé'), (f'substr -1 -1 {v}',''), (f'substr 4 99 {v}','ño'),
+            (f'substr 2 2 {v}',''), (f'substr 6 9 {v}',''), (f'substr 7 -1 {v}',''),
+            (f'substr 3 2 {v}',''), (f'printf "%.2s|%5.1s" {v} {msg}','hé|    a'),
+        ]:
+            with self.subTest(expression=expression):
+                q='{service_name="orders"} | ms=2 | line_format `{{'+expression+'}}`'
+                result,=self.api("query_range",q)["result"]
+                self.assertEqual(result["values"][0][1],expected)
+        data=logs(1)
+        count=65536//2+1
+        row=data["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
+        row["timeUnixNano"]=str(int(row["timeUnixNano"])+7)
+        row["body"]["stringValue"]="é"*count
+        self.c.call("POST","otel/v1/logs",data,token=self.c.ingest)
+        for expression in [f'__line__ | trunc -{count}',f'__line__ | substr 0 {count}']:
+            with self.subTest(expression=expression):
+                q='{service_name="orders"} |= "éé" | line_format `{{'+expression+'}}`'
+                result,=self.api("query_range",q)["result"]
+                self.assertIn("more than 65536 bytes",result["stream"]["__error_details__"])
+
     def test_limits(self):
         for expression,description in [('printf "%1001s" .region','over 1000'),
                                        ('repeat 1000 (repeat 1000 .region)','more than 65536 bytes')]:

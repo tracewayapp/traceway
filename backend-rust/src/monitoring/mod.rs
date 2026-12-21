@@ -15,12 +15,21 @@ pub mod sql;
 use crate::unwind;
 pub use otel::{
     Ctx, SpanGuard, attr, blocking, capture, capture_ctx, capture_error, count, enabled,
-    error_context, fatal, flush, log, log_local, max, now, record_error, record_span, request_attr,
-    scoped, span, spanned, start_span, stop, task,
+    error_context, fatal, flush, log, log_local, max, now, record_span, request_attr, scoped, span,
+    spanned, start_span, stop, task,
 };
 #[cfg(feature = "pgch")]
 pub use otel::{Task, log_fields};
 
+/// Called where an internal error is made: the request or task it ends reports it, and the server's
+/// log names it when it was a request.
+pub fn record_error(message: &str) {
+    let message = otel::in_context(message);
+    if let Some(client) = http1::client() {
+        client.failed(Some(message.clone()));
+    }
+    otel::record_error(message)
+}
 pub fn metric(name: &str, value: f64) {
     metric_tags(name, value, &[])
 }

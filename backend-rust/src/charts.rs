@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 fn finite(v: f64) -> f64 {
     if v.is_nan() {
@@ -8,90 +7,210 @@ fn finite(v: f64) -> f64 {
         v.clamp(-f64::MAX, f64::MAX)
     }
 }
-fn stats(x: &mut [f64]) -> Value {
-    x.sort_unstable_by(f64::total_cmp);
-    let n = x.len();
-    let sum = finite(x.iter().fold(0., |a, b| a + b));
-    let percentile = |q: f64| {
-        if n == 0 {
-            return 0.;
-        }
-        let h = (n - 1) as f64 * q;
-        let lo = h.floor() as usize;
-        let frac = h - lo as f64;
-        if lo + 1 >= n || frac == 0. {
-            return finite(x[lo]);
-        }
-        if cfg!(any(feature = "pgch", feature = "duckdb")) {
-            // ClickHouse's quantile and DuckDB's quantile_cont weigh both neighbours instead of
-            // stepping from the lower one.
-            return finite(x[lo] * ((lo + 1) as f64 - h) + x[lo + 1] * frac);
-        }
-        finite(x[lo] + frac * (x[lo + 1] - x[lo]))
-    };
-    json!({"sum":sum,"min":x.first().copied().unwrap_or_default(),"max":x.last().copied().unwrap_or_default(),"avg":sum/n.max(1)as f64,"p50":percentile(0.5),"p95":percentile(0.95),"p99":percentile(0.99)})
+const QUANTILES: [f64; 3] = [0.5, 0.95, 0.99];
+
+/// The numbers of one bucket, or of the whole range.
+#[derive(Default)]
+struct Stats {
+    bucket: i64,
+    present: i64,
+    numeric: i64,
+    integral: i64,
+    sum: f64,
+    min: f64,
+    max: f64,
+    quantiles: Vec<f64>,
 }
-fn distribution(x: &mut [f64], target: usize, duration: bool) -> Value {
-    let mut result = stats(x);
-    let lo = x.first().copied().unwrap_or_default();
-    let hi = x.last().copied().unwrap_or_default();
-    let integral = !x.is_empty() && x.iter().all(|v| v.fract() == 0.);
-    let log = duration && hi >= 20. * lo.max(0.001);
-    let (start, width, n) = if x.is_empty() {
-        (0., 0., 0)
-    } else if log {
-        let low = lo.max(0.001).log10();
-        [20., 10., 5., 4., 2., 1.]
-            .into_iter()
-            .map(|m| {
-                let start = (low * m).floor() / m;
-                (
-                    start,
-                    1. / m,
-                    ((hi.log10() - start) * m + 1e-9).floor() as usize + 1,
-                )
-            })
-            .find(|v| v.2 <= target || v.1 == 1.)
-            .unwrap()
-    } else if hi == lo {
-        (if integral { lo } else { lo - 0.5 }, 1., 1)
-    } else if (hi - lo).is_infinite() {
-        (lo, hi / target as f64 - lo / target as f64, target)
-    } else {
-        let raw = (hi - lo) / target as f64;
-        let base = 10f64.powf(raw.log10().floor());
-        let mut width = [1., 2., 2.5, 5., 10.]
-            .into_iter()
-            .map(|m| m * base)
-            .find(|v| *v > 0. && raw <= *v * (1. + 1e-9))
-            .unwrap_or(1.);
-        if integral {
-            width = width.max(1.)
-        }
-        let start = (lo / width).floor() * width;
-        let n = (((hi - start) / width).floor() as usize).min(1000) + 1;
-        (start, width, n)
-    };
-    let mut bins = vec![0; n];
-    for v in x {
-        let value = if log { v.max(0.001).log10() } else { *v };
-        let idx = (((value - start) / width).floor() as usize).min(n - 1);
-        bins[idx] += 1usize;
+impl Stats {
+    fn json(&self) -> Value {
+        json!({"sum":self.sum,"min":self.min,"max":self.max,"avg":self.sum/self.numeric.max(1) as f64,
+            "p50":self.quantiles[0],"p95":self.quantiles[1],"p99":self.quantiles[2]})
     }
-    let edge = |i: usize| {
-        let v = finite(start + i as f64 * width);
-        if log { 10f64.powf(v) } else { v }
+}
+/// The text `raw` as a number, or NULL when it is not a JSON number a float can hold.
+fn number() -> String {
+    // As in ingest's JSON; the grammar is spelled without a ?, which would be a parameter.
+    let pattern = "^-{0,1}(0|[1-9][0-9]*)([.][0-9]+){0,1}([eE][-+]{0,1}[0-9]+){0,1}$";
+    let limit = "1.7976931348623157e308";
+    if cfg!(feature = "pgch") {
+        format!(
+            "if(match(raw,'{pattern}') AND isFinite(toFloat64OrZero(raw)),toFloat64OrZero(raw),NULL)"
+        )
+    } else if cfg!(feature = "duckdb") {
+        format!(
+            "CASE WHEN regexp_full_match(raw,'{pattern}') AND abs(TRY_CAST(raw AS DOUBLE))<={limit} THEN TRY_CAST(raw AS DOUBLE) END"
+        )
+    } else {
+        format!(
+            "CASE WHEN raw NOT GLOB '*[^0-9eE.+-]*' AND json_valid(raw) AND json_type(raw) IN ('integer','real') AND abs(CAST(raw AS REAL))<={limit} THEN CAST(raw AS REAL) END"
+        )
+    }
+}
+/// Summarises the (k, v) rows `values` selects by k; v is NULL where a row has no number.
+fn stats(
+    db: &telemetry::Connection,
+    values: &str,
+    args: &[String],
+    settings: &str,
+) -> telemetry::Result<Vec<Stats>> {
+    // An infinite sum or percentile is not a JSON number, and reads NULL from ClickHouse.
+    let bounded = |x: String| {
+        if cfg!(feature = "pgch") {
+            format!(
+                "if(isNaN({x}),0,greatest(-1.7976931348623157e308,least(1.7976931348623157e308,{x})))"
+            )
+        } else {
+            x
+        }
     };
-    result["scale"] = json!(if log { "log" } else { "linear" });
-    result["integral"] = json!(integral);
-    result["binWidth"] = json!(if log { 0. } else { width });
-    result["bins"] = json!(
-        bins.iter()
-            .enumerate()
-            .map(|(i, count)| json!({"start":edge(i),"end":edge(i+1),"count":count}))
-            .collect::<Vec<_>>()
-    );
-    result
+    let whole = if groups::QUANTILES {
+        "floor(v)"
+    } else {
+        "CAST(v AS INTEGER)"
+    };
+    let mut columns = vec![bounded("sum(v)".into()), "min(v)".into(), "max(v)".into()];
+    columns.extend(QUANTILES.map(|q| bounded(groups::quantile("v", q))));
+    let columns: Vec<_> = columns.iter().map(|c| format!("coalesce({c},0)")).collect();
+    let mut rows = db
+        .prepare(&format!(
+            "SELECT k,CAST(count(*) AS BIGINT),CAST(count(v) AS BIGINT),CAST(count(CASE WHEN v={whole} THEN 1 END) AS BIGINT),{} FROM ({values}) AS x GROUP BY k ORDER BY k{settings}",
+            columns.join(",")
+        ))?
+        .query_map(telemetry::params_from_iter(args), |r| {
+            let float = |i| Ok::<_, telemetry::Error>(finite(r.get(i)?));
+            Ok(Stats {
+                bucket: r.get(0)?,
+                present: r.get(1)?,
+                numeric: r.get(2)?,
+                integral: r.get(3)?,
+                sum: float(4)?,
+                min: float(5)?,
+                max: float(6)?,
+                quantiles: vec![float(7)?, float(8)?, float(9)?],
+            })
+        })?
+        .collect::<telemetry::Result<Vec<_>>>()?;
+    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+    {
+        let mut quantiles = telemetry::quantiles::<i64>(db, values, args, &QUANTILES)?;
+        for row in &mut rows {
+            if let Some(q) = quantiles.remove(&row.bucket) {
+                row.quantiles = q.into_iter().map(finite).collect();
+            }
+        }
+    }
+    rows.retain(|r| r.present > 0);
+    Ok(rows)
+}
+/// Equal steps from `start`, of the values or of their logarithms.
+struct Bins {
+    start: f64,
+    width: f64,
+    count: usize,
+    log: bool,
+}
+impl Bins {
+    fn new(lo: f64, hi: f64, integral: bool, log: bool, target: usize) -> Self {
+        let (start, width, count) = if log {
+            let low = lo.max(0.001).log10();
+            [20., 10., 5., 4., 2., 1.]
+                .into_iter()
+                .map(|m| {
+                    let start = (low * m).floor() / m;
+                    (
+                        start,
+                        1. / m,
+                        ((hi.log10() - start) * m + 1e-9).floor() as usize + 1,
+                    )
+                })
+                .find(|v| v.2 <= target || v.1 == 1.)
+                .unwrap()
+        } else if hi <= lo {
+            (if integral { lo } else { lo - 0.5 }, 1., 1)
+        } else if (hi - lo).is_infinite() {
+            (lo, hi / target as f64 - lo / target as f64, target)
+        } else {
+            let raw = (hi - lo) / target as f64;
+            let base = 10f64.powf(raw.log10().floor());
+            let mut width = [1., 2., 2.5, 5., 10.]
+                .into_iter()
+                .map(|m| m * base)
+                .find(|v| *v > 0. && raw <= *v * (1. + 1e-9))
+                .unwrap_or(1.);
+            if integral {
+                width = width.max(1.)
+            }
+            let start = (lo / width).floor() * width;
+            let n = (((hi - start) / width).floor() as usize).min(1000) + 1;
+            (start, width, n)
+        };
+        Self {
+            start,
+            width,
+            count,
+            log,
+        }
+    }
+    fn edge(&self, i: usize) -> f64 {
+        let v = finite(self.start + i as f64 * self.width);
+        if self.log { 10f64.powf(v) } else { v }
+    }
+    /// How many of the values fall into each bin; those outside count in the nearest.
+    #[cfg(any(feature = "duckdb", feature = "pgch"))]
+    fn counts(
+        &self,
+        db: &telemetry::Connection,
+        values: &str,
+        args: &[String],
+        settings: &str,
+    ) -> telemetry::Result<Vec<i64>> {
+        // An exponent makes a literal a double everywhere.
+        let value = if self.log {
+            format!("log10(greatest(v,{:e}))", self.edge(0))
+        } else {
+            "v".into()
+        };
+        let at = format!("floor(({value}-({:e}))/{:e})", self.start, self.width);
+        let last = self.count - 1;
+        let at = if cfg!(feature = "pgch") {
+            format!("toInt64(greatest(0,least({at},{last})))")
+        } else {
+            format!("CAST(greatest(0,least({at},{last})) AS BIGINT)")
+        };
+        let mut counts = vec![0; self.count];
+        let mut stmt = db.prepare(&format!(
+            "SELECT {at} AS bin,CAST(count(*) AS BIGINT) FROM ({values}) AS x WHERE v IS NOT NULL GROUP BY bin{settings}"
+        ))?;
+        let mut rows = stmt.query(telemetry::params_from_iter(args))?;
+        while let Some(row) = rows.next()? {
+            counts[row.get::<_, i64>(0)? as usize] = row.get(1)?;
+        }
+        Ok(counts)
+    }
+    // SQLite is built without floor() and log10().
+    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+    fn counts(
+        &self,
+        db: &telemetry::Connection,
+        values: &str,
+        args: &[String],
+        _: &str,
+    ) -> telemetry::Result<Vec<i64>> {
+        let mut counts = vec![0; self.count];
+        let mut stmt = db.prepare(&format!("SELECT v FROM ({values}) WHERE v IS NOT NULL"))?;
+        let mut rows = stmt.query(telemetry::params_from_iter(args))?;
+        while let Some(row) = rows.next()? {
+            let v: f64 = row.get(0)?;
+            let v = if self.log {
+                v.max(self.edge(0)).log10()
+            } else {
+                v
+            };
+            let at = ((v - self.start) / self.width).floor() as usize;
+            counts[at.min(self.count - 1)] += 1;
+        }
+        Ok(counts)
+    }
 }
 pub const LIMIT: Duration = Duration::from_secs(30);
 
@@ -136,78 +255,52 @@ pub fn query(
         ("timestamp", key, column)
     };
     let duration = span && key.is_empty();
-    let value = if duration {
-        "duration".into()
-    } else {
-        args.insert(0, format!("$.{}", json!(key)));
-        telemetry::json_string(column)
-    };
     let step = logs::interval(
         from.timestamp(),
         to.timestamp(),
         req["maxBuckets"].as_i64().unwrap_or_default(),
     );
-    let late = || {
-        err(
-            504,
-            "Charting this attribute took too long. Narrow the time range or add a filter.",
+    let group = if series {
+        telemetry::bucket_of(ts, step)
+    } else {
+        "CAST(0 AS BIGINT)".into()
+    };
+    let values = if duration {
+        format!("SELECT {group} AS k,duration/1e6 AS v FROM {source}")
+    } else {
+        args.insert(0, format!("$.{}", json!(key)));
+        format!(
+            "SELECT k,{} AS v FROM (SELECT {group} AS k,{} AS raw FROM {source}) AS y WHERE raw IS NOT NULL",
+            number(),
+            telemetry::json_string(column)
         )
     };
     let unread = |e: telemetry::Error| {
         if span {
             spans::unread(e, until)
         } else {
-            overdue(e.into(), until, late())
+            overdue(
+                e.into(),
+                until,
+                err(
+                    504,
+                    "Charting this attribute took too long. Narrow the time range or add a filter.",
+                ),
+            )
         }
     };
-    let mut stmt = db
-        .prepare(&format!(
-            "SELECT {},{value} FROM {source}",
-            telemetry::epoch(ts)
-        ))
-        .map_err(unread)?;
-    let mut rows = stmt
-        .query(telemetry::params_from_iter(args))
-        .map_err(unread)?;
-    let mut groups = BTreeMap::<i64, Vec<f64>>::new();
-    let (mut present, mut numeric) = (0usize, 0usize);
-    while let Some(row) = rows.next().map_err(unread)? {
-        if Instant::now() > until {
-            return Err(if span { spans::too_slow() } else { late() });
-        }
-        let v = if duration {
-            row.get::<_, i64>(1)? as f64 / 1e6
-        } else {
-            let Some(s) = row.get::<_, Option<String>>(1)? else {
-                continue;
-            };
-            present += 1;
-            if s.trim() != s {
-                continue;
-            }
-            let Ok(n) = crate::go_json::from_str::<f64>(&s) else {
-                continue;
-            };
-            if !n.is_finite() {
-                continue;
-            }
-            n
-        };
-        numeric += 1;
-        let t = if series {
-            row.get::<_, i64>(0)?.div_euclid(step) * step
-        } else {
-            0
-        };
-        groups.entry(t).or_default().push(v);
-    }
+    let settings = if span { spans::SETTINGS } else { "" };
+    let rows = stats(db, &values, &args, settings).map_err(unread)?;
+    let total = |count: fn(&Stats) -> i64| rows.iter().map(count).sum::<i64>();
+    let (present, numeric) = (total(|r| r.present), total(|r| r.numeric));
     let mut result = if series {
-        let buckets = groups
-            .into_iter()
-            .map(|(t, mut values)| {
-                let mut stat = stats(&mut values);
-                stat["start"] = json!(DateTime::from_timestamp(t, 0));
-                stat["count"] = json!(values.len());
+        let buckets = rows
+            .iter()
+            .filter(|r| r.numeric > 0)
+            .map(|r| {
+                let mut stat = r.json();
+                stat["start"] = json!(DateTime::from_timestamp(r.bucket, 0));
+                stat["count"] = json!(r.numeric);
                 crate::go_json::order(
                     &mut stat,
                     &[
@@ -219,14 +312,35 @@ pub fn query(
             .collect::<Vec<_>>();
         json!({"buckets":buckets,"intervalSeconds":step})
     } else {
-        let n = req["bins"].as_i64().unwrap_or_default();
-        distribution(
-            &mut groups.remove(&0).unwrap_or_default(),
-            if n == 0 { 40 } else { n.clamp(5, 200) as usize },
-            duration,
-        )
+        let empty = Stats {
+            quantiles: vec![0.; QUANTILES.len()],
+            ..Default::default()
+        };
+        let all = rows.first().filter(|r| r.numeric > 0).unwrap_or(&empty);
+        let mut result = all.json();
+        let integral = numeric > 0 && all.integral == numeric;
+        let log = duration && all.max >= 20. * all.min.max(0.001);
+        let mut bins = vec![];
+        let mut width = 0.;
+        if numeric > 0 {
+            let n = req["bins"].as_i64().unwrap_or_default();
+            let target = if n == 0 { 40 } else { n.clamp(5, 200) as usize };
+            let split = Bins::new(all.min, all.max, integral, log, target);
+            let counts = split.counts(db, &values, &args, settings).map_err(unread)?;
+            for (i, count) in counts.into_iter().enumerate() {
+                bins.push(json!({"start":split.edge(i),"end":split.edge(i+1),"count":count}));
+            }
+            if !log {
+                width = split.width
+            }
+        }
+        result["scale"] = json!(if log { "log" } else { "linear" });
+        result["integral"] = json!(integral);
+        result["binWidth"] = json!(width);
+        result["bins"] = json!(bins);
+        result
     };
-    result["present"] = json!(if duration { numeric } else { present });
+    result["present"] = json!(present);
     result["numeric"] = json!(numeric);
     crate::go_json::order(
         &mut result,

@@ -617,6 +617,12 @@ const CHART: gobind::Fields = filter![
     ("bins", Go::Int)
 ];
 const PATIENCE: Duration = Duration::from_secs(20);
+/// What one search or chart may hold in ClickHouse's memory, as in Go's otelSearchSettings.
+pub const SETTINGS: &str = if cfg!(feature = "pgch") {
+    " SETTINGS max_memory_usage=1073741824"
+} else {
+    ""
+};
 pub fn too_slow() -> Error {
     validation("The search took too long. Narrow the time range or add a filter.")
 }
@@ -798,7 +804,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
     let offset = q.pagination.offset()?;
     let count = db
         .query_row(
-            &format!("SELECT count(*) FROM {sql}"),
+            &format!("SELECT count(*) FROM {sql}{SETTINGS}"),
             params_from_iter(&args),
             |r| r.get::<_, usize>(0),
         )
@@ -811,7 +817,7 @@ pub fn search(app: &App, c: &Call, p: &account::Project) -> Result {
     };
     let read = || {
         db.prepare(&format!(
-            "SELECT * FROM {sql} ORDER BY {order},trace_id,span_id LIMIT {} OFFSET {offset}",
+            "SELECT * FROM {sql} ORDER BY {order},trace_id,span_id LIMIT {} OFFSET {offset}{SETTINGS}",
             q.pagination.page_size
         ))?
         .query_map(params_from_iter(&args), |r| topology(r, false))?

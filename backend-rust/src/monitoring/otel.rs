@@ -1236,14 +1236,11 @@ pub fn frames(bt: &Backtrace) -> String {
 
 /// Called where an internal error is made: its text and frames wait on the current request or
 /// task, which reports them if that error ends it (Go's c.AbortWithError, CaptureExceptionContext).
-pub fn record_error(message: &str) {
+pub fn record_error(message: String) {
     if !enabled() {
+        LAST_ERROR.with(|l| l.replace(Some((message, String::new()))));
         return;
     }
-    let message = match CONTEXTS.with(|c| c.borrow().last().copied()) {
-        Some(prefix) => format!("{prefix}: {message}"),
-        None => message.to_owned(),
-    };
     let entry = (message, frames(&Backtrace::force_capture()));
     LAST_ERROR.with(|l| l.replace(Some(entry.clone())));
     if let Some(ctx) = current() {
@@ -1252,6 +1249,13 @@ pub fn record_error(message: &str) {
             let mut errors = target.0.errors.guard();
             errors.push(entry);
         }
+    }
+}
+/// The message with the step it failed in (`error_context`).
+pub fn in_context(message: &str) -> String {
+    match CONTEXTS.with(|c| c.borrow().last().copied()) {
+        Some(prefix) => format!("{prefix}: {message}"),
+        None => message.to_owned(),
     }
 }
 thread_local! {
@@ -1277,19 +1281,24 @@ pub fn describe(text: &str) -> (String, String) {
     {
         return last;
     }
-    (text.to_owned(), frames(&Backtrace::force_capture()))
+    let frames = if enabled() {
+        frames(&Backtrace::force_capture())
+    } else {
+        String::new()
+    };
+    (text.to_owned(), frames)
 }
 /// CaptureExceptionContext of a failed call: `context: <cause>`, with the frames of the cause.
 pub fn capture_error(context: &str, text: &str) {
-    if !enabled() {
-        return;
-    }
     let (cause, frames) = describe(text);
     let message = if context.is_empty() {
         cause
     } else {
         format!("{context}: {cause}")
     };
+    if !enabled() {
+        return log_local(&format!("ERROR: {message}"));
+    }
     let attrs = exception_attrs(PLAIN_ERROR, &message, &frames);
     match current() {
         Some(ctx) => ctx.exception(attrs, &message),
@@ -1298,18 +1307,19 @@ pub fn capture_error(context: &str, text: &str) {
 }
 /// Go's CaptureException: a root `exception` span with the frames of the caller.
 pub fn capture(e: impl std::fmt::Display) {
-    if enabled() {
-        let message = e.to_string();
-        standalone(
-            exception_attrs(PLAIN_ERROR, &message, &frames(&Backtrace::force_capture())),
-            &message,
-        );
+    if !enabled() {
+        return log_local(&format!("ERROR: {e}"));
     }
+    let message = e.to_string();
+    standalone(
+        exception_attrs(PLAIN_ERROR, &message, &frames(&Backtrace::force_capture())),
+        &message,
+    );
 }
 /// Go's CaptureExceptionContext: the exception goes on the current span when there is one.
 pub fn capture_ctx(e: impl std::fmt::Display) {
     if !enabled() {
-        return;
+        return log_local(&format!("ERROR: {e}"));
     }
     let message = e.to_string();
     let attrs = exception_attrs(PLAIN_ERROR, &message, &frames(&Backtrace::force_capture()));

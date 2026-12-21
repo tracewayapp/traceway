@@ -475,7 +475,11 @@ fn manage(app: &App, c: &Call, p: &str, user: i64) -> Result {
         }
         id
     };
-    let result = item(&tx, p, id)?;
+    let mut result = item(&tx, p, id)?;
+    if c.method == "POST" {
+        // As it was written: PostgreSQL gives the keys back in jsonb's order.
+        result["sliConfig"] = cfg;
+    }
     tx.commit()?;
     drop(db);
     let _ = app.slo_wake.try_send(());

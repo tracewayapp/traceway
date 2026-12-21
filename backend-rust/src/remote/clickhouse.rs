@@ -62,6 +62,19 @@ fn transient_exception(code: Option<i32>, message: &str) -> bool {
     })
 }
 
+// A server before 25 may have written the column names by then and puts the exception in a row
+// after them, in the format of the answer.
+fn exception_text(answer: &str) -> String {
+    answer
+        .trim_end()
+        .rsplit('\n')
+        .next()
+        .filter(|last| last.starts_with('['))
+        .and_then(|last| serde_json::from_str::<Vec<String>>(last).ok())
+        .and_then(|row| row.into_iter().next())
+        .unwrap_or_else(|| answer.to_owned())
+}
+
 // clickhouse-go words a server exception as "code: <n>, message: <message>", the message
 // without the HTTP interface's "DB::Exception: " and its "(NAME) (version ...)" tail.
 fn go_exception(raw: &str) -> String {
@@ -339,7 +352,7 @@ impl Store {
                 .take(1 << 20)
                 .read_to_end(&mut raw)
                 .map_err(unavailable)?;
-            let raw = String::from_utf8_lossy(&raw);
+            let raw = exception_text(&String::from_utf8_lossy(&raw));
             let code = exception_code(header.as_deref(), &raw);
             let transient = transient_exception(code, &raw);
             let msg = go_exception(&raw).chars().take(400).collect::<String>();
@@ -731,6 +744,16 @@ mod tests {
             "code: 60, message: Unknown table expression identifier 'x' in scope SELECT (a)"
         );
         assert_eq!(go_exception("not an exception"), "not an exception");
+        // What 24.8 answers when a read fails after it wrote the names.
+        let answer = "[\"a\", \"b\"]\n[\"Code: 159. DB::Exception: Timeout exceeded: elapsed 1.003 seconds, maximum: 1. (TIMEOUT_EXCEEDED) (version 24.8.14.39 (official build))\"]\n";
+        assert!(
+            go_exception(&exception_text(answer))
+                .starts_with("code: 159, message: Timeout exceeded")
+        );
+        assert_eq!(
+            exception_text("Code: 62. DB::Exception: Syntax error"),
+            "Code: 62. DB::Exception: Syntax error"
+        );
     }
 
     #[test]

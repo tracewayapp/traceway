@@ -167,13 +167,55 @@ pub fn span_insert(fields: &str) -> String {
 }
 
 pub fn bucket(step: i64) -> String {
-    let seconds = epoch("recorded_at");
+    bucket_of("recorded_at", step)
+}
+pub fn bucket_of(column: &str, step: i64) -> String {
+    let seconds = epoch(column);
     if cfg!(any(feature = "duckdb", feature = "pgch")) {
         format!("CAST(floor({seconds}/{step}) AS BIGINT)*{step}")
     } else {
         // Bundled SQLite lacks floor(). Also align times before the Unix epoch.
         format!("({seconds}-(({seconds}%{step}+{step})%{step}))")
     }
+}
+
+/// The quantiles of `v` in each group `k` of `values`, which selects both; NULLs are left out.
+/// SQLite has no function for them: it reads the values at the two positions around each one.
+#[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+pub fn quantiles<K: rusqlite::types::FromSql + Ord>(
+    db: &Connection,
+    values: &str,
+    args: &[String],
+    qs: &[f64],
+) -> Result<std::collections::BTreeMap<K, Vec<f64>>> {
+    let at: Vec<_> = qs
+        .iter()
+        .map(|q| format!("CAST((n-1)*{q} AS INTEGER),CAST((n-1)*{q} AS INTEGER)+1"))
+        .collect();
+    let mut stmt = db.prepare(&format!(
+        "SELECT k,n,i,v FROM (SELECT k,v,row_number() OVER (PARTITION BY k ORDER BY v)-1 AS i,count(*) OVER (PARTITION BY k) AS n FROM ({values}) WHERE v IS NOT NULL) WHERE i IN ({})",
+        at.join(",")
+    ))?;
+    let mut rows = stmt.query(params_from_iter(args))?;
+    let mut groups = std::collections::BTreeMap::<K, (i64, Vec<(i64, f64)>)>::new();
+    while let Some(row) = rows.next()? {
+        let group = groups.entry(row.get(0)?).or_default();
+        group.0 = row.get(1)?;
+        group.1.push((row.get(2)?, row.get(3)?));
+    }
+    let quantile = |(n, at): &(i64, Vec<(i64, f64)>), q: f64| {
+        let position = (n - 1) as f64 * q;
+        let value = |i: i64| at.iter().find(|v| v.0 == i).map(|v| v.1);
+        let low = value(position as i64).unwrap_or_default();
+        match value(position as i64 + 1) {
+            Some(high) if position.fract() > 0. => low + position.fract() * (high - low),
+            _ => low,
+        }
+    };
+    Ok(groups
+        .into_iter()
+        .map(|(k, group)| (k, qs.iter().map(|q| quantile(&group, *q)).collect()))
+        .collect())
 }
 
 #[cfg(feature = "duckdb")]

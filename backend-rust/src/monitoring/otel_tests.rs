@@ -69,7 +69,7 @@ fn spans_follow_gos_task_request_and_panic_rules() {
         statements: true,
     })
     .unwrap();
-    within(Some(ctx.clone()), || record_error("disk full"));
+    within(Some(ctx.clone()), || record_error("disk full".into()));
     respond(ctx, 500, Some(12), false);
     let panicking = request(RequestInfo {
         name: "POST /api/y".into(),
@@ -87,7 +87,7 @@ fn spans_follow_gos_task_request_and_panic_rules() {
     .unwrap();
     within(Some(panicking.clone()), || {
         let _ = std::panic::catch_unwind(|| panic!("kaboom"));
-        record_error("task panicked");
+        record_error("task panicked".into());
     });
     respond(panicking, 500, None, false);
     // A handler panicking on a blocking thread, as a request runs it: Go's 500 with no body from

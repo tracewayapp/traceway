@@ -163,6 +163,7 @@ struct Rd {
 struct Conn {
     rd: Mutex<Rd>,
     wr: Mutex<OwnedWriteHalf>,
+    failure: Mutex<Option<String>>,
 }
 
 /// The connection a request came in on, for work that runs on another thread.
@@ -171,6 +172,10 @@ pub struct Client(Arc<Conn>);
 impl Client {
     pub fn set_read_deadline(&self, at: Option<Instant>) {
         self.0.rd.guard().set_deadline(at)
+    }
+    /// What went wrong inside while the request was answered, for the server's log.
+    pub fn failed(&self, message: Option<String>) -> Option<String> {
+        std::mem::replace(&mut *self.0.failure.guard(), message)
     }
     /// Whether the other side hung up, which nothing reads while a request is being answered. Like
     /// Go's background read, which cancels the request then.
@@ -1246,6 +1251,7 @@ async fn serve_conn<S>(
             body: BodyState::default(),
         }),
         wr: Mutex::new(wr),
+        failure: Mutex::default(),
     });
     let mut last_method = String::new();
     let mut header_deadline = Instant::now() + READ_HEADER_TIMEOUT;

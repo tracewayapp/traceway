@@ -1,14 +1,29 @@
 use super::*;
 use telemetry::params as bind;
 
-pub(super) fn percentile(values: &mut [f64], q: f64) -> f64 {
-    if values.is_empty() {
-        return f64::NAN;
-    }
-    values.sort_by(f64::total_cmp);
-    let at = (values.len() - 1) as f64 * q;
-    let left = values[at as usize];
-    left + (values[at.ceil() as usize] - left) * at.fract()
+/// A percentile of the durations in milliseconds, or None when nothing ran.
+fn slowest(
+    db: &telemetry::Connection,
+    runs: &str,
+    args: &[String],
+    q: f64,
+) -> telemetry::Result<Option<f64>> {
+    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+    return Ok(telemetry::quantiles::<i64>(
+        db,
+        &format!("SELECT 0 AS k,duration/1e6 AS v FROM {runs}"),
+        args,
+        &[q],
+    )?
+    .into_values()
+    .next()
+    .map(|q| q[0]));
+    #[cfg(any(feature = "duckdb", feature = "pgch"))]
+    db.query_row(
+        &format!("SELECT {} FROM {runs}", groups::quantile("duration/1e6", q)),
+        telemetry::params_from_iter(args),
+        |r| r.get(0),
+    )
 }
 pub(crate) fn phrase(n: i64) -> String {
     let (n, unit) = if n >= 2880 && n % 1440 == 0 {
@@ -254,27 +269,20 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
             )
         }
         "task_duration_threshold" | "task_failure_rate" => {
-            let mut timings = vec![];
-            let mut runs = BTreeSet::new();
-            let db = app.view(None)?;
-            let mut stmt=db.prepare("SELECT task_name,duration,trace_id,span_id FROM tasks_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?")?;
-            let mut rows = stmt.query(bind![p, stamp(from), stamp(now)])?;
-            while let Some(row) = rows.next()? {
-                if matches!(task, "" | "*") || task == row.get::<_, String>(0)? {
-                    timings.push(row.get::<_, i64>(1)? as f64 / 1e6);
-                    runs.insert((row.get::<_, String>(2)?, row.get::<_, String>(3)?));
-                }
-            }
+            let mut runs = "tasks_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?".to_owned();
+            let mut args = vec![p.clone(), stamp(from), stamp(now)];
             let name = if matches!(task, "" | "*") {
                 "all tasks"
             } else {
+                runs += " AND task_name=?";
+                args.push(task.into());
                 task
             };
+            let db = app.view(None)?;
             if kind == "task_duration_threshold" {
-                let p95 = percentile(&mut timings, 0.95);
-                if timings.is_empty() || p95 < ms {
+                let Some(p95) = slowest(&db, &runs, &args, 0.95)?.filter(|p95| *p95 >= ms) else {
                     return Ok(());
-                }
+                };
                 r.alert(
                     format!("Task {name} P95 {p95:.0}ms exceeds {ms:.0}ms"),
                     format!(
@@ -286,18 +294,20 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
                     json!({"ScopeLabel":"Task","Scope":name,"Observed":format!("P95 {p95:.0}ms"),"Threshold":format!("{ms:.0}ms"),"WindowMins":lookback}),
                 )
             } else {
-                let total = timings.len();
-                if total < positive(cfg, "minExecutions", 5) as usize {
+                let total: i64 = db.query_row(
+                    &format!("SELECT count(*) FROM {runs}"),
+                    telemetry::params_from_iter(&args),
+                    |r| r.get(0),
+                )?;
+                if total < positive(cfg, "minExecutions", 5) {
                     return Ok(());
                 }
-                let mut stmt=db.prepare("SELECT DISTINCT trace_id,span_id FROM exceptions_v2 WHERE project_id=? AND trace_type='task' AND recorded_at BETWEEN ? AND ?")?;
-                let mut rows = stmt.query(bind![p, stamp(from), stamp(now)])?;
-                let mut failed = 0;
-                while let Some(row) = rows.next()? {
-                    if runs.contains(&(row.get(0)?, row.get(1)?)) {
-                        failed += 1;
-                    }
-                }
+                let window = [p.clone(), stamp(from), stamp(now)];
+                let failed: i64 = db.query_row(
+                    &format!("SELECT count(*) FROM (SELECT DISTINCT trace_id,span_id FROM exceptions_v2 WHERE project_id=? AND trace_type='task' AND recorded_at BETWEEN ? AND ? AND (trace_id,span_id) IN (SELECT trace_id,span_id FROM {runs})) AS x"),
+                    telemetry::params_from_iter(window.iter().chain(&args)),
+                    |r| r.get(0),
+                )?;
                 let rate = 100. * failed as f64 / total as f64;
                 if rate < threshold {
                     return Ok(());
@@ -321,40 +331,35 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
         | "endpoint_p95_threshold"
         | "endpoint_p99_threshold" => {
             let db = app.view(None)?;
-            let mut stmt=db.prepare("SELECT endpoint,status_code,duration,is_stream FROM endpoints_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?")?;
-            let mut rows = stmt.query(bind![p, stamp(from), stamp(now)])?;
-            let mut durations = vec![];
-            let mut score = 0.;
-            let mut failed = 0;
+            let mut requests =
+                "endpoints_v2 WHERE project_id=? AND recorded_at BETWEEN ? AND ?".to_owned();
+            let mut args = vec![p.clone(), stamp(from), stamp(now)];
             let everywhere = kind != "endpoint_error_rate" && matches!(endpoint, "" | "*");
-            while let Some(row) = rows.next()? {
-                if kind.starts_with("endpoint_")
-                    && !everywhere
-                    && endpoint != row.get::<_, String>(0)?
-                {
-                    continue;
-                }
-                if kind.starts_with("endpoint_p") && row.get::<_, bool>(3)? {
-                    continue;
-                }
-                let ms = row.get::<_, i64>(2)? as f64 / 1e6;
-                durations.push(ms);
-                if row.get::<_, i64>(1)? >= 500 {
-                    failed += 1
-                } else if ms <= 750. {
-                    score += 1.
-                } else if ms <= 1500. {
-                    score += 0.5
-                }
+            if kind.starts_with("endpoint_") && !everywhere {
+                requests += " AND endpoint=?";
+                args.push(endpoint.into());
             }
-            if durations.is_empty() || (durations.len() as i64) < number(cfg, "minRequests") {
+            if kind.starts_with("endpoint_p") {
+                requests += " AND is_stream=false";
+            }
+            let tally = |test: &str| format!("coalesce({},0)", groups::tally(test));
+            let (total, failed, satisfied, tolerated): (i64, i64, i64, i64) = db.query_row(
+                &format!(
+                    "SELECT count(*),{},{},{} FROM {requests}",
+                    tally("status_code>=500"),
+                    tally("status_code<500 AND duration<=750000000"),
+                    tally("status_code<500 AND duration>750000000 AND duration<=1500000000")
+                ),
+                telemetry::params_from_iter(&args),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            if total == 0 || total < number(cfg, "minRequests") {
                 return Ok(());
             }
-            let total = durations.len();
             let rate = 100. * failed as f64 / total as f64;
             match kind {
                 "apdex_drop" => {
-                    let score = score / total as f64;
+                    let score = (satisfied as f64 + tolerated as f64 / 2.) / total as f64;
                     let limit = value(cfg, "thresholdApdex");
                     if score >= limit {
                         return Ok(());
@@ -377,10 +382,10 @@ pub(super) fn evaluate(app: &App, r: &Rule) -> Result<()> {
                         "P99"
                     };
                     let q = if pct == "P95" { 0.95 } else { 0.99 };
-                    let latency = percentile(&mut durations, q);
-                    if latency < ms {
+                    let latency = slowest(&db, &requests, &args, q)?;
+                    let Some(latency) = latency.filter(|latency| *latency >= ms) else {
                         return Ok(());
-                    }
+                    };
                     let name = if everywhere { "all endpoints" } else { endpoint };
                     r.alert(
                         format!("{pct} latency {latency:.0}ms on {name}"),

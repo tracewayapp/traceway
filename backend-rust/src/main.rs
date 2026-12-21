@@ -1358,6 +1358,15 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
         .as_ref()
         .and_then(|r| r.request(&req, peer, client));
     let started = Instant::now();
+    let route = match req.uri().path().strip_prefix("/api") {
+        // The pattern: a path can carry a token.
+        Some(path) => routes::pattern(method.as_str(), path).map(|r| format!("/api{r}")),
+        None => Some(req.uri().path().to_owned()),
+    };
+    let connection = http1::client();
+    if let Some(connection) = &connection {
+        connection.failed(None);
+    }
     let ingest_route = monitoring::INGEST_ROUTES
         .contains(&req.uri().path())
         .then(|| req.uri().path().to_owned());
@@ -1376,6 +1385,16 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
         }
     }
     let status = res.status();
+    if status.is_server_error()
+        && let Some(cause) = connection.and_then(|c| c.failed(None))
+    {
+        monitoring::log_local(&format!(
+            "ERROR: {method} {} answered {} after {} ms: {cause}",
+            route.as_deref().unwrap_or("/api/*"),
+            status.as_u16(),
+            started.elapsed().as_millis()
+        ));
+    }
     if res.extensions().get::<routes::Bare>().is_some() {
         return res;
     }

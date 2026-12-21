@@ -91,7 +91,7 @@ const RELEASE: &str = "service.version";
 /// What a rollout usually differs in from the release before it, whatever its code does.
 const MIX: [&str; 2] = ["device.form_factor", "os.name"];
 
-fn series_label(keys: &[&str], values: impl Fn(&str) -> String) -> String {
+fn series_label(keys: &[&str], mut values: impl FnMut(&str) -> String) -> String {
     let pairs = keys.iter().map(|key| {
         let value = values(key);
         format!(
@@ -115,18 +115,6 @@ fn judge(cfg: &Value, agg: &str, h: &Histogram) -> Option<f64> {
     }
     Some(h.aggregate(agg, 0.))
 }
-fn points(v: &mut [f64], agg: &str) -> Option<f64> {
-    Some(match agg {
-        "count" => v.len() as f64,
-        "sum" => v.iter().sum(),
-        "avg" | "" => v.iter().sum::<f64>() / v.len() as f64,
-        "last" => *v.last()?,
-        "min" => v.iter().copied().reduce(f64::min)?,
-        "max" => v.iter().copied().reduce(f64::max)?,
-        _ => poll::percentile(v, agg.strip_prefix('p')?.parse::<f64>().ok()? / 100.),
-    })
-}
-
 pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<()> {
     if r.kind == "metric_release_regression" {
         return release(app, r, to - LAG, (to - from).num_minutes());
@@ -178,33 +166,74 @@ pub fn evaluate(app: &App, r: &Rule, from: DateTime<Utc>, to: DateTime<Utc>) -> 
             return series::evaluate(app, r, series.collect(), truncated);
         }
     }
-    let mut data = BTreeMap::<String, Vec<f64>>::new();
-    let mut truncated = false;
-    {
-        let db = app.view(None)?;
-        let mut stmt = db.prepare("SELECT tags,value FROM metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ? ORDER BY recorded_at")?;
-        let mut rows = stmt.query(telemetry::params![r.project, name, stamp(from), stamp(to)])?;
-        while let Some(row) = rows.next()? {
-            let tags = crate::go_json::from_str(&row.get::<_, String>(0)?).map_err(internal)?;
-            let Some(label) = label(&tags) else {
-                continue;
-            };
-            if !data.contains_key(&label) && data.len() >= SCANNED {
-                truncated = true;
-                if data
-                    .last_key_value()
-                    .is_some_and(|(last, _)| last <= &label)
-                {
-                    continue;
-                }
-                data.pop_last();
-            }
-            data.entry(label).or_default().push(row.get(1)?);
-        }
+    // One column per tag of the rule, and a constant that keeps them a list without any.
+    let path = |key: &str| format!("$.{}", json!(key));
+    let mut args: Vec<_> = keys.iter().map(|key| path(key)).collect();
+    let mut tags = vec!["''".to_owned()];
+    tags.resize(
+        keys.len() + 1,
+        format!("coalesce({},'')", telemetry::json_value("tags")),
+    );
+    let mut stored =
+        "metric_points WHERE project_id=? AND name=? AND recorded_at BETWEEN ? AND ?".to_owned();
+    args.extend([r.project.clone(), name.into(), stamp(from), stamp(to)]);
+    for (key, value) in cfg["tags"].as_object().into_iter().flatten() {
+        stored += &format!(" AND coalesce({},'')=?", telemetry::json_value("tags"));
+        args.extend([path(key), value.as_str().unwrap_or_default().into()]);
     }
-    let series = data
+    let group = tags.join(&format!("||'{SEPARATOR}'||"));
+    let quantile = agg.strip_prefix('p').and_then(|p| p.parse::<f64>().ok());
+    let sample = match agg {
+        "count" => "CAST(count(*) AS DOUBLE)".into(),
+        "sum" | "min" | "max" => format!("{agg}(value)"),
+        "last" if cfg!(feature = "pgch") => "argMax(value,recorded_at)".into(),
+        "last" if cfg!(feature = "duckdb") => "arg_max(value,recorded_at)".into(),
+        _ => quantile.map_or("avg(value)".into(), |p| groups::quantile("value", p / 100.)),
+    };
+    let db = app.view(None)?;
+    let read = |values: &str| {
+        db.prepare(values)?
+            .query_map(telemetry::params_from_iter(&args), |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<telemetry::Result<Vec<(String, Option<f64>)>>>()
+    };
+    #[cfg(any(feature = "duckdb", feature = "pgch"))]
+    let samples = read(&format!(
+        "SELECT {group} AS k,{sample} FROM {stored} GROUP BY k ORDER BY k LIMIT {SCANNED}"
+    ))?;
+    #[cfg(not(any(feature = "duckdb", feature = "pgch")))]
+    let samples = match (agg, quantile) {
+        (_, Some(p)) => telemetry::quantiles::<String>(
+            &db,
+            &format!("SELECT {group} AS k,value AS v FROM {stored}"),
+            &args,
+            &[p / 100.],
+        )?
         .into_iter()
-        .map(|(label, mut values)| observe(label, points(&mut values, agg)));
+        .take(SCANNED)
+        .map(|(k, q)| (k, Some(q[0])))
+        .collect(),
+        // SQLite takes the value from the row that holds the maximum.
+        ("last", _) => read(&format!(
+            "SELECT k,value FROM (SELECT {group} AS k,value,max(recorded_at) FROM {stored} GROUP BY k ORDER BY k LIMIT {SCANNED})"
+        ))?,
+        _ => read(&format!(
+            "SELECT {group} AS k,{sample} FROM {stored} GROUP BY k ORDER BY k LIMIT {SCANNED}"
+        ))?,
+    };
+    drop(db);
+    let truncated = samples.len() >= SCANNED;
+    let series = samples.into_iter().map(|(group, sample)| {
+        let mut values = group.split(SEPARATOR).skip(1);
+        let label = if keys.is_empty() {
+            name.into()
+        } else {
+            let label = series_label(&keys, |_| values.next().unwrap_or_default().into());
+            format!("{name}{label}")
+        };
+        observe(label, sample)
+    });
     series::evaluate(app, r, series.collect(), truncated)
 }
 fn kept(cfg: &Value, dims: &Dims) -> bool {

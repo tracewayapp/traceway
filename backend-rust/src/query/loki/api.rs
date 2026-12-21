@@ -8,7 +8,7 @@ const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 5_000;
 
 /// A duration as Go's time.Duration prints it.
-fn go_duration(ns: i64) -> String {
+pub(in crate::query) fn go_duration(ns: i64) -> String {
     if ns == 0 {
         return "0s".into();
     }

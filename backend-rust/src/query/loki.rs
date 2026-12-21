@@ -6,6 +6,7 @@ mod template;
 mod windows;
 use super::*;
 pub use api::api;
+pub(super) use api::go_duration;
 use plan::{Field, Kind, LEVELS, UNKNOWN_SERVICE};
 use regex::Regex;
 use std::time::Instant;

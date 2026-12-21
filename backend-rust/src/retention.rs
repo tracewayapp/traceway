@@ -365,9 +365,28 @@ fn compact(app: &App) -> Result<bool> {
         &format!("DELETE FROM metric_histograms WHERE {filter}"),
         telemetry::params![project, name, from, from + 3600],
     )?;
+    let mut rows = telemetry::Inserter::new(
+        &tx,
+        "metric_histograms",
+        "project_id,name,recorded_at,dims,cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares,grain_seconds",
+    );
     for (dims, h) in cells {
-        tx.execute("INSERT INTO metric_histograms(project_id,name,recorded_at,dims,cnt,total,min_val,max_val,zero_cnt,buckets,weight_squares,grain_seconds) VALUES(?,?,?,?,?,?,?,?,?,?,?,3600)",telemetry::params![project,name,at,dims,h.count,h.total,h.min,h.max,h.zero,json!(h.buckets).to_string(),h.squares])?;
+        rows.add(telemetry::params![
+            project,
+            name,
+            at,
+            dims,
+            h.count,
+            h.total,
+            h.min,
+            h.max,
+            h.zero,
+            json!(h.buckets).to_string(),
+            h.squares,
+            3600
+        ])?;
     }
+    rows.finish()?;
     tx.commit()?;
     Ok(true)
 }

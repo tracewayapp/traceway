@@ -83,8 +83,9 @@ impl Batch {
         let start = stamp(self.start);
         let end = stamp(self.start + chrono::Duration::nanoseconds(self.duration));
         for (hash, frames) in self.stacks {
-            tx.execute("INSERT OR REPLACE INTO profiling_stacks(project_id,service_name,stack_hash,stack,last_seen) VALUES(?,?,?,?,?)",telemetry::params![p,self.service,hash as i64,json!(frames).to_string(),end])?;
+            tx.prepare_cached("INSERT OR REPLACE INTO profiling_stacks(project_id,service_name,stack_hash,stack,last_seen) VALUES(?,?,?,?,?)")?.execute(telemetry::params![p,self.service,hash as i64,json!(frames).to_string(),end])?;
         }
+        let rows = telemetry::Inserts::new(tx);
         for (name, series) in self.series {
             let id = Uuid::new_v4().to_string();
             let count = series.samples.len() as i64;
@@ -92,10 +93,11 @@ impl Batch {
             let mut sum = 0i64;
             for ((hash, labels), v) in series.samples {
                 sum = sum.wrapping_add(v);
-                tx.execute("INSERT INTO profiling_samples(project_id,profile_id,service_name,type,unit,is_gauge,start_time,end_time,stack_hash,value,labels,server_name,app_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![p,id,self.service,name,series.unit,is_gauge,start,end,hash as i64,v,json!(labels).to_string(),self.host,self.version])?;
+                rows.add("profiling_samples","project_id,profile_id,service_name,type,unit,is_gauge,start_time,end_time,stack_hash,value,labels,server_name,app_version",telemetry::params![p,id,self.service,name,series.unit,is_gauge,start,end,hash as i64,v,json!(labels).to_string(),self.host,self.version])?;
             }
-            tx.execute("INSERT INTO profiles(id,project_id,recorded_at,duration,service_name,profile_type,unit,is_gauge,sample_count,total_value,server_name,app_version,storage_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",telemetry::params![id,p,start,self.duration,self.service,name,series.unit,is_gauge,count,sum,self.host,self.version,key])?;
+            rows.add("profiles","id,project_id,recorded_at,duration,service_name,profile_type,unit,is_gauge,sample_count,total_value,server_name,app_version,storage_key",telemetry::params![id,p,start,self.duration,self.service,name,series.unit,is_gauge,count,sum,self.host,self.version,key])?;
         }
+        rows.finish()?;
         Ok(())
     }
 }

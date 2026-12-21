@@ -13,7 +13,7 @@ const METRICS_FUNCTIONS: [&str; 9] = [
     "compare",
 ];
 const SECOND_STAGE_FUNCTIONS: [&str; 2] = ["topk", "bottomk"];
-const COMPARISON_OPS: [&str; 8] = ["=", "!=", "<", "<=", ">", ">=", "=~", "!~"];
+pub(super) const COMPARISON_OPS: [&str; 8] = ["=", "!=", "<", "<=", ">", ">=", "=~", "!~"];
 
 fn static_keyword(word: &str) -> Option<Value> {
     Some(match word {

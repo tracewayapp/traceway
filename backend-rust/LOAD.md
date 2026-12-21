@@ -174,6 +174,28 @@ Each step attempts 512 requests of 1,024 rows, for 1,572,864 attempts across the
 | Rust DuckDB | 16 | 7 | 57 | 0 | 111396 | 13.65 | 13.65 | 104.5 | 43520 | 43520 | 3.4 |
 | Rust DuckDB | 32 | 6 | 58 | 0 | 105085 | 20.12 | 20.12 | 108.5 | 46592 | 46592 | 3.7 |
 
+## Uploads of every kind
+
+The runs above send logs. `tests/upload_times.py` sends every other kind of upload to an idle server, five times each, and prints the median time. It exists because traces, issues, AI calls and profile samples were once stored with one statement a row, which took DuckDB 400 ms for 300 spans and held up every other write. These are times on DuckDB, in milliseconds.
+
+| Upload | Go | Rust |
+|---|---:|---:|
+| 500 logs | 7 | 5 |
+| 500 inner spans | 13 | 9 |
+| 500 endpoints | 17 | 15 |
+| 500 tasks | 11 | 11 |
+| 500 AI calls | 24 | 18 |
+| 500 span errors | 27 | 16 |
+| 300 log errors | 13 | 8 |
+| 100 sessions | 201 | 210 |
+| 300 histograms | 4 | 6 |
+| native report | 18 | 12 |
+| 1500 samples | 2,160 | 2,430 |
+
+```sh
+TEST_TELEMETRY=duckdb SERVER=/path/to/server python3 tests/upload_times.py
+```
+
 ## Reproduction
 
 Run from backend-rust/ with SERVER pointing to the appropriate standalone binary and TMPDIR pointing to a scratch volume with several GiB free. Each invocation starts an isolated instance. PostgreSQL and ClickHouse need initdb, pg_ctl and clickhouse on PATH. The Go executable is built from f11723ebc. DuckDB and ClickHouse use their own build variants.

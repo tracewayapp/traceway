@@ -1,9 +1,9 @@
 name: Rust Backend
 
-# The experimental Rust backend (backend-rust/, AGENTS.md "Rust backend"). Its tests run the same
-# requests against the Go backend at the same commit and compare the answers, so every job builds
-# both. A change to backend/ alone does not start this workflow: Go moves first, and the next change
-# to backend-rust/ shows what is missing.
+# The experimental Rust backend (backend-rust/, AGENTS.md "Experimental Rust Backend"). Its tests run
+# the same requests against the Go backend at the same commit and compare the answers, so every job
+# builds both. A change to backend/ alone starts it on main only, and only for the files the Rust
+# server embeds or speaks to: Go moves first, and the next change to backend-rust/ shows what is missing.
 on:
   push:
     branches: [main]

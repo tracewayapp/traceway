@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 
-from server import AT, Client, iso, logs, metrics, serve
+from server import AT, Client, free_port, iso, logs, metrics, serve
 
 COMPANION = os.getenv("COMPANION")
 SECOND = dict(email="second@example.com", organizationName="Second")
@@ -73,9 +73,7 @@ def application(**settings):
             with serve(os.environ["SERVER"], Path(d), secret, settings=settings) as c:
                 yield c
             return
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+        port = free_port()
         with ExitStack() as running:
             start = lambda: running.enter_context(companion(d, secret, port, settings))
             process = start()

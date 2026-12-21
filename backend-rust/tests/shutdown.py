@@ -9,7 +9,7 @@ import tempfile
 import threading
 import unittest
 
-from server import Client,serve
+from server import Client,free_port,serve
 
 
 class Target(BaseHTTPRequestHandler):
@@ -35,9 +35,7 @@ class Shutdown(unittest.TestCase):
         blocked=self.enterContext(socket.socket())
         blocked.bind(('127.0.0.1',0))
         blocked.listen()
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1',0))
-            extra=sock.getsockname()[1]
+        extra=free_port()
         with serve(os.environ['SERVER'],self.path,self.secret,settings={'PORTS':f'{blocked.getsockname()[1]}, , {{port}}, {extra}'}) as c:
             c.register()
             other=Client(extra)

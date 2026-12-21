@@ -26,8 +26,8 @@ Run `python3 tests/loc.py` to count physical source lines, including comments an
 
 | Backend source | Implementation | Language-native tests | Standalone tools | Total |
 |---|---:|---:|---:|---:|
-| Go reference `dfb7d4a21` | 117,046 | 63,338 | 806 | 181,190 |
-| Rust | 56,408 | 3,085 | 0 | 59,493 |
+| Go, this commit | 117,735 | 63,664 | 806 | 182,205 |
+| Rust | 75,329 | 4,426 | 0 | 79,755 |
 
 ## Docker image
 
@@ -106,9 +106,10 @@ cp target/release/traceway-rust "$lab/rust-duckdb"
 SERVER="$lab/rust-duckdb" PEER="$lab/go-duckdb" tests/duckdb.sh
 
 (cd ../backend && go build -tags 'transactional_pg telemetry_ch' -o "$lab/go-pgch" ./cmd/traceway)
+(cd ../backend && go build -tags 'transactional_pg telemetry_ch' -o "$lab/companion" ./app/companion/example)
 cargo build --release --locked -p traceway-rust --features pgch
 cp target/release/traceway-rust "$lab/rust-pgch"
-SERVER="$lab/rust-pgch" PEER="$lab/go-pgch" tests/pgch.sh
+SERVER="$lab/rust-pgch" PEER="$lab/go-pgch" COMPANION="$lab/companion" tests/pgch.sh
 ```
 
 The DuckDB build needs a local DuckDB shared library. Adjust DUCKDB_LIB_DIR for its installation. Tests here used DuckDB 2.0.1 with the file format pinned to v1.5.0 for the Go reader. The configuration database stays in SQLite.
@@ -192,11 +193,11 @@ The standard runner tests LogQL on Rust and compares PromQL with the pinned Go s
 
 | Inventory | Measured | Go total |
 |---|---:|---:|
-| Controller routes with successful direct tests on both SQLite servers | 290 | 290 |
-| Read CLI commands with successful workflows | 64 | 64 |
-| Write CLI commands with successful workflows | 116 | 116 |
+| Controller routes with successful direct tests on both SQLite servers | 309 | 309 |
+| Read CLI commands with successful workflows | 66 | 66 |
+| Write CLI commands with successful workflows | 121 | 121 |
 
-The runner also executes the upstream CLI contract tests using a temporary Go overlay to start the Rust binaries on a SQLite snapshot of the Go fixtures. The SQLite runner compares 396 PromQL evaluations against Go. With PEER set, the DuckDB and PostgreSQL plus ClickHouse scripts run the same comparison on their own databases. The separate CLI comparison checks every long flag, invalid invocations, 48 read-only refusals, both tool catalogs and 952 invalid MCP calls. The successful tool tests invoke all 45 read tools and all 51 additions in the write edition. The terminal checks compare 25 invocations and exercise field selection separately. The inventory check passes with `--require-coverage`. Successful requests establish reachability. A controller can still differ in what it stores, the conditions under which it rejects a request, or the background work it triggers. A command that succeeds on a valid input can still differ in parsing, rendering, exit status or side effects for other inputs.
+The runner also executes the upstream CLI contract tests using a temporary Go overlay to start the Rust binaries on a SQLite snapshot of the Go fixtures. The SQLite runner compares 396 PromQL evaluations against Go. With PEER set, the DuckDB and PostgreSQL plus ClickHouse scripts run the same comparison on their own databases. The separate CLI comparison checks every long flag, invalid invocations, 51 read-only refusals, both tool catalogs and 1,814 invalid MCP calls. The successful tool tests invoke all 46 read tools and all 54 additions in the write edition. The terminal checks compare 25 invocations and exercise field selection separately. The inventory check passes with `--require-coverage`. Successful requests establish reachability. A controller can still differ in what it stores, the conditions under which it rejects a request, or the background work it triggers. A command that succeeds on a valid input can still differ in parsing, rendering, exit status or side effects for other inputs.
 
 The Go baseline was retested with the default, telemetry_duckdb and transactional_pg plus telemetry_ch builds, both CLI editions and the separate CLI contract module. These are unit and integration suites for the reference. The scripted Rust comparisons are a smaller set. No paid agent evaluations or live notification providers were used. The HTTP and stdio MCP servers embed a compressed catalog of static discovery results from Go. Regenerate it with `CLI=/path/to/go/traceway WRITE_CLI=/path/to/go/traceway-write python3 tests/mcp_catalog.py`. Tool calls use Rust code.
 

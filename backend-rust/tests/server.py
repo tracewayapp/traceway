@@ -105,11 +105,21 @@ class Client:
         return self.call("POST", "logs", {**WINDOW, **PAGE, **kw}, scoped=True)
 
 
+def free_port():
+    """A port below those the system gives out (from 32768), so that nothing takes it before its server does."""
+    while True:
+        port = 10000+secrets.randbelow(20000)
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
+
+
 @contextmanager
 def serve(binary, directory, secret, *, settings=None):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    port = free_port()
     env = dict(PATH=os.environ["PATH"], PORTS=str(port), JWT_SECRET=secret,
                APP_BASE_URL=f"http://127.0.0.1:{port}", SQLITE_PATH=str(directory / "traceway.db"))
     env.update(json.loads(os.getenv("TEST_DATABASES", "{}")))

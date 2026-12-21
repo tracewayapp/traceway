@@ -45,7 +45,6 @@ Traceway Cloud, the cloud-hosted version, is a separate repository: `../traceway
 | CLI | `cd cli && just eval-run --cases perf-db-n-plus-1 --models astra-6.2` | A benchmark run: every case goes through `traceway-sre-agent` (`../traceway-ai-sre-agent`, its `task` command) and a coding tool logged in on this machine, which pays. Local only (`yes` typed on a terminal, refused without one and in CI) |
 | Any | `nix develop` (or direnv via `.envrc`) | Dev shell with the Go and Node versions read from `backend/go.mod` and `.nvmrc`, plus `just`, `golangci-lint`, `govulncheck` (`flake.nix`; shells `default`, `backend`, `frontend`, `oxc`). Put `JWT_SECRET` in the gitignored `.envrc.local` |
 | Any | `./scripts/check-node-pins.sh` | Asserts every Dockerfile's `ARG NODE_VERSION` default matches `.nvmrc`; run by `release-traceway.yml` before it builds |
-
 | Rust backend (experimental) | `cd backend-rust && ./check.sh` | Builds Go and Rust on SQLite, then fmt, clippy, unit tests and the same black-box suites against both |
 
 **Node's version lives in `.nvmrc`** and nothing else derives it independently. To move Node, edit `.nvmrc` and the `ARG NODE_VERSION` default of each Dockerfile, then run `./scripts/check-node-pins.sh`.

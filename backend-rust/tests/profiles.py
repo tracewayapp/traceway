@@ -37,7 +37,106 @@ def otlp():
                         timeUnixNano=str(AT*10**9), samples=[dict(stackIndex=1, values=["3", "5"])])])])])
 
 
+def malformed():
+    """Bodies google/pprof's Parse rejects or reads in a legacy format, with Go's answer."""
+    import struct
+    strings = b''.join(field(6, s) for s in [b'', b'cpu', b'ns', b'main'])
+    kind = field(1, field(1, 1) + field(2, 2))
+    def sample(locs=b'\x01', vals=b'\x05'):
+        return field(2, field(1, locs) + field(2, vals))
+    def loc(i, fn=1):
+        return field(4, field(1, i) + field(4, field(1, fn)))
+    def fn(i, name=3):
+        return field(5, field(1, i) + field(2, name))
+    good = kind + sample() + loc(1) + fn(1) + strings
+    z = gzip.compress(good)
+    parse, bad = 'parsing profile: ', 'malformed profile: '
+    return [
+        (b'', parse + 'empty input file'), (b'bad', parse + 'unrecognized profile format'),
+        (good + field(9, 5) + field(9, 6), parse + 'concatenated profiles detected'),
+        (good + b'\xff' * 11, parse + 'unrecognized profile format'),
+        (fn(1) + field(6, b'x'), parse + 'unrecognized profile format'),
+        (sample() + loc(1) + fn(1) + strings, bad + 'missing sample type information'),
+        (kind + sample(vals=b'\x05\x06') + loc(1) + fn(1) + strings, bad + 'mismatch: sample has 2 values vs. 1 types'),
+        (kind + sample(locs=b'\x09') + loc(1) + fn(1) + strings, bad + 'sample has nil location'),
+        (good + field(3, field(1, 4)) + field(3, field(1, 4)), bad + 'multiple mappings with same id: 4'),
+        (kind + sample() + loc(1) + fn(1) + fn(1) + strings, bad + 'multiple functions with same id: 1'),
+        (kind + sample(locs=b'\x00') + loc(0) + fn(1) + strings, bad + 'found location with reserved id=0'),
+        (kind + sample() + loc(1, 0) + fn(1) + strings, bad + 'location id: 1 has a line with nil function'),
+        (kind + sample() + loc(1) + fn(1, 99) + strings, parse + 'unrecognized profile format'),
+        (good + field(99, 5), None), (z + gzip.compress(b''), None), (b'\x1f\x8b\x08\x00', 'decompressing profile: unexpected EOF'),
+        (z[:-8] + b'\0\0\0\0' + z[-4:], 'decompressing profile: gzip: invalid checksum'),
+        (z + b'0123456789', 'decompressing profile: gzip: invalid header'),
+        (b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x05\x00\x00\x00', 'decompressing profile: flate: corrupt input before offset 5'),
+        (b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x05\xff\xff\xff\xff', 'decompressing profile: flate: corrupt input before offset 3'),
+        (b'goroutine profile: total 3\n1 @ 0x1 0x2\n', None),
+        (b'goroutine profile: total 3\n09 @ 0x1\n', parse + 'malformed profile format'),
+        (b'heap profile: 1: 2 [3: 4] @ heap/1048576\n0: 2 [3: 4] @ 0x1\n', parse + 'inuse count was 0 but inuse bytes was 2'),
+        (b'heap profile: 1: 2 [3: 4] @ heap/1048576\nzzz\n', parse + 'unexpected number of sample values: got 0, want 6'),
+        (b'heap profile: 1: 2 [3: 4] @ heap/1048576\n1: 2 [3: 4] @ 0x11111111111111111111\n',
+         parse + 'malformed sample: 1: 2 [3: 4] @ 0x11111111111111111111: failed to parse as hex 64-bit number: 0x11111111111111111111'),
+        (b'--- contention:\n99999999999999999999 1 @ 0x1\n', parse + 'malformed sample: 99999999999999999999 1 @ 0x1: '
+         'strconv.ParseInt: parsing "99999999999999999999": value out of range'),
+        (b'--- Thread 1 (name: main/1) stack: ---\n  0x1\n--- Memory map: ---\n', None),
+        (b'--- heapz 1 ---\nformat = java\nresolution = bytes\n10 0 @ 0xa\n', parse + 'parsing sample 10 0 @ 0xa: second value must be non-zero'),
+        (b'--- contentionz 1 ---\nformat = java\n1 2 @ 0xa\n', parse + 'missing sample type information'),
+        (b'--- heapz 1 ---\nformat = java\nresolution = bytes\n09 1 @ 0xa\n', parse + 'parsing sample 09 1 @ 0xa: strconv.ParseInt: parsing "09": invalid syntax'),
+        (struct.pack('<5Q', 0, 3, 0, 10, 0) + struct.pack('<2Q', 1, 1000), parse + 'unrecognized profile format'),
+        (b'x' * 70000, parse + 'bufio.Scanner: token too long'),
+    ]
+
+
 class Profiles(unittest.TestCase):
+    def test_malformed(self):
+        c = self.enterContext(fresh())
+        c.register()
+        for body, error in malformed():
+            with self.subTest(body=body[:40]):
+                answer = c.call('POST', 'profiles/ingest?service=legacy', body, token=c.ingest,
+                                status=400 if error else 200, headers={'Content-Type':'application/octet-stream'})
+                self.assertEqual(answer, {'error': 'profiling: parse pprof: ' + error} if error else {})
+        java = (b'--- heapz 1 ---\nformat = java\nresolution = bytes\n10 20 @ 0xa 0xb\n'
+                b'0xa com.Foo.bar (Foo.java:3)\n0xb com.Main.main (Main.java:9)\n')
+        c.call('POST', 'profiles/ingest?service=legacy', java, token=c.ingest,
+               headers={'Content-Type':'application/octet-stream'})
+        top = c.call('POST', 'profiles/top', {**WINDOW, 'fromDate': '2000-01-01T00:00:00Z', 'toDate': '2100-01-01T00:00:00Z',
+                     'serviceName': 'legacy', 'type': 'inuse_space'}, scoped=True)
+        self.assertEqual([(t['name'], t['flat'], t['cum']) for t in top],
+                         [('com.Foo.bar', 10485765, 10485765), ('com.Main.main', 0, 10485765)])
+
+    def test_wire_errors(self):
+        """OTLP protobuf bodies are read as protobuf-go reads them."""
+        c = self.enterContext(fresh())
+        c.register()
+        decode = 'proto:\u00a0cannot parse invalid wire-format data'
+        utf8 = 'string field contains invalid UTF-8'
+        for path, prefix in [('otel/v1/traces', 'failed to unmarshal protobuf: '), ('otel/v1/logs', 'failed to unmarshal protobuf: '),
+                             ('otel/v1/metrics', 'failed to unmarshal protobuf: '),
+                             ('otel/v1development/profiles', 'profiling: unmarshal otlp profiles: ')]:
+            for body, error in [(b'\xff\xff', decode), (b'\x0c', decode), (b'\x0a\x05ab', decode), (b'\x08\x05', None),
+                                (b'\x0b\x10\x01\x0c', None), (b'\x0a\x08\x0a\x06\x0a\x04\x0a\x02\xff\xfe', utf8)]:
+                with self.subTest(path=path, body=body):
+                    answer = c.call('POST', path, body, token=c.ingest, status=400 if error else 200,
+                                    headers={'Content-Type': 'application/x-protobuf'})
+                    if error:
+                        self.assertEqual(answer, {'error': prefix + error})
+        good = gzip.compress(b'{"resourceSpans":[]}')
+        corrupt = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x07\x00'
+        for path, cases in [
+            ('otel/v1/traces', [(b'', 'failed to create gzip reader: EOF'), (b'hello world!', 'failed to create gzip reader: gzip: invalid header'),
+                                (good + b'0123456789', 'gzip: invalid header'), (corrupt, 'flate: corrupt input before offset 1'),
+                                (good[:-8] + b'\0\0\0\0' + good[-4:], 'gzip: invalid checksum'), (good + gzip.compress(b''), None)]),
+            ('report', [(b'hello world!', 'Invalid gzip'), (corrupt, 'flate: corrupt input before offset 1')]),
+            ('profiles/ingest', [(b'\x1f', 'Invalid gzip'), (corrupt, 'failed to read request body')]),
+        ]:
+            for body, error in cases:
+                with self.subTest(path=path, body=body[:20]):
+                    answer = c.call('POST', path, body, token=c.ingest, status=400 if error else 200,
+                                    headers={'Content-Encoding': 'gzip'})
+                    if error:
+                        self.assertEqual(answer, {'error': error})
+
+
     def test_ingest(self):
         c = self.enterContext(fresh())
         c.register()

@@ -35,6 +35,7 @@ mod oauth;
 mod overview;
 mod plan;
 mod profiles;
+mod protowire;
 mod proxies;
 mod query;
 mod recordings;

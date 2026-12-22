@@ -67,6 +67,7 @@ export function SafeWrites() {
               alt="Agent activity log: who wrote, with which credential, in which project, the route and the result, including writes refused with 403"
               width={1600}
               height={681}
+              sizes="(min-width: 1280px) 1184px, 100vw"
               className="block h-auto w-full"
             />
           </div>

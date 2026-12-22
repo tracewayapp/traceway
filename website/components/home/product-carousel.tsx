@@ -129,6 +129,7 @@ export function ProductCarousel() {
                   alt={slide.alt}
                   width={slide.width}
                   height={slide.height}
+                  sizes="(max-width: 767px) 86vw, min(72vw, 893px)"
                   priority={i === 0}
                   fetchPriority={i === 0 ? "high" : "low"}
                   className="absolute inset-0 h-full w-full object-cover object-top"

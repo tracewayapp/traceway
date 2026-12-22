@@ -3,7 +3,9 @@
 // in build.gradle.kts, and needs the server only off Traceway Cloud, where it uploads by default.
 import * as m from '$lib/paraglide/messages';
 import { selfHostedBaseUrl } from './connection-string';
-import { NATIVE_SDK_VERSION, type StartConfigFile } from './sdk-start';
+import { type StartConfigFile } from './sdk-start';
+
+export const ANDROID_SYMBOLS_PLUGIN_VERSION = '2.1.0';
 
 export const ANDROID_SYMBOL_UPLOAD_COMMAND =
 	'./gradlew assembleRelease uploadReleaseTracewaySymbols';
@@ -40,7 +42,7 @@ function androidSymbolsGradle(selfHostedUrl: string | null): string {
 
 plugins {
     id("com.android.application")
-    id("com.tracewayapp.symbols") version "${NATIVE_SDK_VERSION}"
+    id("com.tracewayapp.symbols") version "${ANDROID_SYMBOLS_PLUGIN_VERSION}"
 }
 
 val localProperties = Properties().apply {

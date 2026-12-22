@@ -206,8 +206,12 @@ pub fn notify(
     (adapter, config): (&str, &str),
     msg: &Value,
 ) -> Result<()> {
-    tx.execute("INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4)",params![adapter,config,msg,now(),rule,project,channel])?;
-    let delivery = format!("delivery-{}", tx.last_insert_rowid());
+    let id: i64 = tx.query_row(
+        "INSERT INTO notification_outbox(kind,adapter_type,adapter_config,message,next_attempt_at,rule_id,project_id,channel_name,created_at) VALUES('rule',?,?,?,?,?,?,?,?4) RETURNING id",
+        params![adapter, config, msg, now(), rule, project, channel],
+        |r| r.get(0),
+    )?;
+    let delivery = format!("delivery-{id}");
     companion::alert_fired(tx, project, rule, &delivery, msg)
 }
 

@@ -31,7 +31,7 @@ Run `python3 tests/loc.py` to count physical source lines, including comments an
 
 ## Docker image
 
-`traceway-rust-experimental` holds the dashboard, the server, `traceway-runner` and both CLIs. The tag names the storage.
+`traceway-rust-experimental` holds the server and the embedded dashboard. The tag names the storage.
 
 | Tag | Main database | Telemetry |
 |---|---|---|
@@ -54,7 +54,7 @@ docker build -f Dockerfile.rust-experimental --build-arg STORAGE=duckdb -t trace
 python3 backend-rust/tests/image.py traceway-rust-experimental:duckdb duckdb
 ```
 
-The second command starts the image as a user would and checks sign-up, ingest, reads, the CLI and a restart. The published images come from the `Release Rust Experimental Images` workflow, which runs the same check before it moves a tag.
+The second command starts the image as a user would and checks sign-up, ingest, reads, the dashboard and a restart. The published images come from the `Release Rust Experimental Images` workflow, which runs the same check before it moves a tag.
 
 ## Build and run locally
 

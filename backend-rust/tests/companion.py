@@ -239,24 +239,30 @@ class Companion(unittest.TestCase):
             policy = c.call("POST", f"organizations/{org}/escalation-policies", dict(name="All", definition=dict(
                 steps=[dict(targets=[dict(type="user", id=bundle["user"]["id"])], delayMinutes=5)], repeatCount=0)), status=201)
             rules = {}
-            for kind, config in [("email", dict(recipients=["sink@example.com"])), ("escalation", dict(policyId=policy["id"]))]:
-                channel = c.call("POST", "notification-channels", dict(name=kind, channelType=kind, config=config), scoped=True, status=201)
+            for kind, config in [
+                ("email", dict(recipients=["sink@example.com"])),
+                ("email2", dict(recipients=["sink2@example.com"])),
+                ("escalation", dict(policyId=policy["id"])),
+            ]:
+                channel_type = "email" if kind.startswith("email") else kind
+                channel = c.call("POST", "notification-channels", dict(name=kind, channelType=channel_type, config=config), scoped=True, status=201)
                 rules[kind] = c.call("POST", "notification-rules", dict(name=kind, ruleType="new_error", config={}, channelId=channel["id"]),
                                      scoped=True, status=201)["id"]
             row = lambda text: dict(stackTrace=text + ": broken\n    main.go:12", recordedAt=iso(AT), attributes={}, isMessage=False)
             c.call("POST", "report", dict(collectionFrames=[dict(stackTraces=[row("OrderError")])]), token=c.ingest)
-            alerts = until(lambda: len(state(c)["alerts"] or []) >= 2 and state(c)["alerts"], 20)
+            alerts = until(lambda: len(state(c)["alerts"] or []) >= 3 and state(c)["alerts"], 20)
             self.assertTrue(alerts, state(c))
             by_rule = {a["RuleID"]: a for a in alerts}
             self.assertEqual(set(by_rule), set(rules.values()))
             issue = c.call("POST", "exception-stack-traces", dict(fromDate=iso(AT - 60), toDate=iso(AT + 60), orderBy="last_seen",
                            pagination=dict(page=1, pageSize=5)), scoped=True)["data"][0]["exceptionHash"]
-            for kind, delivery in [("email", r"^delivery-\d+$"), ("escalation", r"^page-\d+$")]:
+            for kind, delivery in [("email", r"^delivery-[1-9]\d*$"), ("email2", r"^delivery-[1-9]\d*$"), ("escalation", r"^page-[1-9]\d*$")]:
                 alert = by_rule[rules[kind]]
                 self.assertEqual((alert["ProjectID"], alert["RuleType"], alert["IssueHash"]), (c.project, "new_error", issue))
                 self.assertRegex(alert["DeliveryID"], delivery)
                 self.assertIn("OrderError", alert["Subject"] + alert["Body"])
-            self.assertEqual(len(state(c)["alerts"]), 2)
+            self.assertNotEqual(by_rule[rules["email"]]["DeliveryID"], by_rule[rules["email2"]]["DeliveryID"])
+            self.assertEqual(len(state(c)["alerts"]), 3)
 
     def usage(self, c, check):
         """What the application was told of the project's uploads, once `check` holds for it."""

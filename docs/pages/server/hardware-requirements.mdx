@@ -71,7 +71,7 @@ We benchmark the single-binary SQLite build on dedicated Hetzner CCX instances, 
 
 ### Disk
 
-SQLite stores telemetry on local disk, so disk is the other resource to watch. Size it for your retention window. Telemetry rows are pruned by a background worker (`SQLITE_RETENTION_DAYS`, default 30); see [Data retention on the SQLite page](/server/sqlite#configuration). Blob storage (source maps, session recordings, AI traces) lives under the same `/data` volume unless you offload it to S3.
+SQLite stores telemetry on local disk, so disk is the other resource to watch. Size it for your retention window. Telemetry rows are pruned by a background worker (`SQLITE_RETENTION_DAYS`, default 30); see [Data retention on the SQLite page](/server/sqlite#configuration). The file shrinks after rows are pruned, except when an older release created it; see [Reclaiming disk space](/server/sqlite#reclaiming-disk-space). Blob storage (source maps, session recordings, AI traces) lives under the same `/data` volume unless you offload it to S3.
 
 ## DuckDB mode (the small one that reads big)
 

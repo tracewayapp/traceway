@@ -174,3 +174,56 @@ func TestWebhookFailedRequestKeepsTheURLOutOfTheError(t *testing.T) {
 		t.Errorf("error = %q, want %q", err, want)
 	}
 }
+
+func TestWebhookSendsConfiguredHostHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{"custom_header", "Host"},
+		{"lowercase", "host"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotHost string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotHost = r.Host
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			adapter := &WebhookAdapter{
+				URL:     srv.URL + "/hook",
+				Headers: map[string]string{tc.header: "hooks.example.com"},
+			}
+			if err := adapter.Send(context.Background(), Message{Subject: "alert"}); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if gotHost != "hooks.example.com" {
+				t.Errorf("Host = %q, want hooks.example.com", gotHost)
+			}
+		})
+	}
+
+	t.Run("not_sent_on_cross_site_redirect", func(t *testing.T) {
+		var gotHost string
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotHost = r.Host
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer receiver.Close()
+		elsewhere := strings.Replace(receiver.URL, "127.0.0.1", "localhost", 1)
+		moved := httptest.NewServer(redirectTo(http.StatusTemporaryRedirect, elsewhere+"/hook"))
+		defer moved.Close()
+
+		adapter := &WebhookAdapter{
+			URL:     moved.URL + "/hook",
+			Headers: map[string]string{"Host": "hooks.example.com"},
+		}
+		if err := adapter.Send(context.Background(), Message{Subject: "moved"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		if gotHost == "hooks.example.com" {
+			t.Errorf("custom Host header must not be sent on cross-site redirect, got %q", gotHost)
+		}
+	})
+}

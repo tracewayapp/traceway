@@ -99,6 +99,12 @@ func (a *WebhookAdapter) deliver(ctx context.Context, method, target string, bod
 
 	if origin, err := url.Parse(a.URL); err == nil && sameSite(req.URL.Hostname(), origin.Hostname()) {
 		for k, v := range a.Headers {
+			if strings.EqualFold(k, "Host") {
+				if host := strings.TrimSpace(v); host != "" {
+					req.Host = host
+				}
+				continue
+			}
 			req.Header.Set(k, v)
 		}
 

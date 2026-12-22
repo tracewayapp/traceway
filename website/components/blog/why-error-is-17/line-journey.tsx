@@ -81,7 +81,7 @@ function Result({ lane, x, y, size, base }: { lane: Lane; x: number; y: number; 
         fontFamily={MONO}
         fontSize={size}
         fontStyle={lane.text ? "normal" : "italic"}
-        fill={lane.text ? "#e3e7ef" : "#5d6575"}
+        fill={lane.text ? "#e3e7ef" : "#7f8899"}
       >
         {lane.text || "(none)"}
       </text>
@@ -166,7 +166,7 @@ export function LineJourney() {
       <svg className="sev-wide" aria-hidden="true" focusable="false" viewBox="0 0 1070 420" xmlns="http://www.w3.org/2000/svg">
         <rect width="1070" height="420" fill="#000" />
         {HEADS.map((h) => (
-          <text key={h.label} x={h.x} y={36} fontFamily={MONO} fontSize="14" letterSpacing="1.5" fill="#6c7485">
+          <text key={h.label} x={h.x} y={36} fontFamily={MONO} fontSize="14" letterSpacing="1.5" fill="#7f8899">
             {h.label.toUpperCase()}
           </text>
         ))}

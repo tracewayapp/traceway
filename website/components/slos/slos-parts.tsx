@@ -212,7 +212,7 @@ export function Shot({
   const f = frameOf(frame);
   return (
     <div className={cn("overflow-hidden", f.className, className)} style={f.style}>
-      <Image src={s.src} alt={s.alt} width={s.width} height={s.height} priority={priority} fetchPriority={priority ? "high" : undefined} className="block h-auto w-full" />
+      <Image src={s.src} alt={s.alt} width={s.width} height={s.height} sizes="(min-width: 1024px) 58vw, 100vw" priority={priority} fetchPriority={priority ? "high" : undefined} className="block h-auto w-full" />
     </div>
   );
 }

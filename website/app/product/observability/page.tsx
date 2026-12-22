@@ -24,7 +24,7 @@ function Shot({ src, alt, width, height }: { src: string; alt: string; width: nu
       className="rounded-[12px] overflow-hidden bg-white"
       style={{ border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(15, 23, 42, 0.14)" }}
     >
-      <Image src={src} alt={alt} width={width} height={height} className="w-full h-auto block" />
+      <Image src={src} alt={alt} width={width} height={height} sizes="(min-width: 1280px) 1184px, 100vw" className="w-full h-auto block" />
     </div>
   );
 }

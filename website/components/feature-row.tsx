@@ -54,6 +54,7 @@ export function FeatureRow({
             alt={image.alt}
             width={image.width ?? 1200}
             height={image.height ?? 800}
+            sizes="(min-width: 1024px) 55vw, 100vw"
             className="w-full h-auto"
           />
         ) : (

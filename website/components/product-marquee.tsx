@@ -63,6 +63,7 @@ function Row({ cards, className }: { cards: Card[]; className: string }) {
                 alt={copy ? "" : c.alt}
                 width={c.width}
                 height={c.height}
+                sizes="(max-width: 767px) 270px, 440px"
                 className={`absolute inset-0 h-full w-full ${c.fit === "contain" ? "object-contain p-3" : "object-cover object-top"}`}
               />
             </div>

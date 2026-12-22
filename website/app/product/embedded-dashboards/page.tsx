@@ -26,6 +26,7 @@ function Partial({ src, alt, width, height, max = 600 }: { src: string; alt: str
         alt={alt}
         width={width}
         height={height}
+        sizes={`(min-width: 768px) ${max}px, 100vw`}
         className="w-full h-auto rounded-[10px]"
         style={{ maxWidth: max, border: "1px solid var(--hair)", boxShadow: "0 16px 48px rgba(0, 0, 0, 0.25)" }}
       />
@@ -73,6 +74,7 @@ export default function EmbeddedDashboardsPage() {
                 alt="Northstar’s operations console showing its own shipment volume, handoff time and on-time dispatch rate in an embedded Traceway dashboard"
                 width={1450}
                 height={1050}
+                sizes="(min-width: 1024px) 58vw, 100vw"
                 priority
                 fetchPriority="high"
                 className="w-full h-auto rounded-[12px]"

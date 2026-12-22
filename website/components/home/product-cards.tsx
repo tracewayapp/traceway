@@ -75,6 +75,7 @@ export function ProductCards() {
                   alt={card.alt}
                   width={card.width}
                   height={card.height}
+                  sizes="(max-width: 767px) 280px, 360px"
                   className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
                 />
               </div>

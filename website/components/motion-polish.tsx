@@ -3,7 +3,29 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
-type ScrollTriggerInstance = { kill: () => void };
+function observeOnce(
+  elements: Iterable<HTMLElement>,
+  rootMargin: string,
+  onEnter: (el: HTMLElement) => void,
+) {
+  const list = Array.from(elements);
+  if (list.length === 0) return () => {};
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const el = entry.target as HTMLElement;
+        observer.unobserve(el);
+        onEnter(el);
+      }
+    },
+    { rootMargin },
+  );
+
+  for (const el of list) observer.observe(el);
+  return () => observer.disconnect();
+}
 
 export function MotionPolish() {
   const pathname = usePathname();
@@ -11,125 +33,100 @@ export function MotionPolish() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // The blog is a reading experience, no entrance/scroll animations.
-    if (pathname?.startsWith("/blog") || pathname?.startsWith("/releases"))
-      return;
+    if (pathname?.startsWith("/blog") || pathname?.startsWith("/releases")) return;
 
-    let cancelled = false;
-    const triggers: ScrollTriggerInstance[] = [];
     const cleanups: Array<() => void> = [];
+    const rafIds: number[] = [];
 
-    (async () => {
-      const [{ default: gsap }, { ScrollTrigger }] = await Promise.all([
-        import("gsap"),
-        import("gsap/ScrollTrigger"),
-      ]);
+    cleanups.push(
+      observeOnce(
+        document.querySelectorAll<HTMLElement>(".stats-strip .num"),
+        "0px 0px -12% 0px",
+        (el) => {
+          const raw = (el.textContent ?? "").trim();
+          const match = raw.match(/([\d.]+)/);
+          if (!match) return;
+          const target = parseFloat(match[1]);
+          const prefix = raw.slice(0, match.index);
+          const suffix = raw.slice((match.index ?? 0) + match[0].length);
+          const isFloat = match[1].includes(".");
+          const em = el.querySelector("em");
+          const start = performance.now();
+          const duration = 1600;
 
-      if (cancelled) return;
-      gsap.registerPlugin(ScrollTrigger);
+          const tick = (now: number) => {
+            const t = Math.min(1, (now - start) / duration);
+            const eased = 1 - (1 - t) * (1 - t);
+            const v = target * eased;
+            const formatted = isFloat ? v.toFixed(1) : String(Math.round(v));
+            if (em) {
+              em.textContent = `${formatted}${suffix}`;
+            } else {
+              el.textContent = `${prefix}${formatted}${suffix}`;
+            }
+            if (t < 1) {
+              rafIds.push(requestAnimationFrame(tick));
+            }
+          };
 
-      // Number counters
-      document.querySelectorAll<HTMLElement>(".stats-strip .num").forEach((el) => {
-        const raw = (el.textContent ?? "").trim();
-        const match = raw.match(/([\d.]+)/);
-        if (!match) return;
-        const target = parseFloat(match[1]);
-        const prefix = raw.slice(0, match.index);
-        const suffix = raw.slice((match.index ?? 0) + match[0].length);
-        const isFloat = match[1].includes(".");
-        const hasEm = !!el.querySelector("em");
-        const obj = { v: 0 };
-        const t = ScrollTrigger.create({
-          trigger: el,
-          start: "top 88%",
-          once: true,
-          onEnter: () => {
-            gsap.to(obj, {
-              v: target,
-              duration: 1.6,
-              ease: "power2.out",
-              onUpdate: () => {
-                const n = isFloat ? obj.v.toFixed(1) : Math.round(obj.v);
-                el.innerHTML = hasEm ? `${prefix}<em>${n}${suffix}</em>` : `${prefix}${n}${suffix}`;
-              },
-            });
-          },
-        });
-        triggers.push(t);
-      });
+          rafIds.push(requestAnimationFrame(tick));
+        },
+      ),
+    );
 
-      // Cost-bar fills
-      document.querySelectorAll<HTMLElement>("[data-cost-mount]").forEach((mount) => {
-        const t = ScrollTrigger.create({
-          trigger: mount,
-          start: "top 80%",
-          once: true,
-          onEnter: () => {
+    cleanups.push(
+      observeOnce(
+        document.querySelectorAll<HTMLElement>("[data-cost-mount]"),
+        "0px 0px -20% 0px",
+        (mount) => {
+          const fills = mount.querySelectorAll<HTMLElement>(".cost-bar .fill");
+          fills.forEach((f) => {
+            if (!f.getAttribute("data-w")) return;
+            f.style.width = "0%";
+          });
+          rafIds.push(
             requestAnimationFrame(() => {
-              const fills = mount.querySelectorAll<HTMLElement>(".cost-bar .fill");
               fills.forEach((f) => {
                 const target = f.getAttribute("data-w");
                 if (!target) return;
-                gsap.fromTo(
-                  f,
-                  { width: 0 },
-                  { width: `${target}%`, duration: 1.2, ease: "power3.out" }
-                );
+                f.style.transition = "width 1.2s cubic-bezier(0.22, 1, 0.36, 1)";
+                f.style.width = `${target}%`;
               });
-            });
-          },
-        });
-        triggers.push(t);
-      });
+            }),
+          );
+        },
+      ),
+    );
 
-      // Terminal type-on
-      document.querySelectorAll<HTMLElement>(".term").forEach((term) => {
-        const lines = term.querySelectorAll(".term-line");
-        if (!lines.length) return;
-        gsap.set(lines, { opacity: 0, x: -8 });
-        const t = ScrollTrigger.create({
-          trigger: term,
-          start: "top 80%",
-          once: true,
-          onEnter: () => {
-            gsap.to(lines, {
-              opacity: 1,
-              x: 0,
-              duration: 0.45,
-              ease: "power2.out",
-              stagger: 0.15,
-            });
-          },
-        });
-        triggers.push(t);
-      });
+    const belowFoldTerms = Array.from(
+      document.querySelectorAll<HTMLElement>(".term"),
+    ).filter((term) => {
+      const lines = term.querySelectorAll<HTMLElement>(".term-line");
+      if (!lines.length) return false;
+      return term.getBoundingClientRect().top > window.innerHeight * 0.9;
+    });
 
-      // Nav thickening on scroll
-      const nav = document.querySelector<HTMLElement>(".site-nav");
-      if (nav) {
-        const t = ScrollTrigger.create({
-          start: 60,
-          end: 99999,
-          onUpdate: (self) => {
-            nav.dataset.scrolled = self.progress > 0 ? "true" : "false";
-          },
-        });
-        triggers.push(t);
-      }
-
-      // Refresh after layout settles
-      const r1 = setTimeout(() => ScrollTrigger.refresh(), 600);
-      const r2 = setTimeout(() => ScrollTrigger.refresh(), 1500);
-      cleanups.push(() => {
-        clearTimeout(r1);
-        clearTimeout(r2);
+    for (const term of belowFoldTerms) {
+      term.querySelectorAll<HTMLElement>(".term-line").forEach((line) => {
+        line.style.opacity = "0";
+        line.style.transform = "translateX(-8px)";
       });
-    })();
+    }
+
+    cleanups.push(
+      observeOnce(belowFoldTerms, "0px 0px -20% 0px", (term) => {
+        term.querySelectorAll<HTMLElement>(".term-line").forEach((line, i) => {
+          const delay = i * 150;
+          line.style.transition = `opacity 450ms cubic-bezier(0.25, 0.46, 0.45, 0.94) ${delay}ms, transform 450ms cubic-bezier(0.25, 0.46, 0.45, 0.94) ${delay}ms`;
+          line.style.opacity = "1";
+          line.style.transform = "translateX(0)";
+        });
+      }),
+    );
 
     return () => {
-      cancelled = true;
-      triggers.forEach((t) => t.kill());
-      cleanups.forEach((c) => c());
+      cleanups.forEach((fn) => fn());
+      rafIds.forEach((id) => cancelAnimationFrame(id));
     };
   }, [pathname]);
 

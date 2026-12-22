@@ -137,6 +137,7 @@ export function Shot({ img, className = "", priority = false }: { img: Img; clas
         alt={img.alt}
         width={img.width}
         height={img.height}
+        sizes="(min-width: 1280px) 1024px, 100vw"
         priority={priority}
         fetchPriority={priority ? "high" : undefined}
         className="block h-auto w-full"
@@ -158,6 +159,7 @@ export function Partial({ img, max = 600, className = "" }: { img: Img; max?: nu
       alt={img.alt}
       width={img.width}
       height={img.height}
+      sizes={`(min-width: 768px) ${max}px, 100vw`}
       className={`mx-auto block h-auto w-full rounded-[10px] ${className}`}
       style={{ maxWidth: max, ...FRAME_PARTIAL }}
     />
